@@ -4,6 +4,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
 } from "node:fs";
@@ -16,10 +17,14 @@ import {
   privateTablePreparationMigrationOverride,
   privateTableRlsActivation,
   privateTableRlsActivationLaterPendingMigrations,
+  privateTableRlsActivationLaterSourceMigrations,
   privateTableRlsActivationMigrationOverride,
   privateTableRlsActivationReleaseIds,
   verifyPrivateTableRlsActivationSource,
 } from "../scripts/private-table-rls-activation-catalog.mjs";
+import {
+  collectReviewedMigrationTailIssues,
+} from "../scripts/assert-reviewed-migration-tail.mjs";
 
 const releaseId = "maker_verification_v1";
 const release = privateTableRlsActivation(releaseId);
@@ -110,6 +115,34 @@ test("catalog pins the exact reviewed suffix after the block/report/FAQ batch", 
     privateTableRlsActivationLaterPendingMigrations("favorite_v1"),
     [],
   );
+});
+
+test("Admin activation separates reviewed source tail from pending migrations", () => {
+  const migrationsDirectory =
+    process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR?.trim()
+    || path.join(process.cwd(), "prisma", "migrations");
+  const directoryNames = readdirSync(migrationsDirectory, {
+    withFileTypes: true,
+  }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  const laterSourceMigrations = [
+    "20261102050000_prepare_listing_domain_authorities",
+    "20261102060000_activate_listing_domain_rls",
+    "20261113010000_prepare_commission_domain_authorities",
+    "20261113020000_activate_commission_domain_rls",
+  ];
+  assert.deepEqual(
+    privateTableRlsActivationLaterSourceMigrations("admin_audit_log_v1"),
+    laterSourceMigrations,
+  );
+  assert.deepEqual(
+    privateTableRlsActivationLaterPendingMigrations("admin_audit_log_v1"),
+    [],
+  );
+  assert.deepEqual(collectReviewedMigrationTailIssues({
+    directoryNames,
+    releaseMigrations: ["20261102020000_activate_admin_audit_log_rls"],
+    laterPendingMigrations: laterSourceMigrations,
+  }), []);
 });
 
 test("Listing activation pins an ancestral compatible application", () => {

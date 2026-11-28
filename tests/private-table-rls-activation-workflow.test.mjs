@@ -255,6 +255,8 @@ test("workflow is sole-pending, restart-aware, readback-bound, and evidence-reta
   assert.match(workflow, /guard-production-migration-runner\.mjs/u);
   assert.match(workflow, /assert-reviewed-pending-migrations\.mjs/u);
   assert.match(workflow, /assert-reviewed-migration-tail\.mjs/u);
+  assert.match(workflow, /--later-source-migrations/u);
+  assert.match(workflow, /REVIEWED_LATER_MIGRATION_SOURCES/u);
   assert.match(workflow, /--later-pending-migrations/u);
   assert.match(workflow, /steps\.preflight\.outputs\.expected_pending/u);
   assert.match(workflow, /steps\.preflight\.outputs\.later_pending/u);
