@@ -22,6 +22,19 @@ const bindingScript = parsed.jobs.activate.steps.find(
 const preparationEvidenceScript = parsed.jobs.activate.steps.find(
   (step) => step.name === "Download accepted preparation evidence",
 ).with.script;
+const activationSourceScript = parsed.jobs.activate.steps.find(
+  (step) => step.name
+    === "Verify reviewed private-table activation source before owner access",
+).run;
+const activationPreflightScript = parsed.jobs.activate.steps.find(
+  (step) => step.name
+    === "Inspect restart-safe private-table state before activation",
+).run;
+const activationPendingPostflightStep = parsed.jobs.activate.steps.find(
+  (step) => step.name
+    === "Require only reviewed later migrations pending after activation",
+);
+const activationPendingPostflightScript = activationPendingPostflightStep.run;
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const nodeRequire = createRequire(import.meta.url);
 
@@ -255,9 +268,19 @@ test("workflow is sole-pending, restart-aware, readback-bound, and evidence-reta
   assert.match(workflow, /guard-production-migration-runner\.mjs/u);
   assert.match(workflow, /assert-reviewed-pending-migrations\.mjs/u);
   assert.match(workflow, /assert-reviewed-migration-tail\.mjs/u);
-  assert.match(workflow, /--later-source-migrations/u);
-  assert.match(workflow, /REVIEWED_LATER_MIGRATION_SOURCES/u);
-  assert.match(workflow, /--later-pending-migrations/u);
+  assert.match(activationSourceScript, /--later-source-migrations/u);
+  assert.match(activationSourceScript, /REVIEWED_LATER_MIGRATION_SOURCES/u);
+  assert.doesNotMatch(activationSourceScript, /--later-pending-migrations/u);
+  assert.match(activationPreflightScript, /--later-pending-migrations/u);
+  assert.doesNotMatch(activationPreflightScript, /--later-source-migrations/u);
+  assert.equal(
+    activationPendingPostflightStep.env.REVIEWED_PENDING_MIGRATIONS,
+    "${{ steps.preflight.outputs.later_pending }}",
+  );
+  assert.doesNotMatch(
+    activationPendingPostflightScript,
+    /--later-source-migrations/u,
+  );
   assert.match(workflow, /steps\.preflight\.outputs\.expected_pending/u);
   assert.match(workflow, /steps\.preflight\.outputs\.later_pending/u);
   assert.doesNotMatch(workflow, /latest=.*tail -n 1/u);
