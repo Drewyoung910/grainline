@@ -239,7 +239,7 @@ Visual standards for all UI work on this codebase. Do not deviate without explic
 
 ## Tech Stack
 
-- **Framework**: Next.js 16.4.2 (App Router), React 19.2.5, TypeScript
+- **Framework**: Next.js 16.4.6 (App Router), React 19.2.5, TypeScript
 - **Styling**: Tailwind CSS 4
 - **Database**: PostgreSQL via Prisma ORM
 - **Auth**: Clerk (`@clerk/nextjs`)
@@ -3760,7 +3760,7 @@ Launch status lives only in `docs/launch-checklist.md` and `docs/deferred-launch
 ## Production Deployment
 
 - **Live at**: [thegrainline.com](https://thegrainline.com) — deployed to Vercel, DNS via Cloudflare
-- **Next.js** 16.4.2
+- **Next.js** 16.4.6
 - **Clerk** v7.4.0 in lockfile
 - **Stripe SDK** 19.3 (`src/lib/stripe.ts` explicitly pins API version `2025-10-29.clover`)
 - **Prisma** 7.9.0 (direct `prisma`, `@prisma/client`, and `@prisma/adapter-pg` packages aligned)

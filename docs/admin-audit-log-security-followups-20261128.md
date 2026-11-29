@@ -59,7 +59,7 @@ The final repository-wide `npm test` rerun completed 3,858 suites / 7,130 tests 
 - AdminAuditLog preparation PostgreSQL/PGlite tests: 13 passed, 0 failed.
 - Focused activation/readiness/catalog/rollback/grant set: 118 tests, 117 passed,
   0 failed, 1 expected PostgreSQL-service skip.
-- Final parent regression command across 22 changed-area test files: 261 passed,
+- Final parent regression command across 23 changed-area test files: 283 passed,
   0 failed.
 - Account deletion/admin/runtime/side-effect/current-Clerk/grant inventory set: 75 tests, 74 passed, 0 failed, 1 expected PostgreSQL-service skip.
 - Grant inventory alone: 51 tests, 50 passed, 0 failed, 1 expected PostgreSQL-service skip.
@@ -81,7 +81,11 @@ The final repository-wide `npm test` rerun completed 3,858 suites / 7,130 tests 
   target/reference values. The next exact-head run `46216085767` progressed
   through that gate and then correctly rejected an older hand-built audit plan
   missing sealed `authorityVersion: 1`; the fixture and contract test now pin
-  that activation-generation field as well.
+  that activation-generation field as well. The third exact-head run
+  `46216357492` passed the PostgreSQL 17 proof and all auxiliaries, then exposed
+  an older audit guard that still expected resolved Next 16.4.2. The declared
+  dependency, lock root, current-version documentation, and both dependency
+  guard suites now consistently pin the compatible 16.4.6 upgrade.
 - Activation SHA-256: `6e1f00ae7fb10d64ee67d65804bd8400e08b1468db6855913faddf43a27ecc6b`.
 - Rollback SHA-256: `cf5e26d9ba81997239c186721d7c477a562cdbf48d663d837f281ae88727706f`.
 
