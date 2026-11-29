@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  accountDeletionScope,
   proofConfig,
 } from "../scripts/admin-audit-log-account-deletion-concurrency-proof.mjs";
 
@@ -31,6 +32,14 @@ test("AdminAuditLog concurrency proof accepts only its disposable loopback datab
       /proof requires|proof rejects/u,
     );
   }
+});
+
+test("AdminAuditLog concurrency proof supplies exact target and reference scopes", () => {
+  assert.deepEqual(accountDeletionScope("proof-user"), {
+    targetIds: ["proof-user"],
+    referenceValues: ["proof-user", "clerk-proof-user"],
+  });
+  assert.throws(() => accountDeletionScope(""));
 });
 
 test("PostgreSQL 17 CI runs the concurrency proof after the full migrated chain", () => {

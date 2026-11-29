@@ -19,6 +19,15 @@ export function proofConfig(env = process.env) {
   return { connectionString: value, connectionTimeoutMillis: 5_000 };
 }
 
+export function accountDeletionScope(userId) {
+  assert.equal(typeof userId, "string");
+  assert.notEqual(userId.length, 0);
+  return {
+    targetIds: [userId],
+    referenceValues: [userId, `clerk-${userId}`],
+  };
+}
+
 async function waitBlocked(observer, blockedPid, blockerPid, label) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
@@ -200,11 +209,13 @@ async function writerFirstProof(config, controller, observer) {
     const fence = await pendingFence;
     assert.equal(fence.rows[0].userId, userId);
 
+    const { targetIds, referenceValues } = accountDeletionScope(userId);
+
     const candidates = await deletion.query(
       `SELECT * FROM public.grainline_admin_audit_account_deletion_candidates(
-         $1, 1, $2::uuid, $3::text[], $3::text[], NULL, 500
+         $1, 1, $2::uuid, $3::text[], $4::text[], NULL, 500
        )`,
-      [sideEffectId, claimToken, [userId]],
+      [sideEffectId, claimToken, targetIds, referenceValues],
     );
     const candidate = candidates.rows.find((row) => row.id === auditId);
     assert.ok(candidate, "deletion scan missed the writer that committed before its fence");
@@ -221,9 +232,15 @@ async function writerFirstProof(config, controller, observer) {
     assert.equal(JSON.stringify(plan).includes(rawMarker), false);
     const enqueued = await deletion.query(
       `SELECT public.grainline_admin_audit_account_deletion_redaction_plans_enqueue(
-         $1, 1, $2::uuid, $3::text[], $3::text[], $4::jsonb
+         $1, 1, $2::uuid, $3::text[], $4::text[], $5::jsonb
        ) AS count`,
-      [sideEffectId, claimToken, [userId], JSON.stringify([plan])],
+      [
+        sideEffectId,
+        claimToken,
+        targetIds,
+        referenceValues,
+        JSON.stringify([plan]),
+      ],
     );
     assert.equal(enqueued.rows[0].count, 1);
     await deletion.query("COMMIT");
