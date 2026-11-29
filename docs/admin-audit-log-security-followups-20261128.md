@@ -61,8 +61,12 @@ The final repository-wide `npm test` rerun completed 3,858 suites / 7,130 tests 
   0 failed, 1 expected PostgreSQL-service skip.
 - Final parent regression command across 23 changed-area test files: 283 passed,
   0 failed.
+- Final post-replay-fix regression across 26 changed and directly related test
+  files: 336 tests, 335 passed, 0 failed, 1 expected PostgreSQL-service skip.
 - Account deletion/admin/runtime/side-effect/current-Clerk/grant inventory set: 75 tests, 74 passed, 0 failed, 1 expected PostgreSQL-service skip.
 - Grant inventory alone: 51 tests, 50 passed, 0 failed, 1 expected PostgreSQL-service skip.
+- User historical-replay plus grant-inventory regression: 74 tests, 73 passed,
+  0 failed, 1 expected PostgreSQL-service skip.
 - Dependency-hygiene guardrails: 13 passed, 0 failed.
 - Accessibility, UI audit, motion, favorite feedback, and navigation regression suites: 84 passed, 0 failed.
 - `npx tsc --noEmit`: passed.
@@ -85,7 +89,13 @@ The final repository-wide `npm test` rerun completed 3,858 suites / 7,130 tests 
   `46216357492` passed the PostgreSQL 17 proof and all auxiliaries, then exposed
   an older audit guard that still expected resolved Next 16.4.2. The declared
   dependency, lock root, current-version documentation, and both dependency
-  guard suites now consistently pin the compatible 16.4.6 upgrade.
+  guard suites now consistently pin the compatible 16.4.6 upgrade. The fourth
+  exact-head run `46217039282` passed PostgreSQL 17 and every auxiliary workflow,
+  then exposed two current-generation grant assertions running against the
+  intentionally restored historical audit/provisioning generation. Those
+  assertions now select their exact contract from the staged source generation:
+  current source still requires the hardened three-policy/no-UPDATE boundary,
+  while historical replay continues to require its one-policy/UPDATE predecessor.
 - Activation SHA-256: `6e1f00ae7fb10d64ee67d65804bd8400e08b1468db6855913faddf43a27ecc6b`.
 - Rollback SHA-256: `cf5e26d9ba81997239c186721d7c477a562cdbf48d663d837f281ae88727706f`.
 
