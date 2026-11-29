@@ -9,6 +9,10 @@ import {
 
 const ci = readFileSync(".github/workflows/ci.yml", "utf8");
 const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
+const proofSource = readFileSync(
+  "scripts/admin-audit-log-account-deletion-concurrency-proof.mjs",
+  "utf8",
+);
 
 test("AdminAuditLog concurrency proof accepts only its disposable loopback database", () => {
   assert.deepEqual(
@@ -40,6 +44,13 @@ test("AdminAuditLog concurrency proof supplies exact target and reference scopes
     referenceValues: ["proof-user", "clerk-proof-user"],
   });
   assert.throws(() => accountDeletionScope(""));
+});
+
+test("AdminAuditLog concurrency proof uses the sealed redaction authority generation", () => {
+  assert.match(
+    proofSource,
+    /planVersion: 3,\s+authorityVersion: 1,/u,
+  );
 });
 
 test("PostgreSQL 17 CI runs the concurrency proof after the full migrated chain", () => {

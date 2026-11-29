@@ -379,6 +379,7 @@ async function redactionAfterUndoProof(config, controller, observer) {
       JSON.stringify({
         logId: sourceId,
         planVersion: 3,
+        authorityVersion: 1,
         expectedMetadataSha256: source.metadata_sha,
         expectedReasonSha256: source.reason_sha,
         metadataPatches: [
