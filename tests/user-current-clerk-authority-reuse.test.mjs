@@ -51,6 +51,7 @@ describe("User current-Clerk authority reuse", () => {
     assert.match(byClerk, /const user = await userClerkGate\(prisma, clerkId\)/);
     assert.match(byClerk, /if \(!user\) return \{ ok: true, alreadyDeleted: true, userAbsent: true \}/);
     assert.match(byClerk, /if \(user\.deletedAt\) return \{ ok: true, alreadyDeleted: true \}/);
+    assert.match(byClerk, /getAccountDeletionAdminRoleBlocker\(user\.role\)/);
     assert.ok(
       byClerk.indexOf("getAccountDeletionBlockers(user.id)") <
         byClerk.indexOf("return anonymizeUserAccount(user.id)"),

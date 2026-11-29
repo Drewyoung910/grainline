@@ -135,7 +135,7 @@ export const REVIEWED_MANUALLY_APPLIED_MIGRATIONS = new Map([
   ],
   [
     "20261102020000_activate_admin_audit_log_rls",
-    "7c02767ca1a825eef7c5d380f37ccae8b2b6b372c6369bd473975d04078783f0",
+    "6e1f00ae7fb10d64ee67d65804bd8400e08b1468db6855913faddf43a27ecc6b",
   ],
   [
     "20261101090000_activate_email_service_least_privilege",

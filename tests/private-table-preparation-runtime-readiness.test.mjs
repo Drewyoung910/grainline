@@ -12,6 +12,9 @@ import {
   privateTableRuntimeReadinessMigrationOverride,
   verifyPrivateTableRuntimeReadiness,
 } from "../scripts/private-table-preparation-runtime-readiness.mjs";
+import {
+  verifyPrivateTableRlsActivationSource,
+} from "../scripts/private-table-rls-activation-catalog.mjs";
 
 const RUNTIME_URL = "postgresql://grainline_app_runtime:runtime-password@ep-plain-river-aaqg8gj4-pooler.westus3.azure.neon.tech:5432/neondb?sslmode=verify-full&channel_binding=require";
 const STAFF_URL = RUNTIME_URL.replace(
@@ -50,8 +53,22 @@ const sourceByIdentity = new Map(
       ]);
     }),
 );
+const adminAuditActivation = verifyPrivateTableRlsActivationSource(
+  "admin_audit_log_v1",
+  process.cwd(),
+);
+const activatedSourceByIdentity = new Map(
+  adminAuditActivation.release.functionChanges.inPlaceReplacements
+    .filter((entry) => PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.some(
+      (expected) => expected.identity === `${entry.name}(${entry.arguments})`,
+    ))
+    .map((entry) => [
+      `${entry.name}(${entry.arguments})`,
+      adminAuditActivation.activeFunctionSources.get(entry.name),
+    ]),
+);
 
-function readyRows(expectedFunctions, expectedRole) {
+function readyRows(expectedFunctions, expectedRole, sourceOverrides = new Map()) {
   return expectedFunctions.map((entry) => ({
     function_identity: entry.identity,
     current_user_name: expectedRole,
@@ -60,7 +77,7 @@ function readyRows(expectedFunctions, expectedRole) {
     read_only: true,
     function_exists: true,
     function_execute: true,
-    source: sourceByIdentity.get(entry.identity),
+    source: sourceOverrides.get(entry.identity) ?? sourceByIdentity.get(entry.identity),
   }));
 }
 
@@ -101,6 +118,59 @@ test("readiness issue collector rejects missing, wrong-role and drifted function
   assert.match(issues, /missing required function/u);
 });
 
+test("readiness issue collector accepts only sealed activated AdminAuditLog bodies", () => {
+  const expected = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter(
+    (entry) => entry.executeRole === "runtime",
+  );
+  const activatedRows = readyRows(
+    expected,
+    "grainline_app_runtime",
+    activatedSourceByIdentity,
+  );
+  assert.deepEqual(
+    collectPrivateTableRuntimeReadinessIssues(
+      activatedRows,
+      expected,
+      "grainline_app_runtime",
+    ),
+    [],
+    "coherent activated sources were rejected",
+  );
+
+  for (const [identity, activatedSource] of activatedSourceByIdentity) {
+    const rows = readyRows(
+      expected,
+      "grainline_app_runtime",
+      activatedSourceByIdentity,
+    );
+    const index = rows.findIndex((row) => row.function_identity === identity);
+    assert.notEqual(index, -1, `${identity} runtime readiness fixture is absent`);
+    rows[index] = { ...rows[index], source: `${activatedSource}\n-- drift` };
+    assert.match(
+      collectPrivateTableRuntimeReadinessIssues(
+        rows,
+        expected,
+        "grainline_app_runtime",
+      ).join("\n"),
+      /body drifted/u,
+    );
+  }
+  const mixedRows = readyRows(expected, "grainline_app_runtime");
+  const [activatedIdentity, activatedSource] = activatedSourceByIdentity.entries().next().value;
+  const mixedIndex = mixedRows.findIndex(
+    (row) => row.function_identity === activatedIdentity,
+  );
+  mixedRows[mixedIndex] = { ...mixedRows[mixedIndex], source: activatedSource };
+  assert.match(
+    collectPrivateTableRuntimeReadinessIssues(
+      mixedRows,
+      expected,
+      "grainline_app_runtime",
+    ).join("\n"),
+    /body generation is not coherent/u,
+  );
+});
+
 test("readiness gate skips non-production builds without connecting", async () => {
   let constructed = false;
   class NeverClient {
@@ -116,7 +186,7 @@ test("readiness gate skips non-production builds without connecting", async () =
   assert.equal(constructed, false);
 });
 
-test("production readiness checks runtime and staff functions read-only", async () => {
+test("production readiness accepts sealed activated runtime bodies read-only", async () => {
   const calls = [];
   class FixtureClient {
     constructor(config) {
@@ -135,7 +205,9 @@ test("production readiness checks runtime and staff functions read-only", async 
           (entry) => entry.executeRole === (this.staff ? "staff" : "runtime"),
         );
         assert.deepEqual(values, [expected.map((entry) => entry.identity)]);
-        return { rows: readyRows(expected, role) };
+        return {
+          rows: readyRows(expected, role, activatedSourceByIdentity),
+        };
       }
       return { rows: [] };
     }

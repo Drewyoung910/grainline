@@ -186,6 +186,35 @@ test("catalog byte-seals AdminAuditLog and every FORCE-crossing authority", () =
   assert.deepEqual(audit.activatedRuntimePrivileges, []);
   assert.deepEqual(audit.activatedStaffPrivileges, []);
   assert.deepEqual(audit.activatedAccountDeletionPrivileges, []);
+  assert.equal(audit.companionAuthority.table, "AccountDeletionSideEffect");
+  assert.deepEqual(audit.companionAuthority.predecessorPrivileges, [
+    "SELECT", "INSERT", "UPDATE", "DELETE",
+  ]);
+  assert.deepEqual(audit.companionAuthority.activatedPrivileges, [
+    "SELECT", "INSERT", "DELETE",
+  ]);
+  assert.deepEqual(
+    audit.companionAuthority.activatedPolicies.map((policy) => policy.command),
+    ["r", "a", "d"],
+  );
+  assert.deepEqual(
+    audit.functionChanges.inPlaceReplacements.map((entry) => entry.name),
+    [
+      "grainline_account_deletion_side_effect_complete",
+      "grainline_admin_audit_account_deletion_candidates",
+      "grainline_admin_audit_account_deletion_redaction_plans_enqueue",
+      "grainline_admin_audit_account_deletion_redaction_apply",
+    ],
+  );
+  const completion = audit.functionChanges.inPlaceReplacements[0];
+  assert.deepEqual(completion.executeRoles, ["account_deletion"]);
+  assert.match(completion.predecessorMigrationSha256, /^[0-9a-f]{64}$/u);
+  assert.match(completion.predecessorSourceSha256, /^[0-9a-f]{64}$/u);
+  assert.equal(
+    source.inPlacePredecessorSources.has(completion.name),
+    true,
+  );
+  assert.equal(source.activeFunctionSources.has(completion.name), true);
   assert.equal(source.migrationDigest, audit.migrationSha256);
   assert.equal(source.rollbackDigest, audit.rollbackSha256);
 });

@@ -1,5 +1,9 @@
 import { randomUUID } from "crypto";
 import { prisma } from "@/lib/db";
+import {
+  assertAccountDeletionUserNotAdmin,
+  getAccountDeletionAdminRoleBlocker,
+} from "@/lib/accountDeletionAdminGuard";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import {
   withDbUserContext,
@@ -55,6 +59,7 @@ import {
   claimAccountDeletionSideEffect,
   enqueueAccountDeletionLocalAnonymizeSideEffect,
   enqueueAccountDeletionMediaDeleteSideEffects,
+  failClaimedAccountDeletionSideEffect,
   markAccountDeletionLocalAnonymizeDone,
   processAccountDeletionSideEffectsForUser,
   runAccountDeletionStripeRejectSideEffect,
@@ -139,6 +144,8 @@ export type AccountDeletionBlocker = {
   count: number;
   message: string;
 };
+
+export { getAccountDeletionAdminRoleBlocker } from "@/lib/accountDeletionAdminGuard";
 
 type AuditLogRedactionCandidate = {
   metadata: Prisma.JsonValue;
@@ -757,13 +764,18 @@ export async function anonymizeUserAccount(
   const lock = options.lock ?? await acquireAccountDeletionLock(userId);
   if (!lock) return { ok: false, alreadyDeleted: false, inProgress: true };
 
+  let directClaim: {
+    sideEffectId: string;
+    claimGeneration: bigint;
+    claimToken: string;
+  } | null = null;
+
   try {
-  const localAnonymizeSideEffectId =
-    options.sideEffectId
+  const localAnonymizeSideEffectId = options.sideEffectId
     ?? await enqueueAccountDeletionLocalAnonymizeSideEffect(
-      getAccountDeletionSideEffectClient(),
-      userId,
-    );
+        getAccountDeletionSideEffectClient(),
+        userId,
+      );
   let localClaimGeneration = options.claimGeneration;
   let localClaimToken = options.claimToken;
   if (localClaimGeneration === undefined || localClaimToken === undefined) {
@@ -771,15 +783,22 @@ export async function anonymizeUserAccount(
     if (claim.action === "done") {
       return { ok: true, alreadyDeleted: true };
     }
-    if (
-      claim.action !== "process"
-      || claim.effect.userId !== userId
-      || claim.effect.kind !== ACCOUNT_DELETION_SIDE_EFFECT_KIND.LOCAL_ANONYMIZE
-    ) {
+    if (claim.action !== "process") {
       throw new Error("Account deletion local anonymization could not be claimed");
     }
     localClaimGeneration = claim.effect.claimGeneration;
     localClaimToken = claim.effect.claimToken;
+    directClaim = {
+      sideEffectId: localAnonymizeSideEffectId,
+      claimGeneration: localClaimGeneration,
+      claimToken: localClaimToken,
+    };
+    if (
+      claim.effect.userId !== userId
+      || claim.effect.kind !== ACCOUNT_DELETION_SIDE_EFFECT_KIND.LOCAL_ANONYMIZE
+    ) {
+      throw new Error("Account deletion local anonymization claim was invalid");
+    }
   }
   const account = await getUserAccountDeletionPreflight(
     prisma,
@@ -799,6 +818,15 @@ export async function anonymizeUserAccount(
     return { ok: true, alreadyDeleted: true };
   }
 
+  // The claimed preflight is the strongest existing user-id-to-Clerk-id
+  // authority available before provider work. Recheck the current role before
+  // enqueueing or running any external/local side effect. The locked snapshot
+  // below repeats this check before the database anonymization transaction.
+  await assertAccountDeletionUserNotAdmin(prisma, {
+    userId,
+    clerkId: account.clerkId,
+  });
+
   const stripeAccountId = account.stripeAccountId;
   const stripeAccountVersion = account.stripeAccountVersion;
   const stripeControllerType = account.stripeControllerType;
@@ -811,6 +839,10 @@ export async function anonymizeUserAccount(
       })
     : true;
   if (stripeRejectSucceeded && stripeAccountId) {
+    await assertAccountDeletionUserNotAdmin(prisma, {
+      userId,
+      clerkId: account.clerkId,
+    });
     await disableSellerOrderabilityAfterStripeReject({
       userId,
       stripeAccountId,
@@ -821,6 +853,10 @@ export async function anonymizeUserAccount(
       claimToken: localClaimToken,
     });
   }
+  await assertAccountDeletionUserNotAdmin(prisma, {
+    userId,
+    clerkId: account.clerkId,
+  });
   await cleanupAccountCheckoutStockReservationsForDeletion({
     userId,
     sellerProfileId: account.sellerProfileId,
@@ -854,6 +890,10 @@ export async function anonymizeUserAccount(
     if (snapshot.userId !== userId) {
       throw new Error("Account deletion snapshot does not belong to the requested user");
     }
+    await assertAccountDeletionUserNotAdmin(tx, {
+      userId: snapshot.userId,
+      clerkId: snapshot.clerkId,
+    });
     const user = {
       id: snapshot.userId,
       clerkId: snapshot.clerkId,
@@ -1249,6 +1289,21 @@ export async function anonymizeUserAccount(
   }
 
   return { ok: result.ok, alreadyDeleted: result.alreadyDeleted };
+  } catch (error) {
+    if (directClaim) {
+      await failClaimedAccountDeletionSideEffect(
+        directClaim.sideEffectId,
+        directClaim.claimGeneration,
+        directClaim.claimToken,
+        error,
+      ).catch((failureError) => {
+        Sentry.captureException(failureError, {
+          tags: { source: "account_delete_side_effect_failure_transition" },
+          extra: { userId, sideEffectId: directClaim?.sideEffectId },
+        });
+      });
+    }
+    throw error;
   } finally {
     await releaseAccountDeletionLock(lock);
   }
@@ -1260,6 +1315,8 @@ export async function anonymizeUserAccountByClerkId(clerkId: string) {
   if (user.deletedAt) return { ok: true, alreadyDeleted: true };
 
   const blockers = await getAccountDeletionBlockers(user.id);
+  const adminRoleBlocker = getAccountDeletionAdminRoleBlocker(user.role);
+  if (adminRoleBlocker) blockers.unshift(adminRoleBlocker);
   if (blockers.length > 0) {
     await deferProviderDeletedAccountAnonymization({ userId: user.id, clerkId, blockers });
     return { ok: false, alreadyDeleted: false, blocked: true, blockers };

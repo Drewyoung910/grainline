@@ -64,6 +64,7 @@ import {
   isReviewedSuccessfulMigration,
 } from "./reviewed-manually-applied-migrations.mjs";
 import {
+  ACCOUNT_DELETION_SIDE_EFFECT_AUTHORITY,
   privateTableRlsActivation,
 } from "./private-table-rls-activation-catalog.mjs";
 import {
@@ -95,6 +96,11 @@ const ADMIN_AUDIT_RUNTIME_PRIVATE_FUNCTION_NAMES = Object.freeze(
 );
 
 export const REQUIRED_TABLE_PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE"];
+export const ACCOUNT_DELETION_SIDE_EFFECT_HARDENED_TABLE_PRIVILEGES = Object.freeze([
+  "SELECT",
+  "INSERT",
+  "DELETE",
+]);
 export const SERVICE_REFERENCE_TABLE_PRIVILEGES = Object.freeze({
   SiteConfig: Object.freeze(["SELECT"]),
   SystemAuditLog: Object.freeze(["SELECT", "INSERT"]),
@@ -1443,6 +1449,7 @@ export function collectAccountDeletionWorkerBoundaryIssues(state, inventory) {
   const issues = [];
   const active = accountDeletionSideEffectRlsActivationExpected(inventory);
   const forced = accountDeletionSideEffectRlsForceExpected(inventory);
+  const hardened = inventory?.adminAuditLogRlsActivationApplied === true;
   if (!state?.role_exists) {
     return ["account-deletion worker role does not exist"];
   }
@@ -1469,7 +1476,10 @@ export function collectAccountDeletionWorkerBoundaryIssues(state, inventory) {
   const actualTablePrivileges = sortedUnique(
     (state.table_privileges ?? []).map((value) => String(value).toUpperCase()),
   );
-  if (actualTablePrivileges.join(",") !== REQUIRED_TABLE_PRIVILEGES.slice().sort().join(",")) {
+  const expectedTablePrivileges = hardened
+    ? ACCOUNT_DELETION_SIDE_EFFECT_HARDENED_TABLE_PRIVILEGES
+    : REQUIRED_TABLE_PRIVILEGES;
+  if (actualTablePrivileges.join(",") !== expectedTablePrivileges.slice().sort().join(",")) {
     issues.push(
       `account-deletion worker table privileges drifted: ${actualTablePrivileges.join(",") || "none"}`,
     );
@@ -1494,7 +1504,12 @@ export function collectAccountDeletionWorkerBoundaryIssues(state, inventory) {
     if (!state.rls_enabled || Boolean(state.rls_forced) !== forced) {
       issues.push("AccountDeletionSideEffect activation posture drifted");
     }
-    if (Number(state.policy_count ?? 0) !== 1 || Number(state.exact_policy_count ?? 0) !== 1) {
+    const exactPolicy = hardened
+      ? Number(state.policy_count ?? 0) === 3
+        && Number(state.hardened_exact_policy_count ?? 0) === 3
+      : Number(state.policy_count ?? 0) === 1
+        && Number(state.exact_policy_count ?? 0) === 1;
+    if (!exactPolicy) {
       issues.push("AccountDeletionSideEffect exact worker policy drifted");
     }
   } else if (state.rls_enabled || state.rls_forced || Number(state.policy_count ?? 0) !== 0) {
@@ -1619,6 +1634,30 @@ export async function readAccountDeletionWorkerBoundaryState(client) {
           AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) = 'true'
           AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) = 'true')
         AS exact_policy_count,
+      (SELECT pg_catalog.count(*)::integer
+         FROM pg_catalog.pg_policy AS policy
+        WHERE policy.polrelid = (SELECT oid FROM target)
+          AND policy.polpermissive
+          AND policy.polroles = ARRAY[(SELECT oid FROM worker)]::oid[]
+          AND (
+            (policy.polname =
+               'AccountDeletionSideEffect_account_deletion_runtime_select'
+             AND policy.polcmd = 'r'
+             AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) = 'true'
+             AND policy.polwithcheck IS NULL)
+            OR
+            (policy.polname =
+               'AccountDeletionSideEffect_account_deletion_runtime_insert'
+             AND policy.polcmd = 'a'
+             AND policy.polqual IS NULL
+             AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) = $1)
+            OR
+            (policy.polname =
+               'AccountDeletionSideEffect_account_deletion_runtime_delete_done'
+             AND policy.polcmd = 'd'
+             AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) = $2
+             AND policy.polwithcheck IS NULL)
+          )) AS hardened_exact_policy_count,
       ARRAY(
         SELECT DISTINCT pg_catalog.upper(acl.privilege_type)
           FROM target
@@ -1725,7 +1764,10 @@ export async function readAccountDeletionWorkerBoundaryState(client) {
            AND acl.grantee = 0
            AND acl.privilege_type = 'EXECUTE')
         AS public_account_deletion_execute_count
-  `);
+  `, [
+    ACCOUNT_DELETION_SIDE_EFFECT_AUTHORITY.activatedPolicies[1].withCheck,
+    ACCOUNT_DELETION_SIDE_EFFECT_AUTHORITY.activatedPolicies[2].using,
+  ]);
   return result.rows[0] ?? {};
 }
 

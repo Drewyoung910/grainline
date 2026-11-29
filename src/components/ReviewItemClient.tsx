@@ -2,6 +2,7 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import RollingNumber from "@/components/RollingNumber";
 
@@ -36,12 +37,13 @@ export function HelpfulButton({
   const [voted, setVoted] = React.useState(initiallyVoted);
   const [loading, setLoading] = React.useState(false);
   const { toast } = useToast();
+  const router = useRouter();
 
   async function toggle() {
     if (loading) return;
     if (!signedIn) {
       if (typeof window !== "undefined" && window.location) {
-        window.location.href = `/sign-in?redirect_url=${encodeURIComponent(window.location.pathname + window.location.hash)}`;
+        router.push(`/sign-in?redirect_url=${encodeURIComponent(window.location.pathname + window.location.hash)}`);
       }
       return;
     }

@@ -13,6 +13,7 @@ import {
   privateTableFunctionExecuteRoles,
 } from "../scripts/private-table-preparation-catalog.mjs";
 import {
+  assertCompanionAuthority,
   assertPrivateTableRlsActivationFunctionBoundary,
   inspectPrivateTableRlsActivationProduction,
 } from "../scripts/private-table-rls-activation-production-inspect.mjs";
@@ -129,6 +130,35 @@ function tableRow(
   };
 }
 
+function companionTableRow(active, authority, overrides = {}) {
+  const privileges = active
+    ? authority.activatedPrivileges
+    : authority.predecessorPrivileges;
+  const policies = active
+    ? authority.activatedPolicies
+    : authority.predecessorPolicies;
+  return {
+    ...tableRow(false, {}, release, authority.table),
+    table_name: authority.table,
+    rls_enabled: true,
+    rls_forced: true,
+    policy_count: policies.length,
+    runtime_select: false,
+    runtime_insert: false,
+    runtime_update: false,
+    runtime_delete: false,
+    account_deletion_select: privileges.includes("SELECT"),
+    account_deletion_insert: privileges.includes("INSERT"),
+    account_deletion_update: privileges.includes("UPDATE"),
+    account_deletion_delete: privileges.includes("DELETE"),
+    account_deletion_any_column: true,
+    runtime_any_column: false,
+    non_owner_table_acl_count: privileges.length,
+    non_owner_column_acl_count: 0,
+    ...overrides,
+  };
+}
+
 function roleRows() {
   return [
     "grainline_account_deletion_runtime",
@@ -156,6 +186,21 @@ function policyRows(selectedRelease) {
     using: policy.using,
     with_check: policy.withCheck,
   }));
+}
+
+function companionPolicyRows(selectedRelease, active) {
+  const authority = selectedRelease.companionAuthority;
+  if (authority === undefined) return [];
+  return (active ? authority.activatedPolicies : authority.predecessorPolicies)
+    .map((policy) => ({
+      table_name: authority.table,
+      name: policy.name,
+      command: policy.command,
+      permissive: policy.permissive,
+      roles: [...policy.roles],
+      using: policy.using,
+      with_check: policy.withCheck,
+    }));
 }
 
 function functionRows(selectedRelease = release, selectedVerified = verified, active = false) {
@@ -189,6 +234,27 @@ function functionRows(selectedRelease = release, selectedVerified = verified, ac
         : retainedSourceByName.get(retained.name) ?? "retained source",
     });
   }
+  for (const replacement of (
+    selectedRelease.functionChanges.inPlaceReplacements ?? []
+  )) {
+    if (entries.some((entry) => (
+      entry.name === replacement.name && entry.arguments === replacement.arguments
+    ))) continue;
+    const source = selectedVerified.inPlacePredecessorSources?.get(replacement.name);
+    assert.equal(
+      typeof source,
+      "string",
+      `${replacement.name} external predecessor fixture is absent`,
+    );
+    entries.push({
+      name: replacement.name,
+      arguments: replacement.arguments,
+      executeRoles: [...replacement.executeRoles],
+      securityDefiner: replacement.securityDefiner,
+      volatility: replacement.volatility,
+      source,
+    });
+  }
   if (active) {
     for (const replacement of selectedRelease.functionChanges.replacements) {
       const index = entries.findIndex((entry) => (
@@ -207,11 +273,26 @@ function functionRows(selectedRelease = release, selectedVerified = verified, ac
         source: selectedVerified.activeFunctionSources.get(replacement.name),
       });
     }
+    for (const replacement of (
+      selectedRelease.functionChanges.inPlaceReplacements ?? []
+    )) {
+      const index = entries.findIndex((entry) => (
+        entry.name === replacement.name
+        && entry.arguments === replacement.arguments
+      ));
+      assert.notEqual(index, -1, `${replacement.name} predecessor fixture is absent`);
+      entries[index] = {
+        ...entries[index],
+        source: selectedVerified.activeFunctionSources.get(replacement.name),
+      };
+    }
     for (const addition of selectedRelease.functionChanges.additions) {
       entries.push({
         name: addition.name,
         arguments: addition.arguments,
         executeRoles: addition.executeRole === "none" ? [] : [addition.executeRole],
+        securityDefiner: addition.securityDefiner ?? true,
+        volatility: addition.volatility,
         source: selectedVerified.activeFunctionSources.get(addition.name),
       });
     }
@@ -245,7 +326,7 @@ function fakeClientClass({
   roleOverrides = {},
   selectedRelease = release,
   selectedVerified = verified,
-  policyRows = [],
+  policyRows: policyRowOverrides,
   functionOverrides = {},
 }) {
   return class FakeClient {
@@ -256,15 +337,25 @@ function fakeClientClass({
       const sql = String(statement);
       if (/^(?:BEGIN|COMMIT|ROLLBACK)/u.test(sql.trim())) return { rows: [] };
       if (sql.includes("current_database() AS database_name")) {
+        const selectedTables = selectedRelease.tables ?? [selectedRelease.table];
+        const inspectedTables = selectedRelease.companionAuthority === undefined
+          ? selectedTables
+          : [...selectedTables, selectedRelease.companionAuthority.table];
         return {
-          rows: (selectedRelease.tables ?? [selectedRelease.table]).map(
-            (tableName) => tableRow(
-              active,
-              tableOverrides[tableName] ?? tableOverrides,
-              selectedRelease,
-              tableName,
-            ),
-          ),
+          rows: inspectedTables.map((tableName) => (
+            tableName === selectedRelease.companionAuthority?.table
+              ? companionTableRow(
+                active,
+                selectedRelease.companionAuthority,
+                tableOverrides[tableName] ?? {},
+              )
+              : tableRow(
+                active,
+                tableOverrides[tableName] ?? tableOverrides,
+                selectedRelease,
+                tableName,
+              )
+          )),
         };
       }
       if (sql.includes("rolname, rolsuper, rolinherit")) {
@@ -284,7 +375,12 @@ function fakeClientClass({
         };
       }
       if (sql.includes("FROM pg_catalog.pg_policy AS policy")) {
-        return { rows: policyRows };
+        return {
+          rows: policyRowOverrides ?? [
+            ...(active ? policyRows(selectedRelease) : []),
+            ...companionPolicyRows(selectedRelease, active),
+          ],
+        };
       }
       if (sql.includes("procedure.prosrc AS source")) {
         return {
@@ -345,6 +441,74 @@ test("inspector proves ready and active states without row data", async () => {
   }
 });
 
+test("AdminAuditLog companion authority accepts only exact predecessor or activation", () => {
+  const selectedRelease = privateTableRlsActivation("admin_audit_log_v1");
+  const authority = selectedRelease.companionAuthority;
+  const posture = (active) => {
+    const privileges = active
+      ? authority.activatedPrivileges
+      : authority.predecessorPrivileges;
+    return {
+      rlsEnabled: true,
+      rlsForced: true,
+      policyCount: active ? 3 : 1,
+      runtimeSelect: false,
+      runtimeInsert: false,
+      runtimeUpdate: false,
+      runtimeDelete: false,
+      runtimeTruncate: false,
+      runtimeReferences: false,
+      runtimeTrigger: false,
+      staffSelect: false,
+      staffInsert: false,
+      staffUpdate: false,
+      staffDelete: false,
+      staffTruncate: false,
+      staffReferences: false,
+      staffTrigger: false,
+      accountDeletionSelect: true,
+      accountDeletionInsert: true,
+      accountDeletionUpdate: privileges.includes("UPDATE"),
+      accountDeletionDelete: true,
+      accountDeletionTruncate: false,
+      accountDeletionReferences: false,
+      accountDeletionTrigger: false,
+      publicSelect: false,
+      publicInsert: false,
+      publicUpdate: false,
+      publicDelete: false,
+      publicTruncate: false,
+      publicReferences: false,
+      publicTrigger: false,
+      runtimeAnyColumn: false,
+      staffAnyColumn: false,
+      accountDeletionAnyColumn: true,
+      publicAnyColumn: false,
+      nonOwnerTableAclCount: privileges.length,
+      nonOwnerColumnAclCount: 0,
+    };
+  };
+
+  assert.doesNotThrow(() => assertCompanionAuthority(
+    posture(false),
+    companionPolicyRows(selectedRelease, false),
+    authority,
+    false,
+  ));
+  assert.doesNotThrow(() => assertCompanionAuthority(
+    posture(true),
+    companionPolicyRows(selectedRelease, true),
+    authority,
+    true,
+  ));
+  assert.throws(() => assertCompanionAuthority(
+    { ...posture(true), accountDeletionUpdate: true },
+    companionPolicyRows(selectedRelease, true),
+    authority,
+    true,
+  ), /accountDeletionUpdate drifted/u);
+});
+
 test("inspector proves exact owner policies and ReviewVote function transitions", async () => {
   for (const selectedReleaseId of ["favorite_v1", "review_vote_v1"]) {
     const selectedRelease = privateTableRlsActivation(selectedReleaseId);
@@ -383,10 +547,10 @@ test("inspector proves exact owner policies and ReviewVote function transitions"
       assert.equal(active.policies.length, selectedRelease.policies.length);
       assert.equal(
         active.functions.length,
-        selectedRelease.preparation.functions.length
-          + selectedRelease.functionChanges.retained.length
-          + selectedRelease.functionChanges.replacements.length
-          + selectedRelease.functionChanges.additions.length,
+	        selectedRelease.preparation.functions.length
+	          + selectedRelease.functionChanges.retained.length
+	          + selectedRelease.functionChanges.replacements.length
+	          + selectedRelease.functionChanges.additions.length,
       );
     } finally {
       rmSync(directory, { recursive: true, force: true });

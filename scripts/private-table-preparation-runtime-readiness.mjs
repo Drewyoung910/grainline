@@ -10,6 +10,9 @@ import {
   verifyPrivateTablePreparationSource,
 } from "./private-table-preparation-catalog.mjs";
 import {
+  verifyPrivateTableRlsActivationSource,
+} from "./private-table-rls-activation-catalog.mjs";
+import {
   assertVercelRuntimeDatabaseIsolation,
 } from "./guard-runtime-db-env.mjs";
 import { postgresChannelBindingClientOptions } from "./postgres-url-safety.mjs";
@@ -60,13 +63,35 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
         process.cwd(),
         privateTableRuntimeReadinessMigrationOverride(releaseId),
       );
+      const activated = releaseId === "admin_audit_log_v1"
+        ? verifyPrivateTableRlsActivationSource(releaseId, process.cwd())
+        : undefined;
       for (const entry of verified.release.functions) {
         for (const executeRole of privateTableFunctionExecuteRoles(entry)) {
           if (executeRole !== "runtime" && executeRole !== "staff") continue;
+          const preparationSourceSha256 = sourceSha256(
+            verified.functionSources.get(entry.name),
+          );
+          const activatedSource = activated?.activeFunctionSources.get(entry.name);
+          const sourceSha256s = Object.freeze([
+            ...new Set([
+              preparationSourceSha256,
+              ...(activatedSource === undefined
+                ? []
+                : [sourceSha256(activatedSource)]),
+            ]),
+          ]);
           const readiness = Object.freeze({
             identity: `${entry.name}(${entry.arguments})`,
             executeRole,
-            sourceSha256: sourceSha256(verified.functionSources.get(entry.name)),
+            sourceSha256: preparationSourceSha256,
+            sourceSha256s,
+            sourceSha256ByGeneration: activatedSource === undefined
+              ? undefined
+              : Object.freeze({
+                preparation: preparationSourceSha256,
+                activated: sourceSha256(activatedSource),
+              }),
           });
           latestByRoleAndIdentity.set(
             `${readiness.executeRole}\u0000${readiness.identity}`,
@@ -99,6 +124,7 @@ export function collectPrivateTableRuntimeReadinessIssues(
   const expectedByIdentity = new Map(
     expectedFunctions.map((entry) => [entry.identity, entry]),
   );
+  const observedGenerations = new Set();
   if (values.length !== expectedFunctions.length) {
     issues.push("private-table function inventory is not exact");
   }
@@ -121,12 +147,25 @@ export function collectPrivateTableRuntimeReadinessIssues(
     if (row?.function_exists !== true || row?.function_execute !== true) {
       issues.push(`${identity} is absent or not executable`);
     }
-    if (
-      typeof row?.source !== "string"
-      || sourceSha256(row.source) !== expected.sourceSha256
-    ) {
+    const observedSourceSha256 = typeof row?.source === "string"
+      ? sourceSha256(row.source)
+      : undefined;
+    if (observedSourceSha256 === undefined
+      || !(expected.sourceSha256s ?? [expected.sourceSha256]).includes(
+        observedSourceSha256,
+      )) {
       issues.push(`${identity} body drifted`);
+    } else if (expected.sourceSha256ByGeneration !== undefined) {
+      if (observedSourceSha256 === expected.sourceSha256ByGeneration.preparation) {
+        observedGenerations.add("preparation");
+      }
+      if (observedSourceSha256 === expected.sourceSha256ByGeneration.activated) {
+        observedGenerations.add("activated");
+      }
     }
+  }
+  if (observedGenerations.size > 1) {
+    issues.push("AdminAuditLog function body generation is not coherent");
   }
   for (const identity of expectedByIdentity.keys()) {
     issues.push(`missing required function ${identity}`);

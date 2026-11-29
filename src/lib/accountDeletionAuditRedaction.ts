@@ -44,12 +44,72 @@ function auditJsonValuesEqual(left: AuditJsonValue, right: AuditJsonValue): bool
   return false;
 }
 
+function collapseChangedAccountDeletionMarkerStrings(
+  before: AuditJsonValue | undefined,
+  after: AuditJsonValue,
+  beforePresent: boolean,
+): AuditJsonValue {
+  if (beforePresent && auditJsonValuesEqual(before as AuditJsonValue, after)) {
+    return after;
+  }
+  if (typeof after === "string") {
+    return after.includes(ACCOUNT_DELETION_AUDIT_REDACTION)
+      ? ACCOUNT_DELETION_AUDIT_REDACTION
+      : after;
+  }
+  if (Array.isArray(after)) {
+    const beforeArray = beforePresent && Array.isArray(before) ? before : undefined;
+    return after.map((child, index) => collapseChangedAccountDeletionMarkerStrings(
+      beforeArray?.[index],
+      child,
+      beforeArray !== undefined && index < beforeArray.length,
+    ));
+  }
+  if (after && typeof after === "object") {
+    const beforeObject = beforePresent && before && typeof before === "object"
+      && !Array.isArray(before)
+      ? before
+      : undefined;
+    return Object.fromEntries(
+      Object.entries(after).map(([key, child]) => [
+        key,
+        collapseChangedAccountDeletionMarkerStrings(
+          beforeObject?.[key],
+          child,
+          beforeObject !== undefined && Object.hasOwn(beforeObject, key),
+        ),
+      ]),
+    );
+  }
+  return after;
+}
+
 export function buildAccountDeletionAuditJsonPatches(
   before: AuditJsonValue,
   after: AuditJsonValue,
   path: string[] = [],
 ): AuditJsonPatch[] {
   if (auditJsonValuesEqual(before, after)) return [];
+
+  if (
+    path.length === 0
+    && after && typeof after === "object" && !Array.isArray(after)
+    && Object.keys(after).length === 2
+    && Object.hasOwn(after, "value")
+    && after.redactedForAccountDeletion === true
+  ) {
+    return [{
+      path,
+      value: {
+        value: collapseChangedAccountDeletionMarkerStrings(
+          before,
+          after.value as AuditJsonValue,
+          true,
+        ),
+        redactedForAccountDeletion: true,
+      },
+    }];
+  }
 
   if (Array.isArray(before) && Array.isArray(after) && before.length === after.length) {
     return before.flatMap((value, index) =>
@@ -65,7 +125,12 @@ export function buildAccountDeletionAuditJsonPatches(
     && !Array.isArray(before) && !Array.isArray(after)
   ) {
     return Object.entries(after).flatMap(([key, value]) => {
-      if (!Object.hasOwn(before, key)) return [{ path: [...path, key], value }];
+      if (!Object.hasOwn(before, key)) {
+        return [{
+          path: [...path, key],
+          value: collapseChangedAccountDeletionMarkerStrings(undefined, value, false),
+        }];
+      }
       return buildAccountDeletionAuditJsonPatches(
         before[key] as AuditJsonValue,
         value,
@@ -74,7 +139,10 @@ export function buildAccountDeletionAuditJsonPatches(
     });
   }
 
-  return [{ path, value: after }];
+  return [{
+    path,
+    value: collapseChangedAccountDeletionMarkerStrings(before, after, true),
+  }];
 }
 
 function normalizeNeedles(values: Iterable<string | null | undefined>) {
