@@ -208,6 +208,10 @@ test("catalog byte-seals AdminAuditLog and every FORCE-crossing authority", () =
   );
   const completion = audit.functionChanges.inPlaceReplacements[0];
   assert.deepEqual(completion.executeRoles, ["account_deletion"]);
+  assert.equal(
+    completion.predecessorMigrationPathEnv,
+    "ACCOUNT_DELETION_CLAIM_FENCE_PREPARATION_MIGRATION_PATH",
+  );
   assert.match(completion.predecessorMigrationSha256, /^[0-9a-f]{64}$/u);
   assert.match(completion.predecessorSourceSha256, /^[0-9a-f]{64}$/u);
   assert.equal(
@@ -217,6 +221,64 @@ test("catalog byte-seals AdminAuditLog and every FORCE-crossing authority", () =
   assert.equal(source.activeFunctionSources.has(completion.name), true);
   assert.equal(source.migrationDigest, audit.migrationSha256);
   assert.equal(source.rollbackDigest, audit.rollbackSha256);
+});
+
+test("AdminAuditLog source verification follows staged paths outside the checkout", () => {
+  const audit = verifyPrivateTableRlsActivationSource("admin_audit_log_v1");
+  const completion = audit.release.functionChanges.inPlaceReplacements[0];
+  const predecessorPath = path.resolve(
+    process.env[completion.predecessorMigrationPathEnv]?.trim()
+      || completion.predecessorMigrationPath,
+  );
+  const isolatedRoot = mkdtempSync(
+    path.join(tmpdir(), "grainline-admin-audit-staged-"),
+  );
+  const isolatedRollbackPath = path.join(
+    isolatedRoot,
+    audit.release.rollbackPath,
+  );
+  const staged = {
+    ADMIN_AUDIT_LOG_PREPARATION_MIGRATION_PATH:
+      audit.preparation.migrationPath,
+    ADMIN_AUDIT_LOG_RLS_ACTIVATION_MIGRATION_PATH:
+      audit.migrationPath,
+    ACCOUNT_DELETION_CLAIM_FENCE_PREPARATION_MIGRATION_PATH:
+      predecessorPath,
+  };
+  const previous = new Map();
+
+  try {
+    mkdirSync(path.dirname(isolatedRollbackPath), { recursive: true });
+    copyFileSync(audit.rollbackPath, isolatedRollbackPath);
+    for (const [name, value] of Object.entries(staged)) {
+      previous.set(name, process.env[name]);
+      process.env[name] = value;
+    }
+
+    const isolated = verifyPrivateTableRlsActivationSource(
+      "admin_audit_log_v1",
+      isolatedRoot,
+    );
+    assert.equal(
+      isolated.preparation.migrationPath,
+      staged.ADMIN_AUDIT_LOG_PREPARATION_MIGRATION_PATH,
+    );
+    assert.equal(
+      isolated.migrationPath,
+      staged.ADMIN_AUDIT_LOG_RLS_ACTIVATION_MIGRATION_PATH,
+    );
+    assert.equal(
+      isolated.inPlacePredecessorSources.get(completion.name),
+      audit.inPlacePredecessorSources.get(completion.name),
+    );
+  } finally {
+    for (const name of Object.keys(staged)) {
+      const value = previous.get(name);
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(isolatedRoot, { recursive: true, force: true });
+  }
 });
 
 test("batch source verification prefers each release's staged paths", () => {

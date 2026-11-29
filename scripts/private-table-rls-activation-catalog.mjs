@@ -521,6 +521,8 @@ export const PRIVATE_TABLE_RLS_ACTIVATIONS = Object.freeze({
           volatility: "v",
           predecessorMigrationPath:
             "prisma/migrations/20261011170000_prepare_account_deletion_side_effect_claim_fence/migration.sql",
+          predecessorMigrationPathEnv:
+            "ACCOUNT_DELETION_CLAIM_FENCE_PREPARATION_MIGRATION_PATH",
           predecessorMigrationSha256:
             "2b79282ad52c8f4f5c417eebeb1593b157bd66b8fd66d792185865383e1f5924",
           predecessorSourceSha256:
@@ -659,6 +661,13 @@ function migrationPathOverride(releaseId, envByRelease, genericEnvName) {
   return configured.endsWith("/migration.sql")
     ? configured
     : `${configured}/migration.sql`;
+}
+
+function externalPredecessorMigrationPath(change) {
+  const configured = change.predecessorMigrationPathEnv === undefined
+    ? undefined
+    : process.env[change.predecessorMigrationPathEnv]?.trim();
+  return configured || change.predecessorMigrationPath;
 }
 
 export function privateTablePreparationMigrationOverride(releaseId) {
@@ -1146,6 +1155,10 @@ export function verifyPrivateTableRlsActivationSource(
     if (predecessorSource === undefined) {
       if (
         typeof change.predecessorMigrationPath !== "string"
+        || (
+          change.predecessorMigrationPathEnv !== undefined
+          && !/^[A-Z][A-Z0-9_]+$/u.test(change.predecessorMigrationPathEnv)
+        )
         || !/^[0-9a-f]{64}$/u.test(change.predecessorMigrationSha256 ?? "")
         || !/^[0-9a-f]{64}$/u.test(change.predecessorSourceSha256 ?? "")
         || !Array.isArray(change.executeRoles)
@@ -1160,7 +1173,7 @@ export function verifyPrivateTableRlsActivationSource(
       }
       const predecessorArtifact = artifact(
         rootDir,
-        change.predecessorMigrationPath,
+        externalPredecessorMigrationPath(change),
         change.predecessorMigrationSha256,
         `${change.name} predecessor migration`,
       );

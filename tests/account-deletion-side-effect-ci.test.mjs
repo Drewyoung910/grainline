@@ -38,6 +38,8 @@ test("AccountDeletionSideEffect claim-fence is isolated until every predecessor 
 
   assert.ok(workflow.indexOf(verify) < workflow.indexOf(isolate));
   assert.ok(workflow.indexOf(isolate) < workflow.indexOf("Verify accumulated User access source package"));
+  assert.ok(workflow.indexOf(isolate) < workflow.indexOf("      - name: Tests\n"));
+  assert.ok(workflow.indexOf("      - name: Tests\n") < workflow.indexOf(restore));
   assert.ok(workflow.indexOf(restore) > workflow.indexOf("Audit runtime grants after Clerk webhook event authority"));
   assert.ok(workflow.indexOf(restore) < workflow.indexOf(reverify));
   assert.ok(workflow.indexOf(reverify) < workflow.indexOf(applyPreparation));
@@ -53,6 +55,16 @@ test("AccountDeletionSideEffect claim-fence is isolated until every predecessor 
     assert.ok(step(isolate).includes(migration), `${isolate}: ${migration}`);
     assert.ok(step(restore).includes(migration), `${restore}: ${migration}`);
   }
+  assert.match(
+    step(isolate),
+    new RegExp(
+      `ACCOUNT_DELETION_CLAIM_FENCE_PREPARATION_MIGRATION_PATH=\\$holding/${preparation}/migration\\.sql`,
+    ),
+  );
+  assert.match(
+    step(restore),
+    /ACCOUNT_DELETION_CLAIM_FENCE_PREPARATION_MIGRATION_PATH=/u,
+  );
   for (const file of packageTests) {
     assert.ok(step(verify).includes(file), `${verify}: ${file}`);
     assert.ok(step(isolate).includes(file), `${isolate}: ${file}`);

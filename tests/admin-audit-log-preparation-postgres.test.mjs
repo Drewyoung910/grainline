@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { PGlite } from "@electric-sql/pglite";
+import { adminAuditLogActivationMigrationPath } from "./helpers/admin-audit-log-activation-migration-path.mjs";
 import { adminAuditLogPreparationMigrationPath } from "./helpers/admin-audit-log-preparation-migration-path.mjs";
 
 const migration = readFileSync(
@@ -15,7 +16,7 @@ const rollback = readFileSync(
   "utf8",
 );
 const activationMigration = readFileSync(
-  "prisma/migrations/20261102020000_activate_admin_audit_log_rls/migration.sql",
+  adminAuditLogActivationMigrationPath(),
   "utf8",
 );
 const activationRollback = readFileSync(

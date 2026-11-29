@@ -16,6 +16,7 @@ import {
 import {
   REVIEWED_MANUALLY_APPLIED_MIGRATIONS,
 } from "../scripts/reviewed-manually-applied-migrations.mjs";
+import { adminAuditLogActivationMigrationPath } from "./helpers/admin-audit-log-activation-migration-path.mjs";
 
 const releaseId = "admin_audit_log_v1";
 
@@ -164,7 +165,7 @@ test("AdminAuditLog activation seals the table, trigger, and every function", ()
 
 test("AdminAuditLog activation admits only monotonic JSON redaction transitions", async () => {
   const migration = readFileSync(
-    "prisma/migrations/20261102020000_activate_admin_audit_log_rls/migration.sql",
+    adminAuditLogActivationMigrationPath(),
     "utf8",
   );
   const functionStart = migration.indexOf(
@@ -274,7 +275,7 @@ test("AdminAuditLog activation admits only monotonic JSON redaction transitions"
 
 test("generic completion cannot erase an unapplied audit-redaction plan", async () => {
   const migration = readFileSync(
-    "prisma/migrations/20261102020000_activate_admin_audit_log_rls/migration.sql",
+    adminAuditLogActivationMigrationPath(),
     "utf8",
   );
   const functionStart = migration.indexOf(
@@ -383,7 +384,7 @@ test("generic completion cannot erase an unapplied audit-redaction plan", async 
 
 test("AdminAuditLog redaction functions do not shadow metadata patch aliases", () => {
   const migration = readFileSync(
-    "prisma/migrations/20261102020000_activate_admin_audit_log_rls/migration.sql",
+    adminAuditLogActivationMigrationPath(),
     "utf8",
   );
   assert.doesNotMatch(migration, /\bpatch record;/u);
@@ -395,10 +396,6 @@ test("AdminAuditLog redaction functions do not shadow metadata patch aliases", (
 test("AdminAuditLog rollback restores predecessor CRUD before disabling RLS", () => {
   const verified = verifyPrivateTableRlsActivationSource(releaseId);
   const rollback = readFileSync(verified.rollbackPath, "utf8");
-  const predecessor = readFileSync(
-    "prisma/migrations/20261011170000_prepare_account_deletion_side_effect_claim_fence/migration.sql",
-    "utf8",
-  );
   const grant = rollback.indexOf(
     'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."AdminAuditLog"',
   );
@@ -431,8 +428,7 @@ test("AdminAuditLog rollback restores predecessor CRUD before disabling RLS", ()
       rollback,
       "grainline_account_deletion_side_effect_complete",
     ),
-    functionSourceFromMigration(
-      predecessor,
+    verified.inPlacePredecessorSources.get(
       "grainline_account_deletion_side_effect_complete",
     ),
   );

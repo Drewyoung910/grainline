@@ -921,6 +921,7 @@ jobs:
           do
             mv "prisma/migrations/$migration" "$holding/$migration"
           done
+          echo "ACCOUNT_DELETION_CLAIM_FENCE_PREPARATION_MIGRATION_PATH=$holding/20261011170000_prepare_account_deletion_side_effect_claim_fence/migration.sql" >> "$GITHUB_ENV"
           for test_file in \
             tests/account-deletion-side-effect-ci.test.mjs \
             tests/account-deletion-side-effect-activation-postgres.test.mjs \
@@ -6251,6 +6252,7 @@ jobs:
           do
             mv "$holding/$migration" "prisma/migrations/$migration"
           done
+          echo "ACCOUNT_DELETION_CLAIM_FENCE_PREPARATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
           for test_file in \
             account-deletion-side-effect-ci.test.mjs \
             account-deletion-side-effect-activation-postgres.test.mjs \
