@@ -1646,6 +1646,13 @@ describe("database grant inventory guardrails", () => {
         false,
       );
       assert.equal(
+        runtimePrivateFunctionNames(adminAuditLogPreparedInventory).includes(
+          "grainline_admin_audit_redaction_json_transition_safe",
+        ),
+        false,
+        "the activation-only helper must not be classified before activation",
+      );
+      assert.equal(
         adminAuditLogRlsActivationExpected(adminAuditLogActivatedInventory),
         true,
       );
@@ -1665,6 +1672,13 @@ describe("database grant inventory guardrails", () => {
           adminAuditLogActivatedInventory,
         ).includes(ADMIN_AUDIT_LOG_TABLE),
         true,
+      );
+      assert.equal(
+        runtimePrivateFunctionNames(adminAuditLogActivatedInventory).includes(
+          "grainline_admin_audit_redaction_json_transition_safe",
+        ),
+        true,
+        "the grant audit must keep the activation-only helper private",
       );
       assert.deepEqual(collectPolicylessServiceRlsIssues([{
         table_name: ADMIN_AUDIT_LOG_TABLE,

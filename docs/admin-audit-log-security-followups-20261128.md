@@ -6,6 +6,8 @@ This audit was performed in the isolated checkout `/private/tmp/grainline-commis
 
 The pass covered the AdminAuditLog/account-deletion implementation, its SQL migration and rollback, activation catalogs and inspectors, runtime provisioning/grant audit, application deletion entrypoints, and the repository test/security guardrails. Dependencies were installed in the isolated checkout with `npm ci --ignore-scripts --prefer-offline`.
 
+The final grant-audit correction was prepared from exact pushed head `3020f2db2c0af56fed6231a0fe7bb956ac014ce1` in a fresh isolated worktree after the earlier isolated checkout unexpectedly presented 47 tracked deletions. The earlier checkout was left untouched, and no unexplained deletion was incorporated into this candidate.
+
 `npm audit fix --ignore-scripts` safely updated the compatible dependency set, including Next 16.4.6 and the vulnerable XML parser chain. Seven moderate advisories remain in transitive Sentry `glob`/`minimatch` and Tailwind Typography's exact `postcss-selector-parser` dependency; npm proposes a Sentry 11 major upgrade and a Typography version change. Those upgrades were not forced into this security-sensitive RLS candidate without compatibility evidence.
 
 ## Scan evidence and limitations
@@ -52,6 +54,8 @@ The final repository-wide `npm test` rerun completed 3,858 suites / 7,130 tests 
 10. The new private validator initially was absent from the runtime grant inventory and provisioning contract. The inventory now includes its exact identity and public-revoke count, while provisioning explicitly revokes it from PUBLIC and restricted runtime/staff/deletion roles. This caught and fixed the only failure in the focused grant-inventory suite.
 
 11. The whole-repository lint pass found five internal navigations implemented with `window.location.href` in client components. They now use the App Router's `useRouter().push()` for in-app redirects, preserving client navigation and removing all five warnings.
+
+12. The final Production-build grant audit treated the activation-only JSON transition helper as a runtime API because the private-function set was derived only from the preparation catalog. The audit now derives activation-only private helpers from the sealed activation catalog and applies them only after that activation is present. The helper remains direct-call denied; no migration or ACL was broadened.
 
 ## Verification after fixes
 
@@ -108,14 +112,22 @@ The final repository-wide `npm test` rerun completed 3,858 suites / 7,130 tests 
   paths. The catalog and tests now consume the exact staged paths, still verify
   every pinned digest, clear the claim-fence override after restoration, and
   include both workflow-order assertions and a temp-root staged-source proof.
+  The sixth exact-head run `46221069715` initially hit a transient PGlite WASM
+  initialization failure: zero tests failed and nine were cancelled from the
+  hook, while the relevant blobs were byte-identical and the focused local
+  path passed. Retrying the same SHA cleared that step, the full test suite,
+  lint, and 830 protected gates. Its final pre-build grant audit then exposed
+  the activation-only private-helper classification gap described above. The
+  correction preserves the catalog's owner-only helper posture instead of
+  granting runtime execution.
 - Activation SHA-256: `6e1f00ae7fb10d64ee67d65804bd8400e08b1468db6855913faddf43a27ecc6b`.
 - Rollback SHA-256: `cf5e26d9ba81997239c186721d7c477a562cdbf48d663d837f281ae88727706f`.
 
 ## Remaining release gates
 
-At recording time, this source candidate still required an exact-main rebase,
-source review, and exact-head CI before merge. Source readiness does not grant
-operational authority. Any later AdminAuditLog activation still requires fresh
+At recording time, this source candidate still required a new exact-head CI
+run, source review, and green mergeability before merge. Source readiness does
+not grant operational authority. Any later AdminAuditLog activation still requires fresh
 preparation/inspection evidence, deployment-skew closure, and the protected
 activation workflow's separate Production authorization. The AdminAuditLog
 Production migration boundary remains untouched by this audit.

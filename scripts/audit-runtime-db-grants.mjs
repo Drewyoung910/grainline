@@ -174,6 +174,13 @@ const COMMISSION_DOMAIN_RLS_ACTIVATION_RELEASE =
   privateTableRlsActivation("commission_domain_v1");
 const ADMIN_AUDIT_LOG_RLS_ACTIVATION_RELEASE =
   privateTableRlsActivation("admin_audit_log_v1");
+const ADMIN_AUDIT_ACTIVATION_RUNTIME_PRIVATE_FUNCTION_NAMES = Object.freeze(
+  ADMIN_AUDIT_LOG_RLS_ACTIVATION_RELEASE.functionChanges.additions
+    .filter(
+      (entry) => !privateTableFunctionExecuteRoles(entry).includes("runtime"),
+    )
+    .map((entry) => entry.name),
+);
 export const ADMIN_AUDIT_LOG_PREPARATION_MIGRATION =
   ADMIN_AUDIT_LOG_PREPARATION.migration;
 export const ADMIN_AUDIT_LOG_PREPARATION_MIGRATION_SHA256 =
@@ -2063,6 +2070,7 @@ export function runtimePrivateFunctionNames(inventory) {
   const adminAuditPrepared = (inventory?.functions ?? []).includes(
     "grainline_admin_audit_append",
   );
+  const adminAuditActivated = adminAuditLogRlsActivationExpected(inventory);
   if (
     !directUploadActivated
     && !reservationActivated
@@ -2074,6 +2082,7 @@ export function runtimePrivateFunctionNames(inventory) {
     && !blockActivated
     && !commissionDomainActivated
     && !adminAuditPrepared
+    && !adminAuditActivated
   ) {
     return [...RUNTIME_PRIVATE_FUNCTIONS];
   }
@@ -2111,6 +2120,9 @@ export function runtimePrivateFunctionNames(inventory) {
       : []),
     ...(adminAuditPrepared
       ? ADMIN_AUDIT_RUNTIME_PRIVATE_FUNCTION_NAMES
+      : []),
+    ...(adminAuditActivated
+      ? ADMIN_AUDIT_ACTIVATION_RUNTIME_PRIVATE_FUNCTION_NAMES
       : []),
   ]);
 }
