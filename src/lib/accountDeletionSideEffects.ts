@@ -17,6 +17,8 @@ import {
   applyAdminAuditLogAccountDeletionRedaction,
   applyLegacyAdminAuditLogAccountDeletionRedaction,
 } from "@/lib/adminAuditLogAccess";
+import { assertAccountDeletionUserNotAdmin } from "@/lib/accountDeletionAdminGuard";
+import { getUserAccountDeletionPreflight } from "@/lib/userAccountDeletionAccess";
 
 export const ACCOUNT_DELETION_SIDE_EFFECT_STATUS = {
   PENDING: "PENDING",
@@ -221,6 +223,22 @@ async function failAccountDeletionSideEffect(
   return String(result);
 }
 
+export function failClaimedAccountDeletionSideEffect(
+  id: string,
+  claimGeneration: bigint,
+  claimToken: string,
+  error: unknown,
+  client: AccountDeletionSideEffectDb = getAccountDeletionSideEffectClient(),
+) {
+  return failAccountDeletionSideEffect(
+    id,
+    claimGeneration,
+    claimToken,
+    sanitizeSideEffectError(error),
+    client,
+  );
+}
+
 function isUniqueConstraintError(error: unknown) {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
@@ -395,6 +413,68 @@ function payloadObject(payload: Prisma.JsonValue): Record<string, unknown> {
     : {};
 }
 
+function emptyJsonObject(value: Prisma.JsonValue) {
+  return Boolean(
+    value
+    && typeof value === "object"
+    && !Array.isArray(value)
+    && Object.keys(value).length === 0,
+  );
+}
+
+async function assertStripeRejectAccountNotAdmin(effect: {
+  userId: string;
+}) {
+  const client = getAccountDeletionSideEffectClient();
+  const localAnonymize = await client.accountDeletionSideEffect.findUnique({
+    where: { dedupKey: `account-delete:local:${effect.userId}` },
+    select: {
+      id: true,
+      userId: true,
+      kind: true,
+      dedupKey: true,
+      payload: true,
+      status: true,
+      claimGeneration: true,
+      claimToken: true,
+    },
+  });
+  if (
+    !localAnonymize
+    || localAnonymize.userId !== effect.userId
+    || localAnonymize.kind !== ACCOUNT_DELETION_SIDE_EFFECT_KIND.LOCAL_ANONYMIZE
+    || localAnonymize.dedupKey !== `account-delete:local:${effect.userId}`
+    || !emptyJsonObject(localAnonymize.payload)
+  ) {
+    throw new Error("Stripe rejection lacks an authorized local anonymization source");
+  }
+
+  // A completed parent crossed the locked in-transaction ADMIN check before
+  // anonymization. Until then, only a live exact parent claim can expose the
+  // current Clerk id through the existing claim-bound preflight authority.
+  if (localAnonymize.status === ACCOUNT_DELETION_SIDE_EFFECT_STATUS.DONE) return;
+  if (
+    localAnonymize.status !== ACCOUNT_DELETION_SIDE_EFFECT_STATUS.PROCESSING
+    || localAnonymize.claimGeneration < 1n
+    || typeof localAnonymize.claimToken !== "string"
+  ) {
+    throw new Error("Stripe rejection cannot verify the current account role");
+  }
+  const account = await getUserAccountDeletionPreflight(
+    prisma,
+    localAnonymize.id,
+    localAnonymize.claimGeneration,
+    localAnonymize.claimToken,
+  );
+  if (account.userId !== effect.userId) {
+    throw new Error("Stripe rejection account source changed");
+  }
+  await assertAccountDeletionUserNotAdmin(prisma, {
+    userId: effect.userId,
+    clerkId: account.clerkId,
+  });
+}
+
 async function performAccountDeletionSideEffect(effect: {
   id: string;
   userId: string;
@@ -423,6 +503,7 @@ async function performAccountDeletionSideEffect(effect: {
     if (typeof payload.stripeAccountId !== "string") {
       throw new Error("Missing Stripe account id for account deletion side effect");
     }
+    await assertStripeRejectAccountNotAdmin(effect);
     await stripe.accounts.reject(payload.stripeAccountId, { reason: "other" });
     const cleared = await clearSellerAccountDeletionReconciliation(prisma, {
       userId: effect.userId,
@@ -531,12 +612,11 @@ export async function processAccountDeletionSideEffect(id: string) {
     );
     return completion === "completed" || completion === "already_completed";
   } catch (error) {
-    const lastError = sanitizeSideEffectError(error);
-    await failAccountDeletionSideEffect(
+    await failClaimedAccountDeletionSideEffect(
       effect.id,
       effect.claimGeneration,
       effect.claimToken,
-      lastError,
+      error,
     );
     Sentry.captureException(error, {
       tags: { source: "account_delete_side_effect", kind: effect.kind },

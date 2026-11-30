@@ -168,12 +168,7 @@ function assertActivePosture(posture, release, tableName) {
   );
 }
 
-function assertPolicies(rows, release, active, tableName) {
-  const expected = active
-    ? release.policies.filter(
-      (policy) => (policy.table ?? release.table) === tableName,
-    )
-    : [];
+function assertPolicySet(rows, expected) {
   assert.equal(rows.length, expected.length, "policy row count drifted");
   const expectedByName = new Map(expected.map((policy) => [policy.name, policy]));
   for (const row of rows) {
@@ -187,6 +182,48 @@ function assertPolicies(rows, release, active, tableName) {
     expectedByName.delete(row.name);
   }
   assert.equal(expectedByName.size, 0, "reviewed policy is absent");
+}
+
+function assertPolicies(rows, release, active, tableName) {
+  assertPolicySet(
+    rows,
+    active
+      ? release.policies.filter(
+        (policy) => (policy.table ?? release.table) === tableName,
+      )
+      : [],
+  );
+}
+
+export function assertCompanionAuthority(posture, policyRows, authority, active) {
+  const expectedPrivileges = active
+    ? authority.activatedPrivileges
+    : authority.predecessorPrivileges;
+  const expectedPolicies = active
+    ? authority.activatedPolicies
+    : authority.predecessorPolicies;
+  assert.equal(posture.rlsEnabled, true, "companion RLS is not enabled");
+  assert.equal(posture.rlsForced, true, "companion RLS is not forced");
+  assert.equal(posture.policyCount, expectedPolicies.length, "companion policy count drifted");
+  assertRolePrivileges(posture, "runtime", []);
+  assertRolePrivileges(posture, "staff", []);
+  assertRolePrivileges(posture, "accountDeletion", expectedPrivileges);
+  assertRolePrivileges(posture, "public", []);
+  assert.equal(posture.runtimeAnyColumn, false, "companion runtime column authority remains");
+  assert.equal(posture.staffAnyColumn, false, "companion staff column authority remains");
+  assert.equal(
+    posture.accountDeletionAnyColumn,
+    true,
+    "companion account-deletion column authority is absent",
+  );
+  assert.equal(posture.publicAnyColumn, false, "companion PUBLIC column authority remains");
+  assert.equal(
+    posture.nonOwnerTableAclCount,
+    expectedPrivileges.length,
+    "companion non-owner table ACL drifted",
+  );
+  assert.equal(posture.nonOwnerColumnAclCount, 0, "companion column ACL drifted");
+  assertPolicySet(policyRows, expectedPolicies);
 }
 
 function assertRestrictedRole(row, name) {
@@ -224,6 +261,27 @@ function expectedFunctions(verified, active) {
     `${entry.name}(${entry.arguments})`,
     entry,
   ]));
+  for (const replacement of (
+    verified.release.functionChanges.inPlaceReplacements ?? []
+  )) {
+    const identity = `${replacement.name}(${replacement.arguments})`;
+    if (entryByIdentity.has(identity)) continue;
+    const predecessor = {
+      name: replacement.name,
+      arguments: replacement.arguments,
+      executeRoles: [...replacement.executeRoles],
+      securityDefiner: replacement.securityDefiner,
+      volatility: replacement.volatility,
+      source: verified.inPlacePredecessorSources.get(replacement.name),
+    };
+    assert.equal(
+      typeof predecessor.source,
+      "string",
+      `${replacement.name} external predecessor is absent`,
+    );
+    entries.push(predecessor);
+    entryByIdentity.set(identity, predecessor);
+  }
   for (const successor of verified.release.reviewedSuccessorFunctions ?? []) {
     const identity = `${successor.name}(${successor.arguments})`;
     const existing = entryByIdentity.get(identity);
@@ -273,11 +331,28 @@ function expectedFunctions(verified, active) {
         source: verified.activeFunctionSources.get(replacement.name),
       });
     }
+    for (const replacement of (
+      verified.release.functionChanges.inPlaceReplacements ?? []
+    )) {
+      const index = entries.findIndex((entry) => (
+        entry.name === replacement.name
+        && entry.arguments === replacement.arguments
+      ));
+      assert.notEqual(index, -1, `${replacement.name} predecessor is absent`);
+      entries[index] = {
+        ...entries[index],
+        source: verified.activeFunctionSources.get(replacement.name),
+        sourceMd5: undefined,
+        sourceSha256: undefined,
+      };
+    }
     for (const addition of verified.release.functionChanges.additions) {
       entries.push({
         name: addition.name,
         arguments: addition.arguments,
         executeRoles: addition.executeRole === "none" ? [] : [addition.executeRole],
+        securityDefiner: addition.securityDefiner ?? true,
+        volatility: addition.volatility,
         source: verified.activeFunctionSources.get(addition.name),
       });
     }
@@ -485,6 +560,10 @@ export async function inspectPrivateTableRlsActivationProduction(
     await client.connect();
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const tables = releaseTables(release);
+    const companionAuthority = release.companionAuthority;
+    const inspectedTables = companionAuthority === undefined
+      ? tables
+      : [...tables, companionAuthority.table];
     const rows = (await client.query(`
       SELECT pg_catalog.current_database() AS database_name,
              current_user AS current_user_name,
@@ -557,12 +636,12 @@ export async function inspectPrivateTableRlsActivationProduction(
          AND target.relname = ANY($1::text[])
          AND target.relkind = 'r'
        ORDER BY target.relname
-    `, [tables])).rows;
-    assert.equal(rows.length, tables.length, "reviewed table set is incomplete");
+    `, [inspectedTables])).rows;
+    assert.equal(rows.length, inspectedTables.length, "reviewed table set is incomplete");
     const rowByTable = new Map(
       rows.map((row) => [row.table_name ?? release.table, row]),
     );
-    for (const table of tables) {
+    for (const table of inspectedTables) {
       const row = rowByTable.get(table);
       assert.ok(row, `${table} is absent`);
       assert.equal(row.current_user_name, row.session_user_name, "owner session is indirect");
@@ -617,7 +696,7 @@ export async function inspectPrivateTableRlsActivationProduction(
        WHERE namespace.nspname = 'public'
          AND target.relname = ANY($1::text[])
        ORDER BY target.relname, policy.polname
-    `, [tables])).rows;
+    `, [inspectedTables])).rows;
 
     const ledger = (await client.query(`
       SELECT migration_name, checksum, finished_at, rolled_back_at,
@@ -635,6 +714,12 @@ export async function inspectPrivateTableRlsActivationProduction(
     const postures = Object.fromEntries(
       tables.map((table) => [table, postureFromRow(rowByTable.get(table))]),
     );
+    const companionPosture = companionAuthority === undefined
+      ? undefined
+      : postureFromRow(rowByTable.get(companionAuthority.table));
+    const companionPolicies = companionAuthority === undefined
+      ? []
+      : policies.filter((policy) => policy.table_name === companionAuthority.table);
     let activeCatalog = false;
     try {
       for (const table of tables) {
@@ -646,6 +731,14 @@ export async function inspectPrivateTableRlsActivationProduction(
           release,
           true,
           table,
+        );
+      }
+      if (companionAuthority !== undefined) {
+        assertCompanionAuthority(
+          companionPosture,
+          companionPolicies,
+          companionAuthority,
+          true,
         );
       }
       activeCatalog = true;
@@ -660,6 +753,14 @@ export async function inspectPrivateTableRlsActivationProduction(
             release,
             false,
             table,
+          );
+        }
+        if (companionAuthority !== undefined) {
+          assertCompanionAuthority(
+            companionPosture,
+            companionPolicies,
+            companionAuthority,
+            false,
           );
         }
       } catch {
@@ -698,6 +799,13 @@ export async function inspectPrivateTableRlsActivationProduction(
       posture: postures[release.table],
       postures,
       policies: policies.map((entry) => Object.freeze({ ...entry })),
+      companionAuthority: companionAuthority === undefined
+        ? null
+        : Object.freeze({
+          table: companionAuthority.table,
+          posture: companionPosture,
+          policies: companionPolicies.map((entry) => Object.freeze({ ...entry })),
+        }),
       functions,
       productionChanged: false,
       containsRowData: false,
@@ -718,6 +826,7 @@ export async function inspectPrivateTableRlsActivationProduction(
       if (
         changes.retained.length === 0
         && changes.replacements.length === 0
+        && (changes.inPlaceReplacements ?? []).length === 0
         && changes.additions.length === 0
       ) {
         assertPrivateTableRlsActivationFunctionBoundary(

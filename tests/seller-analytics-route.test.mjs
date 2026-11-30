@@ -59,13 +59,31 @@ async function getAnalytics(range, { topListings = [], archivedIds = [], viewGro
   return response.body;
 }
 
-test("the last 365 days chart never shows the same month label twice", async () => {
+test("the last 365 days chart never shows the same month label twice", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: new Date("2026-11-29T12:00:00Z"),
+  });
+
   const { chartData } = await getAnalytics("last365");
   assert.equal(chartData.length, 13);
   const labels = chartData.map((bucket) => bucket.label);
   assert.equal(new Set(labels).size, labels.length, labels.join(", "));
   assert.match(labels[0], /^[A-Z][a-z]{2} '\d{2}$/);
   assert.match(labels[12], /^[A-Z][a-z]{2}$/);
+});
+
+test("a 365-day range starting on the first of a month uses 12 unique month buckets", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: new Date("2026-11-30T12:00:00Z"),
+  });
+
+  const { chartData } = await getAnalytics("last365");
+  assert.equal(chartData.length, 12);
+  const labels = chartData.map((bucket) => bucket.label);
+  assert.equal(new Set(labels).size, labels.length, labels.join(", "));
+  for (const label of labels) assert.match(label, /^[A-Z][a-z]{2}$/);
 });
 
 test("a calendar-year chart keeps plain month labels", async () => {

@@ -1650,9 +1650,10 @@ REVOKE ALL ON TABLE public."ClerkWebhookEvent"
   FROM PUBLIC, :"runtime_role";
 \endif
 
--- AccountDeletionSideEffect keeps predecessor CRUD only while RLS is off.
--- Its Phase A activation has one exact all-commands policy for the separately
--- authenticated deletion worker and zero ordinary-runtime table authority.
+-- AccountDeletionSideEffect has two reviewed forced-RLS authority phases. The
+-- predecessor grants worker CRUD behind one all-commands policy. AdminAuditLog
+-- activation removes direct UPDATE and replaces that policy with exact
+-- SELECT, constrained INSERT, and retained-DONE DELETE policies.
 WITH table_state AS (
   SELECT
     class.relrowsecurity,
@@ -1674,7 +1675,38 @@ WITH table_state AS (
         ]::oid[]
         AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) = 'true'
         AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) = 'true'
-    ) AS exact_policy_count
+    ) AS legacy_exact_policy_count,
+    (SELECT pg_catalog.count(*)::integer
+       FROM pg_catalog.pg_policy AS policy
+      WHERE policy.polrelid = class.oid
+        AND policy.polpermissive
+        AND policy.polroles = ARRAY[
+          (SELECT role.oid
+             FROM pg_catalog.pg_roles AS role
+            WHERE role.rolname = 'grainline_account_deletion_runtime')
+        ]::oid[]
+        AND (
+          (policy.polname =
+             'AccountDeletionSideEffect_account_deletion_runtime_select'
+           AND policy.polcmd = 'r'
+           AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) = 'true'
+           AND policy.polwithcheck IS NULL)
+          OR
+          (policy.polname =
+             'AccountDeletionSideEffect_account_deletion_runtime_insert'
+           AND policy.polcmd = 'a'
+           AND policy.polqual IS NULL
+           AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) =
+             $grainline_side_effect_insert_policy$(((status)::text = 'PENDING'::text) AND (attempts = 0) AND ("claimGeneration" = 0) AND ("claimToken" IS NULL) AND ("processingStartedAt" IS NULL) AND ("processedAt" IS NULL) AND ("lastError" IS NULL) AND ((((kind)::text = 'LOCAL_ANONYMIZE'::text) AND (("dedupKey")::text = ('account-delete:local:'::text || ("userId")::text)) AND (payload = '{}'::jsonb)) OR (((kind)::text = 'STRIPE_REJECT'::text) AND (("dedupKey")::text ~~ (('account-delete:stripe:'::text || ("userId")::text) || ':%'::text)) AND (jsonb_typeof(payload) = 'object'::text) AND (payload ?& ARRAY['stripeAccountId'::text, 'stripeAccountVersion'::text, 'stripeControllerType'::text]) AND ((payload - ARRAY['stripeAccountId'::text, 'stripeAccountVersion'::text, 'stripeControllerType'::text]) = '{}'::jsonb) AND (jsonb_typeof((payload -> 'stripeAccountId'::text)) = 'string'::text) AND (btrim((payload ->> 'stripeAccountId'::text)) <> ''::text) AND (((payload -> 'stripeAccountVersion'::text) = 'null'::jsonb) OR (jsonb_typeof((payload -> 'stripeAccountVersion'::text)) = 'string'::text)) AND (((payload -> 'stripeControllerType'::text) = 'null'::jsonb) OR (jsonb_typeof((payload -> 'stripeControllerType'::text)) = 'string'::text)))))$grainline_side_effect_insert_policy$)
+          OR
+          (policy.polname =
+             'AccountDeletionSideEffect_account_deletion_runtime_delete_done'
+           AND policy.polcmd = 'd'
+           AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) =
+             $grainline_side_effect_delete_policy$(((status)::text = 'DONE'::text) AND ("processedAt" IS NOT NULL) AND ("processedAt" < ((transaction_timestamp() AT TIME ZONE 'UTC'::text) - '90 days'::interval)))$grainline_side_effect_delete_policy$
+           AND policy.polwithcheck IS NULL)
+        )
+    ) AS hardened_exact_policy_count
     FROM pg_catalog.pg_class AS class
     JOIN pg_catalog.pg_namespace AS namespace
       ON namespace.oid = class.relnamespace
@@ -1687,8 +1719,15 @@ WITH table_state AS (
       AND bool_and(
         relrowsecurity
         AND policy_count = 1
-        AND exact_policy_count = 1
-      ) AS active,
+        AND legacy_exact_policy_count = 1
+      ) AS legacy_active,
+    COUNT(*) = 1
+      AND bool_and(
+        relrowsecurity
+        AND relforcerowsecurity
+        AND policy_count = 3
+        AND hardened_exact_policy_count = 3
+      ) AS hardened_active,
     COUNT(*) = 1
       AND bool_and(
         NOT relrowsecurity
@@ -1700,15 +1739,17 @@ WITH table_state AS (
   SELECT
     'AccountDeletionSideEffect RLS is partially or unexpectedly configured; refusing runtime-role provisioning'
       AS message
-    FROM posture
-   WHERE NOT active AND NOT clean_predecessor
+   FROM posture
+   WHERE NOT legacy_active AND NOT hardened_active AND NOT clean_predecessor
 )
 SELECT
   EXISTS (SELECT 1 FROM failure) AS grainline_role_provisioning_failed,
   COALESCE((SELECT message FROM failure LIMIT 1), '')
     AS grainline_role_provisioning_failure,
-  COALESCE((SELECT active FROM posture), false)
+  COALESCE((SELECT legacy_active OR hardened_active FROM posture), false)
     AS account_deletion_side_effect_rls_active,
+  COALESCE((SELECT hardened_active FROM posture), false)
+    AS account_deletion_side_effect_authority_hardened,
   pg_catalog.to_regprocedure(
     'public."grainline_account_deletion_claim_user"(text,bigint,uuid)'
   ) IS NOT NULL AS account_deletion_claim_fence_prepared;
@@ -1778,9 +1819,16 @@ GRANT USAGE ON SCHEMA public TO grainline_account_deletion_runtime;
 REVOKE CREATE ON SCHEMA public FROM grainline_account_deletion_runtime;
 REVOKE ALL ON TABLE public."AccountDeletionSideEffect"
   FROM PUBLIC, grainline_account_deletion_runtime;
+
+\if :account_deletion_side_effect_authority_hardened
+GRANT SELECT, INSERT, DELETE
+  ON TABLE public."AccountDeletionSideEffect"
+  TO grainline_account_deletion_runtime;
+\else
 GRANT SELECT, INSERT, UPDATE, DELETE
   ON TABLE public."AccountDeletionSideEffect"
   TO grainline_account_deletion_runtime;
+\endif
 \endif
 
 \if :account_deletion_side_effect_rls_active
@@ -5766,6 +5814,7 @@ SELECT pg_catalog.format(
 WITH admin_audit_prepared(function_signature) AS (
   VALUES
     ('public."grainline_admin_audit_redact_deleted_references"(jsonb)'),
+    ('public."grainline_admin_audit_redaction_json_transition_safe"(jsonb, jsonb)'),
     ('public."grainline_admin_audit_insert_write_fence"()'),
     ('public."grainline_admin_audit_append"(text, text, text, text, text, jsonb)'),
     ('public."grainline_admin_audit_staff_count"(text, text)'),
@@ -5894,6 +5943,7 @@ DECLARE
      WHERE role.rolname = 'grainline_account_deletion_runtime'
   );
   worker_table_privileges text[];
+  expected_worker_table_privileges text[];
   worker_function_identities text[];
   expected_worker_function_identities text[] := ARRAY[
     'grainline_account_deletion_side_effect_claim(text)',
@@ -5901,6 +5951,21 @@ DECLARE
     'grainline_account_deletion_side_effect_fail(text,bigint,uuid,text)'
   ]::text[];
 BEGIN
+  IF EXISTS (
+    SELECT 1
+      FROM pg_catalog.pg_policy AS policy
+     WHERE policy.polrelid =
+           'public."AccountDeletionSideEffect"'::pg_catalog.regclass
+       AND policy.polname =
+           'AccountDeletionSideEffect_account_deletion_runtime_insert'
+  ) THEN
+    expected_worker_table_privileges :=
+      ARRAY['DELETE', 'INSERT', 'SELECT']::text[];
+  ELSE
+    expected_worker_table_privileges :=
+      ARRAY['DELETE', 'INSERT', 'SELECT', 'UPDATE']::text[];
+  END IF;
+
   IF pg_catalog.has_database_privilege(
        worker_oid, pg_catalog.current_database(), 'CREATE'
      )
@@ -5923,7 +5988,7 @@ BEGIN
          AND acl.grantee = worker_oid
     ) AS privileges;
   IF worker_table_privileges IS DISTINCT FROM
-       ARRAY['DELETE', 'INSERT', 'SELECT', 'UPDATE']::text[] OR EXISTS (
+       expected_worker_table_privileges OR EXISTS (
     SELECT 1
       FROM pg_catalog.pg_class AS class
       CROSS JOIN LATERAL pg_catalog.aclexplode(
@@ -6083,6 +6148,7 @@ END
 $grainline_account_deletion_worker_postflight$;
 \endif
 \unset account_deletion_side_effect_rls_active
+\unset account_deletion_side_effect_authority_hardened
 \unset account_deletion_claim_fence_prepared
 
 WITH user_account_deletion_runtime(function_signature) AS (

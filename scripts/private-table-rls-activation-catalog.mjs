@@ -33,7 +33,50 @@ const NO_POLICIES = Object.freeze([]);
 const NO_FUNCTION_CHANGES = Object.freeze({
   retained: Object.freeze([]),
   replacements: Object.freeze([]),
+  inPlaceReplacements: Object.freeze([]),
   additions: Object.freeze([]),
+});
+
+export const ACCOUNT_DELETION_SIDE_EFFECT_AUTHORITY = Object.freeze({
+  table: "AccountDeletionSideEffect",
+  predecessorPrivileges: PREDECESSOR_CRUD,
+  activatedPrivileges: Object.freeze(["SELECT", "INSERT", "DELETE"]),
+  predecessorPolicies: Object.freeze([
+    Object.freeze({
+      name: "AccountDeletionSideEffect_account_deletion_runtime_all",
+      command: "*",
+      permissive: true,
+      roles: Object.freeze(["grainline_account_deletion_runtime"]),
+      using: "true",
+      withCheck: "true",
+    }),
+  ]),
+  activatedPolicies: Object.freeze([
+    Object.freeze({
+      name: "AccountDeletionSideEffect_account_deletion_runtime_select",
+      command: "r",
+      permissive: true,
+      roles: Object.freeze(["grainline_account_deletion_runtime"]),
+      using: "true",
+      withCheck: null,
+    }),
+    Object.freeze({
+      name: "AccountDeletionSideEffect_account_deletion_runtime_insert",
+      command: "a",
+      permissive: true,
+      roles: Object.freeze(["grainline_account_deletion_runtime"]),
+      using: null,
+      withCheck: `(((status)::text = 'PENDING'::text) AND (attempts = 0) AND ("claimGeneration" = 0) AND ("claimToken" IS NULL) AND ("processingStartedAt" IS NULL) AND ("processedAt" IS NULL) AND ("lastError" IS NULL) AND ((((kind)::text = 'LOCAL_ANONYMIZE'::text) AND (("dedupKey")::text = ('account-delete:local:'::text || ("userId")::text)) AND (payload = '{}'::jsonb)) OR (((kind)::text = 'STRIPE_REJECT'::text) AND (("dedupKey")::text ~~ (('account-delete:stripe:'::text || ("userId")::text) || ':%'::text)) AND (jsonb_typeof(payload) = 'object'::text) AND (payload ?& ARRAY['stripeAccountId'::text, 'stripeAccountVersion'::text, 'stripeControllerType'::text]) AND ((payload - ARRAY['stripeAccountId'::text, 'stripeAccountVersion'::text, 'stripeControllerType'::text]) = '{}'::jsonb) AND (jsonb_typeof((payload -> 'stripeAccountId'::text)) = 'string'::text) AND (btrim((payload ->> 'stripeAccountId'::text)) <> ''::text) AND (((payload -> 'stripeAccountVersion'::text) = 'null'::jsonb) OR (jsonb_typeof((payload -> 'stripeAccountVersion'::text)) = 'string'::text)) AND (((payload -> 'stripeControllerType'::text) = 'null'::jsonb) OR (jsonb_typeof((payload -> 'stripeControllerType'::text)) = 'string'::text)))))`,
+    }),
+    Object.freeze({
+      name: "AccountDeletionSideEffect_account_deletion_runtime_delete_done",
+      command: "d",
+      permissive: true,
+      roles: Object.freeze(["grainline_account_deletion_runtime"]),
+      using: `(((status)::text = 'DONE'::text) AND ("processedAt" IS NOT NULL) AND ("processedAt" < ((transaction_timestamp() AT TIME ZONE 'UTC'::text) - '90 days'::interval)))`,
+      withCheck: null,
+    }),
+  ]),
 });
 const PREPARATION_MIGRATION_PATH_ENV_BY_RELEASE = Object.freeze({
   favorite_v1: "FAVORITE_PREPARATION_MIGRATION_PATH",
@@ -423,10 +466,10 @@ export const PRIVATE_TABLE_RLS_ACTIVATIONS = Object.freeze({
       "0350b1c47e884b6da900136c81c05a4d7bb49435",
     migration: "20261102020000_activate_admin_audit_log_rls",
     migrationSha256:
-      "7c02767ca1a825eef7c5d380f37ccae8b2b6b372c6369bd473975d04078783f0",
+      "6e1f00ae7fb10d64ee67d65804bd8400e08b1468db6855913faddf43a27ecc6b",
     rollbackPath: "docs/rls-drafts/admin-audit-log-activation-rollback.sql",
     rollbackSha256:
-      "68525b71f2b7f2ea2e69739eddfdd64ed19a43ec047b070fe7696423e52a69d1",
+      "cf5e26d9ba81997239c186721d7c477a562cdbf48d663d837f281ae88727706f",
     table: "AdminAuditLog",
     mode: "policyless_combined_enable_force",
     policies: NO_POLICIES,
@@ -435,6 +478,7 @@ export const PRIVATE_TABLE_RLS_ACTIVATIONS = Object.freeze({
     activatedStaffPrivileges: NO_PRIVILEGES,
     activatedAccountDeletionPrivileges: NO_PRIVILEGES,
     activatedPublicPrivileges: NO_PRIVILEGES,
+    companionAuthority: ACCOUNT_DELETION_SIDE_EFFECT_AUTHORITY,
     sourceTests: Object.freeze([
       "tests/admin-audit-log-rls-activation.test.mjs",
     ]),
@@ -465,7 +509,48 @@ export const PRIVATE_TABLE_RLS_ACTIVATIONS = Object.freeze({
       }),
     ]),
     rollbackTriggerDrops: Object.freeze([]),
-    functionChanges: NO_FUNCTION_CHANGES,
+    functionChanges: Object.freeze({
+      retained: Object.freeze([]),
+      replacements: Object.freeze([]),
+      inPlaceReplacements: Object.freeze([
+        Object.freeze({
+          name: "grainline_account_deletion_side_effect_complete",
+          arguments: "text, bigint, uuid",
+          executeRoles: Object.freeze(["account_deletion"]),
+          securityDefiner: true,
+          volatility: "v",
+          predecessorMigrationPath:
+            "prisma/migrations/20261011170000_prepare_account_deletion_side_effect_claim_fence/migration.sql",
+          predecessorMigrationPathEnv:
+            "ACCOUNT_DELETION_CLAIM_FENCE_PREPARATION_MIGRATION_PATH",
+          predecessorMigrationSha256:
+            "2b79282ad52c8f4f5c417eebeb1593b157bd66b8fd66d792185865383e1f5924",
+          predecessorSourceSha256:
+            "852fa8760b660e877ef1aaf0698d1c409c9a90b46b856813b46c34969da7da12",
+        }),
+        Object.freeze({
+          name: "grainline_admin_audit_account_deletion_candidates",
+          arguments: "text, bigint, uuid, text[], text[], text, integer",
+        }),
+        Object.freeze({
+          name: "grainline_admin_audit_account_deletion_redaction_plans_enqueue",
+          arguments: "text, bigint, uuid, text[], text[], jsonb",
+        }),
+        Object.freeze({
+          name: "grainline_admin_audit_account_deletion_redaction_apply",
+          arguments: "text, bigint, uuid, text",
+        }),
+      ]),
+      additions: Object.freeze([
+        Object.freeze({
+          name: "grainline_admin_audit_redaction_json_transition_safe",
+          arguments: "jsonb, jsonb",
+          executeRole: "none",
+          securityDefiner: false,
+          volatility: "i",
+        }),
+      ]),
+    }),
   }),
 });
 
@@ -578,6 +663,13 @@ function migrationPathOverride(releaseId, envByRelease, genericEnvName) {
     : `${configured}/migration.sql`;
 }
 
+function externalPredecessorMigrationPath(change) {
+  const configured = change.predecessorMigrationPathEnv === undefined
+    ? undefined
+    : process.env[change.predecessorMigrationPathEnv]?.trim();
+  return configured || change.predecessorMigrationPath;
+}
+
 export function privateTablePreparationMigrationOverride(releaseId) {
   return migrationPathOverride(
     releaseId,
@@ -642,6 +734,17 @@ export function verifyPrivateTableRlsActivationSource(
     ))
   ) {
     throw stopped("source-test catalog is invalid");
+  }
+  const companionAuthority = release.companionAuthority;
+  if (companionAuthority !== undefined && (
+    companionAuthority !== ACCOUNT_DELETION_SIDE_EFFECT_AUTHORITY
+    || release.table !== "AdminAuditLog"
+    || companionAuthority.predecessorPolicies.length !== 1
+    || companionAuthority.activatedPolicies.length !== 3
+    || companionAuthority.predecessorPrivileges.join("|") !== PREDECESSOR_CRUD.join("|")
+    || companionAuthority.activatedPrivileges.join("|") !== "SELECT|INSERT|DELETE"
+  )) {
+    throw stopped("companion authority catalog is invalid");
   }
   const reviewedSuccessorFunctions = release.reviewedSuccessorFunctions ?? [];
   if (
@@ -839,6 +942,12 @@ export function verifyPrivateTableRlsActivationSource(
   const activationTableStatements = [
     ...activation.sql.matchAll(/\b(?:ALTER|LOCK)\s+TABLE\s+public\."([^"]+)"/giu),
   ].map((match) => match[1]);
+  const activationLock = activation.sql.match(
+    /LOCK\s+TABLE\s+([\s\S]*?)\s+IN\s+ACCESS\s+EXCLUSIVE\s+MODE/iu,
+  )?.[1] ?? "";
+  const rollbackLock = rollback.sql.match(
+    /LOCK\s+TABLE\s+([\s\S]*?)\s+IN\s+ACCESS\s+EXCLUSIVE\s+MODE/iu,
+  )?.[1] ?? "";
   if (
     !["owner_policy_combined_enable_force", "policyless_combined_enable_force"]
       .includes(release.mode)
@@ -858,14 +967,13 @@ export function verifyPrivateTableRlsActivationSource(
       `REVOKE\\s+ALL(?:\\s+PRIVILEGES)?\\s+ON\\s+TABLE\\s+${tablePattern}[\\s\\S]*?FROM\\s+PUBLIC,\\s*grainline_app_runtime(?:,\\s*grainline_staff_read_runtime)?`,
       "iu",
     ).test(activation.sql)
-    || !new RegExp(
-      `LOCK\\s+TABLE\\s+${tablePattern}\\s+IN\\s+ACCESS\\s+EXCLUSIVE\\s+MODE`,
-      "iu",
-    ).test(activation.sql)
+    || !activationLock.includes(`public."${release.table}"`)
+    || (companionAuthority !== undefined
+      && !activationLock.includes(`public."${companionAuthority.table}"`))
     || activationTableStatements.length !== 3
     || activationTableStatements.some((table) => table !== release.table)
     || /\b(?:NO\s+FORCE|DISABLE)\s+ROW\s+LEVEL\s+SECURITY\b/iu.test(activation.sql)
-    || /\bDROP\s+(?:TABLE|COLUMN|POLICY|TRIGGER)\b/iu.test(activation.sql)
+    || /\bDROP\s+(?:TABLE|COLUMN|TRIGGER)\b/iu.test(activation.sql)
   ) {
     throw stopped("migration is not the reviewed combined activation shape");
   }
@@ -877,12 +985,35 @@ export function verifyPrivateTableRlsActivationSource(
       throw stopped(`reviewed policy ${policy.name} is absent from activation`);
     }
   }
+  for (const policy of companionAuthority?.activatedPolicies ?? []) {
+    if (!new RegExp(
+      `CREATE\\s+POLICY\\s+"?${escapeRegExp(policy.name)}"?\\s+ON\\s+public\\."${escapeRegExp(companionAuthority.table)}"`,
+      "iu",
+    ).test(activation.sql)) {
+      throw stopped(`reviewed companion policy ${policy.name} is absent from activation`);
+    }
+  }
   const activationPolicyNames = [
-    ...activation.sql.matchAll(/\bCREATE\s+POLICY\s+([a-z][a-z0-9_]*)/giu),
+    ...activation.sql.matchAll(/\bCREATE\s+POLICY\s+"?([A-Za-z][A-Za-z0-9_]*)"?/gu),
   ].map((match) => match[1]).sort();
-  const expectedPolicyNames = release.policies.map((policy) => policy.name).sort();
+  const expectedPolicyNames = [
+    ...release.policies,
+    ...(companionAuthority?.activatedPolicies ?? []),
+  ].map((policy) => policy.name).sort();
   if (activationPolicyNames.join("|") !== expectedPolicyNames.join("|")) {
     throw stopped("activation policy set drifted");
+  }
+  const activationDroppedPolicyNames = [
+    ...activation.sql.matchAll(/\bDROP\s+POLICY\s+"?([A-Za-z][A-Za-z0-9_]*)"?/gu),
+  ].map((match) => match[1]).sort();
+  const expectedActivationDroppedPolicyNames = (
+    companionAuthority?.predecessorPolicies ?? []
+  ).map((policy) => policy.name).sort();
+  if (
+    activationDroppedPolicyNames.join("|")
+      !== expectedActivationDroppedPolicyNames.join("|")
+  ) {
+    throw stopped("activation predecessor policy set drifted");
   }
   const activatedPrivileges = release.activatedRuntimePrivileges.join(",\\s*");
   const activationGrant = new RegExp(
@@ -896,6 +1027,12 @@ export function verifyPrivateTableRlsActivationSource(
         .test(activation.sql))
   ) {
     throw stopped("activation runtime grant shape drifted");
+  }
+  if (companionAuthority !== undefined && !new RegExp(
+    `GRANT\\s+SELECT,\\s*INSERT,\\s*DELETE\\s+ON\\s+TABLE\\s+public\\."${escapeRegExp(companionAuthority.table)}"\\s+TO\\s+grainline_account_deletion_runtime`,
+    "iu",
+  ).test(activation.sql)) {
+    throw stopped("activation companion grant shape drifted");
   }
   for (const entry of [
     ...preparation.release.functions,
@@ -922,16 +1059,14 @@ export function verifyPrivateTableRlsActivationSource(
       `ALTER\\s+TABLE\\s+${tablePattern}\\s+DISABLE\\s+ROW\\s+LEVEL\\s+SECURITY`,
       "iu",
     ).test(rollback.sql)
-    || !new RegExp(
-      `LOCK\\s+TABLE\\s+${tablePattern}\\s+IN\\s+ACCESS\\s+EXCLUSIVE\\s+MODE`,
-      "iu",
-    ).test(rollback.sql)
+    || !rollbackLock.includes(`public."${release.table}"`)
+    || (companionAuthority !== undefined
+      && !rollbackLock.includes(`public."${companionAuthority.table}"`))
     || rollbackTableStatements.length !== 3
     || rollbackTableStatements.some((table) => table !== release.table)
     || /\b(?:ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY\b/iu.test(
       rollback.sql.replace(/NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/giu, ""),
     )
-    || /\bCREATE\s+POLICY\b/iu.test(rollback.sql)
     || /\bDROP\s+(?:TABLE|COLUMN)\b/iu.test(rollback.sql)
   ) {
     throw stopped("rollback is not the reviewed predecessor-restoration shape");
@@ -944,11 +1079,37 @@ export function verifyPrivateTableRlsActivationSource(
       throw stopped(`reviewed policy ${policy.name} is absent from rollback`);
     }
   }
+  for (const policy of companionAuthority?.activatedPolicies ?? []) {
+    if (!new RegExp(
+      `DROP\\s+POLICY\\s+"?${escapeRegExp(policy.name)}"?\\s+ON\\s+public\\."${escapeRegExp(companionAuthority.table)}"`,
+      "iu",
+    ).test(rollback.sql)) {
+      throw stopped(`reviewed companion policy ${policy.name} is absent from rollback`);
+    }
+  }
   const rollbackPolicyNames = [
-    ...rollback.sql.matchAll(/\bDROP\s+POLICY\s+([a-z][a-z0-9_]*)/giu),
+    ...rollback.sql.matchAll(/\bDROP\s+POLICY\s+"?([A-Za-z][A-Za-z0-9_]*)"?/gu),
   ].map((match) => match[1]).sort();
   if (rollbackPolicyNames.join("|") !== expectedPolicyNames.join("|")) {
     throw stopped("rollback policy set drifted");
+  }
+  const rollbackCreatedPolicyNames = [
+    ...rollback.sql.matchAll(/\bCREATE\s+POLICY\s+"?([A-Za-z][A-Za-z0-9_]*)"?/gu),
+  ].map((match) => match[1]).sort();
+  const expectedRollbackCreatedPolicyNames = (
+    companionAuthority?.predecessorPolicies ?? []
+  ).map((policy) => policy.name).sort();
+  if (
+    rollbackCreatedPolicyNames.join("|")
+      !== expectedRollbackCreatedPolicyNames.join("|")
+  ) {
+    throw stopped("rollback predecessor policy set drifted");
+  }
+  if (companionAuthority !== undefined && !new RegExp(
+    `GRANT\\s+SELECT,\\s*INSERT,\\s*UPDATE,\\s*DELETE\\s+ON\\s+TABLE\\s+public\\."${escapeRegExp(companionAuthority.table)}"\\s+TO\\s+grainline_account_deletion_runtime`,
+    "iu",
+  ).test(rollback.sql)) {
+    throw stopped("rollback companion grant shape drifted");
   }
   const rollbackTriggerNames = [
     ...rollback.sql.matchAll(/\bDROP\s+TRIGGER\s+"?([A-Za-z0-9_]+)"?/giu),
@@ -969,6 +1130,7 @@ export function verifyPrivateTableRlsActivationSource(
     }
   }
   const activeFunctionSources = new Map();
+  const inPlacePredecessorSources = new Map();
   for (const change of release.functionChanges.replacements) {
     const source = functionSourceFromMigration(activation.sql, change.name);
     activeFunctionSources.set(change.name, source);
@@ -978,6 +1140,59 @@ export function verifyPrivateTableRlsActivationSource(
     ) {
       throw stopped(`replacement transition drifted for ${change.name}`);
     }
+  }
+  for (const change of release.functionChanges.inPlaceReplacements ?? []) {
+    const replacePattern = new RegExp(
+      `\\bCREATE\\s+OR\\s+REPLACE\\s+FUNCTION\\s+public\\.${escapeRegExp(change.name)}\\s*\\(`,
+      "iu",
+    );
+    if (!replacePattern.test(activation.sql) || !replacePattern.test(rollback.sql)) {
+      throw stopped(`in-place replacement DDL drifted for ${change.name}`);
+    }
+    const activeSource = functionSourceFromMigration(activation.sql, change.name);
+    const rollbackSource = functionSourceFromMigration(rollback.sql, change.name);
+    let predecessorSource = preparation.functionSources.get(change.name);
+    if (predecessorSource === undefined) {
+      if (
+        typeof change.predecessorMigrationPath !== "string"
+        || (
+          change.predecessorMigrationPathEnv !== undefined
+          && !/^[A-Z][A-Z0-9_]+$/u.test(change.predecessorMigrationPathEnv)
+        )
+        || !/^[0-9a-f]{64}$/u.test(change.predecessorMigrationSha256 ?? "")
+        || !/^[0-9a-f]{64}$/u.test(change.predecessorSourceSha256 ?? "")
+        || !Array.isArray(change.executeRoles)
+        || change.executeRoles.length < 1
+        || change.executeRoles.some((role) => (
+          !["runtime", "staff", "account_deletion"].includes(role)
+        ))
+        || change.securityDefiner !== true
+        || !["i", "s", "v"].includes(change.volatility)
+      ) {
+        throw stopped(`external in-place predecessor drifted for ${change.name}`);
+      }
+      const predecessorArtifact = artifact(
+        rootDir,
+        externalPredecessorMigrationPath(change),
+        change.predecessorMigrationSha256,
+        `${change.name} predecessor migration`,
+      );
+      predecessorSource = functionSourceFromMigration(
+        predecessorArtifact.sql,
+        change.name,
+      );
+      if (
+        createHash("sha256").update(predecessorSource, "utf8").digest("hex")
+          !== change.predecessorSourceSha256
+      ) {
+        throw stopped(`external in-place predecessor body drifted for ${change.name}`);
+      }
+    }
+    if (predecessorSource === undefined || rollbackSource !== predecessorSource) {
+      throw stopped(`in-place replacement rollback drifted for ${change.name}`);
+    }
+    inPlacePredecessorSources.set(change.name, predecessorSource);
+    activeFunctionSources.set(change.name, activeSource);
   }
   for (const change of release.functionChanges.additions) {
     activeFunctionSources.set(
@@ -996,6 +1211,7 @@ export function verifyPrivateTableRlsActivationSource(
     migrationDigest: activation.digest,
     rollbackPath: rollback.path,
     rollbackDigest: rollback.digest,
+    inPlacePredecessorSources,
     activeFunctionSources,
   });
 }

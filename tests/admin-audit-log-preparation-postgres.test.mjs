@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { PGlite } from "@electric-sql/pglite";
+import { adminAuditLogActivationMigrationPath } from "./helpers/admin-audit-log-activation-migration-path.mjs";
 import { adminAuditLogPreparationMigrationPath } from "./helpers/admin-audit-log-preparation-migration-path.mjs";
 
 const migration = readFileSync(
@@ -12,6 +13,14 @@ const migration = readFileSync(
 );
 const rollback = readFileSync(
   "docs/rls-drafts/admin-audit-log-preparation-rollback.sql",
+  "utf8",
+);
+const activationMigration = readFileSync(
+  adminAuditLogActivationMigrationPath(),
+  "utf8",
+);
+const activationRollback = readFileSync(
+  "docs/rls-drafts/admin-audit-log-activation-rollback.sql",
   "utf8",
 );
 
@@ -1166,6 +1175,459 @@ test("actor-bound append denies missing, mismatched, disabled and forged context
       ),
       /permission denied/u,
     );
+  } finally {
+    await database.close();
+  }
+});
+
+test("AdminAuditLog preparation accepts the reviewed activation function replacements", async () => {
+  const database = await readyDatabase();
+  try {
+    const start = activationMigration.indexOf(
+      "CREATE OR REPLACE FUNCTION public.grainline_account_deletion_side_effect_complete(",
+    );
+    const endMarker =
+      "$grainline_admin_audit_account_deletion_redaction_apply$;";
+    const end = activationMigration.indexOf(endMarker, start) + endMarker.length;
+    assert.notEqual(start, -1, "activation helper is absent");
+    assert.equal(end >= endMarker.length, true, "activation replacement block is incomplete");
+
+    await database.exec(activationMigration.slice(start, end));
+
+    const functions = await database.query(`
+      SELECT procedure.proname,
+             procedure.prosecdef,
+             procedure.provolatile,
+             procedure.proparallel,
+             procedure.proconfig
+        FROM pg_catalog.pg_proc AS procedure
+        JOIN pg_catalog.pg_namespace AS namespace
+          ON namespace.oid = procedure.pronamespace
+       WHERE namespace.nspname = 'public'
+         AND procedure.proname = ANY($1::text[])
+       ORDER BY procedure.proname
+    `, [[
+      "grainline_account_deletion_side_effect_complete",
+      "grainline_admin_audit_account_deletion_candidates",
+      "grainline_admin_audit_account_deletion_redaction_apply",
+      "grainline_admin_audit_account_deletion_redaction_plans_enqueue",
+      "grainline_admin_audit_redaction_json_transition_safe",
+    ]]);
+    assert.equal(functions.rows.length, 5);
+    const helper = functions.rows.find((row) => (
+      row.proname === "grainline_admin_audit_redaction_json_transition_safe"
+    ));
+    assert.deepEqual(helper, {
+      proname: "grainline_admin_audit_redaction_json_transition_safe",
+      prosecdef: false,
+      provolatile: "i",
+      proparallel: "s",
+      proconfig: ["search_path=pg_catalog"],
+    });
+  } finally {
+    await database.close();
+  }
+});
+
+test("activation apply collapses overlapping legacy string patches in either order", async () => {
+  for (const [caseName, order] of [
+    ["a-first", ["a", "b"]],
+    ["b-first", ["b", "a"]],
+  ]) {
+    const database = await readyDatabase();
+    try {
+      const start = activationMigration.indexOf(
+        "CREATE OR REPLACE FUNCTION public.grainline_account_deletion_side_effect_complete(",
+      );
+      const endMarker =
+        "$grainline_admin_audit_account_deletion_redaction_apply$;";
+      const end = activationMigration.indexOf(endMarker, start) + endMarker.length;
+      assert.notEqual(start, -1, "activation helper is absent");
+      assert.equal(end >= endMarker.length, true, "activation replacement block is incomplete");
+      await database.exec(activationMigration.slice(start, end));
+
+      const targetId = `proof-overlap-${caseName}`;
+      const users = {
+        a: `proof-overlap-a-${caseName}`,
+        b: `proof-overlap-b-${caseName}`,
+      };
+      const effects = {
+        a: {
+          id: `proof-overlap-effect-a-${caseName}`,
+          token: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          patch: `[deleted account] coordinated with ${users.b}`,
+        },
+        b: {
+          id: `proof-overlap-effect-b-${caseName}`,
+          token: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          patch: `${users.a} coordinated with [deleted account]`,
+        },
+      };
+
+      await database.query(
+        `INSERT INTO public."User" (id) VALUES ($1), ($2)`,
+        [users.a, users.b],
+      );
+      await database.query(
+        `INSERT INTO public."AdminAuditLog" (
+         id, "adminId", action, "targetType", "targetId", metadata
+         ) VALUES
+         ($1, $2::text, 'USER_ACCOUNT_DELETE', 'USER', $2::text,
+          '{"actorKind":"user"}'::jsonb),
+         ($3, $4::text, 'USER_ACCOUNT_DELETE', 'USER', $4::text,
+          '{"actorKind":"user"}'::jsonb),
+         ($5, 'proof-admin', 'BAN_USER', 'USER', 'safe', $6::jsonb)`,
+        [
+          `${targetId}-delete-a`,
+          users.a,
+          `${targetId}-delete-b`,
+          users.b,
+          targetId,
+          JSON.stringify({
+            summary: `${users.a} coordinated with ${users.b}`,
+            context: "retained",
+            attempts: 2,
+          }),
+        ],
+      );
+      await database.query(
+        `UPDATE public."User"
+            SET "deletedAt" = '2026-11-28 12:00:00'::timestamp
+          WHERE id = ANY($1::text[])`,
+        [[users.a, users.b]],
+      );
+
+      for (const identity of ["a", "b"]) {
+        const effect = effects[identity];
+        await database.query(
+          `INSERT INTO public."AccountDeletionSideEffect" (
+             id, "userId", kind, "dedupKey", payload, status,
+             "claimGeneration", "claimToken", "processingStartedAt"
+           ) VALUES (
+             $1, $2::text, 'AUDIT_REDACT',
+             'account-delete:audit:' || $2::text || ':' || $3::text,
+             $4::jsonb, 'PROCESSING', 1, $5::uuid, CURRENT_TIMESTAMP
+           )`,
+          [
+            effect.id,
+            users[identity],
+            targetId,
+            JSON.stringify({
+              logId: targetId,
+              planVersion: 3,
+              authorityVersion: 1,
+              expectedMetadataSha256: "0".repeat(64),
+              expectedReasonSha256: "0".repeat(64),
+              metadataPatches: [
+                { path: ["summary"], value: effect.patch },
+                { path: ["redactedForAccountDeletion"], value: true },
+              ],
+            }),
+            effect.token,
+          ],
+        );
+      }
+
+      for (const identity of order) {
+        const effect = effects[identity];
+        const applied = await asAccountDeletionRuntime(
+          database,
+          `SELECT public.grainline_admin_audit_account_deletion_redaction_apply(
+             $1, 1, $2::uuid, $3
+           ) AS applied`,
+          [effect.id, effect.token, targetId],
+        );
+        assert.equal(applied.rows[0].applied, true);
+
+        const completed = await asAccountDeletionRuntime(
+          database,
+          `SELECT public.grainline_account_deletion_side_effect_complete(
+             $1, 1, $2::uuid
+           ) AS result`,
+          [effect.id, effect.token],
+        );
+        assert.equal(completed.rows[0].result, "already_completed");
+      }
+
+      const state = await database.query(
+        `SELECT metadata FROM public."AdminAuditLog" WHERE id = $1`,
+        [targetId],
+      );
+      assert.deepEqual(state.rows[0].metadata, {
+        summary: "[deleted account]",
+        context: "retained",
+        attempts: 2,
+        redactedForAccountDeletion: true,
+      });
+      assert.doesNotMatch(JSON.stringify(state.rows[0].metadata), /proof-overlap-[ab]-/u);
+
+      const completedEffects = await database.query(
+        `SELECT id, status, payload, "processedAt" IS NOT NULL AS processed
+           FROM public."AccountDeletionSideEffect"
+          WHERE id = ANY($1::text[])
+          ORDER BY id`,
+        [[effects.a.id, effects.b.id]],
+      );
+      assert.deepEqual(completedEffects.rows, [effects.a, effects.b]
+        .map((effect) => ({
+          id: effect.id,
+          status: "DONE",
+          payload: {},
+          processed: true,
+        }))
+        .sort((left, right) => left.id.localeCompare(right.id)));
+    } finally {
+      await database.close();
+    }
+  }
+});
+
+test("activation apply recursively canonicalizes a legacy root wrapper", async () => {
+  const database = await readyDatabase();
+  try {
+    const start = activationMigration.indexOf(
+      "CREATE OR REPLACE FUNCTION public.grainline_account_deletion_side_effect_complete(",
+    );
+    const endMarker =
+      "$grainline_admin_audit_account_deletion_redaction_apply$;";
+    const end = activationMigration.indexOf(endMarker, start) + endMarker.length;
+    assert.notEqual(start, -1, "activation helper is absent");
+    assert.equal(end >= endMarker.length, true, "activation replacement block is incomplete");
+    await database.exec(activationMigration.slice(start, end));
+
+    const userId = "proof-root-wrapper-deleted";
+    const targetId = "proof-root-wrapper-target";
+    const effectId = "proof-root-wrapper-effect";
+    const claimToken = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const unchangedMarkerSibling = "already [deleted account] context";
+
+    await database.query(
+      `INSERT INTO public."User" (id) VALUES ($1)`,
+      [userId],
+    );
+    await database.query(
+      `INSERT INTO public."AdminAuditLog" (
+         id, "adminId", action, "targetType", "targetId", metadata
+       ) VALUES
+       ($1, $2::text, 'USER_ACCOUNT_DELETE', 'USER', $2::text,
+        '{"actorKind":"user"}'::jsonb),
+       ($3, 'proof-admin', 'BAN_USER', 'USER', 'safe', $4::jsonb)`,
+      [
+        `${targetId}-deletion`,
+        userId,
+        targetId,
+        JSON.stringify([
+          {
+            note: `${userId} coordinated with retained context`,
+            preserved: "retained",
+            attempts: 2,
+          },
+          unchangedMarkerSibling,
+          { unchanged: "safe", count: 3 },
+        ]),
+      ],
+    );
+    await database.query(
+      `UPDATE public."User"
+          SET "deletedAt" = '2026-11-28 12:00:00'::timestamp
+        WHERE id = $1`,
+      [userId],
+    );
+    await database.query(
+      `INSERT INTO public."AccountDeletionSideEffect" (
+         id, "userId", kind, "dedupKey", payload, status,
+         "claimGeneration", "claimToken", "processingStartedAt"
+       ) VALUES (
+         $1, $2::text, 'AUDIT_REDACT',
+         'account-delete:audit:' || $2::text || ':' || $3::text,
+         $4::jsonb, 'PROCESSING', 1, $5::uuid, CURRENT_TIMESTAMP
+       )`,
+      [
+        effectId,
+        userId,
+        targetId,
+        JSON.stringify({
+          logId: targetId,
+          planVersion: 3,
+          authorityVersion: 1,
+          expectedMetadataSha256: "0".repeat(64),
+          expectedReasonSha256: "0".repeat(64),
+          metadataPatches: [{
+            path: [],
+            value: {
+              value: [
+                {
+                  note: `[deleted account] coordinated with retained context`,
+                  preserved: "retained",
+                  attempts: 2,
+                  redactedForAccountDeletion: true,
+                },
+                unchangedMarkerSibling,
+                { unchanged: "safe", count: 3 },
+              ],
+              redactedForAccountDeletion: true,
+            },
+          }],
+        }),
+        claimToken,
+      ],
+    );
+
+    const applied = await asAccountDeletionRuntime(
+      database,
+      `SELECT public.grainline_admin_audit_account_deletion_redaction_apply(
+         $1, 1, $2::uuid, $3
+       ) AS applied`,
+      [effectId, claimToken, targetId],
+    );
+    assert.equal(applied.rows[0].applied, true);
+
+    const completed = await asAccountDeletionRuntime(
+      database,
+      `SELECT public.grainline_account_deletion_side_effect_complete(
+         $1, 1, $2::uuid
+       ) AS result`,
+      [effectId, claimToken],
+    );
+    assert.equal(completed.rows[0].result, "already_completed");
+
+    const state = await database.query(
+      `SELECT metadata FROM public."AdminAuditLog" WHERE id = $1`,
+      [targetId],
+    );
+    assert.deepEqual(state.rows[0].metadata, {
+      value: [
+        {
+          note: "[deleted account]",
+          preserved: "retained",
+          attempts: 2,
+          redactedForAccountDeletion: true,
+        },
+        "[deleted account]",
+        { unchanged: "safe", count: 3 },
+      ],
+      redactedForAccountDeletion: true,
+    });
+    assert.doesNotMatch(JSON.stringify(state.rows[0].metadata), /proof-root-wrapper-deleted/u);
+    assert.doesNotMatch(JSON.stringify(state.rows[0].metadata), /coordinated/u);
+
+    const effect = await database.query(
+      `SELECT status, payload, "processedAt" IS NOT NULL AS processed
+         FROM public."AccountDeletionSideEffect"
+        WHERE id = $1`,
+      [effectId],
+    );
+    assert.deepEqual(effect.rows[0], {
+      status: "DONE",
+      payload: {},
+      processed: true,
+    });
+  } finally {
+    await database.close();
+  }
+});
+
+test("AdminAuditLog activation replacements roll back to the exact predecessor boundary", async () => {
+  const database = await readyDatabase();
+  try {
+    await database.exec(`
+      ALTER TABLE public."AccountDeletionSideEffect"
+        ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE public."AccountDeletionSideEffect"
+        FORCE ROW LEVEL SECURITY;
+      CREATE POLICY "AccountDeletionSideEffect_account_deletion_runtime_all"
+        ON public."AccountDeletionSideEffect"
+        FOR ALL
+        TO grainline_account_deletion_runtime
+        USING (true)
+        WITH CHECK (true);
+      REVOKE ALL ON TABLE public."AccountDeletionSideEffect"
+        FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime,
+          grainline_account_deletion_runtime;
+      GRANT SELECT, INSERT, UPDATE, DELETE
+        ON TABLE public."AccountDeletionSideEffect"
+        TO grainline_account_deletion_runtime;
+    `);
+
+    const companionStart = activationMigration.indexOf(
+      'DROP POLICY "AccountDeletionSideEffect_account_deletion_runtime_all"',
+    );
+    const replacementStart = activationMigration.indexOf(
+      "CREATE OR REPLACE FUNCTION public.grainline_account_deletion_side_effect_complete(",
+    );
+    const replacementEndMarker =
+      "$grainline_admin_audit_account_deletion_redaction_apply$;";
+    const replacementEnd = activationMigration.indexOf(
+      replacementEndMarker,
+      replacementStart,
+    ) + replacementEndMarker.length;
+    assert.notEqual(companionStart, -1);
+    assert.notEqual(replacementStart, -1);
+    assert.equal(replacementEnd >= replacementEndMarker.length, true);
+    await database.exec(activationMigration.slice(companionStart, replacementStart));
+    await database.exec(activationMigration.slice(replacementStart, replacementEnd));
+    await database.exec(`
+      REVOKE ALL ON TABLE public."AdminAuditLog"
+        FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime,
+          grainline_account_deletion_runtime;
+      ALTER TABLE public."AdminAuditLog" ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE public."AdminAuditLog" FORCE ROW LEVEL SECURITY;
+    `);
+
+    await database.exec(activationRollback);
+
+    const posture = await database.query(`
+      SELECT audit.relrowsecurity AS audit_enabled,
+             audit.relforcerowsecurity AS audit_forced,
+             side_effect.relrowsecurity AS side_effect_enabled,
+             side_effect.relforcerowsecurity AS side_effect_forced,
+             pg_catalog.has_table_privilege(
+               'grainline_app_runtime', audit.oid,
+               'SELECT,INSERT,UPDATE,DELETE'
+             ) AS audit_runtime_crud,
+             pg_catalog.has_table_privilege(
+               'grainline_account_deletion_runtime', side_effect.oid,
+               'SELECT,INSERT,UPDATE,DELETE'
+             ) AS side_effect_worker_crud,
+             pg_catalog.to_regprocedure(
+               'public.grainline_admin_audit_redaction_json_transition_safe(jsonb,jsonb)'
+             ) IS NULL AS helper_absent
+        FROM pg_catalog.pg_class AS audit
+        CROSS JOIN pg_catalog.pg_class AS side_effect
+       WHERE audit.oid = 'public."AdminAuditLog"'::pg_catalog.regclass
+         AND side_effect.oid =
+             'public."AccountDeletionSideEffect"'::pg_catalog.regclass
+    `);
+    assert.deepEqual(posture.rows[0], {
+      audit_enabled: false,
+      audit_forced: false,
+      side_effect_enabled: true,
+      side_effect_forced: true,
+      audit_runtime_crud: true,
+      side_effect_worker_crud: true,
+      helper_absent: true,
+    });
+
+    const claimToken = "44444444-4444-4444-8444-444444444444";
+    await database.query(
+      `INSERT INTO public."AccountDeletionSideEffect" (
+         id, "userId", kind, "dedupKey", payload, status,
+         "claimGeneration", "claimToken", "processingStartedAt"
+       ) VALUES (
+         'rollback-audit-effect', 'proof-user', 'AUDIT_REDACT',
+         'account-delete:audit:proof-user:rollback', '{"plan":"legacy"}',
+         'PROCESSING', 1, $1::uuid, CURRENT_TIMESTAMP
+       )`,
+      [claimToken],
+    );
+    const predecessorResult = await asAccountDeletionRuntime(
+      database,
+      `SELECT public.grainline_account_deletion_side_effect_complete(
+         'rollback-audit-effect', 1, $1::uuid
+       ) AS result`,
+      [claimToken],
+    );
+    assert.equal(predecessorResult.rows[0]?.result, "completed");
   } finally {
     await database.close();
   }

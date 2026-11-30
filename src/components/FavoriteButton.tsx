@@ -2,6 +2,7 @@
 "use client";
 
 import { useState, useTransition, type CSSProperties } from "react";
+import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { favoriteErrorMessage } from "@/lib/favoriteFeedback";
 import { acceptTermsPathForRedirect } from "@/lib/internalReturnUrl";
@@ -25,6 +26,7 @@ export default function FavoriteButton({
   // Increments each time the visitor saves, restarting the pop and burst.
   const [popCount, setPopCount] = useState(0);
   const { toast } = useToast();
+  const router = useRouter();
 
   const toggle = () => {
     if (isPending) return;
@@ -46,9 +48,9 @@ export default function FavoriteButton({
         if (res.status === 401) {
           // send to sign-in and preserve location
           const url = new URL(window.location.href);
-          window.location.href = `/sign-in?redirect_url=${encodeURIComponent(
+          router.push(`/sign-in?redirect_url=${encodeURIComponent(
             url.pathname + url.search
-          )}`;
+          )}`);
           return;
         }
 
@@ -58,9 +60,9 @@ export default function FavoriteButton({
           const data = await res.json().catch(() => null) as { error?: string; code?: string } | null;
           console.error("Favorite failed:", data?.error ?? res.statusText);
           if (data?.code === "TERMS_NOT_ACCEPTED") {
-            window.location.href = acceptTermsPathForRedirect(
+            router.push(acceptTermsPathForRedirect(
               window.location.pathname + window.location.search,
-            );
+            ));
             return;
           }
           toast(favoriteErrorMessage(res.status, data?.code), "error");

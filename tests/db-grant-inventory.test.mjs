@@ -1646,6 +1646,13 @@ describe("database grant inventory guardrails", () => {
         false,
       );
       assert.equal(
+        runtimePrivateFunctionNames(adminAuditLogPreparedInventory).includes(
+          "grainline_admin_audit_redaction_json_transition_safe",
+        ),
+        false,
+        "the activation-only helper must not be classified before activation",
+      );
+      assert.equal(
         adminAuditLogRlsActivationExpected(adminAuditLogActivatedInventory),
         true,
       );
@@ -1665,6 +1672,13 @@ describe("database grant inventory guardrails", () => {
           adminAuditLogActivatedInventory,
         ).includes(ADMIN_AUDIT_LOG_TABLE),
         true,
+      );
+      assert.equal(
+        runtimePrivateFunctionNames(adminAuditLogActivatedInventory).includes(
+          "grainline_admin_audit_redaction_json_transition_safe",
+        ),
+        true,
+        "the grant audit must keep the activation-only helper private",
       );
       assert.deepEqual(collectPolicylessServiceRlsIssues([{
         table_name: ADMIN_AUDIT_LOG_TABLE,
@@ -2779,6 +2793,7 @@ describe("database grant inventory guardrails", () => {
       rls_forced: false,
       policy_count: 0,
       exact_policy_count: 0,
+      hardened_exact_policy_count: 0,
       table_privileges: ["DELETE", "INSERT", "SELECT", "UPDATE"],
       column_acl_count: 0,
       table_grant_option_count: 0,
@@ -2874,6 +2889,38 @@ describe("database grant inventory guardrails", () => {
       }, forcedInventory),
       [],
     );
+
+    const adminAuditWorkerBoundaryHardened = source(
+      "scripts/audit-runtime-db-grants.mjs",
+    ).includes("adminAuditLogRlsActivationApplied");
+    if (adminAuditWorkerBoundaryHardened) {
+      const hardenedInventory = {
+        ...forcedInventory,
+        adminAuditLogRlsActivationApplied: true,
+      };
+      assert.deepEqual(
+        collectAccountDeletionWorkerBoundaryIssues({
+          ...preparedState,
+          rls_enabled: true,
+          rls_forced: true,
+          policy_count: 3,
+          exact_policy_count: 0,
+          hardened_exact_policy_count: 3,
+          table_privileges: ["DELETE", "INSERT", "SELECT"],
+        }, hardenedInventory),
+        [],
+      );
+      assert.match(
+        collectAccountDeletionWorkerBoundaryIssues({
+          ...preparedState,
+          rls_enabled: true,
+          rls_forced: true,
+          policy_count: 1,
+          exact_policy_count: 1,
+        }, hardenedInventory).join("\n"),
+        /table privileges drifted[\s\S]*exact worker policy drifted/u,
+      );
+    }
 
     const issues = collectAccountDeletionWorkerBoundaryIssues({
       ...preparedState,
@@ -4665,6 +4712,9 @@ describe("database grant inventory guardrails", () => {
       ...(adminAuditLogAuthorityPrepared
         ? ADMIN_AUDIT_LOG_PREPARATION_FUNCTION_NAMES
         : []),
+      ...(adminAuditLogActivationPresent
+        ? ["grainline_admin_audit_redaction_json_transition_safe"]
+        : []),
       "grainline_case_resolution_claim_immutable",
       "grainline_case_resolution_claim_lease_valid",
       "grainline_case_account_deletion_blockers",
@@ -4909,7 +4959,7 @@ describe("database grant inventory guardrails", () => {
         + (emailServiceLeastPrivilegeActivationPresent
           ? 2 // table boundary plus temporary indexed-write helper
           : 0)
-        + (adminAuditLogActivationPresent ? 1 : 0)
+        + (adminAuditLogActivationPresent ? 3 : 0) // activation replacements plus the private redaction validator
         + (postForceCheckoutSuccessorRevokePresent ? 1 : 0)
         + (sellerBuyerEmailProjectionMigrationPresent ? 2 : 0)
         + (orderOpsHealthMigrationPresent ? 1 : 0)
@@ -7480,10 +7530,17 @@ describe("database grant inventory guardrails", () => {
       provision,
       /grainline_account_deletion_worker_role_guard[\s\S]*grainline_account_deletion_runtime role posture drifted/,
     );
-    assert.match(
-      provision,
-      /REVOKE ALL ON TABLE public\."AccountDeletionSideEffect"[\s\S]*FROM PUBLIC, grainline_account_deletion_runtime;[\s\S]*GRANT SELECT, INSERT, UPDATE, DELETE[\s\S]*TO grainline_account_deletion_runtime/,
-    );
+    if (provision.includes("account_deletion_side_effect_authority_hardened")) {
+      assert.match(
+        provision,
+        /account_deletion_side_effect_authority_hardened[\s\S]*GRANT SELECT, INSERT, DELETE[\s\S]*GRANT SELECT, INSERT, UPDATE, DELETE[\s\S]*TO grainline_account_deletion_runtime/,
+      );
+    } else {
+      assert.match(
+        provision,
+        /REVOKE ALL ON TABLE public\."AccountDeletionSideEffect"[\s\S]*FROM PUBLIC, grainline_account_deletion_runtime;[\s\S]*GRANT SELECT, INSERT, UPDATE, DELETE[\s\S]*TO grainline_account_deletion_runtime/,
+      );
+    }
     assert.match(
       provision,
       /grainline_account_deletion_worker_postflight[\s\S]*grainline_account_deletion_runtime has unrelated object authority[\s\S]*grainline_account_deletion_runtime function authority drifted/,

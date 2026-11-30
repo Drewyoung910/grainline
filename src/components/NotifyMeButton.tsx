@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { publicListingPath } from "@/lib/publicPaths";
 import { stockNotificationSubscribedFromResponse } from "@/lib/stockNotificationState";
@@ -18,11 +19,12 @@ export default function NotifyMeButton({
   const [subscribed, setSubscribed] = useState(initialSubscribed);
   const [loading, setLoading] = useState(false);
   const { toast } = useToast();
+  const router = useRouter();
 
   async function toggle() {
     if (loading) return;
     if (!signedIn) {
-      window.location.href = `/sign-in?redirect_url=${encodeURIComponent(publicListingPath(listingId, listingTitle))}`;
+      router.push(`/sign-in?redirect_url=${encodeURIComponent(publicListingPath(listingId, listingTitle))}`);
       return;
     }
     setLoading(true);

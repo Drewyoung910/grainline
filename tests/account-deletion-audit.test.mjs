@@ -112,6 +112,71 @@ describe("account deletion audit metadata redaction", () => {
     assert.doesNotMatch(JSON.stringify(patches), /user-a/u);
   });
 
+  it("collapses partially redacted string leaves without discarding sibling context", () => {
+    const patches = buildAccountDeletionAuditJsonPatches(
+      {
+        summary: "user-a coordinated with user-b",
+        context: "retained",
+        attempts: 2,
+      },
+      {
+        summary: `${ACCOUNT_DELETION_AUDIT_REDACTION} coordinated with user-b`,
+        context: "retained",
+        attempts: 2,
+        redactedForAccountDeletion: true,
+      },
+    );
+
+    assert.deepEqual(patches, [
+      { path: ["summary"], value: ACCOUNT_DELETION_AUDIT_REDACTION },
+      { path: ["redactedForAccountDeletion"], value: true },
+    ]);
+  });
+
+  it("collapses marked string leaves inside a root metadata wrapper", () => {
+    const patches = buildAccountDeletionAuditJsonPatches(
+      "user-a coordinated with user-b",
+      {
+        value: `${ACCOUNT_DELETION_AUDIT_REDACTION} coordinated with user-b`,
+        retainedCount: 2,
+        redactedForAccountDeletion: true,
+      },
+    );
+
+    assert.deepEqual(patches, [{
+      path: [],
+      value: {
+        value: ACCOUNT_DELETION_AUDIT_REDACTION,
+        retainedCount: 2,
+        redactedForAccountDeletion: true,
+      },
+    }]);
+  });
+
+  it("preserves unchanged marker-bearing siblings inside a root array wrapper", () => {
+    const existingMarkerContext =
+      `already reviewed ${ACCOUNT_DELETION_AUDIT_REDACTION} entry`;
+    const patches = buildAccountDeletionAuditJsonPatches(
+      [existingMarkerContext, "user-a coordinated with user-b", 2],
+      {
+        value: [
+          existingMarkerContext,
+          `${ACCOUNT_DELETION_AUDIT_REDACTION} coordinated with user-b`,
+          2,
+        ],
+        redactedForAccountDeletion: true,
+      },
+    );
+
+    assert.deepEqual(patches, [{
+      path: [],
+      value: {
+        value: [existingMarkerContext, ACCOUNT_DELETION_AUDIT_REDACTION, 2],
+        redactedForAccountDeletion: true,
+      },
+    }]);
+  });
+
   it("redacts notification text case-insensitively without broad matching tiny values", () => {
     const result = redactAccountDeletionText(
       "Drew Young sent a message from drew@example.com about a listing.",

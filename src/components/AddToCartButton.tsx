@@ -63,7 +63,7 @@ export default function AddToCartButton({
     if (!variantSelectionComplete) return;
     if (!signedIn) {
       if (!anonymousSnapshot) {
-        window.location.href = signInPathForRedirect(listingPath);
+        router.push(signInPathForRedirect(listingPath));
         return;
       }
       const result = addAnonymousCartItem({
@@ -73,12 +73,12 @@ export default function AddToCartButton({
         snapshot: anonymousSnapshot,
       });
       if (!result.ok) {
-        window.location.href = signInPathForRedirect(listingPath);
+        router.push(signInPathForRedirect(listingPath));
         return;
       }
       notifyCartUpdated();
       if (redirectToCart) {
-        window.location.href = "/cart";
+        router.push("/cart");
       } else {
         confirmAdded();
         showAddedToast();
@@ -108,7 +108,7 @@ export default function AddToCartButton({
       if (!res.ok) throw new Error(data?.error || "Failed to add to cart");
       notifyCartUpdated();
       if (redirectToCart) {
-        window.location.href = "/cart";
+        router.push("/cart");
       } else {
         confirmAdded();
         showAddedToast();

@@ -33,6 +33,7 @@ describe("account deletion side-effect retries", () => {
   it("records local anonymization only after Clerk deletion and marks it done after the DB transaction", () => {
     const route = source("src/app/api/account/delete/route.ts");
     const deletion = source("src/lib/accountDeletion.ts");
+    const sideEffects = source("src/lib/accountDeletionSideEffects.ts");
     const routeEnqueue = route.indexOf("enqueueAccountDeletionLocalAnonymizeSideEffect(");
     const deletionFunction = deletion.indexOf("export async function anonymizeUserAccount");
     const deletionEnqueue = deletion.indexOf(
@@ -58,7 +59,17 @@ describe("account deletion side-effect retries", () => {
     assert.ok(
       transactionEnd <
         deletion.indexOf("markAccountDeletionLocalAnonymizeDone(", transactionEnd),
-      "local recovery row should stay pending if the anonymization transaction fails",
+      "local recovery row must not be completed before the anonymization transaction commits",
+    );
+    assert.match(
+      deletion,
+      /directClaim = \{[\s\S]*catch \(error\) \{[\s\S]*failClaimedAccountDeletionSideEffect\(/,
+      "route and webhook claims must become retryable immediately after an anonymization failure",
+    );
+    assert.match(
+      sideEffects,
+      /export function failClaimedAccountDeletionSideEffect\([\s\S]*sanitizeSideEffectError\(error\)/,
+      "direct claim failures must use the same sanitized durable error transition as the worker",
     );
     assert.match(
       route,

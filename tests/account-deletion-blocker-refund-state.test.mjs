@@ -54,12 +54,19 @@ describe("account deletion blocker refund state", () => {
     assert.match(deletion.slice(deferStart, byClerkStart), /source: "clerk_deleted_account_blocked_anonymization"/);
 
     assert.match(byClerk, /const blockers = await getAccountDeletionBlockers\(user\.id\)/);
+    assert.match(byClerk, /const adminRoleBlocker = getAccountDeletionAdminRoleBlocker\(user\.role\)/);
+    assert.match(byClerk, /if \(adminRoleBlocker\) blockers\.unshift\(adminRoleBlocker\)/);
     assert.match(byClerk, /if \(blockers\.length > 0\) \{\s*await deferProviderDeletedAccountAnonymization\(\{ userId: user\.id, clerkId, blockers \}\);/s);
     assert.match(byClerk, /return \{ ok: false, alreadyDeleted: false, blocked: true, blockers \}/);
     assert.ok(
       byClerk.indexOf("const blockers = await getAccountDeletionBlockers(user.id)") <
         byClerk.indexOf("return anonymizeUserAccount(user.id)"),
       "Clerk provider deletion must check Grainline blockers before anonymization",
+    );
+    assert.ok(
+      byClerk.indexOf("getAccountDeletionAdminRoleBlocker(user.role)") <
+        byClerk.indexOf("return anonymizeUserAccount(user.id)"),
+      "Clerk provider deletion must preserve the owner-only admin-role transition",
     );
 
     const userDeletedStart = webhook.indexOf('event.type === "user.deleted"');

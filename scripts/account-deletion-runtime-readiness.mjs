@@ -8,6 +8,10 @@ import {
 } from "./guard-runtime-db-env.mjs";
 import { postgresChannelBindingClientOptions } from "./postgres-url-safety.mjs";
 import {
+  ACCOUNT_DELETION_SIDE_EFFECT_AUTHORITY,
+  verifyPrivateTableRlsActivationSource,
+} from "./private-table-rls-activation-catalog.mjs";
+import {
   privateTableFunctionExecuteRoles,
   verifyPrivateTablePreparationSource,
 } from "./private-table-preparation-catalog.mjs";
@@ -18,14 +22,52 @@ const adminAuditPreparation = verifyPrivateTablePreparationSource(
   "admin_audit_log_v1",
   process.cwd(),
 );
+const adminAuditActivation = verifyPrivateTableRlsActivationSource(
+  "admin_audit_log_v1",
+  process.cwd(),
+);
 const adminAuditAccountDeletionFunctions = adminAuditPreparation.release.functions
   .filter((entry) => privateTableFunctionExecuteRoles(entry).includes("account_deletion"))
   .map((entry) => Object.freeze({
     identity: `${entry.name}(${entry.arguments})`,
-    sourceSha256: createHash("sha256")
-      .update(adminAuditPreparation.functionSources.get(entry.name), "utf8")
-      .digest("hex"),
+    sourceSha256s: Object.freeze([
+      ...new Set([
+        adminAuditPreparation.functionSources.get(entry.name),
+        adminAuditActivation.activeFunctionSources.get(entry.name),
+      ].filter((source) => source !== undefined).map((source) => (
+        createHash("sha256").update(source, "utf8").digest("hex")
+      ))),
+    ]),
   }));
+const accountDeletionCompleteReplacement =
+  adminAuditActivation.release.functionChanges.inPlaceReplacements.find(
+    (entry) => entry.name === "grainline_account_deletion_side_effect_complete",
+  );
+if (accountDeletionCompleteReplacement === undefined) {
+  throw new Error("account-deletion completion activation source is absent");
+}
+const accountDeletionCompleteIdentity =
+  "grainline_account_deletion_side_effect_complete(text,bigint,uuid)";
+const accountDeletionCompleteSources = Object.freeze([
+  adminAuditActivation.inPlacePredecessorSources.get(
+    accountDeletionCompleteReplacement.name,
+  ),
+  adminAuditActivation.activeFunctionSources.get(
+    accountDeletionCompleteReplacement.name,
+  ),
+]);
+if (accountDeletionCompleteSources.some((source) => typeof source !== "string")) {
+  throw new Error("account-deletion completion source generation is absent");
+}
+const accountDeletionSourceBoundFunctions = Object.freeze([
+  Object.freeze({
+    identity: accountDeletionCompleteIdentity,
+    sourceSha256s: Object.freeze(accountDeletionCompleteSources.map((source) => (
+      createHash("sha256").update(source, "utf8").digest("hex")
+    ))),
+  }),
+  ...adminAuditAccountDeletionFunctions,
+]);
 
 export const ACCOUNT_DELETION_RUNTIME_FUNCTIONS = Object.freeze([
   "grainline_account_deletion_side_effect_claim(text)",
@@ -34,9 +76,15 @@ export const ACCOUNT_DELETION_RUNTIME_FUNCTIONS = Object.freeze([
   ...adminAuditAccountDeletionFunctions.map((entry) => entry.identity),
 ]);
 export const ACCOUNT_DELETION_RUNTIME_SOURCE_SHA256 = Object.freeze(
-  Object.fromEntries(adminAuditAccountDeletionFunctions.map((entry) => [
+  Object.fromEntries(accountDeletionSourceBoundFunctions.map((entry) => [
     entry.identity,
-    entry.sourceSha256,
+    entry.sourceSha256s[0],
+  ])),
+);
+export const ACCOUNT_DELETION_RUNTIME_SOURCE_SHA256S = Object.freeze(
+  Object.fromEntries(accountDeletionSourceBoundFunctions.map((entry) => [
+    entry.identity,
+    entry.sourceSha256s,
   ])),
 );
 export const ACCOUNT_DELETION_APPLICATION_FUNCTIONS = Object.freeze([
@@ -47,7 +95,10 @@ const stopped = () => new Error(
   "account-deletion runtime readiness gate stopped; preparation is absent or authority drifted",
 );
 
-export function collectAccountDeletionRuntimeReadinessIssues(rows) {
+export function collectAccountDeletionRuntimeReadinessIssues(
+  rows,
+  { sourceGeneration } = {},
+) {
   const issues = [];
   const values = Array.isArray(rows) ? rows : [];
   const identities = new Set(values.map((row) => String(row?.function_identity ?? "")));
@@ -69,15 +120,25 @@ export function collectAccountDeletionRuntimeReadinessIssues(rows) {
     if (row?.schema_usage !== true || row?.schema_create === true) {
       issues.push("account-deletion schema authority drifted");
     }
-    if (row?.table_crud !== true) issues.push("account-deletion table authority is not prepared");
+    if (row?.table_authority_supported !== true) {
+      issues.push("account-deletion table authority is not prepared");
+    }
     if (row?.function_exists !== true) issues.push(`${prefix} is not installed`);
     if (row?.function_execute !== true) issues.push(`${prefix} lacks effective EXECUTE`);
-    const expectedSourceSha256 = ACCOUNT_DELETION_RUNTIME_SOURCE_SHA256[prefix];
+    const reviewedSourceSha256s = ACCOUNT_DELETION_RUNTIME_SOURCE_SHA256S[prefix];
+    let expectedSourceSha256s = reviewedSourceSha256s;
+    if (reviewedSourceSha256s !== undefined && sourceGeneration === "preparation") {
+      expectedSourceSha256s = [reviewedSourceSha256s[0]];
+    } else if (reviewedSourceSha256s !== undefined && sourceGeneration === "activated") {
+      expectedSourceSha256s = [reviewedSourceSha256s.at(-1)];
+    }
     if (
-      expectedSourceSha256 !== undefined
+      expectedSourceSha256s !== undefined
       && (
         typeof row?.source !== "string"
-        || createHash("sha256").update(row.source, "utf8").digest("hex") !== expectedSourceSha256
+        || !expectedSourceSha256s.includes(
+          createHash("sha256").update(row.source, "utf8").digest("hex"),
+        )
       )
     ) {
       issues.push(`${prefix} body drifted`);
@@ -115,7 +176,14 @@ export function collectAccountDeletionActivationReadinessIssues(row) {
   if (row?.rls_enabled !== true) {
     issues.push("AccountDeletionSideEffect RLS is not enabled");
   }
-  if (row?.worker_policy_exact !== true) {
+  const legacyExact = row?.worker_policy_legacy_exact === true
+    && row?.worker_acl_crud_exact === true
+    && row?.worker_column_acl_absent === true;
+  const hardenedExact = row?.worker_policy_hardened_exact === true
+    && row?.worker_acl_sid_exact === true
+    && row?.worker_column_acl_absent === true
+    && row?.rls_forced === true;
+  if (!legacyExact && !hardenedExact) {
     issues.push("AccountDeletionSideEffect worker policy drifted");
   }
   return issues;
@@ -174,9 +242,8 @@ export async function verifyAccountDeletionRuntimeReadiness({
         pg_catalog.has_schema_privilege(candidate.oid, 'public', 'CREATE') AS schema_create,
         (pg_catalog.has_table_privilege(candidate.oid, 'public."AccountDeletionSideEffect"', 'SELECT')
           AND pg_catalog.has_table_privilege(candidate.oid, 'public."AccountDeletionSideEffect"', 'INSERT')
-          AND pg_catalog.has_table_privilege(candidate.oid, 'public."AccountDeletionSideEffect"', 'UPDATE')
           AND pg_catalog.has_table_privilege(candidate.oid, 'public."AccountDeletionSideEffect"', 'DELETE'))
-          AS table_crud,
+          AS table_authority_supported,
         pg_catalog.to_regprocedure(expected.function_identity) IS NOT NULL AS function_exists,
         COALESCE(pg_catalog.has_function_privilege(candidate.oid,
           pg_catalog.to_regprocedure(expected.function_identity), 'EXECUTE'), false)
@@ -188,27 +255,84 @@ export async function verifyAccountDeletionRuntimeReadiness({
         ON procedure.oid = pg_catalog.to_regprocedure(expected.function_identity)
       ORDER BY expected.function_identity
     `, [ACCOUNT_DELETION_RUNTIME_FUNCTIONS]);
-    if (collectAccountDeletionRuntimeReadinessIssues(workerResult.rows).length > 0) {
-      throw stopped();
-    }
     const activationResult = await workerClient.query(`
       SELECT
         class.relrowsecurity AS rls_enabled,
         class.relforcerowsecurity AS rls_forced,
         (
           SELECT pg_catalog.count(*) = 1
-             AND pg_catalog.bool_and(policy.polpermissive)
-             AND pg_catalog.bool_and(policy.polcmd = '*')
-             AND pg_catalog.bool_and(policy.polroles = ARRAY[candidate.oid]::oid[])
-             AND pg_catalog.bool_and(
-               pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) = 'true'
-             )
-             AND pg_catalog.bool_and(
-               pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) = 'true'
-             )
+             AND pg_catalog.count(*) FILTER (WHERE
+               policy.polname =
+                 'AccountDeletionSideEffect_account_deletion_runtime_all'
+               AND policy.polpermissive
+               AND policy.polcmd = '*'
+               AND policy.polroles = ARRAY[candidate.oid]::oid[]
+               AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) = 'true'
+               AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) = 'true'
+             ) = 1
             FROM pg_catalog.pg_policy AS policy
            WHERE policy.polrelid = class.oid
-        ) AS worker_policy_exact
+        ) AS worker_policy_legacy_exact,
+        (
+          SELECT pg_catalog.count(*) = 3
+             AND pg_catalog.count(*) FILTER (WHERE
+               policy.polpermissive
+               AND policy.polroles = ARRAY[candidate.oid]::oid[]
+               AND (
+                 (policy.polname =
+                    'AccountDeletionSideEffect_account_deletion_runtime_select'
+                  AND policy.polcmd = 'r'
+                  AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) = 'true'
+                  AND policy.polwithcheck IS NULL)
+                 OR
+                 (policy.polname =
+                    'AccountDeletionSideEffect_account_deletion_runtime_insert'
+                  AND policy.polcmd = 'a'
+                  AND policy.polqual IS NULL
+                  AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) = $1)
+                 OR
+                 (policy.polname =
+                    'AccountDeletionSideEffect_account_deletion_runtime_delete_done'
+                  AND policy.polcmd = 'd'
+                  AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) = $2
+                  AND policy.polwithcheck IS NULL)
+               )
+             ) = 3
+            FROM pg_catalog.pg_policy AS policy
+           WHERE policy.polrelid = class.oid
+        ) AS worker_policy_hardened_exact,
+        (
+          SELECT pg_catalog.array_agg(
+                   pg_catalog.upper(acl.privilege_type)
+                   ORDER BY pg_catalog.upper(acl.privilege_type)
+                 ) = ARRAY['DELETE', 'INSERT', 'SELECT', 'UPDATE']::text[]
+             AND pg_catalog.bool_and(NOT acl.is_grantable)
+             AND pg_catalog.bool_and(acl.grantee = candidate.oid)
+            FROM pg_catalog.aclexplode(
+              COALESCE(class.relacl, pg_catalog.acldefault('r', class.relowner))
+            ) AS acl
+           WHERE acl.grantee <> class.relowner
+        ) AS worker_acl_crud_exact,
+        (
+          SELECT pg_catalog.array_agg(
+                   pg_catalog.upper(acl.privilege_type)
+                   ORDER BY pg_catalog.upper(acl.privilege_type)
+                 ) = ARRAY['DELETE', 'INSERT', 'SELECT']::text[]
+             AND pg_catalog.bool_and(NOT acl.is_grantable)
+             AND pg_catalog.bool_and(acl.grantee = candidate.oid)
+            FROM pg_catalog.aclexplode(
+              COALESCE(class.relacl, pg_catalog.acldefault('r', class.relowner))
+            ) AS acl
+           WHERE acl.grantee <> class.relowner
+        ) AS worker_acl_sid_exact,
+        NOT EXISTS (
+          SELECT 1
+            FROM pg_catalog.pg_attribute AS attribute
+            CROSS JOIN LATERAL pg_catalog.aclexplode(attribute.attacl) AS acl
+           WHERE attribute.attrelid = class.oid
+             AND attribute.attnum > 0
+             AND NOT attribute.attisdropped
+        ) AS worker_column_acl_absent
       FROM pg_catalog.pg_class AS class
       JOIN pg_catalog.pg_namespace AS namespace
         ON namespace.oid = class.relnamespace
@@ -217,11 +341,24 @@ export async function verifyAccountDeletionRuntimeReadiness({
         AND class.relname = 'AccountDeletionSideEffect'
         AND class.relkind = 'r'
         AND candidate.rolname = 'grainline_account_deletion_runtime'
-    `);
+    `, [
+      ACCOUNT_DELETION_SIDE_EFFECT_AUTHORITY.activatedPolicies[1].withCheck,
+      ACCOUNT_DELETION_SIDE_EFFECT_AUTHORITY.activatedPolicies[2].using,
+    ]);
+    const activationRow = activationResult.rows[0];
     if (activationResult.rows.length !== 1
-      || collectAccountDeletionActivationReadinessIssues(
-        activationResult.rows[0],
-      ).length > 0) {
+      || collectAccountDeletionActivationReadinessIssues(activationRow).length > 0) {
+      throw stopped();
+    }
+    const sourceGeneration = activationRow.worker_policy_hardened_exact === true
+      && activationRow.worker_acl_sid_exact === true
+      && activationRow.rls_forced === true
+      ? "activated"
+      : "preparation";
+    if (collectAccountDeletionRuntimeReadinessIssues(
+      workerResult.rows,
+      { sourceGeneration },
+    ).length > 0) {
       throw stopped();
     }
     // Exercise the real worker policy without retaining row data or counts.
@@ -276,7 +413,7 @@ export async function verifyAccountDeletionRuntimeReadiness({
       preparedFunctionCount: ACCOUNT_DELETION_RUNTIME_FUNCTIONS.length,
       applicationFunctionCount: ACCOUNT_DELETION_APPLICATION_FUNCTIONS.length,
       rlsEnabled: true,
-      rlsForced: activationResult.rows[0].rls_forced === true,
+      rlsForced: activationRow.rls_forced === true,
       workerPolicyExercised: true,
       applicationDirectReadDenied: true,
       readOnly: true,

@@ -5,6 +5,7 @@ import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import {
   acquireAccountDeletionLock,
   anonymizeUserAccount,
+  getAccountDeletionAdminRoleBlocker,
   getAccountDeletionBlockers,
   releaseAccountDeletionLock,
 } from "@/lib/accountDeletion";
@@ -83,13 +84,8 @@ export async function POST(req: Request) {
   const blockers = await getAccountDeletionBlockers(me.id);
   // Bans, undo and Case reconciliation are ADMIN-only and no screen can grant
   // the role, so deleting an ADMIN (possibly the last one) is an owner task.
-  if (me.role === "ADMIN") {
-    blockers.unshift({
-      code: "admin_role",
-      count: 1,
-      message: "Admin accounts can't be deleted here. Ask the site owner to remove your admin role first.",
-    });
-  }
+  const adminRoleBlocker = getAccountDeletionAdminRoleBlocker(me.role);
+  if (adminRoleBlocker) blockers.unshift(adminRoleBlocker);
   if (blockers.length > 0) {
     return privateJson(
       { error: "Account deletion is blocked by open obligations.", blockers },

@@ -4,6 +4,7 @@ import {
   ACCOUNT_DELETION_APPLICATION_FUNCTIONS,
   ACCOUNT_DELETION_RUNTIME_FUNCTIONS,
   ACCOUNT_DELETION_RUNTIME_SOURCE_SHA256,
+  ACCOUNT_DELETION_RUNTIME_SOURCE_SHA256S,
   collectAccountDeletionActivationReadinessIssues,
   collectAccountDeletionApplicationReadinessIssues,
   collectAccountDeletionRuntimeReadinessIssues,
@@ -12,6 +13,9 @@ import {
 import {
   verifyPrivateTablePreparationSource,
 } from "../scripts/private-table-preparation-catalog.mjs";
+import {
+  verifyPrivateTableRlsActivationSource,
+} from "../scripts/private-table-rls-activation-catalog.mjs";
 
 const RUNTIME_URL = "postgresql://grainline_app_runtime:runtime-password@ep-plain-river-aaqg8gj4-pooler.westus3.azure.neon.tech:5432/neondb?sslmode=verify-full&channel_binding=require";
 const productionEnv = Object.freeze({
@@ -33,14 +37,35 @@ const adminAuditPreparation = verifyPrivateTablePreparationSource(
   "admin_audit_log_v1",
   process.cwd(),
 );
+const adminAuditActivation = verifyPrivateTableRlsActivationSource(
+  "admin_audit_log_v1",
+  process.cwd(),
+);
 const adminAuditSourceByIdentity = new Map(
   adminAuditPreparation.release.functions.map((entry) => [
     `${entry.name}(${entry.arguments})`,
     adminAuditPreparation.functionSources.get(entry.name),
   ]),
 );
+adminAuditSourceByIdentity.set(
+  "grainline_account_deletion_side_effect_complete(text,bigint,uuid)",
+  adminAuditActivation.inPlacePredecessorSources.get(
+    "grainline_account_deletion_side_effect_complete",
+  ),
+);
+const adminAuditActiveSourceByIdentity = new Map(
+  adminAuditActivation.release.functionChanges.inPlaceReplacements.flatMap((entry) => {
+    const catalogIdentity = `${entry.name}(${entry.arguments})`;
+    const runtimeIdentity = ACCOUNT_DELETION_RUNTIME_FUNCTIONS.find((identity) => (
+      identity.replaceAll(", ", ",") === catalogIdentity.replaceAll(", ", ",")
+    ));
+    return runtimeIdentity === undefined
+      ? []
+      : [[runtimeIdentity, adminAuditActivation.activeFunctionSources.get(entry.name)]];
+  }),
+);
 
-function readyRows(overrides = {}) {
+function readyRows(overrides = {}, sourceGeneration = "preparation") {
   return ACCOUNT_DELETION_RUNTIME_FUNCTIONS.map((functionIdentity) => ({
     function_identity: functionIdentity,
     current_user_name: "grainline_account_deletion_runtime",
@@ -50,10 +75,14 @@ function readyRows(overrides = {}) {
     role_restricted: true,
     schema_usage: true,
     schema_create: false,
-    table_crud: true,
+    table_authority_supported: true,
     function_exists: true,
     function_execute: true,
-    source: adminAuditSourceByIdentity.get(functionIdentity) ?? null,
+    source: (
+      sourceGeneration === "activated"
+        ? adminAuditActiveSourceByIdentity.get(functionIdentity)
+        : undefined
+    ) ?? adminAuditSourceByIdentity.get(functionIdentity) ?? null,
     ...overrides,
   }));
 }
@@ -74,7 +103,21 @@ function readyApplicationRows(overrides = {}) {
 const readyActivationRow = Object.freeze({
   rls_enabled: true,
   rls_forced: false,
-  worker_policy_exact: true,
+  worker_policy_legacy_exact: true,
+  worker_policy_hardened_exact: false,
+  worker_acl_crud_exact: true,
+  worker_acl_sid_exact: false,
+  worker_column_acl_absent: true,
+});
+
+const hardenedActivationRow = Object.freeze({
+  rls_enabled: true,
+  rls_forced: true,
+  worker_policy_legacy_exact: false,
+  worker_policy_hardened_exact: true,
+  worker_acl_crud_exact: false,
+  worker_acl_sid_exact: true,
+  worker_column_acl_absent: true,
 });
 
 test("readiness validator requires exact prepared worker authority", () => {
@@ -91,6 +134,7 @@ test("readiness validator pins the account-deletion audit authority bodies", () 
   assert.deepEqual(
     Object.keys(ACCOUNT_DELETION_RUNTIME_SOURCE_SHA256).sort(),
     [
+      "grainline_account_deletion_side_effect_complete(text,bigint,uuid)",
       "grainline_admin_audit_account_deletion_legacy_redaction_apply(text, bigint, uuid, text)",
       "grainline_admin_audit_account_deletion_redaction_apply(text, bigint, uuid, text)",
     ],
@@ -101,6 +145,46 @@ test("readiness validator pins the account-deletion audit authority bodies", () 
   rows[index] = { ...rows[index], source: "drifted" };
   assert.match(
     collectAccountDeletionRuntimeReadinessIssues(rows).join("\n"),
+    /body drifted/u,
+  );
+  assert.deepEqual(
+    collectAccountDeletionRuntimeReadinessIssues(
+      readyRows(),
+      { sourceGeneration: "preparation" },
+    ),
+    [],
+  );
+  assert.deepEqual(
+    collectAccountDeletionRuntimeReadinessIssues(
+      readyRows({}, "activated"),
+      { sourceGeneration: "activated" },
+    ),
+    [],
+  );
+  assert.match(
+    collectAccountDeletionRuntimeReadinessIssues(
+      readyRows({}, "activated"),
+      { sourceGeneration: "preparation" },
+    ).join("\n"),
+    /body drifted/u,
+  );
+  assert.match(
+    collectAccountDeletionRuntimeReadinessIssues(
+      readyRows(),
+      { sourceGeneration: "activated" },
+    ).join("\n"),
+    /body drifted/u,
+  );
+  const activeRows = readyRows({}, "activated");
+  const activeIndex = activeRows.findIndex(
+    (row) => ACCOUNT_DELETION_RUNTIME_SOURCE_SHA256S[row.function_identity]?.length > 1,
+  );
+  activeRows[activeIndex] = { ...activeRows[activeIndex], source: "drifted active body" };
+  assert.match(
+    collectAccountDeletionRuntimeReadinessIssues(
+      activeRows,
+      { sourceGeneration: "activated" },
+    ).join("\n"),
     /body drifted/u,
   );
 });
@@ -125,11 +209,22 @@ test("readiness validator requires enabled RLS and the exact worker policy", () 
     collectAccountDeletionActivationReadinessIssues(readyActivationRow),
     [],
   );
+  assert.deepEqual(
+    collectAccountDeletionActivationReadinessIssues(hardenedActivationRow),
+    [],
+  );
+  assert.match(
+    collectAccountDeletionActivationReadinessIssues({
+      ...hardenedActivationRow,
+      rls_forced: false,
+    }).join("\n"),
+    /worker policy drifted/u,
+  );
   assert.match(
     collectAccountDeletionActivationReadinessIssues({
       ...readyActivationRow,
       rls_enabled: false,
-      worker_policy_exact: false,
+      worker_policy_legacy_exact: false,
     }).join("\n"),
     /RLS is not enabled[\s\S]*worker policy drifted/u,
   );
@@ -150,7 +245,7 @@ test("readiness gate skips non-production builds without connecting", async () =
   assert.equal(constructed, false);
 });
 
-test("production readiness checks worker and application authority read-only", async () => {
+test("production readiness accepts the sealed activated worker generation read-only", async () => {
   const calls = [];
   class FixtureClient {
     constructor(config) {
@@ -169,10 +264,11 @@ test("production readiness checks worker and application authority read-only", a
         }
         assert.deepEqual(values, [ACCOUNT_DELETION_RUNTIME_FUNCTIONS]);
         assert.doesNotMatch(sql, /FROM public\."AccountDeletionSideEffect"/u);
-        return { rows: readyRows() };
+        return { rows: readyRows({}, "activated") };
       }
       if (/class\.relrowsecurity AS rls_enabled/u.test(sql)) {
-        return { rows: [readyActivationRow] };
+        assert.equal(values.length, 2);
+        return { rows: [hardenedActivationRow] };
       }
       if (this.application
         && /SELECT 1 FROM public\."AccountDeletionSideEffect" LIMIT 1/u.test(sql)) {
@@ -195,7 +291,7 @@ test("production readiness checks worker and application authority read-only", a
     preparedFunctionCount: ACCOUNT_DELETION_RUNTIME_FUNCTIONS.length,
     applicationFunctionCount: 1,
     rlsEnabled: true,
-    rlsForced: false,
+    rlsForced: true,
     workerPolicyExercised: true,
     applicationDirectReadDenied: true,
     readOnly: true,
@@ -214,7 +310,11 @@ test("production readiness fails closed without exposing provider detail", async
     async connect() {}
     async query(sql) {
       if (/WITH expected/u.test(sql)) {
-        return { rows: this.application ? readyApplicationRows() : readyRows({ table_crud: false }) };
+        return {
+          rows: this.application
+            ? readyApplicationRows()
+            : readyRows({ table_authority_supported: false }),
+        };
       }
       if (/class\.relrowsecurity AS rls_enabled/u.test(sql)) {
         return { rows: [readyActivationRow] };
