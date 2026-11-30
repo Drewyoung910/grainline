@@ -16,10 +16,14 @@ import {
   privateTablePreparationMigrationOverride,
   privateTableRlsActivation,
   privateTableRlsActivationLaterPendingMigrations,
+  privateTableRlsActivationLaterSourceMigrations,
   privateTableRlsActivationMigrationOverride,
   privateTableRlsActivationReleaseIds,
   verifyPrivateTableRlsActivationSource,
 } from "../scripts/private-table-rls-activation-catalog.mjs";
+import {
+  assertReviewedMigrationTail,
+} from "../scripts/assert-reviewed-migration-tail.mjs";
 
 const releaseId = "maker_verification_v1";
 const release = privateTableRlsActivation(releaseId);
@@ -109,6 +113,53 @@ test("catalog pins the exact reviewed suffix after the block/report/FAQ batch", 
   assert.deepEqual(
     privateTableRlsActivationLaterPendingMigrations("favorite_v1"),
     [],
+  );
+});
+
+test("AdminAuditLog separates later repository sources from later pending migrations", () => {
+  const laterSources = [
+    "20261102050000_prepare_listing_domain_authorities",
+    "20261102060000_activate_listing_domain_rls",
+    "20261113010000_prepare_commission_domain_authorities",
+    "20261113020000_activate_commission_domain_rls",
+  ];
+  assert.deepEqual(
+    privateTableRlsActivationLaterSourceMigrations("admin_audit_log_v1"),
+    laterSources,
+  );
+  assert.deepEqual(
+    privateTableRlsActivationLaterPendingMigrations("admin_audit_log_v1"),
+    [],
+  );
+  assert.deepEqual(
+    assertReviewedMigrationTail({
+      env: {
+        REVIEWED_RELEASE_MIGRATIONS:
+          "20261102020000_activate_admin_audit_log_rls",
+        REVIEWED_LATER_MIGRATION_SOURCES: laterSources.join(","),
+      },
+    }),
+    { releaseMigrationCount: 1, laterMigrationCount: 4 },
+  );
+  const cliEnvironment = {
+    ...process.env,
+    PRIVATE_TABLE_RLS_ACTIVATION_RELEASE_ID: "admin_audit_log_v1",
+  };
+  assert.equal(
+    execFileSync(
+      process.execPath,
+      ["scripts/private-table-rls-activation-catalog.mjs", "--later-source-migrations"],
+      { encoding: "utf8", env: cliEnvironment },
+    ),
+    `${laterSources.join("\n")}\n`,
+  );
+  assert.equal(
+    execFileSync(
+      process.execPath,
+      ["scripts/private-table-rls-activation-catalog.mjs", "--later-pending-migrations"],
+      { encoding: "utf8", env: cliEnvironment },
+    ),
+    "",
   );
 });
 

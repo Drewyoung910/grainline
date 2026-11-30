@@ -575,6 +575,15 @@ const PRIVATE_TABLE_RLS_ACTIVATION_LATER_PENDING = Object.freeze({
   ]),
 });
 
+const PRIVATE_TABLE_RLS_ACTIVATION_LATER_SOURCES = Object.freeze({
+  admin_audit_log_v1: Object.freeze([
+    "20261102050000_prepare_listing_domain_authorities",
+    "20261102060000_activate_listing_domain_rls",
+    "20261113010000_prepare_commission_domain_authorities",
+    "20261113020000_activate_commission_domain_rls",
+  ]),
+});
+
 function stopped(message) {
   return new Error(`private-table RLS activation stopped: ${message}`);
 }
@@ -644,6 +653,12 @@ export function privateTableRlsActivationReleaseIds(selectionId) {
 export function privateTableRlsActivationLaterPendingMigrations(selectionId) {
   privateTableRlsActivationReleaseIds(selectionId);
   return PRIVATE_TABLE_RLS_ACTIVATION_LATER_PENDING[selectionId]
+    ?? Object.freeze([]);
+}
+
+export function privateTableRlsActivationLaterSourceMigrations(selectionId) {
+  privateTableRlsActivationReleaseIds(selectionId);
+  return PRIVATE_TABLE_RLS_ACTIVATION_LATER_SOURCES[selectionId]
     ?? Object.freeze([]);
 }
 
@@ -1231,6 +1246,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
       ).join("\n")}\n`);
     } else if (process.argv.includes("--migrations")) {
       process.stdout.write(`${verified.map((entry) => entry.release.migration).join("\n")}\n`);
+    } else if (process.argv.includes("--later-source-migrations")) {
+      const migrations = privateTableRlsActivationLaterSourceMigrations(selection);
+      if (migrations.length > 0) process.stdout.write(`${migrations.join("\n")}\n`);
     } else if (process.argv.includes("--later-pending-migrations")) {
       const migrations = privateTableRlsActivationLaterPendingMigrations(selection);
       if (migrations.length > 0) process.stdout.write(`${migrations.join("\n")}\n`);
