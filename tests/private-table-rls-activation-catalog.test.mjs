@@ -163,6 +163,35 @@ test("AdminAuditLog separates later repository sources from later pending migrat
   );
 });
 
+test("every dispatch selection pins its exact current repository source tail", () => {
+  for (const selectionId of [
+    "favorite_v1",
+    "follow_v1",
+    "review_vote_v1",
+    "maker_verification_v1",
+    "admin_audit_log_v1",
+    "owner_social_verification_v1",
+    "block_report_seller_faq_v1",
+    "listing_domain_v1",
+    "commission_domain_v1",
+  ]) {
+    const releaseMigrations = privateTableRlsActivationReleaseIds(selectionId)
+      .map((id) => privateTableRlsActivation(id).migration);
+    const laterSources = privateTableRlsActivationLaterSourceMigrations(
+      selectionId,
+    );
+    assert.doesNotThrow(
+      () => assertReviewedMigrationTail({
+        env: {
+          REVIEWED_RELEASE_MIGRATIONS: releaseMigrations.join(","),
+          REVIEWED_LATER_MIGRATION_SOURCES: laterSources.join(","),
+        },
+      }),
+      selectionId,
+    );
+  }
+});
+
 test("Listing activation pins an ancestral compatible application", () => {
   const listing = privateTableRlsActivation("listing_domain_v1");
   assert.equal(

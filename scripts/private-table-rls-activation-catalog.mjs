@@ -575,13 +575,53 @@ const PRIVATE_TABLE_RLS_ACTIVATION_LATER_PENDING = Object.freeze({
   ]),
 });
 
+const LISTING_DOMAIN_LATER_SOURCES = Object.freeze([
+  "20261113010000_prepare_commission_domain_authorities",
+  "20261113020000_activate_commission_domain_rls",
+]);
+const ADMIN_AUDIT_LOG_LATER_SOURCES = Object.freeze([
+  "20261102050000_prepare_listing_domain_authorities",
+  "20261102060000_activate_listing_domain_rls",
+  ...LISTING_DOMAIN_LATER_SOURCES,
+]);
+const BLOCK_REPORT_SELLER_FAQ_LATER_SOURCES = Object.freeze([
+  "20261101020000_narrow_service_reference_runtime_privileges",
+  "20261101080000_prepare_email_service_least_privilege",
+  "20261101090000_activate_email_service_least_privilege",
+  "20261102010000_prepare_admin_audit_log_authorities",
+  "20261102020000_activate_admin_audit_log_rls",
+  ...ADMIN_AUDIT_LOG_LATER_SOURCES,
+]);
+const OWNER_SOCIAL_VERIFICATION_LATER_SOURCES = Object.freeze([
+  "20261030010000_prepare_block_authorities",
+  "20261030020000_prepare_user_report_authorities",
+  "20261030030000_prepare_seller_faq_authorities",
+  "20261030040000_activate_block_rls",
+  "20261030050000_activate_user_report_rls",
+  "20261030060000_activate_seller_faq_rls",
+  ...BLOCK_REPORT_SELLER_FAQ_LATER_SOURCES,
+]);
 const PRIVATE_TABLE_RLS_ACTIVATION_LATER_SOURCES = Object.freeze({
-  admin_audit_log_v1: Object.freeze([
-    "20261102050000_prepare_listing_domain_authorities",
-    "20261102060000_activate_listing_domain_rls",
-    "20261113010000_prepare_commission_domain_authorities",
-    "20261113020000_activate_commission_domain_rls",
+  favorite_v1: Object.freeze([
+    "20261028060000_activate_follow_rls",
+    "20261028070000_activate_review_vote_rls",
+    "20261028080000_activate_maker_verification_rls",
+    ...OWNER_SOCIAL_VERIFICATION_LATER_SOURCES,
   ]),
+  follow_v1: Object.freeze([
+    "20261028070000_activate_review_vote_rls",
+    "20261028080000_activate_maker_verification_rls",
+    ...OWNER_SOCIAL_VERIFICATION_LATER_SOURCES,
+  ]),
+  review_vote_v1: Object.freeze([
+    "20261028080000_activate_maker_verification_rls",
+    ...OWNER_SOCIAL_VERIFICATION_LATER_SOURCES,
+  ]),
+  maker_verification_v1: OWNER_SOCIAL_VERIFICATION_LATER_SOURCES,
+  owner_social_verification_v1: OWNER_SOCIAL_VERIFICATION_LATER_SOURCES,
+  block_report_seller_faq_v1: BLOCK_REPORT_SELLER_FAQ_LATER_SOURCES,
+  admin_audit_log_v1: ADMIN_AUDIT_LOG_LATER_SOURCES,
+  listing_domain_v1: LISTING_DOMAIN_LATER_SOURCES,
 });
 
 function stopped(message) {

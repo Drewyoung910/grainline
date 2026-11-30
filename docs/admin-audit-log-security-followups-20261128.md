@@ -61,15 +61,23 @@ The final repository-wide `npm test` rerun completed 3,858 suites / 7,130 tests 
 source-tail gate after Listing and Commission had already activated. The gate
 incorrectly reused the later-*pending* migration list as the complete later
 source list, even though those applied migrations remain in the repository but
-must not appear in the Production pending ledger. The private-table activation
+must not appear in the Production pending ledger. Protected run `46199817563`
+failed closed at this pre-owner-access proof. The private-table activation
 catalog and workflow now model those inputs independently: the exact four
 Listing/Commission preparation and activation directories satisfy the
 pre-owner-access source-tail proof, while AdminAuditLog still requires no later
-pending migrations. The defect failed closed before owner credentials were
-accessed; this correction does not run or authorize the Production activation.
+pending migrations. Every other dispatch selection now also pins its complete
+current repository suffix so its restart-safe path cannot become a knowingly
+unrunnable workflow option. The defect failed closed before owner credentials
+were accessed; this correction does not run or authorize the Production
+activation.
 
 ## Verification after fixes
 
+- Migration-tail correction regression: 47 activation, catalog, workflow,
+  source-tail, pending-ledger, and inspector tests passed, 0 failed; every
+  exposed dispatch selection accepts its exact current repository suffix,
+  while AdminAuditLog reports 0 later pending migrations.
 - AdminAuditLog activation/catalog/production tests: 30 passed, 0 failed.
 - AdminAuditLog preparation PostgreSQL/PGlite tests: 13 passed, 0 failed.
 - Focused activation/readiness/catalog/rollback/grant set: 118 tests, 117 passed,
