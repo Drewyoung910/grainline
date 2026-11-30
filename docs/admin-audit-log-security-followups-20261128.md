@@ -120,6 +120,14 @@ The final repository-wide `npm test` rerun completed 3,858 suites / 7,130 tests 
   the activation-only private-helper classification gap described above. The
   correction preserves the catalog's owner-only helper posture instead of
   granting runtime execution.
+  Exact-head run `46464392037` then passed PostgreSQL 17 parity and all seven
+  auxiliary workflows. The primary job passed lint and reached the full suite,
+  where 6,034 tests passed, ten skipped, and one older seller-analytics test
+  failed because it assumed every inclusive 365-day window spans 13 calendar
+  months. On 2026-11-30 the correct window begins 2025-12-01 and spans 12.
+  That regression now freezes a known 13-bucket date for its duplicate-label
+  proof and separately pins the 12-bucket month-boundary case, leaving the
+  production range calculation unchanged. Another exact-head run is required.
 - Activation SHA-256: `6e1f00ae7fb10d64ee67d65804bd8400e08b1468db6855913faddf43a27ecc6b`.
 - Rollback SHA-256: `cf5e26d9ba81997239c186721d7c477a562cdbf48d663d837f281ae88727706f`.
 
