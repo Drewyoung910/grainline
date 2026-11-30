@@ -53,6 +53,7 @@ export function collectReviewedMigrationTailIssues({
 export function assertReviewedMigrationTail({
   env = process.env,
   rootDir = process.cwd(),
+  migrationsDir,
 } = {}) {
   const releaseMigrations = migrationList(env.REVIEWED_RELEASE_MIGRATIONS);
   const laterMigrations = migrationList(
@@ -60,7 +61,7 @@ export function assertReviewedMigrationTail({
       ?? env.REVIEWED_LATER_PENDING_MIGRATIONS,
   );
   const directoryNames = readdirSync(
-    path.join(rootDir, "prisma", "migrations"),
+    migrationsDir ?? path.join(rootDir, "prisma", "migrations"),
     { withFileTypes: true },
   ).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   const issues = collectReviewedMigrationTailIssues({

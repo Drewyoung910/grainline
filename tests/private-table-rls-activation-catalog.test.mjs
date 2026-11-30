@@ -29,6 +29,12 @@ const releaseId = "maker_verification_v1";
 const release = privateTableRlsActivation(releaseId);
 const verified = verifyPrivateTableRlsActivationSource(releaseId);
 
+function reviewedMigrationTailOptions(env) {
+  const migrationsDir = process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR
+    ?.trim();
+  return migrationsDir ? { env, migrationsDir } : { env };
+}
+
 test("catalog byte-seals the combined policyless activation and rollback", () => {
   assert.equal(
     PRIVATE_TABLE_RLS_ACTIVATION_CONFIRMATION,
@@ -132,13 +138,11 @@ test("AdminAuditLog separates later repository sources from later pending migrat
     [],
   );
   assert.deepEqual(
-    assertReviewedMigrationTail({
-      env: {
-        REVIEWED_RELEASE_MIGRATIONS:
-          "20261102020000_activate_admin_audit_log_rls",
-        REVIEWED_LATER_MIGRATION_SOURCES: laterSources.join(","),
-      },
-    }),
+    assertReviewedMigrationTail(reviewedMigrationTailOptions({
+      REVIEWED_RELEASE_MIGRATIONS:
+        "20261102020000_activate_admin_audit_log_rls",
+      REVIEWED_LATER_MIGRATION_SOURCES: laterSources.join(","),
+    })),
     { releaseMigrationCount: 1, laterMigrationCount: 4 },
   );
   const cliEnvironment = {
@@ -181,12 +185,10 @@ test("every dispatch selection pins its exact current repository source tail", (
       selectionId,
     );
     assert.doesNotThrow(
-      () => assertReviewedMigrationTail({
-        env: {
-          REVIEWED_RELEASE_MIGRATIONS: releaseMigrations.join(","),
-          REVIEWED_LATER_MIGRATION_SOURCES: laterSources.join(","),
-        },
-      }),
+      () => assertReviewedMigrationTail(reviewedMigrationTailOptions({
+        REVIEWED_RELEASE_MIGRATIONS: releaseMigrations.join(","),
+        REVIEWED_LATER_MIGRATION_SOURCES: laterSources.join(","),
+      })),
       selectionId,
     );
   }

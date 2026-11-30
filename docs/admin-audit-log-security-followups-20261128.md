@@ -74,7 +74,7 @@ activation.
 
 ## Verification after fixes
 
-- Migration-tail correction regression: 47 activation, catalog, workflow,
+- Migration-tail correction regression: 48 activation, catalog, workflow,
   source-tail, pending-ledger, and inspector tests passed, 0 failed; every
   exposed dispatch selection accepts its exact current repository suffix,
   while AdminAuditLog reports 0 later pending migrations.
