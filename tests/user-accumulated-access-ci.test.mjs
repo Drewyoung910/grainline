@@ -131,6 +131,8 @@ const listingDomainPreparationMigration =
   "20261102050000_prepare_listing_domain_authorities";
 const listingDomainActivationMigration =
   "20261102060000_activate_listing_domain_rls";
+const listingDomainFeaturedEligibilityCorrectionMigration =
+  "20261201010000_correct_seller_featured_listing_eligibility";
 const commissionDomainPreparationMigration =
   "20261113010000_prepare_commission_domain_authorities";
 const commissionDomainActivationMigration =
@@ -970,7 +972,11 @@ test("Listing domain candidates are isolated and restored around historical guar
   const restoreName = "Restore Listing domain source packages after historical release guards";
   const isolate = step(isolateName);
   const restore = step(restoreName);
-  for (const migration of [listingDomainPreparationMigration, listingDomainActivationMigration]) {
+  for (const migration of [
+    listingDomainPreparationMigration,
+    listingDomainActivationMigration,
+    listingDomainFeaturedEligibilityCorrectionMigration,
+  ]) {
     assert.match(isolate, new RegExp(migration));
     assert.match(restore, new RegExp(migration));
   }
@@ -1626,6 +1632,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const listingDomainCandidatePaths = [
       listingDomainPreparationMigration,
       listingDomainActivationMigration,
+      listingDomainFeaturedEligibilityCorrectionMigration,
     ].map((migration) => `prisma/migrations/${migration}/migration.sql`).filter(
       (relative) => existsSync(path.join(root, relative)),
     );

@@ -137,6 +137,22 @@ uses the runtime role exclusively through the reviewed owner RPC.
 Independent review also added an exact no-mutation postcondition at the real
 six-listing cap and exact restoration of the shared fixture timestamp.
 
+Exact-head run `46769606313` then passed the complete PostgreSQL 16 migration
+chain, the PostgreSQL 17 parity job, and all auxiliary workflows, but stopped
+in the accumulated-User historical source replay. The replay had removed both
+the original SellerProfile featured-toggle generation and Listing preparation,
+while leaving the new reviewed correction live. Its nested grant inventory
+therefore saw an impossible orphan successor function.
+
+The focused correction stages that successor with the existing later Listing
+historical-isolation bundle and restores its exact bytes with the bundle. It
+does not change the migration, grant expectations, or runtime behavior. A
+workflow-equivalent disposable clone reproduced the failure and then passed all
+23 accumulated-User tests after the correction; the nested grant inventory
+passed 44 tests with 7 environment-dependent skips. The combined direct matrix
+then passed 73 tests with 1 PostgreSQL-service skip, targeted ESLint passed, and
+the diff remained clean. No full CI chain was rerun unchanged.
+
 ## Deliberate deferral
 
 Direct-message email still lacks a durable outbox record between message commit
