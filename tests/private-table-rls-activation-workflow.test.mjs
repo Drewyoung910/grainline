@@ -22,6 +22,14 @@ const bindingScript = parsed.jobs.activate.steps.find(
 const preparationEvidenceScript = parsed.jobs.activate.steps.find(
   (step) => step.name === "Download accepted preparation evidence",
 ).with.script;
+const sourceVerificationScript = parsed.jobs.activate.steps.find(
+  (step) => step.name
+    === "Verify reviewed private-table activation source before owner access",
+).run;
+const preflightScript = parsed.jobs.activate.steps.find(
+  (step) => step.name
+    === "Inspect restart-safe private-table state before activation",
+).run;
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const nodeRequire = createRequire(import.meta.url);
 
@@ -255,6 +263,12 @@ test("workflow is sole-pending, restart-aware, readback-bound, and evidence-reta
   assert.match(workflow, /guard-production-migration-runner\.mjs/u);
   assert.match(workflow, /assert-reviewed-pending-migrations\.mjs/u);
   assert.match(workflow, /assert-reviewed-migration-tail\.mjs/u);
+  assert.match(sourceVerificationScript, /--later-source-migrations/u);
+  assert.match(sourceVerificationScript, /REVIEWED_LATER_MIGRATION_SOURCES/u);
+  assert.doesNotMatch(sourceVerificationScript, /--later-pending-migrations/u);
+  assert.doesNotMatch(sourceVerificationScript, /REVIEWED_LATER_PENDING_MIGRATIONS/u);
+  assert.match(preflightScript, /--later-pending-migrations/u);
+  assert.doesNotMatch(preflightScript, /--later-source-migrations/u);
   assert.match(workflow, /--later-pending-migrations/u);
   assert.match(workflow, /steps\.preflight\.outputs\.expected_pending/u);
   assert.match(workflow, /steps\.preflight\.outputs\.later_pending/u);

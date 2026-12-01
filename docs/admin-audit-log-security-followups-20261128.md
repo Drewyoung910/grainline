@@ -57,8 +57,27 @@ The final repository-wide `npm test` rerun completed 3,858 suites / 7,130 tests 
 
 12. The final Production-build grant audit treated the activation-only JSON transition helper as a runtime API because the private-function set was derived only from the preparation catalog. The audit now derives activation-only private helpers from the sealed activation catalog and applies them only after that activation is present. The helper remains direct-call denied; no migration or ACL was broadened.
 
+13. A protected AdminAuditLog activation attempt could not pass the repository
+source-tail gate after Listing and Commission had already activated. The gate
+incorrectly reused the later-*pending* migration list as the complete later
+source list, even though those applied migrations remain in the repository but
+must not appear in the Production pending ledger. Protected run `46199817563`
+failed closed at this pre-owner-access proof. The private-table activation
+catalog and workflow now model those inputs independently: the exact four
+Listing/Commission preparation and activation directories satisfy the
+pre-owner-access source-tail proof, while AdminAuditLog still requires no later
+pending migrations. Every other dispatch selection now also pins its complete
+current repository suffix so its restart-safe path cannot become a knowingly
+unrunnable workflow option. The defect failed closed before owner credentials
+were accessed; this correction does not run or authorize the Production
+activation.
+
 ## Verification after fixes
 
+- Migration-tail correction regression: 48 activation, catalog, workflow,
+  source-tail, pending-ledger, and inspector tests passed, 0 failed; every
+  exposed dispatch selection accepts its exact current repository suffix,
+  while AdminAuditLog reports 0 later pending migrations.
 - AdminAuditLog activation/catalog/production tests: 30 passed, 0 failed.
 - AdminAuditLog preparation PostgreSQL/PGlite tests: 13 passed, 0 failed.
 - Focused activation/readiness/catalog/rollback/grant set: 118 tests, 117 passed,
@@ -133,9 +152,12 @@ The final repository-wide `npm test` rerun completed 3,858 suites / 7,130 tests 
 
 ## Remaining release gates
 
-At recording time, this source candidate still required a new exact-head CI
-run, source review, and green mergeability before merge. Source readiness does
-not grant operational authority. Any later AdminAuditLog activation still requires fresh
-preparation/inspection evidence, deployment-skew closure, and the protected
-activation workflow's separate Production authorization. The AdminAuditLog
-Production migration boundary remains untouched by this audit.
+The AdminAuditLog source candidate merged at
+`d341bf6ed25be6e703a62265b1b79e1ec8c0898e` after exact-head and exact-main CI
+plus all required auxiliary workflows passed. The later-source/later-pending
+workflow correction above still requires its own exact-head review, merge, and
+new exact-main CI chain. Source readiness does not grant operational authority.
+Any later AdminAuditLog activation still requires fresh preparation/inspection
+evidence, deployment-skew closure, and the protected activation workflow's
+separate Production authorization. The AdminAuditLog Production migration
+boundary remains untouched by this audit.
