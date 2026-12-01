@@ -84,6 +84,10 @@ The new Case migration is candidate source only and remains unapplied.
   audit stages after the Case correction added the ninth. It now pins all nine
   and explicitly verifies Case restore, focused proof, deploy, and final audit
   ordering instead of accepting the extra stage by count alone.
+- The reusable email-service and service-reference privilege catalogs also
+  stopped on the Case correction as an unknown migration tail. Both now admit
+  its exact name only as reviewed source; their pending-migration sets remain
+  unchanged.
 - A broader calendar-boundary scan found fixed 2099 dates standing in for a
   future saved blog post and a recent Order refund lock. Those proofs now use
   the database clock, so their visibility and retention assertions do not
