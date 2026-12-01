@@ -80,6 +80,10 @@ The new Case migration is candidate source only and remains unapplied.
 - The Case correction is now cataloged as source-only tail after Commission and
   every ancestral private-table activation. It remains excluded from pending
   migrations for those historical releases.
+- The PostgreSQL 16 static grant-audit gate still expected eight final-chain
+  audit stages after the Case correction added the ninth. It now pins all nine
+  and explicitly verifies Case restore, focused proof, deploy, and final audit
+  ordering instead of accepting the extra stage by count alone.
 - A broader calendar-boundary scan found fixed 2099 dates standing in for a
   future saved blog post and a recent Order refund lock. Those proofs now use
   the database clock, so their visibility and retention assertions do not
