@@ -2,6 +2,14 @@
 
 Last updated: 2026-10-28
 
+> **Program closeout (2026-11-30):** This matrix is the detailed historical
+> disposition ledger, but several row narratives predate their accepted
+> Production releases. The site-wide table-by-table campaign is closed at the
+> current 49 RLS-protected models plus 11 accepted zero-direct or
+> least-privilege alternatives. The remaining 10 models are not a standing RLS
+> backlog. See `docs/rls-program-closeout-20261130.md` for the current ROI
+> cutline and reopening criteria.
+
 ## Purpose And Scope
 
 This is the schema-complete disposition ledger for Grainline's site-wide
