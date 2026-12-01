@@ -144,6 +144,20 @@ describe("public security configuration guardrails", () => {
     assert.match(hardeningPlan, /keep `DIRECT_URL` on the migration owner role/);
   });
 
+  it("keeps public legal and accessibility disclosures outside the US marketplace block", () => {
+    const middleware = source("src/middleware.ts");
+    const geoAllowed = middleware.slice(
+      middleware.indexOf("function isGeoAllowedPagePath"),
+      middleware.indexOf("function isCronPath"),
+    );
+
+    for (const path of ["/privacy", "/terms", "/accessibility"]) {
+      assert.match(geoAllowed, new RegExp(`pathname === "${path}"`));
+    }
+    assert.doesNotMatch(geoAllowed, /pathname === "\/browse"/);
+    assert.doesNotMatch(geoAllowed, /pathname === "\/cart"/);
+  });
+
   it("keeps durable security docs aligned with current geo, CSP, and Stripe status", () => {
     const docs = source("CLAUDE.md");
     const config = source("next.config.ts");

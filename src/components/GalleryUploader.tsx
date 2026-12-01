@@ -160,6 +160,7 @@ export default function GalleryUploader({
       {urls.length < maxImages && (
         <UploadButton
           endpoint="galleryImage"
+          maxFiles={maxImages - urls.length}
           cropAspect={3 / 2}
           appearance={{
             button: "bg-[#2C1F1A] text-white text-xs px-3 py-2 hover:bg-[#3A2A24]",

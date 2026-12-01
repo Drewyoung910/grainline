@@ -311,10 +311,14 @@ describe("account deletion timeout and terminal UX guardrails", () => {
     assert.match(route, /clerkSessionDeleted: true/);
     assert.match(button, /data\.clerkSessionDeleted/);
     assert.match(button, /clearSignedOutLocalAccountState\(\)/);
-    assert.match(button, /signOut\(\{ redirectUrl: "\/account\/deleted\?status=support" \}\)/);
-    assert.match(button, /signOut\(\{ redirectUrl: "\/account\/deleted" \}\)/);
+    assert.match(button, /finishDeletedAccount\("\/account\/deleted\?status=support"\)/);
+    assert.match(button, /finishDeletedAccount\("\/account\/deleted"\)/);
+    assert.match(button, /catch \{[\s\S]*?window\.location\.assign\(redirectUrl\)/);
     assert.match(deletedPage, /robots: \{ index: false, follow: false \}/);
+    assert.match(deletedPage, /const supportNeeded = \(await searchParams\)\.status === "support"/);
     assert.match(deletedPage, /Your account has been deleted/);
+    assert.match(deletedPage, /Your account deletion needs support/);
+    assert.match(deletedPage, /couldn't finish anonymizing your Grainline data/);
     assert.match(middleware, /"\/account\/deleted"/);
   });
 

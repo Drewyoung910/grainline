@@ -48,9 +48,11 @@ export function ReviewListingButtons({
         setReason("");
         router.refresh();
       } else {
-        const data = await res.json();
-        toast(data.error || "Failed", "error");
+        const data = await res.json().catch(() => null);
+        toast(data?.error || "Failed", "error");
       }
+    } catch {
+      toast("Network error. Please try again.", "error");
     } finally {
       setLoading(null);
     }

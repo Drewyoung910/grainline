@@ -59,6 +59,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <div className="flex flex-col md:flex-row min-h-[100svh] bg-neutral-100">
       {/* ── Mobile tab strip (< md) ── */}
       <AdminMobileNav
+        staffRole={user.role}
         openCaseCount={openCaseCount}
         reviewNeededOrderCount={reviewNeededOrderCount}
         pendingVerificationCount={pendingVerificationCount}
@@ -195,20 +196,24 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               </span>
             )}
           </AdminSidebarLink>
-          <AdminSidebarLink
-            href="/admin/users"
-            className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"
-          >
-            <User size={16} className="shrink-0 text-neutral-500" />
-            Users
-          </AdminSidebarLink>
-          <AdminSidebarLink
-            href="/admin/audit"
-            className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"
-          >
-            <Shield size={16} className="shrink-0 text-neutral-500" />
-            Audit Log
-          </AdminSidebarLink>
+          {user.role === "ADMIN" && (
+            <>
+              <AdminSidebarLink
+                href="/admin/users"
+                className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"
+              >
+                <User size={16} className="shrink-0 text-neutral-500" />
+                Users
+              </AdminSidebarLink>
+              <AdminSidebarLink
+                href="/admin/audit"
+                className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"
+              >
+                <Shield size={16} className="shrink-0 text-neutral-500" />
+                Audit Log
+              </AdminSidebarLink>
+            </>
+          )}
         </nav>
       </aside>
 

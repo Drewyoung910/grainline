@@ -65,12 +65,14 @@ function currentLinks(markup) {
 
 describe("admin navigation current-page state (#1296)", () => {
   const counts = {
+    staffRole: "ADMIN",
     openCaseCount: 0,
     reviewNeededOrderCount: 0,
     pendingVerificationCount: 0,
     pendingCommentCount: 0,
     pendingReviewCount: 0,
     openSupportRequestCount: 0,
+    openReportCount: 0,
   };
 
   it("marks only the exact section current in the mobile tab strip", () => {
@@ -87,6 +89,23 @@ describe("admin navigation current-page state (#1296)", () => {
       const markup = renderToStaticMarkup(React.createElement(AdminMobileNav, counts));
       assert.deepEqual(currentLinks(markup), expected, path);
     }
+  });
+
+  it("hides ADMIN-only destinations from employee mobile navigation", () => {
+    const AdminMobileNav = loadModule("src/components/AdminMobileNav.tsx", adminModules()).default;
+    const adminMarkup = renderToStaticMarkup(React.createElement(AdminMobileNav, counts));
+    const employeeMarkup = renderToStaticMarkup(
+      React.createElement(AdminMobileNav, { ...counts, staffRole: "EMPLOYEE" }),
+    );
+
+    assert.match(adminMarkup, /href="\/admin\/users"/);
+    assert.match(adminMarkup, /href="\/admin\/audit"/);
+    assert.doesNotMatch(employeeMarkup, /href="\/admin\/users"/);
+    assert.doesNotMatch(employeeMarkup, /href="\/admin\/audit"/);
+
+    const layout = source("src/app/admin/layout.tsx");
+    assert.match(layout, /\{user\.role === "ADMIN" && \([\s\S]*?href="\/admin\/users"[\s\S]*?href="\/admin\/audit"/);
+    assert.match(layout, /staffRole=\{user\.role\}/);
   });
 
   it("highlights the desktop sidebar's current section with the same rule", () => {

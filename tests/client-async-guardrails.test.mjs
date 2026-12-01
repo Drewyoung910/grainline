@@ -262,6 +262,20 @@ describe("client async guardrails", () => {
     assert.match(unread, /if \(!isLoaded \|\| !isSignedIn\) return/);
   });
 
+  it("does not trap notification navigation when marking read fails", () => {
+    const bell = source("src/components/NotificationBell.tsx");
+    const markRead = bell.slice(
+      bell.indexOf("const markRead = async"),
+      bell.indexOf("const notificationSurfaceClass"),
+    );
+    const failure = markRead.slice(markRead.indexOf("} catch {"), markRead.indexOf("if (path)"));
+
+    assert.match(failure, /setNotifications\(previousNotifications\)/);
+    assert.match(failure, /setUnreadCount\(previousUnreadCount\)/);
+    assert.doesNotMatch(failure, /return;/);
+    assert.match(markRead, /if \(path\) \{[\s\S]*?closeDropdown\(\);[\s\S]*?router\.push\(path\)/);
+  });
+
   it("keeps public case and review form network failures recoverable", () => {
     const openCase = source("src/components/OpenCaseForm.tsx");
     const reviews = source("src/components/ReviewItemClient.tsx");
@@ -271,6 +285,25 @@ describe("client async guardrails", () => {
     assert.match(openCase, /finally \{[\s\S]*?setLoading\(false\)/);
     assert.match(reviews, /catch \{[\s\S]*?toast\("Failed", "error"\)/);
     assert.match(reviews, /catch \{[\s\S]*?toast\("Failed to reply", "error"\)/);
+  });
+
+  it("keeps review and staff actions recoverable after network failures", () => {
+    const guardedActions = [
+      "src/components/admin/DeleteReviewButton.tsx",
+      "src/components/DeleteOwnReviewButton.tsx",
+      "src/components/ReviewListingButtons.tsx",
+      "src/components/BanUserButton.tsx",
+      "src/components/UndoActionButton.tsx",
+    ];
+
+    for (const path of guardedActions) {
+      const action = source(path);
+      assert.match(action, /catch \{\s*toast\("Network error\. Please try again\.", "error"\);\s*\} finally \{/);
+    }
+
+    const email = source("src/components/admin/AdminEmailForm.tsx");
+    assert.match(email, /try \{[\s\S]*?await fetch\("\/api\/admin\/email"/);
+    assert.match(email, /catch \{\s*setStatus\("error"\);\s*\}/);
   });
 
   it("validates dismissible-banner storage before using parsed ids", () => {

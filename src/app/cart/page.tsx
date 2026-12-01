@@ -1554,6 +1554,7 @@ function CartPage() {
             ).giftWrapping
           }
           currency={g.currency}
+          disabled={heldCheckout !== null}
           onChange={(note, wrapping) =>
             setGiftBySeller((prev) => ({
               ...prev,
@@ -1561,6 +1562,13 @@ function CartPage() {
             }))
           }
         />
+        {heldCheckout && (
+          <p className="mt-2 text-xs text-amber-700">
+            {heldCheckout.processing
+              ? "Gift options can't be changed while payment is processing. Check payment status first."
+              : "Cancel this checkout before changing gift options."}
+          </p>
+        )}
       </div>
     </section>
   ));

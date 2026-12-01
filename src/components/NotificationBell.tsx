@@ -390,7 +390,6 @@ export default function NotificationBell({
       } catch {
         setNotifications(previousNotifications);
         setUnreadCount(previousUnreadCount);
-        return;
       }
     }
     if (path) {

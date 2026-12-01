@@ -183,6 +183,7 @@ export default async function SellerOrderDetailPage({
     refundRecorded: sellerRefundIssued || hasCaseRefund,
     providerRefundStatus: externalRefund?.status ?? null,
   });
+  const refundProcessing = paymentState === "REFUND_PROCESSING";
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
     status,
@@ -569,11 +570,13 @@ export default async function SellerOrderDetailPage({
           {hasRefund && refundCents != null && (
             <>
               <div className="flex items-center justify-between text-amber-700">
-                <span>Refund issued</span>
+                <span>{refundProcessing ? "Refund processing" : "Refund issued"}</span>
                 <span className="font-medium">{fmtMoney(refundCents, currency)}</span>
               </div>
               <p className="text-xs text-neutral-500">
-                {sellerPrivate.manualStripeReconciliationNeeded
+                {refundProcessing
+                  ? "Stripe is still processing this refund. It is not final yet."
+                  : sellerPrivate.manualStripeReconciliationNeeded
                   ? "This refund is recorded; staff may need to reconcile the connected-account transfer manually."
                   : "This amount has been deducted from your Stripe balance."}
               </p>

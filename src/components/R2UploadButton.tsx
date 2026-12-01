@@ -2,7 +2,7 @@
 import * as React from "react";
 import { useR2Upload, type UploadedFile } from "@/hooks/useR2Upload";
 import ImageCropModal from "@/components/ImageCropModal";
-import { validateUploadSelection } from "@/lib/uploadRules";
+import { validateUploadSelection, validateUploadSelectionCount } from "@/lib/uploadRules";
 
 type Endpoint =
   | "listingImage" | "messageImage" | "messageFile" | "messageAny"
@@ -26,6 +26,7 @@ type Props = {
   disabled?: boolean;
   cropAspect?: number;
   allowMultiple?: boolean;
+  maxFiles?: number;
 };
 
 export default function R2UploadButton({
@@ -39,6 +40,7 @@ export default function R2UploadButton({
   disabled,
   cropAspect,
   allowMultiple,
+  maxFiles,
 }: Props) {
   const [uploadError, setUploadError] = React.useState<string | null>(null);
   const [cropState, setCropState] = React.useState<{
@@ -71,7 +73,8 @@ export default function R2UploadButton({
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   const multipleEndpoints = ["listingImage", "messageImage", "messageAny", "reviewPhoto", "galleryImage"];
-  const multiple = allowMultiple ?? multipleEndpoints.includes(endpoint);
+  const multiple = (allowMultiple ?? multipleEndpoints.includes(endpoint))
+    && (maxFiles === undefined || maxFiles > 1);
 
   const acceptMap: Record<string, string> = {
     listingImage: "image/*",
@@ -89,6 +92,7 @@ export default function R2UploadButton({
     const files = Array.from(e.target.files ?? []);
     if (files.length > 0) {
       try {
+        validateUploadSelectionCount(endpoint, files.length, maxFiles);
         files.forEach((file, index) => validateUploadSelection(endpoint, file, index));
       } catch (error) {
         const err = error instanceof Error ? error : new Error("Upload failed");

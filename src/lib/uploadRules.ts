@@ -130,6 +130,25 @@ export function uploadTooManyFilesMessage(endpoint: UploadEndpoint) {
   return `Up to ${UPLOAD_MAX_COUNTS[endpoint]} ${UPLOAD_MAX_COUNTS[endpoint] === 1 ? "file" : "files"} can be uploaded for this ${label}.`;
 }
 
+export function validateUploadSelectionCount(
+  endpoint: UploadEndpoint,
+  selectedCount: number,
+  maxFiles = UPLOAD_MAX_COUNTS[endpoint],
+) {
+  const limit = Math.max(0, Math.min(Math.floor(maxFiles), UPLOAD_MAX_COUNTS[endpoint]));
+  if (selectedCount <= limit) return;
+
+  if (limit === UPLOAD_MAX_COUNTS[endpoint]) {
+    throw new Error(uploadTooManyFilesMessage(endpoint));
+  }
+
+  const label = UPLOAD_ENDPOINT_LABELS[endpoint];
+  if (limit === 0) {
+    throw new Error(`No more ${label}s can be uploaded.`);
+  }
+  throw new Error(`You can upload only ${limit} more ${limit === 1 ? label : `${label}s`}.`);
+}
+
 export function validateUploadFile(
   endpoint: UploadEndpoint,
   file: { size: number; type: string },

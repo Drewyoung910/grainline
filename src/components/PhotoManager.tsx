@@ -119,6 +119,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
             container: "inline-block",
             allowedContent: "hidden",
           }}
+          maxFiles={max - photos.length}
           content={{
             button: ({ ready }) => (ready ? "Add photos" : "Preparing\u2026"),
           }}

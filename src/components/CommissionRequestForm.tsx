@@ -211,6 +211,7 @@ export default function CommissionRequestForm({
           {referenceImageUrls.length < 3 && (
             <UploadButton
               endpoint="messageImage"
+              maxFiles={3 - referenceImageUrls.length}
               appearance={{
                 button: "btn btn-primary btn-sm",
                 container: "inline-block",

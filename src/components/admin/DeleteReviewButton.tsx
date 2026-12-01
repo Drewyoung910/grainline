@@ -11,14 +11,20 @@ export function DeleteReviewButton({ reviewId }: { reviewId: string }) {
   async function handleDelete() {
     if (!confirm("Delete this review? This cannot be undone.")) return;
     setLoading(true);
-    const res = await fetch(`/api/admin/reviews/${reviewId}`, { method: "DELETE" });
-    setLoading(false);
-    if (res.ok) router.refresh();
-    else toast("Failed to delete review", "error");
+    try {
+      const res = await fetch(`/api/admin/reviews/${reviewId}`, { method: "DELETE" });
+      if (res.ok) router.refresh();
+      else toast("Failed to delete review", "error");
+    } catch {
+      toast("Network error. Please try again.", "error");
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
     <button
+      type="button"
       onClick={handleDelete}
       disabled={loading}
       className="text-xs text-red-600 hover:text-red-700 hover:underline disabled:opacity-50"
