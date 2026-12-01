@@ -359,6 +359,24 @@ test("Commission domain preparation is byte-sealed and remains compatible", () =
   assert.doesNotMatch(sql, /REVOKE[\s\S]{0,500}\bON\s+TABLE/iu);
 });
 
+test("Listing preparation pins every reviewed featured-toggle generation", () => {
+  const listing = verifyPrivateTablePreparationSource("listing_domain_v1");
+  const featuredToggle = listing.release.functions.find((entry) => (
+    entry.name === "grainline_seller_owner_featured_listing_toggle"
+  ));
+  assert.ok(featuredToggle);
+  assert.deepEqual(featuredToggle?.sourceSha256s, [
+    "43a52b3b7126fef70af88ea8401006c51bffb79acb31eddda97c847517fa8617",
+    "e0cb4aaf6a8e4ae73d0b43c4e033f45387261a51489c00d2ca89e2079ea064d5",
+  ]);
+  assert.equal(
+    createHash("sha256")
+      .update(listing.functionSources.get(featuredToggle.name), "utf8")
+      .digest("hex"),
+    featuredToggle.sourceSha256s[0],
+  );
+});
+
 test("email service preparation is byte-sealed and remains compatible", () => {
   const emailService = verifyPrivateTablePreparationSource("email_service_v1");
   assert.equal(emailService.release.table, "EmailOutbox");

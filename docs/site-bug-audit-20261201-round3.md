@@ -6,12 +6,14 @@ This pass validated and fixed the focused follow-up queue recorded by round 2:
 live message reads, notification-row behavior, workshop gallery accessibility,
 buyer receipt confirmation, browse availability filters, local commission
 eligibility, and seller featured-listing slots. Work was performed only in the
-isolated `codex/site-bug-audit-20261201-round3` checkout stacked from round 2.
+isolated `codex/site-bug-audit-20261201-round3` checkout stacked from round 2,
+then restacked onto the exact merge of round 2.
 The dirty main checkout was not modified.
 
 The completed RLS release was not reopened. The featured-listing correction is
-an unapplied source migration only. No merge, deployment, Production migration,
-provider change, credential change, or database mutation was performed.
+an unapplied source migration only. Round 2 PR #782 was merged after all of its
+exact-head gates passed. This round was not merged, deployed, or executed in
+Production; no provider, credential, or database mutation was performed.
 
 ## Verified findings fixed
 
@@ -68,6 +70,9 @@ synchronize other notification surfaces.
 ## Validation evidence
 
 - Consolidated changed-surface matrix: 128 tests passed, 0 failed.
+- Focused exact-main catalog correction matrix: 60 tests passed, 0 failed.
+  Its first pass correctly exposed one stale expected tail count; the expected
+  count was advanced from five to six and the complete matrix then passed.
 - The featured-listing migration was executed in disposable PGlite and proved
   stale/hard-deleted removal, order-preserving deduplication, valid addition,
   and rejection of hidden, sold, private, and non-orderable additions.
@@ -82,6 +87,21 @@ synchronize other notification surfaces.
 - No deployment, provider, credential, external database, or Production
   command was run.
 
+## Exact-main CI correction
+
+After round 2 merged, this branch was restacked without changing its reviewed
+tree and retargeted to `main`. The first exact-main CI run failed only because
+the Listing activation inspector still accepted the original featured-toggle
+body while this source migration intentionally installs a reviewed successor
+generation. Both PostgreSQL 16 and 17 stopped on the same body-drift assertion;
+all six auxiliary workflows passed.
+
+The correction reuses the inspector's existing reviewed-generation mechanism:
+the preparation catalog pins the exact SHA-256 of both bodies, the activation
+boundary accepts only those two generations, and all historical release-tail
+catalogs now include the new source migration. No gate was bypassed and the
+failed run was not rerun unchanged.
+
 ## Deliberate deferral
 
 Direct-message email still lacks a durable outbox record between message commit
@@ -92,10 +112,8 @@ right next fix; creating another retry framework is not.
 
 ## Remaining release gates
 
-1. Require round 2 PR #782 to pass exact-head CI after its reviewed middleware
-   fingerprint correction.
-2. Restack this candidate on the exact round 2 head and review the complete
-   isolated diff.
-3. Commit and run exact-head CI for this candidate.
-4. Keep merge, deployment, migration execution, and all Production actions
-   separate from this preparation checkpoint.
+1. Run focused catalog, activation-inspector, featured-listing, and migration
+   tail proofs for the exact CI correction.
+2. Push the correction and require every exact-head workflow to pass.
+3. Keep this round's merge, deployment, migration execution, and all
+   Production actions separate from this preparation checkpoint.

@@ -240,14 +240,22 @@ function assertRestrictedRole(row, name) {
 }
 
 function expectedFunctions(verified, active) {
-  const entries = verified.preparation.release.functions.map((entry) => ({
-    name: entry.name,
-    arguments: entry.arguments,
-    executeRoles: privateTableFunctionExecuteRoles(entry),
-    securityDefiner: entry.securityDefiner ?? true,
-    volatility: entry.volatility,
-    source: verified.preparation.functionSources.get(entry.name),
-  }));
+  const entries = verified.preparation.release.functions.map((entry) => {
+    const source = verified.preparation.functionSources.get(entry.name);
+    return {
+      name: entry.name,
+      arguments: entry.arguments,
+      executeRoles: privateTableFunctionExecuteRoles(entry),
+      securityDefiner: entry.securityDefiner ?? true,
+      volatility: entry.volatility,
+      ...(entry.sourceSha256s === undefined
+        ? { source }
+        : {
+            sourceSha256: createHash("sha256").update(source, "utf8").digest("hex"),
+            sourceSha256s: entry.sourceSha256s,
+          }),
+    };
+  });
   for (const entry of verified.preparation.release.retainedFunctions ?? []) {
     entries.push({
       name: entry.name,
@@ -374,7 +382,10 @@ export function assertPrivateTableRlsActivationFunctionBoundary(
   const acceptedSources = new Map(
     (release.preparationReleaseId === undefined
       ? []
-      : privateTablePreparation(release.preparationReleaseId).retainedFunctions ?? [])
+      : [
+          ...privateTablePreparation(release.preparationReleaseId).functions,
+          ...(privateTablePreparation(release.preparationReleaseId).retainedFunctions ?? []),
+        ])
       .filter((entry) => entry.sourceSha256s !== undefined)
       .map((entry) => [
         functionEvidenceIdentity(entry),
