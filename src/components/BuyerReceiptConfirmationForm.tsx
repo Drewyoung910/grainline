@@ -31,12 +31,13 @@ export default function BuyerReceiptConfirmationForm({
       });
       if (response.type !== "opaqueredirect" && !response.ok) {
         setError(await readApiErrorMessage(response, "This order could not be updated."));
+        submittingRef.current = false;
+        setPending(false);
         return;
       }
       router.refresh();
     } catch {
       setError("Network error. Please try again.");
-    } finally {
       submittingRef.current = false;
       setPending(false);
     }

@@ -5,6 +5,17 @@ import { describe, it } from "node:test";
 const root = new URL("../", import.meta.url);
 const source = (path) => readFileSync(new URL(path, root), "utf8");
 
+function deliverReadBroadcast(state, id, summaryUnreadCount) {
+  return {
+    ...state,
+    notifications: state.notifications.map((notification) =>
+      notification.id === id ? { ...notification, read: true } : notification
+    ),
+    unreadCount: summaryUnreadCount,
+    summaryRefreshes: state.summaryRefreshes + 1,
+  };
+}
+
 describe("live message read receipts", () => {
   it("coalesces only participant inbound messages and retries deferred work", () => {
     const thread = source("src/components/ThreadMessages.tsx");
@@ -46,5 +57,33 @@ describe("notification page read receipts", () => {
     assert.match(link, /broadcastNotificationRead\(id, sourceId\)/);
     assert.match(link, /onClick=\{\(\) => \{\s*if \(!read\) void markRead\(\);/);
     assert.doesNotMatch(link, /preventDefault|router\.push/u);
+  });
+
+  it("keeps duplicate read broadcasts on the authoritative summary path", () => {
+    const bell = source("src/components/NotificationBell.tsx");
+    const handler = bell.slice(
+      bell.indexOf("channel.onmessage"),
+      bell.indexOf("return () => channel.close()"),
+    );
+    const initial = {
+      notifications: [
+        { id: "notification-1", read: false },
+        { id: "notification-2", read: false },
+      ],
+      unreadCount: 2,
+      summaryRefreshes: 0,
+    };
+
+    const once = deliverReadBroadcast(initial, "notification-1", 1);
+    const twice = deliverReadBroadcast(once, "notification-1", 1);
+    assert.equal(twice.unreadCount, 1, "duplicate delivery must retain the owner summary count");
+    assert.equal(twice.notifications[0].read, true);
+    assert.equal(twice.summaryRefreshes, 2);
+    assert.match(handler, /message\.type === "read"[\s\S]*void fetchNotifications\(\)/);
+    assert.doesNotMatch(
+      handler.slice(handler.indexOf('message.type === "read"')),
+      /setUnreadCount\(\(count\) =>/,
+    );
+    assert.match(bell, /\}, \[fetchNotifications, syncSourceId\]\);/);
   });
 });

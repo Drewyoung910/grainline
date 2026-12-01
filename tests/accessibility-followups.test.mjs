@@ -232,7 +232,7 @@ describe("accessibility follow-ups", () => {
     assert.match(galleryUploader, /ref=\{altDialogRef\}[\s\S]*?role="dialog"[\s\S]*?aria-labelledby=\{altDialogTitleId\}[\s\S]*?tabIndex=\{-1\}/);
     assert.match(galleryUploader, /htmlFor=\{altTextareaId\}[\s\S]*?<textarea\s+id=\{altTextareaId\}/);
     assert.match(galleryUploader, /ariaLabel=\{`Adjust gallery image \$\{i \+ 1\}`\}/);
-    assert.match(recropButton, /aria-label=\{ariaLabel\}/);
+    assert.match(recropButton, /aria-label=\{accessibleButtonLabel\}/);
     assert.match(galleryUploader, /aria-label=\{`Edit alt text for gallery image \$\{i \+ 1\}`\}/);
     assert.match(galleryUploader, /aria-label=\{`Move gallery image \$\{i \+ 1\} left`\}/);
     assert.match(galleryUploader, /aria-label=\{`Move gallery image \$\{i \+ 1\} right`\}/);

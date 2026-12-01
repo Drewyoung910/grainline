@@ -87,6 +87,26 @@ synchronize other notification surfaces.
 - No deployment, provider, credential, external database, or Production
   command was run.
 
+## Independent pre-merge corrections
+
+Three read-only domain reviews found narrow issues after the first green local
+pass. Buyer receipt confirmation released its client lock immediately after
+`router.refresh()`, even though refresh completes asynchronously; the success
+path now stays locked until the refreshed server tree replaces the form, while
+API and network failures still unlock for retry. The workshop image re-crop
+button's static accessible name hid its changing loading and upload progress;
+busy names now retain the image-specific context and expose that progress.
+Finally, a stale notifications page could broadcast the same read ID twice and
+make another tab's bell decrement twice. Read broadcasts now refresh the
+owner's authoritative notification summary instead of changing the count by
+local arithmetic.
+
+Behavioral coverage proves the post-success submission latch, failure retry,
+busy accessible names, and duplicate notification delivery. The combined
+focused UI matrix passed 94 tests, with targeted ESLint, full TypeScript, and
+diff checks also passing. The superseded long CI run was canceled once these
+findings made that head ineligible for merge.
+
 ## Exact-main CI correction
 
 After round 2 merged, this branch was restacked without changing its reviewed
@@ -127,8 +147,8 @@ right next fix; creating another retry framework is not.
 
 ## Remaining release gates
 
-1. Run focused catalog, activation-inspector, featured-listing, and migration
-   tail proofs for the exact CI correction.
-2. Push the correction and require every exact-head workflow to pass.
-3. Keep this round's merge, deployment, migration execution, and all
-   Production actions separate from this preparation checkpoint.
+1. Push the combined pre-merge corrections and require every workflow to pass
+   on the exact final head.
+2. Merge PR #783 only after that exact-head evidence is green.
+3. Keep deployment, migration execution, and all Production actions separate
+   from this source merge.
