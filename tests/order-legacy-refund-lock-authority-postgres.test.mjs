@@ -48,7 +48,8 @@ async function database() {
     ) VALUES
       ('webhook-stale', 'cs_stale', 'pending', TIMESTAMP '2020-01-01', NULL, NULL),
       ('case-stale', 'cs_case', 'pending', TIMESTAMP '2020-01-01', NULL, NULL),
-      ('recent', 'cs_recent', 'pending', TIMESTAMP '2099-01-01', NULL, NULL),
+      ('recent', 'cs_recent', 'pending',
+       pg_catalog.clock_timestamp() AT TIME ZONE 'UTC', NULL, NULL),
       ('modern', 'cs_modern', 'pending', TIMESTAMP '2020-01-01', NULL, 'claim-1'),
       ('case-claimed', 'cs_claimed', 'pending', TIMESTAMP '2020-01-01', 'case-claim', NULL),
       ('terminal', 'cs_terminal', 'pending', TIMESTAMP '2020-01-01', NULL, NULL),

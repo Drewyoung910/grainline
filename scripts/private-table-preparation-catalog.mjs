@@ -806,7 +806,15 @@ export const PRIVATE_TABLE_PREPARATIONS = Object.freeze({
     retainedFunctions: Object.freeze([
       Object.freeze({ name: "grainline_case_escalate", arguments: "text, text", sourceSha256: "ef94e857db8c48cffc38d2ba0a5f0d17e5cceb228e9e4268cef6dd48b4dc36fb" }),
       Object.freeze({ name: "grainline_case_mark_resolved", arguments: "text, text", sourceSha256: "c680b8d71d3b5373a93a9b7032b9e181ff79bc6f33ab653ec9360ec724f15ba5" }),
-      Object.freeze({ name: "grainline_case_open", arguments: "text, text, text, text", sourceSha256: "601c16ca75b6da9d251b88d81c83e69df0568d0f56ffea870122e1c5be0f4e31" }),
+      Object.freeze({
+        name: "grainline_case_open",
+        arguments: "text, text, text, text",
+        sourceSha256: "601c16ca75b6da9d251b88d81c83e69df0568d0f56ffea870122e1c5be0f4e31",
+        sourceSha256s: Object.freeze([
+          "601c16ca75b6da9d251b88d81c83e69df0568d0f56ffea870122e1c5be0f4e31",
+          "929928090f5b50b718cd4e09f2d8f0ffab72343ba5b5d0c971e9a7110be063d2",
+        ]),
+      }),
       Object.freeze({ name: "grainline_case_staff_resolution_finalize", arguments: "text, text", sourceSha256: "824f2752ea9c7f260a1eb63de6c9756a4b4086a1d9cb7d72c39d5f0c843e24c9" }),
       Object.freeze({ name: "grainline_case_staff_resolution_prepare", arguments: 'text, text, "CaseResolution", integer, jsonb', sourceSha256: "f70e758f6b40f8e65fbacd046d4259587c0a5d26232281b46110a9f0658df59e" }),
       Object.freeze({ name: "grainline_case_staff_resolution_provider_recover", arguments: "text, text, text, bigint, text", sourceSha256: "7ce6bef8ca6bfad7c50918c2905e8bd54aa7b9d872c20015b78cbbfb350b5634" }),
@@ -1175,9 +1183,15 @@ export function verifyPrivateTablePreparationSource(
   if (new Set(functionIdentities).size !== functionIdentities.length) {
     throw stopped("function identity catalog is duplicated");
   }
-  if ((release.retainedFunctions ?? []).some((entry) => (
-    !/^[0-9a-f]{64}$/u.test(entry.sourceSha256 ?? "")
-  ))) {
+  if ((release.retainedFunctions ?? []).some((entry) => {
+    const sourceSha256s = entry.sourceSha256s ?? [entry.sourceSha256];
+    return !/^[0-9a-f]{64}$/u.test(entry.sourceSha256 ?? "")
+      || !Array.isArray(sourceSha256s)
+      || sourceSha256s.length < 1
+      || sourceSha256s[0] !== entry.sourceSha256
+      || new Set(sourceSha256s).size !== sourceSha256s.length
+      || sourceSha256s.some((digest) => !/^[0-9a-f]{64}$/u.test(digest));
+  })) {
     throw stopped("retained function digest is invalid");
   }
   if ((release.addedConstraints ?? []).some((entry) => (

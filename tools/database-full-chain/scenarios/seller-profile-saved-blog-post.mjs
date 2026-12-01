@@ -185,9 +185,10 @@ export async function proveSellerProfileSavedBlogPostAuthority({
         'MAKER', $6, 'STANDARD', 'PUBLISHED', 4, '2026-10-20 10:00:00', $7, $7),
        ($2::text, $2::text, 'Saved platform post', 'Platform excerpt', 'Platform body', $8,
         'STAFF', NULL, 'MAKER_SPOTLIGHT', 'PUBLISHED', 3,
-        '2026-10-20 09:00:00', $7, $7),
+       '2026-10-20 09:00:00', $7, $7),
        ($3::text, $3::text, 'Saved future post', 'Future excerpt', 'Future body', $5,
-        'MAKER', $6, 'STANDARD', 'PUBLISHED', 2, '2099-01-01 00:00:00', $7, $7),
+        'MAKER', $6, 'STANDARD', 'PUBLISHED', 2,
+        CURRENT_TIMESTAMP + INTERVAL '1 day', $7, $7),
        ($4::text, $4::text, 'Saved draft post', 'Draft excerpt', 'Draft body', $5,
         'MAKER', $6, 'STANDARD', 'DRAFT', 2, '2026-10-20 08:00:00', $7, $7)`,
     [

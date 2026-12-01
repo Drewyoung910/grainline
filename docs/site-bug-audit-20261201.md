@@ -71,6 +71,19 @@ The new Case migration is candidate source only and remains unapplied.
 - Exact-head CI also caught the newly published critical cross-spawn command
   injection advisory (GHSA-ghv9-86vm-4v8m). The compatible transitive lockfile
   entry is updated from 7.0.6 to 7.1.2; no audit exception was added.
+- The complete-chain postflight still pinned the predecessor Case-open body as
+  the only allowed AdminAuditLog retained-function generation. The preparation
+  and activation inspectors now accept only the exact predecessor and reviewed
+  Case-correction SHA-256 values, normalize only that sealed body transition
+  when comparing preflight to postflight, and continue to reject changes to
+  ownership, grants, security mode, configuration, or any unknown body.
+- The Case correction is now cataloged as source-only tail after Commission and
+  every ancestral private-table activation. It remains excluded from pending
+  migrations for those historical releases.
+- A broader calendar-boundary scan found fixed 2099 dates standing in for a
+  future saved blog post and a recent Order refund lock. Those proofs now use
+  the database clock, so their visibility and retention assertions do not
+  silently reverse in 2099.
 
 ## Validation evidence
 
@@ -83,6 +96,8 @@ The new Case migration is candidate source only and remains unapplied.
 - Workflow YAML parsed successfully; `git diff --check` passed.
 - The dependency audit passed after the lockfile-only cross-spawn update, with
   no high or critical production or development vulnerabilities.
+- Private-table catalog/inspector, complete-chain harness, Case correction,
+  saved-blog, and refund-lock regressions passed 68 tests with 0 failures.
 - Next 16 webpack production compilation and its TypeScript phase passed.
   Page-data collection then stopped because validation intentionally used
   inert build-time database configuration; no shared or Production database

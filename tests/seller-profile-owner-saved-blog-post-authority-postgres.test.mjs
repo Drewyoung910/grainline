@@ -104,7 +104,7 @@ async function readyDatabase() {
        '2026-10-20 07:00:00'),
       ('future-post', 'future-post', 'Future Post', NULL, NULL, 'seller-active', true,
        true, 'Future Author', NULL, NULL, NULL, 'active', 'STANDARD', 'PUBLISHED', 2,
-       '2099-01-01 00:00:00'),
+       CURRENT_TIMESTAMP + INTERVAL '1 day'),
       ('draft-post', 'draft-post', 'Draft Post', NULL, NULL, 'seller-active', true,
        true, 'Draft Author', NULL, NULL, NULL, 'active', 'STANDARD', 'DRAFT', 2,
        '2026-10-20 06:00:00');

@@ -12,6 +12,7 @@ import {
 } from "./private-table-rls-activation-catalog.mjs";
 import {
   privateTableFunctionExecuteRoles,
+  privateTablePreparation,
 } from "./private-table-preparation-catalog.mjs";
 import { postgresChannelBindingClientOptions } from "./postgres-url-safety.mjs";
 import {
@@ -255,6 +256,7 @@ function expectedFunctions(verified, active) {
       securityDefiner: entry.securityDefiner ?? true,
       volatility: entry.volatility,
       sourceSha256: entry.sourceSha256,
+      sourceSha256s: entry.sourceSha256s,
     });
   }
   const entryByIdentity = new Map(entries.map((entry) => [
@@ -369,13 +371,37 @@ export function assertPrivateTableRlsActivationFunctionBoundary(
   currentFunctions,
   release,
 ) {
+  const acceptedSources = new Map(
+    (release.preparationReleaseId === undefined
+      ? []
+      : privateTablePreparation(release.preparationReleaseId).retainedFunctions ?? [])
+      .filter((entry) => entry.sourceSha256s !== undefined)
+      .map((entry) => [
+        functionEvidenceIdentity(entry),
+        entry.sourceSha256s,
+      ]),
+  );
   const optionalIdentities = new Set(
     (release.reviewedSuccessorFunctions ?? []).map(functionEvidenceIdentity),
   );
   const isOptional = (entry) => optionalIdentities.has(functionEvidenceIdentity(entry));
+  const normalizeAcceptedSource = (entry) => {
+    const accepted = acceptedSources.get(functionEvidenceIdentity(entry));
+    if (accepted === undefined) return entry;
+    assert.equal(
+      accepted.includes(entry.sourceSha256),
+      true,
+      `${functionEvidenceIdentity(entry)} body is not a reviewed generation`,
+    );
+    return { ...entry, sourceSha256: accepted[0] };
+  };
   assert.deepEqual(
-    previousFunctions.filter((entry) => !isOptional(entry)),
-    currentFunctions.filter((entry) => !isOptional(entry)),
+    previousFunctions
+      .filter((entry) => !isOptional(entry))
+      .map(normalizeAcceptedSource),
+    currentFunctions
+      .filter((entry) => !isOptional(entry))
+      .map(normalizeAcceptedSource),
     "function boundary changed during activation",
   );
 
@@ -505,8 +531,10 @@ async function readFunctions(client, verified, tableOwner, active) {
       );
     } else {
       assert.equal(
-        createHash("sha256").update(row.source, "utf8").digest("hex"),
-        entry.sourceSha256,
+        (entry.sourceSha256s ?? [entry.sourceSha256]).includes(
+          createHash("sha256").update(row.source, "utf8").digest("hex"),
+        ),
+        true,
         `${identity} body drifted`,
       );
     }
