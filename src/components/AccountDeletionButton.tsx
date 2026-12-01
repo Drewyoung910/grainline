@@ -74,6 +74,17 @@ export function AccountDeletionButton() {
   const [blockers, setBlockers] = useState<Blocker[]>([]);
   const deleteAccountWithReverification = useReverification(requestAccountDeletion);
 
+  async function finishDeletedAccount(redirectUrl: string) {
+    clearSignedOutLocalAccountState();
+    try {
+      await signOut({ redirectUrl });
+    } catch {
+      // The irreversible server-side deletion already happened. A provider
+      // sign-out failure must not relabel it as a retryable deletion failure.
+      window.location.assign(redirectUrl);
+    }
+  }
+
   async function deleteAccount() {
     if (confirmText !== "DELETE") {
       toast("Type DELETE to confirm account deletion.", "error");
@@ -89,8 +100,7 @@ export function AccountDeletionButton() {
         setBlockers(data.blockers ?? []);
         if (data.clerkSessionDeleted) {
           toast(data.error ?? "Account deletion needs manual support follow-up.", "error");
-          clearSignedOutLocalAccountState();
-          await signOut({ redirectUrl: "/account/deleted?status=support" });
+          await finishDeletedAccount("/account/deleted?status=support");
           return;
         }
         toast(data.error ?? "Account deletion failed.", "error");
@@ -98,8 +108,7 @@ export function AccountDeletionButton() {
       }
 
       toast(data.warning ?? "Account deleted.", data.warning ? "info" : "success");
-      clearSignedOutLocalAccountState();
-      await signOut({ redirectUrl: "/account/deleted" });
+      await finishDeletedAccount("/account/deleted");
     } catch (error) {
       if (isReverificationCancelledError(error)) {
         toast("Account verification was cancelled.", "info");

@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { useToast } from "@/components/Toast";
+import { useDialogFocus } from "@/lib/dialogFocus";
 
 type Props = {
   targetUserId: string;
@@ -47,10 +48,38 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
     maxHeight: number;
   } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const menuFirstActionRef = useRef<HTMLButtonElement>(null);
+  const reportReasonRef = useRef<HTMLSelectElement>(null);
+  const reportCloseTimerRef = useRef<number | null>(null);
+
+  function handleClose() {
+    if (reportCloseTimerRef.current !== null) {
+      window.clearTimeout(reportCloseTimerRef.current);
+      reportCloseTimerRef.current = null;
+    }
+    setOpen(false);
+    setView("menu");
+    setStatus("idle");
+  }
+
+  useDialogFocus(open, dialogRef, handleClose);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => () => {
+    if (reportCloseTimerRef.current !== null) {
+      window.clearTimeout(reportCloseTimerRef.current);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    if (view === "report") reportReasonRef.current?.focus();
+    else menuFirstActionRef.current?.focus();
+  }, [open, view]);
 
   // Position the menu relative to the trigger but clamped inside the
   // viewport so it never gets cut off (especially on mobile where the
@@ -98,19 +127,6 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
     };
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        setView("menu");
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open]);
-
   async function handleBlock() {
     setStatus("loading");
     setError(null);
@@ -120,9 +136,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not update block settings."));
       const nowBlocked = !blocked;
       setBlocked(nowBlocked);
-      setStatus("idle");
-      setOpen(false);
-      setView("menu");
+      handleClose();
       toast(nowBlocked ? `Blocked ${targetName}` : `Unblocked ${targetName}`, "success");
       // Refresh so the page immediately reflects the block (hidden content,
       // disabled composer, etc.). On pages that 404 once blocked, navigate
@@ -149,7 +163,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       });
       if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not submit report."));
       setStatus("done");
-      setTimeout(() => { setOpen(false); setView("menu"); setStatus("idle"); }, 1500);
+      reportCloseTimerRef.current = window.setTimeout(handleClose, 1500);
     } catch (e) {
       setStatus("idle");
       setError(e instanceof Error ? e.message : "Could not submit report.");
@@ -167,7 +181,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
     <>
       <button
         ref={triggerRef}
-        onClick={open ? () => { setOpen(false); setView("menu"); } : handleOpen}
+        onClick={open ? handleClose : handleOpen}
         className="text-xs text-neutral-500 hover:text-neutral-600 px-2 py-1 rounded"
         aria-label="More options"
         aria-expanded={open}
@@ -180,12 +194,15 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
         <>
           <div
             className="fixed inset-0 z-[9998]"
-            onClick={() => { setOpen(false); setView("menu"); }}
+            onClick={handleClose}
             aria-hidden="true"
           />
           <div
+            ref={dialogRef}
             role="dialog"
+            aria-modal="true"
             aria-label="Report and block options"
+            tabIndex={-1}
             style={{
               position: "fixed",
               top: menuPos?.top ?? (menuPos?.bottom === undefined ? 0 : undefined),
@@ -200,6 +217,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
             {view === "menu" ? (
               <>
                 <button
+                  ref={menuFirstActionRef}
                   onClick={handleBlock}
                   disabled={status === "loading"}
                   className="w-full rounded-xl px-3 py-2 text-left text-sm text-neutral-700 hover:bg-[#F7F5F0]"
@@ -217,11 +235,19 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
                 )}
               </>
             ) : status === "done" ? (
-              <div className="px-4 py-3 text-sm text-green-600">Report submitted ✓</div>
+              <div
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                className="px-4 py-3 text-sm text-green-600"
+              >
+                Report submitted ✓
+              </div>
             ) : (
               <div className="p-3 space-y-2">
                 <label htmlFor="report-reason" className="text-xs font-medium text-neutral-700">Why are you reporting?</label>
                 <select
+                  ref={reportReasonRef}
                   id="report-reason"
                   value={reportReason}
                   onChange={(e) => setReportReason(e.target.value)}

@@ -280,8 +280,16 @@ export function useR2Upload({
       return uploaded;
     } catch (e) {
       const err = e instanceof Error ? e : new Error("Upload failed");
-      onUploadError?.(err);
-      return [];
+      const partiallyUploaded = uploaded.length > 0 && uploaded.length < files.length;
+      if (partiallyUploaded) {
+        onUploadComplete?.(uploaded);
+      }
+      onUploadError?.(
+        partiallyUploaded
+          ? new Error(`${uploaded.length} of ${files.length} files uploaded successfully. ${err.message}`)
+          : err,
+      );
+      return uploaded;
     } finally {
       setIsUploading(false);
     }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 const {
@@ -32,6 +33,24 @@ describe("order payment presentation", () => {
       refundRecorded: false,
       providerRefundStatus: "pending",
     }), "REFUND_PROCESSING");
+  });
+
+  it("keeps pending-refund copy non-final on seller sales surfaces", () => {
+    const salesList = readFileSync("src/app/dashboard/sales/page.tsx", "utf8");
+    const salesDetail = readFileSync("src/app/dashboard/sales/[orderId]/page.tsx", "utf8");
+
+    for (const source of [salesList, salesDetail]) {
+      assert.match(source, /refundProcessing = paymentState === "REFUND_PROCESSING"/);
+      assert.match(source, /refundProcessing\s*\? "Refund processing"\s*: "Refund issued"/);
+    }
+    assert.match(
+      salesList,
+      /refundProcessing \? "" : "-"\}\{fmtMoney\(refundAmountCents!, currency\)\}/,
+    );
+    assert.match(
+      salesDetail,
+      /refundProcessing[\s\S]*?Stripe is still processing this refund\. It is not final yet\.[\s\S]*?This amount has been deducted from your Stripe balance\./,
+    );
   });
 
   it("distinguishes final partial and full refunds", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowRight, CheckCircle } from "@/components/icons";
 import { readApiErrorMessage } from "@/lib/apiError";
@@ -46,6 +46,11 @@ export default function SupportRequestForm({
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<Receipt>({ requestId: null, slaDueAt: null });
+  const receiptHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (status === "success") receiptHeadingRef.current?.focus();
+  }, [status]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -93,11 +98,18 @@ export default function SupportRequestForm({
 
   if (status === "success") {
     return (
-      <div className="rounded-lg border border-green-200 bg-green-50 px-5 py-5 text-green-900">
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="rounded-lg border border-green-200 bg-green-50 px-5 py-5 text-green-900"
+      >
         <div className="flex items-start gap-3">
           <CheckCircle size={20} className="mt-0.5 shrink-0" />
           <div className="space-y-2">
-            <h2 className="text-base font-semibold">{successTitle}</h2>
+            <h2 ref={receiptHeadingRef} tabIndex={-1} className="text-base font-semibold">
+              {successTitle}
+            </h2>
             <p className="text-sm leading-6">{successMessage}</p>
             {(receipt.requestId || dueDate) && (
               <dl className="grid gap-1 text-sm">

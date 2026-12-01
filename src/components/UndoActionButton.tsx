@@ -42,9 +42,11 @@ export function UndoActionButton({
         setOpen(false);
         setReason("");
       } else {
-        const data = await res.json();
-        toast(data.error || "Failed to undo", "error");
+        const data = await res.json().catch(() => null);
+        toast(data?.error || "Failed to undo", "error");
       }
+    } catch {
+      toast("Network error. Please try again.", "error");
     } finally {
       setLoading(false);
     }

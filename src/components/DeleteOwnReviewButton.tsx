@@ -27,6 +27,8 @@ export function DeleteOwnReviewButton({ reviewId }: { reviewId: string }) {
       }
       toast("Review deleted.");
       router.refresh();
+    } catch {
+      toast("Network error. Please try again.", "error");
     } finally {
       setLoading(false);
     }

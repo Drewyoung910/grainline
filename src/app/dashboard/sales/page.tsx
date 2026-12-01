@@ -194,6 +194,7 @@ async function SalesContent({
                 refundRecorded: o.sellerRefundAmountCents != null,
                 providerRefundStatus: refundOutcome?.status ?? null,
               });
+              const refundProcessing = paymentState === "REFUND_PROCESSING";
               const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
                 paymentState,
                 status,
@@ -267,9 +268,11 @@ async function SalesContent({
 
                   {(refundAmountCents ?? 0) > 0 && (
                     <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
-                      <span className="text-red-600">Refund issued</span>
-                      <span className="text-red-600">
-                        -{fmtMoney(refundAmountCents!, currency)}
+                      <span className={refundProcessing ? "text-amber-700" : "text-red-600"}>
+                        {refundProcessing ? "Refund processing" : "Refund issued"}
+                      </span>
+                      <span className={refundProcessing ? "text-amber-700" : "text-red-600"}>
+                        {refundProcessing ? "" : "-"}{fmtMoney(refundAmountCents!, currency)}
                       </span>
                     </div>
                   )}

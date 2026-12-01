@@ -6,7 +6,15 @@ import { usePathname } from "next/navigation";
 import { Package, AlertTriangle, Shield, Edit, Rss, Eye, User, Star, File } from "@/components/icons";
 import { isAdminNavItemActive } from "@/lib/adminNavState";
 
-const NAV_ITEMS = [
+type NavItem = {
+  href: string;
+  label: string;
+  Icon: React.ComponentType<{ size?: number }>;
+  badgeKey?: Exclude<keyof Counts, "staffRole">;
+  adminOnly?: boolean;
+};
+
+const NAV_ITEMS: readonly NavItem[] = [
   { href: "/admin/orders",       label: "Orders",     Icon: Package },
   { href: "/admin/cases",        label: "Cases",      Icon: AlertTriangle, badgeKey: "openCaseCount" as const },
   { href: "/admin/flagged",      label: "Needs Review", Icon: AlertTriangle, badgeKey: "reviewNeededOrderCount" as const },
@@ -17,11 +25,12 @@ const NAV_ITEMS = [
   { href: "/admin/reviews",       label: "Reviews",    Icon: Star },
   { href: "/admin/reports",      label: "Reports",    Icon: AlertTriangle, badgeKey: "openReportCount" as const },
   { href: "/admin/support",      label: "Support",    Icon: File, badgeKey: "openSupportRequestCount" as const },
-  { href: "/admin/users",        label: "Users",      Icon: User },
-  { href: "/admin/audit",        label: "Audit",      Icon: Shield },
+  { href: "/admin/users",        label: "Users",      Icon: User, adminOnly: true },
+  { href: "/admin/audit",        label: "Audit",      Icon: Shield, adminOnly: true },
 ];
 
 type Counts = {
+  staffRole: "EMPLOYEE" | "ADMIN";
   openCaseCount: number;
   reviewNeededOrderCount: number;
   pendingVerificationCount: number;
@@ -33,10 +42,11 @@ type Counts = {
 
 export default function AdminMobileNav(counts: Counts) {
   const pathname = usePathname();
+  const { staffRole } = counts;
 
   return (
     <nav aria-label="Admin sections" className="scrollbar-hidden md:hidden flex overflow-x-auto border-b bg-white px-1 py-1 gap-0.5 shrink-0">
-      {NAV_ITEMS.map(({ href, label, Icon, badgeKey }) => {
+      {NAV_ITEMS.filter(({ adminOnly }) => !adminOnly || staffRole === "ADMIN").map(({ href, label, Icon, badgeKey }) => {
         const active = isAdminNavItemActive(pathname, href);
         const badge = badgeKey ? counts[badgeKey] : 0;
         return (

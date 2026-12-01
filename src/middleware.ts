@@ -213,7 +213,10 @@ function isGeoAllowedPagePath(pathname: string): boolean {
     pathname === "/support" ||
     pathname === "/security" ||
     pathname === "/.well-known/security.txt" ||
-    pathname === "/legal/data-request"
+    pathname === "/legal/data-request" ||
+    pathname === "/privacy" ||
+    pathname === "/terms" ||
+    pathname === "/accessibility"
   );
 }
 

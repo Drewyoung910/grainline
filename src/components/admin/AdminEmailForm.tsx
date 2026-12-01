@@ -39,20 +39,24 @@ export function AdminEmailForm({
     } else {
       payload.email = toEmail.trim();
     }
-    const res = await fetch("/api/admin/email", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    setStatus(res.ok ? "sent" : "error");
-    if (res.ok) {
-      setSubject("");
-      setBody("");
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = setTimeout(() => {
-        setOpen(false);
-        closeTimerRef.current = null;
-      }, 1500);
+    try {
+      const res = await fetch("/api/admin/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      setStatus(res.ok ? "sent" : "error");
+      if (res.ok) {
+        setSubject("");
+        setBody("");
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => {
+          setOpen(false);
+          closeTimerRef.current = null;
+        }, 1500);
+      }
+    } catch {
+      setStatus("error");
     }
   }
 

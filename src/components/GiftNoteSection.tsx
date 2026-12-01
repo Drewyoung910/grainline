@@ -9,6 +9,7 @@ export default function GiftNoteSection({
   giftNote,
   giftWrapping,
   currency = DEFAULT_CURRENCY,
+  disabled = false,
   onChange,
 }: {
   offersGiftWrapping: boolean;
@@ -16,6 +17,7 @@ export default function GiftNoteSection({
   giftNote: string;
   giftWrapping: boolean;
   currency?: string | null;
+  disabled?: boolean;
   onChange: (note: string, wrapping: boolean) => void;
 }) {
   const giftNoteId = useId();
@@ -28,11 +30,12 @@ export default function GiftNoteSection({
   }
 
   return (
-    <div className="space-y-3">
+    <div className={`space-y-3 ${disabled ? "opacity-60" : ""}`} aria-disabled={disabled || undefined}>
       <label className="flex items-center gap-2 text-sm cursor-pointer">
         <input
           type="checkbox"
           checked={isGift}
+          disabled={disabled}
           onChange={(e) => handleGiftToggle(e.target.checked)}
           className="h-4 w-4 accent-[#2C1F1A]"
         />
@@ -48,6 +51,7 @@ export default function GiftNoteSection({
             <textarea
               id={giftNoteId}
               value={giftNote}
+              disabled={disabled}
               onChange={(e) => onChange(truncateText(e.target.value, 200), giftWrapping)}
               placeholder="Add a personal message..."
               rows={3}
@@ -65,6 +69,7 @@ export default function GiftNoteSection({
               <input
                 type="checkbox"
                 checked={giftWrapping}
+                disabled={disabled}
                 onChange={(e) => onChange(giftNote, e.target.checked)}
                 className="h-4 w-4 accent-[#2C1F1A]"
               />
