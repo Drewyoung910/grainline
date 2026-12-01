@@ -12,7 +12,9 @@ export async function requireAdminPageAccess(requiredRole: AdminPageRole = "STAF
   if (!userId) redirect("/");
 
   const user = await userClerkGate(prisma, userId);
-  if (!user || user.banned || user.deletedAt) redirect("/");
+  if (!user) redirect("/");
+  if (user.deletedAt) redirect("/account/deleted");
+  if (user.banned) redirect("/banned");
   if (requiredRole === "ADMIN" && user.role !== "ADMIN") redirect("/");
   if (requiredRole === "STAFF" && user.role !== "EMPLOYEE" && user.role !== "ADMIN") redirect("/");
   // Layouts are presentation, not authorization for independently rendered pages.

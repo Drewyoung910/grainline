@@ -862,3 +862,50 @@ test("activation function boundary permits only new reviewed successors", () => 
     /reviewed successor function boundary changed during activation/u,
   );
 });
+
+test("activation function boundary permits only exact reviewed retained generations", () => {
+  const adminRelease = privateTableRlsActivation("admin_audit_log_v1");
+  const predecessor = Object.freeze({
+    name: "grainline_case_open",
+    arguments: "text, text, text, text",
+    owner: "database_owner",
+    securityDefiner: true,
+    configuration: ["search_path=pg_catalog"],
+    runtimeExecute: true,
+    staffExecute: false,
+    accountDeletionExecute: false,
+    publicExecute: false,
+    unexpectedExecuteRoles: [],
+    sourceSha256:
+      "601c16ca75b6da9d251b88d81c83e69df0568d0f56ffea870122e1c5be0f4e31",
+  });
+  const successor = Object.freeze({
+    ...predecessor,
+    sourceSha256:
+      "929928090f5b50b718cd4e09f2d8f0ffab72343ba5b5d0c971e9a7110be063d2",
+  });
+
+  assert.doesNotThrow(() => {
+    assertPrivateTableRlsActivationFunctionBoundary(
+      [predecessor],
+      [successor],
+      adminRelease,
+    );
+  });
+  assert.throws(
+    () => assertPrivateTableRlsActivationFunctionBoundary(
+      [predecessor],
+      [{ ...successor, sourceSha256: "a".repeat(64) }],
+      adminRelease,
+    ),
+    /body is not a reviewed generation/u,
+  );
+  assert.throws(
+    () => assertPrivateTableRlsActivationFunctionBoundary(
+      [predecessor],
+      [{ ...successor, runtimeExecute: false }],
+      adminRelease,
+    ),
+    /function boundary changed during activation/u,
+  );
+});

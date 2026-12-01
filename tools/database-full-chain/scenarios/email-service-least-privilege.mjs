@@ -904,7 +904,10 @@ export async function proveEmailServiceLeastPrivilegeAuthorities({ database, fix
        ($3, $7, 'welcome', 'Old dead', '<p>Old dead</p>', $4,
         'DEAD', 10, 10, NULL, NULL, '2026-08-01', '2026-08-01'),
        ($5, $7, 'welcome', 'Recent sent', '<p>Recent sent</p>', $6,
-        'SENT', 1, 1, NULL, $8, $8, $8)`,
+        'SENT', 1, 1, NULL,
+        CURRENT_TIMESTAMP - INTERVAL '1 day',
+        CURRENT_TIMESTAMP - INTERVAL '1 day',
+        CURRENT_TIMESTAMP - INTERVAL '1 day')`,
     [
       oldSentId,
       `${fixture.actorId}_dedup_old_sent`,
@@ -913,7 +916,6 @@ export async function proveEmailServiceLeastPrivilegeAuthorities({ database, fix
       recentSentId,
       `${fixture.actorId}_dedup_recent_sent`,
       fixture.plainEmail,
-      fixture.now,
     ],
   );
   assert.equal(rowsOf(await runtimeQuery(

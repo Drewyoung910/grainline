@@ -13,7 +13,7 @@ const SLUR = SLUR_WORDS[0];
 
 // Runs the real action with every other dependency stubbed. Each stub call that
 // could write is counted, so a refused save has to stop before any of them.
-function load(path, exportName) {
+function load(path, exportName, { mediaVerification = { ok: true } } = {}) {
   const calls = { writes: 0, redirects: [] };
   const write = async (...args) => {
     calls.writes += 1;
@@ -49,7 +49,10 @@ function load(path, exportName) {
       get: (_target, key) => (key === "sellerOwnerOnboardingMutationState" ? async () => seller : write),
     }),
     "@/lib/dbUserContext": { withDbUserContext: write },
-    "@/lib/uploadPersistenceVerification": { filterVerifiedFirstPartyMediaUrlsForUser: async () => [] },
+    "@/lib/uploadPersistenceVerification": {
+      filterVerifiedFirstPartyMediaUrlsForUser: async () => [],
+      verifyFirstPartyMediaUrlForPersistence: async () => mediaVerification,
+    },
     "@/lib/requestBody": {
       readBoundedJson: (request) => request.json(),
       isRequestBodyTooLargeError: () => false,
@@ -81,6 +84,9 @@ function load(path, exportName) {
   }, { filename: path });
   return { action: exports.__action, calls };
 }
+
+const SELLER_PROFILE_URL_ERROR =
+  "Enter valid https:// links for your website/social profiles, and use uploaded Grainline images for profile photos.";
 
 function form(fields) {
   const data = new FormData();
@@ -146,4 +152,46 @@ describe("shop text saves refuse slur-tier words and keep mild words", () => {
     assert.equal((await response.json()).error, SHOP_TEXT_SLUR_MESSAGE);
     assert.equal(calls.writes, 0);
   });
+});
+
+describe("seller profile URL validation preserves ActionForm state", () => {
+  for (const [name, fields] of [
+    ["malformed website", { websiteUrl: "not a URL" }],
+    ["non-HTTPS website", { websiteUrl: "http://example.com" }],
+    ["wrong social host", { instagramUrl: "https://example.com/shop" }],
+    ["overlong social URL", { websiteUrl: `https://example.com/${"x".repeat(2049)}` }],
+  ]) {
+    it(`${name}: returns a preservation-compatible error without redirecting`, async () => {
+      const { action, calls } = load("src/app/dashboard/profile/page.tsx", "updateSellerProfile");
+      const result = await action(null, form({ displayName: "Shop", tagline: "Keep this edit", ...fields }));
+
+      assert.equal(result.ok, false);
+      assert.equal(result.error, SELLER_PROFILE_URL_ERROR);
+      assert.deepEqual(calls.redirects, []);
+      assert.equal(calls.writes, 0);
+    });
+  }
+
+  for (const [name, value, options] of [
+    ["unowned media URL", "https://example.com/banner.jpg", { mediaVerification: { ok: false } }],
+    ["overlong media URL", `https://example.com/${"x".repeat(2049)}`, {}],
+  ]) {
+    it(`${name}: returns a preservation-compatible error without redirecting`, async () => {
+      const { action, calls } = load(
+        "src/app/dashboard/profile/page.tsx",
+        "updateSellerProfile",
+        options,
+      );
+      const result = await action(null, form({
+        displayName: "Shop",
+        tagline: "Keep this edit",
+        bannerImageUrl: value,
+      }));
+
+      assert.equal(result.ok, false);
+      assert.equal(result.error, SELLER_PROFILE_URL_ERROR);
+      assert.deepEqual(calls.redirects, []);
+      assert.equal(calls.writes, 0);
+    });
+  }
 });

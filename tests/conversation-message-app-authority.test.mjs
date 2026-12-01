@@ -87,10 +87,9 @@ describe("Conversation and Message application authority conversion", () => {
     assert.match(page, /c\.userAId !== me\.id && c\.userBId !== me\.id/);
     assert.equal(
       (page.match(/await sendActorOrdinaryMessage\(/g) ?? []).length,
-      2,
+      1,
     );
     assert.match(page, /contextListingId: submittedContextListingId \|\| null/);
-    assert.match(page, /createdAttachment\.recipientId !== recipientId/);
     assert.match(page, /createdText\.recipientId !== recipientId/);
     assert.match(page, /isolationLevel: "ReadCommitted"/);
     assert.match(page, /getPrismaRawSqlState\(error\)/);

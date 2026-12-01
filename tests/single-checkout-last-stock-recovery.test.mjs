@@ -1,14 +1,103 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
+import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
-const {
-  resolveSingleCheckoutResume,
-  singleCheckoutResumeSourceIsAvailable,
-} = await import("../src/lib/singleCheckoutResume.ts");
+const { resolveSingleCheckoutResume, singleCheckoutResumeSourceIsAvailable } =
+  await import("../src/lib/singleCheckoutResume.ts");
 
 function source(path) {
   return readFileSync(path, "utf8");
+}
+
+function singleResumeRouteFixture({
+  session: routeSession,
+  listing = sourceListing,
+}) {
+  const state = { listingReads: 0, privateReads: 0, blockReads: 0 };
+  const path = "src/app/api/cart/checkout/single/resume/route.ts";
+  const dependencies = {
+    "@clerk/nextjs/server": {
+      auth: async () => ({ userId: "clerk-buyer" }),
+    },
+    "@/lib/ensureUser": {
+      ensureUserByClerkId: async () => ({ id: expected.buyerId }),
+      isAccountAccessError: () => false,
+    },
+    "@/lib/ratelimit": {
+      checkoutRatelimit: {},
+      safeRateLimit: async () => ({ success: true, reset: 0 }),
+      rateLimitResponse: () => new Response(null, { status: 429 }),
+    },
+    "@/lib/checkoutSessionLock": {
+      singleCheckoutLockKey: () => expected.checkoutLockKey,
+      getCheckoutLock: async () => lock,
+    },
+    "@/lib/singleCheckoutResume": {
+      resolveSingleCheckoutResume,
+      singleCheckoutResumeSourceIsAvailable,
+    },
+    "@/lib/stripe": {
+      stripe: {
+        checkout: { sessions: { retrieve: async () => routeSession } },
+      },
+    },
+    "@/lib/privateResponse": {
+      privateJson: (body, init) => Response.json(body, init),
+      privateResponse: (response) => response,
+    },
+    "@/lib/serverErrorLogger": { logServerError() {} },
+    "@/lib/httpStatus": { HTTP_STATUS },
+    "@/lib/checkoutBlockState": {
+      CHECKOUT_PAIR_UNAVAILABLE_MESSAGE: "Unavailable",
+      checkoutPairIsBlocked: async () => {
+        state.blockReads += 1;
+        return false;
+      },
+    },
+    "@/lib/sellerCheckoutPrivateAccess": {
+      sellerCheckoutPrivateState: async () => {
+        state.privateReads += 1;
+        return {};
+      },
+    },
+    "@/lib/sellerTransactionAccess": {
+      sellerSingleCheckoutResumeSource: async () => {
+        state.listingReads += 1;
+        return listing;
+      },
+    },
+  };
+  const javascript = ts.transpileModule(source(path), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+    },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(
+    javascript,
+    {
+      exports,
+      Response,
+      Request,
+      URL,
+      console,
+      require: (name) => dependencies[name],
+    },
+    { filename: path },
+  );
+  return {
+    state,
+    get: () =>
+      exports.GET(
+        new Request(
+          `https://example.test/api/cart/checkout/single/resume?listingId=${expected.listingId}`,
+        ),
+      ),
+  };
 }
 
 const expected = {
@@ -59,42 +148,181 @@ describe("single-checkout last-stock recovery", () => {
       clientSecret: lock.clientSecret,
       sessionId: lock.sessionId,
       completedSessionId: null,
+      processingSessionId: null,
     });
 
     for (const drift of [
       { lock: { ...lock, state: "preparing" }, session, expected },
       { lock: { ...lock, payloadHash: "short" }, session, expected },
       { lock: { ...lock, payloadHash: "!".repeat(32) }, session, expected },
-      { lock: { ...lock, sessionId: "not_checkout_session" }, session, expected },
-      { lock: { ...lock, clientSecret: `${lock.sessionId}_secret_bad%2Gvalue` }, session, expected },
+      {
+        lock: { ...lock, sessionId: "not_checkout_session" },
+        session,
+        expected,
+      },
+      {
+        lock: { ...lock, clientSecret: `${lock.sessionId}_secret_bad%2Gvalue` },
+        session,
+        expected,
+      },
       { lock, session: { ...session, id: "cs_test_other" }, expected },
       { lock, session: { ...session, mode: "setup" }, expected },
       { lock, session: { ...session, ui_mode: "hosted" }, expected },
-      { lock, session: { ...session, client_secret: "cs_test_exact_secret_other" }, expected },
-      { lock, session: { ...session, client_secret: `${lock.sessionId}_secret_bad%2Gvalue` }, expected },
-      { lock, session: { ...session, metadata: { ...session.metadata, buyerId: "buyer-2" } }, expected },
-      { lock, session: { ...session, metadata: { ...session.metadata, listingId: "listing-2" } }, expected },
-      { lock, session: { ...session, metadata: { ...session.metadata, sellerId: "seller-2" } }, expected },
-      { lock, session: { ...session, metadata: { ...session.metadata, checkoutLockKey: "other" } }, expected },
-      { lock, session: { ...session, metadata: { ...session.metadata, checkoutPayloadHash: "b".repeat(32) } }, expected },
+      {
+        lock,
+        session: { ...session, client_secret: "cs_test_exact_secret_other" },
+        expected,
+      },
+      {
+        lock,
+        session: {
+          ...session,
+          client_secret: `${lock.sessionId}_secret_bad%2Gvalue`,
+        },
+        expected,
+      },
+      {
+        lock,
+        session: {
+          ...session,
+          metadata: { ...session.metadata, buyerId: "buyer-2" },
+        },
+        expected,
+      },
+      {
+        lock,
+        session: {
+          ...session,
+          metadata: { ...session.metadata, listingId: "listing-2" },
+        },
+        expected,
+      },
+      {
+        lock,
+        session: {
+          ...session,
+          metadata: { ...session.metadata, sellerId: "seller-2" },
+        },
+        expected,
+      },
+      {
+        lock,
+        session: {
+          ...session,
+          metadata: { ...session.metadata, checkoutLockKey: "other" },
+        },
+        expected,
+      },
+      {
+        lock,
+        session: {
+          ...session,
+          metadata: {
+            ...session.metadata,
+            checkoutPayloadHash: "b".repeat(32),
+          },
+        },
+        expected,
+      },
       { lock, session: { ...session, status: "expired" }, expected },
-      { lock, session: { ...session, payment_status: "no_payment_required" }, expected },
+      {
+        lock,
+        session: { ...session, payment_status: "no_payment_required" },
+        expected,
+      },
     ]) {
-      assert.equal(resolveSingleCheckoutResume(drift.lock, drift.session, drift.expected), null);
+      assert.equal(
+        resolveSingleCheckoutResume(drift.lock, drift.session, drift.expected),
+        null,
+      );
     }
   });
 
   it("recognizes an exact completed Session without returning its client secret", () => {
-    assert.deepEqual(resolveSingleCheckoutResume(lock, {
-      ...session,
-      status: "complete",
-      payment_status: "paid",
-      client_secret: null,
-    }, expected), {
-      clientSecret: null,
-      sessionId: null,
-      completedSessionId: lock.sessionId,
-    });
+    assert.deepEqual(
+      resolveSingleCheckoutResume(
+        lock,
+        {
+          ...session,
+          status: "complete",
+          payment_status: "paid",
+          client_secret: null,
+        },
+        expected,
+      ),
+      {
+        clientSecret: null,
+        sessionId: null,
+        completedSessionId: lock.sessionId,
+        processingSessionId: null,
+      },
+    );
+  });
+
+  it("keeps a completed but unpaid Session in a distinct processing state", () => {
+    assert.deepEqual(
+      resolveSingleCheckoutResume(
+        lock,
+        {
+          ...session,
+          status: "complete",
+          payment_status: "unpaid",
+          client_secret: null,
+        },
+        expected,
+      ),
+      {
+        clientSecret: null,
+        sessionId: null,
+        completedSessionId: null,
+        processingSessionId: lock.sessionId,
+      },
+    );
+  });
+
+  it("uses immutable terminal bindings without pretending Stripe seller metadata is independent authority", () => {
+    const terminalExpected = {
+      buyerId: expected.buyerId,
+      listingId: expected.listingId,
+      checkoutLockKey: expected.checkoutLockKey,
+    };
+    assert.deepEqual(
+      resolveSingleCheckoutResume(
+        lock,
+        {
+          ...session,
+          status: "complete",
+          payment_status: "unpaid",
+          client_secret: null,
+        },
+        terminalExpected,
+      ),
+      {
+        clientSecret: null,
+        sessionId: null,
+        completedSessionId: null,
+        processingSessionId: lock.sessionId,
+      },
+    );
+    assert.equal(
+      resolveSingleCheckoutResume(lock, session, terminalExpected),
+      null,
+      "an open Session still requires the current authoritative listing seller",
+    );
+    assert.equal(
+      resolveSingleCheckoutResume(
+        lock,
+        {
+          ...session,
+          status: "complete",
+          payment_status: "unpaid",
+          client_secret: null,
+          metadata: { ...session.metadata, sellerId: "" },
+        },
+        terminalExpected,
+      ),
+      null,
+    );
   });
 
   it("accepts the same exact binding in Stripe live mode", () => {
@@ -107,17 +335,76 @@ describe("single-checkout last-stock recovery", () => {
       ...session,
       id: liveLock.sessionId,
       client_secret: liveLock.clientSecret,
-      metadata: { ...session.metadata, checkoutPayloadHash: liveLock.payloadHash },
+      metadata: {
+        ...session.metadata,
+        checkoutPayloadHash: liveLock.payloadHash,
+      },
     };
-    assert.deepEqual(resolveSingleCheckoutResume(liveLock, liveSession, expected), {
-      clientSecret: liveLock.clientSecret,
-      sessionId: liveLock.sessionId,
+    assert.deepEqual(
+      resolveSingleCheckoutResume(liveLock, liveSession, expected),
+      {
+        clientSecret: liveLock.clientSecret,
+        sessionId: liveLock.sessionId,
+        completedSessionId: null,
+        processingSessionId: null,
+      },
+    );
+  });
+
+  it("returns terminal state before mutable listing gates but keeps every gate for open payment", async () => {
+    const processing = singleResumeRouteFixture({
+      session: {
+        ...session,
+        status: "complete",
+        payment_status: "unpaid",
+        client_secret: null,
+      },
+      listing: null,
+    });
+    const processingResponse = await processing.get();
+    assert.equal(processingResponse.status, 200);
+    assert.deepEqual(await processingResponse.json(), {
+      clientSecret: null,
+      sessionId: null,
       completedSessionId: null,
+      processingSessionId: lock.sessionId,
+    });
+    assert.deepEqual(processing.state, {
+      listingReads: 0,
+      privateReads: 0,
+      blockReads: 0,
+    });
+
+    const open = singleResumeRouteFixture({ session });
+    const openResponse = await open.get();
+    assert.equal(openResponse.status, 200);
+    assert.deepEqual(await openResponse.json(), {
+      clientSecret: lock.clientSecret,
+      sessionId: lock.sessionId,
+      completedSessionId: null,
+      processingSessionId: null,
+    });
+    assert.deepEqual(open.state, {
+      listingReads: 1,
+      privateReads: 1,
+      blockReads: 1,
+    });
+
+    const closed = singleResumeRouteFixture({ session, listing: null });
+    const closedResponse = await closed.get();
+    assert.equal(closedResponse.status, HTTP_STATUS.CONFLICT);
+    assert.deepEqual(closed.state, {
+      listingReads: 1,
+      privateReads: 0,
+      blockReads: 0,
     });
   });
 
   it("ignores only reservation-held stock while preserving mutable source authority", () => {
-    assert.equal(singleCheckoutResumeSourceIsAvailable(sourceListing, expected.buyerId), true);
+    assert.equal(
+      singleCheckoutResumeSourceIsAvailable(sourceListing, expected.buyerId),
+      true,
+    );
     for (const candidate of [
       null,
       { ...sourceListing, isPrivate: undefined },
@@ -126,42 +413,141 @@ describe("single-checkout last-stock recovery", () => {
       { ...sourceListing, seller: null },
       { ...sourceListing, seller: { ...sourceListing.seller, id: "" } },
       { ...sourceListing, seller: { ...sourceListing.seller, userId: "" } },
-      { ...sourceListing, seller: { ...sourceListing.seller, userId: expected.buyerId } },
-      { ...sourceListing, seller: { ...sourceListing.seller, stripeAccountSupported: false } },
-      { ...sourceListing, seller: { ...sourceListing.seller, chargesEnabled: false } },
-      { ...sourceListing, seller: { ...sourceListing.seller, vacationMode: true } },
-      { ...sourceListing, seller: { ...sourceListing.seller, acceptingNewOrders: false } },
-      { ...sourceListing, seller: { ...sourceListing.seller, user: { banned: true, deletedAt: null } } },
-      { ...sourceListing, seller: { ...sourceListing.seller, user: { banned: false, deletedAt: new Date() } } },
+      {
+        ...sourceListing,
+        seller: { ...sourceListing.seller, userId: expected.buyerId },
+      },
+      {
+        ...sourceListing,
+        seller: { ...sourceListing.seller, stripeAccountSupported: false },
+      },
+      {
+        ...sourceListing,
+        seller: { ...sourceListing.seller, chargesEnabled: false },
+      },
+      {
+        ...sourceListing,
+        seller: { ...sourceListing.seller, vacationMode: true },
+      },
+      {
+        ...sourceListing,
+        seller: { ...sourceListing.seller, acceptingNewOrders: false },
+      },
+      {
+        ...sourceListing,
+        seller: {
+          ...sourceListing.seller,
+          user: { banned: true, deletedAt: null },
+        },
+      },
+      {
+        ...sourceListing,
+        seller: {
+          ...sourceListing.seller,
+          user: { banned: false, deletedAt: new Date() },
+        },
+      },
     ]) {
-      assert.equal(singleCheckoutResumeSourceIsAvailable(candidate, expected.buyerId), false);
+      assert.equal(
+        singleCheckoutResumeSourceIsAvailable(candidate, expected.buyerId),
+        false,
+      );
     }
-    assert.equal(singleCheckoutResumeSourceIsAvailable({ ...sourceListing, stockQuantity: 0 }, expected.buyerId), true);
+    assert.equal(
+      singleCheckoutResumeSourceIsAvailable(
+        { ...sourceListing, stockQuantity: 0 },
+        expected.buyerId,
+      ),
+      true,
+    );
   });
 
   it("resumes with the owner snapshot and denies incomplete or contradictory activity", () => {
-    const projected = { ...sourceListing, seller: { ...sourceListing.seller, user: undefined, ownerAccountActive: true } };
-    assert.equal(singleCheckoutResumeSourceIsAvailable(projected, expected.buyerId), true);
+    const projected = {
+      ...sourceListing,
+      seller: {
+        ...sourceListing.seller,
+        user: undefined,
+        ownerAccountActive: true,
+      },
+    };
+    assert.equal(
+      singleCheckoutResumeSourceIsAvailable(projected, expected.buyerId),
+      true,
+    );
     for (const ownerAccountActive of [false, null, undefined, "true", 1]) {
-      assert.equal(singleCheckoutResumeSourceIsAvailable({ ...projected, seller: { ...projected.seller, ownerAccountActive } }, expected.buyerId), false);
+      assert.equal(
+        singleCheckoutResumeSourceIsAvailable(
+          { ...projected, seller: { ...projected.seller, ownerAccountActive } },
+          expected.buyerId,
+        ),
+        false,
+      );
     }
-    assert.equal(singleCheckoutResumeSourceIsAvailable({ ...projected, seller: { ...projected.seller, ownerAccountActive: undefined } }, expected.buyerId), false);
-    assert.equal(singleCheckoutResumeSourceIsAvailable({ ...projected, seller: { ...projected.seller, user: { banned: true, deletedAt: null } } }, expected.buyerId), false);
-    assert.equal(singleCheckoutResumeSourceIsAvailable({ ...projected, seller: { ...projected.seller, user: { banned: false, deletedAt: new Date() } } }, expected.buyerId), false);
-    const { ownerAccountActive: removed, ...missingSnapshot } = projected.seller;
+    assert.equal(
+      singleCheckoutResumeSourceIsAvailable(
+        {
+          ...projected,
+          seller: { ...projected.seller, ownerAccountActive: undefined },
+        },
+        expected.buyerId,
+      ),
+      false,
+    );
+    assert.equal(
+      singleCheckoutResumeSourceIsAvailable(
+        {
+          ...projected,
+          seller: {
+            ...projected.seller,
+            user: { banned: true, deletedAt: null },
+          },
+        },
+        expected.buyerId,
+      ),
+      false,
+    );
+    assert.equal(
+      singleCheckoutResumeSourceIsAvailable(
+        {
+          ...projected,
+          seller: {
+            ...projected.seller,
+            user: { banned: false, deletedAt: new Date() },
+          },
+        },
+        expected.buyerId,
+      ),
+      false,
+    );
+    const { ownerAccountActive: removed, ...missingSnapshot } =
+      projected.seller;
     assert.equal(removed, true);
-    assert.equal(singleCheckoutResumeSourceIsAvailable({ ...projected, seller: missingSnapshot }, expected.buyerId), false);
+    assert.equal(
+      singleCheckoutResumeSourceIsAvailable(
+        { ...projected, seller: missingSnapshot },
+        expected.buyerId,
+      ),
+      false,
+    );
   });
 
   it("checks an exact ready lock before rejecting newly unavailable stock", () => {
     const route = source("src/app/api/cart/checkout/single/route.ts");
-    const readyLock = route.indexOf("const existingCheckoutLock = await getCheckoutLock(checkoutLockKeyValue)");
+    const readyLock = route.indexOf(
+      "const existingCheckoutLock = await getCheckoutLock(checkoutLockKeyValue)",
+    );
     const stockCheck = route.indexOf('if (listing.listingType === "IN_STOCK")');
-    const newLock = route.indexOf("const checkoutLockOwnerTokenValue = await acquireCheckoutLock");
+    const newLock = route.indexOf(
+      "const checkoutLockOwnerTokenValue = await acquireCheckoutLock",
+    );
     assert.ok(readyLock > 0);
     assert.ok(stockCheck > readyLock);
     assert.ok(newLock > stockCheck);
-    assert.match(route.slice(readyLock, stockCheck), /existingCheckoutLock\.payloadHash === payloadHash/);
+    assert.match(
+      route.slice(readyLock, stockCheck),
+      /existingCheckoutLock\.payloadHash === payloadHash/,
+    );
     assert.match(route.slice(readyLock, stockCheck), /reused: true/);
   });
 
@@ -170,16 +556,44 @@ describe("single-checkout last-stock recovery", () => {
     assert.match(route, /const \{ userId \} = await auth\(\)/);
     assert.match(route, /ensureUserByClerkId\(userId\)/);
     assert.match(route, /singleCheckoutLockKey\(me\.id, listingId\)/);
-    assert.match(route, /sellerSingleCheckoutResumeSource\(me\.id, listingId\)/);
-    assert.match(route, /singleCheckoutResumeSourceIsAvailable\(listing, me\.id\)/);
+    assert.match(
+      route,
+      /sellerSingleCheckoutResumeSource\(me\.id, listingId\)/,
+    );
+    assert.match(
+      route,
+      /singleCheckoutResumeSourceIsAvailable\(listing, me\.id\)/,
+    );
     assert.match(route, /sellerCheckoutPrivateState\(\{/);
-    assert.match(route, /stripe\.checkout\.sessions\.retrieve\(lock\.sessionId\)/);
+    assert.match(
+      route,
+      /stripe\.checkout\.sessions\.retrieve\(lock\.sessionId\)/,
+    );
+    assert.ok(
+      route.indexOf("stripe.checkout.sessions.retrieve(lock.sessionId)") <
+        route.indexOf("sellerSingleCheckoutResumeSource(me.id, listingId)"),
+    );
+    assert.match(
+      route,
+      /terminalResume\?\.completedSessionId\s*\|\|\s*terminalResume\?\.processingSessionId/,
+    );
+    assert.doesNotMatch(
+      route,
+      /sellerId:\s*session\.metadata\?\.sellerId/,
+      "terminal resume must not validate Stripe seller metadata against itself",
+    );
     assert.match(route, /resolveSingleCheckoutResume\(lock, session/);
     assert.match(route, /sellerId: listing\.seller\.id/);
     assert.match(route, /privateJson\(resumed \?\? EMPTY_RESUME\)/);
     assert.doesNotMatch(route, /stockQuantity/);
-    assert.doesNotMatch(source("src/lib/singleCheckoutResume.ts"), /stockQuantity/);
-    assert.ok(route.indexOf("getCheckoutLock(checkoutLockKey)") < route.indexOf("sellerSingleCheckoutResumeSource(me.id, listingId)"));
+    assert.doesNotMatch(
+      source("src/lib/singleCheckoutResume.ts"),
+      /stockQuantity/,
+    );
+    assert.ok(
+      route.indexOf("getCheckoutLock(checkoutLockKey)") <
+        route.indexOf("sellerSingleCheckoutResumeSource(me.id, listingId)"),
+    );
   });
 
   it("resumes a Buy Now payment before requesting a fresh shipping quote", () => {
@@ -188,13 +602,29 @@ describe("single-checkout last-stock recovery", () => {
     assert.match(modal, /sessionIdRef\.current = data\.sessionId/);
     assert.match(modal, /setClientSecret\(data\.clientSecret\)/);
     assert.match(modal, /setStep\("payment"\)/);
+    assert.match(modal, /data\.processingSessionId/);
+    assert.match(modal, /Your payment is still processing/);
 
-    const operator = source("scripts/order-payment-event-blocked-checkout-production-proof.mjs");
+    const operator = source(
+      "scripts/order-payment-event-blocked-checkout-production-proof.mjs",
+    );
     const activeBranch = operator.indexOf("if (beforeHistory.active) {");
     const freshBranch = operator.indexOf("} else {", activeBranch);
     assert.ok(activeBranch > 0 && freshBranch > activeBranch);
-    assert.match(operator.slice(activeBranch, freshBranch), /resumeSingleCheckout/);
-    assert.doesNotMatch(operator.slice(activeBranch, freshBranch), /signedPickupRate/);
-    assert.match(operator.slice(freshBranch, operator.indexOf("const afterHistory", freshBranch)), /signedPickupRate/);
+    assert.match(
+      operator.slice(activeBranch, freshBranch),
+      /resumeSingleCheckout/,
+    );
+    assert.doesNotMatch(
+      operator.slice(activeBranch, freshBranch),
+      /signedPickupRate/,
+    );
+    assert.match(
+      operator.slice(
+        freshBranch,
+        operator.indexOf("const afterHistory", freshBranch),
+      ),
+      /signedPickupRate/,
+    );
   });
 });

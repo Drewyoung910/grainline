@@ -25,7 +25,7 @@ import {
   sanitizeOptionalAddressField,
   sanitizeOptionalE164Phone,
 } from "@/lib/addressFields";
-import { ensureUser, isAccountAccessError } from "@/lib/ensureUser";
+import { accountAccessPageRedirectPath, ensureUser } from "@/lib/ensureUser";
 import { publicSellerShopPath } from "@/lib/publicPaths";
 import { safeRateLimit, sellerProfileRatelimit } from "@/lib/ratelimit";
 import { revalidateFooterMetrosCache } from "@/lib/footerMetros";
@@ -242,7 +242,8 @@ export default async function SellerSettingsPage({
     ({ seller } = await ensureSeller());
     me = await ensureUser();
   } catch (error) {
-    if (isAccountAccessError(error)) redirect("/banned");
+    const accountRedirect = accountAccessPageRedirectPath(error);
+    if (accountRedirect) redirect(accountRedirect);
     throw error;
   }
   if (!me) redirect("/sign-in?redirect_url=/dashboard/seller");

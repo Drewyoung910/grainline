@@ -129,3 +129,12 @@ test("admin reviews page lets staff expand the full review text", () => {
   assert.match(expandable, /toggleClassName\?: string;/);
   assert.match(expandable, /className=\{toggleClassName \?\? "/);
 });
+
+test("admin reviews page exposes review deletion only to ADMIN", () => {
+  const reviews = source("src/app/admin/reviews/page.tsx");
+  assert.match(
+    reviews,
+    /\{staff\.role === "ADMIN" && \(\s*<DeleteReviewButton reviewId=\{r\.id\} \/>\s*\)\}/,
+  );
+  assert.equal((reviews.match(/<DeleteReviewButton reviewId=\{r\.id\} \/>/g) ?? []).length, 1);
+});

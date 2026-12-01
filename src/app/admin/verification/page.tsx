@@ -249,7 +249,8 @@ async function requireStaff() {
   if (!pinVerified) redirect("/admin");
   const me = await userClerkGate(prisma, userId);
   if (!me) redirect("/");
-  if (me.banned || me.deletedAt) redirect("/banned");
+  if (me.deletedAt) redirect("/account/deleted");
+  if (me.banned) redirect("/banned");
   if (me.role !== "EMPLOYEE" && me.role !== "ADMIN") redirect("/");
   return me;
 }

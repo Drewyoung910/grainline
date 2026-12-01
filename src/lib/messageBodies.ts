@@ -50,6 +50,7 @@ const MAX_STRUCTURED_MESSAGE_SHORT_TEXT_LENGTH = 200;
 const MAX_STRUCTURED_MESSAGE_BODY_LENGTH = 5000;
 const MAX_STRUCTURED_MESSAGE_CURRENCY_LENGTH = 10;
 const FILE_MESSAGE_CONTROL_CHARS = /[\u0000-\u001F\u007F]/g;
+const LEGACY_PUBLIC_ATTACHMENT_URL = /^https:\/\/.+\.(?:png|jpe?g|gif|webp|avif|pdf)$/i;
 
 function parseJsonRecord(raw: string): Record<string, unknown> | null {
   try {
@@ -97,6 +98,12 @@ export function parseFileMessageBody(
     name: optionalCleanNullableString(obj.name, MAX_FILE_MESSAGE_NAME_LENGTH) ?? null,
     type: optionalCleanNullableString(obj.type, MAX_FILE_MESSAGE_TYPE_LENGTH) ?? null,
   };
+}
+
+export function isLegacyPublicAttachmentMessageBody(raw: string): boolean {
+  if (parseFileMessageBody(raw)) return true;
+  const candidate = raw.trim();
+  return LEGACY_PUBLIC_ATTACHMENT_URL.test(candidate) && isR2PublicUrl(candidate);
 }
 
 export function parseCommissionInterestMessageBody(raw: string): CommissionInterestMessageBody {

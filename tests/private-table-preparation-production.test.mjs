@@ -442,6 +442,14 @@ test("AdminAuditLog preparation seals new and retained authorities", () => {
   assert.equal(candidate.addedTriggers.length, 1);
   assert.equal(verifiedCandidate.functionSources.size, 16);
   assert.equal(verifiedCandidate.digest, candidate.migrationSha256);
+  const caseOpen = candidate.retainedFunctions.find((entry) => (
+    entry.name === "grainline_case_open"
+      && entry.arguments === "text, text, text, text"
+  ));
+  assert.deepEqual(caseOpen?.sourceSha256s, [
+    "601c16ca75b6da9d251b88d81c83e69df0568d0f56ffea870122e1c5be0f4e31",
+    "929928090f5b50b718cd4e09f2d8f0ffab72343ba5b5d0c971e9a7110be063d2",
+  ]);
   const listingReviewSuccessor = candidate.retainedFunctions.find((entry) => (
     entry.name === "grainline_seller_staff_listing_review_transition"
       && entry.arguments ===

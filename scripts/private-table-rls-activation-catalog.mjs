@@ -578,6 +578,10 @@ const PRIVATE_TABLE_RLS_ACTIVATION_LATER_PENDING = Object.freeze({
 const LISTING_DOMAIN_LATER_SOURCES = Object.freeze([
   "20261113010000_prepare_commission_domain_authorities",
   "20261113020000_activate_commission_domain_rls",
+  "20261130010000_correct_pending_order_case_eligibility",
+]);
+const COMMISSION_DOMAIN_LATER_SOURCES = Object.freeze([
+  "20261130010000_correct_pending_order_case_eligibility",
 ]);
 const ADMIN_AUDIT_LOG_LATER_SOURCES = Object.freeze([
   "20261102050000_prepare_listing_domain_authorities",
@@ -622,6 +626,7 @@ const PRIVATE_TABLE_RLS_ACTIVATION_LATER_SOURCES = Object.freeze({
   block_report_seller_faq_v1: BLOCK_REPORT_SELLER_FAQ_LATER_SOURCES,
   admin_audit_log_v1: ADMIN_AUDIT_LOG_LATER_SOURCES,
   listing_domain_v1: LISTING_DOMAIN_LATER_SOURCES,
+  commission_domain_v1: COMMISSION_DOMAIN_LATER_SOURCES,
 });
 
 function stopped(message) {

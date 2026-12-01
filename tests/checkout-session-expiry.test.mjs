@@ -32,6 +32,16 @@ describe("checkout session expiry hardening", () => {
     assert.match(route, /source: "seller_vacation"/);
   });
 
+  it("expires seller checkout sessions when the profile stops accepting new orders", () => {
+    const profile = source("src/app/dashboard/profile/page.tsx");
+
+    assert.match(profile, /if \(!acceptingNewOrders\)/);
+    assert.doesNotMatch(profile, /if \(!acceptingNewOrders && !duplicateDisplayName\)/);
+    assert.match(profile, /after\(\(\) =>\s*expireOpenCheckoutSessionsForSeller\(\{/);
+    assert.match(profile, /sellerId: seller\.id/);
+    assert.match(profile, /source: "seller_profile_accepting_orders_disabled"/);
+  });
+
   it("expires listing checkout sessions when an active listing leaves public availability", () => {
     const shopActions = source("src/app/seller/[id]/shop/actions.ts");
     const dashboard = source("src/app/dashboard/listings/actions.ts");

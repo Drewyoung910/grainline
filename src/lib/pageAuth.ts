@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { ensureUser, isAccountAccessError } from "@/lib/ensureUser";
+import { accountAccessPageRedirectPath, ensureUser } from "@/lib/ensureUser";
 
 export async function ensureUserForPage(redirectUrl: string) {
   try {
@@ -7,7 +7,8 @@ export async function ensureUserForPage(redirectUrl: string) {
     if (!me) redirect(`/sign-in?redirect_url=${encodeURIComponent(redirectUrl)}`);
     return me;
   } catch (error) {
-    if (isAccountAccessError(error)) redirect("/banned");
+    const accountRedirect = accountAccessPageRedirectPath(error);
+    if (accountRedirect) redirect(accountRedirect);
     throw error;
   }
 }

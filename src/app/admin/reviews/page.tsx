@@ -111,7 +111,9 @@ export default async function AdminReviewsPage({
                   </div>
                 )}
               </div>
-              <DeleteReviewButton reviewId={r.id} />
+              {staff.role === "ADMIN" && (
+                <DeleteReviewButton reviewId={r.id} />
+              )}
             </div>
           </div>
         ))}

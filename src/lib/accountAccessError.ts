@@ -17,6 +17,13 @@ export function isAccountAccessError(error: unknown): error is AccountAccessErro
   return error instanceof AccountAccessError;
 }
 
+export function accountAccessPageRedirectPath(
+  error: unknown,
+): "/account/deleted" | "/banned" | null {
+  if (!isAccountAccessError(error)) return null;
+  return error.code === "ACCOUNT_DELETED" ? "/account/deleted" : "/banned";
+}
+
 export function accountAccessErrorPayload(error: unknown) {
   if (!isAccountAccessError(error)) return null;
   return {

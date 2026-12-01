@@ -11,10 +11,11 @@ const require = createRequire(import.meta.url);
 test("a failed image process is logged, not only answered with a 400", async () => {
   const path = "src/app/api/upload/image/route.ts";
   const logged = [];
-  const stub = () => new Proxy(function () {}, {
-    get: (_target, key) => (key === "then" ? undefined : stub()),
-    apply: () => undefined,
-  });
+  const stub = () =>
+    new Proxy(function () {}, {
+      get: (_target, key) => (key === "then" ? undefined : stub()),
+      apply: () => undefined,
+    });
   const dependencies = {
     zod: require("zod"),
     sharp: {
@@ -23,8 +24,12 @@ test("a failed image process is logged, not only answered with a 400", async () 
       },
     },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
-    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer", role: "USER" }) },
-    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true, reset: 0 }) },
+    "@/lib/ensureUser": {
+      ensureUserByClerkId: async () => ({ id: "buyer", role: "USER" }),
+    },
+    "@/lib/ratelimit": {
+      safeRateLimit: async () => ({ success: true, reset: 0 }),
+    },
     "@/lib/requestBody": { assertKnownContentLengthUnder() {} },
     "@/lib/httpStatus": { HTTP_STATUS },
     "@/lib/uploadRules": {
@@ -32,24 +37,49 @@ test("a failed image process is logged, not only answered with a 400", async () 
       IMAGE_UPLOAD_TYPES: ["image/jpeg"],
       UPLOAD_MAX_COUNTS: { reviewPhoto: 6 },
       UPLOAD_MAX_SIZES: { reviewPhoto: 8 * 1024 * 1024 },
+      publicUploadEndpointIsDisabled: () => false,
     },
-    "@/lib/privateResponse": { privateJson: (body, init) => Response.json(body, init) },
+    "@/lib/privateResponse": {
+      privateJson: (body, init) => Response.json(body, init),
+    },
     "@/lib/uploadVerificationToken": { uploadFileSignatureMatches: () => true },
-    "@/lib/serverErrorLogger": { logServerError: (error, context) => logged.push([error.message, context.source]) },
+    "@/lib/serverErrorLogger": {
+      logServerError: (error, context) =>
+        logged.push([error.message, context.source]),
+    },
   };
   const javascript = ts.transpileModule(readFileSync(path, "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+    },
   }).outputText;
   const exports = {};
-  vm.runInNewContext(javascript, {
-    exports, Response, Buffer, File, console,
-    require: (name) => dependencies[name] ?? stub(),
-  }, { filename: path });
+  vm.runInNewContext(
+    javascript,
+    {
+      exports,
+      Response,
+      Buffer,
+      File,
+      console,
+      require: (name) => dependencies[name] ?? stub(),
+    },
+    { filename: path },
+  );
 
   const form = new FormData();
   form.set("endpoint", "reviewPhoto");
-  form.set("file", new File([new Uint8Array(16)], "photo.jpg", { type: "image/jpeg" }));
-  const response = await exports.POST(new Request("https://example.test/api/upload/image", { method: "POST", body: form }));
+  form.set(
+    "file",
+    new File([new Uint8Array(16)], "photo.jpg", { type: "image/jpeg" }),
+  );
+  const response = await exports.POST(
+    new Request("https://example.test/api/upload/image", {
+      method: "POST",
+      body: form,
+    }),
+  );
 
   assert.equal(response.status, 400);
   assert.equal(logged.length, 1);

@@ -2,6 +2,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import Link from "next/link";
 import { ensureSeller } from "@/lib/ensureSeller";
 import ProfileBannerUploader from "@/components/ProfileBannerUploader";
@@ -41,6 +42,7 @@ import {
   updateSellerOwnerProfile,
 } from "@/lib/sellerOwnerPrivateAccess";
 import { listingOwnerSummaryRows } from "@/lib/listingOwnerAccess";
+import { expireOpenCheckoutSessionsForSeller } from "@/lib/checkoutSessionExpiry";
 
 const inputClass =
   "w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm";
@@ -53,6 +55,10 @@ const primaryButtonClass =
 const SELLER_FAQ_LIMIT = 20;
 const SELLER_FEATURED_LISTING_LIMIT = 6;
 const MAX_GIFT_WRAPPING_PRICE_CENTS = 10_000; // $100
+const SELLER_PROFILE_URL_ERROR =
+  "Enter valid https:// links for your website/social profiles, and use uploaded Grainline images for profile photos.";
+
+class SellerProfileUrlValidationError extends Error {}
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Server actions
@@ -80,6 +86,19 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   function toBool(v: FormDataEntryValue | null): boolean {
     return String(v ?? "") === "on";
   }
+  function rejectProfileUrl(): never {
+    throw new SellerProfileUrlValidationError(SELLER_PROFILE_URL_ERROR);
+  }
+  async function captureProfileUrlValidation<T>(work: () => T | Promise<T>) {
+    try {
+      return { ok: true as const, value: await work() };
+    } catch (error) {
+      if (error instanceof SellerProfileUrlValidationError) {
+        return { ok: false as const, error: error.message };
+      }
+      throw error;
+    }
+  }
   function normalizeHttpsUrl(
     v: FormDataEntryValue | null,
     allowedHosts?: string[],
@@ -87,21 +106,21 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
     const raw = toNull(v);
     if (!raw) return null;
     if (raw.length > 2048) {
-      redirect("/dashboard/profile?warning=invalid-url");
+      rejectProfileUrl();
     }
     let parsed: URL;
     try {
       parsed = new URL(raw);
     } catch {
-      redirect("/dashboard/profile?warning=invalid-url");
+      rejectProfileUrl();
     }
     if (parsed.protocol !== "https:") {
-      redirect("/dashboard/profile?warning=invalid-url");
+      rejectProfileUrl();
     }
     if (allowedHosts) {
       const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
       if (!allowedHosts.includes(host)) {
-        redirect("/dashboard/profile?warning=invalid-url");
+        rejectProfileUrl();
       }
     }
     parsed.hash = "";
@@ -116,7 +135,7 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
     if (raw === null) return null;
     if (raw === "") return null;
     if (raw.length > 2048) {
-      redirect("/dashboard/profile?warning=invalid-url");
+      rejectProfileUrl();
     }
     if (raw === existingUrl) {
       return raw;
@@ -129,7 +148,7 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
       allowedContentTypes: IMAGE_UPLOAD_TYPES,
     });
     if (!verification.ok) {
-      redirect("/dashboard/profile?warning=invalid-url");
+      rejectProfileUrl();
     }
     return raw;
   }
@@ -148,9 +167,13 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   const storyBody = cleanSellerProfileRichText(formData.get("storyBody"), SELLER_PROFILE_TEXT_LIMITS.storyBody);
   const yearsInBusiness = toInt(formData.get("yearsInBusiness"));
 
-  const bannerImageUrl = await normalizeOwnedImageUrl(formData.get("bannerImageUrl"), "bannerImage", seller.bannerImageUrl);
-  const avatarImageUrl = await normalizeOwnedImageUrl(formData.get("avatarImageUrl"), "galleryImage", seller.avatarImageUrl);
-  const workshopImageUrl = await normalizeOwnedImageUrl(formData.get("workshopImageUrl"), "galleryImage", seller.workshopImageUrl);
+  const mediaUrlResult = await captureProfileUrlValidation(async () => ({
+    bannerImageUrl: await normalizeOwnedImageUrl(formData.get("bannerImageUrl"), "bannerImage", seller.bannerImageUrl),
+    avatarImageUrl: await normalizeOwnedImageUrl(formData.get("avatarImageUrl"), "galleryImage", seller.avatarImageUrl),
+    workshopImageUrl: await normalizeOwnedImageUrl(formData.get("workshopImageUrl"), "galleryImage", seller.workshopImageUrl),
+  }));
+  if (!mediaUrlResult.ok) return mediaUrlResult;
+  const { bannerImageUrl, avatarImageUrl, workshopImageUrl } = mediaUrlResult.value;
   const galleryImageUrlsTouched = formData.get("galleryImageUrlsTouched") === "1";
   const galleryImageUrls = await filterVerifiedFirstPartyMediaUrlsForUser({
     urls: formData.getAll("galleryImageUrls").map(String),
@@ -165,11 +188,15 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
     return truncateText(sanitizeText(String(raw ?? "")), 240);
   });
 
-  const instagramUrl = normalizeHttpsUrl(formData.get("instagramUrl"), ["instagram.com"]);
-  const facebookUrl = normalizeHttpsUrl(formData.get("facebookUrl"), ["facebook.com", "fb.com"]);
-  const pinterestUrl = normalizeHttpsUrl(formData.get("pinterestUrl"), ["pinterest.com"]);
-  const tiktokUrl = normalizeHttpsUrl(formData.get("tiktokUrl"), ["tiktok.com"]);
-  const websiteUrl = normalizeHttpsUrl(formData.get("websiteUrl"));
+  const socialUrlResult = await captureProfileUrlValidation(() => ({
+    instagramUrl: normalizeHttpsUrl(formData.get("instagramUrl"), ["instagram.com"]),
+    facebookUrl: normalizeHttpsUrl(formData.get("facebookUrl"), ["facebook.com", "fb.com"]),
+    pinterestUrl: normalizeHttpsUrl(formData.get("pinterestUrl"), ["pinterest.com"]),
+    tiktokUrl: normalizeHttpsUrl(formData.get("tiktokUrl"), ["tiktok.com"]),
+    websiteUrl: normalizeHttpsUrl(formData.get("websiteUrl")),
+  }));
+  if (!socialUrlResult.ok) return socialUrlResult;
+  const { instagramUrl, facebookUrl, pinterestUrl, tiktokUrl, websiteUrl } = socialUrlResult.value;
 
   const returnPolicy = cleanSellerProfileRichText(formData.get("returnPolicy"), SELLER_PROFILE_TEXT_LIMITS.policy);
   const customOrderPolicy = cleanSellerProfileRichText(formData.get("customOrderPolicy"), SELLER_PROFILE_TEXT_LIMITS.policy);
@@ -231,6 +258,15 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
       sellerProfileId: seller.id,
     });
   });
+
+  if (!acceptingNewOrders) {
+    after(() =>
+      expireOpenCheckoutSessionsForSeller({
+        sellerId: seller.id,
+        source: "seller_profile_accepting_orders_disabled",
+      }),
+    );
+  }
 
   revalidatePath("/dashboard/profile");
   revalidatePath(`/seller/${seller.id}`);
@@ -358,7 +394,7 @@ export default async function ProfilePage({
 
       {sp.warning === "invalid-url" && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-          Enter valid https:// links for your website/social profiles, and use uploaded Grainline images for profile photos.
+          {SELLER_PROFILE_URL_ERROR}
         </div>
       )}
 

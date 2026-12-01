@@ -134,36 +134,30 @@ describe("message and case policy guardrails", () => {
     assert.match(pairCore, /account_user\.banned = false/);
     assert.match(pairCore, /FROM public\."Block" AS block/);
     assert.match(ordinaryFunction, /"recipientId" := CASE/);
-    assert.match(threadPage, /createdAttachment\.recipientId !== recipientId/);
     assert.match(threadPage, /createdText\.recipientId !== recipientId/);
     assert.match(threadPage, /userId: committedRecipientId/);
     assert.match(threadPage, /userEmailDeliveryRecipient\(prisma, \{[\s\S]*userId: committedRecipientId,[\s\S]*preferenceKey: "EMAIL_NEW_MESSAGE"/);
     assert.match(threadPage, /recipientEmail: recipientUser\.email/);
   });
 
-  it("verifies uploaded message attachments at persistence time before creating messages", () => {
+  it("cuts off public ordinary-message attachments at every new-write boundary", () => {
     const threadPage = source("src/app/messages/[id]/page.tsx");
-    const helper = source("src/lib/uploadPersistenceVerification.ts");
+    const composer = source("src/components/MessageComposer.tsx");
+    const image = source("src/app/api/upload/image/route.ts");
+    const presign = source("src/app/api/upload/presign/route.ts");
+    const verify = source("src/app/api/upload/verify/route.ts");
 
-    assert.match(threadPage, /verifyFirstPartyUploadForPersistence/);
-    assert.match(threadPage, /syncLegacyMessageDirectUploadReference/);
-    assert.match(threadPage, /MESSAGE_ATTACHMENT_CONTENT_TYPES/);
-    assert.match(threadPage, /endpoint: "messageAny"/);
-    assert.ok(
-      threadPage.indexOf("verifyFirstPartyUploadForPersistence") <
-        threadPage.indexOf("const createdAttachment = await sendActorOrdinaryMessage"),
-      "message attachments must be verified before message rows are created",
-    );
-    assert.ok(
-      threadPage.indexOf("const createdAttachment = await sendActorOrdinaryMessage") <
-        threadPage.indexOf("await syncLegacyMessageDirectUploadReference({"),
-      "tracked upload references must be derived from the durable message row",
-    );
-    assert.match(threadPage, /messageId: createdAttachment\.messageId/);
-    assert.match(threadPage, /requireAllTracked: true/);
-    assert.match(helper, /export const MESSAGE_ATTACHMENT_CONTENT_TYPES/);
-    assert.match(helper, /"application\/pdf"/);
-    assert.match(helper, /IMAGE_UPLOAD_TYPES/);
+    assert.match(threadPage, /submittedAttachments[\s\S]*Private message attachments are temporarily unavailable/);
+    assert.doesNotMatch(threadPage, /kind: "file"/);
+    assert.doesNotMatch(composer, /messageAny|name="attachments"|Attach files/);
+    for (const route of [image, presign, verify]) {
+      assert.match(route, /publicUploadEndpointIsDisabled/);
+      assert.match(route, /PUBLIC_ORDINARY_MESSAGE_ATTACHMENTS_DISABLED_MESSAGE/);
+    }
+    const disabledCheck = verify.indexOf("publicUploadEndpointIsDisabled(endpoint)");
+    const objectRead = verify.indexOf("new HeadObjectCommand");
+    assert.ok(disabledCheck >= 0 && disabledCheck < objectRead);
+    assert.doesNotMatch(verify.slice(disabledCheck, objectRead), /deleteObject\(key\)/);
   });
 
   it("keeps staff reported-thread review from starting participant-only live fetches", () => {

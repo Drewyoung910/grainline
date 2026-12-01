@@ -16,6 +16,13 @@ export const UPLOAD_ENDPOINTS = [
 
 export type UploadEndpoint = (typeof UPLOAD_ENDPOINTS)[number];
 
+export const PUBLIC_ORDINARY_MESSAGE_ATTACHMENTS_DISABLED_MESSAGE =
+  "Private message attachments are temporarily unavailable.";
+
+export function publicUploadEndpointIsDisabled(endpoint: UploadEndpoint) {
+  return endpoint === "messageAny" || endpoint === "messageFile";
+}
+
 export const IMAGE_UPLOAD_ENDPOINTS = [
   "listingImage",
   "messageImage",

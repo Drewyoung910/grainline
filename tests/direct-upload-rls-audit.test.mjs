@@ -50,7 +50,6 @@ describe("DirectUpload RLS audit contracts", () => {
       ["src/app/dashboard/blog/[id]/edit/page.tsx", "syncBlogPostDirectUploadReferences"],
       ["src/app/api/commission/route.ts", "createOwnerCommissionRequest"],
       ["src/app/api/seller/broadcast/route.ts", "syncSellerBroadcastDirectUploadReferences"],
-      ["src/app/messages/[id]/page.tsx", "syncLegacyMessageDirectUploadReference"],
     ];
 
     for (const [path, syncHelper] of callSites) {

@@ -122,16 +122,16 @@ describe("custom-order and staff-thread audit follow-ups", () => {
   it("rejects empty thread messages before bumping conversations and captures email failures", () => {
     const threadPage = source("src/app/messages/[id]/page.tsx");
 
-    assert.match(threadPage, /if \(!body && atts\.length === 0\) \{/);
-    assert.match(threadPage, /Write a message or attach a file\./);
+    assert.match(threadPage, /if \(!body\) \{/);
+    assert.match(threadPage, /Write a message\./);
     assert.ok(
-      threadPage.indexOf("if (!body && atts.length === 0)") <
+      threadPage.indexOf("if (!body)") <
         threadPage.indexOf("const c = await getActorConversation(me.id, id)"),
       "empty message guard should run before conversation lookup/update work",
     );
     assert.ok(
-      threadPage.indexOf("if (!body && atts.length === 0)") <
-        threadPage.indexOf("const createdAttachment = await sendActorOrdinaryMessage"),
+      threadPage.indexOf("if (!body)") <
+        threadPage.indexOf("const createdText = await sendActorOrdinaryMessage"),
       "empty message guard should run before fixed message/thread writes",
     );
     assert.match(threadPage, /source: "message_thread_email"/);

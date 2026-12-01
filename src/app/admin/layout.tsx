@@ -22,7 +22,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   if (!userId) redirect("/");
 
   const user = await userClerkGate(prisma, userId);
-  if (!user || user.banned || user.deletedAt || (user.role !== "EMPLOYEE" && user.role !== "ADMIN")) redirect("/");
+  if (!user) redirect("/");
+  if (user.deletedAt) redirect("/account/deleted");
+  if (user.banned) redirect("/banned");
+  if (user.role !== "EMPLOYEE" && user.role !== "ADMIN") redirect("/");
 
   const cookieStore = await cookies();
   const pinVerified = await verifyAdminPinCookieValue(

@@ -24,6 +24,8 @@ import {
   IMAGE_UPLOAD_TYPES,
   UPLOAD_MAX_COUNTS,
   UPLOAD_MAX_SIZES,
+  PUBLIC_ORDINARY_MESSAGE_ATTACHMENTS_DISABLED_MESSAGE,
+  publicUploadEndpointIsDisabled,
   type UploadEndpoint,
   uploadTooLargeMessage,
   uploadTooManyFilesMessage,
@@ -110,6 +112,12 @@ export async function POST(req: Request) {
 
   const { endpoint, fileIndex } = parsed.data;
   const uploadEndpoint = endpoint as UploadEndpoint;
+  if (publicUploadEndpointIsDisabled(uploadEndpoint)) {
+    return privateJson(
+      { error: PUBLIC_ORDINARY_MESSAGE_ATTACHMENTS_DISABLED_MESSAGE },
+      { status: HTTP_STATUS.CONFLICT },
+    );
+  }
   if (endpoint === "caseEvidenceImage") {
     return privateJson(
       { error: "Case evidence must use the private Case attachment endpoint." },

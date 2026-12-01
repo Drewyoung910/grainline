@@ -7,6 +7,7 @@ const {
   parseCommissionInterestMessageBody,
   parseCustomOrderLinkMessageBody,
   parseCustomOrderRequestMessageBody,
+  isLegacyPublicAttachmentMessageBody,
   parseThreadMessagesEvent,
 } = await import("../src/lib/messageBodies.ts");
 
@@ -26,6 +27,29 @@ describe("message body parser guardrails", () => {
     assert.match(source, /optionalCleanNullableString\(obj\.name, MAX_FILE_MESSAGE_NAME_LENGTH\)/);
     assert.match(source, /optionalCleanNullableString\(obj\.type, MAX_FILE_MESSAGE_TYPE_LENGTH\)/);
     assert.match(source, /truncateText\(sanitizeText\(value\)\.replace\(FILE_MESSAGE_CONTROL_CHARS, ""\), maxLength\)/);
+  });
+
+  it("recognizes only legacy attachment bodies that the standard renderer would activate", () => {
+    const trusted = "https://pub.example.invalid/messageFile/user/file.pdf";
+    assert.equal(
+      isLegacyPublicAttachmentMessageBody(
+        JSON.stringify({ kind: "file", url: trusted, name: "file.pdf" }),
+      ),
+      false,
+      "the default test environment must not trust an arbitrary host",
+    );
+    assert.equal(
+      isLegacyPublicAttachmentMessageBody("https://utfs.io/f/example.pdf"),
+      true,
+    );
+    assert.equal(
+      isLegacyPublicAttachmentMessageBody(
+        JSON.stringify({ kind: "file", url: "https://utfs.io/f/example.pdf", name: "file.pdf" }),
+      ),
+      true,
+    );
+    assert.equal(isLegacyPublicAttachmentMessageBody("See https://utfs.io/f/example.pdf"), false);
+    assert.equal(isLegacyPublicAttachmentMessageBody("https://utfs.io/f/example.txt"), false);
   });
 
   it("keeps non-file structured message parsers shape-checked", () => {

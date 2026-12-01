@@ -229,8 +229,10 @@ async function readRetainedFunctionCatalog(client, release, tableOwner) {
     assert.ok(expected, `unexpected retained function overload ${identity}`);
     assertFunctionPosture(row, expected, tableOwner);
     assert.equal(
-      createHash("sha256").update(row.source, "utf8").digest("hex"),
-      expected.sourceSha256,
+      (expected.sourceSha256s ?? [expected.sourceSha256]).includes(
+        createHash("sha256").update(row.source, "utf8").digest("hex"),
+      ),
+      true,
       `${identity} retained body drifted`,
     );
     expectedByIdentity.delete(identity);
