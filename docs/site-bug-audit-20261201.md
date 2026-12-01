@@ -63,6 +63,14 @@ The new Case migration is candidate source only and remains unapplied.
 - The processed-image logging test mock drifted after upload containment and
   failed the modified suite. Its upload-rules mock now models the retained
   non-message path.
+- Exact-head CI exposed a time-dependent full-chain retention fixture: its
+  supposedly recent EmailOutbox row used the fixed date 2026-11-01 and became
+  retention-eligible on 2026-12-01. The proof now anchors that row to the
+  database clock, matching the adjacent newsletter and webhook retention
+  proofs.
+- Exact-head CI also caught the newly published critical cross-spawn command
+  injection advisory (GHSA-ghv9-86vm-4v8m). The compatible transitive lockfile
+  entry is updated from 7.0.6 to 7.1.2; no audit exception was added.
 
 ## Validation evidence
 
@@ -73,6 +81,8 @@ The new Case migration is candidate source only and remains unapplied.
 - ESLint: `npm run lint` passed (with the repository's existing
   `jsx-ast-utils` diagnostic).
 - Workflow YAML parsed successfully; `git diff --check` passed.
+- The dependency audit passed after the lockfile-only cross-spawn update, with
+  no high or critical production or development vulnerabilities.
 - Next 16 webpack production compilation and its TypeScript phase passed.
   Page-data collection then stopped because validation intentionally used
   inert build-time database configuration; no shared or Production database
