@@ -109,6 +109,12 @@ fixture now separately proves that stale IDs are pruned and that six real,
 eligible listings still enforce the cap. This is a proof correction only; it
 does not broaden the migration.
 
+The first corrected fixture run then stopped because the proof attempted to
+read `SellerProfile` directly while holding the least-privilege application
+role. The runtime role correctly denied that table read. The proof now verifies
+the persisted pruned array only after resetting to the migration owner, and
+uses the runtime role exclusively through the reviewed owner RPC.
+
 ## Deliberate deferral
 
 Direct-message email still lacks a durable outbox record between message commit

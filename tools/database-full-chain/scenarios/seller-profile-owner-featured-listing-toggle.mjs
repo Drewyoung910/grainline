@@ -121,12 +121,22 @@ export async function proveSellerProfileOwnerFeaturedListingToggle({ database, s
          FROM public.grainline_seller_owner_featured_listing_toggle($1, $2)`,
       [seller.sellerProfileId, listingId],
     )), [{ applied: true, featured: true }]);
-    assert.deepEqual(rowsOf(await database.query(
-      `SELECT "featuredListingIds"
-         FROM public."SellerProfile"
-        WHERE id = $1`,
-      [seller.sellerProfileId],
-    )), [{ featuredListingIds: [listingId] }]);
+  } finally {
+    await database.query(`SELECT pg_catalog.set_config('app.user_id', '', false)`);
+    await database.query("RESET ROLE");
+  }
+  assert.deepEqual(rowsOf(await database.query(
+    `SELECT "featuredListingIds"
+       FROM public."SellerProfile"
+      WHERE id = $1`,
+    [seller.sellerProfileId],
+  )), [{ featuredListingIds: [listingId] }]);
+  await database.query("SET ROLE grainline_app_runtime");
+  try {
+    await database.query(
+      `SELECT pg_catalog.set_config('app.user_id', $1, false)`,
+      [seller.userId],
+    );
     assert.deepEqual(rowsOf(await database.query(
       `SELECT *
          FROM public.grainline_seller_owner_featured_listing_toggle($1, $2)`,
