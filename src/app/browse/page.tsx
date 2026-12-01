@@ -53,6 +53,7 @@ import {
   hasInvalidPublicCatalogPriceRange,
   isPublicCatalogTagCandidate,
 } from "@/lib/listingPublicCatalogFilter";
+import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 
 const PAGE_SIZE = 24;
 const MAX_SHIPS_WITHIN_DAYS = 365;
@@ -231,10 +232,14 @@ async function BrowseContent({
   const categoryFilter = CATEGORY_VALUES.includes(categoryRaw)
     ? (categoryRaw as Category)
     : null;
-  const typeFilter = sp.type === "IN_STOCK" ? ListingType.IN_STOCK
+  const requestedTypeFilter = sp.type === "IN_STOCK" ? ListingType.IN_STOCK
     : sp.type === "MADE_TO_ORDER" ? ListingType.MADE_TO_ORDER
     : null;
-  const shipsFilter = sp.ships ? parseBoundedPositiveIntParam(sp.ships, 0, MAX_SHIPS_WITHIN_DAYS) : null;
+  const requestedShipsFilter = sp.ships ? parseBoundedPositiveIntParam(sp.ships, 0, MAX_SHIPS_WITHIN_DAYS) : null;
+  const {
+    listingType: typeFilter,
+    shipsWithinDays: shipsFilter,
+  } = normalizeListingAvailability(requestedTypeFilter, requestedShipsFilter);
   const ratingFilter = parseBoundedDecimalParam(sp.rating, 1, 5);
   const latFilter = parseBoundedDecimalParam(sp.lat, -90, 90);
   const lngFilter = parseBoundedDecimalParam(sp.lng, -180, 180);
@@ -417,7 +422,7 @@ async function BrowseContent({
       ? [{ key: "category", label: CATEGORY_LABELS[categoryFilter] ?? categoryFilter, href: browseHrefWithout(["category"]) }]
       : []),
     ...(typeFilter
-      ? [{ key: "type", label: typeFilter === ListingType.IN_STOCK ? "In stock" : "Made to order", href: browseHrefWithout(["type"]) }]
+      ? [{ key: "type", label: typeFilter === ListingType.IN_STOCK ? "In stock" : "Made to order", href: browseHrefWithout(["type", "ships"]) }]
       : []),
     ...(shipsFilter
       ? [{ key: "ships", label: `Ships within ${shipsFilter} days`, href: browseHrefWithout(["ships"]) }]

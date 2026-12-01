@@ -199,6 +199,8 @@ describe("accessibility follow-ups", () => {
     const vacationMode = source("src/app/dashboard/seller/VacationModeForm.tsx");
     const photoManager = source("src/components/PhotoManager.tsx");
     const editPhotoGrid = source("src/components/EditPhotoGrid.tsx");
+    const galleryUploader = source("src/components/GalleryUploader.tsx");
+    const recropButton = source("src/components/ImageRecropButton.tsx");
 
     assert.match(charCounter, /useId/);
     assert.match(charCounter, /id\?: string/);
@@ -225,6 +227,17 @@ describe("accessibility follow-ups", () => {
     assert.match(vacationMode, /id=\{vacationMessageCounterId\} aria-live="polite"/);
     assert.match(photoManager, /aria-label=\{`Alt text for photo \$\{altModalIdx \+ 1\}`\}/);
     assert.match(editPhotoGrid, /aria-label=\{`Alt text for photo \$\{altModalIdx \+ 1\}`\}/);
+    assert.match(galleryUploader, /useDialogFocus\(altEditorOpen, altDialogRef, closeAltEditor\)/);
+    assert.match(galleryUploader, /useBodyScrollLock\(altEditorOpen\)/);
+    assert.match(galleryUploader, /ref=\{altDialogRef\}[\s\S]*?role="dialog"[\s\S]*?aria-labelledby=\{altDialogTitleId\}[\s\S]*?tabIndex=\{-1\}/);
+    assert.match(galleryUploader, /htmlFor=\{altTextareaId\}[\s\S]*?<textarea\s+id=\{altTextareaId\}/);
+    assert.match(galleryUploader, /ariaLabel=\{`Adjust gallery image \$\{i \+ 1\}`\}/);
+    assert.match(recropButton, /aria-label=\{ariaLabel\}/);
+    assert.match(galleryUploader, /aria-label=\{`Edit alt text for gallery image \$\{i \+ 1\}`\}/);
+    assert.match(galleryUploader, /aria-label=\{`Move gallery image \$\{i \+ 1\} left`\}/);
+    assert.match(galleryUploader, /aria-label=\{`Move gallery image \$\{i \+ 1\} right`\}/);
+    assert.match(galleryUploader, /aria-label=\{`Remove gallery image \$\{i \+ 1\}`\}/);
+    assert.match(galleryUploader, /const closeAltEditor = React\.useCallback\(\(\) => \{\s*setAltEditingIndex\(null\);\s*setAltDraft\(""\);/);
     for (const modal of [photoManager, editPhotoGrid]) {
       assert.match(modal, /items-start justify-center overflow-y-auto overscroll-contain/);
       assert.match(modal, /className="[^"]*my-auto[^"]*bg-white/);

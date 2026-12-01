@@ -23,6 +23,7 @@ import ScrollFadeRow from "@/components/ScrollFadeRow";
 import { ownerRawFollowCount } from "@/lib/sellerFollowAccess";
 import { ChevronRight } from "@/components/icons";
 import { activeOrder, orderProgressFraction, orderProgressSteps } from "@/lib/orderProgress";
+import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 
 export const metadata: Metadata = {
   title: "My Account",
@@ -79,10 +80,14 @@ async function AccountPageContent() {
 
   function savedSearchHref(search: (typeof savedSearches)[number]) {
     const params = new URLSearchParams();
+    const availability = normalizeListingAvailability(
+      search.listingType,
+      search.shipsWithinDays,
+    );
     if (search.query) params.set("q", search.query);
     if (search.category) params.set("category", search.category);
-    if (search.listingType) params.set("type", search.listingType);
-    if (search.shipsWithinDays != null) params.set("ships", String(search.shipsWithinDays));
+    if (availability.listingType) params.set("type", availability.listingType);
+    if (availability.shipsWithinDays != null) params.set("ships", String(availability.shipsWithinDays));
     if (search.minRating != null) params.set("rating", String(search.minRating));
     if (search.lat != null && search.lng != null && search.radiusMiles != null) {
       params.set("lat", String(search.lat));
@@ -98,10 +103,14 @@ async function AccountPageContent() {
 
   function savedSearchLabel(search: (typeof savedSearches)[number]) {
     const parts: string[] = [];
+    const availability = normalizeListingAvailability(
+      search.listingType,
+      search.shipsWithinDays,
+    );
     if (search.query) parts.push(`"${search.query}"`);
     if (search.category) parts.push(search.category.charAt(0) + search.category.slice(1).toLowerCase());
-    if (search.listingType) parts.push(search.listingType === "IN_STOCK" ? "In stock" : "Made to order");
-    if (search.shipsWithinDays != null) parts.push(`ships within ${search.shipsWithinDays}d`);
+    if (availability.listingType) parts.push(availability.listingType === "IN_STOCK" ? "In stock" : "Made to order");
+    if (availability.shipsWithinDays != null) parts.push(`ships within ${availability.shipsWithinDays}d`);
     if (search.minRating != null) parts.push(`${search.minRating}★+`);
     if (search.minPrice != null) parts.push(`${formatCurrencyCents(search.minPrice)}+`);
     if (search.maxPrice != null) parts.push(`up to ${formatCurrencyCents(search.maxPrice)}`);

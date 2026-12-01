@@ -1,13 +1,22 @@
 // src/app/commission/new/page.tsx
-"use client";
-
-import { useRouter } from "next/navigation";
-import CommissionRequestForm from "@/components/CommissionRequestForm";
+import { auth } from "@clerk/nextjs/server";
+import { prisma } from "@/lib/db";
+import { userClerkCommissionContext } from "@/lib/userIdentityAccess";
+import CommissionRequestPageForm from "./CommissionRequestPageForm";
 
 // Direct links and signed-out visitors land here. Signed-in visitors usually
 // post from the dialog on the Commission Room or homepage.
-export default function NewCommissionPage() {
-  const router = useRouter();
+export default async function NewCommissionPage() {
+  const { userId } = await auth();
+  const me = userId ? await userClerkCommissionContext(prisma, userId) : null;
+  const canPostLocal = Boolean(
+    me
+    && !me.banned
+    && me.deletedAt === null
+    && me.sellerProfile?.lat != null
+    && me.sellerProfile.lng != null,
+  );
+
   return (
     <main className="max-w-2xl mx-auto px-4 sm:px-6 pb-16 pt-8">
       <div className="mb-6">
@@ -17,11 +26,7 @@ export default function NewCommissionPage() {
         </p>
       </div>
 
-      <CommissionRequestForm onPosted={() => router.push("/commission")} onCancel={() => {
-          // A tab opened straight onto this page has nowhere to go back to.
-          if (window.history.length > 1) router.back();
-          else router.push("/commission");
-        }} />
+      <CommissionRequestPageForm canPostLocal={canPostLocal} />
     </main>
   );
 }

@@ -43,6 +43,7 @@ import {
 } from "@/lib/sellerOwnerPrivateAccess";
 import { listingOwnerSummaryRows } from "@/lib/listingOwnerAccess";
 import { expireOpenCheckoutSessionsForSeller } from "@/lib/checkoutSessionExpiry";
+import { sellerPublicListingCards } from "@/lib/sellerProfilePublicAccess";
 
 const inputClass =
   "w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm";
@@ -374,14 +375,26 @@ export default async function ProfilePage({
     sellerOwnerProfileEditorState(seller.id, seller.userId),
     listingOwnerSummaryRows(me.id, {
       status: ListingStatus.ACTIVE,
-      includeArchived: true,
+      includeArchived: false,
     }),
   ]);
 
   if (!fullSeller) redirect("/dashboard");
 
   const sp = await searchParams;
-  const featured = new Set(fullSeller.featuredListingIds ?? []);
+  const publicListingCardPages = await Promise.all(
+    Array.from(
+      { length: Math.ceil(activeListings.length / 100) },
+      (_, index) => activeListings.slice(index * 100, (index + 1) * 100).map((listing) => listing.id),
+    ).map((listingIds) => sellerPublicListingCards(me.id, listingIds)),
+  );
+  const eligibleListingIds = new Set(
+    publicListingCardPages.flat().map((listing) => listing.listingId),
+  );
+  const eligibleListings = activeListings.filter((listing) => eligibleListingIds.has(listing.id));
+  const featured = new Set(
+    (fullSeller.featuredListingIds ?? []).filter((listingId) => eligibleListingIds.has(listingId)),
+  );
 
   return (
     <main className="mx-auto max-w-3xl space-y-8 px-4 py-8 sm:px-8">
@@ -795,11 +808,11 @@ export default async function ProfilePage({
           </p>
         </div>
 
-        {activeListings.length === 0 ? (
-          <p className="text-sm text-neutral-500">No active listings yet.</p>
+        {eligibleListings.length === 0 ? (
+          <p className="text-sm text-neutral-500">No public, orderable listings are available to feature.</p>
         ) : (
           <ul className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-            {activeListings.map((listing) => {
+            {eligibleListings.map((listing) => {
               const isFeatured = featured.has(listing.id);
               const thumb = listing.photos[0]?.url ?? null;
               return (

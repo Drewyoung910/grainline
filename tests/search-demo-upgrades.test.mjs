@@ -457,9 +457,11 @@ describe("commission request dialog", () => {
     const button = readFileSync("src/components/CommissionPostButton.tsx", "utf8");
     const form = readFileSync("src/components/CommissionRequestForm.tsx", "utf8");
     const page = readFileSync("src/app/commission/new/page.tsx", "utf8");
+    const pageForm = readFileSync("src/app/commission/new/CommissionRequestPageForm.tsx", "utf8");
     assert.match(button, /<Link href="\/commission\/new"/);
     assert.match(button, /createPortal/);
-    assert.match(page, /<CommissionRequestForm/);
+    assert.match(page, /<CommissionRequestPageForm/);
+    assert.match(pageForm, /<CommissionRequestForm/);
     assert.match(form, /Prioritize nearby makers/);
     assert.match(form, /Other makers may still see them/);
     assert.doesNotMatch(form, /Local makers only|within ~50 miles/);

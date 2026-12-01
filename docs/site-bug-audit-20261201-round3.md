@@ -1,0 +1,101 @@
+# Site bug audit — 2026-12-01, round 3
+
+## Scope and boundary
+
+This pass validated and fixed the focused follow-up queue recorded by round 2:
+live message reads, notification-row behavior, workshop gallery accessibility,
+buyer receipt confirmation, browse availability filters, local commission
+eligibility, and seller featured-listing slots. Work was performed only in the
+isolated `codex/site-bug-audit-20261201-round3` checkout stacked from round 2.
+The dirty main checkout was not modified.
+
+The completed RLS release was not reopened. The featured-listing correction is
+an unapplied source migration only. No merge, deployment, Production migration,
+provider change, credential change, or database mutation was performed.
+
+## Verified findings fixed
+
+- An unread inbound message delivered into an already-open visible thread was
+  rendered to the recipient without advancing its read state or linked
+  notification. Participant live updates now coalesce through the existing
+  read authority, defer while the document is hidden, remain retryable after a
+  failed request, and exclude the sender and staff-review mode.
+- Full-page notification links rendered invalid `ul > link > li` structure and
+  did not mark ordinary rows read. Every row is now a direct list item. Unread
+  link activation starts the existing owner-scoped read request with keepalive,
+  broadcasts successful synchronization, and never delays or prevents the
+  primary navigation.
+- The workshop gallery alt-text editor claimed modal semantics without moving,
+  trapping, or restoring focus; the textarea had no programmatic label; and
+  repeated gallery controls had ambiguous accessible names. It now reuses the
+  existing dialog focus and scroll hooks, supports Escape/backdrop close,
+  resets draft state consistently, labels the editor, and names controls by
+  image position.
+- Buyer receipt confirmation used a native POST even though refusal paths
+  return JSON. Authentication, rate-limit, dispute, refund, stale-state, and
+  network failures could therefore replace the order page with an API document.
+  A narrow client form now keeps the user on the order, shows an inline alert,
+  preserves the confirmation prompt, prevents duplicate submission, and
+  refreshes after success.
+- `MADE_TO_ORDER` and `ships within` could coexist in desktop, mobile, direct
+  URL, and saved-search state even though the catalog authority can never match
+  both. A shared invariant now makes an explicit made-to-order choice clear the
+  shipping window, makes a shipping-window choice select in-stock, normalizes
+  malformed direct requests, and prevents new or legacy saved searches from
+  reproducing the contradiction.
+- The commission form always offered a local request even though the API
+  requires coordinates from the requester's seller profile. Server-derived,
+  serializable capability now controls that choice on both commission entry
+  points. National posting remains available, the local choice explains the
+  required shop location, and the API remains fail-closed. The cached homepage
+  links to the capability-aware page instead of becoming personalized.
+- Stale, hidden, sold, private, archived, deleted, or non-orderable listing IDs
+  could consume all six featured slots, while the toggle authority accepted any
+  owned listing. The replacement function prunes and deduplicates stored IDs in
+  original order, keeps stale removal possible, requires the same current
+  public/orderable predicate for additions, and caps the pruned array. The
+  owner UI counts and renders only listings confirmed by the existing public
+  listing-card authority.
+
+## Integration correction
+
+The first notification-row implementation waited for the read request before
+navigating. Integration review rejected that shape because a hung network
+request could trap the user. The final implementation fires a keepalive read
+attempt while link navigation proceeds immediately; successful responses still
+synchronize other notification surfaces.
+
+## Validation evidence
+
+- Consolidated changed-surface matrix: 128 tests passed, 0 failed.
+- The featured-listing migration was executed in disposable PGlite and proved
+  stale/hard-deleted removal, order-preserving deduplication, valid addition,
+  and rejection of hidden, sold, private, and non-orderable additions.
+- TypeScript: `npx tsc --noEmit` passed.
+- ESLint over every changed TypeScript/TSX/test file passed.
+- `git diff --check` passed after all new files were staged for inspection.
+- With worktree-local dependencies, `npm run build` compiled the Next.js
+  application and completed its TypeScript phase. Page-data collection then
+  failed closed because the isolated checkout intentionally has no required
+  Production `UPSTASH_REDIS_REST_URL`; no credentials were copied in and CI is
+  required to verify the remaining environment-backed build stage.
+- No deployment, provider, credential, external database, or Production
+  command was run.
+
+## Deliberate deferral
+
+Direct-message email still lacks a durable outbox record between message commit
+and provider delivery. That is a confirmed P2, but it is not coupled to the
+read-state/UI fixes above: it needs a transactionally enqueued `new_message`
+outbox classification and worker coverage. Reusing the existing outbox is the
+right next fix; creating another retry framework is not.
+
+## Remaining release gates
+
+1. Require round 2 PR #782 to pass exact-head CI after its reviewed middleware
+   fingerprint correction.
+2. Restack this candidate on the exact round 2 head and review the complete
+   isolated diff.
+3. Commit and run exact-head CI for this candidate.
+4. Keep merge, deployment, migration execution, and all Production actions
+   separate from this preparation checkpoint.

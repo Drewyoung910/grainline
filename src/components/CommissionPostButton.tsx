@@ -18,9 +18,11 @@ const DISCARD_PROMPT = "Discard this request? What you typed won't be saved.";
 export default function CommissionPostButton({
   className,
   children,
+  canPostLocal,
 }: {
   className?: string;
   children: React.ReactNode;
+  canPostLocal: boolean;
 }) {
   const { isLoaded, isSignedIn } = useUser();
   const router = useRouter();
@@ -102,6 +104,7 @@ export default function CommissionPostButton({
               </button>
             </div>
             <CommissionRequestForm
+              canPostLocal={canPostLocal}
               onPosted={handlePosted}
               onCancel={requestClose}
               onDirtyChange={handleDirtyChange}

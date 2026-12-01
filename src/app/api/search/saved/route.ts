@@ -25,6 +25,7 @@ import {
   listOwnerSavedSearches,
   type OwnerSavedSearchCriteria,
 } from "@/lib/savedSearchOwnerAccess";
+import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 
 const SavedSearchSchema = z.object({
   q: z.string().max(200).optional().nullable(),
@@ -109,7 +110,9 @@ export async function POST(req: NextRequest) {
   const normalizedTags = normalizeSavedSearchTags(tags);
   const normalizedMin = typeof minPrice === "number" && Number.isFinite(minPrice) ? minPrice : null;
   const normalizedMax = typeof maxPrice === "number" && Number.isFinite(maxPrice) ? maxPrice : null;
-  const normalizedShips = typeof shipsWithinDays === "number" && Number.isFinite(shipsWithinDays) ? shipsWithinDays : null;
+  const requestedShips = typeof shipsWithinDays === "number" && Number.isFinite(shipsWithinDays) ? shipsWithinDays : null;
+  const availability = normalizeListingAvailability(listingType, requestedShips);
+  const normalizedShips = availability.shipsWithinDays;
   const normalizedRating = typeof minRating === "number" && Number.isFinite(minRating) ? minRating : null;
   const normalizedLat = typeof lat === "number" && Number.isFinite(lat) ? Number(lat.toFixed(5)) : null;
   const normalizedLng = typeof lng === "number" && Number.isFinite(lng) ? Number(lng.toFixed(5)) : null;
@@ -125,7 +128,7 @@ export async function POST(req: NextRequest) {
   const hasMeaningfulCriteria =
     normalizedQuery !== null ||
     categoryVal !== null ||
-    listingType !== null ||
+    availability.listingType !== null ||
     normalizedShips !== null ||
     normalizedRating !== null ||
     normalizedLat !== null ||
@@ -139,7 +142,7 @@ export async function POST(req: NextRequest) {
   const criteria: OwnerSavedSearchCriteria = {
     query: normalizedQuery,
     category: categoryVal,
-    listingType,
+    listingType: availability.listingType,
     shipsWithinDays: normalizedShips,
     minRating: normalizedRating,
     lat: normalizedLat,

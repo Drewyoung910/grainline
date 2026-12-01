@@ -10,6 +10,11 @@ import { normalizeTags } from "@/lib/tags";
 import SegmentedControl from "@/components/SegmentedControl";
 import { cleanBrowsePriceInput } from "@/lib/browsePriceInput";
 import { browseSortLabel, visibleBrowseSortOptions } from "@/lib/browseSortOptions";
+import {
+  listingAvailabilityAfterShipsChange,
+  normalizeListingAvailability,
+  type ListingAvailabilityType,
+} from "@/lib/listingAvailabilityFilter";
 
 const SHIPS_WITHIN_OPTIONS = ["3", "7", "14", "30"];
 const RATING_OPTIONS = ["4", "3", "2"];
@@ -107,24 +112,34 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   }, [searchParams]);
 
   const currentCategory = searchParams.get("category") ?? "";
-  const currentType = searchParams.get("type") ?? "";
-  const currentShips = searchParams.get("ships") ?? "";
+  const requestedType = searchParams.get("type");
+  const requestedShips = searchParams.get("ships");
+  const currentAvailability = normalizeListingAvailability(
+    requestedType === "IN_STOCK" || requestedType === "MADE_TO_ORDER"
+      ? requestedType
+      : null,
+    requestedShips || null,
+  );
+  const currentType = currentAvailability.listingType ?? "";
+  const currentShips = currentAvailability.shipsWithinDays ?? "";
   const currentRating = searchParams.get("rating") ?? "";
   const currentMin = searchParams.get("min") ?? "";
   const currentMax = searchParams.get("max") ?? "";
   const currentSort = searchParams.get("sort") ?? (q ? "relevant" : "newest");
   const currentRadius = searchParams.get("radius") ?? "";
   const [draftCategory, setDraftCategory] = React.useState(currentCategory);
+  const [draftType, setDraftType] = React.useState(currentType);
   const [draftShips, setDraftShips] = React.useState(currentShips);
   const [draftRating, setDraftRating] = React.useState(currentRating);
   const [draftRadius, setDraftRadius] = React.useState(currentRadius);
 
   React.useEffect(() => {
     setDraftCategory(currentCategory);
+    setDraftType(currentType);
     setDraftShips(currentShips);
     setDraftRating(currentRating);
     setDraftRadius(currentRadius);
-  }, [currentCategory, currentRadius, currentRating, currentShips]);
+  }, [currentCategory, currentRadius, currentRating, currentShips, currentType]);
   const hasAppliedPrice = Boolean(
     (currentMin && cleanBrowsePriceInput(currentMin) !== null)
     || (currentMax && cleanBrowsePriceInput(currentMax) !== null),
@@ -147,6 +162,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
 
   function openFilters() {
     setDraftCategory(currentCategory);
+    setDraftType(currentType);
     setDraftShips(currentShips);
     setDraftRating(currentRating);
     setDraftRadius(currentRadius);
@@ -171,6 +187,17 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       const trimmed = value.trim();
       if (trimmed) params.append(key, trimmed);
     }
+    const submittedType = params.get("type");
+    const availability = normalizeListingAvailability(
+      submittedType === "IN_STOCK" || submittedType === "MADE_TO_ORDER"
+        ? submittedType
+        : null,
+      params.get("ships") || null,
+    );
+    if (availability.listingType) params.set("type", availability.listingType);
+    else params.delete("type");
+    if (availability.shipsWithinDays) params.set("ships", availability.shipsWithinDays);
+    else params.delete("ships");
     if (min) params.set("min", min);
     if (max) params.set("max", max);
     params.delete("page");
@@ -270,7 +297,18 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
           label="Availability"
           name="type"
           fullWidth
-          value={currentType}
+          value={draftType}
+          onChange={(value) => {
+            const listingType = value as ListingAvailabilityType | "";
+            if (listingType === "") {
+              setDraftType("");
+              setDraftShips("");
+              return;
+            }
+            const availability = normalizeListingAvailability(listingType, draftShips || null);
+            setDraftType(availability.listingType ?? "");
+            setDraftShips(availability.shipsWithinDays ?? "");
+          }}
           options={[
             { value: "", label: "All" },
             { value: "IN_STOCK", label: "In stock" },
@@ -288,7 +326,16 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
             Any time
           </button>
           {SHIPS_WITHIN_OPTIONS.map((days) => (
-            <button key={days} type="button" aria-pressed={draftShips === days} onPointerUp={(event) => event.currentTarget.blur()} onClick={() => setDraftShips(days)} className={choicePillClass(draftShips === days)}>
+            <button key={days} type="button" aria-pressed={draftShips === days} onPointerUp={(event) => event.currentTarget.blur()} onClick={() => {
+              const availability = listingAvailabilityAfterShipsChange(
+                draftType === "IN_STOCK" || draftType === "MADE_TO_ORDER"
+                  ? draftType
+                  : null,
+                days,
+              );
+              setDraftType(availability.listingType ?? "");
+              setDraftShips(days);
+            }} className={choicePillClass(draftShips === days)}>
               {days} days
             </button>
           ))}

@@ -11,6 +11,7 @@ describe("Round 8 fulfillment fraud-chain guardrails", () => {
   it("requires manual shipping tracking and moves shipped-order delivery confirmation to buyers", () => {
     const fulfillment = source("src/app/api/orders/[id]/fulfillment/route.ts");
     const buyerConfirm = source("src/app/api/orders/[id]/confirm-delivery/route.ts");
+    const buyerReceiptForm = source("src/components/BuyerReceiptConfirmationForm.tsx");
     const salesPage = source("src/app/dashboard/sales/[orderId]/page.tsx");
     const buyerPage = source("src/app/dashboard/orders/[id]/page.tsx");
 
@@ -29,9 +30,18 @@ describe("Round 8 fulfillment fraud-chain guardrails", () => {
     assert.doesNotMatch(salesPage, /Mark delivered/);
     assert.doesNotMatch(salesPage, /name="action" value="picked_up"/);
     assert.match(salesPage, /Waiting for the buyer to confirm pickup/);
-    assert.match(buyerPage, /action=\{`\/api\/orders\/\$\{order\.id\}\/confirm-delivery`\}/);
-    assert.match(buyerPage, /Confirm delivery/);
-    assert.match(buyerPage, /Confirm pickup/);
+    assert.match(buyerPage, /<BuyerReceiptConfirmationForm orderId=\{order\.id\} method=\{method\} \/>/);
+    assert.doesNotMatch(buyerPage, /action=\{`\/api\/orders\/\$\{order\.id\}\/confirm-delivery`\}/);
+    assert.match(buyerReceiptForm, /event\.preventDefault\(\)/);
+    assert.match(buyerReceiptForm, /if \(submittingRef\.current\) return/);
+    assert.match(buyerReceiptForm, /redirect: "manual"/);
+    assert.match(buyerReceiptForm, /response\.type !== "opaqueredirect" && !response\.ok/);
+    assert.match(buyerReceiptForm, /readApiErrorMessage\(response, "This order could not be updated\."\)/);
+    assert.match(buyerReceiptForm, /router\.refresh\(\)/);
+    assert.match(buyerReceiptForm, /disabled=\{pending\}/);
+    assert.match(buyerReceiptForm, /role="alert"/);
+    assert.match(buyerReceiptForm, /Confirm delivery/);
+    assert.match(buyerReceiptForm, /Confirm pickup/);
   });
 
   it("blocks account deletion for recent terminal orders inside the case window", () => {
