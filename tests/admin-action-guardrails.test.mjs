@@ -19,11 +19,16 @@ describe("admin server action guardrails", () => {
         /userClerkGate\(prisma,\s*userId\)/,
         `${path} must use the bounded current-user gate inside admin server actions`,
       );
-      assert.match(
-        text,
-        /banned\s*\|\|\s*[^;\n]*deletedAt/,
-        `${path} must block suspended or deleted staff accounts inside admin server actions`,
-      );
+      if (path === "src/app/admin/verification/page.tsx") {
+        assert.match(text, /if \(me\.deletedAt\) redirect\("\/account\/deleted"\)/);
+        assert.match(text, /if \(me\.banned\) redirect\("\/banned"\)/);
+      } else {
+        assert.match(
+          text,
+          /banned\s*\|\|\s*[^;\n]*deletedAt/,
+          `${path} must block suspended or deleted staff accounts inside admin server actions`,
+        );
+      }
     }
 
     const broadcastActions = source("src/app/admin/broadcasts/page.tsx");
@@ -64,7 +69,8 @@ describe("admin server action guardrails", () => {
     const helper = source("src/lib/adminPageAccess.ts");
     assert.match(helper, /auth\(\)/);
     assert.match(helper, /userClerkGate\(prisma,\s*userId\)/);
-    assert.match(helper, /user\.banned\s*\|\|\s*user\.deletedAt/);
+    assert.match(helper, /if \(user\.deletedAt\) redirect\("\/account\/deleted"\)/);
+    assert.match(helper, /if \(user\.banned\) redirect\("\/banned"\)/);
     assert.match(helper, /user\.role !== "EMPLOYEE"\s*&&\s*user\.role !== "ADMIN"/);
     assert.match(helper, /verifyAdminPinCookieValue\(/);
     assert.match(helper, /cookieStore\.get\(ADMIN_PIN_COOKIE_NAME\)/);
@@ -101,6 +107,15 @@ describe("admin server action guardrails", () => {
       assert.ok(challenge > pageText.indexOf(accessCall) && challenge < pageText.indexOf(queryNeedle),
         `${path} must withhold data and retain the PIN challenge`);
     }
+
+    const layout = source("src/app/admin/layout.tsx");
+    assert.match(layout, /if \(user\.deletedAt\) redirect\("\/account\/deleted"\)/);
+    assert.match(layout, /if \(user\.banned\) redirect\("\/banned"\)/);
+    assert.ok(
+      layout.indexOf('if (user.deletedAt) redirect("/account/deleted")') <
+        layout.indexOf('if (user.banned) redirect("/banned")'),
+      "the shared admin layout must preserve deleted-account precedence",
+    );
   });
 
   it("rate-limits admin server actions before local admin DB lookups", () => {

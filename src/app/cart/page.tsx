@@ -31,8 +31,14 @@ import { notifyCartUpdated } from "@/lib/cartEvents";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
-import { heldCheckoutFromResume, type HeldCheckout } from "@/lib/cartCheckoutHold";
-import { effectiveCartGiftSelection, type CartGiftSelection } from "@/lib/cartGiftSelection";
+import {
+  heldCheckoutFromResume,
+  type HeldCheckout,
+} from "@/lib/cartCheckoutHold";
+import {
+  effectiveCartGiftSelection,
+  type CartGiftSelection,
+} from "@/lib/cartGiftSelection";
 import { ShoppingBag } from "@/components/icons";
 import RollingAmount from "@/components/RollingAmount";
 import RollingNumber from "@/components/RollingNumber";
@@ -41,14 +47,17 @@ import { useQuantitySteps } from "@/lib/useQuantitySteps";
 
 // Keep Stripe.js out of ordinary browsing and cart-prefetch traffic. The
 // payment integration is fetched only after the buyer reaches payment.
-const EmbeddedCheckoutPanel = dynamic(() => import("@/components/EmbeddedCheckoutPanel"), {
-  ssr: false,
-  loading: () => (
-    <div className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-600">
-      Loading secure checkout...
-    </div>
-  ),
-});
+const EmbeddedCheckoutPanel = dynamic(
+  () => import("@/components/EmbeddedCheckoutPanel"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-600">
+        Loading secure checkout...
+      </div>
+    ),
+  },
+);
 
 const QUANTITY_STEP_CLASS =
   "inline-flex size-9 touch-manipulation items-center justify-center text-base text-neutral-700 transition-colors hover:bg-[#EFEAE0] aria-disabled:cursor-not-allowed aria-disabled:text-neutral-300 aria-disabled:hover:bg-transparent [@media(pointer:coarse)]:size-11";
@@ -76,7 +85,9 @@ function CartLoadingSkeleton() {
             <li key={item} className="flex items-center gap-3 py-3">
               <div className="h-16 w-16 shrink-0 animate-pulse rounded bg-[#EFEAE0]" />
               <div className="min-w-0 flex-1 space-y-2">
-                <div className={`h-4 animate-pulse rounded bg-[#EFEAE0] ${item === 0 ? "w-3/4" : "w-2/3"}`} />
+                <div
+                  className={`h-4 animate-pulse rounded bg-[#EFEAE0] ${item === 0 ? "w-3/4" : "w-2/3"}`}
+                />
                 <div className="h-3 w-28 animate-pulse rounded bg-[#EFEAE0]" />
                 <div className="flex items-center gap-2 pt-1">
                   <div className="h-7 w-20 animate-pulse rounded-md bg-[#EFEAE0]" />
@@ -103,7 +114,13 @@ function CartLoadingSkeleton() {
   );
 }
 
-function CartEmptyState({ children, title = "Your cart is empty" }: { children: React.ReactNode; title?: string }) {
+function CartEmptyState({
+  children,
+  title = "Your cart is empty",
+}: {
+  children: React.ReactNode;
+  title?: string;
+}) {
   return (
     <main className="mx-auto max-w-2xl p-4 sm:p-8">
       <h1 className="font-display text-2xl font-semibold mb-6">Your cart</h1>
@@ -183,7 +200,10 @@ function sessionIdFromClientSecret(secret: string) {
 }
 
 function newCheckoutGroupId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
     return crypto.randomUUID();
   }
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
@@ -212,9 +232,10 @@ function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
       sellerId: item.snapshot.sellerId,
       currency: item.snapshot.currency ?? DEFAULT_CURRENCY,
       listingType: item.snapshot.listingType ?? undefined,
-      maxQuantity: item.snapshot.listingType === "MADE_TO_ORDER"
-        ? 1
-        : Math.max(1, item.snapshot.maxQuantity ?? 99),
+      maxQuantity:
+        item.snapshot.listingType === "MADE_TO_ORDER"
+          ? 1
+          : Math.max(1, item.snapshot.maxQuantity ?? 99),
       status: "ACTIVE",
       sellerName: item.snapshot.sellerName,
       sellerVacationMode: false,
@@ -226,31 +247,30 @@ function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
   }));
 }
 
-async function mergeAnonymousCartIntoAccount(items: AnonymousCartItem[]): Promise<{
+async function mergeAnonymousCartIntoAccount(
+  items: AnonymousCartItem[],
+): Promise<{
   mergedCount: number;
   rejectedCount: number;
   retryableFailure: boolean;
   errors: string[];
 }> {
-  const result = await mergeAnonymousCartItemsToAccount(
-    items,
-    async (item) => {
-      const res = await fetch("/api/cart/add", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          listingId: item.listingId,
-          quantity: item.quantity,
-          selectedVariantOptionIds: item.selectedVariantOptionIds,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        return { ok: false, status: res.status, error: data?.error };
-      }
-      return { ok: true };
-    },
-  );
+  const result = await mergeAnonymousCartItemsToAccount(items, async (item) => {
+    const res = await fetch("/api/cart/add", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        listingId: item.listingId,
+        quantity: item.quantity,
+        selectedVariantOptionIds: item.selectedVariantOptionIds,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: data?.error };
+    }
+    return { ok: true };
+  });
 
   if (result.remainingItems.length > 0) {
     writeAnonymousCartItems(result.remainingItems);
@@ -261,23 +281,127 @@ async function mergeAnonymousCartIntoAccount(items: AnonymousCartItem[]): Promis
   return result;
 }
 
-async function rollbackCheckoutSessions(sessionIds: string[]) {
+type CheckoutRollbackResult = {
+  ok: boolean;
+  openSessionIds: string[];
+  retrySessionIds: string[];
+  completedSessionIds: string[];
+  processingSessionIds: string[];
+};
+
+type ResumeCheckoutResult =
+  | "resumed"
+  | "processing"
+  | "absent"
+  | "cleanup"
+  | "failed"
+  | "aborted";
+
+async function rollbackCheckoutSessions(
+  sessionIds: string[],
+): Promise<CheckoutRollbackResult> {
   const uniqueSessionIds = [...new Set(sessionIds.filter(Boolean))];
-  if (uniqueSessionIds.length === 0) return true;
-  try {
-    const response = await fetch("/api/cart/checkout/rollback", {
-      method: "POST",
-      keepalive: true,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionIds: uniqueSessionIds }),
-    });
-    if (!response.ok) return false;
-    const result = await response.json().catch(() => null);
-    return result?.ok === true;
-  } catch {
-    // Best effort; the Stripe expiration webhook is still a fallback.
-    return false;
+  if (uniqueSessionIds.length === 0) {
+    return {
+      ok: true,
+      openSessionIds: [],
+      retrySessionIds: [],
+      completedSessionIds: [],
+      processingSessionIds: [],
+    };
   }
+  const openSessionIds = new Set<string>();
+  const retrySessionIds = new Set<string>();
+  const completedSessionIds = new Set<string>();
+  const processingSessionIds = new Set<string>();
+  let allRestored = true;
+
+  // The server deliberately caps each rollback request at 20 sessions. A cart
+  // can span more sellers than that, so preserve the bound without stranding
+  // the entire checkout behind a request the route will always reject.
+  for (let offset = 0; offset < uniqueSessionIds.length; offset += 20) {
+    const batchSessionIds = uniqueSessionIds.slice(offset, offset + 20);
+    let result: { results?: unknown } | null = null;
+    try {
+      const response = await fetch("/api/cart/checkout/rollback", {
+        method: "POST",
+        keepalive: true,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionIds: batchSessionIds }),
+      });
+      if (response.ok) result = await response.json().catch(() => null);
+    } catch {
+      // Best effort; the Stripe expiration webhook is still a fallback.
+    }
+    if (!Array.isArray(result?.results)) {
+      allRestored = false;
+      for (const sessionId of batchSessionIds) retrySessionIds.add(sessionId);
+      continue;
+    }
+
+    const requestedIds = new Set(batchSessionIds);
+    const resultsBySessionId = new Map<
+      string,
+      Array<{ status?: unknown; reason?: unknown }>
+    >();
+    for (const entry of result.results as unknown[]) {
+      if (!entry || typeof entry !== "object") continue;
+      const candidate = entry as {
+        sessionId?: unknown;
+        status?: unknown;
+        reason?: unknown;
+      };
+      if (
+        typeof candidate.sessionId !== "string" ||
+        !requestedIds.has(candidate.sessionId)
+      )
+        continue;
+      const entries = resultsBySessionId.get(candidate.sessionId) ?? [];
+      entries.push({ status: candidate.status, reason: candidate.reason });
+      resultsBySessionId.set(candidate.sessionId, entries);
+    }
+
+    for (const sessionId of batchSessionIds) {
+      const entries = resultsBySessionId.get(sessionId) ?? [];
+      if (entries.length !== 1) {
+        allRestored = false;
+        retrySessionIds.add(sessionId);
+        continue;
+      }
+      const [candidate] = entries;
+      if (candidate.status === "restored") continue;
+      allRestored = false;
+      if (candidate.status !== "failed") {
+        retrySessionIds.add(sessionId);
+        continue;
+      }
+      if (candidate.reason === "expire_failed") {
+        // The expire request can time out after succeeding or race payment.
+        // Without a fresh server-side read, the old secret is not proved payable.
+        retrySessionIds.add(sessionId);
+      } else if (candidate.reason === "already_paid") {
+        completedSessionIds.add(sessionId);
+      } else if (candidate.reason === "already_completed") {
+        // A complete-but-unpaid Session can still settle asynchronously. It
+        // is no longer payable, but it is not a receipt until Stripe says paid.
+        processingSessionIds.add(sessionId);
+      } else if (
+        candidate.reason !== "not_found" &&
+        candidate.reason !== "not_restorable"
+      ) {
+        // Retrieval, stock restoration, and unknown failures need another
+        // server-side attempt, but are not known-payable checkout sessions.
+        retrySessionIds.add(sessionId);
+      }
+    }
+  }
+  return {
+    ok: allRestored,
+    openSessionIds: [...openSessionIds],
+    retrySessionIds: [...retrySessionIds],
+    completedSessionIds: [...completedSessionIds],
+    processingSessionIds: [...processingSessionIds],
+  };
 }
 
 function CartPage() {
@@ -291,29 +415,45 @@ function CartPage() {
   // their new values instead of the whole page flashing.
   const [hasLoadedCart, setHasLoadedCart] = React.useState(false);
   // Rows fade out briefly before a removal is sent.
-  const [removingIds, setRemovingIds] = React.useState<ReadonlySet<string>>(() => new Set());
+  const [removingIds, setRemovingIds] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // Lines whose quantity change is still being saved, mapped to the value
   // picked, so the select shows it instead of snapping back meanwhile.
-  const [pendingQuantities, setPendingQuantities] = React.useState<ReadonlyMap<string, number>>(() => new Map());
+  const [pendingQuantities, setPendingQuantities] = React.useState<
+    ReadonlyMap<string, number>
+  >(() => new Map());
   const loadRequestRef = React.useRef(0);
-  const { drafts: stepDrafts, step: stepQuantity } = useQuantitySteps((itemId, quantity) => setQuantity(itemId, quantity));
+  const { drafts: stepDrafts, step: stepQuantity } = useQuantitySteps(
+    (itemId, quantity) => setQuantity(itemId, quantity),
+  );
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [needsSignIn, setNeedsSignIn] = React.useState(false);
 
   // A checkout this buyer left open, which still holds their pieces. Looked up
   // before the first paint so a held piece never flashes as out of stock.
-  const [heldCheckout, setHeldCheckout] = React.useState<HeldCheckout | null>(null);
+  const [heldCheckout, setHeldCheckout] = React.useState<HeldCheckout | null>(
+    null,
+  );
   const [checkingHeldCheckout, setCheckingHeldCheckout] = React.useState(
     () => searchParams.get("step") !== "payment",
   );
-  const [cancellingHeldCheckout, setCancellingHeldCheckout] = React.useState(false);
+  const [cancellingHeldCheckout, setCancellingHeldCheckout] =
+    React.useState(false);
 
   // per-seller gift state
-  const [giftBySeller, setGiftBySeller] = React.useState<Record<string, CartGiftSelection>>({});
+  const [giftBySeller, setGiftBySeller] = React.useState<
+    Record<string, CartGiftSelection>
+  >({});
   const [giftStorageLoaded, setGiftStorageLoaded] = React.useState(false);
   React.useEffect(() => {
-    setGiftBySeller(readCartSessionJson<Record<string, CartGiftSelection>>(CART_GIFTS_KEY, {}));
+    setGiftBySeller(
+      readCartSessionJson<Record<string, CartGiftSelection>>(
+        CART_GIFTS_KEY,
+        {},
+      ),
+    );
     setGiftStorageLoaded(true);
   }, []);
   React.useEffect(() => {
@@ -322,15 +462,22 @@ function CartPage() {
 
   // Checkout step state
   const [step, setStep] = React.useState<CheckoutStep>("review");
-  const [shippingAddress, setShippingAddress] = React.useState<ShippingAddress | null>(null);
+  const [shippingAddress, setShippingAddress] =
+    React.useState<ShippingAddress | null>(null);
 
   // Shipping rate selection per seller
-  const [selectedRates, setSelectedRates] = React.useState<Record<string, SelectedShippingRate>>({});
+  const [selectedRates, setSelectedRates] = React.useState<
+    Record<string, SelectedShippingRate>
+  >({});
 
   // Embedded checkout state
-  const [clientSecrets, setClientSecrets] = React.useState<ClientSecretEntry[]>([]);
+  const [clientSecrets, setClientSecrets] = React.useState<ClientSecretEntry[]>(
+    [],
+  );
   const [currentPaymentIndex, setCurrentPaymentIndex] = React.useState(0);
-  const [completedSessionIds, setCompletedSessionIds] = React.useState<Set<string>>(() => new Set());
+  const [completedSessionIds, setCompletedSessionIds] = React.useState<
+    Set<string>
+  >(() => new Set());
   const [creatingSession, setCreatingSession] = React.useState(false);
   const [rollingBackCheckout, setRollingBackCheckout] = React.useState(false);
   const [resumingCheckout, setResumingCheckout] = React.useState(false);
@@ -343,8 +490,12 @@ function CartPage() {
   if (step !== loadedStep && !stepChanged) setStepChanged(true);
   React.useEffect(() => {
     if (!stepChanged) return;
-    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    document.querySelector("main[data-cart-steps]")?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
+    const reduceMotion = window.matchMedia?.(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    document
+      .querySelector("main[data-cart-steps]")
+      ?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
   }, [stepChanged, step]);
 
   React.useEffect(() => {
@@ -364,51 +515,257 @@ function CartPage() {
     setCompletedSessionIds(new Set());
   }, []);
 
-  const markCheckoutSessionCompleted = React.useCallback((sessionId: string | undefined) => {
-    if (!sessionId) return;
-    setCompletedSessionIds((prev) => {
-      const next = new Set(prev);
-      next.add(sessionId);
-      return next;
-    });
-  }, []);
+  const markCheckoutSessionCompleted = React.useCallback(
+    (sessionId: string | undefined) => {
+      if (!sessionId) return;
+      setCompletedSessionIds((prev) => {
+        const next = new Set(prev);
+        next.add(sessionId);
+        return next;
+      });
+    },
+    [],
+  );
 
-  async function resumeOpenCartCheckout(signal: AbortSignal) {
+  function replaceWithCompletedCheckout(sessionIds: string[]) {
+    clearCartSessionStorage({ includeAddress: true });
+    clearCartGiftNotes();
+    setHeldCheckout(null);
+    const params = new URLSearchParams({
+      session_id: sessionIds[sessionIds.length - 1],
+      session_ids: sessionIds.join(","),
+    });
+    router.replace(`/checkout/success?${params.toString()}`);
+  }
+
+  function applyFailedRollbackRecovery(
+    rollback: CheckoutRollbackResult,
+    attemptedSecrets: ClientSecretEntry[],
+  ): "payment" | "processing" | "retry" | "completed" | "cleared" {
+    const openSessionIds = new Set(rollback.openSessionIds);
+    const retrySessionIds = new Set(rollback.retrySessionIds);
+    const processingSessionIds = new Set(rollback.processingSessionIds);
+    const openSecrets = attemptedSecrets.filter((entry) =>
+      openSessionIds.has(entry.sessionId),
+    );
+    const retryOnlySecrets = attemptedSecrets.filter(
+      (entry) =>
+        retrySessionIds.has(entry.sessionId) &&
+        !openSessionIds.has(entry.sessionId),
+    );
+
+    if (rollback.completedSessionIds.length > 0) {
+      setCompletedSessionIds(
+        (current) => new Set([...current, ...rollback.completedSessionIds]),
+      );
+    }
+    if (processingSessionIds.size > 0) {
+      const unresolvedSecrets = attemptedSecrets.filter(
+        (entry) =>
+          processingSessionIds.has(entry.sessionId) ||
+          retrySessionIds.has(entry.sessionId) ||
+          openSessionIds.has(entry.sessionId),
+      );
+      setClientSecrets([]);
+      setCurrentPaymentIndex(0);
+      setHeldCheckout({
+        sellerIds: unresolvedSecrets.map((entry) => entry.sellerId),
+        sessionIds: unresolvedSecrets.map((entry) => entry.sessionId),
+        cleanupOnly: true,
+        processing: true,
+      });
+      setStep("review");
+      router.replace("/cart", { scroll: false });
+      return "processing";
+    }
+    if (retryOnlySecrets.length > 0) {
+      const retrySecrets = attemptedSecrets.filter((entry) =>
+        retrySessionIds.has(entry.sessionId),
+      );
+      setClientSecrets([]);
+      setCurrentPaymentIndex(0);
+      setHeldCheckout({
+        sellerIds: retrySecrets.map((entry) => entry.sellerId),
+        sessionIds: retrySecrets.map((entry) => entry.sessionId),
+        cleanupOnly: true,
+      });
+      setStep("review");
+      router.replace("/cart", { scroll: false });
+      return "retry";
+    }
+    if (openSecrets.length > 0) {
+      setHeldCheckout(null);
+      setClientSecrets(openSecrets);
+      setCurrentPaymentIndex(0);
+      setStep("payment");
+      router.replace("/cart?step=payment", { scroll: false });
+      return "payment";
+    }
+
+    setClientSecrets([]);
+    setCurrentPaymentIndex(0);
+    const retrySecrets = attemptedSecrets.filter((entry) =>
+      retrySessionIds.has(entry.sessionId),
+    );
+    if (retrySecrets.length > 0) {
+      setHeldCheckout({
+        sellerIds: retrySecrets.map((entry) => entry.sellerId),
+        sessionIds: retrySecrets.map((entry) => entry.sessionId),
+        cleanupOnly: true,
+      });
+      setStep("review");
+      router.replace("/cart", { scroll: false });
+      return "retry";
+    }
+    if (rollback.completedSessionIds.length > 0) {
+      replaceWithCompletedCheckout(rollback.completedSessionIds);
+      return "completed";
+    }
+
+    setHeldCheckout(null);
+    setStep("review");
+    router.replace("/cart", { scroll: false });
+    return "cleared";
+  }
+
+  async function resumeOpenCartCheckout(
+    signal: AbortSignal,
+  ): Promise<ResumeCheckoutResult> {
     setResumingCheckout(true);
     setError(null);
     try {
-      const res = await fetch("/api/cart/checkout/resume", { cache: "no-store", signal });
+      const res = await fetch("/api/cart/checkout/resume", {
+        cache: "no-store",
+        signal,
+      });
       if (res.status === 401) {
         setNeedsSignIn(true);
-        return false;
+        return "failed";
       }
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
-      const resumedSecrets = Array.isArray(data.clientSecrets) ? data.clientSecrets : [];
-      const resumedCompletedIds = Array.isArray(data.completedSessionIds) ? data.completedSessionIds : [];
-      if (data.shippingAddress && resumedSecrets.length === 0 && resumedCompletedIds.length > 0) {
-        clearCartSessionStorage({ includeAddress: true });
-        clearCartGiftNotes();
-        const params = new URLSearchParams({
-          session_id: resumedCompletedIds[resumedCompletedIds.length - 1],
-          session_ids: resumedCompletedIds.join(","),
+      const resumedSecrets: ClientSecretEntry[] = Array.isArray(
+        data.clientSecrets,
+      )
+        ? data.clientSecrets.filter(
+            (entry: unknown): entry is ClientSecretEntry => {
+              if (!entry || typeof entry !== "object") return false;
+              const candidate = entry as Partial<
+                Record<keyof ClientSecretEntry, unknown>
+              >;
+              return (
+                typeof candidate.sellerId === "string" &&
+                candidate.sellerId.length > 0 &&
+                typeof candidate.sellerName === "string" &&
+                candidate.sellerName.length > 0 &&
+                typeof candidate.secret === "string" &&
+                candidate.secret.length > 0 &&
+                typeof candidate.sessionId === "string" &&
+                candidate.sessionId.length > 0
+              );
+            },
+          )
+        : [];
+      const resumedCompletedIds: string[] = Array.isArray(
+        data.completedSessionIds,
+      )
+        ? [
+            ...new Set<string>(
+              (data.completedSessionIds as unknown[]).filter(
+                (sessionId: unknown): sessionId is string =>
+                  typeof sessionId === "string" && sessionId.length > 0,
+              ),
+            ),
+          ]
+        : [];
+      const resumedProcessingSessions: Array<{
+        sellerId: string;
+        sessionId: string;
+      }> = Array.isArray(data.processingSessions)
+        ? data.processingSessions.filter(
+            (
+              entry: unknown,
+            ): entry is { sellerId: string; sessionId: string } => {
+              if (!entry || typeof entry !== "object") return false;
+              const candidate = entry as {
+                sellerId?: unknown;
+                sessionId?: unknown;
+              };
+              return (
+                typeof candidate.sellerId === "string" &&
+                candidate.sellerId.length > 0 &&
+                typeof candidate.sessionId === "string" &&
+                candidate.sessionId.length > 0
+              );
+            },
+          )
+        : [];
+      if (resumedProcessingSessions.length > 0) {
+        const heldEntries = [
+          ...resumedSecrets.map((entry) => ({
+            sellerId: entry.sellerId,
+            sessionId: entry.sessionId,
+          })),
+          ...resumedProcessingSessions,
+        ];
+        setClientSecrets([]);
+        setCurrentPaymentIndex(0);
+        setCompletedSessionIds(new Set(resumedCompletedIds));
+        setHeldCheckout({
+          sellerIds: heldEntries.map((entry) => entry.sellerId),
+          sessionIds: heldEntries.map((entry) => entry.sessionId),
+          cleanupOnly: true,
+          processing: true,
         });
-        // Replace, or Back from the receipt lands here and bounces straight back.
-        router.replace(`/checkout/success?${params.toString()}`);
-        return true;
+        setStep("review");
+        router.replace("/cart", { scroll: false });
+        return "processing";
       }
-      if (!data.shippingAddress || resumedSecrets.length === 0) return false;
+      if (resumedSecrets.length === 0 && resumedCompletedIds.length > 0) {
+        // Replace, or Back from the receipt lands here and bounces straight back.
+        replaceWithCompletedCheckout(resumedCompletedIds);
+        return "resumed";
+      }
+      if (!data.shippingAddress && resumedSecrets.length > 0) {
+        setClientSecrets([]);
+        setCurrentPaymentIndex(0);
+        setCompletedSessionIds(new Set(resumedCompletedIds));
+        setHeldCheckout({
+          sellerIds: resumedSecrets.map((entry) => entry.sellerId),
+          sessionIds: resumedSecrets.map((entry) => entry.sessionId),
+          cleanupOnly: true,
+        });
+        setStep("review");
+        router.replace("/cart", { scroll: false });
+        setError(
+          "That checkout is missing its delivery details. Cancel it before starting checkout again.",
+        );
+        return "cleanup";
+      }
+      if (!data.shippingAddress || resumedSecrets.length === 0) {
+        setHeldCheckout(null);
+        setClientSecrets([]);
+        setCurrentPaymentIndex(0);
+        clearCompletedCheckoutSessions();
+        setStep("review");
+        router.replace("/cart", { scroll: false });
+        setError(
+          "That checkout is no longer available. Review your cart and start checkout again.",
+        );
+        return "absent";
+      }
       setShippingAddress(data.shippingAddress);
       setClientSecrets(resumedSecrets);
       setCurrentPaymentIndex(0);
       setCompletedSessionIds(new Set(resumedCompletedIds));
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
-      return true;
+      return "resumed";
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return true;
+      if (err instanceof DOMException && err.name === "AbortError")
+        return "aborted";
       setError((err as Error).message);
-      return false;
+      return "failed";
     } finally {
       if (!signal.aborted) setResumingCheckout(false);
     }
@@ -416,7 +773,10 @@ function CartPage() {
 
   async function findHeldCheckout(signal: AbortSignal) {
     try {
-      const res = await fetch("/api/cart/checkout/resume?open=1", { cache: "no-store", signal });
+      const res = await fetch("/api/cart/checkout/resume?open=1", {
+        cache: "no-store",
+        signal,
+      });
       if (!res.ok) return;
       const held = heldCheckoutFromResume(await res.json());
       if (!held) return;
@@ -431,9 +791,10 @@ function CartPage() {
   }
 
   async function continueHeldCheckout() {
-    const resumed = await resumeOpenCartCheckout(new AbortController().signal);
-    setHeldCheckout(null);
-    if (!resumed) await load();
+    const outcome = await resumeOpenCartCheckout(new AbortController().signal);
+    if (outcome === "resumed" || outcome === "absent") {
+      setHeldCheckout(null);
+    }
   }
 
   async function cancelHeldCheckout() {
@@ -441,9 +802,36 @@ function CartPage() {
     setCancellingHeldCheckout(true);
     setError(null);
     try {
-      const released = await rollbackCheckoutSessions([...heldCheckout.sessionIds]);
-      if (!released) {
-        setError("We couldn't cancel that checkout yet. Your pieces are still held; try again shortly.");
+      const rollback = await rollbackCheckoutSessions([
+        ...heldCheckout.sessionIds,
+      ]);
+      const finishedSessionIds = [
+        ...new Set([...completedSessionIds, ...rollback.completedSessionIds]),
+      ];
+      if (!rollback.ok) {
+        if (rollback.completedSessionIds.length > 0) {
+          setCompletedSessionIds(new Set(finishedSessionIds));
+        }
+        if (rollback.processingSessionIds.length > 0) {
+          setHeldCheckout({
+            ...heldCheckout,
+            cleanupOnly: true,
+            processing: true,
+          });
+          setError(
+            "That payment is still processing. Check its status before changing the cart.",
+          );
+          return;
+        }
+        if (rollback.retrySessionIds.length > 0) {
+          setError(
+            "We couldn't cancel that checkout yet. Your pieces may still be held; try again shortly.",
+          );
+          return;
+        }
+      }
+      if (finishedSessionIds.length > 0) {
+        replaceWithCompletedCheckout(finishedSessionIds);
         return;
       }
       setHeldCheckout(null);
@@ -466,12 +854,7 @@ function CartPage() {
       setStep("address");
       router.replace("/cart?step=address", { scroll: false });
     } else if (urlStep === "payment") {
-      void resumeOpenCartCheckout(controller.signal).then((resumed) => {
-        if (!resumed && !controller.signal.aborted) {
-          setStep("address");
-          router.replace("/cart?step=address", { scroll: false });
-        }
-      });
+      void resumeOpenCartCheckout(controller.signal);
     }
     if (urlStep !== "payment") void findHeldCheckout(controller.signal);
     return () => controller.abort();
@@ -490,8 +873,15 @@ function CartPage() {
       setStep("review");
     }
 
-    window.addEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, handleLocalAccountStateCleared);
-    return () => window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, handleLocalAccountStateCleared);
+    window.addEventListener(
+      LOCAL_ACCOUNT_STATE_CLEARED_EVENT,
+      handleLocalAccountStateCleared,
+    );
+    return () =>
+      window.removeEventListener(
+        LOCAL_ACCOUNT_STATE_CLEARED_EVENT,
+        handleLocalAccountStateCleared,
+      );
   }, [clearCompletedCheckoutSessions]);
 
   // Back and Forward change the URL without remounting, so the step follows it.
@@ -501,12 +891,15 @@ function CartPage() {
     if (lastUrlStepRef.current === urlStep) return;
     lastUrlStepRef.current = urlStep;
     const stepFromUrl: CheckoutStep =
-      urlStep === "address" || urlStep === "shipping" || urlStep === "payment" ? urlStep : "review";
+      urlStep === "address" || urlStep === "shipping" || urlStep === "payment"
+        ? urlStep
+        : "review";
     if (stepFromUrl === step) return;
     if (step === "payment") {
       // Leaving payment must release the hold, as "Back to shipping" does. Once a
       // payment has gone through, that button refuses, so stay put.
-      if (completedSessionIds.size > 0) router.replace("/cart?step=payment", { scroll: false });
+      if (completedSessionIds.size > 0)
+        router.replace("/cart?step=payment", { scroll: false });
       void handleReturnToShippingFromPayment();
       return;
     }
@@ -520,7 +913,11 @@ function CartPage() {
       setStep("address");
       router.replace("/cart?step=address", { scroll: false });
     }
-    if (step === "payment" && !resumingCheckout && (!shippingAddress || clientSecrets.length === 0)) {
+    if (
+      step === "payment" &&
+      !resumingCheckout &&
+      (!shippingAddress || clientSecrets.length === 0)
+    ) {
       setStep("shipping");
       router.replace("/cart?step=shipping", { scroll: false });
     }
@@ -555,7 +952,10 @@ function CartPage() {
       if (anonymousItems.length > 0) {
         const mergeResult = await mergeAnonymousCartIntoAccount(anonymousItems);
         if (mergeResult.retryableFailure) {
-          setError(mergeResult.errors[0] ?? "Saved cart items could not be restored right now.");
+          setError(
+            mergeResult.errors[0] ??
+              "Saved cart items could not be restored right now.",
+          );
         } else if (mergeResult.rejectedCount > 0) {
           setError(mergeResult.errors.join(" "));
         }
@@ -610,14 +1010,37 @@ function CartPage() {
       return true;
     }
 
-    setPendingQuantities((current) => new Map(current).set(cartItemId, quantity));
+    setPendingQuantities((current) =>
+      new Map(current).set(cartItemId, quantity),
+    );
     try {
       // Changing the cart ends the checkout built from it. Release its hold
       // first, or the update is judged against stock this buyer is holding.
       if (heldCheckout) {
-        const released = await rollbackCheckoutSessions([...heldCheckout.sessionIds]);
-        if (!released) {
-          throw new Error("We couldn't update this cart while its checkout is still open. Try again shortly.");
+        const rollback = await rollbackCheckoutSessions([
+          ...heldCheckout.sessionIds,
+        ]);
+        if (rollback.processingSessionIds.length > 0) {
+          setHeldCheckout({
+            ...heldCheckout,
+            cleanupOnly: true,
+            processing: true,
+          });
+          throw new Error(
+            "We couldn't update this cart while its payment is still processing. Check its status first.",
+          );
+        }
+        if (rollback.retrySessionIds.length > 0) {
+          throw new Error(
+            "We couldn't update this cart while its checkout may still be open. Try again shortly.",
+          );
+        }
+        const finishedSessionIds = [
+          ...new Set([...completedSessionIds, ...rollback.completedSessionIds]),
+        ];
+        if (finishedSessionIds.length > 0) {
+          replaceWithCompletedCheckout(finishedSessionIds);
+          return false;
         }
         setHeldCheckout(null);
       }
@@ -660,10 +1083,19 @@ function CartPage() {
     try {
       if (anonymousEntry) {
         const current = readAnonymousCartItems();
-        if (!current.some((entry) => entry.lineKey === anonymousEntry.item.lineKey)) {
+        if (
+          !current.some(
+            (entry) => entry.lineKey === anonymousEntry.item.lineKey,
+          )
+        ) {
           const next = [...current];
-          next.splice(Math.min(anonymousEntry.index, next.length), 0, anonymousEntry.item);
-          if (!writeAnonymousCartItems(next)) throw new Error("Could not restore that item in this browser.");
+          next.splice(
+            Math.min(anonymousEntry.index, next.length),
+            0,
+            anonymousEntry.item,
+          );
+          if (!writeAnonymousCartItems(next))
+            throw new Error("Could not restore that item in this browser.");
           setItems(cartItemsFromAnonymous(next));
         }
       } else {
@@ -677,7 +1109,8 @@ function CartPage() {
           }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data?.error || "Could not put that item back.");
+        if (!res.ok)
+          throw new Error(data?.error || "Could not put that item back.");
         await load();
       }
       notifyCartUpdated();
@@ -692,15 +1125,38 @@ function CartPage() {
   }
 
   async function refreshChangedPrices() {
-    const changedItems = items.filter((item) => item.priceChanged && !item.variantUnavailable);
+    const changedItems = items.filter(
+      (item) => item.priceChanged && !item.variantUnavailable,
+    );
     if (changedItems.length === 0) return;
     setError(null);
     try {
       // The open checkout has the old price, and it holds the stock this is judged against.
       if (heldCheckout) {
-        const released = await rollbackCheckoutSessions([...heldCheckout.sessionIds]);
-        if (!released) {
-          throw new Error("We couldn't update prices while this checkout is still open. Try again shortly.");
+        const rollback = await rollbackCheckoutSessions([
+          ...heldCheckout.sessionIds,
+        ]);
+        if (rollback.processingSessionIds.length > 0) {
+          setHeldCheckout({
+            ...heldCheckout,
+            cleanupOnly: true,
+            processing: true,
+          });
+          throw new Error(
+            "We couldn't update prices while this payment is still processing. Check its status first.",
+          );
+        }
+        if (rollback.retrySessionIds.length > 0) {
+          throw new Error(
+            "We couldn't update prices while this checkout may still be open. Try again shortly.",
+          );
+        }
+        const finishedSessionIds = [
+          ...new Set([...completedSessionIds, ...rollback.completedSessionIds]),
+        ];
+        if (finishedSessionIds.length > 0) {
+          replaceWithCompletedCheckout(finishedSessionIds);
+          return;
         }
         setHeldCheckout(null);
       }
@@ -708,10 +1164,14 @@ function CartPage() {
         const res = await fetch("/api/cart/update", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ cartItemId: item.id, quantity: item.quantity }),
+          body: JSON.stringify({
+            cartItemId: item.id,
+            quantity: item.quantity,
+          }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data?.error || "Failed to refresh cart prices");
+        if (!res.ok)
+          throw new Error(data?.error || "Failed to refresh cart prices");
       }
       await load();
       notifyCartUpdated();
@@ -725,16 +1185,22 @@ function CartPage() {
     }
   }
 
-  if ((loading && !hasLoadedCart) || checkingHeldCheckout) return <CartLoadingSkeleton />;
+  if ((loading && !hasLoadedCart) || checkingHeldCheckout)
+    return <CartLoadingSkeleton />;
 
   // While a reload, a quantity change or a removal is in flight, quantity
   // and Remove controls wait, so two updates (and their reloads) cannot race.
-  const cartBusy = loading || removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0;
+  const cartBusy =
+    loading ||
+    removingIds.size > 0 ||
+    pendingQuantities.size > 0 ||
+    stepDrafts.size > 0;
 
   const removeItem = (cartItemId: string) => {
     if (removingIds.has(cartItemId)) return;
     const removed = items.find((item) => item.id === cartItemId);
-    let anonymousEntry: { item: AnonymousCartItem; index: number } | null = null;
+    let anonymousEntry: { item: AnonymousCartItem; index: number } | null =
+      null;
     if (needsSignIn) {
       const saved = readAnonymousCartItems();
       const index = saved.findIndex((entry) => entry.lineKey === cartItemId);
@@ -743,11 +1209,16 @@ function CartPage() {
     const offerUndo = (ok: boolean) => {
       if (!ok || !removed) return;
       const id = toast("Removed from your cart", "info", {
-        action: { label: "Undo", onClick: () => void restoreRemovedItem(removed, anonymousEntry) },
+        action: {
+          label: "Undo",
+          onClick: () => void restoreRemovedItem(removed, anonymousEntry),
+        },
       });
       setUndoToastIds((ids) => [...ids, id]);
     };
-    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reduceMotion = window.matchMedia?.(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
     if (reduceMotion) {
       void setQuantity(cartItemId, 0).then(offerUndo);
       return;
@@ -769,10 +1240,7 @@ function CartPage() {
   if (needsSignIn && items.length === 0) {
     return (
       <CartEmptyState>
-        <Link
-          href="/browse"
-          className="btn btn-primary"
-        >
+        <Link href="/browse" className="btn btn-primary">
           Browse the workshop
         </Link>
         <Link
@@ -788,10 +1256,7 @@ function CartPage() {
   if (items.length === 0) {
     return (
       <CartEmptyState>
-        <Link
-          href="/browse"
-          className="btn btn-primary"
-        >
+        <Link href="/browse" className="btn btn-primary">
           Browse the workshop
         </Link>
       </CartEmptyState>
@@ -800,21 +1265,25 @@ function CartPage() {
 
   // group by seller
   const groups: Group[] = Object.values(
-    items.reduce((acc, it) => {
-      const key = it.listing.sellerId;
-      if (!acc[key]) {
-        acc[key] = {
-          sellerId: key,
-          sellerName: it.listing.sellerName || "Maker",
-          currency: it.listing.currency || DEFAULT_CURRENCY,
-          items: [],
-          subtotalCents: 0,
-        };
-      }
-      acc[key].items.push(it);
-      acc[key].subtotalCents += (it.livePriceCents ?? it.priceCents) * it.quantity;
-      return acc;
-    }, {} as Record<string, Group>)
+    items.reduce(
+      (acc, it) => {
+        const key = it.listing.sellerId;
+        if (!acc[key]) {
+          acc[key] = {
+            sellerId: key,
+            sellerName: it.listing.sellerName || "Maker",
+            currency: it.listing.currency || DEFAULT_CURRENCY,
+            items: [],
+            subtotalCents: 0,
+          };
+        }
+        acc[key].items.push(it);
+        acc[key].subtotalCents +=
+          (it.livePriceCents ?? it.priceCents) * it.quantity;
+        return acc;
+      },
+      {} as Record<string, Group>,
+    ),
   );
 
   const grandTotal = groups.reduce((s, g) => s + g.subtotalCents, 0);
@@ -822,102 +1291,149 @@ function CartPage() {
     (i) =>
       (i.listing.status && i.listing.status !== "ACTIVE") ||
       i.listing.sellerVacationMode ||
-      i.listing.sellerUnavailable
+      i.listing.sellerUnavailable,
   );
-  const hasPriceChanged = items.some((i) => i.priceChanged && !i.variantUnavailable);
+  const hasPriceChanged = items.some(
+    (i) => i.priceChanged && !i.variantUnavailable,
+  );
   const hasVariantUnavailable = items.some((i) => i.variantUnavailable);
   const heldSellerIds = new Set(heldCheckout?.sellerIds ?? []);
-  const hasStockExceeded = items.some((i) => i.stockExceeded && !heldSellerIds.has(i.listing.sellerId));
-  const hasMixedCurrencies = new Set(items.map((i) => (i.listing.currency || DEFAULT_CURRENCY).toLowerCase())).size > 1;
+  const hasStockExceeded = items.some(
+    (i) => i.stockExceeded && !heldSellerIds.has(i.listing.sellerId),
+  );
+  const hasMixedCurrencies =
+    new Set(
+      items.map((i) => (i.listing.currency || DEFAULT_CURRENCY).toLowerCase()),
+    ).size > 1;
   const cartCurrency = items[0]?.listing.currency || DEFAULT_CURRENCY;
-  const hasBlockingCartChange = hasUnavailable || hasPriceChanged || hasVariantUnavailable || hasStockExceeded || hasMixedCurrencies;
+  const hasBlockingCartChange =
+    hasUnavailable ||
+    hasPriceChanged ||
+    hasVariantUnavailable ||
+    hasStockExceeded ||
+    hasMixedCurrencies;
 
   // Render seller item list (used in review and shipping steps)
   const sellerSections = groups.map((g) => (
-      <section key={g.sellerId}>
-        <header className="flex items-center justify-between border-b border-neutral-200/70 pb-3">
-          <div className="text-sm text-neutral-700">
-            <span className="text-neutral-500">Maker:</span>{" "}
-            <span className="font-medium">{g.sellerName}</span>
-          </div>
-          {/* With one maker this is the order subtotal below, so show it only
+    <section key={g.sellerId}>
+      <header className="flex items-center justify-between border-b border-neutral-200/70 pb-3">
+        <div className="text-sm text-neutral-700">
+          <span className="text-neutral-500">Maker:</span>{" "}
+          <span className="font-medium">{g.sellerName}</span>
+        </div>
+        {/* With one maker this is the order subtotal below, so show it only
               when the cart is split across makers. */}
-          {groups.length > 1 && (
-            <div className="text-sm">
-              Subtotal: <RollingAmount cents={g.subtotalCents} currency={g.currency} className="font-semibold" />
-            </div>
-          )}
-        </header>
+        {groups.length > 1 && (
+          <div className="text-sm">
+            Subtotal:{" "}
+            <RollingAmount
+              cents={g.subtotalCents}
+              currency={g.currency}
+              className="font-semibold"
+            />
+          </div>
+        )}
+      </header>
 
-        <ul className="divide-y divide-neutral-200/60">
-          {g.items.map((i) => {
-            const img = i.listing.photos?.[0]?.url;
-            const unitPriceCents = i.livePriceCents ?? i.priceCents;
-            const lineCents = unitPriceCents * i.quantity;
-            const listingIsActive = !i.listing.status || i.listing.status === "ACTIVE";
+      <ul className="divide-y divide-neutral-200/60">
+        {g.items.map((i) => {
+          const img = i.listing.photos?.[0]?.url;
+          const unitPriceCents = i.livePriceCents ?? i.priceCents;
+          const lineCents = unitPriceCents * i.quantity;
+          const listingIsActive =
+            !i.listing.status || i.listing.status === "ACTIVE";
 
-            return (
-              <li
-                key={i.id}
-                className={`cart-row${removingIds.has(i.id) ? " cart-row-leaving" : ""}`}
-                aria-busy={removingIds.has(i.id) || undefined}
-              >
-                <div className="cart-row-content flex items-center gap-3 py-3">
-                  {img ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={img} alt="" className="h-16 w-16 rounded object-cover" />
+          return (
+            <li
+              key={i.id}
+              className={`cart-row${removingIds.has(i.id) ? " cart-row-leaving" : ""}`}
+              aria-busy={removingIds.has(i.id) || undefined}
+            >
+              <div className="cart-row-content flex items-center gap-3 py-3">
+                {img ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={img}
+                    alt=""
+                    className="h-16 w-16 rounded object-cover"
+                  />
+                ) : (
+                  <div className="h-16 w-16 rounded bg-neutral-100" />
+                )}
+
+                <div className="min-w-0 flex-1">
+                  {listingIsActive ? (
+                    <Link
+                      href={publicListingPath(i.listing.id, i.listing.title)}
+                      className="block truncate text-sm font-medium hover:underline"
+                    >
+                      {i.listing.title}
+                    </Link>
                   ) : (
-                    <div className="h-16 w-16 rounded bg-neutral-100" />
+                    <span className="block truncate text-sm font-medium text-neutral-700">
+                      {i.listing.title}
+                    </span>
                   )}
-
-                  <div className="min-w-0 flex-1">
-                    {listingIsActive ? (
-                      <Link href={publicListingPath(i.listing.id, i.listing.title)} className="block truncate text-sm font-medium hover:underline">
-                        {i.listing.title}
-                      </Link>
-                    ) : (
-                      <span className="block truncate text-sm font-medium text-neutral-700">
-                        {i.listing.title}
-                      </span>
-                    )}
-                    {(i.variantLabels ?? []).length > 0 && (
-                      <p className="text-xs text-neutral-500 mt-0.5">{(i.variantLabels ?? []).join(" · ")}</p>
-                    )}
+                  {(i.variantLabels ?? []).length > 0 && (
+                    <p className="text-xs text-neutral-500 mt-0.5">
+                      {(i.variantLabels ?? []).join(" · ")}
+                    </p>
+                  )}
 
                   {!listingIsActive && (
-                    <div className="text-xs text-red-600 mt-0.5">This item is no longer available</div>
+                    <div className="text-xs text-red-600 mt-0.5">
+                      This item is no longer available
+                    </div>
                   )}
                   {listingIsActive && i.listing.sellerVacationMode && (
-                    <div className="text-xs text-amber-700 mt-0.5">Maker is on vacation</div>
+                    <div className="text-xs text-amber-700 mt-0.5">
+                      Maker is on vacation
+                    </div>
                   )}
-                  {listingIsActive && i.listing.sellerUnavailable && !i.listing.sellerVacationMode && (
-                    <div className="text-xs text-red-600 mt-0.5">This maker is not currently accepting orders</div>
-                  )}
+                  {listingIsActive &&
+                    i.listing.sellerUnavailable &&
+                    !i.listing.sellerVacationMode && (
+                      <div className="text-xs text-red-600 mt-0.5">
+                        This maker is not currently accepting orders
+                      </div>
+                    )}
                   {i.variantUnavailable && (
-                    <div className="text-xs text-red-600 mt-0.5">Selected options are no longer available</div>
+                    <div className="text-xs text-red-600 mt-0.5">
+                      Selected options are no longer available
+                    </div>
                   )}
-                  {i.stockExceeded && !i.variantUnavailable && (
-                    heldSellerIds.has(i.listing.sellerId) ? (
-                      <div className="text-xs text-neutral-600 mt-0.5">Held for you in your checkout</div>
+                  {i.stockExceeded &&
+                    !i.variantUnavailable &&
+                    (heldSellerIds.has(i.listing.sellerId) ? (
+                      <div className="text-xs text-neutral-600 mt-0.5">
+                        Held for you in your checkout
+                      </div>
                     ) : (
                       <div className="text-xs text-red-600 mt-0.5">
                         {i.listing.maxQuantity && i.listing.maxQuantity > 0
                           ? `Only ${i.listing.maxQuantity} currently available`
                           : "This item is currently out of stock"}
                       </div>
-                    )
-                  )}
+                    ))}
 
-                    <div className="mt-1 flex items-center gap-2 flex-wrap text-sm text-neutral-700">
-                    <span className="shrink-0">{formatCurrencyCents(unitPriceCents, i.listing.currency)} each</span>
+                  <div className="mt-1 flex items-center gap-2 flex-wrap text-sm text-neutral-700">
+                    <span className="shrink-0">
+                      {formatCurrencyCents(unitPriceCents, i.listing.currency)}{" "}
+                      each
+                    </span>
                     {i.priceChanged && !i.variantUnavailable && (
                       <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs text-amber-800">
-                        Updated from {formatCurrencyCents(i.priceCents, i.listing.currency)}
+                        Updated from{" "}
+                        {formatCurrencyCents(i.priceCents, i.listing.currency)}
                       </span>
                     )}
 
                     {(() => {
-                      const maxQty = Math.max(1, i.quantity, i.listing.maxQuantity ?? 99);
+                      const maxQty = Math.max(
+                        1,
+                        i.quantity,
+                        i.listing.maxQuantity ?? 99,
+                      );
                       // When the listing's max is 1 (MADE_TO_ORDER or a single
                       // remaining in-stock unit), the dropdown only has one
                       // option which is confusing. Show a static label instead.
@@ -931,7 +1447,9 @@ function CartPage() {
                           </span>
                         );
                       }
-                      const shownQuantity = stepDrafts.get(i.id) ?? (pendingQuantities.get(i.id) || i.quantity);
+                      const shownQuantity =
+                        stepDrafts.get(i.id) ??
+                        (pendingQuantities.get(i.id) || i.quantity);
                       // Busy elsewhere waits; this line's own presses keep
                       // counting and collapse into one more save.
                       const controlsWait = cartBusy && !stepDrafts.has(i.id);
@@ -939,8 +1457,12 @@ function CartPage() {
                       // A line can be over stock after someone else buys. One
                       // press brings it down to what's available, because the
                       // server would refuse every quantity in between.
-                      const stockLimit = Math.max(1, i.listing.maxQuantity ?? 99);
-                      const atMost = controlsWait || shownQuantity >= stockLimit;
+                      const stockLimit = Math.max(
+                        1,
+                        i.listing.maxQuantity ?? 99,
+                      );
+                      const atMost =
+                        controlsWait || shownQuantity >= stockLimit;
                       return (
                         <div
                           role="group"
@@ -955,13 +1477,23 @@ function CartPage() {
                             aria-disabled={atLeast || undefined}
                             className={QUANTITY_STEP_CLASS}
                             onClick={() => {
-                              if (!atLeast) void stepQuantity(i.id, Math.min(shownQuantity - 1, stockLimit));
+                              if (!atLeast)
+                                void stepQuantity(
+                                  i.id,
+                                  Math.min(shownQuantity - 1, stockLimit),
+                                );
                             }}
                           >
                             <span aria-hidden="true">−</span>
                           </button>
-                          <span aria-live="polite" className="min-w-7 px-1 text-center text-sm font-medium text-neutral-900">
-                            <RollingNumber value={shownQuantity} grouped={false} />
+                          <span
+                            aria-live="polite"
+                            className="min-w-7 px-1 text-center text-sm font-medium text-neutral-900"
+                          >
+                            <RollingNumber
+                              value={shownQuantity}
+                              grouped={false}
+                            />
                           </span>
                           <button
                             type="button"
@@ -969,7 +1501,8 @@ function CartPage() {
                             aria-disabled={atMost || undefined}
                             className={QUANTITY_STEP_CLASS}
                             onClick={() => {
-                              if (!atMost) void stepQuantity(i.id, shownQuantity + 1);
+                              if (!atMost)
+                                void stepQuantity(i.id, shownQuantity + 1);
                             }}
                           >
                             <span aria-hidden="true">+</span>
@@ -986,42 +1519,51 @@ function CartPage() {
                     >
                       Remove
                     </button>
-                    </div>
-                  </div>
-
-                  <div className="text-sm font-medium shrink-0">
-                    <RollingAmount cents={lineCents} currency={i.listing.currency} />
                   </div>
                 </div>
-              </li>
-            );
-          })}
-        </ul>
 
-        {/* Gift note */}
-        <div className="px-4 py-3 border-t border-neutral-100">
-          <GiftNoteSection
-            offersGiftWrapping={!!(g.items[0]?.listing.offersGiftWrapping)}
-            giftWrappingPriceCents={g.items[0]?.listing.giftWrappingPriceCents ?? null}
-            giftNote={effectiveCartGiftSelection(
+                <div className="text-sm font-medium shrink-0">
+                  <RollingAmount
+                    cents={lineCents}
+                    currency={i.listing.currency}
+                  />
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      {/* Gift note */}
+      <div className="px-4 py-3 border-t border-neutral-100">
+        <GiftNoteSection
+          offersGiftWrapping={!!g.items[0]?.listing.offersGiftWrapping}
+          giftWrappingPriceCents={
+            g.items[0]?.listing.giftWrappingPriceCents ?? null
+          }
+          giftNote={
+            effectiveCartGiftSelection(
               giftBySeller[g.sellerId],
               !!g.items[0]?.listing.offersGiftWrapping,
-            ).giftNote}
-            giftWrapping={effectiveCartGiftSelection(
+            ).giftNote
+          }
+          giftWrapping={
+            effectiveCartGiftSelection(
               giftBySeller[g.sellerId],
               !!g.items[0]?.listing.offersGiftWrapping,
-            ).giftWrapping}
-            currency={g.currency}
-            onChange={(note, wrapping) =>
-              setGiftBySeller((prev) => ({
-                ...prev,
-                [g.sellerId]: { giftNote: note, giftWrapping: wrapping },
-              }))
-            }
-          />
-        </div>
-      </section>
-    ));
+            ).giftWrapping
+          }
+          currency={g.currency}
+          onChange={(note, wrapping) =>
+            setGiftBySeller((prev) => ({
+              ...prev,
+              [g.sellerId]: { giftNote: note, giftWrapping: wrapping },
+            }))
+          }
+        />
+      </div>
+    </section>
+  ));
 
   // Calculate total shipping
   const totalShippingCents = groups.reduce((sum, g) => {
@@ -1058,7 +1600,8 @@ function CartPage() {
     try {
       for (const g of groups) {
         const rate = selectedRates[g.sellerId];
-        if (!rate) throw new Error(`No shipping rate selected for ${g.sellerName}`);
+        if (!rate)
+          throw new Error(`No shipping rate selected for ${g.sellerName}`);
 
         const gift = effectiveCartGiftSelection(
           giftBySeller[g.sellerId],
@@ -1091,8 +1634,10 @@ function CartPage() {
           }
           throw new Error(data?.error || `Checkout failed for ${g.sellerName}`);
         }
-        const clientSecret = typeof data.clientSecret === "string" ? data.clientSecret : "";
-        const sessionId = data.sessionId || sessionIdFromClientSecret(clientSecret);
+        const clientSecret =
+          typeof data.clientSecret === "string" ? data.clientSecret : "";
+        const sessionId =
+          data.sessionId || sessionIdFromClientSecret(clientSecret);
         if (!clientSecret || !sessionId) {
           throw new Error(`Checkout failed for ${g.sellerName}`);
         }
@@ -1110,14 +1655,36 @@ function CartPage() {
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
+      const message = (e as Error).message;
       if (openedSessionIds.length > 0) {
-        await rollbackCheckoutSessions(openedSessionIds);
+        const rollback = await rollbackCheckoutSessions(openedSessionIds);
+        if (!rollback.ok) {
+          const recovery = applyFailedRollbackRecovery(rollback, secrets);
+          if (recovery === "payment") {
+            setError(
+              `${message} One checkout is still open; finish it or try returning to shipping again.`,
+            );
+          } else if (recovery === "processing") {
+            setError(
+              `${message} One payment is still processing. Check its status before changing the cart.`,
+            );
+          } else if (recovery === "retry") {
+            setError(
+              `${message} Checkout cleanup needs another try. Use Cancel checkout before changing the cart.`,
+            );
+          } else if (recovery === "cleared") {
+            setError(
+              `${message} The attempted checkouts are no longer payable. Review your cart and try again.`,
+            );
+          }
+          return;
+        }
         clearCartSessionStorage();
         setClientSecrets([]);
         setCurrentPaymentIndex(0);
         clearCompletedCheckoutSessions();
       }
-      setError((e as Error).message);
+      setError(message);
     } finally {
       setCreatingSession(false);
     }
@@ -1126,23 +1693,49 @@ function CartPage() {
   async function handleReturnToShippingFromPayment() {
     if (rollingBackCheckout) return;
     if (completedSessionIds.size > 0) {
-      setError("One payment is already complete. Finish the remaining payments or contact support for help.");
+      setError(
+        "One payment is already complete. Finish the remaining payments or contact support for help.",
+      );
       return;
     }
     setRollingBackCheckout(true);
     setError(null);
-    await rollbackCheckoutSessions(
-      clientSecrets
-        .map((entry) => entry.sessionId)
-        .filter((sessionId) => !completedSessionIds.has(sessionId)),
-    );
-    clearCartSessionStorage();
-    setClientSecrets([]);
-    setCurrentPaymentIndex(0);
-    clearCompletedCheckoutSessions();
-    setStep("shipping");
-    router.replace("/cart?step=shipping", { scroll: false });
-    setRollingBackCheckout(false);
+    try {
+      const rollback = await rollbackCheckoutSessions(
+        clientSecrets
+          .map((entry) => entry.sessionId)
+          .filter((sessionId) => !completedSessionIds.has(sessionId)),
+      );
+      if (!rollback.ok) {
+        const recovery = applyFailedRollbackRecovery(rollback, clientSecrets);
+        if (recovery === "payment") {
+          setError(
+            "We couldn't cancel one checkout yet. It is still open; try returning to shipping again shortly.",
+          );
+        } else if (recovery === "processing") {
+          setError(
+            "One payment is still processing. Check its status before changing the cart.",
+          );
+        } else if (recovery === "retry") {
+          setError(
+            "Checkout cleanup needs another try. Use Cancel checkout before changing the cart.",
+          );
+        } else if (recovery === "cleared") {
+          setError(
+            "Those checkout sessions are no longer payable. Review your cart and start checkout again.",
+          );
+        }
+        return;
+      }
+      clearCartSessionStorage();
+      setClientSecrets([]);
+      setCurrentPaymentIndex(0);
+      clearCompletedCheckoutSessions();
+      setStep("shipping");
+      router.replace("/cart?step=shipping", { scroll: false });
+    } finally {
+      setRollingBackCheckout(false);
+    }
   }
 
   const checkoutSteps = [
@@ -1151,15 +1744,26 @@ function CartPage() {
     { key: "shipping", label: "Shipping" },
     { key: "payment", label: "Payment" },
   ] as const;
-  const currentStepIndex = Math.max(0, checkoutSteps.findIndex((entry) => entry.key === step));
+  const currentStepIndex = Math.max(
+    0,
+    checkoutSteps.findIndex((entry) => entry.key === step),
+  );
 
   return (
-    <main key={step} data-scroll-anchor data-cart-steps={stepChanged ? "" : undefined} className="mx-auto max-w-3xl p-4 sm:p-8 space-y-6">
+    <main
+      key={step}
+      data-scroll-anchor
+      data-cart-steps={stepChanged ? "" : undefined}
+      className="mx-auto max-w-3xl p-4 sm:p-8 space-y-6"
+    >
       <h1 className="font-display text-2xl font-semibold">Your cart</h1>
 
       {/* A restrained underline moves between steps. It keeps the progress
           animation without nesting a second white pill inside the track. */}
-      <ol className="relative mb-6 grid w-full max-w-md grid-cols-4 rounded-xl bg-[#EFEAE0] px-1 py-2 text-sm" aria-label="Checkout progress">
+      <ol
+        className="relative mb-6 grid w-full max-w-md grid-cols-4 rounded-xl bg-[#EFEAE0] px-1 py-2 text-sm"
+        aria-label="Checkout progress"
+      >
         <li
           role="presentation"
           aria-hidden="true"
@@ -1171,7 +1775,9 @@ function CartPage() {
             key={entry.key}
             aria-current={step === entry.key ? "step" : undefined}
             className={`relative z-[1] px-1 pb-1 text-center transition-colors duration-300 ${
-              step === entry.key ? "font-semibold text-neutral-900" : "text-neutral-600"
+              step === entry.key
+                ? "font-semibold text-neutral-900"
+                : "text-neutral-600"
             }`}
           >
             {entry.label}
@@ -1180,7 +1786,10 @@ function CartPage() {
       </ol>
 
       {error && (
-        <div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+        <div
+          role="alert"
+          className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+        >
           {error}
         </div>
       )}
@@ -1190,24 +1799,45 @@ function CartPage() {
         <>
           {heldCheckout && (
             <div className="flex flex-col gap-3 rounded-md bg-[#EFEAE0] p-4 text-sm text-neutral-800 sm:flex-row sm:items-center sm:justify-between">
-              <span>You have a checkout in progress. Your pieces are held for you until it finishes or expires.</span>
+              <span>
+                {heldCheckout.cleanupOnly
+                  ? heldCheckout.processing
+                    ? "Your payment is still processing. Your pieces remain held while we wait for confirmation."
+                    : "Checkout cleanup needs another try before you can change this cart."
+                  : "You have a checkout in progress. Your pieces are held for you until it finishes or expires."}
+              </span>
               <div className="flex shrink-0 flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void continueHeldCheckout()}
-                  disabled={resumingCheckout || cancellingHeldCheckout}
-                  className="btn btn-primary btn-sm"
-                >
-                  Continue to payment
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void cancelHeldCheckout()}
-                  disabled={resumingCheckout || cancellingHeldCheckout}
-                  className="btn btn-secondary btn-sm"
-                >
-                  {cancellingHeldCheckout ? "Cancelling..." : "Cancel checkout"}
-                </button>
+                {heldCheckout.processing ? (
+                  <button
+                    type="button"
+                    onClick={() => void continueHeldCheckout()}
+                    disabled={resumingCheckout || cancellingHeldCheckout}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    {resumingCheckout ? "Checking..." : "Check payment status"}
+                  </button>
+                ) : !heldCheckout.cleanupOnly ? (
+                  <button
+                    type="button"
+                    onClick={() => void continueHeldCheckout()}
+                    disabled={resumingCheckout || cancellingHeldCheckout}
+                    className="btn btn-primary btn-sm"
+                  >
+                    Continue to payment
+                  </button>
+                ) : null}
+                {!heldCheckout.processing && (
+                  <button
+                    type="button"
+                    onClick={() => void cancelHeldCheckout()}
+                    disabled={resumingCheckout || cancellingHeldCheckout}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    {cancellingHeldCheckout
+                      ? "Cancelling..."
+                      : "Cancel checkout"}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1215,7 +1845,9 @@ function CartPage() {
           {sellerSections}
 
           <div className="flex items-center justify-end gap-4">
-            <div className="text-sm text-neutral-600">Subtotal (items only)</div>
+            <div className="text-sm text-neutral-600">
+              Subtotal (items only)
+            </div>
             <div className="text-lg font-semibold">
               <RollingAmount cents={grandTotal} currency={cartCurrency} />
             </div>
@@ -1223,22 +1855,27 @@ function CartPage() {
 
           {hasUnavailable && (
             <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              Some items in your cart are no longer available. Please remove them before continuing.
+              Some items in your cart are no longer available. Please remove
+              them before continuing.
             </div>
           )}
           {hasVariantUnavailable && (
             <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              Some selected options are no longer available. Please remove those items before continuing.
+              Some selected options are no longer available. Please remove those
+              items before continuing.
             </div>
           )}
           {hasStockExceeded && (
             <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              Some quantities exceed current stock. Adjust those quantities before continuing.
+              Some quantities exceed current stock. Adjust those quantities
+              before continuing.
             </div>
           )}
           {hasPriceChanged && (
             <div className="flex flex-col gap-3 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 sm:flex-row sm:items-center sm:justify-between">
-              <span>Some prices changed since the items were added to your cart.</span>
+              <span>
+                Some prices changed since the items were added to your cart.
+              </span>
               <button
                 type="button"
                 onClick={refreshChangedPrices}
@@ -1251,7 +1888,8 @@ function CartPage() {
           )}
           {hasMixedCurrencies && (
             <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              Items with different currencies cannot be checked out together. Please check out one currency at a time.
+              Items with different currencies cannot be checked out together.
+              Please check out one currency at a time.
             </div>
           )}
 
@@ -1313,10 +1951,11 @@ function CartPage() {
           {/* Address summary */}
           <div className="flex items-center justify-between gap-4 mb-6 p-3 rounded-md bg-[#EFEAE0]">
             <p className="text-sm text-neutral-600">
-              <span className="font-medium text-neutral-900">Delivering to:</span>{" "}
+              <span className="font-medium text-neutral-900">
+                Delivering to:
+              </span>{" "}
               {shippingAddress.name}, {shippingAddress.line1},{" "}
-              {shippingAddress.city},{" "}
-              {shippingAddress.state}{" "}
+              {shippingAddress.city}, {shippingAddress.state}{" "}
               {shippingAddress.postalCode}
             </p>
             <button
@@ -1335,7 +1974,9 @@ function CartPage() {
           <div className="flex flex-col lg:flex-row gap-8">
             {/* Shipping rate selectors */}
             <div className="flex-1 space-y-6">
-              <h2 className="font-display text-xl text-neutral-900">Choose shipping</h2>
+              <h2 className="font-display text-xl text-neutral-900">
+                Choose shipping
+              </h2>
               {groups.map((g) => (
                 <ShippingRateSelector
                   key={g.sellerId}
@@ -1357,50 +1998,80 @@ function CartPage() {
 
             {/* Order summary sidebar */}
             <div className="lg:w-72 rounded-lg border border-stone-200/60 bg-[#EFEAE0] shadow-sm p-5 h-fit space-y-4">
-              <h3 className="text-sm font-medium text-neutral-900">Order summary</h3>
+              <h3 className="text-sm font-medium text-neutral-900">
+                Order summary
+              </h3>
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between">
                   <span className="text-neutral-600">Items</span>
-                  <span className="font-medium">{formatCurrencyCents(grandTotal, cartCurrency)}</span>
+                  <span className="font-medium">
+                    {formatCurrencyCents(grandTotal, cartCurrency)}
+                  </span>
                 </div>
-                {groups.some((g) => effectiveCartGiftSelection(
-                  giftBySeller[g.sellerId],
-                  !!g.items[0]?.listing.offersGiftWrapping,
-                ).giftWrapping) && (
+                {groups.some(
+                  (g) =>
+                    effectiveCartGiftSelection(
+                      giftBySeller[g.sellerId],
+                      !!g.items[0]?.listing.offersGiftWrapping,
+                    ).giftWrapping,
+                ) && (
                   <div className="flex justify-between text-sm text-neutral-600">
                     <span>Gift wrapping</span>
-                    <RollingAmount cents={totalGiftWrappingCents} currency={cartCurrency} />
+                    <RollingAmount
+                      cents={totalGiftWrappingCents}
+                      currency={cartCurrency}
+                    />
                   </div>
                 )}
                 <div className="flex justify-between">
                   <span className="text-neutral-600">Shipping</span>
                   <span className="font-medium">
-                    {allRatesSelected
-                      ? <RollingAmount cents={totalShippingCents} currency={cartCurrency} />
-                      : "Selecting..."}
+                    {allRatesSelected ? (
+                      <RollingAmount
+                        cents={totalShippingCents}
+                        currency={cartCurrency}
+                      />
+                    ) : (
+                      "Selecting..."
+                    )}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-neutral-600">Tax</span>
-                  <span className="text-neutral-500">Calculated at checkout</span>
+                  <span className="text-neutral-500">
+                    Calculated at checkout
+                  </span>
                 </div>
                 <hr className="border-neutral-100" />
                 <div className="flex justify-between text-base">
                   <span className="text-neutral-900">Estimated total</span>
                   <span className="font-semibold">
-                    {allRatesSelected
-                      ? <RollingAmount cents={grandTotal + totalShippingCents + totalGiftWrappingCents} currency={cartCurrency} />
-                      : `${formatCurrencyCents(grandTotal + totalGiftWrappingCents, cartCurrency)}+`}
+                    {allRatesSelected ? (
+                      <RollingAmount
+                        cents={
+                          grandTotal +
+                          totalShippingCents +
+                          totalGiftWrappingCents
+                        }
+                        currency={cartCurrency}
+                      />
+                    ) : (
+                      `${formatCurrencyCents(grandTotal + totalGiftWrappingCents, cartCurrency)}+`
+                    )}
                   </span>
                 </div>
               </div>
 
               <button
                 onClick={handleProceedToPayment}
-                disabled={!allRatesSelected || creatingSession || hasBlockingCartChange}
+                disabled={
+                  !allRatesSelected || creatingSession || hasBlockingCartChange
+                }
                 className="btn btn-primary w-full"
               >
-                {creatingSession ? "Preparing checkout..." : "Continue to payment →"}
+                {creatingSession
+                  ? "Preparing checkout..."
+                  : "Continue to payment →"}
               </button>
 
               <button
@@ -1431,10 +2102,11 @@ function CartPage() {
           {/* Address summary */}
           <div className="flex items-center justify-between gap-4 mb-6 p-3 rounded-md bg-[#EFEAE0]">
             <p className="text-sm text-neutral-600">
-              <span className="font-medium text-neutral-900">Delivering to:</span>{" "}
+              <span className="font-medium text-neutral-900">
+                Delivering to:
+              </span>{" "}
               {shippingAddress?.name}, {shippingAddress?.line1},{" "}
-              {shippingAddress?.city},{" "}
-              {shippingAddress?.state}{" "}
+              {shippingAddress?.city}, {shippingAddress?.state}{" "}
               {shippingAddress?.postalCode}
             </p>
           </div>
@@ -1448,7 +2120,9 @@ function CartPage() {
               totalCount={clientSecrets.length}
               onComplete={() => {
                 flushSync(() => {
-                  markCheckoutSessionCompleted(clientSecrets[currentPaymentIndex]?.sessionId);
+                  markCheckoutSessionCompleted(
+                    clientSecrets[currentPaymentIndex]?.sessionId,
+                  );
                 });
                 if (currentPaymentIndex < clientSecrets.length - 1) {
                   setCurrentPaymentIndex((prev) => prev + 1);
@@ -1470,7 +2144,9 @@ function CartPage() {
             />
           ) : (
             <div className="text-center py-8">
-              <p className="text-neutral-600">All payments complete. Redirecting...</p>
+              <p className="text-neutral-600">
+                All payments complete. Redirecting...
+              </p>
             </div>
           )}
 

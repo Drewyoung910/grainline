@@ -70,9 +70,16 @@ test("PIN possession never replaces authentication, current account posture or r
   const cookie = await createAdminPinSessionCookieValue(identity.userId, identity.sessionId);
   for (const options of [
     { login: { userId: null, sessionId: null } }, { user: null },
-    { user: { ...staff, banned: true } }, { user: { ...staff, deletedAt: new Date() } },
     { user: { ...staff, role: "USER" } },
   ]) await assert.rejects(helperFixture({ ...options, cookie }).guard(), /redirect:\//);
+  await assert.rejects(
+    helperFixture({ cookie, user: { ...staff, banned: true } }).guard(),
+    /redirect:\/banned/,
+  );
+  await assert.rejects(
+    helperFixture({ cookie, user: { ...staff, deletedAt: new Date() } }).guard(),
+    /redirect:\/account\/deleted/,
+  );
   await assert.rejects(helperFixture({ cookie }).guard("ADMIN"), /redirect:\//);
 });
 

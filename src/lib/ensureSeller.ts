@@ -34,16 +34,16 @@ export async function ensureSeller() {
       ...(primaryEmail ? { email: primaryEmail } : {}),
     });
   }
-  if (me.banned) {
-    throw new AccountAccessError(
-      "Your account has been suspended. Contact support@thegrainline.com",
-      "ACCOUNT_SUSPENDED",
-    );
-  }
   if (me.deletedAt) {
     throw new AccountAccessError(
       "This account has been deleted. Contact support@thegrainline.com",
       "ACCOUNT_DELETED",
+    );
+  }
+  if (me.banned) {
+    throw new AccountAccessError(
+      "Your account has been suspended. Contact support@thegrainline.com",
+      "ACCOUNT_SUSPENDED",
     );
   }
 

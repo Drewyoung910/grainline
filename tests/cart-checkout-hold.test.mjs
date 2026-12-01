@@ -6,36 +6,112 @@ import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
-const openEntry = { sellerId: "seller", sellerName: "Maker", secret: "cs_1_secret_x", sessionId: "cs_1" };
+const openEntry = {
+  sellerId: "seller",
+  sellerName: "Maker",
+  secret: "cs_1_secret_x",
+  sessionId: "cs_1",
+};
 
 test("an open session is a hold; a finished one is not", () => {
-  assert.deepEqual(heldCheckoutFromResume({ clientSecrets: [openEntry], completedSessionIds: [] }), {
-    sellerIds: ["seller"],
-    sessionIds: ["cs_1"],
-  });
-  assert.equal(heldCheckoutFromResume({ clientSecrets: [], completedSessionIds: ["cs_old"] }), null);
+  assert.deepEqual(
+    heldCheckoutFromResume({
+      clientSecrets: [openEntry],
+      completedSessionIds: [],
+    }),
+    {
+      sellerIds: ["seller"],
+      sessionIds: ["cs_1"],
+    },
+  );
+  assert.equal(
+    heldCheckoutFromResume({
+      clientSecrets: [],
+      completedSessionIds: ["cs_old"],
+    }),
+    null,
+  );
+  assert.deepEqual(
+    heldCheckoutFromResume({
+      clientSecrets: [],
+      completedSessionIds: [],
+      processingSessions: [{ sellerId: "seller", sessionId: "cs_processing" }],
+    }),
+    {
+      sellerIds: ["seller"],
+      sessionIds: ["cs_processing"],
+      cleanupOnly: true,
+      processing: true,
+    },
+  );
   assert.equal(heldCheckoutFromResume({ error: "nope" }), null);
   assert.equal(heldCheckoutFromResume(null), null);
+  const cartPage = readFileSync("src/app/cart/page.tsx", "utf8");
+  assert.match(cartPage, /heldCheckout\.processing \? \(/);
+  assert.match(cartPage, /!heldCheckout\.processing && \(/);
+  assert.match(
+    cartPage,
+    /Checkout cleanup needs another try before you can change this cart/,
+  );
 });
 
 function compile(source) {
   return ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+    },
   }).outputText;
 }
 
-function resumeRoute({ retrieveFails = false } = {}) {
+function resumeRoute({
+  retrieveFails = false,
+  sessionOverrides = {},
+  sessionConfigs,
+} = {}) {
   const path = "src/app/api/cart/checkout/resume/route.ts";
-  const state = { limiters: [], completedLookups: 0, retrieved: [], retrieveOptions: null, logged: 0 };
+  const configs = sessionConfigs ?? [
+    {
+      sellerId: "seller",
+      sellerName: "Maker",
+      sellerUserId: "maker",
+      sessionId: "cs_1",
+      clientSecret: "cs_1_secret_x",
+      status: "open",
+      paymentStatus: "unpaid",
+    },
+  ];
+  const state = {
+    limiters: [],
+    completedLookups: 0,
+    retrieved: [],
+    retrieveOptions: null,
+    logged: 0,
+  };
   const checkoutLimiter = { name: "checkout" };
   const readLimiter = { name: "read" };
-  const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
+  const stub = () =>
+    new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
-    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }), isAccountAccessError: () => false },
+    "@/lib/ensureUser": {
+      ensureUserByClerkId: async () => ({ id: "buyer" }),
+      isAccountAccessError: () => false,
+    },
     "@/lib/checkoutSessionLock": {
-      cartCheckoutLockKey: () => "lock",
-      getCheckoutLock: async () => ({ state: "ready", sessionId: "cs_1", clientSecret: "cs_1_secret_x" }),
+      cartCheckoutLockKey: (_cartId, sellerId) => `lock:${sellerId}`,
+      getCheckoutLock: async (checkoutLockKey) => {
+        const config = configs.find(
+          (candidate) => `lock:${candidate.sellerId}` === checkoutLockKey,
+        );
+        return config
+          ? {
+              state: "ready",
+              sessionId: config.sessionId,
+              clientSecret: config.clientSecret,
+            }
+          : null;
+      },
     },
     "@/lib/stripe": {
       stripe: {
@@ -45,12 +121,22 @@ function resumeRoute({ retrieveFails = false } = {}) {
               state.retrieved.push(id);
               state.retrieveOptions = options;
               if (retrieveFails) throw new Error("Stripe timed out");
+              const config = configs.find(
+                (candidate) => candidate.sessionId === id,
+              );
+              if (!config) throw new Error("Unknown Session");
               return {
                 id,
-                status: "open",
-                payment_status: "unpaid",
-                client_secret: "cs_1_secret_x",
-                metadata: { buyerId: "buyer", cartId: "cart", sellerId: "seller", checkoutLockKey: "lock" },
+                status: config.status,
+                payment_status: config.paymentStatus,
+                client_secret: config.clientSecret,
+                metadata: {
+                  buyerId: "buyer",
+                  cartId: "cart",
+                  sellerId: config.sellerId,
+                  checkoutLockKey: `lock:${config.sellerId}`,
+                },
+                ...sessionOverrides,
               };
             },
           },
@@ -74,7 +160,15 @@ function resumeRoute({ retrieveFails = false } = {}) {
     "@/lib/cartOwnerAccess": {
       ownerCartForCheckoutResume: async () => ({
         id: "cart",
-        items: [{ listing: { sellerId: "seller", seller: { displayName: "Maker", userId: "maker" } } }],
+        items: configs.map((config) => ({
+          listing: {
+            sellerId: config.sellerId,
+            seller: {
+              displayName: config.sellerName,
+              userId: config.sellerUserId,
+            },
+          },
+        })),
       }),
     },
     "@/lib/checkoutStockReservationAuthority": {
@@ -91,11 +185,115 @@ function resumeRoute({ retrieveFails = false } = {}) {
     },
   };
   const exports = {};
-  vm.runInNewContext(compile(readFileSync(path, "utf8")), {
-    exports, Response, URL, Map, Set, Array, console,
-    require: (name) => dependencies[name] ?? stub(),
-  }, { filename: path });
-  return { state, get: (query = "") => exports.GET(new Request(`https://example.test/api/cart/checkout/resume${query}`)) };
+  vm.runInNewContext(
+    compile(readFileSync(path, "utf8")),
+    {
+      exports,
+      Response,
+      URL,
+      Map,
+      Set,
+      Array,
+      console,
+      require: (name) => dependencies[name] ?? stub(),
+    },
+    { filename: path },
+  );
+  return {
+    state,
+    get: (query = "") =>
+      exports.GET(
+        new Request(`https://example.test/api/cart/checkout/resume${query}`),
+      ),
+  };
+}
+
+function rollbackRoute(sessions) {
+  const path = "src/app/api/cart/checkout/rollback/route.ts";
+  const state = { expired: [], restored: [] };
+  class ZodError extends Error {}
+  const stringSchema = {
+    min() {
+      return this;
+    },
+  };
+  const arraySchema = {
+    min() {
+      return this;
+    },
+    max() {
+      return this;
+    },
+  };
+  const z = {
+    ZodError,
+    string: () => stringSchema,
+    array: () => arraySchema,
+    object: () => ({ parse: (value) => value }),
+  };
+  const stub = () =>
+    new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
+  const dependencies = {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+    "@sentry/nextjs": { captureException() {} },
+    zod: { z },
+    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
+    "@/lib/ratelimit": {
+      cartMutationRatelimit: {},
+      safeRateLimit: async () => ({ success: true }),
+      rateLimitResponse: () => Response.json({}, { status: 429 }),
+    },
+    "@/lib/stripe": {
+      stripe: {
+        checkout: {
+          sessions: {
+            retrieve: async (id) => sessions[id],
+            expire: async (id) => state.expired.push(id),
+          },
+        },
+      },
+    },
+    "@/lib/checkoutStockRestore": {
+      restoreBuyerExpiredCheckoutStockOnce: async ({ sessionId }) =>
+        state.restored.push(sessionId),
+    },
+    "@/lib/requestBody": {
+      readBoundedJson: async () => ({ sessionIds: Object.keys(sessions) }),
+      isRequestBodyTooLargeError: () => false,
+      isInvalidJsonBodyError: () => false,
+    },
+    "@/lib/requestOriginGuard": {
+      getExplicitCrossOriginPostRejection: () => null,
+    },
+    "@/lib/privateResponse": {
+      privateJson: (body, init) => Response.json(body, init),
+      privateResponse: (response) => response,
+    },
+    "@/lib/httpStatus": { HTTP_STATUS },
+  };
+  const exports = {};
+  vm.runInNewContext(
+    compile(readFileSync(path, "utf8")),
+    {
+      exports,
+      Response,
+      Request,
+      Set,
+      Array,
+      console,
+      require: (name) => dependencies[name] ?? stub(),
+    },
+    { filename: path },
+  );
+  return {
+    state,
+    post: () =>
+      exports.POST(
+        new Request("https://example.test/api/cart/checkout/rollback", {
+          method: "POST",
+        }),
+      ),
+  };
 }
 
 test("the cart's question on load spends no checkout attempts and looks up no finished sessions", async () => {
@@ -104,7 +302,10 @@ test("the cart's question on load spends no checkout attempts and looks up no fi
   assert.equal(response.status, 200);
   assert.deepEqual(subject.state.limiters, ["read"]);
   assert.equal(subject.state.completedLookups, 0);
-  assert.deepEqual(heldCheckoutFromResume(await response.json()), { sellerIds: ["seller"], sessionIds: ["cs_1"] });
+  assert.deepEqual(heldCheckoutFromResume(await response.json()), {
+    sellerIds: ["seller"],
+    sessionIds: ["cs_1"],
+  });
 });
 
 test("a slow or failing Stripe leaves the cart without the banner, not stuck", async () => {
@@ -125,13 +326,173 @@ test("resuming on the payment step keeps its checkout limit and the finished-ses
   assert.equal(subject.state.completedLookups, 1);
 });
 
+test("cart resume keeps complete-but-unpaid sessions processing instead of sending them to a receipt", async () => {
+  const subject = resumeRoute({
+    sessionOverrides: {
+      status: "complete",
+      payment_status: "unpaid",
+      client_secret: null,
+    },
+  });
+  const response = await subject.get("?open=1");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    clientSecrets: [],
+    completedSessionIds: [],
+    processingSessions: [{ sellerId: "seller", sessionId: "cs_1" }],
+    shippingAddress: null,
+  });
+});
+
+test("mixed cart resume preserves open, processing, and paid sessions without exposing payment secrets", async () => {
+  const subject = resumeRoute({
+    sessionConfigs: [
+      {
+        sellerId: "seller-open",
+        sellerName: "Open maker",
+        sellerUserId: "maker-open",
+        sessionId: "cs_open",
+        clientSecret: "cs_open_secret_x",
+        status: "open",
+        paymentStatus: "unpaid",
+      },
+      {
+        sellerId: "seller-processing",
+        sellerName: "Processing maker",
+        sellerUserId: "maker-processing",
+        sessionId: "cs_processing",
+        clientSecret: "cs_processing_secret_x",
+        status: "complete",
+        paymentStatus: "unpaid",
+      },
+      {
+        sellerId: "seller-paid",
+        sellerName: "Paid maker",
+        sellerUserId: "maker-paid",
+        sessionId: "cs_paid",
+        clientSecret: "cs_paid_secret_x",
+        status: "complete",
+        paymentStatus: "paid",
+      },
+    ],
+  });
+  const response = await subject.get("?open=1");
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.deepEqual(payload, {
+    clientSecrets: [
+      {
+        sellerId: "seller-open",
+        sellerName: "Open maker",
+        secret: "cs_open_secret_x",
+        sessionId: "cs_open",
+      },
+    ],
+    completedSessionIds: ["cs_paid"],
+    processingSessions: [
+      { sellerId: "seller-processing", sessionId: "cs_processing" },
+    ],
+    shippingAddress: null,
+  });
+
+  const calls = [];
+  const scope = {
+    setResumingCheckout() {},
+    setError() {},
+    setNeedsSignIn() {},
+    setShippingAddress() {},
+    setClientSecrets: (value) => calls.push(["secrets", value]),
+    setCurrentPaymentIndex() {},
+    setCompletedSessionIds: (value) => calls.push(["completed", [...value]]),
+    clearCompletedCheckoutSessions() {},
+    setStep: (value) => calls.push(["step", value]),
+    setHeldCheckout: (value) => calls.push(["held", value]),
+    replaceWithCompletedCheckout: (value) => calls.push(["receipt", value]),
+    router: { replace: (url) => calls.push(["replace", url]) },
+    fetch: async () => ({ status: 200, ok: true, json: async () => payload }),
+  };
+  const names = Object.keys(scope);
+  const resume = new Function(
+    ...names,
+    `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
+  )(...names.map((name) => scope[name]));
+  assert.equal(await resume(new AbortController().signal), "processing");
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "held"),
+    [
+      "held",
+      {
+        sellerIds: ["seller-open", "seller-processing"],
+        sessionIds: ["cs_open", "cs_processing"],
+        cleanupOnly: true,
+        processing: true,
+      },
+    ],
+  );
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "secrets"),
+    ["secrets", []],
+  );
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "completed"),
+    ["completed", ["cs_paid"]],
+  );
+  assert.equal(
+    calls.some(([kind]) => kind === "receipt"),
+    false,
+  );
+});
+
+test("rollback refuses paid, completed, and otherwise non-restorable sessions with precise reasons", async () => {
+  const subject = rollbackRoute({
+    cs_paid: {
+      status: "open",
+      payment_status: "paid",
+      metadata: { buyerId: "buyer" },
+    },
+    cs_completed: {
+      status: "complete",
+      payment_status: "unpaid",
+      metadata: { buyerId: "buyer" },
+    },
+    cs_unknown: {
+      status: null,
+      payment_status: "unpaid",
+      metadata: { buyerId: "buyer" },
+    },
+  });
+  const response = await subject.post();
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: false,
+    results: [
+      { sessionId: "cs_paid", status: "failed", reason: "already_paid" },
+      {
+        sessionId: "cs_completed",
+        status: "failed",
+        reason: "already_completed",
+      },
+      { sessionId: "cs_unknown", status: "failed", reason: "not_restorable" },
+    ],
+  });
+  assert.deepEqual(subject.state.expired, []);
+  assert.deepEqual(subject.state.restored, []);
+});
+
 function cartPageFunction(name) {
   const path = "src/app/cart/page.tsx";
   const text = readFileSync(path, "utf8");
-  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const sf = ts.createSourceFile(
+    path,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
   let found = null;
   const visit = (node) => {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === name) found = node.getText(sf);
+    if (ts.isFunctionDeclaration(node) && node.name?.text === name)
+      found = node.getText(sf);
     ts.forEachChild(node, visit);
   };
   visit(sf);
@@ -139,18 +500,843 @@ function cartPageFunction(name) {
   return found;
 }
 
+test("a stale checkout resume clears its held controls and explains how to restart", async () => {
+  const calls = [];
+  const scope = {
+    setResumingCheckout() {},
+    setError: (value) => calls.push(["error", value]),
+    setNeedsSignIn() {},
+    clearCartSessionStorage() {},
+    clearCartGiftNotes() {},
+    clearCompletedCheckoutSessions: () => calls.push(["clearCompleted"]),
+    setShippingAddress() {},
+    setClientSecrets: (value) => calls.push(["secrets", value]),
+    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
+    setCompletedSessionIds() {},
+    setStep: (value) => calls.push(["step", value]),
+    setHeldCheckout: (value) => calls.push(["setHeld", value]),
+    replaceWithCompletedCheckout() {},
+    router: { replace: (url) => calls.push(["replace", url]) },
+    fetch: async () => ({
+      status: 200,
+      ok: true,
+      json: async () => ({
+        shippingAddress: null,
+        clientSecrets: [],
+        completedSessionIds: [],
+      }),
+    }),
+  };
+  const names = Object.keys(scope);
+  const resume = new Function(
+    ...names,
+    `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
+  )(...names.map((name) => scope[name]));
+  assert.equal(await resume(new AbortController().signal), "absent");
+  assert.deepEqual(
+    calls.filter(([kind]) =>
+      [
+        "setHeld",
+        "secrets",
+        "index",
+        "clearCompleted",
+        "step",
+        "replace",
+      ].includes(kind),
+    ),
+    [
+      ["setHeld", null],
+      ["secrets", []],
+      ["index", 0],
+      ["clearCompleted"],
+      ["step", "review"],
+      ["replace", "/cart"],
+    ],
+  );
+  assert.match(
+    calls.filter(([kind]) => kind === "error").at(-1)[1],
+    /no longer available/i,
+  );
+});
+
+test("an open checkout without delivery details becomes cleanup-only", async () => {
+  const calls = [];
+  const scope = {
+    setResumingCheckout() {},
+    setError: (value) => calls.push(["error", value]),
+    setNeedsSignIn() {},
+    setShippingAddress() {},
+    setClientSecrets: (value) => calls.push(["secrets", value]),
+    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
+    setCompletedSessionIds: (value) => calls.push(["completed", [...value]]),
+    clearCompletedCheckoutSessions() {},
+    setStep: (value) => calls.push(["step", value]),
+    setHeldCheckout: (value) => calls.push(["held", value]),
+    replaceWithCompletedCheckout() {},
+    router: { replace: (url) => calls.push(["replace", url]) },
+    fetch: async () => ({
+      status: 200,
+      ok: true,
+      json: async () => ({
+        shippingAddress: null,
+        clientSecrets: [
+          {
+            sellerId: "seller",
+            sessionId: "cs_open",
+            secret: "secret",
+            sellerName: "Maker",
+          },
+        ],
+        completedSessionIds: [],
+      }),
+    }),
+  };
+  const names = Object.keys(scope);
+  const resume = new Function(
+    ...names,
+    `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
+  )(...names.map((name) => scope[name]));
+  assert.equal(await resume(new AbortController().signal), "cleanup");
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "held"),
+    [
+      "held",
+      {
+        sellerIds: ["seller"],
+        sessionIds: ["cs_open"],
+        cleanupOnly: true,
+      },
+    ],
+  );
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "secrets"),
+    ["secrets", []],
+  );
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "step"),
+    ["step", "review"],
+  );
+  assert.match(
+    calls.filter(([kind]) => kind === "error").at(-1)[1],
+    /cancel it/i,
+  );
+});
+
+test("a complete-but-unpaid checkout becomes a non-cancellable processing hold", async () => {
+  const calls = [];
+  const scope = {
+    setResumingCheckout() {},
+    setError: (value) => calls.push(["error", value]),
+    setNeedsSignIn() {},
+    setShippingAddress() {},
+    setClientSecrets: (value) => calls.push(["secrets", value]),
+    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
+    setCompletedSessionIds: (value) => calls.push(["completed", [...value]]),
+    clearCompletedCheckoutSessions() {},
+    setStep: (value) => calls.push(["step", value]),
+    setHeldCheckout: (value) => calls.push(["held", value]),
+    replaceWithCompletedCheckout: (value) => calls.push(["receipt", value]),
+    router: { replace: (url) => calls.push(["replace", url]) },
+    fetch: async () => ({
+      status: 200,
+      ok: true,
+      json: async () => ({
+        shippingAddress: null,
+        clientSecrets: [],
+        completedSessionIds: [],
+        processingSessions: [
+          { sellerId: "seller", sessionId: "cs_processing" },
+        ],
+      }),
+    }),
+  };
+  const names = Object.keys(scope);
+  const resume = new Function(
+    ...names,
+    `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
+  )(...names.map((name) => scope[name]));
+  assert.equal(await resume(new AbortController().signal), "processing");
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "held"),
+    [
+      "held",
+      {
+        sellerIds: ["seller"],
+        sessionIds: ["cs_processing"],
+        cleanupOnly: true,
+        processing: true,
+      },
+    ],
+  );
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "secrets"),
+    ["secrets", []],
+  );
+  assert.equal(
+    calls.some(([kind]) => kind === "receipt"),
+    false,
+  );
+});
+
+test("malformed resume entries never reach the payment panel", async () => {
+  const calls = [];
+  const scope = {
+    setResumingCheckout() {},
+    setError: (value) => calls.push(["error", value]),
+    setNeedsSignIn() {},
+    setShippingAddress() {},
+    setClientSecrets: (value) => calls.push(["secrets", value]),
+    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
+    setCompletedSessionIds() {},
+    clearCompletedCheckoutSessions: () => calls.push(["clearCompleted"]),
+    setStep: (value) => calls.push(["step", value]),
+    setHeldCheckout: (value) => calls.push(["held", value]),
+    replaceWithCompletedCheckout() {},
+    router: { replace: (url) => calls.push(["replace", url]) },
+    fetch: async () => ({
+      status: 200,
+      ok: true,
+      json: async () => ({
+        shippingAddress: { line1: "1 Main" },
+        clientSecrets: [{ sellerId: "seller" }, null],
+        completedSessionIds: [null, ""],
+      }),
+    }),
+  };
+  const names = Object.keys(scope);
+  const resume = new Function(
+    ...names,
+    `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
+  )(...names.map((name) => scope[name]));
+  assert.equal(await resume(new AbortController().signal), "absent");
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "secrets"),
+    ["secrets", []],
+  );
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "step"),
+    ["step", "review"],
+  );
+  assert.equal(
+    calls.some(([kind, value]) => kind === "step" && value === "payment"),
+    false,
+  );
+});
+
+test("rollback result parsing separates payable, retryable, completed, and terminal sessions", async () => {
+  const scope = {
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({
+        ok: false,
+        results: [
+          { sessionId: "cs_expired", status: "restored" },
+          { sessionId: "cs_live", status: "failed", reason: "expire_failed" },
+          {
+            sessionId: "cs_retrieve",
+            status: "failed",
+            reason: "retrieve_failed",
+          },
+          {
+            sessionId: "cs_restore",
+            status: "failed",
+            reason: "restore_failed",
+          },
+          { sessionId: "cs_paid", status: "failed", reason: "already_paid" },
+          {
+            sessionId: "cs_completed",
+            status: "failed",
+            reason: "already_completed",
+          },
+          {
+            sessionId: "cs_terminal",
+            status: "failed",
+            reason: "not_restorable",
+          },
+          { sessionId: "cs_hidden", status: "failed", reason: "not_found" },
+          {
+            sessionId: "cs_unknown",
+            status: "failed",
+            reason: "future_reason",
+          },
+        ],
+      }),
+    }),
+  };
+  const names = Object.keys(scope);
+  const rollback = new Function(
+    ...names,
+    `${compile(cartPageFunction("rollbackCheckoutSessions"))}; return rollbackCheckoutSessions;`,
+  )(...names.map((name) => scope[name]));
+  assert.deepEqual(
+    await rollback([
+      "cs_expired",
+      "cs_live",
+      "cs_retrieve",
+      "cs_restore",
+      "cs_paid",
+      "cs_completed",
+      "cs_terminal",
+      "cs_hidden",
+      "cs_unknown",
+      "cs_missing",
+    ]),
+    {
+      ok: false,
+      openSessionIds: [],
+      retrySessionIds: [
+        "cs_live",
+        "cs_retrieve",
+        "cs_restore",
+        "cs_unknown",
+        "cs_missing",
+      ],
+      completedSessionIds: ["cs_paid"],
+      processingSessionIds: ["cs_completed"],
+    },
+  );
+});
+
+test("rollback chunks carts with more sessions than the bounded server request", async () => {
+  const batches = [];
+  const scope = {
+    fetch: async (_url, init) => {
+      const { sessionIds } = JSON.parse(init.body);
+      batches.push(sessionIds);
+      return {
+        ok: true,
+        json: async () => ({
+          results: sessionIds.map((sessionId) => ({
+            sessionId,
+            status: "restored",
+          })),
+        }),
+      };
+    },
+  };
+  const names = Object.keys(scope);
+  const rollback = new Function(
+    ...names,
+    `${compile(cartPageFunction("rollbackCheckoutSessions"))}; return rollbackCheckoutSessions;`,
+  )(...names.map((name) => scope[name]));
+  const sessionIds = Array.from({ length: 45 }, (_, index) => `cs_${index}`);
+  assert.deepEqual(await rollback(sessionIds), {
+    ok: true,
+    openSessionIds: [],
+    retrySessionIds: [],
+    completedSessionIds: [],
+    processingSessionIds: [],
+  });
+  assert.deepEqual(
+    batches.map((batch) => batch.length),
+    [20, 20, 5],
+  );
+  assert.deepEqual(batches.flat(), sessionIds);
+});
+
+test("rollback chunk aggregation preserves mixed outcomes when another batch is malformed", async () => {
+  const sessionIds = Array.from({ length: 25 }, (_, index) => `cs_${index}`);
+  let requestIndex = 0;
+  const scope = {
+    fetch: async () => {
+      requestIndex += 1;
+      if (requestIndex === 1) {
+        return { ok: true, json: async () => ({ results: "malformed" }) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          results: [
+            { sessionId: "cs_20", status: "restored" },
+            { sessionId: "cs_21", status: "failed", reason: "already_paid" },
+            {
+              sessionId: "cs_22",
+              status: "failed",
+              reason: "already_completed",
+            },
+            {
+              sessionId: "cs_23",
+              status: "failed",
+              reason: "retrieve_failed",
+            },
+          ],
+        }),
+      };
+    },
+  };
+  const names = Object.keys(scope);
+  const rollback = new Function(
+    ...names,
+    `${compile(cartPageFunction("rollbackCheckoutSessions"))}; return rollbackCheckoutSessions;`,
+  )(...names.map((name) => scope[name]));
+  assert.deepEqual(await rollback(sessionIds), {
+    ok: false,
+    openSessionIds: [],
+    retrySessionIds: [...sessionIds.slice(0, 20), "cs_23", "cs_24"],
+    completedSessionIds: ["cs_21"],
+    processingSessionIds: ["cs_22"],
+  });
+});
+
+function runFailedRollbackRecovery(rollback, attemptedSecrets) {
+  const calls = [];
+  let completed = new Set();
+  const scope = {
+    setCompletedSessionIds: (update) => {
+      completed = typeof update === "function" ? update(completed) : update;
+      calls.push(["completed", [...completed]]);
+    },
+    setHeldCheckout: (value) => calls.push(["held", value]),
+    setClientSecrets: (value) => calls.push(["secrets", value]),
+    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
+    setStep: (value) => calls.push(["step", value]),
+    router: { replace: (url) => calls.push(["replace", url]) },
+    replaceWithCompletedCheckout: (ids) => calls.push(["receipt", ids]),
+  };
+  const names = Object.keys(scope);
+  const recover = new Function(
+    ...names,
+    `${compile(cartPageFunction("applyFailedRollbackRecovery"))}; return applyFailedRollbackRecovery;`,
+  )(...names.map((name) => scope[name]));
+  return { result: recover(rollback, attemptedSecrets), calls };
+}
+
+test("rollback recovery never renders retry-only sessions as payable or loses mixed state", () => {
+  const secrets = [
+    {
+      sellerId: "open-seller",
+      sessionId: "cs_open",
+      secret: "open",
+      sellerName: "Open",
+    },
+    {
+      sellerId: "retry-seller",
+      sessionId: "cs_retry",
+      secret: "retry",
+      sellerName: "Retry",
+    },
+  ];
+  const mixed = runFailedRollbackRecovery(
+    {
+      ok: false,
+      openSessionIds: ["cs_open"],
+      retrySessionIds: ["cs_open", "cs_retry"],
+      completedSessionIds: ["cs_paid"],
+      processingSessionIds: [],
+    },
+    secrets,
+  );
+  assert.equal(mixed.result, "retry");
+  assert.deepEqual(
+    mixed.calls.find(([kind]) => kind === "completed"),
+    ["completed", ["cs_paid"]],
+  );
+  assert.deepEqual(
+    mixed.calls.find(([kind]) => kind === "held"),
+    [
+      "held",
+      {
+        sellerIds: ["open-seller", "retry-seller"],
+        sessionIds: ["cs_open", "cs_retry"],
+        cleanupOnly: true,
+      },
+    ],
+  );
+  assert.deepEqual(
+    mixed.calls.find(([kind]) => kind === "secrets"),
+    ["secrets", []],
+  );
+  assert.equal(
+    mixed.calls.some(([kind]) => kind === "receipt"),
+    false,
+  );
+
+  const processing = runFailedRollbackRecovery(
+    {
+      ok: false,
+      openSessionIds: ["cs_open"],
+      retrySessionIds: ["cs_retry"],
+      completedSessionIds: ["cs_paid"],
+      processingSessionIds: ["cs_processing"],
+    },
+    [
+      ...secrets,
+      {
+        sellerId: "processing-seller",
+        sessionId: "cs_processing",
+        secret: "stale-processing-secret",
+        sellerName: "Processing",
+      },
+    ],
+  );
+  assert.equal(processing.result, "processing");
+  assert.deepEqual(
+    processing.calls.find(([kind]) => kind === "held"),
+    [
+      "held",
+      {
+        sellerIds: ["open-seller", "retry-seller", "processing-seller"],
+        sessionIds: ["cs_open", "cs_retry", "cs_processing"],
+        cleanupOnly: true,
+        processing: true,
+      },
+    ],
+  );
+  assert.deepEqual(
+    processing.calls.find(([kind]) => kind === "secrets"),
+    ["secrets", []],
+  );
+  assert.equal(
+    processing.calls.some(([kind]) => kind === "receipt"),
+    false,
+  );
+
+  const open = runFailedRollbackRecovery(
+    {
+      ok: false,
+      openSessionIds: ["cs_open"],
+      retrySessionIds: ["cs_open"],
+      completedSessionIds: [],
+      processingSessionIds: [],
+    },
+    secrets.slice(0, 1),
+  );
+  assert.equal(open.result, "payment");
+  assert.deepEqual(
+    open.calls.find(([kind]) => kind === "secrets"),
+    ["secrets", secrets.slice(0, 1)],
+  );
+  assert.deepEqual(
+    open.calls.find(([kind]) => kind === "step"),
+    ["step", "payment"],
+  );
+
+  const completed = runFailedRollbackRecovery(
+    {
+      ok: false,
+      openSessionIds: [],
+      retrySessionIds: [],
+      completedSessionIds: ["cs_paid"],
+      processingSessionIds: [],
+    },
+    [],
+  );
+  assert.equal(completed.result, "completed");
+  assert.deepEqual(
+    completed.calls.find(([kind]) => kind === "receipt"),
+    ["receipt", ["cs_paid"]],
+  );
+
+  const terminal = runFailedRollbackRecovery(
+    {
+      ok: false,
+      openSessionIds: [],
+      retrySessionIds: [],
+      completedSessionIds: [],
+      processingSessionIds: [],
+    },
+    [],
+  );
+  assert.equal(terminal.result, "cleared");
+  assert.deepEqual(
+    terminal.calls.find(([kind]) => kind === "held"),
+    ["held", null],
+  );
+  assert.deepEqual(
+    terminal.calls.find(([kind]) => kind === "step"),
+    ["step", "review"],
+  );
+});
+
+test("a mixed rollback after partial checkout creation preserves only live payment recovery", async () => {
+  const calls = [];
+  const responses = [
+    {
+      ok: true,
+      json: async () => ({
+        clientSecret: "cs_first_secret_x",
+        sessionId: "cs_first",
+      }),
+    },
+    {
+      ok: true,
+      json: async () => ({
+        clientSecret: "cs_second_secret_x",
+        sessionId: "cs_second",
+      }),
+    },
+    {
+      ok: false,
+      json: async () => ({ error: "Third seller is unavailable" }),
+    },
+  ];
+  const scope = {
+    shippingAddress: { line1: "1 Main" },
+    hasBlockingCartChange: false,
+    groups: [
+      {
+        sellerId: "first",
+        sellerName: "First maker",
+        items: [{ listing: {} }],
+      },
+      {
+        sellerId: "second",
+        sellerName: "Second maker",
+        items: [{ listing: {} }],
+      },
+      {
+        sellerId: "third",
+        sellerName: "Third maker",
+        items: [{ listing: {} }],
+      },
+    ],
+    selectedRates: {
+      first: { id: "rate_1" },
+      second: { id: "rate_2" },
+      third: { id: "rate_3" },
+    },
+    giftBySeller: {},
+    setError: (value) => calls.push(["error", value]),
+    setStep: (value) => calls.push(["step", value]),
+    router: { replace: (url) => calls.push(["replace", url]) },
+    setCreatingSession() {},
+    clearCompletedCheckoutSessions: () => calls.push(["clearCompleted"]),
+    newCheckoutGroupId: () => "group",
+    effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: false }),
+    fetch: async () => responses.shift(),
+    sessionIdFromClientSecret: () => null,
+    load: async () => {},
+    clearCartSessionStorage: () => calls.push(["clearStorage"]),
+    setSelectedRates() {},
+    setClientSecrets: (value) => calls.push(["secrets", value]),
+    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
+    rollbackCheckoutSessions: async (ids) => {
+      calls.push(["rollback", ids]);
+      return {
+        ok: false,
+        openSessionIds: ["cs_second"],
+        retrySessionIds: ["cs_second"],
+        completedSessionIds: [],
+        processingSessionIds: [],
+      };
+    },
+    applyFailedRollbackRecovery: (rollback, attemptedSecrets) => {
+      calls.push(["recovery", rollback, attemptedSecrets]);
+      return "payment";
+    },
+  };
+  const names = Object.keys(scope);
+  const proceed = new Function(
+    ...names,
+    `${compile(cartPageFunction("handleProceedToPayment"))}; return handleProceedToPayment;`,
+  )(...names.map((name) => scope[name]));
+  await proceed();
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "rollback"),
+    ["rollback", ["cs_first", "cs_second"]],
+  );
+  assert.equal(
+    calls.some(([kind]) => kind === "clearStorage"),
+    false,
+  );
+  assert.deepEqual(
+    calls
+      .find(([kind]) => kind === "recovery")?.[2]
+      .map((entry) => entry.sessionId),
+    ["cs_first", "cs_second"],
+  );
+  assert.match(
+    calls.filter(([kind]) => kind === "error").at(-1)[1],
+    /still open/i,
+  );
+});
+
+test("Back from payment removes released sessions and keeps the failed live checkout visible", async () => {
+  const calls = [];
+  const originalSecrets = [
+    { sessionId: "cs_expired" },
+    { sessionId: "cs_open" },
+  ];
+  const scope = {
+    rollingBackCheckout: false,
+    completedSessionIds: new Set(),
+    clientSecrets: originalSecrets,
+    setError: (value) => calls.push(["error", value]),
+    setRollingBackCheckout: (value) => calls.push(["rolling", value]),
+    rollbackCheckoutSessions: async (ids) => {
+      calls.push(["rollback", ids]);
+      return {
+        ok: false,
+        openSessionIds: ["cs_open"],
+        retrySessionIds: ["cs_open"],
+        completedSessionIds: [],
+        processingSessionIds: [],
+      };
+    },
+    applyFailedRollbackRecovery: (rollback, attemptedSecrets) => {
+      calls.push(["recovery", rollback, attemptedSecrets]);
+      return "payment";
+    },
+    clearCartSessionStorage: () => calls.push(["clearStorage"]),
+    setClientSecrets: (update) =>
+      calls.push(["secrets", update(originalSecrets)]),
+    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
+    clearCompletedCheckoutSessions() {},
+    setStep: (value) => calls.push(["step", value]),
+    router: { replace: (url) => calls.push(["replace", url]) },
+  };
+  const names = Object.keys(scope);
+  const back = new Function(
+    ...names,
+    `${compile(cartPageFunction("handleReturnToShippingFromPayment"))}; return handleReturnToShippingFromPayment;`,
+  )(...names.map((name) => scope[name]));
+  await back();
+  assert.deepEqual(
+    calls.filter(([kind]) => kind === "rolling"),
+    [
+      ["rolling", true],
+      ["rolling", false],
+    ],
+  );
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "rollback"),
+    ["rollback", ["cs_expired", "cs_open"]],
+  );
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "recovery")?.[2],
+    originalSecrets,
+  );
+  assert.match(
+    calls.filter(([kind]) => kind === "error").at(-1)[1],
+    /still open/i,
+  );
+  assert.equal(
+    calls.some(([kind]) => kind === "clearStorage"),
+    false,
+  );
+  assert.equal(
+    calls.some(([kind]) => kind === "step"),
+    false,
+  );
+  assert.equal(
+    calls.some(([kind]) => kind === "replace"),
+    false,
+  );
+});
+
+test("cleanup completion preserves every previously completed session on the receipt", async () => {
+  const calls = [];
+  const scope = {
+    heldCheckout: {
+      sellerIds: ["seller"],
+      sessionIds: ["cs_retry"],
+      cleanupOnly: true,
+    },
+    cancellingHeldCheckout: false,
+    completedSessionIds: new Set(["cs_paid"]),
+    setCancellingHeldCheckout: (value) => calls.push(["cancelling", value]),
+    setError() {},
+    rollbackCheckoutSessions: async () => ({
+      ok: false,
+      openSessionIds: [],
+      retrySessionIds: [],
+      completedSessionIds: ["cs_new"],
+      processingSessionIds: [],
+    }),
+    setCompletedSessionIds: (value) => calls.push(["completed", [...value]]),
+    replaceWithCompletedCheckout: (ids) => calls.push(["receipt", ids]),
+    setHeldCheckout: (value) => calls.push(["held", value]),
+    load: async () => calls.push(["load"]),
+    notifyCartUpdated: () => calls.push(["notify"]),
+  };
+  const names = Object.keys(scope);
+  const cancel = new Function(
+    ...names,
+    `${compile(cartPageFunction("cancelHeldCheckout"))}; return cancelHeldCheckout;`,
+  )(...names.map((name) => scope[name]));
+  await cancel();
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "receipt"),
+    ["receipt", ["cs_paid", "cs_new"]],
+  );
+  assert.equal(
+    calls.some(([kind]) => kind === "load"),
+    false,
+  );
+  assert.deepEqual(
+    calls.filter(([kind]) => kind === "cancelling"),
+    [
+      ["cancelling", true],
+      ["cancelling", false],
+    ],
+  );
+});
+
+test("a Cancel race keeps complete-but-unpaid checkout processing and non-cancellable", async () => {
+  const calls = [];
+  const heldCheckout = {
+    sellerIds: ["seller"],
+    sessionIds: ["cs_processing"],
+  };
+  const scope = {
+    heldCheckout,
+    cancellingHeldCheckout: false,
+    completedSessionIds: new Set(),
+    setCancellingHeldCheckout: (value) => calls.push(["cancelling", value]),
+    setError: (value) => calls.push(["error", value]),
+    rollbackCheckoutSessions: async () => ({
+      ok: false,
+      openSessionIds: [],
+      retrySessionIds: [],
+      completedSessionIds: [],
+      processingSessionIds: ["cs_processing"],
+    }),
+    setCompletedSessionIds: (value) => calls.push(["completed", [...value]]),
+    replaceWithCompletedCheckout: (ids) => calls.push(["receipt", ids]),
+    setHeldCheckout: (value) => calls.push(["held", value]),
+    load: async () => calls.push(["load"]),
+    notifyCartUpdated: () => calls.push(["notify"]),
+  };
+  const names = Object.keys(scope);
+  const cancel = new Function(
+    ...names,
+    `${compile(cartPageFunction("cancelHeldCheckout"))}; return cancelHeldCheckout;`,
+  )(...names.map((name) => scope[name]));
+  await cancel();
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "held"),
+    ["held", { ...heldCheckout, cleanupOnly: true, processing: true }],
+  );
+  assert.match(
+    calls.filter(([kind]) => kind === "error").at(-1)[1],
+    /still processing/i,
+  );
+  assert.equal(
+    calls.some(([kind]) => ["receipt", "load", "notify"].includes(kind)),
+    false,
+  );
+});
+
 test("changing a held line releases the hold before the server judges the change", async () => {
   const calls = [];
   const scope = {
     needsSignIn: false,
     heldCheckout: { sellerIds: ["seller"], sessionIds: ["cs_1"] },
+    completedSessionIds: new Set(),
     setError() {},
     setPendingQuantities() {},
     setHeldCheckout: (value) => calls.push(["setHeld", value]),
     rollbackCheckoutSessions: async (ids) => {
       calls.push(["rollback", ids]);
-      return true;
+      return {
+        ok: true,
+        openSessionIds: [],
+        retrySessionIds: [],
+        completedSessionIds: [],
+        processingSessionIds: [],
+      };
     },
+    replaceWithCompletedCheckout() {},
     fetch: async (url) => {
       calls.push(["update", url]);
       return { ok: true, json: async () => ({}) };
@@ -164,13 +1350,67 @@ test("changing a held line releases the hold before the server judges the change
     clearCompletedCheckoutSessions() {},
   };
   const names = Object.keys(scope);
-  const setQuantity = new Function(...names, `${compile(cartPageFunction("setQuantity"))}; return setQuantity;`)(
-    ...names.map((name) => scope[name]),
-  );
+  const setQuantity = new Function(
+    ...names,
+    `${compile(cartPageFunction("setQuantity"))}; return setQuantity;`,
+  )(...names.map((name) => scope[name]));
   assert.equal(await setQuantity("line", 0), true);
   assert.deepEqual(calls[0], ["rollback", ["cs_1"]]);
   assert.deepEqual(calls[1], ["setHeld", null]);
   assert.deepEqual(calls[2], ["update", "/api/cart/update"]);
+});
+
+test("a quantity-change race cannot mutate a cart while payment is processing", async () => {
+  const calls = [];
+  const heldCheckout = {
+    sellerIds: ["seller"],
+    sessionIds: ["cs_processing"],
+  };
+  const scope = {
+    needsSignIn: false,
+    heldCheckout,
+    completedSessionIds: new Set(),
+    setError: (value) => calls.push(["error", value]),
+    setPendingQuantities() {},
+    setHeldCheckout: (value) => calls.push(["held", value]),
+    rollbackCheckoutSessions: async () => ({
+      ok: false,
+      openSessionIds: [],
+      retrySessionIds: [],
+      completedSessionIds: [],
+      processingSessionIds: ["cs_processing"],
+    }),
+    replaceWithCompletedCheckout() {},
+    fetch: async (url) => {
+      calls.push(["update", url]);
+      return { ok: true, json: async () => ({}) };
+    },
+    load() {},
+    notifyCartUpdated() {},
+    clearCartSessionStorage() {},
+    setSelectedRates() {},
+    setClientSecrets() {},
+    setCurrentPaymentIndex() {},
+    clearCompletedCheckoutSessions() {},
+  };
+  const names = Object.keys(scope);
+  const setQuantity = new Function(
+    ...names,
+    `${compile(cartPageFunction("setQuantity"))}; return setQuantity;`,
+  )(...names.map((name) => scope[name]));
+  assert.equal(await setQuantity("line", 2), false);
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "held"),
+    ["held", { ...heldCheckout, cleanupOnly: true, processing: true }],
+  );
+  assert.equal(
+    calls.some(([kind]) => kind === "update"),
+    false,
+  );
+  assert.match(
+    calls.filter(([kind]) => kind === "error").at(-1)[1],
+    /still processing/i,
+  );
 });
 
 test("a finished checkout replaces the payment step, so Back can leave the receipt", async () => {
@@ -186,6 +1426,9 @@ test("a finished checkout replaces the payment step, so Back can leave the recei
     clearCartGiftNotes() {},
     setCompletedSessionIds() {},
     setStep() {},
+    setHeldCheckout() {},
+    clearCompletedCheckoutSessions() {},
+    replaceWithCompletedCheckout: (ids) => navigation.push(["receipt", ids]),
     router: {
       push: (url) => navigation.push(["push", url]),
       replace: (url) => navigation.push(["replace", url]),
@@ -194,7 +1437,7 @@ test("a finished checkout replaces the payment step, so Back can leave the recei
       status: 200,
       ok: true,
       json: async () => ({
-        shippingAddress: { line1: "1 Main" },
+        shippingAddress: null,
         clientSecrets: [],
         completedSessionIds: ["cs_done"],
       }),
@@ -205,23 +1448,36 @@ test("a finished checkout replaces the payment step, so Back can leave the recei
     ...names,
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
   )(...names.map((name) => scope[name]));
-  assert.equal(await resume(new AbortController().signal), true);
-  assert.deepEqual(navigation, [
-    ["replace", "/checkout/success?session_id=cs_done&session_ids=cs_done"],
-  ]);
+  assert.equal(await resume(new AbortController().signal), "resumed");
+  assert.deepEqual(navigation, [["receipt", ["cs_done"]]]);
 });
 
 test("accepting new prices ends a checkout built on the old ones, before the update", async () => {
   const calls = [];
   const scope = {
-    items: [{ id: "line", quantity: 1, priceChanged: true, variantUnavailable: false }],
+    items: [
+      {
+        id: "line",
+        quantity: 1,
+        priceChanged: true,
+        variantUnavailable: false,
+      },
+    ],
     heldCheckout: { sellerIds: ["seller"], sessionIds: ["cs_1"] },
+    completedSessionIds: new Set(),
     setError() {},
     setHeldCheckout: (value) => calls.push(["setHeld", value]),
     rollbackCheckoutSessions: async (ids) => {
       calls.push(["rollback", ids]);
-      return true;
+      return {
+        ok: true,
+        openSessionIds: [],
+        retrySessionIds: [],
+        completedSessionIds: [],
+        processingSessionIds: [],
+      };
     },
+    replaceWithCompletedCheckout() {},
     fetch: async (url) => {
       calls.push(["update", url]);
       return { ok: true, json: async () => ({}) };
@@ -244,6 +1500,65 @@ test("accepting new prices ends a checkout built on the old ones, before the upd
   assert.deepEqual(calls[2], ["update", "/api/cart/update"]);
 });
 
+test("a price-refresh race cannot mutate a cart while payment is processing", async () => {
+  const calls = [];
+  const heldCheckout = {
+    sellerIds: ["seller"],
+    sessionIds: ["cs_processing"],
+  };
+  const scope = {
+    items: [
+      {
+        id: "line",
+        quantity: 1,
+        priceChanged: true,
+        variantUnavailable: false,
+      },
+    ],
+    heldCheckout,
+    completedSessionIds: new Set(),
+    setError: (value) => calls.push(["error", value]),
+    setHeldCheckout: (value) => calls.push(["held", value]),
+    rollbackCheckoutSessions: async () => ({
+      ok: false,
+      openSessionIds: [],
+      retrySessionIds: [],
+      completedSessionIds: [],
+      processingSessionIds: ["cs_processing"],
+    }),
+    replaceWithCompletedCheckout() {},
+    fetch: async (url) => {
+      calls.push(["update", url]);
+      return { ok: true, json: async () => ({}) };
+    },
+    load() {},
+    notifyCartUpdated() {},
+    clearCartSessionStorage() {},
+    setSelectedRates() {},
+    setClientSecrets() {},
+    setCurrentPaymentIndex() {},
+    clearCompletedCheckoutSessions() {},
+  };
+  const names = Object.keys(scope);
+  const refresh = new Function(
+    ...names,
+    `${compile(cartPageFunction("refreshChangedPrices"))}; return refreshChangedPrices;`,
+  )(...names.map((name) => scope[name]));
+  await refresh();
+  assert.deepEqual(
+    calls.find(([kind]) => kind === "held"),
+    ["held", { ...heldCheckout, cleanupOnly: true, processing: true }],
+  );
+  assert.equal(
+    calls.some(([kind]) => kind === "update"),
+    false,
+  );
+  assert.match(
+    calls.filter(([kind]) => kind === "error").at(-1)[1],
+    /still processing/i,
+  );
+});
+
 test("a failed hold release keeps the hold visible and does not mutate the cart", async () => {
   const calls = [];
   const scope = {
@@ -254,7 +1569,13 @@ test("a failed hold release keeps the hold visible and does not mutate the cart"
     setHeldCheckout: (value) => calls.push(["setHeld", value]),
     rollbackCheckoutSessions: async (ids) => {
       calls.push(["rollback", ids]);
-      return false;
+      return {
+        ok: false,
+        openSessionIds: ids,
+        retrySessionIds: ids,
+        completedSessionIds: [],
+        processingSessionIds: [],
+      };
     },
     fetch: async (url) => {
       calls.push(["update", url]);
@@ -269,12 +1590,19 @@ test("a failed hold release keeps the hold visible and does not mutate the cart"
     clearCompletedCheckoutSessions() {},
   };
   const names = Object.keys(scope);
-  const setQuantity = new Function(...names, `${compile(cartPageFunction("setQuantity"))}; return setQuantity;`)(
-    ...names.map((name) => scope[name]),
-  );
+  const setQuantity = new Function(
+    ...names,
+    `${compile(cartPageFunction("setQuantity"))}; return setQuantity;`,
+  )(...names.map((name) => scope[name]));
   assert.equal(await setQuantity("line", 2), false);
   assert.deepEqual(calls[1], ["rollback", ["cs_1"]]);
-  assert.match(calls[2][1], /checkout is still open/i);
-  assert.equal(calls.some(([kind]) => kind === "update"), false);
-  assert.equal(calls.some(([kind]) => kind === "setHeld"), false);
+  assert.match(calls[2][1], /checkout may still be open/i);
+  assert.equal(
+    calls.some(([kind]) => kind === "update"),
+    false,
+  );
+  assert.equal(
+    calls.some(([kind]) => kind === "setHeld"),
+    false,
+  );
 });

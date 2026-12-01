@@ -1,8 +1,16 @@
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
-import { cartCheckoutLockKey, getCheckoutLock } from "@/lib/checkoutSessionLock";
+import {
+  cartCheckoutLockKey,
+  getCheckoutLock,
+} from "@/lib/checkoutSessionLock";
 import { stripe } from "@/lib/stripe";
-import { cartReadRatelimit, checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
+import {
+  cartReadRatelimit,
+  checkoutRatelimit,
+  rateLimitResponse,
+  safeRateLimit,
+} from "@/lib/ratelimit";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { HTTP_STATUS } from "@/lib/httpStatus";
@@ -22,7 +30,9 @@ type ResumedShippingAddress = {
   phone: string | null;
 };
 
-function shippingAddressFromMetadata(metadata: Record<string, string>): ResumedShippingAddress | null {
+function shippingAddressFromMetadata(
+  metadata: Record<string, string>,
+): ResumedShippingAddress | null {
   const name = metadata.quotedToName;
   const line1 = metadata.quotedToLine1;
   const city = metadata.quotedToCity;
@@ -43,13 +53,23 @@ function shippingAddressFromMetadata(metadata: Record<string, string>): ResumedS
 export async function GET(req: Request) {
   try {
     const { userId } = await auth();
-    if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    if (!userId)
+      return privateJson(
+        { error: "Sign in required" },
+        { status: HTTP_STATUS.UNAUTHORIZED },
+      );
 
     // The cart asks this on every load, so it must not spend checkout attempts
     // or look up finished sessions at Stripe.
     const openOnly = new URL(req.url).searchParams.get("open") === "1";
-    const { success, reset } = await safeRateLimit(openOnly ? cartReadRatelimit : checkoutRatelimit, userId);
-    if (!success) return privateResponse(rateLimitResponse(reset, "Too many checkout attempts."));
+    const { success, reset } = await safeRateLimit(
+      openOnly ? cartReadRatelimit : checkoutRatelimit,
+      userId,
+    );
+    if (!success)
+      return privateResponse(
+        rateLimitResponse(reset, "Too many checkout attempts."),
+      );
 
     const me = await ensureUserByClerkId(userId);
     const cart = await ownerCartForCheckoutResume(me.id);
@@ -74,6 +94,8 @@ export async function GET(req: Request) {
     }[] = [];
     const completedSessionIds: string[] = [];
     const completedSessionIdSet = new Set<string>();
+    const processingSessions: { sellerId: string; sessionId: string }[] = [];
+    const processingSessionIdSet = new Set<string>();
     let shippingAddress: ResumedShippingAddress | null = null;
     let activeCheckoutGroupId: string | null = null;
 
@@ -81,15 +103,22 @@ export async function GET(req: Request) {
       if (!cartId) continue;
       const checkoutLockKey = cartCheckoutLockKey(cartId, sellerId);
       const lock = await getCheckoutLock(checkoutLockKey);
-      if (lock?.state !== "ready" || !lock.sessionId || !lock.clientSecret) continue;
+      if (lock?.state !== "ready" || !lock.sessionId || !lock.clientSecret)
+        continue;
 
-      let session: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>;
+      let session: Awaited<
+        ReturnType<typeof stripe.checkout.sessions.retrieve>
+      >;
       try {
         // The cart waits for this on every load, so a slow Stripe must not stall it.
-        session = await stripe.checkout.sessions.retrieve(lock.sessionId, {}, {
-          timeout: 5_000,
-          maxNetworkRetries: 0,
-        });
+        session = await stripe.checkout.sessions.retrieve(
+          lock.sessionId,
+          {},
+          {
+            timeout: 5_000,
+            maxNetworkRetries: 0,
+          },
+        );
       } catch (error) {
         if (!openOnly) throw error;
         logServerError(error, {
@@ -109,21 +138,34 @@ export async function GET(req: Request) {
         continue;
       }
       if (metadata.checkoutGroupId) {
-        if (activeCheckoutGroupId && activeCheckoutGroupId !== metadata.checkoutGroupId) {
+        if (
+          activeCheckoutGroupId &&
+          activeCheckoutGroupId !== metadata.checkoutGroupId
+        ) {
           continue;
         }
         activeCheckoutGroupId = metadata.checkoutGroupId;
       }
-      if (session.payment_status === "paid" || session.status === "complete") {
+      if (session.payment_status === "paid") {
         completedSessionIds.push(session.id);
         completedSessionIdSet.add(session.id);
         shippingAddress ??= shippingAddressFromMetadata(metadata);
         continue;
       }
+      if (session.status === "complete") {
+        processingSessions.push({ sellerId, sessionId: session.id });
+        processingSessionIdSet.add(session.id);
+        shippingAddress ??= shippingAddressFromMetadata(metadata);
+        continue;
+      }
       if (blockedUserIds.has(seller.userId)) continue;
-      if (session.status !== "open" || session.payment_status !== "unpaid") continue;
+      if (session.status !== "open" || session.payment_status !== "unpaid")
+        continue;
 
-      const sessionClientSecret = typeof session.client_secret === "string" ? session.client_secret : lock.clientSecret;
+      const sessionClientSecret =
+        typeof session.client_secret === "string"
+          ? session.client_secret
+          : lock.clientSecret;
       if (!sessionClientSecret) continue;
 
       shippingAddress ??= shippingAddressFromMetadata(metadata);
@@ -135,21 +177,42 @@ export async function GET(req: Request) {
       });
     }
 
-    if (openOnly) return privateJson({ clientSecrets, completedSessionIds, shippingAddress });
+    if (openOnly) {
+      return privateJson({
+        clientSecrets,
+        completedSessionIds,
+        processingSessions,
+        shippingAddress,
+      });
+    }
 
-    const recentCompletedReservationRows = await resumeCheckoutStockReservations({
-      buyerId: me.id,
-      checkoutGroupId: activeCheckoutGroupId,
-    });
+    const recentCompletedReservationRows =
+      await resumeCheckoutStockReservations({
+        buyerId: me.id,
+        checkoutGroupId: activeCheckoutGroupId,
+      });
     const completedCheckoutGroupId =
-      activeCheckoutGroupId ?? recentCompletedReservationRows[0]?.checkoutGroupId ?? null;
-    const recentCompletedReservations = completedCheckoutGroupId ? recentCompletedReservationRows : [];
+      activeCheckoutGroupId ??
+      recentCompletedReservationRows[0]?.checkoutGroupId ??
+      null;
+    const recentCompletedReservations = completedCheckoutGroupId
+      ? recentCompletedReservationRows
+      : [];
 
     for (const reservation of recentCompletedReservations) {
-      if (!reservation.stripeSessionId || completedSessionIdSet.has(reservation.stripeSessionId)) continue;
-      let session: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>;
+      if (
+        !reservation.stripeSessionId ||
+        completedSessionIdSet.has(reservation.stripeSessionId) ||
+        processingSessionIdSet.has(reservation.stripeSessionId)
+      )
+        continue;
+      let session: Awaited<
+        ReturnType<typeof stripe.checkout.sessions.retrieve>
+      >;
       try {
-        session = await stripe.checkout.sessions.retrieve(reservation.stripeSessionId);
+        session = await stripe.checkout.sessions.retrieve(
+          reservation.stripeSessionId,
+        );
       } catch (error) {
         logServerError(error, {
           source: "cart_checkout_resume_completed_session_retrieve",
@@ -162,19 +225,50 @@ export async function GET(req: Request) {
       if (metadata.buyerId !== me.id) continue;
       if (!metadata.cartId) continue;
       if (cartId && metadata.cartId !== cartId) continue;
-      if (completedCheckoutGroupId && metadata.checkoutGroupId !== completedCheckoutGroupId) continue;
-      if (session.payment_status !== "paid" && session.status !== "complete") continue;
-      completedSessionIds.push(session.id);
-      completedSessionIdSet.add(session.id);
+      if (
+        completedCheckoutGroupId &&
+        metadata.checkoutGroupId !== completedCheckoutGroupId
+      )
+        continue;
+      if (session.payment_status === "paid") {
+        completedSessionIds.push(session.id);
+        completedSessionIdSet.add(session.id);
+      } else if (
+        session.status === "complete" &&
+        typeof metadata.sellerId === "string" &&
+        metadata.sellerId
+      ) {
+        processingSessions.push({
+          sellerId: metadata.sellerId,
+          sessionId: session.id,
+        });
+        processingSessionIdSet.add(session.id);
+      } else {
+        continue;
+      }
       shippingAddress ??= shippingAddressFromMetadata(metadata);
     }
 
-    return privateJson({ clientSecrets, completedSessionIds, shippingAddress });
+    return privateJson({
+      clientSecrets,
+      completedSessionIds,
+      processingSessions,
+      shippingAddress,
+    });
   } catch (err) {
     if (isAccountAccessError(err)) {
-      return privateJson({ error: err.message, code: err.code }, { status: err.status });
+      return privateJson(
+        { error: err.message, code: err.code },
+        { status: err.status },
+      );
     }
-    logServerError(err, { source: "cart_checkout_resume", tags: { route: "/api/cart/checkout/resume" } });
-    return privateJson({ error: "Server error" }, { status: HTTP_STATUS.INTERNAL_SERVER_ERROR });
+    logServerError(err, {
+      source: "cart_checkout_resume",
+      tags: { route: "/api/cart/checkout/resume" },
+    });
+    return privateJson(
+      { error: "Server error" },
+      { status: HTTP_STATUS.INTERNAL_SERVER_ERROR },
+    );
   }
 }

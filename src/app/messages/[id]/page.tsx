@@ -19,22 +19,12 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 import Link from "next/link";
 import ThreadCustomOrderButton from "@/components/ThreadCustomOrderButton";
 import BlockReportButton from "@/components/BlockReportButton";
-import { normalizeMessageAttachments } from "@/lib/messageAttachments";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
-import { isFirstPartyMediaUrlForUser } from "@/lib/urlValidation";
-import {
-  MESSAGE_ATTACHMENT_CONTENT_TYPES,
-  verifyFirstPartyUploadForPersistence,
-} from "@/lib/uploadPersistenceVerification";
 import { messagingUnavailableReason } from "@/lib/messageRecipientState";
 import { sanitizeText, truncateText } from "@/lib/sanitize";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { logServerError } from "@/lib/serverErrorLogger";
-import {
-  DirectUploadClaimError,
-  syncLegacyMessageDirectUploadReference,
-} from "@/lib/directUploadLifecycle";
 import {
   claimActorConversationMessageEmail,
   getActorConversation,
@@ -53,6 +43,7 @@ import {
   sellerParticipantConversationListingTarget,
 } from "@/lib/sellerProfilePublicAccess";
 import { messageRouteId } from "@/lib/messageInputState";
+import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
 
 export default async function ThreadPage({
   params,
@@ -168,12 +159,15 @@ export default async function ThreadPage({
     if (submittedContextListingId.length > 191) {
       return { ok: false, error: "The listing context is invalid." };
     }
-    const atts = normalizeMessageAttachments(
-      String(formData.get("attachments") ?? "[]"),
-      (url) => isFirstPartyMediaUrlForUser(url, userId, ["messageAny"]),
-    );
-    if (!body && atts.length === 0) {
-      return { ok: false, error: "Write a message or attach a file." };
+    const submittedAttachments = String(formData.get("attachments") ?? "").trim();
+    if (submittedAttachments && submittedAttachments !== "[]") {
+      return { ok: false, error: "Private message attachments are temporarily unavailable." };
+    }
+    if (isLegacyPublicAttachmentMessageBody(body)) {
+      return { ok: false, error: "Private message attachments are temporarily unavailable." };
+    }
+    if (!body) {
+      return { ok: false, error: "Write a message." };
     }
 
     // Profanity check (log-only)
@@ -211,98 +205,33 @@ export default async function ThreadPage({
       return { ok: false, error: "blocked" };
     }
 
-    if (atts.length > 0) {
-      const attachmentVerifications = await Promise.all(
-        atts.map((attachment) =>
-          verifyFirstPartyUploadForPersistence({
-            url: attachment.url,
-            endpoint: "messageAny",
-            clerkUserId: userId,
-            accountUserId: me.id,
-            allowedContentTypes: MESSAGE_ATTACHMENT_CONTENT_TYPES,
-          }),
-        ),
-      );
-      const failedAttachment = attachmentVerifications.find((result) => !result.ok);
-      if (failedAttachment && !failedAttachment.ok) {
-        return { ok: false, error: failedAttachment.error };
-      }
-    }
-
-    const hasMessageContent = atts.length > 0 || !!body;
-
     let committed: {
       recipientId: string;
       notificationMessageId: string;
     };
     try {
       committed = await prisma.$transaction(async (tx) => {
-        let notificationMessageId: string | null = null;
-
-        // 1) attachments -> each as its own message (JSON payload in body)
-        for (const a of atts) {
-          const payload = JSON.stringify({
-            kind: "file",
-            url: a.url,
-            name: a.name,
-            type: a.type,
-          });
-          const createdAttachment = await sendActorOrdinaryMessage(
-            me.id,
-            id,
-            {
-              body: payload,
-              kind: "file",
-              contextListingId: submittedContextListingId || null,
-            },
-            tx,
+        const createdText = await sendActorOrdinaryMessage(
+          me.id,
+          id,
+          {
+            body,
+            kind: null,
+            contextListingId: submittedContextListingId || null,
+          },
+          tx,
+        );
+        if (createdText.recipientId !== recipientId) {
+          throw new TypeError(
+            "ordinary-message write RPC changed the validated recipient",
           );
-          if (createdAttachment.recipientId !== recipientId) {
-            throw new TypeError(
-              "ordinary-message write RPC changed the validated recipient",
-            );
-          }
-          notificationMessageId = createdAttachment.messageId;
-          await syncLegacyMessageDirectUploadReference({
-            client: tx,
-            userId: me.id,
-            messageId: createdAttachment.messageId,
-            requireAllTracked: true,
-          });
-        }
-
-        // 2) text message if present
-        if (body) {
-          const createdText = await sendActorOrdinaryMessage(
-            me.id,
-            id,
-            {
-              body,
-              kind: null,
-              contextListingId: submittedContextListingId || null,
-            },
-            tx,
-          );
-          if (createdText.recipientId !== recipientId) {
-            throw new TypeError(
-              "ordinary-message write RPC changed the validated recipient",
-            );
-          }
-          notificationMessageId = createdText.messageId;
-        }
-
-        if (notificationMessageId === null) {
-          throw new TypeError("ordinary-message transaction created no message");
         }
         return {
           recipientId,
-          notificationMessageId,
+          notificationMessageId: createdText.messageId,
         };
       }, { isolationLevel: "ReadCommitted" });
     } catch (error) {
-      if (error instanceof DirectUploadClaimError) {
-        return { ok: false, error: error.message };
-      }
       const sqlState = getPrismaRawSqlState(error);
       if (
         sqlState === "22023"
@@ -319,43 +248,39 @@ export default async function ThreadPage({
     } = committed;
 
     // Notify recipient
-    if (hasMessageContent) {
-      await createNotification({
-        userId: committedRecipientId,
-        type: "NEW_MESSAGE",
-        title: `${me.name ?? "Someone"} sent you a message`,
-        body: body || "Sent an attachment",
-        link: `/messages/${id}`,
-        relatedUserId: me.id,
-        sourceType: NOTIFICATION_SOURCE_TYPES.MESSAGE,
-        sourceId: committedNotificationMessageId,
-      });
-    }
+    await createNotification({
+      userId: committedRecipientId,
+      type: "NEW_MESSAGE",
+      title: `${me.name ?? "Someone"} sent you a message`,
+      body,
+      link: `/messages/${id}`,
+      relatedUserId: me.id,
+      sourceType: NOTIFICATION_SOURCE_TYPES.MESSAGE,
+      sourceId: committedNotificationMessageId,
+    });
 
     // Email notification for new message (fire-and-forget, 5-min atomic throttle)
     try {
-      if (hasMessageContent) {
-        const recipientUser = await userEmailDeliveryRecipient(prisma, {
-          userId: committedRecipientId,
-          preferenceKey: "EMAIL_NEW_MESSAGE",
-        });
-        if (recipientUser) {
-          const emailClaim = await claimActorConversationMessageEmail(
-            me.id,
-            committedNotificationMessageId,
-          );
-          if (emailClaim) {
-            // The thread shows a maker's shop name, so the email should not expose
-            // their personal one.
-            const senderShop = await sellerOwnerCore(me.id);
-            await sendNewMessageEmail({
-              recipientEmail: recipientUser.email,
-              recipientName: recipientUser.name ?? "there",
-              senderName: senderShop?.displayName ?? me.name ?? "Someone",
-              messagePreview: body ? truncateText(body, 200) : "Sent an attachment",
-              conversationUrl: new URL(`/messages/${id}`, EMAIL_APP_URL).toString(),
-            });
-          }
+      const recipientUser = await userEmailDeliveryRecipient(prisma, {
+        userId: committedRecipientId,
+        preferenceKey: "EMAIL_NEW_MESSAGE",
+      });
+      if (recipientUser) {
+        const emailClaim = await claimActorConversationMessageEmail(
+          me.id,
+          committedNotificationMessageId,
+        );
+        if (emailClaim) {
+          // The thread shows a maker's shop name, so the email should not expose
+          // their personal one.
+          const senderShop = await sellerOwnerCore(me.id);
+          await sendNewMessageEmail({
+            recipientEmail: recipientUser.email,
+            recipientName: recipientUser.name ?? "there",
+            senderName: senderShop?.displayName ?? me.name ?? "Someone",
+            messagePreview: truncateText(body, 200),
+            conversationUrl: new URL(`/messages/${id}`, EMAIL_APP_URL).toString(),
+          });
         }
       }
     } catch (e) {

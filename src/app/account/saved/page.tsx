@@ -1,7 +1,7 @@
 // src/app/account/saved/page.tsx
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
-import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
+import { accountAccessPageRedirectPath, ensureUserByClerkId } from "@/lib/ensureUser";
 import Link from "next/link";
 import SegmentedControl from "@/components/SegmentedControl";
 import type { Metadata } from "next";
@@ -39,7 +39,8 @@ export default async function SavedPage({
   try {
     me = await ensureUserByClerkId(userId);
   } catch (error) {
-    if (isAccountAccessError(error)) redirect("/banned");
+    const accountRedirect = accountAccessPageRedirectPath(error);
+    if (accountRedirect) redirect(accountRedirect);
     throw error;
   }
 

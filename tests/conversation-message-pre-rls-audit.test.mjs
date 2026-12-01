@@ -115,7 +115,8 @@ describe("Conversation and Message pre-RLS audit guardrails", () => {
     assert.match(ready, /sendActorCustomOrderReady\(/);
     assert.doesNotMatch(ready, /prisma\.(?:conversation|message)\./);
     assert.match(thread, /sendActorOrdinaryMessage\(/);
-    assert.match(thread, /kind: "file"/);
+    assert.doesNotMatch(thread, /kind: "file"/);
+    assert.match(thread, /Private message attachments are temporarily unavailable/);
   });
 
   it("keeps the mobile thread edge-to-edge without horizontal panning", () => {
@@ -212,7 +213,7 @@ describe("Conversation and Message pre-RLS audit guardrails", () => {
     assert.match(listingCore, /listing\."reservedForUserId" <> seller\."userId"/);
     assert.equal(
       (threadPage.match(/contextListingId: submittedContextListingId \|\| null/g) ?? []).length,
-      2,
+      1,
     );
     assert.match(composer, /name="contextListingId"/);
     assert.match(thread, /Regarding \{m\.contextListing\.title\}/);

@@ -4,13 +4,18 @@ import { prisma } from "@/lib/db";
 import { sanitizeUserName } from "@/lib/sanitize";
 import {
   AccountAccessError,
+  accountAccessPageRedirectPath,
   isAccountAccessError,
 } from "@/lib/accountAccessError";
 import { normalizeEmailAddress } from "@/lib/emailSuppression";
 import { ensureUserIdentityByClerkId } from "@/lib/userIdentityAccess";
 import * as Sentry from "@sentry/nextjs";
 
-export { AccountAccessError, isAccountAccessError };
+export {
+  AccountAccessError,
+  accountAccessPageRedirectPath,
+  isAccountAccessError,
+};
 
 /**
  * Upserts a User row given a Clerk userId.
@@ -55,16 +60,16 @@ export async function ensureUserByClerkId(
       extra: { clerkId, droppedField: "email" },
     });
   }
-  if (result.user.banned) {
-    throw new AccountAccessError(
-      "Your account has been suspended. Contact support@thegrainline.com",
-      "ACCOUNT_SUSPENDED",
-    );
-  }
   if (result.user.deletedAt) {
     throw new AccountAccessError(
       "This account has been deleted. Contact support@thegrainline.com",
       "ACCOUNT_DELETED",
+    );
+  }
+  if (result.user.banned) {
+    throw new AccountAccessError(
+      "Your account has been suspended. Contact support@thegrainline.com",
+      "ACCOUNT_SUSPENDED",
     );
   }
   return result.user;

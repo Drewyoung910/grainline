@@ -68,17 +68,15 @@ describe("notification email preferences", () => {
     }
   });
 
-  it("honors new-message email preferences for attachment-only messages", () => {
+  it("honors new-message email preferences for text messages", () => {
     const messageThread = source("src/app/messages/[id]/page.tsx");
     const emailStart = messageThread.indexOf("// Email notification for new message");
     const emailBlock = messageThread.slice(emailStart, messageThread.indexOf("} catch (emailError)", emailStart));
 
-    assert.match(messageThread, /const hasMessageContent = atts\.length > 0 \|\| !!body/);
-    assert.match(emailBlock, /if \(hasMessageContent\)/);
     assert.match(emailBlock, /userEmailDeliveryRecipient\(prisma, \{[\s\S]*userId: committedRecipientId,[\s\S]*preferenceKey: "EMAIL_NEW_MESSAGE"/);
     assert.match(emailBlock, /if \(recipientUser\)/);
-    assert.match(emailBlock, /messagePreview: body \? truncateText\(body, 200\) : "Sent an attachment"/);
-    assert.doesNotMatch(emailBlock, /if \(body &&/);
+    assert.match(emailBlock, /messagePreview: truncateText\(body, 200\)/);
+    assert.doesNotMatch(emailBlock, /Sent an attachment/);
   });
 
   it("uses the refund preference for buyer refunds and the case preference for seller decisions", () => {

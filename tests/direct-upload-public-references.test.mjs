@@ -170,7 +170,6 @@ describe("DirectUpload fixed public reference families", () => {
       ["src/app/dashboard/blog/[id]/edit/page.tsx", "syncBlogPostDirectUploadReferences"],
       ["src/app/api/commission/route.ts", "createOwnerCommissionRequest"],
       ["src/app/api/seller/broadcast/route.ts", "syncSellerBroadcastDirectUploadReferences"],
-      ["src/app/messages/[id]/page.tsx", "syncLegacyMessageDirectUploadReference"],
     ];
 
     assert.doesNotMatch(lifecycle, /claimDirectUploadFor(?:Url|Key)|claimDirectUploadsForUrls/);

@@ -1,7 +1,14 @@
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
-import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
-import { getCheckoutLock, singleCheckoutLockKey } from "@/lib/checkoutSessionLock";
+import {
+  checkoutRatelimit,
+  rateLimitResponse,
+  safeRateLimit,
+} from "@/lib/ratelimit";
+import {
+  getCheckoutLock,
+  singleCheckoutLockKey,
+} from "@/lib/checkoutSessionLock";
 import {
   resolveSingleCheckoutResume,
   singleCheckoutResumeSourceIsAvailable,
@@ -10,7 +17,10 @@ import { stripe } from "@/lib/stripe";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { HTTP_STATUS } from "@/lib/httpStatus";
-import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
+import {
+  CHECKOUT_PAIR_UNAVAILABLE_MESSAGE,
+  checkoutPairIsBlocked,
+} from "@/lib/checkoutBlockState";
 import { sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
 import { sellerSingleCheckoutResumeSource } from "@/lib/sellerTransactionAccess";
 
@@ -21,22 +31,35 @@ const EMPTY_RESUME = Object.freeze({
   clientSecret: null,
   sessionId: null,
   completedSessionId: null,
+  processingSessionId: null,
 });
 
-const UNAVAILABLE_RESUME = Object.freeze({ error: "This checkout is no longer available." });
+const UNAVAILABLE_RESUME = Object.freeze({
+  error: "This checkout is no longer available.",
+});
 
 export async function GET(req: Request) {
   try {
     const { userId } = await auth();
-    if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+    if (!userId)
+      return privateJson(
+        { error: "Sign in required" },
+        { status: HTTP_STATUS.UNAUTHORIZED },
+      );
 
     const { success, reset } = await safeRateLimit(checkoutRatelimit, userId);
-    if (!success) return privateResponse(rateLimitResponse(reset, "Too many checkout attempts."));
+    if (!success)
+      return privateResponse(
+        rateLimitResponse(reset, "Too many checkout attempts."),
+      );
 
     const listingIds = new URL(req.url).searchParams.getAll("listingId");
     const listingId = listingIds.length === 1 ? listingIds[0] : null;
     if (!listingId || !/^[A-Za-z0-9_-]{8,191}$/.test(listingId)) {
-      return privateJson({ error: "Invalid listing" }, { status: HTTP_STATUS.BAD_REQUEST });
+      return privateJson(
+        { error: "Invalid listing" },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
     }
 
     const me = await ensureUserByClerkId(userId);
@@ -44,6 +67,22 @@ export async function GET(req: Request) {
     const lock = await getCheckoutLock(checkoutLockKey);
     if (lock?.state !== "ready" || !lock.sessionId || !lock.clientSecret) {
       return privateJson(EMPTY_RESUME);
+    }
+
+    const session = await stripe.checkout.sessions.retrieve(lock.sessionId);
+    // Paid/complete state is bound to the server-held Session, buyer, listing,
+    // lock key and payload hash. Do not compare Stripe seller metadata to
+    // itself, and do not make a terminal result depend on later listing state.
+    const terminalResume = resolveSingleCheckoutResume(lock, session, {
+      buyerId: me.id,
+      listingId,
+      checkoutLockKey,
+    });
+    if (
+      terminalResume?.completedSessionId ||
+      terminalResume?.processingSessionId
+    ) {
+      return privateJson(terminalResume);
     }
 
     // Stock may be zero because this exact ready Session owns the final-unit
@@ -62,15 +101,16 @@ export async function GET(req: Request) {
     if (!checkoutPrivateState) {
       return privateJson(UNAVAILABLE_RESUME, { status: HTTP_STATUS.CONFLICT });
     }
-    const session = await stripe.checkout.sessions.retrieve(lock.sessionId);
     const resumed = resolveSingleCheckoutResume(lock, session, {
       buyerId: me.id,
       listingId,
       sellerId: listing.seller.id,
       checkoutLockKey,
     });
-    if (resumed?.completedSessionId) return privateJson(resumed);
-    if (resumed && await checkoutPairIsBlocked(me.id, listing.seller.userId)) {
+    if (
+      resumed &&
+      (await checkoutPairIsBlocked(me.id, listing.seller.userId))
+    ) {
       return privateJson(
         { error: CHECKOUT_PAIR_UNAVAILABLE_MESSAGE },
         { status: HTTP_STATUS.CONFLICT },
@@ -79,12 +119,18 @@ export async function GET(req: Request) {
     return privateJson(resumed ?? EMPTY_RESUME);
   } catch (error) {
     if (isAccountAccessError(error)) {
-      return privateJson({ error: error.message, code: error.code }, { status: error.status });
+      return privateJson(
+        { error: error.message, code: error.code },
+        { status: error.status },
+      );
     }
     logServerError(error, {
       source: "single_checkout_resume",
       tags: { route: "/api/cart/checkout/single/resume" },
     });
-    return privateJson({ error: "Server error" }, { status: HTTP_STATUS.INTERNAL_SERVER_ERROR });
+    return privateJson(
+      { error: "Server error" },
+      { status: HTTP_STATUS.INTERNAL_SERVER_ERROR },
+    );
   }
 }

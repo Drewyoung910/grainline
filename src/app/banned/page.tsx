@@ -1,12 +1,22 @@
+import { auth } from "@clerk/nextjs/server";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { prisma } from "@/lib/db";
+import { userClerkGate } from "@/lib/userIdentityAccess";
 
 export const metadata: Metadata = {
   title: "Account Suspended",
   robots: { index: false },
 };
 
-export default function BannedPage() {
+export default async function BannedPage() {
+  const { userId } = await auth();
+  if (userId) {
+    const account = await userClerkGate(prisma, userId);
+    if (account?.deletedAt) redirect("/account/deleted");
+  }
+
   return (
     <main className="min-h-[100svh] flex items-center justify-center px-4 bg-[#F7F5F0]">
       <div className="text-center max-w-md">

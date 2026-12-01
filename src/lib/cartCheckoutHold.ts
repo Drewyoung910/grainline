@@ -4,16 +4,39 @@
 export type HeldCheckout = Readonly<{
   sellerIds: readonly string[];
   sessionIds: readonly string[];
+  // A rollback can know that server-side cleanup must be retried without
+  // knowing that its Checkout Session is still payable.
+  cleanupOnly?: boolean;
+  // Stripe has completed the Session but has not confirmed payment. The hold
+  // must remain non-payable and non-cancellable until that state resolves.
+  processing?: boolean;
 }>;
 
 export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
-  const entries = (data as { clientSecrets?: unknown } | null)?.clientSecrets;
+  const candidate = data as {
+    clientSecrets?: unknown;
+    processingSessions?: unknown;
+  } | null;
+  const entries = candidate?.clientSecrets;
+  const processingEntries = Array.isArray(candidate?.processingSessions)
+    ? candidate.processingSessions
+    : [];
   if (!Array.isArray(entries)) return null;
-  const open = entries.filter((entry): entry is { sellerId: string; sessionId: string } =>
-    typeof entry?.sellerId === "string" && typeof entry?.sessionId === "string");
-  if (open.length === 0) return null;
+  const open = entries.filter(
+    (entry): entry is { sellerId: string; sessionId: string } =>
+      typeof entry?.sellerId === "string" &&
+      typeof entry?.sessionId === "string",
+  );
+  const processing = processingEntries.filter(
+    (entry): entry is { sellerId: string; sessionId: string } =>
+      typeof entry?.sellerId === "string" &&
+      typeof entry?.sessionId === "string",
+  );
+  if (open.length === 0 && processing.length === 0) return null;
+  const held = [...open, ...processing];
   return Object.freeze({
-    sellerIds: open.map((entry) => entry.sellerId),
-    sessionIds: open.map((entry) => entry.sessionId),
+    sellerIds: held.map((entry) => entry.sellerId),
+    sessionIds: held.map((entry) => entry.sessionId),
+    ...(processing.length > 0 ? { cleanupOnly: true, processing: true } : {}),
   });
 }

@@ -268,7 +268,6 @@ describe("upload UX follow-ups", () => {
       "src/components/PhotoManager.tsx",
       "src/components/EditPhotoGrid.tsx",
       "src/components/ReviewComposer.tsx",
-      "src/components/MessageComposer.tsx",
       "src/components/BlogPostForm.tsx",
       "src/components/ImageUploadField.tsx",
       "src/components/VideoUploader.tsx",

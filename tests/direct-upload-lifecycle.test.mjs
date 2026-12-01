@@ -188,19 +188,13 @@ describe("direct upload lifecycle", () => {
     assert.match(listingOwnerAccess, /requireAllTracked: true/);
   });
 
-  it("references tracked message uploads from the durable message in the same transaction", () => {
+  it("does not create new public ordinary-message attachment references", () => {
     const threadPage = source("src/app/messages/[id]/page.tsx");
 
-    assert.match(threadPage, /syncLegacyMessageDirectUploadReference/);
-    assert.match(threadPage, /DirectUploadClaimError/);
-    assert.match(threadPage, /await prisma\.\$transaction\(async \(tx\) => \{/);
-    assert.ok(
-      threadPage.indexOf("const createdAttachment = await sendActorOrdinaryMessage") <
-        threadPage.indexOf("await syncLegacyMessageDirectUploadReference({"),
-      "message reference identity must be derived after the durable message exists",
-    );
-    assert.match(threadPage, /messageId: createdAttachment\.messageId/);
-    assert.match(threadPage, /requireAllTracked: true/);
+    assert.doesNotMatch(threadPage, /syncLegacyMessageDirectUploadReference/);
+    assert.doesNotMatch(threadPage, /DirectUploadClaimError/);
+    assert.doesNotMatch(threadPage, /kind: "file"/);
+    assert.match(threadPage, /Private message attachments are temporarily unavailable/);
   });
 
   it("retires ordinary-runtime cleanup without enabling the replacement scheduler", () => {

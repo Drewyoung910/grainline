@@ -6,10 +6,7 @@ import { useRouter } from "next/navigation";
 import ShippingAddressForm from "./ShippingAddressForm";
 import ShippingRateSelector from "./ShippingRateSelector";
 import GiftNoteSection from "./GiftNoteSection";
-import type {
-  ShippingAddress,
-  SelectedShippingRate,
-} from "@/types/checkout";
+import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 
@@ -83,15 +80,18 @@ export default function BuyNowCheckoutModal({
   const [step, setStep] = useState<ModalStep>("address");
   const [shippingAddress, setShippingAddress] =
     useState<ShippingAddress | null>(null);
-  const [selectedRate, setSelectedRate] =
-    useState<SelectedShippingRate | null>(null);
-  const [clientSecret, setClientSecret] =
-    useState<string | null>(null);
+  const [selectedRate, setSelectedRate] = useState<SelectedShippingRate | null>(
+    null,
+  );
+  const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [giftNote, setGiftNote] = useState("");
   const [giftWrapping, setGiftWrapping] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
   const [resumingSession, setResumingSession] = useState(false);
+  const [processingSessionId, setProcessingSessionId] = useState<string | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const createSessionRequestRef = useRef(0);
@@ -121,47 +121,62 @@ export default function BuyNowCheckoutModal({
     sessionIdRef.current = sessionId;
   }, [sessionId]);
 
-  const resetCheckoutState = useCallback(({ rollback }: { rollback: boolean }) => {
-    createSessionRequestRef.current += 1;
-    resumeSessionRequestRef.current += 1;
+  const resetCheckoutState = useCallback(
+    ({ rollback }: { rollback: boolean }) => {
+      createSessionRequestRef.current += 1;
+      resumeSessionRequestRef.current += 1;
 
-    const currentSessionId = sessionIdRef.current;
-    if (rollback && !completedRef.current && currentSessionId) {
-      void rollbackCheckoutSessions([currentSessionId]);
-    }
-    sessionIdRef.current = null;
+      const currentSessionId = sessionIdRef.current;
+      if (rollback && !completedRef.current && currentSessionId) {
+        void rollbackCheckoutSessions([currentSessionId]);
+      }
+      sessionIdRef.current = null;
 
-    setClientSecret(null);
-    setSessionId(null);
-    setSelectedRate(null);
-    setCreatingSession(false);
-    setResumingSession(false);
-    setError(null);
-    setStep((currentStep) => (currentStep === "payment" ? "shipping" : currentStep));
-  }, []);
+      setClientSecret(null);
+      setSessionId(null);
+      setProcessingSessionId(null);
+      setSelectedRate(null);
+      setCreatingSession(false);
+      setResumingSession(false);
+      setError(null);
+      setStep((currentStep) =>
+        currentStep === "payment" ? "shipping" : currentStep,
+      );
+    },
+    [],
+  );
 
-  const handleAddressConfirmed = useCallback((address: ShippingAddress) => {
-    resetCheckoutState({ rollback: true });
-    setShippingAddress(address);
-    setStep("shipping");
-  }, [resetCheckoutState]);
+  const handleAddressConfirmed = useCallback(
+    (address: ShippingAddress) => {
+      resetCheckoutState({ rollback: true });
+      setShippingAddress(address);
+      setStep("shipping");
+    },
+    [resetCheckoutState],
+  );
 
   const handleReturnToAddress = useCallback(() => {
     resetCheckoutState({ rollback: true });
     setStep("address");
   }, [resetCheckoutState]);
 
-  const handleRateSelected = useCallback((rate: SelectedShippingRate | null) => {
-    resetCheckoutState({ rollback: true });
-    setSelectedRate(rate);
-  }, [resetCheckoutState]);
+  const handleRateSelected = useCallback(
+    (rate: SelectedShippingRate | null) => {
+      resetCheckoutState({ rollback: true });
+      setSelectedRate(rate);
+    },
+    [resetCheckoutState],
+  );
 
-  const handleGiftNoteChange = useCallback((note: string, wrapping: boolean) => {
-    createSessionRequestRef.current += 1;
-    setCreatingSession(false);
-    setGiftNote(note);
-    setGiftWrapping(wrapping);
-  }, []);
+  const handleGiftNoteChange = useCallback(
+    (note: string, wrapping: boolean) => {
+      createSessionRequestRef.current += 1;
+      setCreatingSession(false);
+      setGiftNote(note);
+      setGiftWrapping(wrapping);
+    },
+    [],
+  );
 
   // Reset payment/rate state when modal closes. Shipping rates are signed and
   // short-lived, so preserving selectedRate across re-open can create HMAC
@@ -185,45 +200,91 @@ export default function BuyNowCheckoutModal({
     const controller = new AbortController();
     setResumingSession(true);
 
-    void fetch(`/api/cart/checkout/single/resume?listingId=${encodeURIComponent(listingId)}`, {
-      cache: "no-store",
-      signal: controller.signal,
-    }).then(async (response) => {
-      const data = await response.json();
-      if (!response.ok) throw new Error(data?.error || "Could not resume checkout.");
-      if (!mountedRef.current || !isOpenRef.current || requestId !== resumeSessionRequestRef.current) return;
+    void fetch(
+      `/api/cart/checkout/single/resume?listingId=${encodeURIComponent(listingId)}`,
+      {
+        cache: "no-store",
+        signal: controller.signal,
+      },
+    )
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok)
+          throw new Error(data?.error || "Could not resume checkout.");
+        if (
+          !mountedRef.current ||
+          !isOpenRef.current ||
+          requestId !== resumeSessionRequestRef.current
+        )
+          return;
 
-      if (typeof data.completedSessionId === "string" && data.completedSessionId) {
-        completedRef.current = true;
-        onCloseRef.current();
-        router.replace(`/checkout/success?session_id=${data.completedSessionId}`);
-        return;
-      }
+        if (
+          typeof data.completedSessionId === "string" &&
+          data.completedSessionId
+        ) {
+          completedRef.current = true;
+          onCloseRef.current();
+          router.replace(
+            `/checkout/success?session_id=${data.completedSessionId}`,
+          );
+          return;
+        }
 
-      if (typeof data.clientSecret === "string" && data.clientSecret
-        && typeof data.sessionId === "string" && data.sessionId) {
-        sessionIdRef.current = data.sessionId;
-        setClientSecret(data.clientSecret);
-        setSessionId(data.sessionId);
-        setStep("payment");
-        return;
-      }
+        if (
+          typeof data.processingSessionId === "string" &&
+          data.processingSessionId
+        ) {
+          sessionIdRef.current = null;
+          setClientSecret(null);
+          setSessionId(null);
+          setProcessingSessionId(data.processingSessionId);
+          setStep("payment");
+          return;
+        }
 
-      // The held checkout ended before this click, and the page skipped option
-      // selection for it. Start again from the refreshed page.
-      if (resumeOnlyRef.current) {
-        onCloseRef.current();
-        router.refresh();
-      }
-    }).catch((resumeError: unknown) => {
-      if (controller.signal.aborted || !mountedRef.current || !isOpenRef.current
-        || requestId !== resumeSessionRequestRef.current) return;
-      setError(resumeError instanceof Error ? resumeError.message : "Could not resume checkout.");
-    }).finally(() => {
-      if (mountedRef.current && isOpenRef.current && requestId === resumeSessionRequestRef.current) {
-        setResumingSession(false);
-      }
-    });
+        if (
+          typeof data.clientSecret === "string" &&
+          data.clientSecret &&
+          typeof data.sessionId === "string" &&
+          data.sessionId
+        ) {
+          sessionIdRef.current = data.sessionId;
+          setClientSecret(data.clientSecret);
+          setSessionId(data.sessionId);
+          setStep("payment");
+          return;
+        }
+
+        // The held checkout ended before this click, and the page skipped option
+        // selection for it. Start again from the refreshed page.
+        if (resumeOnlyRef.current) {
+          onCloseRef.current();
+          router.refresh();
+        }
+      })
+      .catch((resumeError: unknown) => {
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          !isOpenRef.current ||
+          requestId !== resumeSessionRequestRef.current
+        )
+          return;
+        setError(
+          resumeError instanceof Error
+            ? resumeError.message
+            : "Could not resume checkout.",
+        );
+      })
+      .finally(() => {
+        if (
+          mountedRef.current &&
+          isOpenRef.current &&
+          requestId === resumeSessionRequestRef.current
+        ) {
+          setResumingSession(false);
+        }
+      });
 
     return () => controller.abort();
   }, [isOpen, isSignedIn, listingId, router]);
@@ -249,7 +310,8 @@ export default function BuyNowCheckoutModal({
     }
 
     window.addEventListener("pagehide", rollbackOpenCheckoutSession);
-    return () => window.removeEventListener("pagehide", rollbackOpenCheckoutSession);
+    return () =>
+      window.removeEventListener("pagehide", rollbackOpenCheckoutSession);
   }, []);
 
   async function handleProceedToPayment() {
@@ -276,12 +338,18 @@ export default function BuyNowCheckoutModal({
       if (!res.ok) {
         throw new Error(data.error ?? "Failed to create payment session");
       }
-      const nextClientSecret = typeof data.clientSecret === "string" ? data.clientSecret : "";
-      const nextSessionId = data.sessionId || sessionIdFromClientSecret(nextClientSecret);
+      const nextClientSecret =
+        typeof data.clientSecret === "string" ? data.clientSecret : "";
+      const nextSessionId =
+        data.sessionId || sessionIdFromClientSecret(nextClientSecret);
       if (!nextClientSecret || !nextSessionId) {
         throw new Error("Failed to create payment session");
       }
-      if (!mountedRef.current || !isOpenRef.current || requestId !== createSessionRequestRef.current) {
+      if (
+        !mountedRef.current ||
+        !isOpenRef.current ||
+        requestId !== createSessionRequestRef.current
+      ) {
         await rollbackCheckoutSessions([nextSessionId]);
         return;
       }
@@ -295,7 +363,8 @@ export default function BuyNowCheckoutModal({
         !isOpenRef.current ||
         requestId !== createSessionRequestRef.current ||
         (e instanceof DOMException && e.name === "AbortError")
-      ) return;
+      )
+        return;
       setError((e as Error).message);
     } finally {
       if (
@@ -462,7 +531,12 @@ export default function BuyNowCheckoutModal({
               <div className="border border-neutral-200 rounded-lg p-4 space-y-2 text-sm bg-neutral-50">
                 <div className="flex justify-between text-neutral-600">
                   <span>Items</span>
-                  <span>{formatCurrencyCents(priceCents * quantity, displayCurrency)}</span>
+                  <span>
+                    {formatCurrencyCents(
+                      priceCents * quantity,
+                      displayCurrency,
+                    )}
+                  </span>
                 </div>
                 <div className="flex justify-between text-neutral-600">
                   <span>Shipping</span>
@@ -471,7 +545,10 @@ export default function BuyNowCheckoutModal({
                       selectedRate.amountCents === 0 ? (
                         "Free"
                       ) : (
-                        formatCurrencyCents(selectedRate.amountCents, selectedRate.currency)
+                        formatCurrencyCents(
+                          selectedRate.amountCents,
+                          selectedRate.currency,
+                        )
                       )
                     ) : (
                       <span className="text-neutral-500 text-xs italic">
@@ -483,7 +560,12 @@ export default function BuyNowCheckoutModal({
                 {giftWrapAmountCents > 0 && (
                   <div className="flex justify-between text-neutral-600">
                     <span>Gift wrapping</span>
-                    <span>{formatCurrencyCents(giftWrapAmountCents, displayCurrency)}</span>
+                    <span>
+                      {formatCurrencyCents(
+                        giftWrapAmountCents,
+                        displayCurrency,
+                      )}
+                    </span>
                   </div>
                 )}
                 <div className="flex justify-between text-xs text-neutral-500">
@@ -495,7 +577,9 @@ export default function BuyNowCheckoutModal({
                     <span>Estimated total</span>
                     <span>
                       {formatCurrencyCents(
-                        priceCents * quantity + selectedRate.amountCents + giftWrapAmountCents,
+                        priceCents * quantity +
+                          selectedRate.amountCents +
+                          giftWrapAmountCents,
                         displayCurrency,
                       )}
                       +
@@ -524,22 +608,34 @@ export default function BuyNowCheckoutModal({
           )}
 
           {/* Step 3: Payment */}
-          {!resumingSession && step === "payment" && clientSecret && sessionId && (
-            <EmbeddedCheckoutPanel
-              clientSecret={clientSecret}
-              sellerName={sellerName}
-              currentIndex={1}
-              totalCount={1}
-              onComplete={() => {
-                completedRef.current = true;
-                sessionIdRef.current = null;
-                onClose();
-                // Replace, so Back cannot land on the listing as it was before the sale.
-                router.replace(
-                  `/checkout/success?session_id=${sessionId}`,
-                );
-              }}
-            />
+          {!resumingSession &&
+            step === "payment" &&
+            clientSecret &&
+            sessionId && (
+              <EmbeddedCheckoutPanel
+                clientSecret={clientSecret}
+                sellerName={sellerName}
+                currentIndex={1}
+                totalCount={1}
+                onComplete={() => {
+                  completedRef.current = true;
+                  sessionIdRef.current = null;
+                  onClose();
+                  // Replace, so Back cannot land on the listing as it was before the sale.
+                  router.replace(`/checkout/success?session_id=${sessionId}`);
+                }}
+              />
+            )}
+
+          {!resumingSession && step === "payment" && processingSessionId && (
+            <div
+              className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-700"
+              role="status"
+            >
+              Your payment is still processing. This piece remains held for you
+              while we wait for confirmation. Close and reopen checkout to check
+              again.
+            </div>
           )}
         </div>
       </div>

@@ -18,7 +18,12 @@ import {
   uploadKeyBelongsToUser,
   verifyUploadVerificationToken,
 } from "@/lib/uploadVerificationToken";
-import { DIRECT_UPLOAD_ENDPOINTS, UPLOAD_MAX_SIZES } from "@/lib/uploadRules";
+import {
+  DIRECT_UPLOAD_ENDPOINTS,
+  PUBLIC_ORDINARY_MESSAGE_ATTACHMENTS_DISABLED_MESSAGE,
+  UPLOAD_MAX_SIZES,
+  publicUploadEndpointIsDisabled,
+} from "@/lib/uploadRules";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { uploadTelemetryKeyHash } from "@/lib/uploadTelemetry";
 import { logServerError } from "@/lib/serverErrorLogger";
@@ -110,6 +115,12 @@ export async function POST(req: Request) {
   }, verificationToken);
   if (!tokenValid) {
     return privateJson({ error: "Upload verification token is invalid or expired" }, { status: 403 });
+  }
+  if (publicUploadEndpointIsDisabled(endpoint)) {
+    return privateJson(
+      { error: PUBLIC_ORDINARY_MESSAGE_ATTACHMENTS_DISABLED_MESSAGE },
+      { status: HTTP_STATUS.CONFLICT },
+    );
   }
 
   let head;

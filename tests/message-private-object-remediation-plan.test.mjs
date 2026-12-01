@@ -7,7 +7,7 @@ function source(path) {
 }
 
 describe("ordinary Message private-object remediation plan", () => {
-  it("pins the current public bearer write and read surfaces", () => {
+  it("pins the public-bearer finding and the narrow new-write cutover", () => {
     const plan = source("docs/message-private-object-remediation-plan.md");
     const composer = source("src/components/MessageComposer.tsx");
     const imageUpload = source("src/app/api/upload/image/route.ts");
@@ -29,16 +29,13 @@ describe("ordinary Message private-object remediation plan", () => {
     assert.match(plan, /Account export/);
     assert.match(plan, /Account deletion/);
     assert.match(plan, /reported-thread staff/);
-    assert.match(composer, /const ENDPOINT = "messageAny"/);
-    assert.match(composer, /name="attachments"/);
-    assert.match(imageUpload, /Bucket: R2_BUCKET/);
-    assert.match(imageUpload, /const publicUrl = `\$\{R2_PUBLIC_URL\}\/\$\{key\}`/);
-    assert.match(presign, /const publicUrl = `\$\{R2_PUBLIC_URL\}\/\$\{key\}`/);
-    assert.match(
-      threadPage,
-      /isFirstPartyMediaUrlForUser\(url, userId, \["messageAny"\]\)/,
-    );
-    assert.match(threadPage, /JSON\.stringify\(\{[\s\S]*url: a\.url/);
+    assert.doesNotMatch(composer, /messageAny|name="attachments"|Attach files/);
+    assert.match(imageUpload, /publicUploadEndpointIsDisabled/);
+    assert.match(presign, /publicUploadEndpointIsDisabled/);
+    assert.match(threadPage, /submittedAttachments[\s\S]*Private message attachments are temporarily unavailable/);
+    assert.doesNotMatch(threadPage, /kind: "file"/);
+    // Existing historic attachment messages remain readable while new public
+    // writes are disabled; deleting legacy bytes is a separate provider action.
     assert.match(thread, /parseFileMessageBody\(body\)/);
   });
 

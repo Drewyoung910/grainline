@@ -13,7 +13,6 @@ describe("PR I media, upload, and unsubscribe follow-ups", () => {
       "src/app/api/reviews/route.ts",
       "src/app/api/reviews/[id]/route.ts",
       "src/app/api/commission/route.ts",
-      "src/app/messages/[id]/page.tsx",
       "src/app/dashboard/listings/new/page.tsx",
       "src/app/dashboard/listings/custom/page.tsx",
       "src/app/dashboard/listings/[id]/edit/page.tsx",
@@ -62,7 +61,6 @@ describe("PR I media, upload, and unsubscribe follow-ups", () => {
 
   it("scopes newly submitted first-party media URLs to the current uploader", () => {
     const currentUserWritePaths = [
-      "src/app/messages/[id]/page.tsx",
       "src/app/dashboard/listings/new/page.tsx",
       "src/app/dashboard/listings/custom/page.tsx",
       "src/app/dashboard/onboarding/actions.ts",

@@ -6,6 +6,7 @@ import { withDbUserContext } from "@/lib/dbUserContext";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
 import { messageSearchQueryIsWithinBounds } from "@/lib/messageInputState";
 import { commissionInterestCreatedIdsMatch } from "@/lib/commissionInterestRowState";
+import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
 
 export type ConversationMessageAuthorityClient = Pick<
   Prisma.TransactionClient,
@@ -614,7 +615,7 @@ export async function sendActorOrdinaryMessage(
     contextListingId,
   }: {
     body: string;
-    kind: "file" | null;
+    kind: null;
     contextListingId: string | null;
   },
   db: ConversationMessageAuthorityClient = prisma,
@@ -625,7 +626,8 @@ export async function sendActorOrdinaryMessage(
     || typeof body !== "string"
     || body.length < 1
     || body.length > 5000
-    || (kind !== null && kind !== "file")
+    || kind !== null
+    || isLegacyPublicAttachmentMessageBody(body)
     || (
       contextListingId !== null
       && !isBoundedAuthorityId(contextListingId)

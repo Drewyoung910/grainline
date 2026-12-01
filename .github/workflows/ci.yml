@@ -107,6 +107,17 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
+      - name: Prove pending-order Case eligibility correction source package
+        run: node --test tests/pending-order-case-eligibility-postgres.test.mjs
+      - name: Isolate pending-order Case correction from historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/pending-order-case-eligibility"
+          migration=20261130010000_correct_pending_order_case_eligibility
+          mkdir "$holding"
+          mv "prisma/migrations/$migration" "$holding/migration"
+          mv tests/pending-order-case-eligibility-postgres.test.mjs "$holding/test.mjs"
       - name: Generate Prisma client for candidate behavior tests
         run: npx prisma generate
       - name: Verify AdminAuditLog source packages
@@ -7419,6 +7430,8 @@ jobs:
           email_service_activation_migration=20261101090000_activate_email_service_least_privilege
           admin_audit_log_migration=20261102010000_prepare_admin_audit_log_authorities
           admin_audit_log_activation_migration=20261102020000_activate_admin_audit_log_rls
+          case_correction_migration=20261130010000_correct_pending_order_case_eligibility
+          case_holding="$RUNNER_TEMP/pending-order-case-eligibility"
           mkdir -p "$holding/migrations"
           mv "prisma/migrations/$deletion_migration" "$holding/migrations/$deletion_migration"
           mv "prisma/migrations/$eligibility_migration" "$holding/migrations/$eligibility_migration"
@@ -7561,6 +7574,26 @@ jobs:
             "$holding/migrations/$admin_audit_log_activation_migration" \
             "prisma/migrations/$admin_audit_log_activation_migration"
           rmdir "$holding/migrations" "$holding"
+          npx prisma migrate deploy
+          npx prisma migrate status
+          GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
+            RUNTIME_DB_ROLE=grainline_app_runtime \
+            MIGRATION_DB_ROLE=ci \
+            npm run audit:db-grants -- \
+              --allow-loopback-ci \
+              --staff-read-stage=order-user-combined
+
+          # The pending-order Case correction expects the exact authority
+          # retained by AdminAuditLog activation. Restore and apply it only
+          # after that sealed predecessor has been deployed and audited.
+          mv \
+            "$case_holding/migration" \
+            "prisma/migrations/$case_correction_migration"
+          mv \
+            "$case_holding/test.mjs" \
+            tests/pending-order-case-eligibility-postgres.test.mjs
+          rmdir "$case_holding"
+          node --test tests/pending-order-case-eligibility-postgres.test.mjs
           npx prisma migrate deploy
           npx prisma migrate status
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \

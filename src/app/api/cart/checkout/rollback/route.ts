@@ -77,7 +77,7 @@ export async function POST(req: Request) {
 
     const results: Array<{
       sessionId: string;
-      status: "restored" | "skipped" | "failed";
+      status: "restored" | "failed";
       reason?: string;
     }> = [];
 
@@ -106,11 +106,20 @@ export async function POST(req: Request) {
         continue;
       }
 
-      if (session.payment_status === "paid" || session.status === "complete") {
+      if (session.payment_status === "paid") {
         results.push({
           sessionId,
-          status: "skipped",
-          reason: "not_restorable",
+          status: "failed",
+          reason: "already_paid",
+        });
+        continue;
+      }
+
+      if (session.status === "complete") {
+        results.push({
+          sessionId,
+          status: "failed",
+          reason: "already_completed",
         });
         continue;
       }
@@ -137,7 +146,7 @@ export async function POST(req: Request) {
       if (!shouldRestore) {
         results.push({
           sessionId,
-          status: "skipped",
+          status: "failed",
           reason: "not_restorable",
         });
         continue;
