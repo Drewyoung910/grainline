@@ -11,13 +11,16 @@ export async function proveSellerProfileOwnerFeaturedListingToggle({ database, s
     (_, index) => `${seller.sellerProfileId}_featured_cap_${index + 1}`,
   );
   const now = new Date("2026-10-19T20:00:00.000Z");
-  const priorIds = rowsOf(await database.query(
-    `SELECT "featuredListingIds"
+  const priorProfile = rowsOf(await database.query(
+    `SELECT "featuredListingIds", "updatedAt"
        FROM public."SellerProfile"
       WHERE id = $1`,
     [seller.sellerProfileId],
-  ))[0]?.featuredListingIds;
+  ))[0];
+  const priorIds = priorProfile?.featuredListingIds;
+  const priorUpdatedAt = priorProfile?.updatedAt;
   assert.ok(Array.isArray(priorIds));
+  assert.ok(priorUpdatedAt instanceof Date);
 
   assert.deepEqual(rowsOf(await database.query(`
     SELECT routine.prosecdef AS "securityDefiner",
@@ -178,13 +181,19 @@ export async function proveSellerProfileOwnerFeaturedListingToggle({ database, s
     await database.query(`SELECT pg_catalog.set_config('app.user_id', '', false)`);
     await database.query("RESET ROLE");
   }
+  assert.deepEqual(rowsOf(await database.query(
+    `SELECT "featuredListingIds"
+       FROM public."SellerProfile"
+      WHERE id = $1`,
+    [seller.sellerProfileId],
+  )), [{ featuredListingIds: cappedListingIds }]);
 
   await database.query(
     `UPDATE public."SellerProfile"
         SET "featuredListingIds" = $2::text[],
             "updatedAt" = $3
       WHERE id = $1`,
-    [seller.sellerProfileId, priorIds, now],
+    [seller.sellerProfileId, priorIds, priorUpdatedAt],
   );
   await database.query(
     `DELETE FROM public."Listing"

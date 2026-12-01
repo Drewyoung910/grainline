@@ -114,6 +114,8 @@ read `SellerProfile` directly while holding the least-privilege application
 role. The runtime role correctly denied that table read. The proof now verifies
 the persisted pruned array only after resetting to the migration owner, and
 uses the runtime role exclusively through the reviewed owner RPC.
+Independent review also added an exact no-mutation postcondition at the real
+six-listing cap and exact restoration of the shared fixture timestamp.
 
 ## Deliberate deferral
 
