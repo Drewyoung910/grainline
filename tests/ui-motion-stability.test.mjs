@@ -333,7 +333,7 @@ describe("motion stability guardrails", () => {
     assert.match(cart, /aria-disabled=\{atMost \|\| undefined\}/);
     assert.match(
       cart,
-      /<RollingNumber value=\{shownQuantity\} grouped=\{false\}/,
+      /<RollingNumber\s+value=\{shownQuantity\}\s+grouped=\{false\}/,
     );
     assert.doesNotMatch(cart, /\sdisabled=\{atLeast|\sdisabled=\{atMost/);
   });

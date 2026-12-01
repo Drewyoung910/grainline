@@ -96,6 +96,14 @@ The new Case migration is candidate source only and remains unapplied.
   future saved blog post and a recent Order refund lock. Those proofs now use
   the database clock, so their visibility and retention assertions do not
   silently reverse in 2099.
+- Exact-head run `46715905402` cleared PostgreSQL 17 full-chain parity and every
+  focused PostgreSQL 16 source package, then failed only six broad-suite source
+  text assertions after 6,068 other tests passed. Five assertions assumed
+  single-line formatting; the sixth still required the deliberately removed
+  private-message attachment normalizer. The contracts are now whitespace
+  tolerant, explicitly preserve the paid-versus-processing split, and defer
+  attachment containment to its dedicated five-test cutover proof. No runtime
+  code changed for this CI repair.
 
 ## Validation evidence
 
@@ -120,6 +128,10 @@ The new Case migration is candidate source only and remains unapplied.
   migration isolation. The worker failures were local Unix-socket `EPERM`
   failures. Neither class should be weakened in source; actual CI remains the
   authoritative staged-suite/full-chain gate.
+- The four repaired broad-suite source-contract files pass 56 tests with 0
+  failures. The dedicated private-message attachment cutover proof passes 5
+  tests with 0 failures, and targeted ESLint over all four edited test files is
+  clean.
 
 ## Deliberately deferred
 

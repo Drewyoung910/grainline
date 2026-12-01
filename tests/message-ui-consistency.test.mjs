@@ -62,7 +62,6 @@ describe("message UI consistency", () => {
       /<BlockReportButton/,
       /async function archiveThread/,
       /async function unarchiveThread/,
-      /normalizeMessageAttachments/,
     ]) {
       assert.match(thread, contract);
     }

@@ -69,9 +69,9 @@ describe("checkout script inventory", () => {
     const modal = source("src/components/BuyNowCheckoutModal.tsx");
     const cart = source("src/app/cart/page.tsx");
 
-    assert.match(modal, /dynamic\(\(\) => import\("\.\/EmbeddedCheckoutPanel"\)/);
+    assert.match(modal, /dynamic\(\s*\(\) => import\("\.\/EmbeddedCheckoutPanel"\)/);
     assert.doesNotMatch(modal, /import EmbeddedCheckoutPanel from "\.\/EmbeddedCheckoutPanel"/);
-    assert.match(cart, /dynamic\(\(\) => import\("@\/components\/EmbeddedCheckoutPanel"\)/);
+    assert.match(cart, /dynamic\(\s*\(\) => import\("@\/components\/EmbeddedCheckoutPanel"\)/);
     assert.doesNotMatch(cart, /import EmbeddedCheckoutPanel from "@\/components\/EmbeddedCheckoutPanel"/);
   });
 
