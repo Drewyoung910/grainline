@@ -54,7 +54,7 @@ jobs:
           DIRECT_UPLOAD_ACTIVATION_FAILURE_INSPECT_EVIDENCE_PATH: ${{ runner.temp }}/direct-upload-activation-failure-inspection-${{ inputs.release_commit }}.json
       - name: Upload sanitized failure evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: direct-upload-activation-failure-inspection-${{ github.sha }}
           path: ${{ runner.temp }}/direct-upload-activation-failure-inspection-${{ inputs.release_commit }}.json

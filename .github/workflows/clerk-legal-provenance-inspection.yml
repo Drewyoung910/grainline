@@ -47,7 +47,7 @@ jobs:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
           CLERK_LEGAL_PROVENANCE_INSPECT_EVIDENCE_PATH: ${{ runner.temp }}/clerk-legal-provenance-inspection-${{ inputs.release_commit }}.json
       - name: Upload sanitized aggregate evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: clerk-legal-provenance-inspection-${{ github.sha }}
           path: ${{ runner.temp }}/clerk-legal-provenance-inspection-${{ github.sha }}.json

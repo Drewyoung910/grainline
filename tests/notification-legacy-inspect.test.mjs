@@ -143,7 +143,7 @@ describe("Notification prelaunch legacy inspection operator", () => {
     assert.match(workflow, /secrets\.PRODUCTION_MIGRATION_DIRECT_URL/);
     assert.match(workflow, /vars\.PRODUCTION_MIGRATION_DIRECT_URL_SHA256/);
     assert.doesNotMatch(workflow, /secrets\.(?:DIRECT_URL|DATABASE_URL)\b/);
-    assert.match(workflow, /upload-artifact@v4/);
+    assert.match(workflow, /upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1/);
     assert.match(workflow, /retention-days: 30/);
   });
 

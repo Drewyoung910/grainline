@@ -48,7 +48,7 @@ jobs:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
           CONVERSATION_MESSAGE_LEGACY_INSPECT_EVIDENCE_PATH: ${{ runner.temp }}/conversation-message-legacy-inspection-${{ inputs.release_commit }}.json
       - name: Upload sanitized aggregate evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: conversation-message-legacy-inspection-${{ github.sha }}
           path: ${{ runner.temp }}/conversation-message-legacy-inspection-${{ github.sha }}.json

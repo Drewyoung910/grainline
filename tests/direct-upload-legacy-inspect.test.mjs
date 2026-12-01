@@ -486,7 +486,7 @@ describe("DirectUpload aggregate-only legacy inspection", () => {
     assert.match(workflow, /pre-repair-inspection/);
     assert.match(workflow, /post-repair-verification/);
     assert.doesNotMatch(workflow, /secrets\.(?:DIRECT_URL|DATABASE_URL)\b/);
-    assert.match(workflow, /upload-artifact@v4/);
+    assert.match(workflow, /upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1/);
     assert.match(workflow, /retention-days: 30/);
     const proof = fs.readFileSync(
       "scripts/direct-upload-authority-postgres-proof.mjs",

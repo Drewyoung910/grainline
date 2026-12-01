@@ -53,7 +53,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Verify exact activation recovery and main-CI runs
-        uses: actions/github-script@v7
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           REVIEWED_ACTIVATION_COMMIT: 64409058d0023a434b36f1af31655caeb4915ac3
           REVIEWED_RECOVERY_RUN_ID: "30877508811"
@@ -129,7 +129,7 @@ jobs:
           DIRECT_UPLOAD_CLEANUP_DATABASE_URL: ${{ secrets.DIRECT_UPLOAD_CLEANUP_DATABASE_URL }}
       - name: Upload sanitized cleanup-role activation evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: direct-upload-activation-cleanup-postflight-${{ github.sha }}
           path: ${{ runner.temp }}/direct-upload-activation-cleanup-postflight-${{ inputs.release_commit }}.json

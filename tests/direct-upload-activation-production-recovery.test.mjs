@@ -640,7 +640,7 @@ describe("DirectUpload activation production recovery", () => {
       workflow,
       /Converge activated runtime and cleanup grants[\s\S]*DIRECT_URL: \$\{\{ secrets\.PRODUCTION_MIGRATION_DIRECT_URL \}\}[\s\S]*PGSSLROOTCERT: system[\s\S]*psql "\$DIRECT_URL"/u,
     );
-    assert.match(workflow, /if: always\(\)[\s\S]*actions\/upload-artifact@v4/u);
+    assert.match(workflow, /if: always\(\)[\s\S]*actions\/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1/u);
     assert.doesNotMatch(
       workflow,
       /vercel|CASE_EVIDENCE|schedule:|CLOUDFLARE|revoke.*token/iu,

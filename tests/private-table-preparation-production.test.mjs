@@ -40,6 +40,19 @@ const ownerWriteBindingScript = parsed.jobs.prepare.steps.find(
 ).with.script;
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
+test("workflow pins Node 24 actions by reviewed commit", () => {
+  assert.match(
+    workflow,
+    /actions\/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8\.0\.0/u,
+  );
+  assert.match(
+    workflow,
+    /actions\/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7\.0\.1/u,
+  );
+  assert.doesNotMatch(workflow, /actions\/github-script@v\d+/u);
+  assert.doesNotMatch(workflow, /actions\/upload-artifact@v\d+/u);
+});
+
 function exactPushRuns(sha, conclusion = "success") {
   return [
     [201, "CI", ".github/workflows/ci.yml"],

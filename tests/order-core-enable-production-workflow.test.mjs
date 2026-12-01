@@ -14,7 +14,7 @@ test("Core Order ENABLE workflow is a separate exact protected release", () => {
   assert.match(workflow, /environment: Production/);
   assert.match(
     workflow,
-    /uses: actions\/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7/,
+    /uses: actions\/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0/,
   );
   assert.match(
     workflow,

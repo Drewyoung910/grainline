@@ -292,7 +292,14 @@ test("workflow is sole-pending, restart-aware, readback-bound, and evidence-reta
   assert.match(workflow, /--release-ids/u);
   assert.match(workflow, /--migrations/u);
   assert.match(workflow, /audit:db-grants -- --require-direct-url/u);
-  assert.match(workflow, /if: always\(\)[\s\S]*actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02/u);
+  assert.match(
+    workflow,
+    /actions\/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8\.0\.0/u,
+  );
+  assert.match(
+    workflow,
+    /if: always\(\)[\s\S]*actions\/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7\.0\.1/u,
+  );
   assert.doesNotMatch(workflow, /vercel\s+(?:deploy|alias|promote)/iu);
   const source = workflow.indexOf("Verify reviewed private-table activation source before owner access");
   const evidence = workflow.indexOf("Bind activation to accepted preparation evidence");

@@ -15,7 +15,7 @@ test("buyer-email projection production workflow is manual, exact-main and Produ
   assert.match(workflow, /github\.run_attempt == 1/);
   assert.match(workflow, /environment: Production/);
   assert.match(workflow, /group: production-database-migrations/);
-  assert.match(workflow, /actions\/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b/);
+  assert.match(workflow, /actions\/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd/);
   assert.match(workflow, /main\.commit\.sha !== sha[\s\S]*run\.event !== 'push'[\s\S]*run\.head_branch !== 'main'[\s\S]*run\.head_sha !== sha[\s\S]*run\.conclusion !== 'success'/);
 });
 

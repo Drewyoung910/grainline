@@ -80,6 +80,6 @@ test("UserEmailAddress preparation is exact-main, CI-bound, restart-aware, and e
   assert.match(workflow, /grainline_app_runtime:EXECUTE:false/);
   assert.match(workflow, /npm run audit:db-grants/);
   assert.match(workflow, /npx prisma migrate status/);
-  assert.match(workflow, /actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02/);
+  assert.match(workflow, /actions\/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a/);
   assert.match(workflow, /retention-days: 30/);
 });

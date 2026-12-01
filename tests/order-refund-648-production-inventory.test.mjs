@@ -218,7 +218,7 @@ test("Production workflow binds exact main and preserves aggregate evidence with
   assert.match(workflow, /run-read-only-order-refund-648-inventory/u);
   assert.match(workflow, /scripts\/order-refund-648-production-inventory\.mjs/u);
   assert.match(workflow, /production-database-inspections/u);
-  assert.match(workflow, /actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02/u);
+  assert.match(workflow, /actions\/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a/u);
   assert.doesNotMatch(workflow, /cat .*order-refund-648-production-inventory/u);
   assert.doesNotMatch(workflow, /prisma migrate deploy/u);
 });

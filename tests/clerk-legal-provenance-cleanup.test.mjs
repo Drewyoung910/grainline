@@ -245,7 +245,7 @@ describe("Clerk legal acceptance provenance cleanup", () => {
     assert.match(workflow, /inspection_run_id/);
     assert.match(workflow, /inspection_evidence_sha256/);
     assert.doesNotMatch(workflow, /secrets\.(?:DIRECT_URL|DATABASE_URL)\b/);
-    assert.match(workflow, /upload-artifact@v4/);
+    assert.match(workflow, /upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1/);
     assert.match(workflow, /retention-days: 30/);
     assert.equal(
       packageJson.scripts["ops:clerk-legal-provenance-cleanup"],

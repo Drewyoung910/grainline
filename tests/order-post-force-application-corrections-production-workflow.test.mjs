@@ -20,7 +20,7 @@ test("post-FORCE corrections workflow is manual, exact-main and Production-bound
   assert.match(workflow, /group: production-database-migrations/);
   assert.match(
     workflow,
-    /actions\/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b/,
+    /actions\/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd/,
   );
   assert.match(
     workflow,
