@@ -102,6 +102,13 @@ boundary accepts only those two generations, and all historical release-tail
 catalogs now include the new source migration. No gate was bypassed and the
 failed run was not rerun unchanged.
 
+That correction cleared the body-drift gate. The next exact-main run then
+stopped on a historical behavior fixture that filled all six slots with
+nonexistent IDs and expected those stale IDs to block a valid listing. The
+fixture now separately proves that stale IDs are pruned and that six real,
+eligible listings still enforce the cap. This is a proof correction only; it
+does not broaden the migration.
+
 ## Deliberate deferral
 
 Direct-message email still lacks a durable outbox record between message commit
