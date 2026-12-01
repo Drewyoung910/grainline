@@ -342,6 +342,8 @@ jobs:
           tests/review-vote-visibility.test.mjs
           tests/seller-profile-public-review-vote-target-conversion.test.mjs
       - name: Verify MakerVerification preparation source package
+        env:
+          DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR: ${{ runner.temp }}/database-full-chain-source/migrations
         run: >-
           node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON
           --experimental-strip-types --test --test-concurrency=1
@@ -381,6 +383,8 @@ jobs:
           tests/seller-faq-authority-preparation.test.mjs
           tests/seller-ops-hardening.test.mjs
       - name: Verify service and reference least-privilege source package
+        env:
+          DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR: ${{ runner.temp }}/database-full-chain-source/migrations
         run: >-
           node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON
           --experimental-strip-types --test --test-concurrency=1

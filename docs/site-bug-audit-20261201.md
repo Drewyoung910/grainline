@@ -88,6 +88,10 @@ The new Case migration is candidate source only and remains unapplied.
   stopped on the Case correction as an unknown migration tail. Both now admit
   its exact name only as reviewed source; their pending-migration sets remain
   unchanged.
+- Staged PostgreSQL 16 source-package checks moved the Case correction out of
+  the live migration tree before asserting current repository tails. The
+  MakerVerification and reusable privilege checks now read the preserved
+  complete source tree; historical deploy isolation remains unchanged.
 - A broader calendar-boundary scan found fixed 2099 dates standing in for a
   future saved blog post and a recent Order refund lock. Those proofs now use
   the database clock, so their visibility and retention assertions do not

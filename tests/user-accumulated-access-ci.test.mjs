@@ -840,8 +840,13 @@ test("MakerVerification candidates are proved, isolated, and restored around his
   const isolateName = "Isolate MakerVerification candidates until historical release guards pass";
   const checkoutReceipt = "Verify compatible Order checkout receipt authority release";
   const restoreName = "Restore MakerVerification candidates after historical release guards";
+  const verify = step(verifyName);
   const isolate = step(isolateName);
   const restore = step(restoreName);
+  assert.match(
+    verify,
+    /DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR: \$\{\{ runner\.temp \}\}\/database-full-chain-source\/migrations/u,
+  );
   assert.match(isolate, new RegExp(makerVerificationPreparationMigration));
   assert.match(isolate, new RegExp(makerVerificationActivationMigration));
   assert.match(restore, new RegExp(makerVerificationPreparationMigration));
@@ -1000,8 +1005,13 @@ test("service and reference least privilege is proved, isolated, and restored ar
   const isolateName = "Isolate service and reference least-privilege migration until historical release guards pass";
   const checkoutReceipt = "Verify compatible Order checkout receipt authority release";
   const restoreName = "Restore service and reference least-privilege migration after historical release guards";
+  const verify = step(verifyName);
   const isolate = step(isolateName);
   const restore = step(restoreName);
+  assert.match(
+    verify,
+    /DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR: \$\{\{ runner\.temp \}\}\/database-full-chain-source\/migrations/u,
+  );
   assert.match(isolate, new RegExp(serviceReferenceLeastPrivilegeMigration));
   assert.match(restore, new RegExp(serviceReferenceLeastPrivilegeMigration));
   assert.ok(workflow.indexOf(verifyName) < workflow.indexOf(isolateName));
