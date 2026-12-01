@@ -67,6 +67,21 @@ performed.
 - `git diff --check` passed.
 - No database-backed, deployment, provider, or Production command was run.
 
+The first exact-head CI run failed closed at the legacy reviewed-production
+middleware fingerprint after the three legal disclosure paths were added to
+the geo bypass. The complete middleware diff was reviewed: the only change was
+adding `/privacy`, `/terms`, and `/accessibility` to `isGeoAllowedPagePath`;
+the temporary RLS context-gate route and exemption remain absent. The reviewed
+fingerprint was therefore repinned from
+`d5d1e798613f56e5ed5844ea5a221aabc899ebec36f9b9251db71c8c29bcbe85`
+to the exact current middleware bytes,
+`a4149e903c397aa873b8a189448ab7035b73856b665a3f6a5a1658bd54915775`.
+The 342-case targeted deploy-guard suite passed before the candidate was
+updated. The checkout-receipt release verifier advanced past the middleware
+fingerprint and then stopped at its expected local-tree boundary because the
+isolated CI migration inventory is not reproduced in the full development
+checkout. The full chain was not restarted locally.
+
 ## Verified follow-up queue
 
 These findings were reproduced from source but intentionally kept out of this
