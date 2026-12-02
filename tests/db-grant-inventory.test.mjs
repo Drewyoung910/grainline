@@ -4939,6 +4939,9 @@ describe("database grant inventory guardrails", () => {
       ...(emailDeliveryLedgerPrepared
         ? EMAIL_DELIVERY_LEDGER_FUNCTION_NAMES
         : []),
+      ...(directMessageEmailOutboxMigrationPresent && !emailDeliveryLedgerPrepared
+        ? ["grainline_email_outbox_effective_lane"]
+        : []),
       ...(emailProviderDeletionFencePrepared
         ? EMAIL_PROVIDER_DELETION_FENCE_FUNCTION_NAMES
         : []),
@@ -5093,7 +5096,9 @@ describe("database grant inventory guardrails", () => {
         + (userUnsubscribeOptionalPreferencesCorrectionPresent ? 1 : 0)
         + userAuthorityFunctions.length
         + (conversationMessageAuthorityPrepared ? 25 : 0)
-        + (directMessageEmailOutboxMigrationPresent ? 1 : 0)
+        + (directMessageEmailOutboxMigrationPresent
+          ? 1 + Number(!emailDeliveryLedgerPrepared)
+          : 0)
         + (caseRlsActivationExpected(inventory) ? 3 : 0)
         + (stripeWebhookEventRlsActivationExpected(inventory) ? 1 : 0)
         + (clerkWebhookEventRlsActivationExpected(inventory) ? 1 : 0)
@@ -5210,6 +5215,9 @@ describe("database grant inventory guardrails", () => {
         : []),
       ...(emailDeliveryLedgerPrepared
         ? EMAIL_DELIVERY_LEDGER_FUNCTION_NAMES
+        : []),
+      ...(directMessageEmailOutboxMigrationPresent && !emailDeliveryLedgerPrepared
+        ? ["grainline_email_outbox_effective_lane"]
         : []),
       ...(emailProviderDeletionFencePrepared
         ? EMAIL_PROVIDER_DELETION_FENCE_NEW_FUNCTION_NAMES
