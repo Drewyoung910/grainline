@@ -40,31 +40,15 @@ describe("post-launch UI follow-ups", () => {
     assert.match(profile, /Workshop gallery/);
   });
 
-  it("reuses the shared address autocomplete on shipping, pickup, and ship-from surfaces", () => {
-    assert.match(source("src/components/ShippingAddressForm.tsx"), /AddressAutocomplete/);
+  it("keeps private street addresses manual while workshop search stays locality-only", () => {
+    assert.doesNotMatch(source("src/components/ShippingAddressForm.tsx"), /AddressAutocomplete|address\/autocomplete/);
     assert.match(source("src/components/LocationPicker.tsx"), /SellerLocationSearch/);
     assert.match(source("src/components/SellerLocationSearch.tsx"), /\/api\/seller\/location\/search/);
-    assert.match(source("src/components/SellerShipFromAddressFields.tsx"), /AddressAutocomplete/);
-    assert.match(source("src/app/api/address/autocomplete/route.ts"), /countrycodes/);
-    assert.match(source("src/app/api/address/autocomplete/route.ts"), /dedupe/);
-    assert.match(source("src/app/api/address/autocomplete/route.ts"), /limit: "8"/);
-    assert.match(source("src/components/AddressAutocomplete.tsx"), /\/api\/address\/autocomplete/);
-    assert.match(source("src/components/AddressAutocomplete.tsx"), /trimmed\.length < 2/);
-    assert.match(source("src/components/AddressAutocomplete.tsx"), /}, 350\);/);
-    assert.match(source("src/components/AddressAutocomplete.tsx"), /setQuery\(""\)/);
-    assert.match(source("src/components/AddressAutocomplete.tsx"), /No address matches yet/);
-    assert.match(source("src/components/ShippingAddressForm.tsx"), /setCity\(address\.city\)/);
-    assert.doesNotMatch(source("src/components/ShippingAddressForm.tsx"), /if \(address\.city\)/);
-    assert.match(source("src/components/SellerShipFromAddressFields.tsx"), /setCity\(address\.city\)/);
-    assert.doesNotMatch(source("src/components/SellerShipFromAddressFields.tsx"), /if \(address\.city\)/);
-    const state = source("src/lib/addressAutocompleteState.ts");
-    assert.doesNotMatch(state, /cityFromDisplayName/);
-    assert.doesNotMatch(state, /address\.city \?\?.*address\.county/s);
-    assert.doesNotMatch(state, /address\.city \?\?.*address\.suburb/s);
-    assert.doesNotMatch(state, /address\.city \?\?.*address\.neighbourhood/s);
-    assert.doesNotMatch(state, /address\.city \?\?.*address\.city_district/s);
-    assert.doesNotMatch(state, /firstNonEmpty\([^)]*address\.hamlet/s);
-    assert.match(state, /formatAddressLabel/);
+    assert.doesNotMatch(source("src/components/SellerShipFromAddressFields.tsx"), /AddressAutocomplete|address\/autocomplete/);
+    assert.match(source("src/components/ShippingAddressForm.tsx"), /autoComplete="address-line1"/);
+    assert.match(source("src/components/SellerShipFromAddressFields.tsx"), /autoComplete="address-line1"/);
+    assert.match(source("src/app/api/seller/location/search/route.ts"), /normalizeSellerLocationSearchQuery/);
+    assert.match(source("src/lib/sellerLocationSearchState.ts"), /broad US locality or postal code/);
   });
 
   it("allows seller blog publishing before Stripe but requires an actual seller profile", () => {

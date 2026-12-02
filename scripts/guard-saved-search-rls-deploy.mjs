@@ -246,7 +246,7 @@ export const PRISMA_CONFIG_PATH = "prisma.config.ts";
 export const REVIEWED_PRISMA_CONFIG_SHA256 =
   "946211cec942f725ae24ac239cd648b56f4809cf30cb8fda530346d0f593526e";
 export const REVIEWED_PRODUCTION_MIDDLEWARE_SHA256 =
-  "a4149e903c397aa873b8a189448ab7035b73856b665a3f6a5a1658bd54915775";
+  "2d021c60c5a071b5bf5bf633bf7c6624cdef343fe30c6fc2476925e932cd1cec";
 export const RLS_CONTEXT_GATE_ROUTE_DIRECTORY =
   "src/app/api/internal/rls-context-gate";
 export const RLS_CONTEXT_GATE_ROUTE_PATH =

@@ -10,7 +10,7 @@ import {
   normalizeSellerLocationSearchQuery,
   sellerLocationPlaceToResult,
 } from "@/lib/sellerLocationSearchState";
-import type { NominatimPlace } from "@/lib/addressAutocompleteState";
+import type { NominatimPlace } from "@/lib/nominatimPlace";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import { waitForNominatimSharedThrottle } from "@/lib/nominatimThrottleState";
 

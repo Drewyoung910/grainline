@@ -1,8 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import AddressAutocomplete from "@/components/AddressAutocomplete";
-
 const inputClass =
   "w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm";
 
@@ -28,17 +26,6 @@ export default function SellerShipFromAddressFields({
 
   return (
     <div className="space-y-3">
-      <AddressAutocomplete
-        id="ship-from-search"
-        label="Search ship-from address"
-        placeholder="Start typing an address"
-        onSelect={(address) => {
-          setLine1(address.line1);
-          setCity(address.city);
-          setState(address.state);
-          setPostal(address.postalCode);
-        }}
-      />
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <input
           name="shipFromName"

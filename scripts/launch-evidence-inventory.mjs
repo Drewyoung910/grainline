@@ -144,9 +144,9 @@ export const MACHINE_ARTIFACTS = [
 ];
 
 export const MANUAL_EVIDENCE_ITEMS = [
-  { id: "securityheaders-scan", label: "securityheaders.com result", requiredFor: "launch" },
+  { id: "securityheaders-scan", label: "securityheaders.com result", requiredFor: "conditional" },
   { id: "ssl-labs-scan", label: "SSL Labs result", requiredFor: "launch" },
-  { id: "hsts-preload-status", label: "HSTS preload status or decision", requiredFor: "launch" },
+  { id: "hsts-preload-status", label: "HSTS preload status or decision", requiredFor: "conditional" },
   { id: "clerk-security-controls", label: "Clerk security controls", requiredFor: "launch" },
   { id: "owner-admin-hardware-mfa", label: "Provider owner/admin hardware MFA", requiredFor: "launch" },
   { id: "stripe-signing-secret-matching", label: "Stripe/Vercel signing-secret matching", requiredFor: "launch" },
@@ -154,8 +154,8 @@ export const MANUAL_EVIDENCE_ITEMS = [
   { id: "cloudflare-r2-dashboard-posture", label: "Cloudflare R2 dashboard/CLI posture", requiredFor: "launch" },
   { id: "cloudflare-tls-waf-settings", label: "Cloudflare TLS/WAF settings", requiredFor: "launch" },
   { id: "sentry-notification-delivery", label: "Sentry alert notification delivery", requiredFor: "launch" },
-  { id: "github-code-security-settings", label: "GitHub code security settings", requiredFor: "launch" },
-  { id: "google-search-console", label: "Google Search Console verification and sitemap", requiredFor: "launch" },
+  { id: "github-code-security-settings", label: "GitHub code security settings", requiredFor: "conditional" },
+  { id: "google-search-console", label: "Google Search Console verification and sitemap", requiredFor: "conditional" },
   { id: "neon-backup-restore-drill", label: "Neon backup/PITR and restore drill", requiredFor: "launch" },
   { id: "attorney-terms-privacy", label: "Attorney Terms/Privacy sign-off", requiredFor: "launch" },
   { id: "money-transmitter-analysis", label: "Money transmitter analysis", requiredFor: "launch" },

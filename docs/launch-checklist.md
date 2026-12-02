@@ -4,6 +4,8 @@ This checklist is for the final pre-launch pass before accepting live marketplac
 It is the canonical master launch-readiness checklist: also resolve or explicitly
 accept the tracked launch/runtime/legal/product backlog in
 `docs/deferred-launch-backlog.md` before official launch.
+The current evidence-led priority snapshot is
+`docs/launch-readiness-20261202.md`.
 Do not treat the audit ledger's deferred count as sufficient launch tracking on
 its own.
 
@@ -34,6 +36,8 @@ Confirm production and preview values in Vercel:
 - `ADMIN_PIN`
 - `ADMIN_PIN_SHA256_BY_CLERK_ID` preferred for per-staff admin PINs; if unset, document why the shared `ADMIN_PIN` fallback is still acceptable.
 - `ADMIN_PIN_COOKIE_SECRET`
+- `UPLOAD_VERIFICATION_SECRET` (required for direct-upload verification tokens;
+  use a distinct 64-byte-or-longer random value)
 - `CLOUDFLARE_R2_ACCOUNT_ID`
 - `CLOUDFLARE_R2_ACCESS_KEY_ID`
 - `CLOUDFLARE_R2_SECRET_ACCESS_KEY`

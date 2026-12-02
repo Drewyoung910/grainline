@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import AddressAutocomplete from "@/components/AddressAutocomplete";
 import { STATE_CODES, US_STATES } from "@/lib/usStates";
 import type { ShippingAddress } from "@/types/checkout";
 
@@ -138,18 +137,6 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn }: P
         />
         {errors.name && <p id="sa-name-error" role="alert" className="text-sm text-red-600 mt-1">{errors.name}</p>}
       </div>
-
-      <AddressAutocomplete
-        id="sa-address-search"
-        label="Find address"
-        placeholder="Start typing a shipping address"
-        onSelect={(address) => {
-          setLine1(address.line1);
-          setCity(address.city);
-          setState(address.state);
-          setPostalCode(address.postalCode);
-        }}
-      />
 
       {/* Address line 1 */}
       <div>

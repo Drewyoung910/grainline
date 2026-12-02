@@ -101,10 +101,10 @@ describe("dependency hygiene guardrails", () => {
     assert.ok(workflow.indexOf("name: Security audit") < workflow.indexOf("name: Tests"));
     assert.match(auditScript, /runAudit\(\["--omit=dev"\]\)/);
     assert.match(auditScript, /Full dependency audit failed/);
-    assert.match(auditScript, /GHSA-vfj7-8cjw-p6xm/);
-    assert.match(auditScript, /2026-11-21T00:00:00\.000Z/);
-    assert.match(auditScript, /GHSA-fc5q-39xc-vjpf/);
-    assert.match(auditScript, /2026-11-24T00:00:00\.000Z/);
+    assert.doesNotMatch(auditScript, /GHSA-vfj7-8cjw-p6xm/);
+    assert.doesNotMatch(auditScript, /2026-11-21T00:00:00\.000Z/);
+    assert.doesNotMatch(auditScript, /GHSA-fc5q-39xc-vjpf/);
+    assert.doesNotMatch(auditScript, /2026-11-24T00:00:00\.000Z/);
     assert.equal(pkg.overrides?.["brace-expansion"], undefined);
     assert.equal(
       lock.packages?.["node_modules/brace-expansion"]?.version,
@@ -129,7 +129,7 @@ describe("dependency hygiene guardrails", () => {
     );
   });
 
-  it("allows only the exact expiring dev-tool advisory chain", () => {
+  it("blocks every synthetic high or critical advisory without exceptions", () => {
     const report = {
       vulnerabilities: {
         braces: {
@@ -137,143 +137,20 @@ describe("dependency hygiene guardrails", () => {
           via: [{ source: 1240992, severity: "high" }],
         },
         micromatch: { severity: "high", via: ["braces"] },
-        "fast-glob": { severity: "high", via: ["micromatch"] },
-        "@next/eslint-plugin-next": {
-          severity: "high",
-          via: ["fast-glob"],
+        remoteParser: {
+          severity: "critical",
+          via: [{ source: 9999999, severity: "critical" }],
         },
-        "eslint-config-next": {
-          severity: "high",
-          via: ["@next/eslint-plugin-next"],
-        },
+        moderateOnly: { severity: "moderate", via: [] },
       },
     };
-    const accepted = partitionFullBlockingEntries(
-      report,
-      new Date("2026-11-20T23:59:59.999Z"),
-    );
-    assert.equal(accepted.blocking.length, 0);
-    assert.deepEqual(
-      accepted.excepted.map(({ packageName }) => packageName).sort(),
-      [
-        "@next/eslint-plugin-next",
-        "braces",
-        "eslint-config-next",
-        "fast-glob",
-        "micromatch",
-      ],
-    );
-
-    const expired = partitionFullBlockingEntries(
-      report,
-      new Date("2026-11-21T00:00:00.000Z"),
-    );
-    assert.equal(expired.blocking.length, 5);
-
-    const unrelated = structuredClone(report);
-    unrelated.vulnerabilities.remoteParser = {
-      severity: "critical",
-      via: [{ source: 9999999, severity: "critical" }],
-    };
-    assert.deepEqual(
-      partitionFullBlockingEntries(
-        unrelated,
-        new Date("2026-11-20T23:59:59.999Z"),
-      ).blocking.map(([name]) => name),
-      ["remoteParser"],
-    );
-  });
-
-  it("temporarily admits only the exact unpatched build and lint chains", () => {
-    const earlierAdvisory = {
-      source: 1240992,
-      severity: "high",
-      url: "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm",
-    };
-    const advisory = {
-      source: 1249999,
-      severity: "high",
-      url: "https://github.com/advisories/GHSA-fc5q-39xc-vjpf",
-    };
-    const report = {
-      vulnerabilities: {
-        picomatch: { severity: "high", via: [advisory] },
-        fdir: { severity: "high", via: ["picomatch"] },
-        micromatch: {
-          severity: "high",
-          via: [earlierAdvisory, "picomatch"],
-        },
-        "fast-glob": { severity: "high", via: ["micromatch"] },
-        "@next/eslint-plugin-next": {
-          severity: "high",
-          via: ["fast-glob"],
-        },
-        "eslint-config-next": {
-          severity: "high",
-          via: ["@next/eslint-plugin-next"],
-        },
-        "@typescript-eslint/typescript-estree": {
-          severity: "high",
-          via: ["picomatch"],
-        },
-        "eslint-import-resolver-typescript": {
-          severity: "high",
-          via: ["picomatch"],
-        },
-        tinyglobby: { severity: "high", via: ["picomatch"] },
-        "@rollup/pluginutils": { severity: "high", via: ["picomatch"] },
-        "@rollup/plugin-commonjs": {
-          severity: "high",
-          via: ["@rollup/pluginutils", "fdir", "picomatch"],
-        },
-        "@sentry/nextjs": {
-          severity: "high",
-          via: ["@rollup/plugin-commonjs"],
-        },
-      },
-    };
-    const accepted = partitionFullBlockingEntries(
-      report,
-      new Date("2026-11-20T23:59:59.999Z"),
-    );
-    assert.equal(accepted.blocking.length, 0);
-    assert.deepEqual(
-      accepted.excepted.map(({ packageName }) => packageName).sort(),
-      [
-        "@next/eslint-plugin-next",
-        "@rollup/plugin-commonjs",
-        "@rollup/pluginutils",
-        "@sentry/nextjs",
-        "@typescript-eslint/typescript-estree",
-        "eslint-config-next",
-        "eslint-import-resolver-typescript",
-        "fast-glob",
-        "fdir",
-        "micromatch",
-        "picomatch",
-        "tinyglobby",
-      ],
-    );
-    assert.equal(
-      partitionFullBlockingEntries(
-        report,
-        new Date("2026-11-21T00:00:00.000Z"),
-      ).blocking.length,
-      4,
-    );
-
-    const unrelated = structuredClone(report);
-    unrelated.vulnerabilities.remoteGlobApi = {
-      severity: "high",
-      via: [advisory],
-    };
-    assert.deepEqual(
-      partitionFullBlockingEntries(
-        unrelated,
-        new Date("2026-11-20T23:59:59.999Z"),
-      ).blocking.map(([name]) => name),
-      ["remoteGlobApi"],
-    );
+    const result = partitionFullBlockingEntries(report);
+    assert.deepEqual(result.blocking.map(([name]) => name), [
+      "braces",
+      "micromatch",
+      "remoteParser",
+    ]);
+    assert.deepEqual(result.excepted, []);
   });
 
   it("pins the patched user-content sanitizer", () => {
