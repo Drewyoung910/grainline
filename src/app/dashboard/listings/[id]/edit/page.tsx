@@ -9,6 +9,7 @@ import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import CharCounter, { InputCharCounter } from "@/components/CharCounter";
 import EditPhotoGrid from "@/components/EditPhotoGrid";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
+import ListingPackageFields from "@/components/ListingPackageFields";
 import TagsInput from "@/components/TagsInput";
 import { ListingStatus, type Category, type ListingType } from "@prisma/client";
 import { CATEGORY_VALUES } from "@/lib/categories";
@@ -41,6 +42,11 @@ import { randomUUID } from "node:crypto";
 import InventoryQuantityControl from "@/components/InventoryQuantityControl";
 import { lockListingStock, prepareListingStockMutation, recordListingStockMutation, StockMutationConflict, StockMutationExpired } from "@/lib/listingStockMutation";
 import { listingProcessingWindowError, parseListingFulfillmentDays } from "@/lib/listingFulfillmentDays";
+import {
+  parseListingPackageInput,
+  storedPackageDimensionCmToIn,
+  storedPackageWeightGramsToLb,
+} from "@/lib/listingPackageInput";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import { sellerOwnerCore, sellerOwnerListingReview } from "@/lib/sellerProfileOwnerAccess";
 import {
@@ -220,11 +226,20 @@ async function updateListing(
     console.warn("[listing-edit] invalid tagsJson:", tagsResult.error);
   }
 
-  // Packaged dims / weight
-  const packagedLengthCm = toFloat(formData.get("packagedLengthCm"));
-  const packagedWidthCm = toFloat(formData.get("packagedWidthCm"));
-  const packagedHeightCm = toFloat(formData.get("packagedHeightCm"));
-  const packagedWeightGrams = toInt(formData.get("packagedWeightGrams"));
+  // Match create: sellers edit inches/pounds while storage remains cm/grams.
+  const packageResult = parseListingPackageInput({
+    lengthIn: formData.get("pkgLengthIn"),
+    widthIn: formData.get("pkgWidthIn"),
+    heightIn: formData.get("pkgHeightIn"),
+    weightLb: formData.get("pkgWeightLb"),
+  });
+  if (!packageResult.ok) return packageResult;
+  const {
+    packagedLengthCm,
+    packagedWidthCm,
+    packagedHeightCm,
+    packagedWeightGrams,
+  } = packageResult.value;
 
   // Category
   const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
@@ -826,24 +841,14 @@ export default async function EditListingPage(props: {
             }))}
         />
 
-        {/* Packaged dims/weight */}
-        <div className="card-section p-4">
-          <label className="block text-sm font-medium text-neutral-700 mb-2">Packaged dimensions (cm / g)</label>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <input name="packagedLengthCm" type="number" inputMode="decimal" step="0.1" placeholder="Length (cm)"
-                   defaultValue={listing.packagedLengthCm ?? ""} className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-            <input name="packagedWidthCm" type="number" inputMode="decimal" step="0.1" placeholder="Width (cm)"
-                   defaultValue={listing.packagedWidthCm ?? ""} className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-            <input name="packagedHeightCm" type="number" inputMode="decimal" step="0.1" placeholder="Height (cm)"
-                   defaultValue={listing.packagedHeightCm ?? ""} className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-            <input name="packagedWeightGrams" type="number" inputMode="numeric" step="1" placeholder="Weight (g)"
-                   defaultValue={listing.packagedWeightGrams ?? ""} className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-          </div>
-          <p className="text-xs text-neutral-500 mt-1">
-            These should be the finished, ready-to-ship package size/weight per unit.
-            If left blank, your shop&apos;s default package will be used.
-          </p>
-        </div>
+        <ListingPackageFields
+          initialValues={{
+            lengthIn: storedPackageDimensionCmToIn(listing.packagedLengthCm),
+            widthIn: storedPackageDimensionCmToIn(listing.packagedWidthCm),
+            heightIn: storedPackageDimensionCmToIn(listing.packagedHeightCm),
+            weightLb: storedPackageWeightGramsToLb(listing.packagedWeightGrams),
+          }}
+        />
 
         {/* Photos section — changes are staged in the form and saved together
             with the rest of the listing so ACTIVE edits hit AI review at the

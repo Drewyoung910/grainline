@@ -15,6 +15,24 @@ type Props = {
   variant?: "default" | "cream";
 };
 
+type FollowManagementCallback = (sellerProfileId: string, following: boolean) => void;
+
+const FollowManagementContext = React.createContext<FollowManagementCallback | null>(null);
+
+export function FollowManagementProvider({
+  children,
+  onFollowingChange,
+}: {
+  children: React.ReactNode;
+  onFollowingChange: FollowManagementCallback;
+}) {
+  return (
+    <FollowManagementContext.Provider value={onFollowingChange}>
+      {children}
+    </FollowManagementContext.Provider>
+  );
+}
+
 export default function FollowButton({
   sellerProfileId,
   initialFollowing,
@@ -28,6 +46,7 @@ export default function FollowButton({
   const [loading, setLoading] = React.useState(false);
   const loadingRef = React.useRef(false);
   const { toast } = useToast();
+  const reportManagementChange = React.useContext(FollowManagementContext);
 
   async function toggle() {
     if (loadingRef.current) return;
@@ -53,6 +72,7 @@ export default function FollowButton({
         const data = (await res.json()) as { following: boolean; followerCount: number; error?: string };
         setFollowing(data.following);
         setCount(data.followerCount);
+        reportManagementChange?.(sellerProfileId, data.following);
         return;
       }
       let message = "Couldn’t update follow status.";

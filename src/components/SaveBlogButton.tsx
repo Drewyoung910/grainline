@@ -9,11 +9,30 @@ type Props = {
   initialSaved: boolean;
 };
 
+type BlogSaveManagementCallback = (slug: string, saved: boolean) => void;
+
+const BlogSaveManagementContext = React.createContext<BlogSaveManagementCallback | null>(null);
+
+export function BlogSaveManagementProvider({
+  children,
+  onSavedChange,
+}: {
+  children: React.ReactNode;
+  onSavedChange: BlogSaveManagementCallback;
+}) {
+  return (
+    <BlogSaveManagementContext.Provider value={onSavedChange}>
+      {children}
+    </BlogSaveManagementContext.Provider>
+  );
+}
+
 export default function SaveBlogButton({ slug, initialSaved }: Props) {
   const router = useRouter();
   const [saved, setSaved] = React.useState(initialSaved);
   const [loading, setLoading] = React.useState(false);
   const { toast } = useToast();
+  const reportManagementChange = React.useContext(BlogSaveManagementContext);
 
   async function toggle() {
     if (loading) return;
@@ -32,6 +51,7 @@ export default function SaveBlogButton({ slug, initialSaved }: Props) {
         const data = (await res.json()) as { saved: boolean; error?: string };
         setSaved(data.saved);
         toast(data.saved ? "Post saved." : "Removed from saved posts.", "success");
+        reportManagementChange?.(slug, data.saved);
         return;
       }
       setSaved(!next);

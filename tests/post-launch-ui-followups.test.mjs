@@ -729,10 +729,10 @@ describe("post-launch UI follow-ups", () => {
     // Native title tooltips were replaced by the styled IconHoverTip labels
     // The cart link name carries the badge count for screen readers.
     assert.match(header, /aria-label=\{cartLabel\}/);
-    assert.match(header, /`Cart, \$\{cartCount\} \$\{cartCount === 1 \? "item" : "items"\}`/);
+    assert.match(header, /`Cart, \$\{visibleCartCount\} \$\{visibleCartCount === 1 \? "item" : "items"\}`/);
     assert.doesNotMatch(header, /title="Cart"/);
     assert.match(header, /<IconHoverTip label="Cart" \/>/);
-    assert.match(header, /<Show when="signed-in">\s*<MessageIconLink \/>\s*<\/Show>/);
+    assert.match(header, /<Show when="signed-in">\s*<MessageIconLink key=\{activeUserId \?\? "signed-out"\} \/>\s*<\/Show>/);
     assert.doesNotMatch(header, /sign-in\?redirect_url=\/messages/);
     assert.match(bell, /\{!open && <IconHoverTip label="Notifications" \/>\}/);
     assert.match(messageIconLink, /<IconHoverTip label="Messages" \/>/);

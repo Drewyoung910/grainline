@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-const { CATEGORY_LABELS, CATEGORY_VALUES } = await import("../src/lib/categories.ts");
+const {
+  CATEGORY_LABELS,
+  CATEGORY_VALUES,
+  normalizeBrowseCategory,
+} = await import("../src/lib/categories.ts");
 
 describe("category labels", () => {
   it("keeps display labels aligned with the supported Category values", () => {
@@ -27,5 +31,13 @@ describe("category labels", () => {
     assert.match(source, /satisfies Record<Category, string>/);
     assert.match(source, /CATEGORY_LABELS: Record<string, string>/);
     assert.match(source, /Object\.keys\(CATEGORY_LABELS\)/);
+  });
+
+  it("normalizes browse categories consistently across server and client filters", () => {
+    assert.equal(normalizeBrowseCategory("furniture"), "FURNITURE");
+    assert.equal(normalizeBrowseCategory("KITCHEN"), "KITCHEN");
+    assert.equal(normalizeBrowseCategory("not-a-category"), null);
+    assert.equal(normalizeBrowseCategory(""), null);
+    assert.equal(normalizeBrowseCategory(null), null);
   });
 });

@@ -11,6 +11,7 @@ import { sellerFacingUserLabel } from "@/lib/sellerFacingUser";
 import ActionForm from "@/components/ActionForm";
 import PhotoManager from "@/components/PhotoManager";
 import ListingTypeFields from "@/components/ListingTypeFields";
+import ListingPackageFields from "@/components/ListingPackageFields";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -30,6 +31,7 @@ import {
   startActorConversation,
 } from "@/lib/conversationMessageAuthority";
 import { listingProcessingWindowError, parseListingFulfillmentDays } from "@/lib/listingFulfillmentDays";
+import { parseListingPackageInput } from "@/lib/listingPackageInput";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { userConversationParticipants } from "@/lib/userRelationshipAccess";
 import { sellerOwnerListingReview } from "@/lib/sellerProfileOwnerAccess";
@@ -42,10 +44,6 @@ import {
   applyVersionBoundListingAiReviewTransition,
   applyVersionBoundListingAiReviewTransitionState,
 } from "@/lib/listingAiReviewTransition";
-
-// unit converters
-const inToCm = (v: number) => Math.round((v * 2.54 + Number.EPSILON) * 100) / 100;
-const lbToG = (v: number) => Math.round(v * 453.59237);
 
 async function createCustomListing(_prevState: unknown, formData: FormData) {
   "use server";
@@ -161,16 +159,19 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
     console.warn("[custom-listing] invalid imageAltTextsJson:", imageAltTextsResult.error);
   }
 
-  // Packaged dims
-  const lenIn = Number(String(formData.get("pkgLengthIn") ?? "").trim());
-  const widIn = Number(String(formData.get("pkgWidthIn") ?? "").trim());
-  const hgtIn = Number(String(formData.get("pkgHeightIn") ?? "").trim());
-  const wtLb = Number(String(formData.get("pkgWeightLb") ?? "").trim());
-
-  const packagedLengthCm = Number.isFinite(lenIn) && lenIn > 0 ? inToCm(lenIn) : null;
-  const packagedWidthCm = Number.isFinite(widIn) && widIn > 0 ? inToCm(widIn) : null;
-  const packagedHeightCm = Number.isFinite(hgtIn) && hgtIn > 0 ? inToCm(hgtIn) : null;
-  const packagedWeightGrams = Number.isFinite(wtLb) && wtLb > 0 ? lbToG(wtLb) : null;
+  const packageResult = parseListingPackageInput({
+    lengthIn: formData.get("pkgLengthIn"),
+    widthIn: formData.get("pkgWidthIn"),
+    heightIn: formData.get("pkgHeightIn"),
+    weightLb: formData.get("pkgWeightLb"),
+  });
+  if (!packageResult.ok) return packageResult;
+  const {
+    packagedLengthCm,
+    packagedWidthCm,
+    packagedHeightCm,
+    packagedWeightGrams,
+  } = packageResult.value;
 
   // Listing type
   const listingTypeRaw = String(formData.get("listingType") ?? "MADE_TO_ORDER");
@@ -504,59 +505,7 @@ export default async function CustomListingPage({
           <ListingTypeFields />
         </div>
 
-        <div className="card-section p-4">
-          <div className="font-medium mb-2">Packaged size &amp; weight (for calculated shipping)</div>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm">
-              <div className="mb-1">Length (in)</div>
-              <input
-                name="pkgLengthIn"
-                type="number"
-                inputMode="decimal"
-                step="0.1"
-                min="0"
-                className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
-                placeholder="e.g. 24"
-              />
-            </label>
-            <label className="text-sm">
-              <div className="mb-1">Width (in)</div>
-              <input
-                name="pkgWidthIn"
-                type="number"
-                inputMode="decimal"
-                step="0.1"
-                min="0"
-                className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
-                placeholder="e.g. 12"
-              />
-            </label>
-            <label className="text-sm">
-              <div className="mb-1">Height (in)</div>
-              <input
-                name="pkgHeightIn"
-                type="number"
-                inputMode="decimal"
-                step="0.1"
-                min="0"
-                className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
-                placeholder="e.g. 8"
-              />
-            </label>
-            <label className="text-sm">
-              <div className="mb-1">Weight (lb)</div>
-              <input
-                name="pkgWeightLb"
-                type="number"
-                inputMode="decimal"
-                step="0.1"
-                min="0"
-                className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
-                placeholder="e.g. 5.5"
-              />
-            </label>
-          </div>
-        </div>
+        <ListingPackageFields />
 
         <button
           type="submit"

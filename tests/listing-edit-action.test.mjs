@@ -6,6 +6,7 @@ import * as fulfillmentDays from "../src/lib/listingFulfillmentDays.ts";
 import * as editState from "../src/lib/listingEditState.ts";
 import * as listingPrice from "../src/lib/listingPrice.ts";
 import * as listingMaterials from "../src/lib/listingMaterials.ts";
+import * as listingPackageInput from "../src/lib/listingPackageInput.ts";
 import * as stockMutation from "../src/lib/listingStockMutation.ts";
 import * as listingVariants from "../src/lib/listingVariants.ts";
 import * as money from "../src/lib/money.ts";
@@ -33,6 +34,7 @@ function formWith(fields) {
 
 async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {} }) {
   const statusWrites = [];
+  const contentUpdates = [];
   let currentStatus = listing.status;
   let currentUpdatedAt = listing.updatedAt;
   const client = {
@@ -83,6 +85,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
         photoUrls: listing.photos.map((photo) => photo.url),
       }),
       updateListingOwnerContent: async (_tx, input) => {
+        contentUpdates.push(input);
         const requiresReview =
           currentStatus === ListingStatus.ACTIVE || currentStatus === ListingStatus.SOLD_OUT;
         currentUpdatedAt = new Date(currentUpdatedAt.getTime() + 1);
@@ -118,6 +121,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     "@/lib/listingFulfillmentDays": fulfillmentDays,
     "@/lib/listingPrice": listingPrice,
     "@/lib/listingMaterials": listingMaterials,
+    "@/lib/listingPackageInput": listingPackageInput,
     "@/lib/listingStockMutation": { ...stockMutation, lockListingStock: async () => listing, ...stock },
     "@/lib/listingVariants": listingVariants,
     "@/lib/money": money,
@@ -131,7 +135,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     },
   });
   const tree = await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve({}) });
-  return { action: findAction(tree), statusWrites };
+  return { action: findAction(tree), statusWrites, contentUpdates };
 }
 
 const baseListing = {
@@ -232,4 +236,42 @@ test("saving a live listing lands on its page with a saved confirmation", async 
     currentStock: 2,
   });
   await assert.rejects(action(null, formWith(inStockForm)), /redirect:\/listing\/listing-1\?saved=1/);
+});
+
+test("listing edits convert package inches and pounds back to storage units", async () => {
+  const { action, contentUpdates } = await loadEditAction({
+    listing: { ...baseListing, isPrivate: true },
+  });
+  await assert.rejects(
+    action(null, formWith({
+      ...validForm,
+      pkgLengthIn: "24",
+      pkgWidthIn: "12.3",
+      pkgHeightIn: "8",
+      pkgWeightLb: "5.5",
+    })),
+    /redirect:/,
+  );
+  assert.equal(contentUpdates.length, 1);
+  assert.equal(contentUpdates[0].packagedLengthCm, 60.96);
+  assert.equal(contentUpdates[0].packagedWidthCm, 31.24);
+  assert.equal(contentUpdates[0].packagedHeightCm, 20.32);
+  assert.equal(contentUpdates[0].packagedWeightGrams, 2495);
+});
+
+test("invalid listing package values return an inline action error before mutation", async () => {
+  for (const [field, value] of [
+    ["pkgLengthIn", "-1"],
+    ["pkgWidthIn", "Infinity"],
+    ["pkgHeightIn", "240.1"],
+    ["pkgWeightLb", "500.1"],
+  ]) {
+    const { action, contentUpdates } = await loadEditAction({
+      listing: { ...baseListing, isPrivate: true },
+    });
+    const result = await action(null, formWith({ ...validForm, [field]: value }));
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Package|finite|between/);
+    assert.equal(contentUpdates.length, 0);
+  }
 });

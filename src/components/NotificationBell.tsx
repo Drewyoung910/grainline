@@ -156,13 +156,15 @@ export default function NotificationBell({
   initialUnreadCount: number;
   overlay?: boolean;
 }) {
-  const { isLoaded, isSignedIn } = useUser();
+  const { isLoaded, isSignedIn, user } = useUser();
+  const activeUserId = isSignedIn ? user?.id ?? null : null;
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [closing, setClosing] = React.useState(false);
   // Animated close, matching the mobile menu: play the pop-out animation,
   // then unmount, so the dropdown never vanishes in a single frame.
   const closeTimerRef = React.useRef<number | null>(null);
+  const initialUnreadCountRef = React.useRef(initialUnreadCount);
   const closeDropdown = React.useCallback(() => {
     if (!open) return;
     setClosing((alreadyClosing) => {
@@ -178,6 +180,8 @@ export default function NotificationBell({
   React.useEffect(() => {
     return () => {
       if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+      abortRef.current?.abort();
+      requestRef.current += 1;
     };
   }, []);
   const [notifications, setNotifications] = React.useState<NotificationItem[]>([]);
@@ -186,21 +190,66 @@ export default function NotificationBell({
   const dropdownId = React.useId();
   const [syncSourceId] = React.useState(createNotificationSyncSourceId);
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const dropdownRef = React.useRef<HTMLDivElement>(null);
+  const restoreFocusRef = React.useRef(false);
+  const requestRef = React.useRef(0);
+  const abortRef = React.useRef<AbortController | null>(null);
 
   const fetchNotifications = React.useCallback(async () => {
-    if (!isLoaded || !isSignedIn) return;
+    if (!isLoaded || !activeUserId) return;
+    abortRef.current?.abort();
+    const requestId = requestRef.current + 1;
+    requestRef.current = requestId;
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      const res = await fetch("/api/notifications", { cache: "no-store" });
+      const res = await fetch("/api/notifications", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (requestId !== requestRef.current || controller.signal.aborted) return;
       if (!res.ok) return;
       const data = await res.json();
+      if (requestId !== requestRef.current || controller.signal.aborted) return;
       const normalized = normalizeNotificationsResponse(data);
       setNotifications(normalized.notifications);
       setUnreadCount(normalized.unreadCount);
       setLoaded(true);
-    } catch {
-      // ignore
+    } catch (error) {
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+      // Polling failures are transient; preserve the last current-account view.
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [isLoaded, isSignedIn]);
+  }, [activeUserId, isLoaded]);
+
+  React.useEffect(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    abortRef.current?.abort();
+    requestRef.current += 1;
+    restoreFocusRef.current = false;
+    setOpen(false);
+    setClosing(false);
+    setNotifications([]);
+    setUnreadCount(activeUserId ? initialUnreadCountRef.current : 0);
+    setLoaded(false);
+  }, [activeUserId]);
+
+  React.useEffect(() => {
+    if (!open || closing) return;
+    const timer = window.setTimeout(() => dropdownRef.current?.focus({ preventScroll: true }), 0);
+    return () => window.clearTimeout(timer);
+  }, [closing, open]);
+
+  React.useEffect(() => {
+    if (open || !restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    triggerRef.current?.focus({ preventScroll: true });
+  }, [open]);
 
   // Toggle dropdown + load
   const handleOpen = React.useCallback(() => {
@@ -215,9 +264,9 @@ export default function NotificationBell({
 
   // Fetch on mount to populate unread count immediately
   React.useEffect(() => {
-    if (!isLoaded || !isSignedIn) return;
+    if (!isLoaded || !activeUserId) return;
     if (!loaded) fetchNotifications();
-  }, [loaded, fetchNotifications, isLoaded, isSignedIn]);
+  }, [activeUserId, loaded, fetchNotifications, isLoaded]);
 
   React.useEffect(() => {
     if (!("BroadcastChannel" in window)) return;
@@ -287,7 +336,7 @@ export default function NotificationBell({
   }, [restartPolling]);
 
   React.useEffect(() => {
-    if (!isLoaded || !isSignedIn) return;
+    if (!isLoaded || !activeUserId) return;
 
     function getInterval(): number | null {
       if (document.visibilityState === "hidden") return 15 * 60 * 1000; // 15 min
@@ -329,16 +378,19 @@ export default function NotificationBell({
       if (timerRef.current) clearTimeout(timerRef.current);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [isLoaded, isSignedIn, fetchNotifications]);
+  }, [activeUserId, isLoaded, fetchNotifications]);
 
   // Close on Escape
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeDropdown();
+      if (e.key === "Escape" && open) {
+        restoreFocusRef.current = true;
+        closeDropdown();
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [closeDropdown]);
+  }, [closeDropdown, open]);
 
   // Close on outside click
   React.useEffect(() => {
@@ -427,6 +479,7 @@ export default function NotificationBell({
   return (
     <div className="relative flex" ref={containerRef}>
       <button
+        ref={triggerRef}
         onClick={handleOpen}
         className={`group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] ${open && !closing ? "bg-current/10" : ""}`}
         aria-label="Notifications"
@@ -459,9 +512,11 @@ export default function NotificationBell({
             }}
           />
           <div
+            ref={dropdownRef}
             id={dropdownId}
             role="dialog"
             aria-label="Notifications"
+            tabIndex={-1}
             data-home-notification-surface={overlay ? "true" : undefined}
             className={`scrollbar-hidden fixed right-3 top-[calc(var(--site-header-h)+0.375rem+env(safe-area-inset-top))] md:absolute md:right-0 md:top-8 z-50 w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto max-h-[70dvh] rounded-2xl text-neutral-900 popover-shadow motion-reduce:animate-none ${notificationSurfaceClass} ${
               closing ? "animate-menu-out pointer-events-none" : "animate-menu-in"

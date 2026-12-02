@@ -38,16 +38,31 @@ export default function CustomOrderRequestForm({
   const [conversationId, setConversationId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const dialogRef = React.useRef<HTMLDivElement>(null);
+  const successHeadingRef = React.useRef<HTMLHeadingElement>(null);
+  const submittingRef = React.useRef(false);
+  const dialogTitleId = React.useId();
+  const descriptionId = React.useId();
+  const dimensionsId = React.useId();
+  const budgetId = React.useId();
+  const timelineId = React.useId();
+  const pendingStatusId = React.useId();
+  const errorId = React.useId();
+  const successHeadingId = React.useId();
 
   React.useEffect(() => {
     setMounted(true);
   }, []);
+
+  React.useEffect(() => {
+    if (success) successHeadingRef.current?.focus({ preventScroll: true });
+  }, [success]);
 
   useDialogFocus(open, dialogRef, handleClose);
   useBodyScrollLock(open);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     const fd = new FormData(e.currentTarget);
@@ -77,11 +92,13 @@ export default function CustomOrderRequestForm({
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to send request");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
 
   function handleClose() {
+    if (submittingRef.current || submitting) return;
     setOpen(false);
     setSuccess(false);
     setError(null);
@@ -117,25 +134,40 @@ export default function CustomOrderRequestForm({
             ref={dialogRef}
             role="dialog"
             aria-modal="true"
-            aria-labelledby="custom-order-dialog-title"
+            aria-labelledby={dialogTitleId}
             tabIndex={-1}
             className="modal-card modal-card-in flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-[#F7F5F0]"
           >
             <div className="flex shrink-0 items-center justify-between px-5 py-3 border-b border-stone-200/60 bg-[#EFEAE0]">
-              <h2 id="custom-order-dialog-title" className="text-base font-semibold">Request a Custom Piece</h2>
+              <h2 id={dialogTitleId} className="text-base font-semibold">Request a Custom Piece</h2>
               <button
                 type="button"
                 onClick={handleClose}
+                disabled={submitting}
                 className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-xl leading-none text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
-                aria-label="Close"
+                aria-label={submitting ? "Sending request; close unavailable" : "Close custom order request"}
+                aria-describedby={submitting ? pendingStatusId : undefined}
               >
                 ×
               </button>
             </div>
 
             {success ? (
-              <div className="scrollbar-hidden space-y-3 overflow-y-auto p-5 text-center">
-                <h3 className="text-base font-semibold">Request sent!</h3>
+              <div
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                aria-labelledby={successHeadingId}
+                className="scrollbar-hidden space-y-3 overflow-y-auto p-5 text-center"
+              >
+                <h3
+                  ref={successHeadingRef}
+                  id={successHeadingId}
+                  tabIndex={-1}
+                  className="text-base font-semibold"
+                >
+                  Request sent!
+                </h3>
                 <p className="text-sm text-neutral-600">
                   Your custom order request has been sent to {sellerName}. Check your messages for their reply.
                 </p>
@@ -159,7 +191,12 @@ export default function CustomOrderRequestForm({
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+              <form
+                onSubmit={handleSubmit}
+                aria-busy={submitting}
+                aria-describedby={error ? errorId : undefined}
+                className="flex min-h-0 flex-1 flex-col"
+              >
                 <div className="scrollbar-hidden min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
                   {listingTitle && (
                     <div className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -169,10 +206,11 @@ export default function CustomOrderRequestForm({
                   )}
 
                   <div>
-                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    <label htmlFor={descriptionId} className="block text-xs font-medium text-neutral-700 mb-1">
                       What would you like made? <span className="text-red-500">*</span>
                     </label>
                     <textarea
+                      id={descriptionId}
                       name="description"
                       required
                       maxLength={500}
@@ -183,10 +221,11 @@ export default function CustomOrderRequestForm({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                    <label htmlFor={dimensionsId} className="block text-xs font-medium text-neutral-700 mb-1">
                       Dimensions or size
                     </label>
                     <input
+                      id={dimensionsId}
                       name="dimensions"
                       type="text"
                       maxLength={200}
@@ -197,8 +236,9 @@ export default function CustomOrderRequestForm({
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-neutral-700 mb-1">Budget USD</label>
+                      <label htmlFor={budgetId} className="block text-xs font-medium text-neutral-700 mb-1">Budget USD</label>
                       <input
+                        id={budgetId}
                         name="budget"
                         type="text"
                         inputMode="decimal"
@@ -208,8 +248,9 @@ export default function CustomOrderRequestForm({
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-neutral-700 mb-1">Timeline</label>
+                      <label htmlFor={timelineId} className="block text-xs font-medium text-neutral-700 mb-1">Timeline</label>
                       <select
+                        id={timelineId}
                         name="timeline"
                         className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
                       >
@@ -222,13 +263,24 @@ export default function CustomOrderRequestForm({
                     </div>
                   </div>
 
-                  {error && <p className="text-sm text-red-600">{error}</p>}
+                  {submitting && (
+                    <p id={pendingStatusId} role="status" aria-live="polite" className="sr-only">
+                      Sending your custom order request. This dialog will remain open until it finishes.
+                    </p>
+                  )}
+
+                  {error && (
+                    <p id={errorId} role="alert" className="text-sm text-red-600">
+                      {error}
+                    </p>
+                  )}
                 </div>
 
                 <div className="shrink-0 flex gap-2 border-t border-stone-200/60 bg-[#EFEAE0] px-5 py-3">
                   <button
                     type="submit"
                     disabled={submitting}
+                    aria-describedby={error ? errorId : undefined}
                     className="btn btn-primary flex-1"
                   >
                     {submitting ? "Sending…" : "Send request"}
@@ -236,6 +288,9 @@ export default function CustomOrderRequestForm({
                   <button
                     type="button"
                     onClick={handleClose}
+                    disabled={submitting}
+                    aria-label={submitting ? "Sending request; cancel unavailable" : "Cancel custom order request"}
+                    aria-describedby={submitting ? pendingStatusId : undefined}
                     className="btn btn-secondary"
                   >
                     Cancel

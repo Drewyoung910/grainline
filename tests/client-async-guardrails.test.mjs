@@ -239,11 +239,11 @@ describe("client async guardrails", () => {
     const ownerAccess = source("src/lib/notificationOwnerAccess.ts");
     const unread = source("src/components/UnreadBadge.tsx");
 
-    assert.match(bell, /const \{ isLoaded, isSignedIn \} = useUser\(\)/);
+    assert.match(bell, /const \{ isLoaded, isSignedIn, user \} = useUser\(\)/);
     assert.match(bell, /MAX_NOTIFICATION_ITEMS = 20/);
     assert.match(bell, /function normalizeNotificationsResponse/);
     assert.match(bell, /\.filter\(isNotificationItem\)\.slice\(0, MAX_NOTIFICATION_ITEMS\)/);
-    assert.match(bell, /if \(!isLoaded \|\| !isSignedIn\) return/);
+    assert.match(bell, /if \(!isLoaded \|\| !activeUserId\) return/);
     assert.match(bell, /if \(!open\) return/);
     assert.match(bell, /closing \? "animate-menu-out pointer-events-none" : "animate-menu-in"/);
     assert.match(bell, /function createNotificationSyncSourceId\(\)/);
@@ -258,8 +258,36 @@ describe("client async guardrails", () => {
     assert.doesNotMatch(ownerAccess.slice(ownerAccess.indexOf("NOTIFICATION_BELL_SELECT"), ownerAccess.indexOf("NOTIFICATION_EXPORT_SELECT")), /sourceType:\s*true/);
     assert.doesNotMatch(ownerAccess.slice(ownerAccess.indexOf("NOTIFICATION_BELL_SELECT"), ownerAccess.indexOf("NOTIFICATION_EXPORT_SELECT")), /sourceId:\s*true/);
     assert.doesNotMatch(ownerAccess.slice(ownerAccess.indexOf("NOTIFICATION_BELL_SELECT"), ownerAccess.indexOf("NOTIFICATION_EXPORT_SELECT")), /dedupKey:\s*true/);
-    assert.match(unread, /const \{ isLoaded, isSignedIn \} = useUser\(\)/);
-    assert.match(unread, /if \(!isLoaded \|\| !isSignedIn\) return/);
+    assert.match(unread, /const \{ isLoaded, isSignedIn, user \} = useUser\(\)/);
+    assert.match(unread, /if \(!isLoaded \|\| !activeUserId\) return/);
+  });
+
+  it("resets private header state when Clerk switches directly between accounts", () => {
+    const header = source("src/components/Header.tsx");
+    const bell = source("src/components/NotificationBell.tsx");
+    const unread = source("src/components/UnreadBadge.tsx");
+    const accountMenu = source("src/components/UserAvatarMenu.tsx");
+
+    assert.match(header, /const activeUserId = isSignedIn \? user\?\.id \?\? null : null/);
+    assert.match(header, /loadedAccountId === activeUserId/);
+    assert.match(header, /const visibleCartCount = accountStateIsCurrent \? cartCount : null/);
+    assert.match(header, /cartCountAbortRef\.current\?\.abort\(\)[\s\S]*notifCountAbortRef\.current\?\.abort\(\)/);
+    assert.match(header, /setLoadedAccountId\(activeUserId\)/);
+    assert.match(header, /key=\{activeUserId \?\? "signed-out"\}/);
+
+    assert.match(bell, /const activeUserId = isSignedIn \? user\?\.id \?\? null : null/);
+    assert.match(bell, /abortRef\.current\?\.abort\(\)/);
+    assert.match(bell, /setNotifications\(\[\]\)/);
+    assert.match(bell, /setUnreadCount\(activeUserId \? initialUnreadCountRef\.current : 0\)/);
+    assert.match(bell, /dropdownRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
+    assert.match(bell, /triggerRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
+
+    assert.match(unread, /const activeUserId = isSignedIn \? user\?\.id \?\? null : null/);
+    assert.match(unread, /setCount\(0\)/);
+    assert.match(unread, /requestId !== requestRef\.current/);
+
+    assert.match(accountMenu, /popoverRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
+    assert.match(accountMenu, /triggerRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
   });
 
   it("does not trap notification navigation when marking read fails", () => {

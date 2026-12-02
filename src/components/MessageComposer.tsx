@@ -63,9 +63,10 @@ export default function MessageComposer({
             e.target.style.height = Math.min(e.target.scrollHeight, 160) + "px";
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              e.currentTarget.form?.requestSubmit();
+              if (canSend) e.currentTarget.form?.requestSubmit();
             }
           }}
           placeholder={placeholder}

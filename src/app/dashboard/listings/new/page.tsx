@@ -16,6 +16,7 @@ import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import CharCounter, { InputCharCounter } from "@/components/CharCounter";
 import TagsInput from "@/components/TagsInput";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
+import ListingPackageFields from "@/components/ListingPackageFields";
 import { ListingStatus, type Category, type ListingType } from "@prisma/client";
 import type { AIReviewResult } from "@/lib/ai-review";
 import { CATEGORY_VALUES } from "@/lib/categories";
@@ -40,6 +41,7 @@ import { MAX_MANUAL_STOCK_QUANTITY } from "@/lib/stockMutationState";
 import { syncGuildMemberListingThreshold } from "@/lib/guildListingThreshold";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { listingProcessingWindowError, parseListingFulfillmentDays } from "@/lib/listingFulfillmentDays";
+import { parseListingPackageInput } from "@/lib/listingPackageInput";
 import {
   sellerOwnerListingMetroSource,
   sellerOwnerListingReview,
@@ -56,10 +58,6 @@ import type { Metadata } from "next";
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 const PUBLISH_REQUIRES_STRIPE_MESSAGE = "Connect Stripe payouts before publishing. Save as Draft is still available.";
 const PUBLISH_REQUIRES_ACTIVE_SHOP_MESSAGE = "Turn off vacation mode before publishing. Save as Draft is still available.";
-
-// unit converters
-const inToCm = (v: number) => Math.round((v * 2.54 + Number.EPSILON) * 100) / 100;
-const lbToG  = (v: number) => Math.round(v * 453.59237);
 
 async function createListing(_prevState: unknown, formData: FormData) {
   "use server";
@@ -174,16 +172,20 @@ async function createListing(_prevState: unknown, formData: FormData) {
     console.warn("[listing-create] invalid tagsJson:", tagsResult.error);
   }
 
-  // Packaged dims/weight (entered in inches & pounds; stored as cm & grams)
-  const lenIn = Number(String(formData.get("pkgLengthIn") ?? "").trim());
-  const widIn = Number(String(formData.get("pkgWidthIn") ?? "").trim());
-  const hgtIn = Number(String(formData.get("pkgHeightIn") ?? "").trim());
-  const wtLb  = Number(String(formData.get("pkgWeightLb") ?? "").trim());
-
-  const packagedLengthCm  = Number.isFinite(lenIn) && lenIn > 0 ? inToCm(lenIn) : null;
-  const packagedWidthCm   = Number.isFinite(widIn) && widIn > 0 ? inToCm(widIn) : null;
-  const packagedHeightCm  = Number.isFinite(hgtIn) && hgtIn > 0 ? inToCm(hgtIn) : null;
-  const packagedWeightGrams = Number.isFinite(wtLb) && wtLb > 0 ? lbToG(wtLb) : null;
+  // Sellers use inches/pounds; the database and shipping providers use cm/grams.
+  const packageResult = parseListingPackageInput({
+    lengthIn: formData.get("pkgLengthIn"),
+    widthIn: formData.get("pkgWidthIn"),
+    heightIn: formData.get("pkgHeightIn"),
+    weightLb: formData.get("pkgWeightLb"),
+  });
+  if (!packageResult.ok) return packageResult;
+  const {
+    packagedLengthCm,
+    packagedWidthCm,
+    packagedHeightCm,
+    packagedWeightGrams,
+  } = packageResult.value;
 
   // Category
   const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
@@ -596,30 +598,7 @@ export default async function NewListingPage({
 
         <ListingTypeVariantSection />
 
-        <div className="card-section p-4">
-          <div className="text-sm font-medium text-neutral-700 mb-2">Packaged size &amp; weight (for calculated shipping)</div>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm">
-              <div className="mb-1">Length (in)</div>
-              <input name="pkgLengthIn" type="number" inputMode="decimal" step="0.1" min="0" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" placeholder="e.g. 24" />
-            </label>
-            <label className="text-sm">
-              <div className="mb-1">Width (in)</div>
-              <input name="pkgWidthIn" type="number" inputMode="decimal" step="0.1" min="0" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" placeholder="e.g. 12" />
-            </label>
-            <label className="text-sm">
-              <div className="mb-1">Height (in)</div>
-              <input name="pkgHeightIn" type="number" inputMode="decimal" step="0.1" min="0" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" placeholder="e.g. 8" />
-            </label>
-            <label className="text-sm">
-              <div className="mb-1">Weight (lb)</div>
-              <input name="pkgWeightLb" type="number" inputMode="decimal" step="0.1" min="0" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" placeholder="e.g. 5.5" />
-            </label>
-          </div>
-          <p className="mt-2 text-xs text-neutral-500">
-            Enter the dimensions/weight of the packaged item (ready to ship). We&apos;ll convert to cm/grams internally.
-          </p>
-        </div>
+        <ListingPackageFields />
 
         {errorMessage && (
           <p className="text-sm text-red-600">{errorMessage}</p>

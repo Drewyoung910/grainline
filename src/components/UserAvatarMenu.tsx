@@ -62,6 +62,9 @@ export default function UserAvatarMenu({
   }, [clearCloseTimer]);
   const popoverId = React.useId();
   const menuRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const popoverRef = React.useRef<HTMLDivElement>(null);
+  const restoreFocusRef = React.useRef(false);
   const { signOut, openUserProfile } = useClerk();
   const pathname = usePathname();
 
@@ -88,11 +91,26 @@ export default function UserAvatarMenu({
   React.useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") closeMenu();
+      if (e.key === "Escape") {
+        restoreFocusRef.current = true;
+        closeMenu();
+      }
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open, closeMenu]);
+
+  React.useEffect(() => {
+    if (!open || closing) return;
+    const timer = window.setTimeout(() => popoverRef.current?.focus({ preventScroll: true }), 0);
+    return () => window.clearTimeout(timer);
+  }, [closing, open]);
+
+  React.useEffect(() => {
+    if (open || !restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    triggerRef.current?.focus({ preventScroll: true });
+  }, [open]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -149,6 +167,7 @@ export default function UserAvatarMenu({
     <div ref={menuRef} className="relative group">
       {!open && <IconHoverTip label="Account" />}
       <button
+        ref={triggerRef}
         onClick={() => (open ? closeMenu() : openMenu())}
         className="block h-8 w-8 cursor-pointer overflow-hidden rounded-full bg-transparent p-0 ring-1 ring-current/25 shadow-sm transition-[box-shadow,scale] duration-200 hover:ring-2 hover:ring-current/40 hover:shadow-md motion-safe:active:scale-[0.94]"
         style={{ borderRadius: "9999px" }}
@@ -171,9 +190,11 @@ export default function UserAvatarMenu({
 
       {open && (
         <div
+          ref={popoverRef}
           id={popoverId}
           role="dialog"
           aria-label="Account"
+          tabIndex={-1}
           data-home-account-surface={overlay ? "true" : undefined}
           className={`absolute right-0 z-[200] w-60 overflow-hidden rounded-2xl text-neutral-900 popover-shadow motion-reduce:animate-none ${accountSurfaceClass} ${closing ? "animate-menu-out pointer-events-none" : "animate-menu-in"} ${dropDirection === "up" ? "bottom-full mb-2" : "top-full mt-2"}`}
         >

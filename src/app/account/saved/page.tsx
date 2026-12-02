@@ -3,7 +3,6 @@ import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { accountAccessPageRedirectPath, ensureUserByClerkId } from "@/lib/ensureUser";
 import Link from "next/link";
-import SegmentedControl from "@/components/SegmentedControl";
 import type { Metadata } from "next";
 import ClickTracker from "@/components/ClickTracker";
 import ListingCard from "@/components/ListingCard";
@@ -19,6 +18,9 @@ import {
   sellerOwnerSavedListingPage,
 } from "@/lib/sellerSavedListingAccess";
 import { truncateText } from "@/lib/sanitize";
+import SavedManagementSection, {
+  SavedManagementItem,
+} from "@/app/account/saved/SavedManagementSection";
 
 export const metadata: Metadata = {
   title: "Saved",
@@ -69,51 +71,52 @@ export default async function SavedPage({
     return (
       <main className="max-w-7xl mx-auto px-4 py-8">
         <h1 className="font-display page-title mb-6">Saved</h1>
-        <Tabs tab={tab} tabHref={tabHref} listingTotal={listingTotal} postTotal={postTotal} />
-
-        {favorites.length === 0 ? (
-          <div className="card-section p-10 text-center text-neutral-500">
-            Nothing saved yet — start hearting pieces you love while browsing.
-          </div>
-        ) : (
-          <>
-            <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-              {favorites.map(({ listing: l }) => {
-                if (!l) return null;
-                return (
-                  <ClickTracker key={l.id} listingId={l.id}>
-                    <ListingCard
-                      listing={{
-                        id: l.id,
-                        title: l.title,
-                        priceCents: l.priceCents,
-                        currency: l.currency,
-                        status: l.status,
-                        listingType: l.listingType,
-                        stockQuantity: l.stockQuantity ?? null,
-                        photoUrl: l.photos[0]?.url ?? null,
-                        photoAltText: l.photos[0]?.altText ?? null,
-                        seller: {
-                          id: l.seller.id,
-                          displayName: l.seller.displayName ?? null,
-                          avatarImageUrl: l.seller.avatarImageUrl ?? l.seller.ownerImageUrl ?? null,
-                          guildLevel: l.seller.guildLevel ?? null,
-                          city: l.seller.city ?? null,
-                          state: l.seller.state ?? null,
-                          acceptingNewOrders: l.seller.acceptingNewOrders ?? null,
-                        },
-                        rating: null,
-                      }}
-                      initialSaved={true}
-                      variant="grid"
-                    />
-                  </ClickTracker>
-                );
-              })}
-            </ul>
-            <Pagination page={listingPage} totalPages={totalPages} baseHref={tabHref("listings")} />
-          </>
-        )}
+        <SavedManagementSection
+          tab={tab}
+          listingTotal={listingTotal}
+          postTotal={postTotal}
+          itemKeys={favorites.flatMap(({ listing }) => (
+            listing ? [`listing:${listing.id}`] : []
+          ))}
+          emptyMessage="Nothing saved yet — start hearting pieces you love while browsing."
+          listClassName="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4"
+          pagination={<Pagination page={listingPage} totalPages={totalPages} baseHref={tabHref("listings")} />}
+        >
+          {favorites.map(({ listing: l }) => {
+            if (!l) return null;
+            return (
+              <SavedManagementItem key={l.id} itemKey={`listing:${l.id}`}>
+                <ClickTracker listingId={l.id}>
+                  <ListingCard
+                    listing={{
+                      id: l.id,
+                      title: l.title,
+                      priceCents: l.priceCents,
+                      currency: l.currency,
+                      status: l.status,
+                      listingType: l.listingType,
+                      stockQuantity: l.stockQuantity ?? null,
+                      photoUrl: l.photos[0]?.url ?? null,
+                      photoAltText: l.photos[0]?.altText ?? null,
+                      seller: {
+                        id: l.seller.id,
+                        displayName: l.seller.displayName ?? null,
+                        avatarImageUrl: l.seller.avatarImageUrl ?? l.seller.ownerImageUrl ?? null,
+                        guildLevel: l.seller.guildLevel ?? null,
+                        city: l.seller.city ?? null,
+                        state: l.seller.state ?? null,
+                        acceptingNewOrders: l.seller.acceptingNewOrders ?? null,
+                      },
+                      rating: null,
+                    }}
+                    initialSaved={true}
+                    variant="grid"
+                  />
+                </ClickTracker>
+              </SavedManagementItem>
+            );
+          })}
+        </SavedManagementSection>
       </main>
     );
   }
@@ -129,99 +132,74 @@ export default async function SavedPage({
   return (
     <main className="max-w-7xl mx-auto px-4 py-8">
       <h1 className="font-display page-title mb-6">Saved</h1>
-      <Tabs tab={tab} tabHref={tabHref} listingTotal={listingTotal} postTotal={postTotal} />
-
-      {savedPosts.length === 0 ? (
-        <div className="card-section p-10 text-center text-neutral-500">
-          No saved posts yet — bookmark posts from the blog to read later.
-        </div>
-      ) : (
-        <>
-          <ul className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
-            {savedPosts.map(({ blogPost: p }) => {
-              if (!p) return null;
-              const avatar = p.sellerProfile?.avatarImageUrl
-                ?? p.authorSellerAvatarUrl
-                ?? p.authorImageUrl;
-              const name = p.sellerProfile?.displayName
-                ?? p.authorSellerName
-                ?? p.authorName
-                ?? "Former author";
-              return (
-                <li key={p.id} className="relative card-listing">
-                  <div className="absolute top-2 right-2 z-10">
-                    <SaveBlogButton slug={p.slug} initialSaved={true} />
+      <SavedManagementSection
+        tab={tab}
+        listingTotal={listingTotal}
+        postTotal={postTotal}
+        itemKeys={savedPosts.flatMap(({ blogPost }) => (
+          blogPost ? [`post:${blogPost.slug}`] : []
+        ))}
+        emptyMessage="No saved posts yet — bookmark posts from the blog to read later."
+        listClassName="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6"
+        pagination={<Pagination page={postPage} totalPages={totalPages} baseHref={tabHref("posts")} />}
+      >
+        {savedPosts.map(({ blogPost: p }) => {
+          if (!p) return null;
+          const avatar = p.sellerProfile?.avatarImageUrl
+            ?? p.authorSellerAvatarUrl
+            ?? p.authorImageUrl;
+          const name = p.sellerProfile?.displayName
+            ?? p.authorSellerName
+            ?? p.authorName
+            ?? "Former author";
+          return (
+            <SavedManagementItem key={p.id} itemKey={`post:${p.slug}`}>
+              <li className="relative card-listing">
+                <div className="absolute top-2 right-2 z-10">
+                  <SaveBlogButton slug={p.slug} initialSaved={true} />
+                </div>
+                <Link href={`/blog/${p.slug}`} className="block">
+                  <div className="aspect-[4/3] bg-neutral-100 overflow-hidden">
+                    {p.coverImageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={p.coverImageUrl} alt={p.title} className="w-full h-full object-cover" />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-amber-50 to-stone-100" />
+                    )}
                   </div>
-                  <Link href={`/blog/${p.slug}`} className="block">
-                    <div className="aspect-[4/3] bg-neutral-100 overflow-hidden">
-                      {p.coverImageUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={p.coverImageUrl} alt={p.title} className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full bg-gradient-to-br from-amber-50 to-stone-100" />
+                  <div className="p-4 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${BLOG_TYPE_COLORS[p.type]}`}>
+                        {BLOG_TYPE_LABELS[p.type]}
+                      </span>
+                      {p.readingTimeMinutes && (
+                        <span className="text-xs text-neutral-500">{p.readingTimeMinutes} min</span>
                       )}
                     </div>
-                    <div className="p-4 space-y-2">
-                      <div className="flex items-center gap-2">
-                        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${BLOG_TYPE_COLORS[p.type]}`}>
-                          {BLOG_TYPE_LABELS[p.type]}
+                    <h3 className="font-semibold text-neutral-900 line-clamp-2">{p.title}</h3>
+                    {p.excerpt && <p className="text-sm text-neutral-500 line-clamp-2">{truncateText(p.excerpt, 100)}</p>}
+                    <div className="flex items-center gap-1.5 pt-1">
+                      {avatar ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={avatar} alt={name} className="h-5 w-5 rounded-full object-cover" />
+                      ) : (
+                        <div className="h-5 w-5 rounded-full bg-neutral-200" />
+                      )}
+                      <span className="text-xs text-neutral-500">{name}</span>
+                      {p.publishedAt && (
+                        <span className="text-xs text-neutral-500 ml-auto">
+                          {new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                         </span>
-                        {p.readingTimeMinutes && (
-                          <span className="text-xs text-neutral-500">{p.readingTimeMinutes} min</span>
-                        )}
-                      </div>
-                      <h3 className="font-semibold text-neutral-900 line-clamp-2">{p.title}</h3>
-                      {p.excerpt && <p className="text-sm text-neutral-500 line-clamp-2">{truncateText(p.excerpt, 100)}</p>}
-                      <div className="flex items-center gap-1.5 pt-1">
-                        {avatar ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={avatar} alt={name} className="h-5 w-5 rounded-full object-cover" />
-                        ) : (
-                          <div className="h-5 w-5 rounded-full bg-neutral-200" />
-                        )}
-                        <span className="text-xs text-neutral-500">{name}</span>
-                        {p.publishedAt && (
-                          <span className="text-xs text-neutral-500 ml-auto">
-                            {new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                          </span>
-                        )}
-                      </div>
+                      )}
                     </div>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-          <Pagination page={postPage} totalPages={totalPages} baseHref={tabHref("posts")} />
-        </>
-      )}
+                  </div>
+                </Link>
+              </li>
+            </SavedManagementItem>
+          );
+        })}
+      </SavedManagementSection>
     </main>
-  );
-}
-
-function Tabs({
-  tab,
-  tabHref,
-  listingTotal,
-  postTotal,
-}: {
-  tab: string;
-  tabHref: (t: string) => string;
-  listingTotal: number;
-  postTotal: number;
-}) {
-  return (
-    <div className="mb-6">
-      <SegmentedControl
-        label="Saved"
-        value={tab}
-        options={(["listings", "posts"] as const).map((t) => ({
-          value: t,
-          label: t === "listings" ? `Listings (${listingTotal})` : `Blog posts (${postTotal})`,
-          href: tabHref(t),
-        }))}
-      />
-    </div>
   );
 }
 

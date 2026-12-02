@@ -701,6 +701,7 @@ export default function SearchBar({
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
       closeDropdown();
     } else if (e.key === "Tab") {

@@ -14,3 +14,10 @@ export const CATEGORY_LABELS: Record<string, string> = {
 } as const satisfies Record<Category, string>;
 
 export const CATEGORY_VALUES = Object.keys(CATEGORY_LABELS);
+
+export function normalizeBrowseCategory(
+  value: string | null | undefined,
+): Category | null {
+  const normalized = value?.toUpperCase() ?? "";
+  return CATEGORY_VALUES.includes(normalized) ? normalized as Category : null;
+}

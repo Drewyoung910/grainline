@@ -78,16 +78,27 @@ export default function Header() {
   // seller) until a hard refresh. It also gates the signed-in-only cart and
   // notification requests: /api/me answers 200 for signed-out visitors, so
   // its status alone cannot tell a guest from a member.
-  const { isLoaded, isSignedIn } = useUser();
+  const { isLoaded, isSignedIn, user } = useUser();
+  const activeUserId = isSignedIn ? user?.id ?? null : null;
 
   const [cartCount, setCartCount] = React.useState<number | null>(null);
+  const [unreadNotifCount, setUnreadNotifCount] = React.useState(0);
   // Bumps the cart badge when a cart change raises the count. Page loads and
   // signing in or out reload the count without a bump.
   const [cartBumpCount, setCartBumpCount] = React.useState(0);
   // The badge is visual only, so the link name carries the count.
+  const [loadedAccountId, setLoadedAccountId] = React.useState<string | null>(null);
+  // Clerk can switch directly from account A to B without passing through a
+  // signed-out render. Never project A's cached header data into B's render
+  // while /api/me and the private badges are being refreshed.
+  const accountStateIsCurrent = !isSignedIn || (
+    activeUserId !== null && loadedAccountId === activeUserId
+  );
+  const visibleCartCount = accountStateIsCurrent ? cartCount : null;
+  const visibleUnreadNotifCount = accountStateIsCurrent ? unreadNotifCount : 0;
   const cartLabel =
-    cartCount != null && cartCount > 0
-      ? `Cart, ${cartCount} ${cartCount === 1 ? "item" : "items"}`
+    visibleCartCount != null && visibleCartCount > 0
+      ? `Cart, ${visibleCartCount} ${visibleCartCount === 1 ? "item" : "items"}`
       : "Cart";
   const cartCountRef = React.useRef<number | null>(null);
   const cartCountBeforeChangeRef = React.useRef<number | null>(null);
@@ -100,7 +111,7 @@ export default function Header() {
   }, [cartCount]);
   React.useEffect(() => {
     cartCountBeforeChangeRef.current = null;
-  }, [isSignedIn]);
+  }, [activeUserId]);
   const [role, setRole] = React.useState<string | null>(null);
   const [hasSeller, setHasSeller] = React.useState(false);
   const [name, setName] = React.useState<string | null>(null);
@@ -110,7 +121,6 @@ export default function Header() {
   const [drawerClosing, setDrawerClosing] = React.useState(false);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchClosing, setSearchClosing] = React.useState(false);
-  const [unreadNotifCount, setUnreadNotifCount] = React.useState(0);
   const drawerRef = React.useRef<HTMLDivElement>(null);
   const menuButtonRef = React.useRef<HTMLButtonElement>(null);
   // Only keyboard Escape asks for focus back. Pointer-close paths deliberately
@@ -359,6 +369,7 @@ export default function Header() {
       setName(null);
       setImageUrl(null);
       setAvatarImageUrl(null);
+      setLoadedAccountId(null);
       loadAnonymousCartCount();
       setUnreadNotifCount(0);
     };
@@ -369,6 +380,27 @@ export default function Header() {
       showSignedOutState();
       return;
     }
+    // A signed-in render without a resolved Clerk user id is not safe to bind
+    // to cached account data. Wait for the identity before loading anything.
+    if (!activeUserId) {
+      showSignedOutState();
+      setCartCount(null);
+      return;
+    }
+    // Invalidate every request and value owned by the previous account before
+    // starting the next account's /api/me request.
+    cartCountAbortRef.current?.abort();
+    cartCountRequestRef.current += 1;
+    notifCountAbortRef.current?.abort();
+    notifCountRequestRef.current += 1;
+    setRole(null);
+    setHasSeller(false);
+    setName(null);
+    setImageUrl(null);
+    setAvatarImageUrl(null);
+    setCartCount(null);
+    setUnreadNotifCount(0);
+    setLoadedAccountId(null);
     const controller = new AbortController();
     loadAllAbortRef.current = controller;
     try {
@@ -391,6 +423,7 @@ export default function Header() {
       setName(data?.name ?? null);
       setImageUrl(data?.imageUrl ?? null);
       setAvatarImageUrl(data?.avatarImageUrl ?? null);
+      setLoadedAccountId(activeUserId);
       // Only fetch cart and notifications when signed in
       loadCartCount();
       loadNotifCount();
@@ -404,7 +437,7 @@ export default function Header() {
         loadAllAbortRef.current = null;
       }
     }
-  }, [isLoaded, isSignedIn, loadAnonymousCartCount, loadCartCount, loadNotifCount]);
+  }, [activeUserId, isLoaded, isSignedIn, loadAnonymousCartCount, loadCartCount, loadNotifCount]);
 
   React.useEffect(() => {
     loadAll();
@@ -516,13 +549,13 @@ export default function Header() {
                 the search and cart never jump when the icons appear. */}
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center">
               <Show when="signed-in">
-                <NotificationBell initialUnreadCount={0} />
+                <NotificationBell key={activeUserId ?? "signed-out"} initialUnreadCount={0} />
               </Show>
             </span>
 
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center">
               <Show when="signed-in">
-                <MessageIconLink />
+                <MessageIconLink key={activeUserId ?? "signed-out"} />
               </Show>
             </span>
 
@@ -530,9 +563,9 @@ export default function Header() {
             <Link href="/cart" className={iconButtonClass} aria-label={cartLabel} data-cart-target="" onPointerUp={(event) => event.currentTarget.blur()}>
               <ShoppingBag size={22} />
               <IconHoverTip label="Cart" />
-              {cartCount != null && cartCount > 0 && (
+              {visibleCartCount != null && visibleCartCount > 0 && (
                 <span key={cartBumpCount} className={`absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-medium leading-none ${clear ? "bg-[#FBF8F3] text-[#2C1F1A]" : "bg-[#2C1F1A] text-[#FBF8F3]"}${cartBumpCount > 0 ? " badge-bump" : ""}`}>
-                  {cartCount}
+                  {visibleCartCount}
                 </span>
               )}
             </Link>
@@ -555,11 +588,12 @@ export default function Header() {
                 }
               >
                 <UserAvatarMenu
-                  name={name}
-                  imageUrl={imageUrl}
-                  avatarImageUrl={avatarImageUrl}
-                  role={role}
-                  hasSeller={hasSeller}
+                  key={activeUserId ?? "signed-out"}
+                  name={accountStateIsCurrent ? name : null}
+                  imageUrl={accountStateIsCurrent ? imageUrl : null}
+                  avatarImageUrl={accountStateIsCurrent ? avatarImageUrl : null}
+                  role={accountStateIsCurrent ? role : null}
+                  hasSeller={accountStateIsCurrent ? hasSeller : false}
                 />
               </Show>
             </span>
@@ -572,7 +606,10 @@ export default function Header() {
               the row's left edge prevents it from shifting search/cart/menu. */}
           <Show when="signed-in">
             <span className="inline-flex items-center justify-center min-h-[44px] min-w-[44px]">
-              <NotificationBell initialUnreadCount={unreadNotifCount} />
+              <NotificationBell
+                key={activeUserId ?? "signed-out"}
+                initialUnreadCount={visibleUnreadNotifCount}
+              />
             </span>
           </Show>
 
@@ -606,9 +643,9 @@ export default function Header() {
           >
             <span className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:group-hover/cart:bg-current/10 group-focus-visible/cart:bg-current/10 motion-safe:group-active/cart:scale-[0.92] [&>svg]:block [&>svg]:shrink-0">
               <ShoppingBag size={20} className="translate-y-px" />
-              {cartCount != null && cartCount > 0 && (
+              {visibleCartCount != null && visibleCartCount > 0 && (
                 <span key={cartBumpCount} className={`absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-medium leading-none ${clear ? "bg-[#FBF8F3] text-[#2C1F1A]" : "bg-[#2C1F1A] text-[#FBF8F3]"}${cartBumpCount > 0 ? " badge-bump" : ""}`}>
-                  {cartCount}
+                  {visibleCartCount}
                 </span>
               )}
             </span>

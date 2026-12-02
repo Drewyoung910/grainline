@@ -1,0 +1,81 @@
+"use client";
+
+import * as React from "react";
+import { useRouter } from "next/navigation";
+import { FollowManagementProvider } from "@/components/FollowButton";
+import { managementCollectionState } from "@/app/account/_components/managementCollectionState";
+
+const RemovedFollowingItemsContext = React.createContext<ReadonlySet<string>>(new Set());
+
+export function FollowingManagementItem({
+  sellerProfileId,
+  children,
+}: {
+  sellerProfileId: string;
+  children: React.ReactNode;
+}) {
+  const removedSellerIds = React.useContext(RemovedFollowingItemsContext);
+  return removedSellerIds.has(sellerProfileId) ? null : children;
+}
+
+export default function FollowingManagementSection({
+  initialTotal,
+  sellerProfileIds,
+  emptyState,
+  pagination,
+  children,
+}: {
+  initialTotal: number;
+  sellerProfileIds: string[];
+  emptyState: React.ReactNode;
+  pagination: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const router = useRouter();
+  const [removedSellerIds, setRemovedSellerIds] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const currentSellerIds = React.useMemo(
+    () => new Set(sellerProfileIds),
+    [sellerProfileIds],
+  );
+  const currentRemovedSellerIds = React.useMemo(
+    () => new Set([...removedSellerIds].filter((sellerId) => currentSellerIds.has(sellerId))),
+    [currentSellerIds, removedSellerIds],
+  );
+  const collection = managementCollectionState({
+    initialTotal,
+    initialVisible: sellerProfileIds.length,
+    removedCount: currentRemovedSellerIds.size,
+  });
+
+  const onFollowingChange = React.useCallback((sellerProfileId: string, following: boolean) => {
+    if (following) return;
+    setRemovedSellerIds((current) => {
+      if (current.has(sellerProfileId)) return current;
+      const next = new Set(current);
+      next.add(sellerProfileId);
+      return next;
+    });
+    router.refresh();
+  }, [router]);
+
+  return (
+    <FollowManagementProvider onFollowingChange={onFollowingChange}>
+      <RemovedFollowingItemsContext.Provider value={currentRemovedSellerIds}>
+        {collection.showEmpty ? (
+          <div aria-live="polite">{emptyState}</div>
+        ) : collection.showRefreshing ? (
+          <div className="card-section p-10 text-center text-neutral-500" aria-live="polite">
+            Updating followed makers…
+          </div>
+        ) : (
+          <>
+            <ul className="space-y-3">{children}</ul>
+            {pagination}
+          </>
+        )}
+      </RemovedFollowingItemsContext.Provider>
+    </FollowManagementProvider>
+  );
+}
