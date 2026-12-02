@@ -8,7 +8,7 @@ test("full-suite test files have a fixed concurrency bound without excluding any
   assert.equal(scripts.test,
     "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test --test-concurrency=1 tests/*.test.mjs");
   const { jobs } = load(readFileSync(".github/workflows/ci.yml", "utf8"));
-  const steps = jobs.check.steps;
+  const steps = jobs.full_chain.steps;
   const testSteps = steps.filter(({ name }) => name === "Tests");
   assert.equal(testSteps.length, 1);
   const step = testSteps[0].run;
