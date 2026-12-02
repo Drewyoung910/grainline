@@ -2,7 +2,11 @@
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { CATEGORY_LABELS, CATEGORY_VALUES } from "@/lib/categories";
+import {
+  CATEGORY_LABELS,
+  CATEGORY_VALUES,
+  normalizeBrowseCategory,
+} from "@/lib/categories";
 import { normalizeTags } from "@/lib/tags";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -53,7 +57,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   const q = searchParams.get("q") ?? "";
   const selectedTags = normalizeTags(searchParams.getAll("tag"), 10);
 
-  const currentCategory = searchParams.get("category") ?? "";
+  const currentCategory = normalizeBrowseCategory(searchParams.get("category")) ?? "";
   const requestedType = searchParams.get("type");
   const requestedShips = searchParams.get("ships");
   const currentAvailability = normalizeListingAvailability(
@@ -120,6 +124,9 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
       if (value === null || value === "") params.delete(key);
       else params.set(key, value);
     }
+    const category = normalizeBrowseCategory(params.get("category"));
+    if (category) params.set("category", category);
+    else params.delete("category");
     const type = params.get("type");
     const availability = normalizeListingAvailability(
       type === "IN_STOCK" || type === "MADE_TO_ORDER" ? type : null,
@@ -468,7 +475,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
         <fieldset>
           <legend className={legendClass}>Ships within</legend>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onPointerUp={(event) => event.currentTarget.blur()} onClick={() => { setPendingShips(""); navigateWith({ ships: null }); }} aria-pressed={!pendingShips} className={chipClass(false)}>
+            <button type="button" onPointerUp={(event) => event.currentTarget.blur()} onClick={() => { setPendingShips(""); navigateWith({ ships: null }); }} aria-pressed={!pendingShips} className={chipClass(!pendingShips)}>
               Any time
             </button>
             {SHIPS_WITHIN_OPTIONS.map((days) => (
@@ -502,7 +509,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
         <fieldset>
           <legend className={legendClass}>Shop rating</legend>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onPointerUp={(event) => event.currentTarget.blur()} onClick={() => { setPendingRating(""); navigateWith({ rating: null }); }} aria-pressed={!pendingRating} className={chipClass(false)}>
+            <button type="button" onPointerUp={(event) => event.currentTarget.blur()} onClick={() => { setPendingRating(""); navigateWith({ rating: null }); }} aria-pressed={!pendingRating} className={chipClass(!pendingRating)}>
               Any
             </button>
             {RATING_OPTIONS.map((stars) => (

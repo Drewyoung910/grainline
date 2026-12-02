@@ -3,7 +3,11 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { CATEGORY_LABELS, CATEGORY_VALUES } from "@/lib/categories";
+import {
+  CATEGORY_LABELS,
+  CATEGORY_VALUES,
+  normalizeBrowseCategory,
+} from "@/lib/categories";
 import { Check, ChevronDown, Filter, X } from "@/components/icons";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { normalizeTags } from "@/lib/tags";
@@ -111,7 +115,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     setSortOpen(false);
   }, [searchParams]);
 
-  const currentCategory = searchParams.get("category") ?? "";
+  const currentCategory = normalizeBrowseCategory(searchParams.get("category")) ?? "";
   const requestedType = searchParams.get("type");
   const requestedShips = searchParams.get("ships");
   const currentAvailability = normalizeListingAvailability(
@@ -322,7 +326,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
         <legend className={filterLegendClass}>Ships within</legend>
         <input type="hidden" name="ships" value={draftShips} />
         <div className="flex flex-wrap gap-2" role="group" aria-label="Ships within">
-          <button type="button" aria-pressed={!draftShips} onPointerUp={(event) => event.currentTarget.blur()} onClick={() => setDraftShips("")} className={choicePillClass(false)}>
+          <button type="button" aria-pressed={!draftShips} onPointerUp={(event) => event.currentTarget.blur()} onClick={() => setDraftShips("")} className={choicePillClass(!draftShips)}>
             Any time
           </button>
           {SHIPS_WITHIN_OPTIONS.map((days) => (
@@ -350,7 +354,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
         <legend className={filterLegendClass}>Shop rating</legend>
         <input type="hidden" name="rating" value={draftRating} />
         <div className="flex flex-wrap gap-2" role="group" aria-label="Minimum shop rating">
-          <button type="button" aria-pressed={!draftRating} onPointerUp={(event) => event.currentTarget.blur()} onClick={() => setDraftRating("")} className={choicePillClass(false)}>
+          <button type="button" aria-pressed={!draftRating} onPointerUp={(event) => event.currentTarget.blur()} onClick={() => setDraftRating("")} className={choicePillClass(!draftRating)}>
             Any
           </button>
           {RATING_OPTIONS.map((stars) => (

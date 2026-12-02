@@ -1,7 +1,9 @@
 // src/app/browse/error.tsx
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
+import * as Sentry from "@sentry/nextjs";
 
 export default function BrowseError({
   error,
@@ -10,6 +12,11 @@ export default function BrowseError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    console.error(error);
+    Sentry.captureException(error);
+  }, [error]);
+
   const msg = error?.message || "";
   const isDbDown = msg.includes("Can't reach database");
 

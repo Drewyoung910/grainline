@@ -1,7 +1,14 @@
 // src/components/FavoriteButton.tsx
 "use client";
 
-import { useState, useTransition, type CSSProperties } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useTransition,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { favoriteErrorMessage } from "@/lib/favoriteFeedback";
@@ -11,6 +18,24 @@ import { acceptTermsPathForRedirect } from "@/lib/internalReturnUrl";
 const HEART_BURST_OFFSETS: ReadonlyArray<readonly [number, number]> = [
   [0, -23], [16, -16], [23, 0], [16, 16], [0, 23], [-16, 16], [-23, 0], [-16, -16],
 ];
+
+type FavoriteManagementCallback = (listingId: string, saved: boolean) => void;
+
+const FavoriteManagementContext = createContext<FavoriteManagementCallback | null>(null);
+
+export function FavoriteManagementProvider({
+  children,
+  onSavedChange,
+}: {
+  children: ReactNode;
+  onSavedChange: FavoriteManagementCallback;
+}) {
+  return (
+    <FavoriteManagementContext.Provider value={onSavedChange}>
+      {children}
+    </FavoriteManagementContext.Provider>
+  );
+}
 
 export default function FavoriteButton({
   listingId,
@@ -27,6 +52,7 @@ export default function FavoriteButton({
   const [popCount, setPopCount] = useState(0);
   const { toast } = useToast();
   const router = useRouter();
+  const reportManagementChange = useContext(FavoriteManagementContext);
 
   const toggle = () => {
     if (isPending) return;
@@ -70,6 +96,7 @@ export default function FavoriteButton({
         }
 
         toast(next ? "Saved to favorites." : "Removed from favorites.", "success");
+        reportManagementChange?.(listingId, next);
       } catch (err) {
         setSaved(!next);
         console.error(err);

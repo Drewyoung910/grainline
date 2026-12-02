@@ -22,10 +22,10 @@ function between(text, start, end) {
 
 describe("header signed-out requests and anonymous cart badge (UI-01 / #287)", () => {
   const header = source("src/components/Header.tsx");
-  const loadAll = between(header, "const loadAll = React.useCallback", "}, [isLoaded, isSignedIn,");
+  const loadAll = between(header, "const loadAll = React.useCallback", "}, [activeUserId, isLoaded, isSignedIn,");
 
   it("decides signed-in state from Clerk, not from /api/me answering 200", () => {
-    assert.match(header, /const \{ isLoaded, isSignedIn \} = useUser\(\)/);
+    assert.match(header, /const \{ isLoaded, isSignedIn, user \} = useUser\(\)/);
     const notLoaded = loadAll.indexOf("if (!isLoaded) return;");
     const signedOut = loadAll.indexOf("if (!isSignedIn) {");
     const meFetch = loadAll.indexOf('fetch("/api/me"');

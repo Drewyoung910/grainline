@@ -15,6 +15,9 @@ import {
   sellerOwnerFollowingCount,
   sellerOwnerFollowingPage,
 } from "@/lib/sellerFollowAccess";
+import FollowingManagementSection, {
+  FollowingManagementItem,
+} from "@/app/account/following/FollowingManagementSection";
 
 export const metadata: Metadata = {
   title: "Makers You Follow",
@@ -58,20 +61,47 @@ export default async function FollowingPage({
         </Link>
       </div>
 
-      {follows.length === 0 ? (
-        <div className="card-section p-10 text-center space-y-4">
-          <p className="text-neutral-500">You&apos;re not following any makers yet.</p>
-          <Link href="/map" className="btn btn-sm btn-primary">
-            Find Makers to Follow
-          </Link>
-        </div>
-      ) : (
-        <ul className="space-y-3">
-          {follows.map(({ sellerProfile: s, createdAt }) => {
-            const avatar = s.avatarImageUrl ?? s.ownerImageUrl ?? null;
-            const location = formatCityState(s.city, s.state);
-            return (
-              <li key={s.id} className="card-section flex flex-col gap-4 p-4 sm:flex-row sm:items-start">
+      <FollowingManagementSection
+        initialTotal={totalFollows}
+        sellerProfileIds={follows.map(({ sellerProfile }) => sellerProfile.id)}
+        emptyState={(
+          <div className="card-section p-10 text-center space-y-4">
+            <p className="text-neutral-500">You&apos;re not following any makers yet.</p>
+            <Link href="/map" className="btn btn-sm btn-primary">
+              Find Makers to Follow
+            </Link>
+          </div>
+        )}
+        pagination={totalPages > 1 ? (
+          <div className="mt-8 flex items-center justify-center gap-4">
+            {page > 1 && (
+              <Link
+                href={`/account/following?page=${page - 1}`}
+                className="btn btn-sm btn-secondary"
+              >
+                Previous
+              </Link>
+            )}
+            <span className="text-sm text-neutral-600">
+              Page {page} of {totalPages}
+            </span>
+            {page < totalPages && (
+              <Link
+                href={`/account/following?page=${page + 1}`}
+                className="btn btn-sm btn-secondary"
+              >
+                Next
+              </Link>
+            )}
+          </div>
+        ) : null}
+      >
+        {follows.map(({ sellerProfile: s, createdAt }) => {
+          const avatar = s.avatarImageUrl ?? s.ownerImageUrl ?? null;
+          const location = formatCityState(s.city, s.state);
+          return (
+            <FollowingManagementItem key={s.id} sellerProfileId={s.id}>
+              <li className="card-section flex flex-col gap-4 p-4 sm:flex-row sm:items-start">
                 <div className="flex min-w-0 flex-1 gap-3">
                   <Link href={publicSellerPath(s.id, s.displayName)} className="flex-none">
                     {avatar ? (
@@ -136,33 +166,10 @@ export default async function FollowingPage({
                   />
                 </div>
               </li>
-            );
-          })}
-        </ul>
-      )}
-      {totalPages > 1 && (
-        <div className="mt-8 flex items-center justify-center gap-4">
-          {page > 1 && (
-            <Link
-              href={`/account/following?page=${page - 1}`}
-              className="btn btn-sm btn-secondary"
-            >
-              Previous
-            </Link>
-          )}
-          <span className="text-sm text-neutral-600">
-            Page {page} of {totalPages}
-          </span>
-          {page < totalPages && (
-            <Link
-              href={`/account/following?page=${page + 1}`}
-              className="btn btn-sm btn-secondary"
-            >
-              Next
-            </Link>
-          )}
-        </div>
-      )}
+            </FollowingManagementItem>
+          );
+        })}
+      </FollowingManagementSection>
     </main>
   );
 }

@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
-import { Category, ListingType } from "@prisma/client";
+import { ListingType } from "@prisma/client";
 import { auth } from "@clerk/nextjs/server";
 import FavoriteButton from "@/components/FavoriteButton";
 import FilterSidebar from "@/components/FilterSidebar";
@@ -14,7 +14,7 @@ import SortMenu from "@/components/SortMenu";
 import ClickTracker from "@/components/ClickTracker";
 import FilterChipLink from "@/components/FilterChipLink";
 import RollingNumber from "@/components/RollingNumber";
-import { CATEGORY_LABELS, CATEGORY_VALUES } from "@/lib/categories";
+import { CATEGORY_LABELS, normalizeBrowseCategory } from "@/lib/categories";
 import { Suspense } from "react";
 import FlipList from "@/components/FlipList";
 import RecentlyViewed from "@/components/RecentlyViewed";
@@ -113,8 +113,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const sp = firstSearchParams(await searchParams);
   const q = normalizeSearchQueryParameter(sp.q, 200);
-  const categoryRaw = sp.category?.toUpperCase() ?? "";
-  const categoryFilter = CATEGORY_VALUES.includes(categoryRaw) ? categoryRaw : null;
+  const categoryFilter = normalizeBrowseCategory(sp.category);
   let page = parseBoundedPositiveIntParam(sp.page, 1, 500);
   const hasTags = Boolean(sp.tag);
   const hasIndexBlockingFilters = Boolean(
@@ -135,7 +134,7 @@ export async function generateMetadata({
     // A page past the end shows the last page, so it must not claim its own URL.
     const { total } = await listingPublicCatalogPage(
       null,
-      { ...(categoryFilter ? { category: categoryFilter as Category } : {}), sort: "newest" },
+      { ...(categoryFilter ? { category: categoryFilter } : {}), sort: "newest" },
       0,
       1,
     );
@@ -228,10 +227,7 @@ async function BrowseContent({
   const pageNum = parseBoundedPositiveIntParam(sp.page, 1, 500);
 
   // New filters
-  const categoryRaw = sp.category?.toUpperCase() ?? "";
-  const categoryFilter = CATEGORY_VALUES.includes(categoryRaw)
-    ? (categoryRaw as Category)
-    : null;
+  const categoryFilter = normalizeBrowseCategory(sp.category);
   const requestedTypeFilter = sp.type === "IN_STOCK" ? ListingType.IN_STOCK
     : sp.type === "MADE_TO_ORDER" ? ListingType.MADE_TO_ORDER
     : null;

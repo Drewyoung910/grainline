@@ -7,31 +7,53 @@ export default function UnreadBadge({
   className = "",
   pollMs = 600000,
 }: { className?: string; pollMs?: number }) {
-  const { isLoaded, isSignedIn } = useUser();
+  const { isLoaded, isSignedIn, user } = useUser();
+  const activeUserId = isSignedIn ? user?.id ?? null : null;
   const [count, setCount] = React.useState<number>(0);
+  const requestRef = React.useRef(0);
+  const abortRef = React.useRef<AbortController | null>(null);
 
   const refresh = React.useCallback(async () => {
-    if (!isLoaded || !isSignedIn) return;
+    if (!isLoaded || !activeUserId) return;
+    abortRef.current?.abort();
+    const requestId = requestRef.current + 1;
+    requestRef.current = requestId;
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      const res = await fetch("/api/messages/unread-count", { cache: "no-store" });
+      const res = await fetch("/api/messages/unread-count", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (requestId !== requestRef.current || controller.signal.aborted) return;
       if (!res.ok) return;
       const data = await res.json();
+      if (requestId !== requestRef.current || controller.signal.aborted) return;
       if (typeof data?.count === "number") setCount(data.count);
     } catch (error) {
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
       console.warn("[unread-badge] refresh failed", error);
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [isLoaded, isSignedIn]);
+  }, [activeUserId, isLoaded]);
 
   React.useEffect(() => {
     if (!isLoaded) return;
-    if (!isSignedIn) {
-      setCount(0);
+    abortRef.current?.abort();
+    requestRef.current += 1;
+    setCount(0);
+    if (!activeUserId) {
       return;
     }
-    refresh();
+    void refresh();
     const id = window.setInterval(refresh, pollMs);
-    return () => window.clearInterval(id);
-  }, [isLoaded, isSignedIn, pollMs, refresh]);
+    return () => {
+      window.clearInterval(id);
+      abortRef.current?.abort();
+      requestRef.current += 1;
+    };
+  }, [activeUserId, isLoaded, pollMs, refresh]);
 
   if (!count) return null;
 
