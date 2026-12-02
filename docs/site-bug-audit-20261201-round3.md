@@ -153,6 +153,19 @@ passed 44 tests with 7 environment-dependent skips. The combined direct matrix
 then passed 73 tests with 1 PostgreSQL-service skip, targeted ESLint passed, and
 the diff remained clean. No full CI chain was rerun unchanged.
 
+The next exact-head run, `46772472652`, cleared that accumulated-User replay
+and reached the later historical Order release verifiers. The checkout-receipt
+verifier then correctly rejected the same featured-listing successor because
+the earlier temporary Listing isolation still left it visible as the newest
+migration. The correction now stages the successor in both existing historical
+Listing windows. During the broad test window, one explicit held-source path
+keeps the successor's behavior test active; restoration clears that path and
+returns the exact source bytes. A disposable clone replayed all 79 preceding
+workflow mutations: the checkout-receipt verifier passed in its exact historical
+state, and the held-source behavior suite passed 5 tests. The focused local
+matrix passed 79 tests with one PostgreSQL-service skip, targeted ESLint passed,
+and the diff remained clean. The failed long chain was not rerun unchanged.
+
 ## Deliberate deferral
 
 Direct-message email still lacks a durable outbox record between message commit

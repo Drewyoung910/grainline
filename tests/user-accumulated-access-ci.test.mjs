@@ -984,6 +984,34 @@ test("Listing domain candidates are isolated and restored around historical guar
   assert.ok(workflow.indexOf(predecessorReplay) < workflow.indexOf(restoreName));
 });
 
+test("featured-listing correction stays readable across historical Order release guards", () => {
+  const isolateName =
+    "Temporarily isolate Listing domain from historical Order release guards";
+  const testsName = "Tests";
+  const restoreName =
+    "Restore Listing domain after historical Order release guards";
+  const isolate = step(isolateName);
+  const restore = step(restoreName);
+  assert.match(
+    isolate,
+    new RegExp(listingDomainFeaturedEligibilityCorrectionMigration),
+  );
+  assert.match(
+    isolate,
+    /SELLER_FEATURED_LISTING_ELIGIBILITY_MIGRATION_PATH=/u,
+  );
+  assert.match(
+    restore,
+    new RegExp(listingDomainFeaturedEligibilityCorrectionMigration),
+  );
+  assert.match(
+    restore,
+    /SELLER_FEATURED_LISTING_ELIGIBILITY_MIGRATION_PATH=/u,
+  );
+  assert.ok(workflow.indexOf(isolateName) < workflow.indexOf(testsName));
+  assert.ok(workflow.indexOf(testsName) < workflow.indexOf(restoreName));
+});
+
 test("Commission domain preparation and activation are isolated and restored together", () => {
   const isolateName =
     "Isolate Commission domain source packages until historical release guards pass";

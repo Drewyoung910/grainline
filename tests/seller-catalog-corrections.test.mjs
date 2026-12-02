@@ -9,7 +9,8 @@ import {
 
 const source = (path) => readFileSync(path, "utf8");
 const featuredListingMigration = source(
-  "prisma/migrations/20261201010000_correct_seller_featured_listing_eligibility/migration.sql",
+  process.env.SELLER_FEATURED_LISTING_ELIGIBILITY_MIGRATION_PATH
+    ?? "prisma/migrations/20261201010000_correct_seller_featured_listing_eligibility/migration.sql",
 );
 
 test("shipping availability has one shared, deterministic invariant", () => {
