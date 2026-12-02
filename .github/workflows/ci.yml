@@ -1937,6 +1937,15 @@ jobs:
             "prisma/migrations/$direct_message_email_outbox" \
             "$holding/migrations/$direct_message_email_outbox"
           echo "DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=$holding/migrations/$direct_message_email_outbox/migration.sql" >> "$GITHUB_ENV"
+      - name: Isolate Order seller payout ledger until historical release guards pass
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/order-seller-payout-ledger"
+          migration=20261202010000_prepare_order_seller_payout_ledger
+          mkdir "$holding"
+          mv "prisma/migrations/$migration" "$holding/migration"
+          echo "ORDER_SELLER_PAYOUT_LEDGER_MIGRATION_PATH=$holding/migration/migration.sql" >> "$GITHUB_ENV"
       - name: Verify compatible Order checkout receipt authority release
         run: npm run audit:order-checkout-receipt-authority-release
       - name: Isolate Order checkout receipt authority until snapshot correction passes
@@ -5507,7 +5516,7 @@ jobs:
           predecessor=e92b7a329cf3f7c1d45e8c2857e26b336d26ff65
           predecessor_schema_blob=8a28e26d614771b9ce0a2febf8bc8a717b3ed1b9
           predecessor_staff_blob=43e85a986eb4790e222482e81a00afbfcc91dce5
-          current_schema_blob=73007bc9366844815d391d1eeea1f374c42dba13
+          current_schema_blob=d040593d4792d04bc565d7f8db6b25d1eb0c81df
           git cat-file -e "$predecessor^{commit}"
           git merge-base --is-ancestor "$predecessor" HEAD
           test "$(git hash-object prisma/schema.prisma)" = "$current_schema_blob"
@@ -5527,11 +5536,11 @@ jobs:
           schema="$root/prisma/schema.prisma"
           current="$holding/current-schema.$$.prisma"
           test ! -e "$current"
-          test "$(git hash-object "$schema")" = 73007bc9366844815d391d1eeea1f374c42dba13
+          test "$(git hash-object "$schema")" = d040593d4792d04bc565d7f8db6b25d1eb0c81df
           cp "$schema" "$current"
           cleanup() {
             mv "$current" "$schema"
-            test "$(git hash-object "$schema")" = 73007bc9366844815d391d1eeea1f374c42dba13
+            test "$(git hash-object "$schema")" = d040593d4792d04bc565d7f8db6b25d1eb0c81df
           }
           trap cleanup EXIT
           cp "$holding/predecessor-schema.prisma" "$schema"
@@ -7324,6 +7333,15 @@ jobs:
           echo "LISTING_DOMAIN_PREPARATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
           echo "LISTING_DOMAIN_RLS_ACTIVATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
           echo "DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore Order seller payout ledger after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/order-seller-payout-ledger"
+          migration=20261202010000_prepare_order_seller_payout_ledger
+          mv "$holding/migration" "prisma/migrations/$migration"
+          rmdir "$holding"
+          echo "ORDER_SELLER_PAYOUT_LEDGER_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |

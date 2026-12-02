@@ -1272,6 +1272,9 @@ describe("database grant inventory guardrails", () => {
     const sellerExactMapConsentEventAudited = source(
       "scripts/audit-runtime-db-grants.mjs",
     ).includes('"SellerExactMapConsentEvent"');
+    const orderSellerPayoutAudited = source(
+      "scripts/audit-runtime-db-grants.mjs",
+    ).includes('"OrderSellerPayout"');
     assert.deepEqual(RUNTIME_PRIVATE_TABLES, [
       "CaseResolutionClaim",
       "CaseStripeDisputeApplication",
@@ -1280,6 +1283,9 @@ describe("database grant inventory guardrails", () => {
       "DirectUploadReference",
       "OrderDisputeRecovery",
       "OrderRefundReconciliation",
+      ...(orderSellerPayoutAudited
+        ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
+        : []),
       "OrderStaffCapability",
       "SellerDeauthorizationApplication",
       ...(sellerExactMapConsentEventAudited
@@ -1295,6 +1301,9 @@ describe("database grant inventory guardrails", () => {
       "DirectUploadReference",
       "OrderDisputeRecovery",
       "OrderRefundReconciliation",
+      ...(orderSellerPayoutAudited
+        ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
+        : []),
       "OrderStaffCapability",
       "SellerDeauthorizationApplication",
     ]);
@@ -1843,12 +1852,15 @@ describe("database grant inventory guardrails", () => {
         "CaseStripeDisputeApplication",
         "CaseSellerRefundApplication",
         "CaseOpenApplication",
-      "DirectUploadReference",
-      "OrderDisputeRecovery",
-      "OrderRefundReconciliation",
-      "OrderStaffCapability",
-      "SellerDeauthorizationApplication",
-      "DirectUpload",
+        "DirectUploadReference",
+        "OrderDisputeRecovery",
+        "OrderRefundReconciliation",
+        ...(orderSellerPayoutAudited
+          ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
+          : []),
+        "OrderStaffCapability",
+        "SellerDeauthorizationApplication",
+        "DirectUpload",
       ],
     );
     assert.deepEqual(
@@ -1858,12 +1870,15 @@ describe("database grant inventory guardrails", () => {
         "CaseStripeDisputeApplication",
         "CaseSellerRefundApplication",
         "CaseOpenApplication",
-      "DirectUploadReference",
-      "OrderDisputeRecovery",
-      "OrderRefundReconciliation",
-      "OrderStaffCapability",
-      "SellerDeauthorizationApplication",
-      "DirectUpload",
+        "DirectUploadReference",
+        "OrderDisputeRecovery",
+        "OrderRefundReconciliation",
+        ...(orderSellerPayoutAudited
+          ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
+          : []),
+        "OrderStaffCapability",
+        "SellerDeauthorizationApplication",
+        "DirectUpload",
         "Case",
         "CaseMessage",
         "CaseMessageAttachment",
@@ -1904,6 +1919,9 @@ describe("database grant inventory guardrails", () => {
       "grainline_order_item_seller_key_complete",
       "grainline_order_seller_key_assert",
       "grainline_order_seller_key_complete",
+      ...(orderSellerPayoutAudited
+        ? ["grainline_order_seller_payout_eligibility_project"]
+        : []),
       "grainline_seller_owner_public_state_bind",
       "grainline_user_public_seller_state_sync",
       ...(existsSync(LISTING_DOMAIN_PREPARATION_LIVE_MIGRATION)
@@ -4497,6 +4515,32 @@ describe("database grant inventory guardrails", () => {
       "grainline_order_dispute_recovery_finalize",
       "grainline_order_dispute_recovery_health_summary",
     ];
+    const orderSellerPayoutMigrationPath =
+      "prisma/migrations/20261202010000_prepare_order_seller_payout_ledger/migration.sql";
+    const orderSellerPayoutMigration = existsSync(orderSellerPayoutMigrationPath)
+      ? source(orderSellerPayoutMigrationPath)
+      : "";
+    const orderSellerPayoutMigrationPresent =
+      orderSellerPayoutMigration.includes(
+        'CREATE TABLE public."OrderSellerPayout"',
+      )
+      && orderSellerPayoutMigration.includes(
+        'CREATE TABLE public."OrderSellerPayoutAttempt"',
+      );
+    const orderSellerPayoutFunctionNames = [
+      "grainline_order_seller_payout_claim_batch",
+      "grainline_order_seller_payout_eligibility_project",
+      "grainline_order_seller_payout_finalize",
+      "grainline_order_seller_payout_health_summary",
+    ];
+    const orderSellerPayoutSchemaPresent = [
+      "OrderSellerPayout",
+      "OrderSellerPayoutAttempt",
+    ].every((tableName) => inventory.tables.includes(tableName))
+      && [
+        "OrderSellerPayoutStatus",
+        "OrderSellerPayoutAttemptStatus",
+      ].every((typeName) => inventory.enums.includes(typeName));
     const caseRefundProviderRecoveryMigrationPath =
       "prisma/migrations/20261001070000_prepare_case_refund_provider_recovery/migration.sql";
     const caseRefundProviderRecoveryMigrationPresent = existsSync(
@@ -4819,8 +4863,16 @@ describe("database grant inventory guardrails", () => {
         ),
       );
 
-    assert.equal(inventory.tables.length, disputeRecoveryMigrationPresent ? 70 : 69);
-    assert.equal(inventory.enums.length, disputeRecoveryMigrationPresent ? 23 : 22);
+    assert.equal(
+      inventory.tables.length,
+      (disputeRecoveryMigrationPresent ? 70 : 69)
+        + (orderSellerPayoutSchemaPresent ? 2 : 0),
+    );
+    assert.equal(
+      inventory.enums.length,
+      (disputeRecoveryMigrationPresent ? 23 : 22)
+        + (orderSellerPayoutSchemaPresent ? 2 : 0),
+    );
     assert.deepEqual(inventory.functions, [...new Set([
       ...(accountDeletionClaimFencePrepared
         ? accountDeletionClaimFenceFunctionNames
@@ -4864,6 +4916,9 @@ describe("database grant inventory guardrails", () => {
       "grainline_case_stripe_dispute_apply",
       "grainline_order_buyer_pii_prune_batch",
       ...(disputeRecoveryMigrationPresent ? disputeRecoveryFunctionNames : []),
+      ...(orderSellerPayoutMigrationPresent
+        ? orderSellerPayoutFunctionNames
+        : []),
       "grainline_order_item_seller_key_bind",
       "grainline_order_item_seller_key_complete",
       ...(orderOpsHealthMigrationPresent
@@ -5086,6 +5141,7 @@ describe("database grant inventory guardrails", () => {
         + (sellerBuyerEmailProjectionMigrationPresent ? 2 : 0)
         + (orderOpsHealthMigrationPresent ? 1 : 0)
         + (disputeRecoveryMigrationPresent ? 5 : 0) // table plus four functions
+        + (orderSellerPayoutMigrationPresent ? 5 : 0) // two tables plus four functions, grouped table revoke
         + (caseRefundProviderRecoveryMigrationPresent ? 5 : 0)
         + (partialRefundFulfillmentMigrationPresent ? 1 : 0)
         + (blockedCheckoutRefundWitnessMigrationPresent
@@ -5668,6 +5724,9 @@ describe("database grant inventory guardrails", () => {
         ...(orderItemRlsActivationExpected(inventory) ? ["OrderItem"] : []),
         "OrderPaymentEvent",
         "OrderRefundReconciliation",
+        ...(orderSellerPayoutMigrationPresent
+          ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
+          : []),
         ...(orderQuoteRlsActivationExpected(inventory)
           ? ["OrderShippingRateQuote"]
           : []),
@@ -5744,6 +5803,9 @@ describe("database grant inventory guardrails", () => {
         ...(orderItemRlsForceExpected(inventory) ? ["OrderItem"] : []),
         "OrderPaymentEvent",
         "OrderRefundReconciliation",
+        ...(orderSellerPayoutMigrationPresent
+          ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
+          : []),
         ...(orderQuoteRlsForceExpected(inventory)
           ? ["OrderShippingRateQuote"]
           : []),
@@ -7901,6 +7963,13 @@ describe("database grant inventory guardrails", () => {
     if (!sellerProfilePublicProvisioningPresent) {
       runtimePrivateTablesForProvision.add("SellerExactMapConsentEvent");
     }
+    const orderSellerPayoutProvisioningPresent = provision.includes(
+      'public."OrderSellerPayoutStatus"',
+    );
+    if (!orderSellerPayoutProvisioningPresent) {
+      runtimePrivateTablesForProvision.add("OrderSellerPayout");
+      runtimePrivateTablesForProvision.add("OrderSellerPayoutAttempt");
+    }
     assert.deepEqual(
       provisionedObjects(provision, "TABLE"),
       inventory.tables.filter(
@@ -7913,6 +7982,8 @@ describe("database grant inventory guardrails", () => {
         (typeName) => ![
           "CaseResolutionClaimStatus",
           "OrderDisputeRecoveryStatus",
+          "OrderSellerPayoutStatus",
+          "OrderSellerPayoutAttemptStatus",
         ].includes(typeName),
       ),
     );
@@ -7932,6 +8003,24 @@ describe("database grant inventory guardrails", () => {
       provision,
       /GRANT USAGE ON TYPE public\."OrderDisputeRecoveryStatus" TO %I/,
     );
+    if (orderSellerPayoutProvisioningPresent) {
+      assert.match(
+        provision,
+        /to_regtype\('public\."OrderSellerPayoutStatus"'\) IS NOT NULL[\s\S]*\\gexec/,
+      );
+      assert.match(
+        provision,
+        /GRANT USAGE ON TYPE public\."OrderSellerPayoutStatus" TO %I/,
+      );
+      assert.match(
+        provision,
+        /to_regtype\('public\."OrderSellerPayoutAttemptStatus"'\) IS NOT NULL[\s\S]*\\gexec/,
+      );
+      assert.match(
+        provision,
+        /GRANT USAGE ON TYPE public\."OrderSellerPayoutAttemptStatus" TO %I/,
+      );
+    }
     const lateEmailFunctionNames = new Set([
       ...EMAIL_DELIVERY_LEDGER_FUNCTION_NAMES,
       ...EMAIL_SERVICE_LEAST_PRIVILEGE_FUNCTION_NAMES,

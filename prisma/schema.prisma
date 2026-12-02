@@ -246,6 +246,7 @@ model SellerProfile {
   broadcasts          SellerBroadcast[]
   commissionInterests CommissionInterest[]
   payoutEvents        SellerPayoutEvent[]
+  orderSellerPayouts  OrderSellerPayout[]
   ordersBySeller      Order[]                  @relation("OrdersBySeller")
   orderItemsBySeller  OrderItem[]              @relation("OrderItemsBySeller")
   privateData         SellerProfilePrivate?
@@ -633,6 +634,22 @@ enum OrderDisputeRecoveryStatus {
   MANUAL_REVIEW
 }
 
+enum OrderSellerPayoutStatus {
+  ELIGIBLE
+  CREATING
+  SUBMITTED
+  PAID
+  MANUAL_REVIEW
+}
+
+enum OrderSellerPayoutAttemptStatus {
+  CREATING
+  SUBMITTED
+  FAILED
+  CANCELED
+  PAID
+}
+
 model Order {
   id              String         @id @default(cuid())
   buyerId         String?
@@ -802,6 +819,7 @@ model Order {
   paymentEvents         OrderPaymentEvent[]
   disputeRecoveries     OrderDisputeRecovery[]
   refundReconciliations OrderRefundReconciliation[]
+  sellerPayout          OrderSellerPayout?
 
   // Supports the raw-managed same-Order seller-authority FK from OrderItem.
   @@unique([id, sellerProfileId], map: "Order_id_sellerProfileId_key")
@@ -902,6 +920,62 @@ model OrderDisputeRecovery {
 
   @@index([orderId, createdAt])
   @@index([status, nextAttemptAt, createdAt])
+}
+
+// Private delivery-gated seller payout projection. The destination charge has
+// already credited the connected balance; this ledger controls when a payout
+// may be created from that balance. Raw migration SQL owns its FORCE RLS,
+// oldest-first claim and generation-fenced result operations.
+model OrderSellerPayout {
+  orderId             String                     @id
+  order               Order                      @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  sellerProfileId     String?
+  sellerProfile       SellerProfile?             @relation(fields: [sellerProfileId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  stripeTransferId    String?                    @db.VarChar(255)
+  currency            String                     @db.VarChar(3)
+  maximumAmountCents  Int
+  fulfillmentEvidence String                     @db.VarChar(20)
+  status              OrderSellerPayoutStatus
+  claimGeneration     BigInt                     @default(0)
+  attemptCount        Int                        @default(0)
+  eligibleAt          DateTime
+  lastAttemptAt       DateTime?
+  nextAttemptAt       DateTime?
+  paidAt              DateTime?
+  errorSummary        String?                    @db.VarChar(500)
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+  attempts            OrderSellerPayoutAttempt[]
+
+  @@index([status, nextAttemptAt, eligibleAt, orderId])
+  @@index([sellerProfileId, eligibleAt, orderId])
+}
+
+// One retained row per provider attempt. Rows are never deleted or reused;
+// lifecycle events may only advance the attempt through fixed operations.
+model OrderSellerPayoutAttempt {
+  id                        String                         @id
+  orderId                   String
+  payout                    OrderSellerPayout              @relation(fields: [orderId], references: [orderId], onDelete: Restrict, onUpdate: Cascade)
+  claimGeneration           BigInt
+  stripeAccountId           String                         @db.VarChar(255)
+  stripePayoutId            String?                        @unique @db.VarChar(255)
+  amountCents               Int?
+  currency                  String                         @db.VarChar(3)
+  idempotencyScope          String                         @unique @db.VarChar(191)
+  status                    OrderSellerPayoutAttemptStatus
+  stripeEventCreatedSeconds BigInt?
+  submittedAt               DateTime?
+  paidAt                    DateTime?
+  failedAt                  DateTime?
+  canceledAt                DateTime?
+  errorSummary              String?                        @db.VarChar(500)
+  createdAt                 DateTime                       @default(now())
+  updatedAt                 DateTime                       @updatedAt
+
+  @@unique([orderId, claimGeneration])
+  @@index([orderId, createdAt])
+  @@index([status, updatedAt])
 }
 
 // Private immutable evidence for manual classification of ambiguous

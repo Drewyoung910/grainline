@@ -490,6 +490,8 @@ export const RUNTIME_PRIVATE_TABLES = Object.freeze([
   "DirectUploadReference",
   "OrderDisputeRecovery",
   "OrderRefundReconciliation",
+  "OrderSellerPayout",
+  "OrderSellerPayoutAttempt",
   "OrderStaffCapability",
   "SellerDeauthorizationApplication",
   "SellerExactMapConsentEvent",
@@ -503,6 +505,8 @@ export const POLICYLESS_SERVICE_RLS_TABLES = Object.freeze([
   "DirectUploadReference",
   "OrderDisputeRecovery",
   "OrderRefundReconciliation",
+  "OrderSellerPayout",
+  "OrderSellerPayoutAttempt",
   "OrderStaffCapability",
   "SellerDeauthorizationApplication",
 ]);
@@ -884,6 +888,7 @@ export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   "grainline_order_item_seller_key_complete",
   "grainline_order_seller_key_assert",
   "grainline_order_seller_key_complete",
+  "grainline_order_seller_payout_eligibility_project",
   ...CHECKOUT_STOCK_RESERVATION_PRIVATE_FUNCTION_NAMES,
   ...DIRECT_UPLOAD_PRIVATE_FUNCTION_NAMES,
   ...CONVERSATION_MESSAGE_PRIVATE_FUNCTION_NAMES,
@@ -3568,6 +3573,27 @@ export function deriveGrantInventory(rootDir = ROOT_DIR) {
     && readFileSync(orderDisputeRecoveryMigrationPath, "utf8").includes(
       'CREATE TYPE public."OrderDisputeRecoveryStatus" AS ENUM',
     );
+  const orderSellerPayoutMigrationPath = path.join(
+    rootDir,
+    "prisma",
+    "migrations",
+    "20261202010000_prepare_order_seller_payout_ledger",
+    "migration.sql",
+  );
+  const orderSellerPayoutMigration = existsSync(orderSellerPayoutMigrationPath)
+    ? readFileSync(orderSellerPayoutMigrationPath, "utf8")
+    : "";
+  const orderSellerPayoutMigrationPresent =
+    orderSellerPayoutMigration.includes('CREATE TABLE public."OrderSellerPayout"')
+    && orderSellerPayoutMigration.includes(
+      'CREATE TABLE public."OrderSellerPayoutAttempt"',
+    )
+    && orderSellerPayoutMigration.includes(
+      'CREATE TYPE public."OrderSellerPayoutStatus" AS ENUM',
+    )
+    && orderSellerPayoutMigration.includes(
+      'CREATE TYPE public."OrderSellerPayoutAttemptStatus" AS ENUM',
+    );
   const tables = sortedUnique(schemaTables.filter(
     (tableName) => tableName !== "OrderRefundReconciliation"
       || refundReconciliationMigrationPresent,
@@ -3580,12 +3606,22 @@ export function deriveGrantInventory(rootDir = ROOT_DIR) {
   ).filter(
     (tableName) => tableName !== "OrderDisputeRecovery"
       || orderDisputeRecoveryMigrationPresent,
+  ).filter(
+    (tableName) => ![
+      "OrderSellerPayout",
+      "OrderSellerPayoutAttempt",
+    ].includes(tableName) || orderSellerPayoutMigrationPresent,
   ));
   const enumBlocks = [...schema.matchAll(/^enum\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{([\s\S]*?)^}/gm)];
   const enums = sortedUnique(
     enumBlocks.map((match) => mappedDbName(match[2], match[1])).filter(
       (enumName) => enumName !== "OrderDisputeRecoveryStatus"
         || orderDisputeRecoveryMigrationPresent,
+    ).filter(
+      (enumName) => ![
+        "OrderSellerPayoutStatus",
+        "OrderSellerPayoutAttemptStatus",
+      ].includes(enumName) || orderSellerPayoutMigrationPresent,
     ),
   );
   const fixedIntSingletonIds = sortedUnique(
