@@ -166,6 +166,15 @@ state, and the held-source behavior suite passed 5 tests. The focused local
 matrix passed 79 tests with one PostgreSQL-service skip, targeted ESLint passed,
 and the diff remained clean. The failed long chain was not rerun unchanged.
 
+Exact-head run `46775138116` cleared PostgreSQL 17 parity, the full PostgreSQL
+16 migration/release segment, and the corrected checkout-receipt guard before
+the broad suite found one stale static product-audit assertion. Buyer receipt
+confirmation had been extracted into `BuyerReceiptConfirmationForm`, but the
+audit still searched the parent order page for the component's `Confirm pickup`
+label. The proof now binds both halves of the boundary: the page must mount the
+receipt form, and the form must retain the pickup action. Runtime behavior is
+unchanged, and the failed long chain was not rerun unchanged.
+
 ## Deliberate deferral
 
 Direct-message email still lacks a durable outbox record between message commit
