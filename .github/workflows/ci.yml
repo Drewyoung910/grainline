@@ -9,7 +9,32 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  scope:
+    name: Classify CI scope
+    runs-on: ubuntu-latest
+    outputs:
+      run_full_chain: ${{ steps.scope.outputs.run_full_chain }}
+      reason: ${{ steps.scope.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: scope
+        name: Fail closed unless the PR is presentation-only
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: >-
+          node scripts/classify-ci-scope.mjs
+          --event "$GITHUB_EVENT_NAME"
+          --base "$CI_BASE_SHA"
+          --head "$CI_HEAD_SHA"
+          >> "$GITHUB_OUTPUT"
+
+  full_chain:
+    name: Full-chain PostgreSQL 16 and application checks
+    needs: scope
+    if: needs.scope.outputs.run_full_chain == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -7675,6 +7700,8 @@ jobs:
 
   production-postgres17:
     name: Full-chain PostgreSQL 17 production parity
+    needs: scope
+    if: needs.scope.outputs.run_full_chain == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -7708,3 +7735,130 @@ jobs:
         env:
           ADMIN_AUDIT_LOG_CONCURRENCY_PROOF_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/grainline_ci
         run: npm run audit:admin-audit-log-concurrency
+
+  fast_check:
+    name: Fast presentation checks
+    needs: scope
+    if: needs.scope.outputs.run_full_chain == 'false'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: grainline_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d grainline_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/grainline_ci?sslmode=disable
+      DIRECT_URL: postgresql://ci:ci@localhost:5432/grainline_ci?sslmode=disable
+      DATABASE_FULL_CHAIN_PROOF_DATABASE_URL: postgresql://ci:ci@localhost:5432/grainline_ci?sslmode=disable
+      DATABASE_FULL_CHAIN_POSTGRES_MAJOR: "16"
+      CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+      STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY }}
+      STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+      CLOUDFLARE_R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_R2_ACCOUNT_ID }}
+      CLOUDFLARE_R2_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+      CLOUDFLARE_R2_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
+      CLOUDFLARE_R2_BUCKET_NAME: ${{ secrets.CLOUDFLARE_R2_BUCKET_NAME }}
+      CLOUDFLARE_R2_PUBLIC_URL: ${{ secrets.CLOUDFLARE_R2_PUBLIC_URL }}
+      R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
+      NEXT_PUBLIC_CLOUDFLARE_R2_PUBLIC_URL: ${{ secrets.NEXT_PUBLIC_CLOUDFLARE_R2_PUBLIC_URL }}
+      NEXT_PUBLIC_R2_PUBLIC_URL: ${{ secrets.NEXT_PUBLIC_R2_PUBLIC_URL }}
+      CLOUDFLARE_R2_PUBLIC_URLS: ${{ secrets.CLOUDFLARE_R2_PUBLIC_URLS }}
+      ALLOWED_R2_PUBLIC_URLS: ${{ secrets.ALLOWED_R2_PUBLIC_URLS }}
+      UPLOAD_VERIFICATION_SECRET: ci-upload-verification-secret
+      UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+      UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+      SHIPPO_API_KEY: ${{ secrets.SHIPPO_API_KEY }}
+      SHIPPING_RATE_SECRET: ${{ secrets.SHIPPING_RATE_SECRET }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      RESEND_WEBHOOK_SECRET: ${{ secrets.RESEND_WEBHOOK_SECRET }}
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      UNSUBSCRIBE_SECRET: ${{ secrets.UNSUBSCRIBE_SECRET }}
+      EMAIL_UNSUBSCRIBE_SECRET: ${{ secrets.EMAIL_UNSUBSCRIBE_SECRET }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ADMIN_PIN: ${{ secrets.ADMIN_PIN }}
+      ADMIN_PIN_COOKIE_SECRET: ${{ secrets.ADMIN_PIN_COOKIE_SECRET }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      HEALTH_CHECK_TOKEN: ci-health-check-token
+      EMAIL_OUTBOX_DAILY_LIMIT: "100"
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      NEXT_PUBLIC_SENTRY_DSN: ${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}
+      NEXT_PUBLIC_APP_URL: ${{ secrets.NEXT_PUBLIC_APP_URL }}
+      CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Security audit
+        run: npm run audit:dependencies
+      - name: Verify CI resource, dependency, and tiering guards
+        run: >-
+          node --test
+          tests/test-runner-resource-boundary.test.mjs
+          tests/dependency-hygiene.test.mjs
+          tests/ci-tiering.test.mjs
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Prove the migration chain on PostgreSQL 16
+        run: npm run test:database-full-chain
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npm run lint
+      - name: Run UI baseline, changed tests, and source-linked tests
+        run: >-
+          node scripts/run-fast-ci-tests.mjs
+          --base "$CI_BASE_SHA"
+          --head "$CI_HEAD_SHA"
+      - name: Production build
+        run: npm run build
+
+  check:
+    name: check
+    needs: [scope, full_chain, production-postgres17, fast_check]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the selected CI tier to pass
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          RUN_FULL_CHAIN: ${{ needs.scope.outputs.run_full_chain }}
+          FULL_CHAIN_RESULT: ${{ needs.full_chain.result }}
+          POSTGRES17_RESULT: ${{ needs['production-postgres17'].result }}
+          FAST_CHECK_RESULT: ${{ needs.fast_check.result }}
+        run: |
+          set -euo pipefail
+          test "$SCOPE_RESULT" = success
+          case "$RUN_FULL_CHAIN" in
+            true)
+              test "$FULL_CHAIN_RESULT" = success
+              test "$POSTGRES17_RESULT" = success
+              test "$FAST_CHECK_RESULT" = skipped
+              ;;
+            false)
+              test "$FULL_CHAIN_RESULT" = skipped
+              test "$POSTGRES17_RESULT" = skipped
+              test "$FAST_CHECK_RESULT" = success
+              ;;
+            *)
+              echo "Invalid CI scope output: $RUN_FULL_CHAIN" >&2
+              exit 1
+              ;;
+          esac
