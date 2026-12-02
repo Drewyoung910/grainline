@@ -82,9 +82,12 @@ Current evidence baseline:
   runtime role. Use a protected owner read-only aggregate, or record written
   not-applicable evidence if Production has no historical order/shipping data.
 - HSTS preload-list acceptance and Google Search Console improve launch quality
-  but do not outrank legal, money movement, authentication, backups, and alerts.
+  but do not outrank legal, money movement, authentication, backups, and alerts;
+  the evidence inventory tracks them as conditional rather than stop-ship.
 - SecurityHeaders.com was Cloudflare-challenged; retain equivalent deployed
   header evidence rather than weakening bot protection to satisfy a scanner.
+  That third-party scan and GitHub CodeQL/Dependabot settings also remain visible
+  as conditional follow-ups instead of inflating the launch-blocker count.
 
 ## Explicitly Off The Critical Path
 

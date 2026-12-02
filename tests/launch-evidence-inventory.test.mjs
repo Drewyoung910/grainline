@@ -221,21 +221,30 @@ describe("launch evidence inventory", () => {
     const requiredIds = MANUAL_EVIDENCE_ITEMS
       .filter((item) => item.requiredFor === "launch")
       .map((item) => item.id);
+    const conditionalIds = MANUAL_EVIDENCE_ITEMS
+      .filter((item) => item.requiredFor === "conditional")
+      .map((item) => item.id);
 
     for (const id of [
-      "securityheaders-scan",
       "ssl-labs-scan",
-      "hsts-preload-status",
       "clerk-security-controls",
       "stripe-signing-secret-matching",
       "stripe-pci-saq-a",
       "cloudflare-r2-dashboard-posture",
       "sentry-notification-delivery",
-      "google-search-console",
       "attorney-terms-privacy",
       "money-transmitter-analysis",
     ]) {
       assert.ok(requiredIds.includes(id), `${id} should be a launch-required manual evidence item`);
+    }
+
+    for (const id of [
+      "securityheaders-scan",
+      "hsts-preload-status",
+      "github-code-security-settings",
+      "google-search-console",
+    ]) {
+      assert.ok(conditionalIds.includes(id), `${id} should remain visible without blocking launch`);
     }
 
     const item = MANUAL_EVIDENCE_ITEMS.find((candidate) => candidate.id === "clerk-security-controls");
