@@ -1275,6 +1275,9 @@ describe("database grant inventory guardrails", () => {
     const orderSellerPayoutAudited = source(
       "scripts/audit-runtime-db-grants.mjs",
     ).includes('"OrderSellerPayout"');
+    const userClerkLifecycleAudited = source(
+      "scripts/audit-runtime-db-grants.mjs",
+    ).includes('"UserClerkLifecycleSync"');
     assert.deepEqual(RUNTIME_PRIVATE_TABLES, [
       "CaseResolutionClaim",
       "CaseStripeDisputeApplication",
@@ -1292,6 +1295,7 @@ describe("database grant inventory guardrails", () => {
         ? ["SellerExactMapConsentEvent"]
         : []),
       "SellerProfilePrivate",
+      ...(userClerkLifecycleAudited ? ["UserClerkLifecycleSync"] : []),
     ]);
     assert.deepEqual(POLICYLESS_SERVICE_RLS_TABLES, [
       "CaseResolutionClaim",
@@ -1306,6 +1310,7 @@ describe("database grant inventory guardrails", () => {
         : []),
       "OrderStaffCapability",
       "SellerDeauthorizationApplication",
+      ...(userClerkLifecycleAudited ? ["UserClerkLifecycleSync"] : []),
     ]);
     if (typeof sellerProfileRlsActivationExpected === "function") {
       assert.equal(
@@ -1860,6 +1865,7 @@ describe("database grant inventory guardrails", () => {
           : []),
         "OrderStaffCapability",
         "SellerDeauthorizationApplication",
+        ...(userClerkLifecycleAudited ? ["UserClerkLifecycleSync"] : []),
         "DirectUpload",
       ],
     );
@@ -1878,6 +1884,7 @@ describe("database grant inventory guardrails", () => {
           : []),
         "OrderStaffCapability",
         "SellerDeauthorizationApplication",
+        ...(userClerkLifecycleAudited ? ["UserClerkLifecycleSync"] : []),
         "DirectUpload",
         "Case",
         "CaseMessage",
@@ -1921,6 +1928,13 @@ describe("database grant inventory guardrails", () => {
       "grainline_order_seller_key_complete",
       ...(orderSellerPayoutAudited
         ? ["grainline_order_seller_payout_eligibility_project"]
+        : []),
+      ...(userClerkLifecycleAudited
+        ? [
+            "grainline_user_clerk_lifecycle_claim",
+            "grainline_user_clerk_lifecycle_complete",
+            "grainline_user_clerk_lifecycle_fail",
+          ]
         : []),
       "grainline_seller_owner_public_state_bind",
       "grainline_user_public_seller_state_sync",
@@ -4541,6 +4555,23 @@ describe("database grant inventory guardrails", () => {
         "OrderSellerPayoutStatus",
         "OrderSellerPayoutAttemptStatus",
       ].every((typeName) => inventory.enums.includes(typeName));
+    const userClerkLifecycleMigrationPath =
+      "prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql";
+    const userClerkLifecycleMigration = existsSync(userClerkLifecycleMigrationPath)
+      ? source(userClerkLifecycleMigrationPath)
+      : "";
+    const userClerkLifecycleMigrationPresent = userClerkLifecycleMigration.includes(
+      'CREATE TABLE public."UserClerkLifecycleSync"',
+    );
+    const userClerkLifecycleFunctionNames = [
+      "grainline_user_clerk_lifecycle_enqueue",
+      "grainline_user_clerk_lifecycle_claim",
+      "grainline_user_clerk_lifecycle_complete",
+      "grainline_user_clerk_lifecycle_fail",
+    ];
+    const userClerkLifecycleSchemaPresent = inventory.tables.includes(
+      "UserClerkLifecycleSync",
+    );
     const caseRefundProviderRecoveryMigrationPath =
       "prisma/migrations/20261001070000_prepare_case_refund_provider_recovery/migration.sql";
     const caseRefundProviderRecoveryMigrationPresent = existsSync(
@@ -4866,7 +4897,8 @@ describe("database grant inventory guardrails", () => {
     assert.equal(
       inventory.tables.length,
       (disputeRecoveryMigrationPresent ? 70 : 69)
-        + (orderSellerPayoutSchemaPresent ? 2 : 0),
+        + (orderSellerPayoutSchemaPresent ? 2 : 0)
+        + (userClerkLifecycleSchemaPresent ? 1 : 0),
     );
     assert.equal(
       inventory.enums.length,
@@ -4918,6 +4950,9 @@ describe("database grant inventory guardrails", () => {
       ...(disputeRecoveryMigrationPresent ? disputeRecoveryFunctionNames : []),
       ...(orderSellerPayoutMigrationPresent
         ? orderSellerPayoutFunctionNames
+        : []),
+      ...(userClerkLifecycleMigrationPresent
+        ? userClerkLifecycleFunctionNames
         : []),
       "grainline_order_item_seller_key_bind",
       "grainline_order_item_seller_key_complete",
@@ -5142,6 +5177,7 @@ describe("database grant inventory guardrails", () => {
         + (orderOpsHealthMigrationPresent ? 1 : 0)
         + (disputeRecoveryMigrationPresent ? 5 : 0) // table plus four functions
         + (orderSellerPayoutMigrationPresent ? 5 : 0) // two tables plus four functions, grouped table revoke
+        + (userClerkLifecycleMigrationPresent ? 3 : 0) // grouped table, enqueue, and worker revokes
         + (caseRefundProviderRecoveryMigrationPresent ? 5 : 0)
         + (partialRefundFulfillmentMigrationPresent ? 1 : 0)
         + (blockedCheckoutRefundWitnessMigrationPresent
@@ -5753,6 +5789,9 @@ describe("database grant inventory guardrails", () => {
           ? [SUPPORT_REQUEST_TABLE ?? "SupportRequest"]
           : []),
         ...(userRlsActivationExpected(inventory) ? [USER_TABLE] : []),
+        ...(userClerkLifecycleMigrationPresent
+          ? ["UserClerkLifecycleSync"]
+          : []),
         ...(userEmailAddressRlsActivationExpected(inventory)
           ? ["UserEmailAddress"]
           : []),
@@ -5834,6 +5873,9 @@ describe("database grant inventory guardrails", () => {
           ? [SUPPORT_REQUEST_TABLE ?? "SupportRequest"]
           : []),
         ...(userRlsForceExpected(inventory) ? [USER_TABLE] : []),
+        ...(userClerkLifecycleMigrationPresent
+          ? ["UserClerkLifecycleSync"]
+          : []),
         ...(userEmailAddressRlsForceExpected(inventory)
           ? ["UserEmailAddress"]
           : []),
@@ -7969,6 +8011,12 @@ describe("database grant inventory guardrails", () => {
     if (!orderSellerPayoutProvisioningPresent) {
       runtimePrivateTablesForProvision.add("OrderSellerPayout");
       runtimePrivateTablesForProvision.add("OrderSellerPayoutAttempt");
+    }
+    const userClerkLifecycleProvisioningPresent = provision.includes(
+      "('UserClerkLifecycleSync')",
+    );
+    if (!userClerkLifecycleProvisioningPresent) {
+      runtimePrivateTablesForProvision.add("UserClerkLifecycleSync");
     }
     assert.deepEqual(
       provisionedObjects(provision, "TABLE"),

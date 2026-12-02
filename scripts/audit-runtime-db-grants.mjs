@@ -496,6 +496,7 @@ export const RUNTIME_PRIVATE_TABLES = Object.freeze([
   "SellerDeauthorizationApplication",
   "SellerExactMapConsentEvent",
   "SellerProfilePrivate",
+  "UserClerkLifecycleSync",
 ]);
 export const POLICYLESS_SERVICE_RLS_TABLES = Object.freeze([
   "CaseResolutionClaim",
@@ -509,6 +510,7 @@ export const POLICYLESS_SERVICE_RLS_TABLES = Object.freeze([
   "OrderSellerPayoutAttempt",
   "OrderStaffCapability",
   "SellerDeauthorizationApplication",
+  "UserClerkLifecycleSync",
 ]);
 export const REQUIRED_SEQUENCE_PRIVILEGES = ["USAGE", "SELECT"];
 export const REQUIRED_FUNCTION_PRIVILEGES = ["EXECUTE"];
@@ -532,6 +534,9 @@ export const STAFF_READ_FUNCTION_IDENTITIES = Object.freeze([
   "grainline_user_staff_ban_target(text,text)",
   "grainline_user_staff_capability_mint(text,text,text,timestamp without time zone)",
   "grainline_user_ban_repair_target(text,text)",
+  "grainline_user_clerk_lifecycle_claim(text)",
+  "grainline_user_clerk_lifecycle_complete(text,bigint,uuid)",
+  "grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)",
   "grainline_seller_guild_staff_roster(text,text)",
   "grainline_seller_guild_staff_master_pending(text)",
   "grainline_seller_guild_staff_transition(text,text,text,text,text,boolean)",
@@ -571,6 +576,9 @@ export const MIGRATION_STAFF_READ_FUNCTION_IDENTITIES = Object.freeze(
     "grainline_user_staff_ban_target(text,text)",
     "grainline_user_staff_capability_mint(text,text,text,timestamp without time zone)",
     "grainline_user_ban_repair_target(text,text)",
+    "grainline_user_clerk_lifecycle_claim(text)",
+    "grainline_user_clerk_lifecycle_complete(text,bigint,uuid)",
+    "grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)",
     "grainline_user_staff_admin_labels(text,text[])",
     "grainline_seller_guild_staff_roster(text,text)",
     "grainline_seller_guild_staff_master_pending(text)",
@@ -889,6 +897,9 @@ export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   "grainline_order_seller_key_assert",
   "grainline_order_seller_key_complete",
   "grainline_order_seller_payout_eligibility_project",
+  "grainline_user_clerk_lifecycle_claim",
+  "grainline_user_clerk_lifecycle_complete",
+  "grainline_user_clerk_lifecycle_fail",
   ...CHECKOUT_STOCK_RESERVATION_PRIVATE_FUNCTION_NAMES,
   ...DIRECT_UPLOAD_PRIVATE_FUNCTION_NAMES,
   ...CONVERSATION_MESSAGE_PRIVATE_FUNCTION_NAMES,
@@ -3594,6 +3605,18 @@ export function deriveGrantInventory(rootDir = ROOT_DIR) {
     && orderSellerPayoutMigration.includes(
       'CREATE TYPE public."OrderSellerPayoutAttemptStatus" AS ENUM',
     );
+  const userClerkLifecycleMigrationPath = path.join(
+    rootDir,
+    "prisma",
+    "migrations",
+    "20261202020000_prepare_user_clerk_lifecycle_sync",
+    "migration.sql",
+  );
+  const userClerkLifecycleMigrationPresent =
+    existsSync(userClerkLifecycleMigrationPath)
+    && readFileSync(userClerkLifecycleMigrationPath, "utf8").includes(
+      'CREATE TABLE public."UserClerkLifecycleSync"',
+    );
   const tables = sortedUnique(schemaTables.filter(
     (tableName) => tableName !== "OrderRefundReconciliation"
       || refundReconciliationMigrationPresent,
@@ -3611,6 +3634,9 @@ export function deriveGrantInventory(rootDir = ROOT_DIR) {
       "OrderSellerPayout",
       "OrderSellerPayoutAttempt",
     ].includes(tableName) || orderSellerPayoutMigrationPresent,
+  ).filter(
+    (tableName) => tableName !== "UserClerkLifecycleSync"
+      || userClerkLifecycleMigrationPresent,
   ));
   const enumBlocks = [...schema.matchAll(/^enum\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{([\s\S]*?)^}/gm)];
   const enums = sortedUnique(
