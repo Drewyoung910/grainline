@@ -8,7 +8,10 @@ const source = (path) => readFileSync(new URL(path, root), "utf8");
 describe("header, favorite, cart, and review regressions", () => {
   it("does not expose the private messages control while signed out", () => {
     const header = source("src/components/Header.tsx");
-    assert.match(header, /<Show when="signed-in">\s*<MessageIconLink \/>\s*<\/Show>/);
+    assert.match(
+      header,
+      /<Show when="signed-in">\s*<MessageIconLink key=\{activeUserId \?\? "signed-out"\} \/>\s*<\/Show>/,
+    );
     assert.doesNotMatch(header, /sign-in\?redirect_url=\/messages/);
   });
 
