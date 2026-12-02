@@ -73,6 +73,11 @@ Use distinct production secrets. Rotate any credential that appeared in terminal
 - Clerk: breached-password protection and multi-account/spam controls enabled when available on the active plan, or a documented exception retained with launch evidence.
 - Clerk: webhook endpoint registered at `https://thegrainline.com/api/clerk/webhook` for `user.created`, `user.updated`, and `user.deleted`.
 - Stripe: Connect live mode enabled and identity verification complete.
+- Stripe: `npm run audit:stripe-payout-holds` passes with a live read-only key
+  and a retained sanitized artifact proving every application-liable Express
+  account uses a manual payout schedule. Separately retain Dashboard evidence
+  that sellers cannot edit the schedule or initiate manual/instant payouts;
+  the API artifact intentionally cannot prove that feature switch.
 - Stripe: platform snapshot webhook endpoint registered at `https://thegrainline.com/api/stripe/webhook` with exactly the ten handled platform events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `checkout.session.async_payment_failed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`, `charge.dispute.funds_withdrawn`, and `charge.dispute.funds_reinstated`. Do not subscribe this endpoint to `payment_intent.*` events while Checkout Sessions are card-only and order creation is driven by Checkout events.
 - Stripe: classic Connect webhook endpoint registered at `https://thegrainline.com/api/stripe/webhook/connect`, scoped in Stripe to events on connected accounts, subscribed only to `payout.failed`, and bound to the distinct `STRIPE_CONNECT_WEBHOOK_SECRET`.
 - Stripe: Connect v2 thin webhook endpoint registered at `https://thegrainline.com/api/stripe/webhook/v2` with `v2.core.account` account-notification events only, using a distinct `STRIPE_V2_WEBHOOK_SECRET`.

@@ -86,6 +86,7 @@ describe("launch evidence inventory", () => {
       .map((artifact) => artifact.id);
 
     for (const id of [
+      "stripe-payout-holds",
       "stripe-webhook-subscriptions",
       "stripe-money-movement",
       "buyer-deletion-replay",
@@ -101,10 +102,36 @@ describe("launch evidence inventory", () => {
   });
 
   it("validates machine artifact status, checks, scenarios, and proof-specific fields", () => {
+    const payoutHolds = MACHINE_ARTIFACTS.find((artifact) => artifact.id === "stripe-payout-holds");
     const stripeMoney = MACHINE_ARTIFACTS.find((artifact) => artifact.id === "stripe-money-movement");
     const buyerReplay = MACHINE_ARTIFACTS.find((artifact) => artifact.id === "buyer-deletion-replay");
     const r2 = MACHINE_ARTIFACTS.find((artifact) => artifact.id === "r2-upload-smoke");
     const rls = MACHINE_ARTIFACTS.find((artifact) => artifact.id === "rls-context-gate");
+
+    assert.deepEqual(
+      evaluateMachineArtifact(payoutHolds, {
+        status: "passed",
+        generatedAt: "2026-12-02T00:00:00.000Z",
+        commitSha: "abc123",
+        issues: [],
+        mode: "live",
+        readOnly: true,
+        checks: { applicationLiableExpressAccounts: { nonManualAccountCount: 0 } },
+      }),
+      [],
+    );
+    assert.match(
+      evaluateMachineArtifact(payoutHolds, {
+        status: "passed",
+        generatedAt: "2026-12-02T00:00:00.000Z",
+        commitSha: "abc123",
+        issues: [],
+        mode: "live",
+        readOnly: true,
+        checks: { applicationLiableExpressAccounts: { nonManualAccountCount: 1 } },
+      }).join("; "),
+      /nonManualAccountCount must be 0/,
+    );
 
     assert.deepEqual(
       evaluateMachineArtifact(stripeMoney, {
