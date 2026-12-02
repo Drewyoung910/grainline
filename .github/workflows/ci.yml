@@ -5473,6 +5473,7 @@ jobs:
           mv \
             "prisma/migrations/$direct_message_email_outbox" \
             "$holding/migrations/$direct_message_email_outbox"
+          echo "DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=$holding/migrations/$direct_message_email_outbox/migration.sql" >> "$GITHUB_ENV"
       - name: Prepare SellerProfile public predecessor schema for historical audit replay
         shell: bash
         run: |
@@ -7297,6 +7298,7 @@ jobs:
           rmdir "$holding/migrations" "$holding"
           echo "LISTING_DOMAIN_PREPARATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
           echo "LISTING_DOMAIN_RLS_ACTIVATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
+          echo "DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |

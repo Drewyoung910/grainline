@@ -135,7 +135,9 @@ describe("server error logger", () => {
     assert.doesNotMatch(notifications, /console\.error\("Failed to check email preference:", e\)/);
 
     assert.match(messageThread, /import \{ logServerError \} from "@\/lib\/serverErrorLogger"/);
-    assert.match(messageThread, /source: "message_thread_email"/);
+    assert.match(messageThread, /source: "message_thread_email_sender_name"/);
+    assert.match(messageThread, /extra: \{ conversationId: id \}/);
+    assert.doesNotMatch(messageThread, /extra: \{[^}]*recipientId/);
     assert.doesNotMatch(messageThread, /console\.error\("Failed to send message notification email:", e\)/);
   });
 });

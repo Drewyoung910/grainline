@@ -6,6 +6,10 @@ function source(path) {
   return readFileSync(path, "utf8");
 }
 
+const directMessageEmailOutboxMigrationPath =
+  process.env.DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH
+  ?? "prisma/migrations/20261201020000_enqueue_direct_message_email_outbox/migration.sql";
+
 describe("custom-order and staff-thread audit follow-ups", () => {
   it("sends custom-order ready links from every successful activation path", () => {
     const helper = source("src/lib/customOrderReadyLink.ts");
@@ -143,9 +147,7 @@ describe("custom-order and staff-thread audit follow-ups", () => {
     const schema = source("prisma/schema.prisma");
     const threadPage = source("src/app/messages/[id]/page.tsx");
     const authority = source("src/lib/conversationMessageAuthority.ts");
-    const migration = source(
-      "prisma/migrations/20261201020000_enqueue_direct_message_email_outbox/migration.sql",
-    );
+    const migration = source(directMessageEmailOutboxMigrationPath);
     const emailFunction = migration.slice(
       migration.indexOf("CREATE OR REPLACE FUNCTION public.grainline_conversation_enqueue_message_email"),
       migration.indexOf("REVOKE ALL ON FUNCTION", migration.indexOf("CREATE OR REPLACE FUNCTION public.grainline_conversation_enqueue_message_email")),

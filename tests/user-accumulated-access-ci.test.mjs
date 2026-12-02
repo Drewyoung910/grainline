@@ -983,6 +983,8 @@ test("Listing domain candidates are isolated and restored around historical guar
     assert.match(isolate, new RegExp(migration));
     assert.match(restore, new RegExp(migration));
   }
+  assert.match(isolate, /DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=/u);
+  assert.match(restore, /DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=/u);
   assert.ok(workflow.indexOf(isolateName) < workflow.indexOf(predecessorReplay));
   assert.ok(workflow.indexOf(predecessorReplay) < workflow.indexOf(restoreName));
 });
