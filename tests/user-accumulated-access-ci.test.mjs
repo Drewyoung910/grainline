@@ -135,6 +135,8 @@ const listingDomainFeaturedEligibilityCorrectionMigration =
   "20261201010000_correct_seller_featured_listing_eligibility";
 const directMessageEmailOutboxMigration =
   "20261201020000_enqueue_direct_message_email_outbox";
+const orderSellerPayoutLedgerMigration =
+  "20261202010000_prepare_order_seller_payout_ledger";
 const commissionDomainPreparationMigration =
   "20261113010000_prepare_commission_domain_authorities";
 const commissionDomainActivationMigration =
@@ -989,6 +991,24 @@ test("Listing domain candidates are isolated and restored around historical guar
   assert.ok(workflow.indexOf(predecessorReplay) < workflow.indexOf(restoreName));
 });
 
+test("Order seller payout ledger is isolated around historical grant auditors", () => {
+  const isolateName =
+    "Isolate Order seller payout ledger until historical release guards pass";
+  const firstHistoricalGuard =
+    "Verify compatible Order checkout receipt authority release";
+  const predecessorReplay =
+    "Prepare SellerProfile public predecessor schema for historical audit replay";
+  const restoreName =
+    "Restore Order seller payout ledger after historical release guards";
+  assert.match(step(isolateName), new RegExp(orderSellerPayoutLedgerMigration));
+  assert.match(step(restoreName), new RegExp(orderSellerPayoutLedgerMigration));
+  assert.match(step(isolateName), /ORDER_SELLER_PAYOUT_LEDGER_MIGRATION_PATH=/u);
+  assert.match(step(restoreName), /ORDER_SELLER_PAYOUT_LEDGER_MIGRATION_PATH=/u);
+  assert.ok(workflow.indexOf(isolateName) < workflow.indexOf(firstHistoricalGuard));
+  assert.ok(workflow.indexOf(firstHistoricalGuard) < workflow.indexOf(predecessorReplay));
+  assert.ok(workflow.indexOf(predecessorReplay) < workflow.indexOf(restoreName));
+});
+
 test("featured-listing correction stays readable across historical Order release guards", () => {
   const isolateName =
     "Temporarily isolate Listing domain from historical Order release guards";
@@ -1793,6 +1813,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Isolate UserReport source packages until historical release guards pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate SellerFaq source packages until historical release guards pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate Listing domain source packages until historical release guards pass")], { cwd: root, env: scriptEnv });
+    execFileSync("bash", ["-c", bashBody("Isolate Order seller payout ledger until historical release guards pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate Commission domain source packages until historical release guards pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate AdminAuditLog candidates until historical release guards pass")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Isolate service and reference least-privilege migration until historical release guards pass")], { cwd: root, env: scriptEnv });
@@ -1806,6 +1827,10 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     assert.ok(sellerProfilePrivateBoundaryPaths.every((relative) => !existsSync(path.join(root, relative))));
     assert.equal(existsSync(path.join(root, postRetirementRepairPath)), false);
     assert.equal(existsSync(path.join(root, blockedCheckoutRefundWitnessPath)), false);
+    assert.equal(
+      existsSync(path.join(root, "prisma", "migrations", orderSellerPayoutLedgerMigration)),
+      false,
+    );
     assert.ok(supportRequestCandidatePaths.every(
       (relative) => !existsSync(path.join(root, relative)),
     ));
@@ -1930,6 +1955,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     execFileSync("bash", ["-c", bashBody("Restore UserReport source packages after historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Restore SellerFaq source packages after historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Restore Listing domain source packages after historical release guards")], { cwd: root, env: scriptEnv });
+    execFileSync("bash", ["-c", bashBody("Restore Order seller payout ledger after historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Restore Commission domain source packages after historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Restore AdminAuditLog candidates after historical release guards")], { cwd: root, env: scriptEnv });
     execFileSync("bash", ["-c", bashBody("Restore service and reference least-privilege migration after historical release guards")], { cwd: root, env: scriptEnv });

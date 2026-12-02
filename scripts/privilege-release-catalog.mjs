@@ -38,6 +38,7 @@ export const PRIVILEGE_RELEASES = Object.freeze({
       "20261130010000_correct_pending_order_case_eligibility",
       "20261201010000_correct_seller_featured_listing_eligibility",
       "20261201020000_enqueue_direct_message_email_outbox",
+      "20261202010000_prepare_order_seller_payout_ledger",
     ]),
     laterPendingMigrations: Object.freeze([]),
     tables: Object.freeze({
@@ -105,6 +106,7 @@ export const PRIVILEGE_RELEASES = Object.freeze({
       "20261130010000_correct_pending_order_case_eligibility",
       "20261201010000_correct_seller_featured_listing_eligibility",
       "20261201020000_enqueue_direct_message_email_outbox",
+      "20261202010000_prepare_order_seller_payout_ledger",
     ]),
     laterPendingMigrations: Object.freeze([
       "20261101080000_prepare_email_service_least_privilege",

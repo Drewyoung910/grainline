@@ -81,6 +81,31 @@ changes the order-level accounting promise.
 7. Ops health reports overdue eligible payables, stale processing claims,
    failures, manual review and provider/local drift without exporting raw ids.
 
+## Source Preparation Checkpoint
+
+The isolated source candidate now prepares the local half of this design in
+`20261202010000_prepare_order_seller_payout_ledger`:
+
+- `OrderSellerPayout` records one delivery/pickup-gated payable per Order;
+- `OrderSellerPayoutAttempt` retains every claim generation, account target,
+  provider idempotency scope and terminal attempt evidence;
+- a private fulfillment trigger creates eligibility in the same transaction as
+  the reviewed `SHIPPED -> DELIVERED` or `READY_FOR_PICKUP -> PICKED_UP`
+  transition;
+- the fixed claim rechecks refund, dispute, Case, label-clawback, review,
+  seller-account and transfer bindings, processes only the oldest unresolved
+  payable per seller, and reuses a stale generation instead of duplicating it;
+- the fixed finalizer records only a bounded provider failure or a submitted
+  payout no larger than the original seller transfer maximum; and
+- both tables are policyless `ENABLE` plus `FORCE ROW LEVEL SECURITY`, with no
+  ordinary-runtime or `PUBLIC` table authority.
+
+This remains source preparation, not an active payout system. It deliberately
+does not include a Stripe payout API caller, webhook/event convergence, polling
+repair, a cron route, a deployment, or a Production migration. Those pieces
+must not be enabled until provider controls, full test-mode reconciliation and
+the separate Production gates below are satisfied.
+
 ## Provider Gates
 
 Before enabling live checkout:

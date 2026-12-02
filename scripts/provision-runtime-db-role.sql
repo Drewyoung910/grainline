@@ -2232,6 +2232,22 @@ SELECT format(
 WHERE to_regtype('public."OrderDisputeRecoveryStatus"') IS NOT NULL;
 \gexec
 
+-- Delivery-gated payout enums arrive with the private payout ledger and are
+-- absent during historical-prefix replay.
+SELECT format(
+  'GRANT USAGE ON TYPE public."OrderSellerPayoutStatus" TO %I',
+  :'runtime_role'
+)
+WHERE to_regtype('public."OrderSellerPayoutStatus"') IS NOT NULL;
+\gexec
+
+SELECT format(
+  'GRANT USAGE ON TYPE public."OrderSellerPayoutAttemptStatus" TO %I',
+  :'runtime_role'
+)
+WHERE to_regtype('public."OrderSellerPayoutAttemptStatus"') IS NOT NULL;
+\gexec
+
 -- The first compatible Case service operation is absent before its
 -- operation-and-private-ledger preparation migration. Converge it to zero PUBLIC/direct
 -- runtime authority, then grant only EXECUTE when it exists.
@@ -3687,6 +3703,63 @@ SELECT format(
  WHERE to_regprocedure(function_signature) IS NOT NULL;
 \gexec
 
+-- Delivery-gated seller payouts remain private service state. Runtime may
+-- claim/finalize generation-fenced attempts and read count-only health, but it
+-- never receives direct access to either ledger table.
+WITH order_seller_payout_private(function_signature) AS (
+  VALUES
+    ('public."grainline_order_seller_payout_eligibility_project"()')
+)
+SELECT format(
+  'REVOKE ALL ON FUNCTION %s FROM PUBLIC, %I',
+  function_signature,
+  :'runtime_role'
+)
+  FROM order_seller_payout_private
+ WHERE to_regprocedure(function_signature) IS NOT NULL;
+\gexec
+
+WITH order_seller_payout_service(function_signature) AS (
+  VALUES
+    ('public."grainline_order_seller_payout_claim_batch"(integer)'),
+    ('public."grainline_order_seller_payout_finalize"(text,bigint,text,text,integer,text)'),
+    ('public."grainline_order_seller_payout_health_summary"()')
+)
+SELECT format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', function_signature)
+  FROM order_seller_payout_service
+ WHERE to_regprocedure(function_signature) IS NOT NULL;
+\gexec
+
+WITH order_seller_payout_service(function_signature) AS (
+  VALUES
+    ('public."grainline_order_seller_payout_claim_batch"(integer)'),
+    ('public."grainline_order_seller_payout_finalize"(text,bigint,text,text,integer,text)'),
+    ('public."grainline_order_seller_payout_health_summary"()')
+)
+SELECT format(
+  'REVOKE ALL ON FUNCTION %s FROM %I',
+  function_signature,
+  :'runtime_role'
+)
+  FROM order_seller_payout_service
+ WHERE to_regprocedure(function_signature) IS NOT NULL;
+\gexec
+
+WITH order_seller_payout_service(function_signature) AS (
+  VALUES
+    ('public."grainline_order_seller_payout_claim_batch"(integer)'),
+    ('public."grainline_order_seller_payout_finalize"(text,bigint,text,text,integer,text)'),
+    ('public."grainline_order_seller_payout_health_summary"()')
+)
+SELECT format(
+  'GRANT EXECUTE ON FUNCTION %s TO %I',
+  function_signature,
+  :'runtime_role'
+)
+  FROM order_seller_payout_service
+ WHERE to_regprocedure(function_signature) IS NOT NULL;
+\gexec
+
 -- The count-only Order operations summary is additive and absent during
 -- historical-prefix replay. When present, converge it to the single reviewed
 -- runtime EXECUTE grant.
@@ -4084,6 +4157,8 @@ FROM (
     ('DirectUploadReference'),
     ('OrderDisputeRecovery'),
     ('OrderRefundReconciliation'),
+    ('OrderSellerPayout'),
+    ('OrderSellerPayoutAttempt'),
     ('SellerProfilePrivate'),
     ('SellerExactMapConsentEvent')
 ) AS private_table(table_name)
