@@ -14,6 +14,7 @@ import {
 } from "./postgres-url-safety.mjs";
 import {
   conversationMessageAuthorityFunctionsForState,
+  CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS,
   CONVERSATION_MESSAGE_PRIVATE_FUNCTION_NAMES,
 } from "./conversation-message-authority-catalog.mjs";
 import {
@@ -423,6 +424,10 @@ export const EMAIL_PROVIDER_ELIGIBILITY_FENCE_MIGRATION =
   "20261025030000_fence_email_provider_and_eligibility_changes";
 export const EMAIL_PROVIDER_ELIGIBILITY_FENCE_MIGRATION_SHA256 =
   "969aff03c7d720067d8a2d39057fed5048c12b60d521666aff7bce12ffd762e4";
+export const DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION =
+  "20261201020000_enqueue_direct_message_email_outbox";
+export const DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256 =
+  "b38fd4e618ff03bd4b85540e319d43c2e9d94d7652f7adea8d17a37d5244bfc7";
 export const EMAIL_DELIVERY_LEDGER_PREPARATION_FUNCTION_NAMES = Object.freeze([
   "grainline_email_delivery_is_hard_suppressed",
   "grainline_email_outbox_begin_provider_attempt",
@@ -1110,6 +1115,26 @@ export function withAppliedEmailServicePreparation(
     ...inventory,
     functions: sortedUnique(functions),
     emailServicePreparationApplied: preparationApplied,
+  };
+}
+
+const DIRECT_MESSAGE_EMAIL_OUTBOX_FUNCTION_NAME_SET = new Set(
+  CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS.map((entry) => entry.name),
+);
+
+export function withAppliedDirectMessageEmailOutboxAuthority(
+  inventory,
+  applied,
+) {
+  const functions = applied
+    ? [...(inventory?.functions ?? [])]
+    : (inventory?.functions ?? []).filter(
+      (name) => !DIRECT_MESSAGE_EMAIL_OUTBOX_FUNCTION_NAME_SET.has(name),
+    );
+  return {
+    ...inventory,
+    functions: sortedUnique(functions),
+    messageEmailOutboxApplied: applied,
   };
 }
 
@@ -2616,6 +2641,14 @@ export async function readEmailProviderEligibilityFenceState(client) {
     migration: EMAIL_PROVIDER_ELIGIBILITY_FENCE_MIGRATION,
     checksum: EMAIL_PROVIDER_ELIGIBILITY_FENCE_MIGRATION_SHA256,
     label: "email provider/eligibility fence",
+  });
+}
+
+export async function readDirectMessageEmailOutboxState(client) {
+  return readExactMigrationAppliedState(client, {
+    migration: DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION,
+    checksum: DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256,
+    label: "direct-message email outbox",
   });
 }
 
@@ -4389,6 +4422,9 @@ export async function auditLiveDatabase({
   const emailProviderEligibilityFence =
     await readEmailProviderEligibilityFenceState(client);
   issues.push(...emailProviderEligibilityFence.issues);
+  const directMessageEmailOutbox =
+    await readDirectMessageEmailOutboxState(client);
+  issues.push(...directMessageEmailOutbox.issues);
   issues.push(...collectSellerProfilePrivateMigrationOrderIssues({
     preparationApplied: sellerProfilePrivatePreparation.applied,
     retirementApplied: sellerProfilePrivatePredecessorRetirement.applied,
@@ -4441,23 +4477,26 @@ export async function auditLiveDatabase({
     },
   );
   const liveAuthorityInventory = {
-    ...withAppliedCommissionDomainPreparation(
-      withAppliedListingDomainPreparation(
-      withAppliedEmailServicePreparation(
-        liveEmailDeliveryAuthorityInventory,
-        emailServicePreparation.applied,
+    ...withAppliedDirectMessageEmailOutboxAuthority(
+      withAppliedCommissionDomainPreparation(
+        withAppliedListingDomainPreparation(
+          withAppliedEmailServicePreparation(
+            liveEmailDeliveryAuthorityInventory,
+            emailServicePreparation.applied,
+          ),
+          {
+            preparationApplied: listingDomainPreparation.applied,
+            staffReviewPredecessorApplied:
+              listingDomainStaffReviewPredecessor.applied,
+            featuredTogglePredecessorApplied:
+              listingDomainFeaturedTogglePredecessor.applied,
+            messageListPredecessorApplied:
+              listingDomainMessageListPredecessor.applied,
+          },
+        ),
+        commissionDomainPreparation.applied,
       ),
-      {
-        preparationApplied: listingDomainPreparation.applied,
-        staffReviewPredecessorApplied:
-          listingDomainStaffReviewPredecessor.applied,
-        featuredTogglePredecessorApplied:
-          listingDomainFeaturedTogglePredecessor.applied,
-        messageListPredecessorApplied:
-          listingDomainMessageListPredecessor.applied,
-      },
-      ),
-      commissionDomainPreparation.applied,
+      directMessageEmailOutbox.applied,
     ),
     checkoutStockReservationSourceCutoverApplied:
       reservationSourceCutover.applied,
@@ -4485,9 +4524,7 @@ export async function auditLiveDatabase({
     followRlsActivationApplied: followRlsActivation.applied,
     blockPreparationApplied: blockPreparation.applied,
     blockRlsActivationApplied: blockRlsActivation.applied,
-    messageEmailOutboxApplied: inventory.functions.includes(
-      "grainline_conversation_enqueue_message_email",
-    ),
+    messageEmailOutboxApplied: directMessageEmailOutbox.applied,
     userReportRlsActivationApplied: userReportRlsActivation.applied,
     sellerFaqRlsActivationApplied: sellerFaqRlsActivation.applied,
     listingDomainRlsActivationApplied: listingDomainRlsActivation.applied,
@@ -5149,14 +5186,13 @@ export async function auditLiveDatabase({
     conversationMessageAuthorityFunctionsForState({
       blockPreparationApplied: blockPreparation.applied,
       blockActivationApplied: blockRlsActivation.applied,
-      messageEmailOutboxApplied: inventory.functions.includes(
-        "grainline_conversation_enqueue_message_email",
-      ),
+      messageEmailOutboxApplied:
+        liveAuthorityInventory.messageEmailOutboxApplied,
     }).map((entry) => entry.name),
   );
   if (
     [...conversationMessageFunctionNames].every(
-      (name) => inventory.functions.includes(name),
+      (name) => liveAuthorityInventory.functions.includes(name),
     )
   ) {
     issues.push(

@@ -529,6 +529,8 @@ const {
   EMAIL_PROVIDER_DELETION_FENCE_MIGRATION_SHA256,
   EMAIL_PROVIDER_ELIGIBILITY_FENCE_MIGRATION,
   EMAIL_PROVIDER_ELIGIBILITY_FENCE_MIGRATION_SHA256,
+  DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION,
+  DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256,
   EMAIL_SERVICE_PREPARATION_MIGRATION,
   EMAIL_SERVICE_PREPARATION_MIGRATION_SHA256,
   EMAIL_SERVICE_PREPARATION_NEW_FUNCTION_NAMES,
@@ -685,6 +687,7 @@ const {
   readEmailDeliveryLedgerPreparationState,
   readEmailProviderDeletionFenceState,
   readEmailProviderEligibilityFenceState,
+  readDirectMessageEmailOutboxState,
   readEmailServicePreparationState,
   readSellerProfileDeauthorizeCompatState,
   readSellerProfilePrivatePreparationState,
@@ -702,6 +705,7 @@ const {
   withAppliedAccountDeletionAuthority,
   withAppliedEmailDeliveryAuthority,
   withAppliedEmailServicePreparation,
+  withAppliedDirectMessageEmailOutboxAuthority,
   withAppliedListingDomainPreparation,
   withAppliedSellerProfileCallerAuthority,
   withAppliedSellerProfilePrivateInvariants,
@@ -2422,6 +2426,92 @@ describe("database grant inventory guardrails", () => {
       ...new Set(sourceInventory.functions),
     ].sort((left, right) => left.localeCompare(right)));
     assert.equal(applied.emailServicePreparationApplied, true);
+  });
+
+  it("derives direct-message email authority from the exact live migration ledger", async (context) => {
+    if (
+      typeof withAppliedDirectMessageEmailOutboxAuthority !== "function"
+      || typeof readDirectMessageEmailOutboxState !== "function"
+      || typeof DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION !== "string"
+      || typeof DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256 !== "string"
+    ) {
+      context.skip("requires the direct-message email outbox grant-audit generation");
+      return;
+    }
+    const functionName = "grainline_conversation_enqueue_message_email";
+    const sourceInventory = {
+      functions: ["grainline_existing_function", functionName],
+    };
+    const pending = withAppliedDirectMessageEmailOutboxAuthority(
+      sourceInventory,
+      false,
+    );
+    assert.deepEqual(pending.functions, ["grainline_existing_function"]);
+    assert.equal(pending.messageEmailOutboxApplied, false);
+
+    const applied = withAppliedDirectMessageEmailOutboxAuthority(
+      sourceInventory,
+      true,
+    );
+    assert.deepEqual(applied.functions, [
+      "grainline_existing_function",
+      functionName,
+    ].sort((left, right) => left.localeCompare(right)));
+    assert.equal(applied.messageEmailOutboxApplied, true);
+
+    const exactClient = {
+      queryCount: 0,
+      async query(sql, parameters) {
+        this.queryCount += 1;
+        if (this.queryCount === 1) {
+          return { rows: [{ migration_table: "_prisma_migrations" }] };
+        }
+        assert.match(sql, /FROM public\._prisma_migrations/u);
+        assert.deepEqual(parameters, [DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION]);
+        return {
+          rows: [{
+            migration_name: DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION,
+            checksum: DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256,
+            finished_at: new Date("2026-12-01T00:00:00Z"),
+            rolled_back_at: null,
+            applied_steps_count: "1",
+          }],
+        };
+      },
+    };
+    assert.deepEqual(
+      await readDirectMessageEmailOutboxState(exactClient),
+      { applied: true, issues: [] },
+    );
+
+    const stateClient = (rows) => ({
+      queryCount: 0,
+      async query() {
+        this.queryCount += 1;
+        return this.queryCount === 1
+          ? { rows: [{ migration_table: "_prisma_migrations" }] }
+          : { rows };
+      },
+    });
+    assert.deepEqual(
+      await readDirectMessageEmailOutboxState(stateClient([])),
+      { applied: false, issues: [] },
+    );
+    assert.deepEqual(
+      await readDirectMessageEmailOutboxState(stateClient([{
+        migration_name: DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION,
+        checksum: "drifted",
+        finished_at: new Date("2026-12-01T00:00:00Z"),
+        rolled_back_at: null,
+        applied_steps_count: "1",
+      }])),
+      {
+        applied: false,
+        issues: [
+          "direct-message email outbox migration ledger is partial or drifted",
+        ],
+      },
+    );
   });
 
   it("derives Listing functions from the exact preparation ledger state", (context) => {
@@ -6706,8 +6796,20 @@ describe("database grant inventory guardrails", () => {
   it("executes live grant-audit catalog checks against synthetic Postgres roles", { skip: auditIntegrationSkipReason() }, async () => {
     await withAuditFixture({ tableName: "SavedSearch" }, async ({ auditClient, databaseName, inventory, migrationRole, runtimeRole }) => {
       await assertGrantAuditConnectionMatches(auditClient, databaseName, migrationRole);
+      const sourceAheadInventory = {
+        ...inventory,
+        functions: [
+          ...inventory.functions,
+          "grainline_conversation_enqueue_message_email",
+        ],
+      };
       assert.deepEqual(
-        await auditLiveDatabase({ client: auditClient, runtimeRole, migrationRole, inventory }),
+        await auditLiveDatabase({
+          client: auditClient,
+          runtimeRole,
+          migrationRole,
+          inventory: sourceAheadInventory,
+        }),
         [],
       );
       assert.deepEqual(await readSavedSearchCatalogState(auditClient), {
