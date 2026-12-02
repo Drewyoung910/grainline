@@ -131,6 +131,8 @@ const listingDomainPreparationMigration =
   "20261102050000_prepare_listing_domain_authorities";
 const listingDomainActivationMigration =
   "20261102060000_activate_listing_domain_rls";
+const listingDomainFeaturedEligibilityCorrectionMigration =
+  "20261201010000_correct_seller_featured_listing_eligibility";
 const commissionDomainPreparationMigration =
   "20261113010000_prepare_commission_domain_authorities";
 const commissionDomainActivationMigration =
@@ -970,12 +972,44 @@ test("Listing domain candidates are isolated and restored around historical guar
   const restoreName = "Restore Listing domain source packages after historical release guards";
   const isolate = step(isolateName);
   const restore = step(restoreName);
-  for (const migration of [listingDomainPreparationMigration, listingDomainActivationMigration]) {
+  for (const migration of [
+    listingDomainPreparationMigration,
+    listingDomainActivationMigration,
+    listingDomainFeaturedEligibilityCorrectionMigration,
+  ]) {
     assert.match(isolate, new RegExp(migration));
     assert.match(restore, new RegExp(migration));
   }
   assert.ok(workflow.indexOf(isolateName) < workflow.indexOf(predecessorReplay));
   assert.ok(workflow.indexOf(predecessorReplay) < workflow.indexOf(restoreName));
+});
+
+test("featured-listing correction stays readable across historical Order release guards", () => {
+  const isolateName =
+    "Temporarily isolate Listing domain from historical Order release guards";
+  const testsName = "Tests";
+  const restoreName =
+    "Restore Listing domain after historical Order release guards";
+  const isolate = step(isolateName);
+  const restore = step(restoreName);
+  assert.match(
+    isolate,
+    new RegExp(listingDomainFeaturedEligibilityCorrectionMigration),
+  );
+  assert.match(
+    isolate,
+    /SELLER_FEATURED_LISTING_ELIGIBILITY_MIGRATION_PATH=/u,
+  );
+  assert.match(
+    restore,
+    new RegExp(listingDomainFeaturedEligibilityCorrectionMigration),
+  );
+  assert.match(
+    restore,
+    /SELLER_FEATURED_LISTING_ELIGIBILITY_MIGRATION_PATH=/u,
+  );
+  assert.ok(workflow.indexOf(isolateName) < workflow.indexOf(testsName));
+  assert.ok(workflow.indexOf(testsName) < workflow.indexOf(restoreName));
 });
 
 test("Commission domain preparation and activation are isolated and restored together", () => {
@@ -1626,6 +1660,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
     const listingDomainCandidatePaths = [
       listingDomainPreparationMigration,
       listingDomainActivationMigration,
+      listingDomainFeaturedEligibilityCorrectionMigration,
     ].map((migration) => `prisma/migrations/${migration}/migration.sql`).filter(
       (relative) => existsSync(path.join(root, relative)),
     );

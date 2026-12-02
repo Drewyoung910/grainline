@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORY_LABELS, CATEGORY_VALUES } from "@/lib/categories";
 import UploadButton from "@/components/R2UploadButton";
@@ -13,12 +14,14 @@ export default function CommissionRequestForm({
   onCancel,
   onDirtyChange,
   onSubmittingChange,
+  canPostLocal,
 }: {
   onPosted: () => void;
   onCancel: () => void;
   // Lets a dialog ask before throwing away what was typed.
   onDirtyChange?: (dirty: boolean) => void;
   onSubmittingChange?: (submitting: boolean) => void;
+  canPostLocal: boolean;
 }) {
   const router = useRouter();
   const [title, setTitle] = React.useState("");
@@ -60,7 +63,7 @@ export default function CommissionRequestForm({
           budgetMax: parseMoneyInputToCents(budgetMax) != null ? budgetMax : undefined,
           timeline: timeline.trim() || undefined,
           referenceImageUrls,
-          isNational: scope === "national",
+          isNational: scope !== "local" || !canPostLocal,
         }),
       });
       if (res.status === 401) {
@@ -267,21 +270,32 @@ export default function CommissionRequestForm({
               />
               <span className="text-sm">All makers nationwide</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className={`flex items-center gap-2 ${canPostLocal ? "cursor-pointer" : "cursor-not-allowed text-neutral-400"}`}>
               <input
                 type="radio"
                 name="scope"
                 value="local"
                 checked={scope === "local"}
                 onChange={() => setScope("local")}
+                disabled={!canPostLocal}
                 className="accent-[#2C1F1A]"
               />
               <span className="text-sm">Prioritize nearby makers</span>
             </label>
           </div>
-          <p className="text-xs text-neutral-500 mt-1">
-            Nearby requests are highlighted to makers near your saved location. Other makers may still see them.
-          </p>
+          {canPostLocal ? (
+            <p className="text-xs text-neutral-500 mt-1">
+              Nearby requests are highlighted to makers near your saved location. Other makers may still see them.
+            </p>
+          ) : (
+            <p className="text-xs text-neutral-500 mt-1">
+              Local requests require a saved location in your seller profile.{" "}
+              <Link href="/dashboard/seller" className="font-medium text-neutral-700 underline underline-offset-2">
+                Add one in Shop settings
+              </Link>
+              .
+            </p>
+          )}
         </div>
 
         {/* Beside the button that caused it, so it can't be off-screen. */}

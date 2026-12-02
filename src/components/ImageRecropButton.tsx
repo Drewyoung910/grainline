@@ -23,6 +23,7 @@ type Props = {
   onCropped: (url: string, files: UploadedFile[]) => void;
   className?: string;
   label?: string;
+  ariaLabel?: string;
 };
 
 export default function ImageRecropButton({
@@ -34,6 +35,7 @@ export default function ImageRecropButton({
   onCropped,
   className,
   label = "Adjust crop",
+  ariaLabel,
 }: Props) {
   const [sourceFile, setSourceFile] = React.useState<File | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -81,6 +83,9 @@ export default function ImageRecropButton({
     : isUploading
       ? `Uploading ${progress > 0 ? `${progress}%` : "..."}`
       : label;
+  const accessibleButtonLabel = ariaLabel && disabled
+    ? `${ariaLabel}: ${buttonLabel}`
+    : ariaLabel;
 
   return (
     <>
@@ -88,6 +93,7 @@ export default function ImageRecropButton({
         type="button"
         onClick={openCrop}
         disabled={disabled}
+        aria-label={accessibleButtonLabel}
         className={className ?? "rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-800 hover:bg-neutral-50 disabled:opacity-50"}
       >
         {buttonLabel}

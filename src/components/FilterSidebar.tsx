@@ -9,6 +9,11 @@ import SegmentedControl from "@/components/SegmentedControl";
 import { ChevronDown } from "@/components/icons";
 import { cleanBrowsePriceInput } from "@/lib/browsePriceInput";
 import { isPlainClick } from "@/lib/photoMotion";
+import {
+  listingAvailabilityAfterShipsChange,
+  normalizeListingAvailability,
+  type ListingAvailabilityType,
+} from "@/lib/listingAvailabilityFilter";
 
 // Every change applies at once and glides the page back to the top of the
 // results (the motion study's floating filter column).
@@ -49,8 +54,16 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   const selectedTags = normalizeTags(searchParams.getAll("tag"), 10);
 
   const currentCategory = searchParams.get("category") ?? "";
-  const currentType = searchParams.get("type") ?? "";
-  const currentShips = searchParams.get("ships") ?? "";
+  const requestedType = searchParams.get("type");
+  const requestedShips = searchParams.get("ships");
+  const currentAvailability = normalizeListingAvailability(
+    requestedType === "IN_STOCK" || requestedType === "MADE_TO_ORDER"
+      ? requestedType
+      : null,
+    requestedShips || null,
+  );
+  const currentType = currentAvailability.listingType ?? "";
+  const currentShips = currentAvailability.shipsWithinDays ?? "";
   const currentRating = searchParams.get("rating") ?? "";
   const currentMin = searchParams.get("min") ?? "";
   const currentMax = searchParams.get("max") ?? "";
@@ -107,6 +120,15 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
       if (value === null || value === "") params.delete(key);
       else params.set(key, value);
     }
+    const type = params.get("type");
+    const availability = normalizeListingAvailability(
+      type === "IN_STOCK" || type === "MADE_TO_ORDER" ? type : null,
+      params.get("ships") || null,
+    );
+    if (availability.listingType) params.set("type", availability.listingType);
+    else params.delete("type");
+    if (availability.shipsWithinDays) params.set("ships", availability.shipsWithinDays);
+    else params.delete("ships");
     params.delete("page");
     const query = params.toString();
     return query ? `/browse?${query}` : "/browse";
@@ -328,7 +350,17 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
             fullWidth
             value={currentType}
             resetKey={searchKey}
-            onChange={(value) => navigateWith({ type: value })}
+            onChange={(value) => {
+              const listingType = value as ListingAvailabilityType | "";
+              const availability = listingType === ""
+                ? { listingType: null, shipsWithinDays: null }
+                : normalizeListingAvailability(listingType, pendingShips || null);
+              setPendingShips(availability.shipsWithinDays ?? "");
+              navigateWith({
+                type: availability.listingType,
+                ships: availability.shipsWithinDays,
+              });
+            }}
             options={[
               { value: "", label: "All" },
               { value: "IN_STOCK", label: "In stock" },
@@ -444,7 +476,16 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
                 key={days}
                 type="button"
                 onPointerUp={(event) => event.currentTarget.blur()}
-                onClick={() => { setPendingShips(days); navigateWith({ ships: days }); }}
+                onClick={() => {
+                  const availability = listingAvailabilityAfterShipsChange(
+                    currentType === "IN_STOCK" || currentType === "MADE_TO_ORDER"
+                      ? currentType
+                      : null,
+                    days,
+                  );
+                  setPendingShips(days);
+                  navigateWith({ type: availability.listingType, ships: days });
+                }}
                 aria-pressed={pendingShips === days}
                 className={chipClass(pendingShips === days)}
               >

@@ -12,6 +12,7 @@ describe("Order fulfillment product-audit contract", () => {
     const buyerRoute = source("src/app/api/orders/[id]/confirm-delivery/route.ts");
     const sellerPage = source("src/app/dashboard/sales/[orderId]/page.tsx");
     const buyerPage = source("src/app/dashboard/orders/[id]/page.tsx");
+    const buyerReceiptForm = source("src/components/BuyerReceiptConfirmationForm.tsx");
 
     assert.match(sellerRoute, /z\.enum\(\["ready_for_pickup", "shipped", "update_notes"\]\)/);
     assert.doesNotMatch(sellerRoute, /case "picked_up"|case "delivered"/);
@@ -20,7 +21,8 @@ describe("Order fulfillment product-audit contract", () => {
     assert.match(buyerRoute, /finalizeBuyerOrderReceipt\(\{/);
     assert.doesNotMatch(sellerPage, /name="action" value="picked_up"/);
     assert.match(sellerPage, /case window buyer-controlled/);
-    assert.match(buyerPage, /Confirm pickup/);
+    assert.match(buyerPage, /<BuyerReceiptConfirmationForm/);
+    assert.match(buyerReceiptForm, /Confirm pickup/);
   });
 
   it("records product conclusions and the remaining reliability boundary", () => {

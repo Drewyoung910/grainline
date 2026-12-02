@@ -236,12 +236,15 @@ export default function NotificationBell({
         setNotifications((prev) =>
           prev.map((n) => (n.id === message.id ? { ...n, read: true } : n))
         );
-        setUnreadCount((count) => Math.max(0, count - 1));
+        // A server-rendered notifications page can broadcast the same id after
+        // another tab already marked it read. Refresh the owner summary instead
+        // of blindly decrementing so repeated delivery stays idempotent.
+        void fetchNotifications();
       }
     };
 
     return () => channel.close();
-  }, [syncSourceId]);
+  }, [fetchNotifications, syncSourceId]);
 
   // Smart polling: adapts interval based on user activity and tab visibility.
   // Active + recent activity: 60s. Idle > 5min: 5min. Background tab: 15min.

@@ -278,7 +278,7 @@ describe("post-launch UI follow-ups", () => {
     assert.match(schema, /galleryAltTexts\s+String\[\]\s+@default\(\[\]\)/);
     assert.match(galleryUploader, /name="galleryAltTexts"/);
     assert.match(galleryUploader, /draggable/);
-    assert.match(galleryUploader, /Move photo left/);
+    assert.match(galleryUploader, /Move gallery image/);
     assert.match(galleryUploader, /Save alt text/);
     assert.match(profilePage, /galleryAltTexts/);
     assert.match(sellerGallery, /imageAltTexts/);

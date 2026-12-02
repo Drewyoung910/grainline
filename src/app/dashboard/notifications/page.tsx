@@ -31,6 +31,7 @@ import {
 } from "@/components/icons";
 import type { NotificationType } from "@prisma/client";
 import LocalDate from "@/components/LocalDate";
+import NotificationPageLink from "@/components/NotificationPageLink";
 
 const PAGE_SIZE = 20;
 
@@ -134,11 +135,8 @@ export default async function NotificationsPage({
           {notifications.map((n) => {
             const { Icon, color } = typeIcon(n.type);
             const path = safeNotificationPath(n.link);
-            const row = (
-              <li
-                key={n.id}
-                className={`flex items-start gap-4 px-5 py-4 ${!n.read ? "bg-[#EFEAE0]/50" : "bg-white"}`}
-              >
+            const rowContent = (
+              <>
                 {!n.read && (
                   <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-amber-500" />
                 )}
@@ -151,17 +149,28 @@ export default async function NotificationsPage({
                     <LocalDate date={n.createdAt} />
                   </p>
                 </div>
-              </li>
+              </>
             );
 
-            if (path) {
-              return (
-                <Link key={n.id} href={path} className="block hover:bg-neutral-50">
-                  {row}
-                </Link>
-              );
-            }
-            return row;
+            return (
+              <li
+                key={n.id}
+                className={!n.read ? "bg-[#EFEAE0]/50" : "bg-white"}
+              >
+                {path ? (
+                  <NotificationPageLink
+                    id={n.id}
+                    href={path}
+                    read={n.read}
+                    className="flex items-start gap-4 px-5 py-4 hover:bg-neutral-50"
+                  >
+                    {rowContent}
+                  </NotificationPageLink>
+                ) : (
+                  <div className="flex items-start gap-4 px-5 py-4">{rowContent}</div>
+                )}
+              </li>
+            );
           })}
         </ul>
       )}

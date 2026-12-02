@@ -1889,6 +1889,7 @@ jobs:
           holding="$RUNNER_TEMP/listing-domain"
           preparation=20261102050000_prepare_listing_domain_authorities
           activation=20261102060000_activate_listing_domain_rls
+          featured_eligibility_correction=20261201010000_correct_seller_featured_listing_eligibility
           mkdir -p "$holding/migrations"
           mv "prisma/migrations/$preparation" "$holding/migrations/$preparation"
           echo "LISTING_DOMAIN_PREPARATION_MIGRATION_PATH=$holding/migrations/$preparation/migration.sql" >> "$GITHUB_ENV"
@@ -1897,6 +1898,10 @@ jobs:
             mv "prisma/migrations/$activation" "$holding/migrations/$activation"
             echo "LISTING_DOMAIN_RLS_ACTIVATION_MIGRATION_PATH=$holding/migrations/$activation/migration.sql" >> "$GITHUB_ENV"
           fi
+          mv \
+            "prisma/migrations/$featured_eligibility_correction" \
+            "$holding/migrations/$featured_eligibility_correction"
+          echo "SELLER_FEATURED_LISTING_ELIGIBILITY_MIGRATION_PATH=$holding/migrations/$featured_eligibility_correction/migration.sql" >> "$GITHUB_ENV"
       - name: Verify compatible Order checkout receipt authority release
         run: npm run audit:order-checkout-receipt-authority-release
       - name: Isolate Order checkout receipt authority until snapshot correction passes
@@ -3416,14 +3421,19 @@ jobs:
           holding="$RUNNER_TEMP/listing-domain"
           preparation=20261102050000_prepare_listing_domain_authorities
           activation=20261102060000_activate_listing_domain_rls
+          featured_eligibility_correction=20261201010000_correct_seller_featured_listing_eligibility
           mv "$holding/migrations/$preparation" "prisma/migrations/$preparation"
           if [[ -d "$holding/migrations/$activation" ]]
           then
             mv "$holding/migrations/$activation" "prisma/migrations/$activation"
           fi
+          mv \
+            "$holding/migrations/$featured_eligibility_correction" \
+            "prisma/migrations/$featured_eligibility_correction"
           rmdir "$holding/migrations" "$holding"
           echo "LISTING_DOMAIN_PREPARATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
           echo "LISTING_DOMAIN_RLS_ACTIVATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
+          echo "SELLER_FEATURED_LISTING_ELIGIBILITY_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore and prove the reviewed successors
         shell: bash
         run: |
@@ -5432,6 +5442,7 @@ jobs:
           holding="$RUNNER_TEMP/listing-domain"
           preparation=20261102050000_prepare_listing_domain_authorities
           activation=20261102060000_activate_listing_domain_rls
+          featured_eligibility_correction=20261201010000_correct_seller_featured_listing_eligibility
           mkdir -p "$holding/migrations"
           mv "prisma/migrations/$preparation" "$holding/migrations/$preparation"
           echo "LISTING_DOMAIN_PREPARATION_MIGRATION_PATH=$holding/migrations/$preparation/migration.sql" >> "$GITHUB_ENV"
@@ -5440,6 +5451,9 @@ jobs:
             mv "prisma/migrations/$activation" "$holding/migrations/$activation"
             echo "LISTING_DOMAIN_RLS_ACTIVATION_MIGRATION_PATH=$holding/migrations/$activation/migration.sql" >> "$GITHUB_ENV"
           fi
+          mv \
+            "prisma/migrations/$featured_eligibility_correction" \
+            "$holding/migrations/$featured_eligibility_correction"
       - name: Prepare SellerProfile public predecessor schema for historical audit replay
         shell: bash
         run: |
@@ -7248,11 +7262,15 @@ jobs:
           holding="$RUNNER_TEMP/listing-domain"
           preparation=20261102050000_prepare_listing_domain_authorities
           activation=20261102060000_activate_listing_domain_rls
+          featured_eligibility_correction=20261201010000_correct_seller_featured_listing_eligibility
           mv "$holding/migrations/$preparation" "prisma/migrations/$preparation"
           if [[ -d "$holding/migrations/$activation" ]]
           then
             mv "$holding/migrations/$activation" "prisma/migrations/$activation"
           fi
+          mv \
+            "$holding/migrations/$featured_eligibility_correction" \
+            "prisma/migrations/$featured_eligibility_correction"
           rmdir "$holding/migrations" "$holding"
           echo "LISTING_DOMAIN_PREPARATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
           echo "LISTING_DOMAIN_RLS_ACTIVATION_MIGRATION_PATH=" >> "$GITHUB_ENV"

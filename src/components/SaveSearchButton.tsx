@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { parseMoneyInputToCents } from "@/lib/money";
+import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 
 export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
   const searchParams = useSearchParams();
@@ -28,7 +29,7 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
     try {
       const q = searchParams.get("q") || undefined;
       const category = searchParams.get("category") || undefined;
-      const type = searchParams.get("type") || undefined;
+      const requestedType = searchParams.get("type");
       const ships = searchParams.get("ships");
       const rating = searchParams.get("rating");
       const lat = searchParams.get("lat");
@@ -43,14 +44,20 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
         const parsed = Number(value);
         return Number.isFinite(parsed) ? parsed : undefined;
       };
+      const availability = normalizeListingAvailability(
+        requestedType === "IN_STOCK" || requestedType === "MADE_TO_ORDER"
+          ? requestedType
+          : null,
+        finiteNumber(ships) ?? null,
+      );
       const res = await fetch("/api/search/saved", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           q,
           category,
-          type,
-          shipsWithinDays: finiteNumber(ships),
+          type: availability.listingType ?? undefined,
+          shipsWithinDays: availability.shipsWithinDays ?? undefined,
           minRating: finiteNumber(rating),
           lat: finiteNumber(lat),
           lng: finiteNumber(lng),

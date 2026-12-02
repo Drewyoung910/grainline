@@ -579,9 +579,11 @@ const LISTING_DOMAIN_LATER_SOURCES = Object.freeze([
   "20261113010000_prepare_commission_domain_authorities",
   "20261113020000_activate_commission_domain_rls",
   "20261130010000_correct_pending_order_case_eligibility",
+  "20261201010000_correct_seller_featured_listing_eligibility",
 ]);
 const COMMISSION_DOMAIN_LATER_SOURCES = Object.freeze([
   "20261130010000_correct_pending_order_case_eligibility",
+  "20261201010000_correct_seller_featured_listing_eligibility",
 ]);
 const ADMIN_AUDIT_LOG_LATER_SOURCES = Object.freeze([
   "20261102050000_prepare_listing_domain_authorities",

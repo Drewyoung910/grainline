@@ -70,6 +70,7 @@ async function CommissionPageContent({
   let sellerProfileId: string | null = null;
   let viewerLat: number | null = null;
   let viewerLng: number | null = null;
+  let canPostLocal = false;
 
   if (userId) {
     const me = await userClerkCommissionContext(prisma, userId);
@@ -78,6 +79,10 @@ async function CommissionPageContent({
       sellerProfileId = me.sellerProfile?.id ?? null;
       if (me.sellerProfile?.lat != null) viewerLat = Number(me.sellerProfile.lat);
       if (me.sellerProfile?.lng != null) viewerLng = Number(me.sellerProfile.lng);
+      canPostLocal = !me.banned
+        && me.deletedAt === null
+        && viewerLat !== null
+        && viewerLng !== null;
     }
   }
 
@@ -141,7 +146,7 @@ async function CommissionPageContent({
             Describe a piece you want made. Makers who can build it reach out to you.
           </p>
         </div>
-        <CommissionPostButton className="btn btn-sm btn-primary shrink-0 whitespace-nowrap px-3.5 sm:px-5">
+        <CommissionPostButton canPostLocal={canPostLocal} className="btn btn-sm btn-primary shrink-0 whitespace-nowrap px-3.5 sm:px-5">
           <span className="sm:hidden">Post request</span>
           <span className="hidden sm:inline">Post a Request</span>
         </CommissionPostButton>
@@ -217,7 +222,7 @@ async function CommissionPageContent({
             Be the first to post a custom piece request. Describe what you&apos;re looking for
             and makers will reach out directly.
           </p>
-          <CommissionPostButton className="btn btn-primary">
+          <CommissionPostButton canPostLocal={canPostLocal} className="btn btn-primary">
             Post a Request →
           </CommissionPostButton>
         </div>

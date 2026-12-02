@@ -5,6 +5,7 @@ import * as React from "react";
 import ImageRecropButton from "@/components/ImageRecropButton";
 import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
+import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { uploadedFileUrls } from "@/lib/uploadedFileUrl";
 
 export default function GalleryUploader({
@@ -22,8 +23,20 @@ export default function GalleryUploader({
   );
   const [altEditingIndex, setAltEditingIndex] = React.useState<number | null>(null);
   const [altDraft, setAltDraft] = React.useState("");
+  const altDialogRef = React.useRef<HTMLDivElement>(null);
+  const altDialogTitleId = React.useId();
+  const altTextareaId = React.useId();
   const dragItem = React.useRef<number | null>(null);
   const dragOverItem = React.useRef<number | null>(null);
+  const altEditorOpen = altEditingIndex !== null;
+
+  const closeAltEditor = React.useCallback(() => {
+    setAltEditingIndex(null);
+    setAltDraft("");
+  }, []);
+
+  useDialogFocus(altEditorOpen, altDialogRef, closeAltEditor);
+  useBodyScrollLock(altEditorOpen);
 
   function updateUrlsAndAlts(nextUrls: string[], nextAlts: string[]) {
     setUrls(nextUrls);
@@ -63,8 +76,7 @@ export default function GalleryUploader({
   function saveAltText() {
     if (altEditingIndex == null) return;
     setAltTexts((prev) => prev.map((value, index) => (index === altEditingIndex ? altDraft.slice(0, 240) : value)));
-    setAltEditingIndex(null);
-    setAltDraft("");
+    closeAltEditor();
   }
 
   return (
@@ -109,12 +121,14 @@ export default function GalleryUploader({
                     cropAspect={3 / 2}
                     filename={`gallery-${i + 1}.jpg`}
                     label="Adjust"
+                    ariaLabel={`Adjust gallery image ${i + 1}`}
                     onCropped={(newUrl) => setUrls((prev) => prev.map((value, index) => index === i ? newUrl : value))}
                     className="rounded-md bg-white/95 px-2 py-1 text-[11px] font-medium text-neutral-900 shadow-sm ring-1 ring-neutral-200 hover:bg-white disabled:opacity-50"
                   />
                   <button
                     type="button"
                     onClick={() => openAltEditor(i)}
+                    aria-label={`Edit alt text for gallery image ${i + 1}`}
                     className="rounded-md bg-white/95 px-2 py-1 text-[11px] font-medium text-neutral-900 shadow-sm ring-1 ring-neutral-200 hover:bg-white"
                   >
                     Alt
@@ -128,7 +142,7 @@ export default function GalleryUploader({
                   disabled={i === 0}
                   className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs shadow-sm hover:bg-neutral-50 disabled:opacity-40"
                   style={{ borderRadius: "9999px" }}
-                  aria-label="Move photo left"
+                  aria-label={`Move gallery image ${i + 1} left`}
                 >
                   ←
                 </button>
@@ -138,7 +152,7 @@ export default function GalleryUploader({
                   disabled={i === urls.length - 1}
                   className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs shadow-sm hover:bg-neutral-50 disabled:opacity-40"
                   style={{ borderRadius: "9999px" }}
-                  aria-label="Move photo right"
+                  aria-label={`Move gallery image ${i + 1} right`}
                 >
                   →
                 </button>
@@ -148,7 +162,7 @@ export default function GalleryUploader({
                 onClick={() => removePhoto(i)}
                 className="absolute top-1 right-1 bg-white border border-neutral-200 rounded-full h-7 w-7 text-sm flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-red-50 hover:text-red-600 after:absolute after:-inset-2"
                 style={{ borderRadius: "9999px" }}
-                aria-label="Remove"
+                aria-label={`Remove gallery image ${i + 1}`}
               >
                 ×
               </button>
@@ -183,31 +197,40 @@ export default function GalleryUploader({
 
       {altEditingIndex != null && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#14100D]/45 modal-backdrop-in p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Edit gallery alt text"
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-[#14100D]/45 modal-backdrop-in p-4"
+          onClick={closeAltEditor}
         >
-          <div className="modal-card modal-card-in w-full max-w-md rounded-2xl bg-white p-5">
-            <h3 className="font-display text-lg font-semibold text-neutral-900">Image alt text</h3>
+          <div
+            ref={altDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={altDialogTitleId}
+            tabIndex={-1}
+            className="modal-card modal-card-in my-auto w-full max-w-md rounded-2xl bg-white p-5"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id={altDialogTitleId} className="font-display text-lg font-semibold text-neutral-900">
+              Image {altEditingIndex + 1} alt text
+            </h3>
             <p className="mt-1 text-sm text-neutral-600">
               Shortly describe the image for screen readers and image search.
             </p>
+            <label htmlFor={altTextareaId} className="mt-4 block text-sm font-medium text-neutral-800">
+              Alt text for gallery image {altEditingIndex + 1}
+            </label>
             <textarea
+              id={altTextareaId}
               value={altDraft}
               onChange={(event) => setAltDraft(event.target.value)}
               rows={3}
               maxLength={240}
-              className="mt-4 w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+              className="mt-1 w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
               placeholder="A maker sanding a walnut side table in the workshop"
             />
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setAltEditingIndex(null);
-                  setAltDraft("");
-                }}
+                onClick={closeAltEditor}
                 className="rounded-md border border-neutral-200 px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
               >
                 Cancel

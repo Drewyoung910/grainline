@@ -915,6 +915,10 @@ export const PRIVATE_TABLE_PREPARATIONS = Object.freeze({
         name: "grainline_seller_owner_featured_listing_toggle",
         arguments: "text, text",
         predecessorSourceSha256: "941d21df3f4816d7906e6d45b4e48b6ead29fc718f0b47316a58264a87dbe30c",
+        sourceSha256s: Object.freeze([
+          "43a52b3b7126fef70af88ea8401006c51bffb79acb31eddda97c847517fa8617",
+          "e0cb4aaf6a8e4ae73d0b43c4e033f45387261a51489c00d2ca89e2079ea064d5",
+        ]),
       }),
       Object.freeze({
         name: "grainline_message_list",
@@ -1183,15 +1187,21 @@ export function verifyPrivateTablePreparationSource(
   if (new Set(functionIdentities).size !== functionIdentities.length) {
     throw stopped("function identity catalog is duplicated");
   }
-  if ((release.retainedFunctions ?? []).some((entry) => {
+  if (allFunctions.some((entry) => {
+    if (entry.sourceSha256s === undefined) return false;
     const sourceSha256s = entry.sourceSha256s ?? [entry.sourceSha256];
-    return !/^[0-9a-f]{64}$/u.test(entry.sourceSha256 ?? "")
-      || !Array.isArray(sourceSha256s)
+    return !Array.isArray(sourceSha256s)
       || sourceSha256s.length < 1
-      || sourceSha256s[0] !== entry.sourceSha256
       || new Set(sourceSha256s).size !== sourceSha256s.length
       || sourceSha256s.some((digest) => !/^[0-9a-f]{64}$/u.test(digest));
   })) {
+    throw stopped("function source generation digest is invalid");
+  }
+  if ((release.retainedFunctions ?? []).some((entry) => (
+    !/^[0-9a-f]{64}$/u.test(entry.sourceSha256 ?? "")
+    || (entry.sourceSha256s !== undefined
+      && entry.sourceSha256s[0] !== entry.sourceSha256)
+  ))) {
     throw stopped("retained function digest is invalid");
   }
   if ((release.addedConstraints ?? []).some((entry) => (
@@ -1233,6 +1243,15 @@ export function verifyPrivateTablePreparationSource(
     entry.name,
     functionSourceFromMigration(sql, entry.name),
   ]));
+  for (const entry of release.functions) {
+    if (entry.sourceSha256s === undefined) continue;
+    const preparationSourceSha256 = createHash("sha256")
+      .update(functionSources.get(entry.name), "utf8")
+      .digest("hex");
+    if (entry.sourceSha256s[0] !== preparationSourceSha256) {
+      throw stopped(`${entry.name} primary source generation drifted`);
+    }
+  }
   return Object.freeze({ releaseId, release, migrationPath, digest, functionSources });
 }
 

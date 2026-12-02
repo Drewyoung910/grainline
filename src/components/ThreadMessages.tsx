@@ -149,6 +149,19 @@ export default function ThreadMessages({
     cursorForMessage(initial?.[initial.length - 1]),
   );
   const atBottomRef = React.useRef(true);
+  const readRequestRef = React.useRef<{
+    conversationId: string;
+    requested: number;
+    completed: number;
+    inFlight: boolean;
+    controller: AbortController | null;
+  }>({
+    conversationId: convoId,
+    requested: 0,
+    completed: 0,
+    inFlight: false,
+    controller: null,
+  });
   // Only messages that arrive while the thread is open spring in. Everything
   // already there, including older history loaded later, just appears.
   const [openedAt] = React.useState(() =>
@@ -165,6 +178,85 @@ export default function ThreadMessages({
       el.scrollTop = el.scrollHeight;
     }
   };
+
+  const flushPendingReadRequests = React.useCallback(async () => {
+    const state = readRequestRef.current;
+    if (
+      state.conversationId !== convoId ||
+      state.inFlight ||
+      state.completed >= state.requested ||
+      document.hidden
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    state.inFlight = true;
+    state.controller = controller;
+
+    try {
+      while (
+        readRequestRef.current === state &&
+        state.completed < state.requested &&
+        !document.hidden
+      ) {
+        const requested = state.requested;
+        const response = await fetch(`/api/messages/${convoId}/read`, {
+          method: "POST",
+          signal: controller.signal,
+        });
+        if (!response.ok || controller.signal.aborted || readRequestRef.current !== state) return;
+        state.completed = Math.max(state.completed, requested);
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      // Keep the request pending. A later arrival or visibility change retries it.
+    } finally {
+      if (readRequestRef.current === state) {
+        state.inFlight = false;
+        if (state.controller === controller) state.controller = null;
+      }
+    }
+  }, [convoId]);
+
+  const queueLiveInboundRead = React.useCallback((fresh: Msg[]) => {
+    if (
+      !liveUpdates ||
+      !fresh.some((message) => message.recipientId === meId && !message.readAt)
+    ) {
+      return;
+    }
+    const state = readRequestRef.current;
+    if (state.conversationId !== convoId) return;
+    state.requested += 1;
+    void flushPendingReadRequests();
+  }, [convoId, flushPendingReadRequests, liveUpdates, meId]);
+
+  React.useEffect(() => {
+    const previous = readRequestRef.current;
+    previous.controller?.abort();
+    const state = {
+      conversationId: convoId,
+      requested: 0,
+      completed: 0,
+      inFlight: false,
+      controller: null as AbortController | null,
+    };
+    readRequestRef.current = state;
+
+    return () => {
+      if (readRequestRef.current === state) state.controller?.abort();
+    };
+  }, [convoId]);
+
+  React.useEffect(() => {
+    if (!liveUpdates) return;
+    const onVisibilityChange = () => {
+      if (!document.hidden) void flushPendingReadRequests();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [flushPendingReadRequests, liveUpdates]);
 
   React.useEffect(() => {
     const el = boxRef.current;
@@ -244,6 +336,7 @@ export default function ThreadMessages({
         if (!active || currentController.signal.aborted) return;
         const fresh: Msg[] = Array.isArray(data?.messages) ? data.messages : [];
         if (fresh.length) {
+          queueLiveInboundRead(fresh);
           setMsgs((prev) => {
             const merged = mergeThreadMessages(prev, fresh);
             lastCursorRef.current = cursorForMessage(merged[merged.length - 1]);
@@ -268,7 +361,7 @@ export default function ThreadMessages({
       controller?.abort();
       document.removeEventListener("actionform:ok", onOk);
     };
-  }, [convoId, refreshEventFormId, liveUpdates]);
+  }, [convoId, queueLiveInboundRead, refreshEventFormId, liveUpdates]);
 
   React.useEffect(() => {
     if (!liveUpdates) {
@@ -284,6 +377,7 @@ export default function ThreadMessages({
 
     const apply = (fresh: Msg[]) => {
       if (!fresh.length) return;
+      queueLiveInboundRead(fresh);
       setMsgs((prev) => {
         const merged = mergeThreadMessages(prev, fresh);
         lastCursorRef.current = cursorForMessage(merged[merged.length - 1]);
@@ -367,7 +461,7 @@ export default function ThreadMessages({
         window.clearTimeout(reconnectId);
       }
     };
-  }, [convoId, liveUpdates]);
+  }, [convoId, liveUpdates, queueLiveInboundRead]);
 
   const boxHeight = typeof height === "number" ? `${height}px` : height ?? "60vh";
 

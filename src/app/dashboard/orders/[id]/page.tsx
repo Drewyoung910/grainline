@@ -14,7 +14,7 @@ import CaseMarkResolvedButton from "@/components/CaseMarkResolvedButton";
 import LocalDate from "@/components/LocalDate";
 import { ArrowLeft, Truck, Gift } from "@/components/icons";
 import OrderTimeline from "@/components/OrderTimeline";
-import ConfirmButton from "@/components/ConfirmButton";
+import BuyerReceiptConfirmationForm from "@/components/BuyerReceiptConfirmationForm";
 import { caseStatusLabel } from "@/lib/caseLabels";
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import { publicListingPath } from "@/lib/publicPaths";
@@ -540,16 +540,7 @@ export default async function BuyerOrderDetailPage({
                 Confirm receipt once the piece is in your hands.
               </div>
             </div>
-            <form method="post" action={`/api/orders/${order.id}/confirm-delivery`}>
-              <ConfirmButton
-                confirm={method === "PICKUP"
-                  ? "Confirm that you picked up this order?"
-                  : "Confirm that you received this order?"}
-                className="btn btn-primary btn-sm"
-              >
-                {method === "PICKUP" ? "Confirm pickup" : "Confirm delivery"}
-              </ConfirmButton>
-            </form>
+            <BuyerReceiptConfirmationForm orderId={order.id} method={method} />
           </div>
         </section>
       )}

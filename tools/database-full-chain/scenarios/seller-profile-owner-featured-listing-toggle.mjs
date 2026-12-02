@@ -6,14 +6,21 @@ function rowsOf(result) {
 
 export async function proveSellerProfileOwnerFeaturedListingToggle({ database, seller }) {
   const listingId = `${seller.sellerProfileId}_featured_toggle`;
+  const cappedListingIds = Array.from(
+    { length: 6 },
+    (_, index) => `${seller.sellerProfileId}_featured_cap_${index + 1}`,
+  );
   const now = new Date("2026-10-19T20:00:00.000Z");
-  const priorIds = rowsOf(await database.query(
-    `SELECT "featuredListingIds"
+  const priorProfile = rowsOf(await database.query(
+    `SELECT "featuredListingIds", "updatedAt"
        FROM public."SellerProfile"
       WHERE id = $1`,
     [seller.sellerProfileId],
-  ))[0]?.featuredListingIds;
+  ))[0];
+  const priorIds = priorProfile?.featuredListingIds;
+  const priorUpdatedAt = priorProfile?.updatedAt;
   assert.ok(Array.isArray(priorIds));
+  assert.ok(priorUpdatedAt instanceof Date);
 
   assert.deepEqual(rowsOf(await database.query(`
     SELECT routine.prosecdef AS "securityDefiner",
@@ -49,9 +56,9 @@ export async function proveSellerProfileOwnerFeaturedListingToggle({ database, s
   await database.query(
     `INSERT INTO public."Listing"
       (id, "sellerId", title, description, "priceCents", status,
-       "isPrivate", "qualityScore", "createdAt", "updatedAt")
+       "isPrivate", "sellerPubliclyOrderable", "qualityScore", "createdAt", "updatedAt")
      VALUES ($1, $2, 'Featured toggle listing', 'Featured toggle proof', 1200,
-             'ACTIVE', false, 0, $3, $3)`,
+             'ACTIVE', false, true, 0, $3, $3)`,
     [listingId, seller.sellerProfileId, now],
   );
 
@@ -116,18 +123,81 @@ export async function proveSellerProfileOwnerFeaturedListingToggle({ database, s
       `SELECT *
          FROM public.grainline_seller_owner_featured_listing_toggle($1, $2)`,
       [seller.sellerProfileId, listingId],
+    )), [{ applied: true, featured: true }]);
+  } finally {
+    await database.query(`SELECT pg_catalog.set_config('app.user_id', '', false)`);
+    await database.query("RESET ROLE");
+  }
+  assert.deepEqual(rowsOf(await database.query(
+    `SELECT "featuredListingIds"
+       FROM public."SellerProfile"
+      WHERE id = $1`,
+    [seller.sellerProfileId],
+  )), [{ featuredListingIds: [listingId] }]);
+  await database.query("SET ROLE grainline_app_runtime");
+  try {
+    await database.query(
+      `SELECT pg_catalog.set_config('app.user_id', $1, false)`,
+      [seller.userId],
+    );
+    assert.deepEqual(rowsOf(await database.query(
+      `SELECT *
+         FROM public.grainline_seller_owner_featured_listing_toggle($1, $2)`,
+      [seller.sellerProfileId, listingId],
+    )), [{ applied: true, featured: false }]);
+  } finally {
+    await database.query(`SELECT pg_catalog.set_config('app.user_id', '', false)`);
+    await database.query("RESET ROLE");
+  }
+
+  for (const cappedListingId of cappedListingIds) {
+    await database.query(
+      `INSERT INTO public."Listing"
+        (id, "sellerId", title, description, "priceCents", status,
+         "isPrivate", "sellerPubliclyOrderable", "qualityScore", "createdAt", "updatedAt")
+       VALUES ($1, $2, 'Featured cap listing', 'Featured cap proof', 1200,
+               'ACTIVE', false, true, 0, $3, $3)`,
+      [cappedListingId, seller.sellerProfileId, now],
+    );
+  }
+  await database.query(
+    `UPDATE public."SellerProfile"
+        SET "featuredListingIds" = $2::text[]
+      WHERE id = $1`,
+    [seller.sellerProfileId, cappedListingIds],
+  );
+  await database.query("SET ROLE grainline_app_runtime");
+  try {
+    await database.query(
+      `SELECT pg_catalog.set_config('app.user_id', $1, false)`,
+      [seller.userId],
+    );
+    assert.deepEqual(rowsOf(await database.query(
+      `SELECT *
+         FROM public.grainline_seller_owner_featured_listing_toggle($1, $2)`,
+      [seller.sellerProfileId, listingId],
     )), [{ applied: false, featured: false }]);
   } finally {
     await database.query(`SELECT pg_catalog.set_config('app.user_id', '', false)`);
     await database.query("RESET ROLE");
   }
+  assert.deepEqual(rowsOf(await database.query(
+    `SELECT "featuredListingIds"
+       FROM public."SellerProfile"
+      WHERE id = $1`,
+    [seller.sellerProfileId],
+  )), [{ featuredListingIds: cappedListingIds }]);
 
   await database.query(
     `UPDATE public."SellerProfile"
         SET "featuredListingIds" = $2::text[],
             "updatedAt" = $3
       WHERE id = $1`,
-    [seller.sellerProfileId, priorIds, now],
+    [seller.sellerProfileId, priorIds, priorUpdatedAt],
   );
-  await database.query(`DELETE FROM public."Listing" WHERE id = $1`, [listingId]);
+  await database.query(
+    `DELETE FROM public."Listing"
+      WHERE id = ANY($1::text[])`,
+    [[listingId, ...cappedListingIds]],
+  );
 }

@@ -328,6 +328,7 @@ function fakeClientClass({
   selectedVerified = verified,
   policyRows: policyRowOverrides,
   functionOverrides = {},
+  functionSourceOverrides = {},
 }) {
   return class FakeClient {
     async connect() {}
@@ -387,6 +388,9 @@ function fakeClientClass({
           rows: functionRows(selectedRelease, selectedVerified, active).map((row) => ({
             ...row,
             ...functionOverrides,
+            ...(functionSourceOverrides[row.function_name] === undefined
+              ? {}
+              : { source: functionSourceOverrides[row.function_name] }),
           })),
         };
       }
@@ -562,6 +566,14 @@ test("inspector proves the four-table Listing catalog as one activation", async 
   const selectedReleaseId = "listing_domain_v1";
   const selectedRelease = privateTableRlsActivation(selectedReleaseId);
   const selectedVerified = verifyPrivateTableRlsActivationSource(selectedReleaseId);
+  const featuredToggleName = "grainline_seller_owner_featured_listing_toggle";
+  const featuredToggleSuccessorSource = functionSourceFromMigration(
+    readFileSync(
+      "prisma/migrations/20261201010000_correct_seller_featured_listing_eligibility/migration.sql",
+      "utf8",
+    ),
+    featuredToggleName,
+  );
   const directory = mkdtempSync(join(tmpdir(), "listing-domain-activation-"));
   try {
     const preEnv = environment(directory, "preflight", undefined, selectedReleaseId);
@@ -592,10 +604,17 @@ test("inspector proves the four-table Listing catalog as one activation", async 
           selectedRelease,
           selectedVerified,
           policyRows: policyRows(selectedRelease),
+          functionSourceOverrides: {
+            [featuredToggleName]: featuredToggleSuccessorSource,
+          },
         }),
       },
     );
     assert.equal(active.state, "active");
+    assert.equal(
+      active.functions.find((entry) => entry.name === featuredToggleName)?.sourceSha256,
+      "e0cb4aaf6a8e4ae73d0b43c4e033f45387261a51489c00d2ca89e2079ea064d5",
+    );
     assert.equal(Object.keys(active.postures).length, 4);
     assert.equal(active.policies.length, 4);
     for (const tableName of selectedRelease.tables) {
@@ -907,5 +926,44 @@ test("activation function boundary permits only exact reviewed retained generati
       adminRelease,
     ),
     /function boundary changed during activation/u,
+  );
+});
+
+test("activation function boundary permits reviewed preparation-function generations", () => {
+  const listingRelease = privateTableRlsActivation("listing_domain_v1");
+  const predecessor = Object.freeze({
+    name: "grainline_seller_owner_featured_listing_toggle",
+    arguments: "text, text",
+    owner: "database_owner",
+    securityDefiner: true,
+    configuration: ["search_path=pg_catalog"],
+    runtimeExecute: true,
+    staffExecute: false,
+    accountDeletionExecute: false,
+    publicExecute: false,
+    unexpectedExecuteRoles: [],
+    sourceSha256:
+      "43a52b3b7126fef70af88ea8401006c51bffb79acb31eddda97c847517fa8617",
+  });
+  const successor = Object.freeze({
+    ...predecessor,
+    sourceSha256:
+      "e0cb4aaf6a8e4ae73d0b43c4e033f45387261a51489c00d2ca89e2079ea064d5",
+  });
+
+  assert.doesNotThrow(() => {
+    assertPrivateTableRlsActivationFunctionBoundary(
+      [predecessor],
+      [successor],
+      listingRelease,
+    );
+  });
+  assert.throws(
+    () => assertPrivateTableRlsActivationFunctionBoundary(
+      [predecessor],
+      [{ ...successor, sourceSha256: "a".repeat(64) }],
+      listingRelease,
+    ),
+    /body is not a reviewed generation/u,
   );
 });
