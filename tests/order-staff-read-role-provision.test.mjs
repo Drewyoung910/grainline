@@ -71,6 +71,10 @@ test("isolated staff role receives the reviewed operations and no tables", () =>
       new RegExp(`GRANT EXECUTE ON FUNCTION\\s+public\\.${signature}`, "u"),
     );
   }
+  assert.match(
+    script,
+    /GRANT EXECUTE ON FUNCTION\s+public\.grainline_user_clerk_lifecycle_claim\(text\),\s+public\.grainline_user_clerk_lifecycle_complete\(text, bigint, uuid\),\s+public\.grainline_user_clerk_lifecycle_fail\(text, bigint, uuid, text\)\s+TO :"staff_role"/u,
+  );
   for (const signature of [
     'public."grainline_maker_verification_staff_pending_count"(text)',
     'public."grainline_maker_verification_staff_pending_page"(text, timestamp without time zone, text, integer)',
@@ -98,7 +102,7 @@ test("isolated staff role receives the reviewed operations and no tables", () =>
   assert.match(script, /optional_user_report_staff/u);
   assert.equal(
     (script.match(/GRANT EXECUTE ON FUNCTION/gu) ?? []).length,
-    29 + Number(script.includes("WITH optional_admin_audit_staff")),
+    30 + Number(script.includes("WITH optional_admin_audit_staff")),
   );
   assert.doesNotMatch(script, /GRANT EXECUTE ON FUNCTION[\s\S]*grainline_order_staff_page\(text/u);
   assert.match(script, /REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public/u);
