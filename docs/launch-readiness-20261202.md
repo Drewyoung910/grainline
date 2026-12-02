@@ -74,6 +74,22 @@ Current evidence baseline:
   advisory is fail-closed again; the current real audit has none.
 - Adds the missing `UPLOAD_VERIFICATION_SECRET` launch requirement.
 
+The first exact-head full-chain run failed closed at the legacy reviewed
+production-middleware fingerprint. The candidate intentionally removes the
+deleted public `/api/address/autocomplete` route from `isPublic`; the complete
+middleware diff contains no other change, and the temporary RLS context-gate
+route and exemption remain absent. The reviewed fingerprint was therefore
+repinned from
+`a4149e903c397aa873b8a189448ab7035b73856b665a3f6a5a1658bd54915775`
+to the exact current middleware bytes,
+`2d021c60c5a071b5bf5bf633bf7c6624cdef343fe30c6fc2476925e932cd1cec`.
+The 342-case targeted deploy-guard suite passed. The checkout-receipt verifier
+advanced past the middleware fingerprint and then stopped at its expected
+local-tree boundary because the isolated CI migration inventory is not
+reproduced in the full development checkout. The candidate can now be updated;
+the failed full-chain run is not blindly restarted before the focused evidence
+is committed and reviewed.
+
 ## Evidence Gaps That Need A Bounded Answer
 
 - The Sentry read-only proof received HTTP 403; use a monitor-read credential or
