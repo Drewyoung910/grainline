@@ -1,4 +1,4 @@
-import type { NominatimPlace } from "./addressAutocompleteState.ts";
+import type { NominatimPlace } from "./nominatimPlace.ts";
 import { normalizeUsState } from "./usStates.ts";
 
 export type SellerLocationSearchResult = {

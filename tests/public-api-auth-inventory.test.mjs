@@ -28,7 +28,6 @@ function apiRoutes() {
 }
 
 const intentionalNoAuthPublicRoutes = new Set([
-  "src/app/api/address/autocomplete/route.ts",
   "src/app/api/csp-report/route.ts",
   "src/app/api/email/unsubscribe/route.ts",
   "src/app/api/health/route.ts",

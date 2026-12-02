@@ -375,12 +375,12 @@ export default function PrivacyPage() {
               <a href="https://upstash.com/privacy" target="_blank" rel="noopener noreferrer" className="underline">upstash.com/privacy</a>
             </li>
             <li>
-              <strong>OpenStreetMap (Nominatim)</strong> — Address search and broad location search.
-              When you use address autocomplete, address search text may be sent from Grainline
-              servers to OpenStreetMap&apos;s Nominatim API. The workshop map search accepts and sends
-              only a city and state or ZIP code; it does not send the dragged pin, precise
-              coordinates, or a workshop street address. Address and location searches are proxied by
-              Grainline rather than sent directly from your browser to Nominatim.{" "}
+              <strong>OpenStreetMap (Nominatim)</strong> — Broad workshop location search. Grainline
+              accepts and sends only a city and state or ZIP code for that search. Shipping,
+              ship-from, and other private street addresses use manual entry and are not sent to
+              Nominatim. The workshop search also does not send a dragged pin, precise coordinates,
+              or a workshop street address, and is proxied by Grainline rather than sent directly
+              from your browser to Nominatim.{" "}
               <a href="https://nominatim.org" target="_blank" rel="noopener noreferrer" className="underline">nominatim.org</a>
             </li>
             <li>

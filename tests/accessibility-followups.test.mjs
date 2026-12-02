@@ -278,9 +278,8 @@ describe("accessibility follow-ups", () => {
     assert.doesNotMatch(browse, /<img alt=\{l\.title\} src=\{img\}/);
   });
 
-  it("labels report forms and address autocomplete listboxes", () => {
+  it("labels report forms and exposes them as dialogs", () => {
     const report = source("src/components/BlockReportButton.tsx");
-    const address = source("src/components/AddressAutocomplete.tsx");
 
     assert.match(report, /htmlFor="report-reason"/);
     assert.match(report, /id="report-reason"/);
@@ -290,15 +289,6 @@ describe("accessibility follow-ups", () => {
     assert.match(report, /role="dialog"/);
     assert.match(report, /aria-label="Report and block options"/);
     assert.doesNotMatch(report, /role="menu"/);
-    assert.match(address, /role="combobox"/);
-    assert.match(address, /aria-autocomplete="list"/);
-    assert.match(address, /aria-expanded=\{open\}/);
-    assert.match(address, /aria-controls=\{listboxId\}/);
-    assert.match(address, /role="listbox"/);
-    assert.match(address, /role="option"/);
-    assert.match(address, /aria-selected=\{activeIndex === index\}/);
-    assert.match(address, /ArrowDown/);
-    assert.match(address, /ArrowUp/);
   });
 
   it("keeps compact visual controls accessible without noisy glyphs", () => {
