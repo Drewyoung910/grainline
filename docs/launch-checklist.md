@@ -336,13 +336,31 @@ Record links/screenshots/dates for:
 
 ## Business And Legal
 
-- Attorney sign-off on Terms and Privacy.
-- DRAFT banners removed only after attorney sign-off.
-- Clickwrap and age-attestation decision finalized.
-- Money transmitter analysis documented.
-- INFORM Consumers Act scope documented.
-- Business insurance decision documented.
+- Close every L0 gate in `docs/prelaunch-legal-readiness-20261202.md` before the first live marketplace transaction.
+- Attorney sign-off on the exact Terms and Privacy files; DRAFT banners removed only after sign-off.
+- Release one immutable legal package version across UI, API, and database authority; retain exact
+  Terms and Privacy digests/snapshots with acceptance; require re-acceptance for material changes.
+- Clickwrap conspicuously identifies binding individual arbitration and the class-action waiver,
+  preserves opt-out evidence, and keeps the launch posture age 18+.
+- Money-transmitter/collection-agent analysis covers the exact Stripe Connect funds flow, fee/loss
+  responsibilities, delivery-based payout holds, reserves, refunds, disputes, and negative balances.
+- Tax evidence covers nexus, registrations, marketplace-provider certifications, filing/remittance
+  calendar, reconciliations, refunds, responsible Form 1099-K filer, federal/state thresholds, TIN
+  collection, backup withholding, corrections, and record retention.
+- FTC shipping-rule workflow proves the promised ship date, delay notice, buyer consent where
+  required, and cancellation/refund when consent is refused or not obtained.
+- INFORM Consumers Act operations cover rolling thresholds, verification, annual certification,
+  disclosures, suspension/reinstatement, and suspicious-activity reporting.
+- DMCA designated-agent registration and matching public details are verified; notice,
+  counter-notice, restore-window, and repeat-infringer operations have retained evidence.
+- Product-safety launch scope is approved. Children's, food-contact, recalled, and other high-risk
+  goods remain prohibited until required certificates, insurance, screening, recall, and incident
+  operations are proven.
+- Provider privacy evidence covers DPAs/subprocessors, export/deletion/retention, legacy media,
+  precise location, legal holds, state-rights appeals, and a current breach-notification matrix.
+- Entity good standing, published notice address, legal/privacy/security/support inboxes, and service
+  of process are verified with dated evidence.
+- Business insurance decision documented for general, product, cyber/privacy, technology/E&O, and
+  marketplace exposures, including limits, exclusions, retention, and carrier-notice duties.
 - Trademark Class 035 clearance and filing decision documented (optional at launch).
 - Duplicate Feedback clause (Terms 11.6 and 33.11) resolved by the attorney.
-- Texas marketplace facilitator filing calendar set.
-- DMCA agent details verified.

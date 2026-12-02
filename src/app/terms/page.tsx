@@ -55,7 +55,7 @@ export default function TermsPage() {
       <div className="mb-10">
         <p className="text-sm text-neutral-500 mb-2">Legal</p>
         <h1 className="font-display text-4xl font-semibold mb-2">Terms of Service</h1>
-        <p className="text-sm text-neutral-500">Last Updated: October 19, 2026</p>
+        <p className="text-sm text-neutral-500">Last Updated: December 2, 2026</p>
 
         <div className="mt-6 rounded border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed June 14, 2026. This document
@@ -92,11 +92,9 @@ export default function TermsPage() {
             and any additional guidelines or policies incorporated herein by reference.
           </p>
           <p className="mt-4">
-            <strong>Age requirement.</strong> You must be at least 18 years of age to use the Platform
-            independently. If you are between 13 and 17 years of age, you may only use the Platform
-            with the verified consent and direct supervision of a parent or legal guardian who agrees
-            to these Terms on your behalf. By using the Platform, you represent and warrant that you
-            meet this requirement.
+            <strong>Age requirement.</strong> You must be at least 18 years of age to create an account
+            or use the Platform. Grainline does not offer accounts for minors. By using the Platform,
+            you represent and warrant that you meet this requirement.
           </p>
           <p className="mt-4">
             <strong>Updates to Terms.</strong> Grainline reserves the right to modify these Terms at
@@ -128,9 +126,9 @@ export default function TermsPage() {
             safety, legality, or accuracy of any listings or items.
           </p>
           <p className="mt-4">
-            <strong>Marketplace facilitator.</strong> Notwithstanding the above, Grainline operates as
-            a marketplace facilitator for sales tax purposes under applicable state and federal laws.
-            See Section 6.4 for details on sales tax collection and remittance.
+            <strong>Marketplace facilitator.</strong> Notwithstanding the above, applicable law may
+            treat Grainline as a marketplace facilitator for sales-tax purposes in a jurisdiction.
+            See Section 6.4 for details on when Grainline collects and remits sales tax.
           </p>
           <p className="mt-4">
             <strong>Independent contractors.</strong> Makers are independent sellers and are not
@@ -256,10 +254,12 @@ export default function TermsPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">4.7 Taxes</h3>
           <p>
-            Grainline collects and remits applicable sales tax as a marketplace facilitator (see
-            Section 6.4). You are solely responsible for reporting and paying income tax and all
-            other taxes not collected by Grainline on your sales earnings. Grainline will issue
-            1099-K forms as required by IRS regulations. See Section 6.4 for full details.
+            Grainline may calculate, collect, report, and remit sales tax where applicable law requires
+            Grainline to do so (see Section 6.4). You are solely responsible for reporting and paying
+            income tax and all other taxes not collected by Grainline on your sales earnings.
+            Grainline will file and furnish tax information returns when Grainline is the responsible
+            filer under applicable law and its payment-provider configuration. See Section 6.4 for
+            full details.
           </p>
 
           <h3 className="text-base font-semibold mt-6 mb-2">4.8 Custom Orders</h3>
@@ -595,33 +595,30 @@ export default function TermsPage() {
           </p>
 
           <h3 className="text-base font-semibold mt-6 mb-2">6.4 Sales Tax — Marketplace Facilitator</h3>
-          <div className="rounded border border-amber-300 bg-amber-50 px-4 py-3 mt-2 mb-4 text-sm text-amber-900">
-            <strong>Important Notice to Makers:</strong> This section constitutes Grainline&apos;s
-            written certification to Makers as required by Texas and other marketplace facilitator laws.
-          </div>
           <p>
-            Grainline operates as a <strong>marketplace facilitator</strong> under applicable state
-            laws, including the Texas Tax Code §151.0242 and equivalent laws in all states with a
-            marketplace facilitator statute. As a marketplace facilitator, <strong>Grainline
-            collects and remits applicable sales tax on all taxable transactions made through the
-            Platform on behalf of Makers.</strong>
+            Where applicable law treats Grainline as a <strong>marketplace facilitator</strong> and
+            requires Grainline to collect tax, Grainline will calculate, collect, report, and remit
+            applicable sales and use tax on marketplace transactions. Grainline&apos;s obligations vary
+            by jurisdiction and depend on registration, nexus, transaction volume, and other facts.
           </p>
           <p className="mt-4">
             By selling on Grainline, Makers authorize and acknowledge that:
           </p>
           <ul className="list-disc pl-6 mt-3 space-y-2">
-            <li>Grainline will collect and remit sales tax on their behalf as required by law in each applicable state</li>
-            <li>This agreement constitutes Grainline&apos;s written certification to Makers as required by Texas and other marketplace facilitator laws</li>
-            <li>Makers who sell <em>exclusively</em> through Grainline may not need a separate sales tax permit in states where Grainline has certified it will collect and remit — however, <strong>Makers should consult a qualified tax professional for their specific situation</strong>, as requirements vary by state and individual circumstances</li>
-            <li>Grainline assumes liability for sales tax collection and remittance on marketplace sales; Makers are relieved of this obligation for sales made through Grainline, provided Makers have not provided incorrect information to Grainline</li>
+            <li>Grainline will collect and remit sales tax when Grainline is legally required and operationally registered to do so in the applicable jurisdiction</li>
+            <li>Makers must provide accurate tax and location information requested for marketplace reporting and calculation</li>
+            <li>Makers may still have registration, filing, collection, or payment obligations for sales outside Grainline or in jurisdictions where Grainline is not required to collect</li>
+            <li>Makers should consult a qualified tax professional because requirements vary by jurisdiction and individual circumstances</li>
           </ul>
           <p className="mt-4">
             <strong>Income tax remains Maker&apos;s responsibility.</strong> Grainline&apos;s
             marketplace facilitator obligations cover only sales and use tax. Makers are solely
             responsible for all income taxes, self-employment taxes, and any other taxes on their
-            earnings. Grainline will issue <strong>IRS Form 1099-K</strong> to Makers who receive
-            $600 or more in annual payments through the Platform, as required by IRS regulations.
-            Grainline does not provide tax advice; consult a qualified tax professional.
+            earnings. Grainline will file and furnish <strong>Form 1099-K or other information
+            returns</strong> when Grainline is the responsible filer under applicable federal or state
+            law and its payment-provider configuration. Reporting thresholds and requirements vary
+            by jurisdiction and may change. Grainline does not provide tax advice; consult a qualified
+            tax professional.
           </p>
           <p className="mt-4">
             <strong>Buyer sales tax.</strong> Applicable sales tax is calculated and displayed to
@@ -817,20 +814,20 @@ export default function TermsPage() {
             including chargebacks initiated after a Case System resolution in Grainline&apos;s favor —
             may result in permanent account termination and referral to appropriate authorities.
             Grainline reserves the right to contest chargebacks where the Case System was not used
-            in good faith. When a chargeback is filed, the payment processor assesses a chargeback fee
-            (currently $15 per chargeback). If a chargeback is filed without good faith use of the
-            Case System, the chargeback fee may be deducted from the Maker&apos;s future payouts or,
-            if the chargeback is determined to be fraudulent, assessed against the Buyer&apos;s
-            account. Nothing in this section limits Buyers&apos; rights under applicable federal or
-            state consumer protection laws, including the Fair Credit Billing Act.
+            in good faith. The payment processor may assess fees when a chargeback is filed. Any
+            allocation of those fees will follow the seller terms and disclosures in effect for the
+            transaction and applicable law. Nothing in this section limits Buyers&apos; rights under
+            applicable federal or state consumer protection laws, including the Fair Credit Billing
+            Act.
           </p>
 
           <h3 className="text-base font-semibold mt-6 mb-2">8.5 Seller-Initiated Refunds</h3>
           <p>
-            Makers may issue full or partial refunds to Buyers at any time through the Grainline
-            seller dashboard. Refunds are processed through Stripe and typically appear within
-            5–10 business days. Grainline waives the corresponding platform-fee portion on
-            refunded amounts. For full refunds of in-stock items, the item&apos;s stock
+            Before shipment, Makers may cancel and issue a full refund through the Grainline seller
+            dashboard when the order is eligible. Partial refunds require Grainline staff review
+            through the Case System or support. Refunds are processed through Stripe and typically
+            appear within 5–10 business days. Grainline waives the corresponding platform-fee portion
+            on refunded amounts. For eligible full refunds of in-stock items, the item&apos;s stock
             quantity is automatically restored.
           </p>
 

@@ -247,7 +247,7 @@ export default async function WhyGrainlinePage() {
             Handmade work, with the maker behind it.
           </h2>
           <p className="text-stone-600 max-w-2xl mx-auto mb-8">
-            Grainline is a Texas-registered marketplace focused on handmade woodworking. Maker profiles and
+            Grainline is a Texas-based marketplace focused on handmade woodworking. Maker profiles and
             reviewed listings help you understand who made a piece and how it was built.
           </p>
           {showStats && (

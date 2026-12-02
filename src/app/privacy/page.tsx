@@ -35,7 +35,7 @@ export default function PrivacyPage() {
       <div className="mb-10">
         <p className="text-sm text-neutral-500 mb-2">Legal</p>
         <h1 className="font-display text-4xl font-semibold mb-2">Privacy Policy</h1>
-        <p className="text-sm text-neutral-500">Last Updated: October 19, 2026</p>
+        <p className="text-sm text-neutral-500">Last Updated: December 2, 2026</p>
 
         <div className="mt-6 rounded border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed March 30, 2026. This document
@@ -75,8 +75,9 @@ export default function PrivacyPage() {
             users of the Platform, including Makers (sellers) and Buyers.
           </p>
           <p className="mt-4">
-            By using the Platform, you consent to the practices described in this Privacy Policy. If
-            you do not agree with this policy, please do not use the Platform.
+            This Privacy Policy describes Grainline&apos;s data practices. Your use of the Platform is
+            also governed by our Terms of Service. If you do not want Grainline to process information
+            as described here, please do not use the Platform.
           </p>
           <p className="mt-4">
             This policy should be read together with our{" "}
@@ -94,9 +95,9 @@ export default function PrivacyPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">2.1 Account Information</h3>
           <p>
-            When you create an account, we collect your name, email address, and password (hashed and
-            managed securely through our authentication provider, Clerk). We may also collect a
-            profile photo if you upload one.
+            When you create an account, we collect your name and email address. Our authentication
+            provider, Clerk, collects and manages your authentication credentials; Grainline does not
+            receive or store your password. We may also collect a profile photo if you upload one.
           </p>
 
           <h3 className="text-base font-semibold mt-6 mb-2">2.2 Profile Information</h3>
@@ -241,10 +242,10 @@ export default function PrivacyPage() {
               shipping rates, generate shipping labels, collect and remit sales tax, and fulfill orders.
             </li>
             <li>
-              <strong>Tax compliance.</strong> To calculate, collect, and remit applicable sales tax
-              as required by marketplace facilitator laws; to generate and issue 1099-K forms as
-              required by IRS regulations; and to maintain transaction records for tax and legal
-              compliance.
+              <strong>Tax compliance.</strong> To calculate, collect, report, and remit applicable
+              sales tax as required by marketplace facilitator laws; to file and furnish tax
+              information returns when Grainline is the responsible filer; and to maintain
+              transaction records for tax and legal compliance.
             </li>
             <li>
               <strong>Transactional communications.</strong> To send order confirmations, shipping
@@ -354,10 +355,11 @@ export default function PrivacyPage() {
               legacy media may require UploadThing/UTFS provider-side handling.
             </li>
             <li>
-              <strong>Sentry</strong> — Error tracking and performance monitoring. Sentry receives
-              anonymized technical information about errors and performance issues, which may include
-              IP addresses and browser information. We do not intentionally send personally
-              identifiable information to Sentry.
+              <strong>Sentry</strong> — Error tracking and performance monitoring. Sentry may receive
+              technical and pseudonymous information about errors and performance issues, including
+              IP addresses, browser information, and an internal user identifier. We configure error
+              reporting to avoid intentionally sending payment data, message content, or other
+              unnecessary personal information.
             </li>
             <li>
               <strong>OpenAI</strong> — Automated content review and accessibility text assistance.
@@ -369,9 +371,9 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Upstash</strong> — Rate limiting and security infrastructure. Upstash receives
-              anonymized request identifiers (hashed IP addresses and user IDs) to enforce rate limits
-              and prevent abuse. No personally identifiable information is stored beyond hashed
-              identifiers.{" "}
+              pseudonymous request identifiers (hashed IP addresses and user IDs) to enforce rate
+              limits and prevent abuse. Grainline does not intentionally send profile, message,
+              payment, or order content for rate limiting.{" "}
               <a href="https://upstash.com/privacy" target="_blank" rel="noopener noreferrer" className="underline">upstash.com/privacy</a>
             </li>
             <li>
@@ -464,10 +466,10 @@ export default function PrivacyPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">4.5 Tax Authorities</h3>
           <p>
-            As a marketplace facilitator, Grainline may share transaction information with state and
-            local tax authorities as required to fulfill our sales tax collection and remittance
-            obligations. Grainline may also share Maker payment information with the IRS as required
-            for 1099-K reporting.
+            Grainline may share transaction information with state and local tax authorities to
+            fulfill applicable marketplace-facilitator collection, reporting, and remittance
+            obligations. Grainline may also share Maker payment information with the IRS and state
+            tax authorities when required for information-return reporting.
           </p>
 
           <h3 className="text-base font-semibold mt-6 mb-2">4.6 Buyer-Maker Transaction Data</h3>
@@ -627,8 +629,9 @@ export default function PrivacyPage() {
               Texas Comptroller requirements and applicable state laws.
             </li>
             <li>
-              <strong>1099-K records.</strong> IRS reporting records are retained for a minimum of
-              7 years as required by federal tax law.
+              <strong>Tax information-return records.</strong> Records used for Form 1099-K or other
+              tax information returns are retained for the period required by applicable tax and
+              recordkeeping laws and any legal hold.
             </li>
             <li>
               <strong>Messages.</strong> Messages between users are retained while the related
@@ -736,8 +739,8 @@ export default function PrivacyPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">7.2 California Residents (CCPA)</h3>
           <p>
-            If you are a California resident, you have the following rights under the California
-            Consumer Privacy Act (CCPA) and California Privacy Rights Act (CPRA):
+            Where the California Consumer Privacy Act (CCPA) and California Privacy Rights Act (CPRA)
+            apply to Grainline, California residents may have the following rights:
           </p>
           <ul className="list-disc pl-6 mt-3 space-y-2">
             <li><strong>Right to know</strong> — the categories and specific pieces of personal information we have collected, used, disclosed, or sold about you in the past 12 months</li>
@@ -754,8 +757,8 @@ export default function PrivacyPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">7.3 Texas Residents (TDPSA)</h3>
           <p>
-            Texas residents have rights under the Texas Data Privacy and Security Act (TDPSA),
-            including rights to:
+            Where the Texas Data Privacy and Security Act (TDPSA) applies to Grainline, Texas
+            residents may have rights to:
           </p>
           <ul className="list-disc pl-6 mt-3 space-y-1">
             <li>Access your personal data</li>
@@ -769,45 +772,21 @@ export default function PrivacyPage() {
           <p className="mt-3">
             To exercise Texas TDPSA rights or to appeal a rights decision, contact us at{" "}
             <a href="mailto:privacy@thegrainline.com" className="underline">privacy@thegrainline.com</a>.
-            We will respond within 45 days as required by the TDPSA, with a possible 45-day extension
-            where reasonably necessary.
+            When the TDPSA applies, we will respond within its applicable deadline and may use an
+            extension when the law permits.
           </p>
 
-          <h3 className="text-base font-semibold mt-6 mb-2">7.4 EU, EEA, and UK Residents (GDPR)</h3>
+          <h3 className="text-base font-semibold mt-6 mb-2">7.4 Users Outside the United States</h3>
           <p>
-            If you are located in the European Union, European Economic Area, or United Kingdom, you
-            have rights under the General Data Protection Regulation (GDPR) or UK GDPR, including:
-          </p>
-          <ul className="list-disc pl-6 mt-3 space-y-1">
-            <li><strong>Right of access</strong> — obtain confirmation of whether we process your data and a copy of that data</li>
-            <li><strong>Right to rectification</strong> — have inaccurate personal data corrected</li>
-            <li><strong>Right to erasure (&quot;right to be forgotten&quot;)</strong> — have your personal data deleted in certain circumstances</li>
-            <li><strong>Right to restrict processing</strong> — limit how we use your data in certain circumstances</li>
-            <li><strong>Right to data portability</strong> — receive your data in a structured, machine-readable format</li>
-            <li><strong>Right to object</strong> — object to processing based on legitimate interests or for direct marketing</li>
-            <li><strong>Rights related to automated decision-making</strong> — not be subject to solely automated decisions that produce significant effects</li>
-          </ul>
-          <p className="mt-3">
-            <strong>Note regarding automated processing:</strong> Grainline uses automated systems to
-            calculate seller performance metrics and to perform initial content review of listings.
-            However, all consequential decisions (Guild badge approval/revocation, listing rejection,
-            account suspension) include human review. You have the right to request human review of
-            any automated decision that significantly affects you.
+            The Platform is intended for and offered to users in the United States. Grainline does not
+            intentionally offer accounts, marketplace transactions, or shipping to users in the
+            European Union, European Economic Area, United Kingdom, or other non-US jurisdictions.
           </p>
           <p className="mt-3">
-            <strong>Legal basis for processing:</strong> We process your data on the basis of contract
-            performance (to provide the Platform), legal obligation (tax compliance, legal holds), and
-            legitimate interests (fraud prevention, security, analytics). Marketing is processed with
-            your consent.
-          </p>
-          <p className="mt-3">
-            <strong>Data transfers to the US</strong> are covered by Standard Contractual Clauses
-            where required. You also have the right to lodge a complaint with your local data
-            protection supervisory authority.
-          </p>
-          <p className="mt-3">
-            To exercise GDPR rights, contact{" "}
+            If you believe a non-US privacy law applies to Grainline&apos;s processing of your personal
+            information, contact{" "}
             <a href="mailto:privacy@thegrainline.com" className="underline">privacy@thegrainline.com</a>.
+            We will evaluate and respond to the request as required by applicable law.
           </p>
 
           <h3 className="text-base font-semibold mt-6 mb-2">7.5 Additional US State Privacy Rights</h3>
@@ -829,13 +808,13 @@ export default function PrivacyPage() {
         <section id="children">
           <h2 className="text-xl font-semibold mb-4">8. Children&apos;s Privacy</h2>
           <p>
-            The Platform is not directed to children under 13 years of age. We do not knowingly
-            collect personal information from children under 13. If we learn that we have collected
-            personal information from a child under 13, we will delete that information as promptly
-            as possible.
+            The Platform is not intended for anyone under 18 years of age, and Grainline does not
+            offer accounts for minors. We do not knowingly collect personal information from anyone
+            under 18. If we learn that we have collected personal information from a minor, we will
+            delete it as promptly as reasonably possible, subject to legal retention obligations.
           </p>
           <p className="mt-4">
-            If you are a parent or guardian and believe that your child under 13 has provided personal
+            If you are a parent or guardian and believe that your child has provided personal
             information to us, please contact us at{" "}
             <a href="mailto:privacy@thegrainline.com" className="underline">privacy@thegrainline.com</a>{" "}
             and we will take appropriate action.
@@ -879,11 +858,9 @@ export default function PrivacyPage() {
           </p>
           <p className="mt-4">
             <strong>Data breach notification.</strong> In the event of a data breach that affects
-            your personal information, we will notify affected users and applicable regulatory
-            authorities as required by applicable law. Texas law requires notification &quot;as quickly
-            as possible.&quot; California requires notification to the Attorney General within 72 hours
-            if more than 500 residents are affected. We will comply with the most stringent applicable
-            notification timeline in each case.
+            your personal information, we will notify affected people and applicable regulatory
+            authorities as required by the laws that apply to the incident and within the applicable
+            statutory deadlines.
           </p>
         </section>
 
@@ -897,9 +874,9 @@ export default function PrivacyPage() {
             laws may differ from those in your country.
           </p>
           <p className="mt-4">
-            If you access the Platform from outside the United States, you consent to the transfer and
-            processing of your data in the United States. We maintain appropriate safeguards with our
-            service providers as required by applicable law.
+            The Platform is not offered for non-US marketplace use. If Grainline is required to
+            process information subject to a non-US transfer rule, Grainline will use the transfer
+            mechanism and safeguards required by applicable law before offering that processing.
           </p>
         </section>
 
