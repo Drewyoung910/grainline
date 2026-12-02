@@ -141,6 +141,12 @@ export type SentActorOrdinaryMessage = {
   firstResponseSet: boolean;
 };
 
+export type EnqueuedActorConversationMessageEmail = {
+  job: { id: string } | null;
+  created: boolean;
+  outcome: string;
+};
+
 type ConversationRpcRow = ActorConversation;
 
 type MessageRpcRow = {
@@ -709,6 +715,72 @@ export async function claimActorConversationMessageEmail(
     throw new TypeError("message email-claim RPC returned an invalid result");
   }
   return rows[0].claimed;
+}
+
+export async function enqueueActorConversationMessageEmail(
+  userId: string,
+  messageId: string,
+  {
+    recipientEmail,
+    subject,
+    html,
+  }: {
+    recipientEmail: string;
+    subject: string;
+    html: string;
+  },
+  db: ConversationMessageAuthorityClient = prisma,
+): Promise<EnqueuedActorConversationMessageEmail> {
+  const actorId = normalizeDbUserContextUserId(userId);
+  if (
+    !isBoundedAuthorityId(messageId)
+    || recipientEmail !== recipientEmail.trim().toLowerCase()
+    || recipientEmail.length < 3
+    || recipientEmail.length > 254
+    || recipientEmail.indexOf("@") <= 0
+    || typeof subject !== "string"
+    || subject.length > 300
+    || typeof html !== "string"
+    || html.length > 200_000
+  ) {
+    throw new TypeError("message email-outbox RPC input is invalid");
+  }
+
+  const outboxId = randomUUID();
+  const rows = await db.$queryRaw<Array<{
+    jobId: string | null;
+    created: boolean;
+    outcome: string;
+  }>>`
+    SELECT *
+      FROM public.grainline_conversation_enqueue_message_email(
+        ${actorId}::text,
+        ${messageId}::text,
+        ${outboxId}::text,
+        ${recipientEmail}::text,
+        ${subject}::text,
+        ${html}::text
+      )
+  `;
+  const row = rows[0];
+  if (
+    rows.length !== 1
+    || !row
+    || (row.jobId !== null && !isBoundedAuthorityId(row.jobId))
+    || typeof row.created !== "boolean"
+    || typeof row.outcome !== "string"
+    || row.outcome.length < 1
+    || row.outcome.length > 80
+    || (row.created && row.jobId === null)
+    || (row.outcome === "ready") !== (row.jobId !== null)
+  ) {
+    throw new TypeError("message email-outbox RPC returned an invalid row");
+  }
+  return {
+    job: row.jobId === null ? null : { id: row.jobId },
+    created: row.created,
+    outcome: row.outcome,
+  };
 }
 
 export async function exportActorMessages(

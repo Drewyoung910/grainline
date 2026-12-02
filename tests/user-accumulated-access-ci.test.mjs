@@ -133,6 +133,8 @@ const listingDomainActivationMigration =
   "20261102060000_activate_listing_domain_rls";
 const listingDomainFeaturedEligibilityCorrectionMigration =
   "20261201010000_correct_seller_featured_listing_eligibility";
+const directMessageEmailOutboxMigration =
+  "20261201020000_enqueue_direct_message_email_outbox";
 const commissionDomainPreparationMigration =
   "20261113010000_prepare_commission_domain_authorities";
 const commissionDomainActivationMigration =
@@ -976,6 +978,7 @@ test("Listing domain candidates are isolated and restored around historical guar
     listingDomainPreparationMigration,
     listingDomainActivationMigration,
     listingDomainFeaturedEligibilityCorrectionMigration,
+    directMessageEmailOutboxMigration,
   ]) {
     assert.match(isolate, new RegExp(migration));
     assert.match(restore, new RegExp(migration));
@@ -1008,6 +1011,10 @@ test("featured-listing correction stays readable across historical Order release
     restore,
     /SELLER_FEATURED_LISTING_ELIGIBILITY_MIGRATION_PATH=/u,
   );
+  assert.match(isolate, new RegExp(directMessageEmailOutboxMigration));
+  assert.match(isolate, /DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=/u);
+  assert.match(restore, new RegExp(directMessageEmailOutboxMigration));
+  assert.match(restore, /DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=/u);
   assert.ok(workflow.indexOf(isolateName) < workflow.indexOf(testsName));
   assert.ok(workflow.indexOf(testsName) < workflow.indexOf(restoreName));
 });
@@ -1096,6 +1103,9 @@ test("final Production build applies email service after its required email corr
   const emailServiceActivationHold = finalBuild.indexOf(
     'mv "prisma/migrations/$email_service_activation_migration" "$holding/migrations/$email_service_activation_migration"',
   );
+  const directMessageEmailOutboxHold = finalBuild.indexOf(
+    '"prisma/migrations/$direct_message_email_outbox_migration"',
+  );
   const lockOrderRestore = finalBuild.lastIndexOf(
     '"$holding/migrations/$lock_order_correction_migration"',
   );
@@ -1105,16 +1115,26 @@ test("final Production build applies email service after its required email corr
   const emailServiceActivationRestore = finalBuild.lastIndexOf(
     '"$holding/migrations/$email_service_activation_migration"',
   );
+  const caseCorrectionRestore = finalBuild.lastIndexOf(
+    '"$case_holding/migration"',
+  );
+  const directMessageEmailOutboxRestore = finalBuild.lastIndexOf(
+    '"$holding/migrations/$direct_message_email_outbox_migration"',
+  );
 
   assert.ok(emailServiceHold >= 0);
   assert.ok(emailServiceActivationHold >= 0);
+  assert.ok(directMessageEmailOutboxHold >= 0);
   assert.ok(emailServiceHold < fullChain);
   assert.ok(emailServiceActivationHold < fullChain);
+  assert.ok(directMessageEmailOutboxHold < fullChain);
   assert.ok(lockOrderRestore < emailServiceRestore);
   assert.ok(emailServiceRestore < emailServiceActivationRestore);
+  assert.ok(emailServiceActivationRestore < caseCorrectionRestore);
+  assert.ok(caseCorrectionRestore < directMessageEmailOutboxRestore);
   assert.ok(
     finalBuild.indexOf('rmdir "$holding/migrations" "$holding"')
-      > emailServiceActivationRestore,
+      > directMessageEmailOutboxRestore,
   );
   assert.match(
     finalBuild.slice(emailServiceRestore),
@@ -1122,6 +1142,10 @@ test("final Production build applies email service after its required email corr
   );
   assert.match(
     finalBuild.slice(emailServiceActivationRestore),
+    /npx prisma migrate deploy[\s\S]*npm run audit:db-grants/,
+  );
+  assert.match(
+    finalBuild.slice(directMessageEmailOutboxRestore),
     /npx prisma migrate deploy[\s\S]*npm run audit:db-grants/,
   );
 });
@@ -1661,6 +1685,7 @@ test("actual isolation and restoration scripts preserve source bytes while stagi
       listingDomainPreparationMigration,
       listingDomainActivationMigration,
       listingDomainFeaturedEligibilityCorrectionMigration,
+      directMessageEmailOutboxMigration,
     ].map((migration) => `prisma/migrations/${migration}/migration.sql`).filter(
       (relative) => existsSync(path.join(root, relative)),
     );

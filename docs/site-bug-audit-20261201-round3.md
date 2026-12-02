@@ -175,18 +175,28 @@ label. The proof now binds both halves of the boundary: the page must mount the
 receipt form, and the form must retain the pickup action. Runtime behavior is
 unchanged, and the failed long chain was not rerun unchanged.
 
-## Deliberate deferral
+## Durable direct-message email follow-up
 
-Direct-message email still lacks a durable outbox record between message commit
-and provider delivery. That is a confirmed P2, but it is not coupled to the
-read-state/UI fixes above: it needs a transactionally enqueued `new_message`
-outbox classification and worker coverage. Reusing the existing outbox is the
-right next fix; creating another retry framework is not.
+The confirmed direct-message delivery gap is now fixed in the source follow-up
+stacked after PR #783. Ordinary message creation and its optional email intent
+commit in the same transaction. One narrow security-definer authority binds the
+exact sender, recipient, conversation, and ordinary Message; reuses the existing
+legacy-rendered `EmailOutbox`; applies the five-minute conversation throttle;
+and advances the throttle only when a durable job exists. A prompt attempt runs
+after commit, while the existing scheduled worker owns crash and provider-failure
+recovery. The email continues to omit the private message body.
+
+The additive migration classifies `new_message` in the existing optional lane,
+retains the predecessor claim function for migration-first rolling compatibility,
+grants only the new narrow authority to the runtime role, and introduces no new
+queue, source lifecycle, release runner, or table. Historical replay windows now
+hold and restore the source with their existing Listing-tail bundle, and the
+final disposable rebuild applies it after every chronological predecessor.
 
 ## Remaining release gates
 
-1. Push the combined pre-merge corrections and require every workflow to pass
+1. Push the direct-message outbox follow-up and require every workflow to pass
    on the exact final head.
-2. Merge PR #783 only after that exact-head evidence is green.
+2. Merge its PR only after that exact-head evidence is green.
 3. Keep deployment, migration execution, and all Production actions separate
    from this source merge.

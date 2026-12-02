@@ -106,9 +106,25 @@ export const CONVERSATION_MESSAGE_BLOCK_PREPARATION_FUNCTIONS = Object.freeze([
   }),
 ]);
 
+// Direct-message email intent becomes part of the durable outbox only after
+// its additive migration is present. Keep it conditional so historical
+// migration stages retain their exact reviewed authority inventory.
+export const CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS = Object.freeze([
+  Object.freeze({
+    name: "grainline_conversation_enqueue_message_email",
+    signature: "text,text,text,text,text,text",
+    securityDefiner: true,
+    language: "plpgsql",
+    volatility: "v",
+    parallelSafety: "u",
+    runtimeExecute: true,
+  }),
+]);
+
 export function conversationMessageAuthorityFunctionsForState({
   blockPreparationApplied = false,
   blockActivationApplied = false,
+  messageEmailOutboxApplied = false,
 } = {}) {
   const predecessorFunctions = CONVERSATION_MESSAGE_AUTHORITY_FUNCTIONS.map(
     (entry) => (
@@ -125,6 +141,9 @@ export function conversationMessageAuthorityFunctionsForState({
     ...predecessorFunctions,
     ...(blockPreparationApplied
       ? CONVERSATION_MESSAGE_BLOCK_PREPARATION_FUNCTIONS
+      : []),
+    ...(messageEmailOutboxApplied
+      ? CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS
       : []),
   ]);
 }

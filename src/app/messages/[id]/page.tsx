@@ -7,7 +7,9 @@ import { userClerkActor, userClerkGate } from "@/lib/userIdentityAccess";
 import { createNotification } from "@/lib/notifications";
 import { NOTIFICATION_SOURCE_TYPES } from "@/lib/notificationSources";
 import { EMAIL_APP_URL } from "@/lib/emailBaseUrl";
-import { sendNewMessageEmail } from "@/lib/email";
+import { renderNewMessageEmail } from "@/lib/email";
+import { processEmailOutboxJobById } from "@/lib/emailOutbox";
+import { processNewlyEnqueuedEmailOutboxJob } from "@/lib/emailOutboxImmediate";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import MarkReadClient from "@/components/MarkReadClient";
@@ -26,7 +28,7 @@ import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { logServerError } from "@/lib/serverErrorLogger";
 import {
-  claimActorConversationMessageEmail,
+  enqueueActorConversationMessageEmail,
   getActorConversation,
   listLatestActorMessages,
   sendActorOrdinaryMessage,
@@ -205,9 +207,25 @@ export default async function ThreadPage({
       return { ok: false, error: "blocked" };
     }
 
+    let senderEmailName = me.name ?? "Someone";
+    try {
+      const senderShop = await sellerOwnerCore(me.id);
+      senderEmailName = senderShop?.displayName ?? senderEmailName;
+    } catch (error) {
+      // A failed owner projection must not fall back to a maker's private
+      // account name. Keep delivery recoverable with a neutral label.
+      senderEmailName = "Someone";
+      logServerError(error, {
+        source: "message_thread_email_sender_name",
+        level: "warning",
+        extra: { conversationId: id },
+      });
+    }
+
     let committed: {
       recipientId: string;
       notificationMessageId: string;
+      emailOutbox: Awaited<ReturnType<typeof enqueueActorConversationMessageEmail>> | null;
     };
     try {
       committed = await prisma.$transaction(async (tx) => {
@@ -226,9 +244,33 @@ export default async function ThreadPage({
             "ordinary-message write RPC changed the validated recipient",
           );
         }
+        const recipientUser = await userEmailDeliveryRecipient(tx, {
+          userId: recipientId,
+          preferenceKey: "EMAIL_NEW_MESSAGE",
+        });
+        let emailOutbox = null;
+        if (recipientUser) {
+          const renderedEmail = renderNewMessageEmail({
+            recipientEmail: recipientUser.email,
+            recipientName: recipientUser.name ?? "there",
+            senderName: senderEmailName,
+            conversationUrl: new URL(`/messages/${id}`, EMAIL_APP_URL).toString(),
+          });
+          emailOutbox = await enqueueActorConversationMessageEmail(
+            me.id,
+            createdText.messageId,
+            {
+              recipientEmail: renderedEmail.to,
+              subject: renderedEmail.subject,
+              html: renderedEmail.html,
+            },
+            tx,
+          );
+        }
         return {
           recipientId,
           notificationMessageId: createdText.messageId,
+          emailOutbox,
         };
       }, { isolationLevel: "ReadCommitted" });
     } catch (error) {
@@ -245,6 +287,7 @@ export default async function ThreadPage({
     const {
       recipientId: committedRecipientId,
       notificationMessageId: committedNotificationMessageId,
+      emailOutbox: committedEmailOutbox,
     } = committed;
 
     // Notify recipient
@@ -259,36 +302,13 @@ export default async function ThreadPage({
       sourceId: committedNotificationMessageId,
     });
 
-    // Email notification for new message (fire-and-forget, 5-min atomic throttle)
-    try {
-      const recipientUser = await userEmailDeliveryRecipient(prisma, {
-        userId: committedRecipientId,
-        preferenceKey: "EMAIL_NEW_MESSAGE",
-      });
-      if (recipientUser) {
-        const emailClaim = await claimActorConversationMessageEmail(
-          me.id,
-          committedNotificationMessageId,
-        );
-        if (emailClaim) {
-          // The thread shows a maker's shop name, so the email should not expose
-          // their personal one.
-          const senderShop = await sellerOwnerCore(me.id);
-          await sendNewMessageEmail({
-            recipientEmail: recipientUser.email,
-            recipientName: recipientUser.name ?? "there",
-            senderName: senderShop?.displayName ?? me.name ?? "Someone",
-            messagePreview: truncateText(body, 200),
-            conversationUrl: new URL(`/messages/${id}`, EMAIL_APP_URL).toString(),
-          });
-        }
-      }
-    } catch (e) {
-      logServerError(e, {
-        source: "message_thread_email",
-        level: "warning",
-        extra: { conversationId: id, recipientId: committedRecipientId },
-      });
+    // The durable row committed with the Message. This prompt attempt may fail
+    // or the process may exit; the scheduled outbox worker will retry it.
+    if (committedEmailOutbox) {
+      await processNewlyEnqueuedEmailOutboxJob(
+        committedEmailOutbox,
+        processEmailOutboxJobById,
+      );
     }
 
     return { ok: true };

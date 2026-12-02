@@ -22,6 +22,7 @@ describe("Conversation and Message application authority conversion", () => {
       "grainline_message_send_ordinary",
       "grainline_conversation_set_archived",
       "grainline_conversation_claim_message_email",
+      "grainline_conversation_enqueue_message_email",
     ]) {
       assert.match(helper, new RegExp(`public\\.${functionName}`));
     }
@@ -79,7 +80,7 @@ describe("Conversation and Message application authority conversion", () => {
     assert.match(helper, /return rows\.reverse\(\)/);
   });
 
-  it("routes ordinary sends, archive state, and email claims through fixed actor-bound operations", () => {
+  it("routes ordinary sends, archive state, and durable email intent through fixed actor-bound operations", () => {
     const helper = source("src/lib/conversationMessageAuthority.ts");
     const page = source("src/app/messages/[id]/page.tsx");
 
@@ -94,7 +95,8 @@ describe("Conversation and Message application authority conversion", () => {
     assert.match(page, /isolationLevel: "ReadCommitted"/);
     assert.match(page, /getPrismaRawSqlState\(error\)/);
     assert.match(page, /sqlState === "40001"/);
-    assert.match(page, /claimActorConversationMessageEmail\(\s*me\.id,\s*committedNotificationMessageId/s);
+    assert.match(page, /enqueueActorConversationMessageEmail\(\s*me\.id,\s*createdText\.messageId,[\s\S]*tx,/);
+    assert.match(page, /processNewlyEnqueuedEmailOutboxJob\(\s*committedEmailOutbox,\s*processEmailOutboxJobById/s);
     assert.equal(
       (page.match(/setActorConversationArchived\(me\.id, id, (?:true|false)\)/g) ?? []).length,
       2,
@@ -107,6 +109,7 @@ describe("Conversation and Message application authority conversion", () => {
     assert.match(page, /ordinary-message write RPC changed the validated recipient/);
     assert.match(helper, /public\.grainline_conversation_set_archived/);
     assert.match(helper, /public\.grainline_conversation_claim_message_email/);
+    assert.match(helper, /public\.grainline_conversation_enqueue_message_email/);
   });
 
   it("moves unread counting behind the visible-thread recipient projection", () => {

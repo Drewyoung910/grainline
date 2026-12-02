@@ -47,6 +47,7 @@ export const EMAIL_OUTBOX_TEMPLATE_NAMES = [
   "first_listing_congrats",
   "first_sale_congrats",
   "followed_maker_new_listing",
+  "new_message",
   "order_confirmed_buyer",
   "order_confirmed_seller",
   "order_shipped",

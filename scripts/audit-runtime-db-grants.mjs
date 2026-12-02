@@ -3307,6 +3307,7 @@ export function collectConversationMessageFunctionIssues(
   const expectedFunctions = conversationMessageAuthorityFunctionsForState({
     blockPreparationApplied: Boolean(inventory.blockPreparationApplied),
     blockActivationApplied: blockRlsActivationExpected(inventory),
+    messageEmailOutboxApplied: Boolean(inventory.messageEmailOutboxApplied),
   }).flatMap(
     (entry) => {
       if (entry.name !== "grainline_message_redact_for_account_deletion") {
@@ -4484,6 +4485,9 @@ export async function auditLiveDatabase({
     followRlsActivationApplied: followRlsActivation.applied,
     blockPreparationApplied: blockPreparation.applied,
     blockRlsActivationApplied: blockRlsActivation.applied,
+    messageEmailOutboxApplied: inventory.functions.includes(
+      "grainline_conversation_enqueue_message_email",
+    ),
     userReportRlsActivationApplied: userReportRlsActivation.applied,
     sellerFaqRlsActivationApplied: sellerFaqRlsActivation.applied,
     listingDomainRlsActivationApplied: listingDomainRlsActivation.applied,
@@ -5145,6 +5149,9 @@ export async function auditLiveDatabase({
     conversationMessageAuthorityFunctionsForState({
       blockPreparationApplied: blockPreparation.applied,
       blockActivationApplied: blockRlsActivation.applied,
+      messageEmailOutboxApplied: inventory.functions.includes(
+        "grainline_conversation_enqueue_message_email",
+      ),
     }).map((entry) => entry.name),
   );
   if (

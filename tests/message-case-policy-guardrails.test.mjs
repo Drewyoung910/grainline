@@ -135,9 +135,8 @@ describe("message and case policy guardrails", () => {
     assert.match(pairCore, /FROM public\."Block" AS block/);
     assert.match(ordinaryFunction, /"recipientId" := CASE/);
     assert.match(threadPage, /createdText\.recipientId !== recipientId/);
-    assert.match(threadPage, /userId: committedRecipientId/);
-    assert.match(threadPage, /userEmailDeliveryRecipient\(prisma, \{[\s\S]*userId: committedRecipientId,[\s\S]*preferenceKey: "EMAIL_NEW_MESSAGE"/);
-    assert.match(threadPage, /recipientEmail: recipientUser\.email/);
+    assert.match(threadPage, /userEmailDeliveryRecipient\(tx, \{[\s\S]*userId: recipientId,[\s\S]*preferenceKey: "EMAIL_NEW_MESSAGE"/);
+    assert.match(threadPage, /enqueueActorConversationMessageEmail\([\s\S]*createdText\.messageId[\s\S]*recipientEmail: renderedEmail\.to[\s\S]*tx,/);
   });
 
   it("cuts off public ordinary-message attachments at every new-write boundary", () => {

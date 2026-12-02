@@ -4663,7 +4663,7 @@ GRANT EXECUTE ON FUNCTION public.grainline_notification_prune_unread_batch() TO 
 
 -- Conversation/Message authority preparation may be absent before its
 -- reviewed migration. When present, converge all function ACLs:
--- six generic helper cores stay owner-only and the 21 fixed projections /
+-- six generic helper cores stay owner-only and the 22 fixed projections /
 -- operations are runtime-callable. Paired table-grant convergence is handled
 -- above once exact RLS activation is detected.
 WITH conversation_message_authority(function_signature) AS (
@@ -4687,6 +4687,7 @@ WITH conversation_message_authority(function_signature) AS (
     ('public."grainline_conversation_set_archived"(text, text, boolean)'),
     ('public."grainline_message_mark_read"(text, text)'),
     ('public."grainline_conversation_claim_message_email"(text, text)'),
+    ('public."grainline_conversation_enqueue_message_email"(text, text, text, text, text, text)'),
     ('public."grainline_message_send_custom_request"(text, text, text, text, text, text, integer, text, text)'),
     ('public."grainline_message_create_commission_interest"(text, text, text, text, text)'),
     ('public."grainline_message_send_custom_order_ready"(text, text, text)'),
@@ -4725,6 +4726,7 @@ WITH conversation_message_authority(function_signature) AS (
     ('public."grainline_conversation_set_archived"(text, text, boolean)'),
     ('public."grainline_message_mark_read"(text, text)'),
     ('public."grainline_conversation_claim_message_email"(text, text)'),
+    ('public."grainline_conversation_enqueue_message_email"(text, text, text, text, text, text)'),
     ('public."grainline_message_send_custom_request"(text, text, text, text, text, text, integer, text, text)'),
     ('public."grainline_message_create_commission_interest"(text, text, text, text, text)'),
     ('public."grainline_message_send_custom_order_ready"(text, text, text)'),
@@ -4761,6 +4763,7 @@ WITH conversation_message_public_authority(function_signature) AS (
     ('public."grainline_conversation_set_archived"(text, text, boolean)'),
     ('public."grainline_message_mark_read"(text, text)'),
     ('public."grainline_conversation_claim_message_email"(text, text)'),
+    ('public."grainline_conversation_enqueue_message_email"(text, text, text, text, text, text)'),
     ('public."grainline_message_send_custom_request"(text, text, text, text, text, text, integer, text, text)'),
     ('public."grainline_message_create_commission_interest"(text, text, text, text, text)'),
     ('public."grainline_message_send_custom_order_ready"(text, text, text)'),

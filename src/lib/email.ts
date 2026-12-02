@@ -1161,11 +1161,10 @@ export function renderSellerBroadcastEmail(opts: {
   };
 }
 
-export async function sendNewMessageEmail(opts: {
+export function renderNewMessageEmail(opts: {
   recipientEmail: string;
   recipientName: string;
   senderName: string;
-  messagePreview: string;
   conversationUrl: string;
 }) {
   const { recipientEmail, recipientName, senderName, conversationUrl } = opts;
@@ -1178,12 +1177,18 @@ export async function sendNewMessageEmail(opts: {
     ${btn("View Conversation", conversationUrl)}
   `;
 
-  await send(
-    recipientEmail,
-    `New message from ${safeSubject(sender)} on Grainline`,
-    baseTemplate("New Message", body),
-    { preferenceKey: "EMAIL_NEW_MESSAGE" },
-  );
+  return {
+    to: recipientEmail,
+    subject: `New message from ${safeSubject(sender)} on Grainline`,
+    html: baseTemplate("New Message", body),
+  };
+}
+
+export async function sendNewMessageEmail(opts: Parameters<typeof renderNewMessageEmail>[0]) {
+  const email = renderNewMessageEmail(opts);
+  await send(email.to, email.subject, email.html, {
+    preferenceKey: "EMAIL_NEW_MESSAGE",
+  });
 }
 
 export async function sendNewReviewEmail(opts: {
