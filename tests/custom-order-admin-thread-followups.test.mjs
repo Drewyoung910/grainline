@@ -6,6 +6,10 @@ function source(path) {
   return readFileSync(path, "utf8");
 }
 
+const directMessageEmailOutboxMigrationPath =
+  process.env.DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH
+  ?? "prisma/migrations/20261201020000_enqueue_direct_message_email_outbox/migration.sql";
+
 describe("custom-order and staff-thread audit follow-ups", () => {
   it("sends custom-order ready links from every successful activation path", () => {
     const helper = source("src/lib/customOrderReadyLink.ts");
@@ -119,7 +123,7 @@ describe("custom-order and staff-thread audit follow-ups", () => {
     assert.match(threadPage, /if \(me\.banned \|\| me\.deletedAt\) return \{ ok: false \};/);
   });
 
-  it("rejects empty thread messages before bumping conversations and captures email failures", () => {
+  it("rejects empty thread messages before writes and keeps email recovery durable", () => {
     const threadPage = source("src/app/messages/[id]/page.tsx");
 
     assert.match(threadPage, /if \(!body\) \{/);
@@ -134,31 +138,36 @@ describe("custom-order and staff-thread audit follow-ups", () => {
         threadPage.indexOf("const createdText = await sendActorOrdinaryMessage"),
       "empty message guard should run before fixed message/thread writes",
     );
-    assert.match(threadPage, /source: "message_thread_email"/);
-    assert.match(threadPage, /extra: \{ conversationId: id, recipientId: committedRecipientId \}/);
+    assert.match(threadPage, /source: "message_thread_email_sender_name"/);
+    assert.match(threadPage, /processNewlyEnqueuedEmailOutboxJob\(\s*committedEmailOutbox,\s*processEmailOutboxJobById/s);
+    assert.doesNotMatch(threadPage, /await sendNewMessageEmail/);
   });
 
   it("atomically throttles new-message email notifications per conversation", () => {
     const schema = source("prisma/schema.prisma");
     const threadPage = source("src/app/messages/[id]/page.tsx");
     const authority = source("src/lib/conversationMessageAuthority.ts");
-    const serviceSql = source("docs/rls-drafts/conversation-message-service-authority.sql");
-    const emailFunction = serviceSql.slice(
-      serviceSql.indexOf("CREATE OR REPLACE FUNCTION public.grainline_conversation_claim_message_email"),
-      serviceSql.indexOf("CREATE OR REPLACE FUNCTION public.grainline_message_send_custom_request"),
+    const migration = source(directMessageEmailOutboxMigrationPath);
+    const emailFunction = migration.slice(
+      migration.indexOf("CREATE OR REPLACE FUNCTION public.grainline_conversation_enqueue_message_email"),
+      migration.indexOf("REVOKE ALL ON FUNCTION", migration.indexOf("CREATE OR REPLACE FUNCTION public.grainline_conversation_enqueue_message_email")),
     );
 
     assert.match(schema, /lastMessageEmailSentAt\s+DateTime\?/);
     assert.doesNotMatch(threadPage, /const recentReply = await prisma\.message\.findFirst/);
-    assert.match(threadPage, /claimActorConversationMessageEmail\(\s*me\.id,\s*committedNotificationMessageId/s);
-    assert.match(threadPage, /if \(emailClaim\) \{/);
-    assert.match(authority, /public\.grainline_conversation_claim_message_email/);
+    assert.match(threadPage, /enqueueActorConversationMessageEmail\(\s*me\.id,\s*createdText\.messageId/s);
+    assert.match(authority, /public\.grainline_conversation_enqueue_message_email/);
     assert.match(emailFunction, /message\."senderId" = p_actor_id/);
     assert.match(emailFunction, /source_message\."createdAt" - interval '5 minutes'/);
+    assert.match(emailFunction, /grainline_email_outbox_enqueue_legacy/);
+    assert.match(emailFunction, /IF enqueue_result\."jobId" IS NOT NULL THEN[\s\S]*SET "lastMessageEmailSentAt" = source_message\."createdAt"/);
+    const enqueueCall = threadPage.indexOf(
+      "emailOutbox = await enqueueActorConversationMessageEmail",
+    );
     assert.ok(
-      threadPage.indexOf("const emailClaim = await claimActorConversationMessageEmail") <
-        threadPage.indexOf("await sendNewMessageEmail"),
-      "email send should only happen after the atomic throttle claim succeeds",
+      enqueueCall >= 0
+        && enqueueCall < threadPage.indexOf("processNewlyEnqueuedEmailOutboxJob", enqueueCall),
+      "the durable intent must commit before the immediate provider attempt",
     );
   });
 

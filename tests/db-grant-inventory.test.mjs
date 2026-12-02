@@ -9,6 +9,7 @@ import { USER_AUTHORITY_FUNCTIONS, USER_AUTHORITY_GROUPS } from "../scripts/user
 import {
   CONVERSATION_MESSAGE_AUTHORITY_FUNCTIONS,
   CONVERSATION_MESSAGE_BLOCK_PREPARATION_FUNCTIONS,
+  CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS,
   CONVERSATION_MESSAGE_PRIVATE_FUNCTION_NAMES,
 } from "../scripts/conversation-message-authority-catalog.mjs";
 import {
@@ -528,6 +529,8 @@ const {
   EMAIL_PROVIDER_DELETION_FENCE_MIGRATION_SHA256,
   EMAIL_PROVIDER_ELIGIBILITY_FENCE_MIGRATION,
   EMAIL_PROVIDER_ELIGIBILITY_FENCE_MIGRATION_SHA256,
+  DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION,
+  DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256,
   EMAIL_SERVICE_PREPARATION_MIGRATION,
   EMAIL_SERVICE_PREPARATION_MIGRATION_SHA256,
   EMAIL_SERVICE_PREPARATION_NEW_FUNCTION_NAMES,
@@ -684,6 +687,7 @@ const {
   readEmailDeliveryLedgerPreparationState,
   readEmailProviderDeletionFenceState,
   readEmailProviderEligibilityFenceState,
+  readDirectMessageEmailOutboxState,
   readEmailServicePreparationState,
   readSellerProfileDeauthorizeCompatState,
   readSellerProfilePrivatePreparationState,
@@ -701,6 +705,7 @@ const {
   withAppliedAccountDeletionAuthority,
   withAppliedEmailDeliveryAuthority,
   withAppliedEmailServicePreparation,
+  withAppliedDirectMessageEmailOutboxAuthority,
   withAppliedListingDomainPreparation,
   withAppliedSellerProfileCallerAuthority,
   withAppliedSellerProfilePrivateInvariants,
@@ -2423,6 +2428,92 @@ describe("database grant inventory guardrails", () => {
     assert.equal(applied.emailServicePreparationApplied, true);
   });
 
+  it("derives direct-message email authority from the exact live migration ledger", async (context) => {
+    if (
+      typeof withAppliedDirectMessageEmailOutboxAuthority !== "function"
+      || typeof readDirectMessageEmailOutboxState !== "function"
+      || typeof DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION !== "string"
+      || typeof DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256 !== "string"
+    ) {
+      context.skip("requires the direct-message email outbox grant-audit generation");
+      return;
+    }
+    const functionName = "grainline_conversation_enqueue_message_email";
+    const sourceInventory = {
+      functions: ["grainline_existing_function", functionName],
+    };
+    const pending = withAppliedDirectMessageEmailOutboxAuthority(
+      sourceInventory,
+      false,
+    );
+    assert.deepEqual(pending.functions, ["grainline_existing_function"]);
+    assert.equal(pending.messageEmailOutboxApplied, false);
+
+    const applied = withAppliedDirectMessageEmailOutboxAuthority(
+      sourceInventory,
+      true,
+    );
+    assert.deepEqual(applied.functions, [
+      "grainline_existing_function",
+      functionName,
+    ].sort((left, right) => left.localeCompare(right)));
+    assert.equal(applied.messageEmailOutboxApplied, true);
+
+    const exactClient = {
+      queryCount: 0,
+      async query(sql, parameters) {
+        this.queryCount += 1;
+        if (this.queryCount === 1) {
+          return { rows: [{ migration_table: "_prisma_migrations" }] };
+        }
+        assert.match(sql, /FROM public\._prisma_migrations/u);
+        assert.deepEqual(parameters, [DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION]);
+        return {
+          rows: [{
+            migration_name: DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION,
+            checksum: DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256,
+            finished_at: new Date("2026-12-01T00:00:00Z"),
+            rolled_back_at: null,
+            applied_steps_count: "1",
+          }],
+        };
+      },
+    };
+    assert.deepEqual(
+      await readDirectMessageEmailOutboxState(exactClient),
+      { applied: true, issues: [] },
+    );
+
+    const stateClient = (rows) => ({
+      queryCount: 0,
+      async query() {
+        this.queryCount += 1;
+        return this.queryCount === 1
+          ? { rows: [{ migration_table: "_prisma_migrations" }] }
+          : { rows };
+      },
+    });
+    assert.deepEqual(
+      await readDirectMessageEmailOutboxState(stateClient([])),
+      { applied: false, issues: [] },
+    );
+    assert.deepEqual(
+      await readDirectMessageEmailOutboxState(stateClient([{
+        migration_name: DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION,
+        checksum: "drifted",
+        finished_at: new Date("2026-12-01T00:00:00Z"),
+        rolled_back_at: null,
+        applied_steps_count: "1",
+      }])),
+      {
+        applied: false,
+        issues: [
+          "direct-message email outbox migration ledger is partial or drifted",
+        ],
+      },
+    );
+  });
+
   it("derives Listing functions from the exact preparation ledger state", (context) => {
     if (
       typeof withAppliedListingDomainPreparation !== "function"
@@ -3735,6 +3826,9 @@ describe("database grant inventory guardrails", () => {
     const blockPreparedRows = CONVERSATION_MESSAGE_BLOCK_PREPARATION_FUNCTIONS.map(
       (entry) => functionRow(entry),
     );
+    const messageEmailOutboxRows = CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS.map(
+      (entry) => functionRow(entry),
+    );
     const redactionEntry = CONVERSATION_MESSAGE_AUTHORITY_FUNCTIONS.find(
       (entry) => entry.name === "grainline_message_redact_for_account_deletion",
     );
@@ -3768,6 +3862,21 @@ describe("database grant inventory guardrails", () => {
       ),
       [],
     );
+    const messageEmailOutboxAware = source(
+      "scripts/audit-runtime-db-grants.mjs",
+    ).includes("messageEmailOutboxApplied");
+    if (messageEmailOutboxAware) {
+      assert.deepEqual(
+        collectConversationMessageFunctionIssues(
+          [...exactRows, ...messageEmailOutboxRows],
+          runtimeRole,
+          migrationRole,
+          { messageEmailOutboxApplied: true },
+        ),
+        [],
+        "the applied direct-message outbox migration adds its one narrow authority",
+      );
+    }
     const emailRollbackAware = source(
       "scripts/audit-runtime-db-grants.mjs",
     ).includes("emailServicePredecessorHelperRequired");
@@ -4337,6 +4446,13 @@ describe("database grant inventory guardrails", () => {
     );
     const adminAuditLogActivationPresent = existsSync(
       "prisma/migrations/20261102020000_activate_admin_audit_log_rls/migration.sql",
+    );
+    const directMessageEmailOutboxMigrationPath =
+      "prisma/migrations/20261201020000_enqueue_direct_message_email_outbox/migration.sql";
+    const directMessageEmailOutboxMigrationPresent = existsSync(
+      directMessageEmailOutboxMigrationPath,
+    ) && source(directMessageEmailOutboxMigrationPath).includes(
+      "CREATE OR REPLACE FUNCTION public.grainline_conversation_enqueue_message_email(",
     );
     const sellerProfilePrivateForceMigrationPresent = existsSync(
       "prisma/migrations/20261015120000_force_seller_profile_private_rls/migration.sql",
@@ -4913,6 +5029,9 @@ describe("database grant inventory guardrails", () => {
       ...(emailDeliveryLedgerPrepared
         ? EMAIL_DELIVERY_LEDGER_FUNCTION_NAMES
         : []),
+      ...(directMessageEmailOutboxMigrationPresent && !emailDeliveryLedgerPrepared
+        ? ["grainline_email_outbox_effective_lane"]
+        : []),
       ...(emailProviderDeletionFencePrepared
         ? EMAIL_PROVIDER_DELETION_FENCE_FUNCTION_NAMES
         : []),
@@ -4933,6 +5052,9 @@ describe("database grant inventory guardrails", () => {
         : []),
       ...(blockAuthorityPrepared
         ? CONVERSATION_MESSAGE_BLOCK_PREPARATION_FUNCTIONS.map((entry) => entry.name)
+        : []),
+      ...(directMessageEmailOutboxMigrationPresent
+        ? CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS.map((entry) => entry.name)
         : []),
       ...(sellerProfilePublicCandidatePresent
         ? SELLER_PROFILE_PUBLIC_CANDIDATE_FUNCTION_NAMES
@@ -5064,6 +5186,9 @@ describe("database grant inventory guardrails", () => {
         + (userUnsubscribeOptionalPreferencesCorrectionPresent ? 1 : 0)
         + userAuthorityFunctions.length
         + (conversationMessageAuthorityPrepared ? 25 : 0)
+        + (directMessageEmailOutboxMigrationPresent
+          ? 1 + Number(!emailDeliveryLedgerPrepared)
+          : 0)
         + (caseRlsActivationExpected(inventory) ? 3 : 0)
         + (stripeWebhookEventRlsActivationExpected(inventory) ? 1 : 0)
         + (clerkWebhookEventRlsActivationExpected(inventory) ? 1 : 0)
@@ -5180,6 +5305,9 @@ describe("database grant inventory guardrails", () => {
         : []),
       ...(emailDeliveryLedgerPrepared
         ? EMAIL_DELIVERY_LEDGER_FUNCTION_NAMES
+        : []),
+      ...(directMessageEmailOutboxMigrationPresent && !emailDeliveryLedgerPrepared
+        ? ["grainline_email_outbox_effective_lane"]
         : []),
       ...(emailProviderDeletionFencePrepared
         ? EMAIL_PROVIDER_DELETION_FENCE_NEW_FUNCTION_NAMES
@@ -5460,6 +5588,9 @@ describe("database grant inventory guardrails", () => {
         ...(blockAuthorityPrepared
           ? CONVERSATION_MESSAGE_BLOCK_PREPARATION_FUNCTIONS
           : []),
+        ...(directMessageEmailOutboxMigrationPresent
+          ? CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS
+          : []),
       ]) {
         assert.equal(
           inventory.publicRevokes.some((statement) => (
@@ -5727,11 +5858,11 @@ describe("database grant inventory guardrails", () => {
     assert.ok(start >= 0 && end > start);
     const stagedProof = workflow.slice(start, end);
     const auditMatches = stagedProof.match(/npm run audit:db-grants/g) ?? [];
-    assert.equal(auditMatches.length, 9);
+    assert.equal(auditMatches.length, 10);
     const combinedStaffStageMatches = stagedProof.match(
       /--staff-read-stage=order-user-combined/g,
     ) ?? [];
-    assert.equal(combinedStaffStageMatches.length, 9);
+    assert.equal(combinedStaffStageMatches.length, 10);
     const preparationAudit = stagedProof.indexOf("npm run audit:db-grants");
     const runtimeConvergence = stagedProof.indexOf(
       "--file=scripts/provision-runtime-db-role.sql",
@@ -5822,6 +5953,17 @@ describe("database grant inventory guardrails", () => {
       "npx prisma migrate deploy",
       proveCaseCorrection,
     );
+    const caseCorrectionAudit = stagedProof.indexOf(
+      "npm run audit:db-grants",
+      applyCaseCorrection,
+    );
+    const restoreDirectMessageEmailOutbox = stagedProof.indexOf(
+      '"$holding/migrations/$direct_message_email_outbox_migration" \\\n            "prisma/migrations/$direct_message_email_outbox_migration"',
+    );
+    const applyDirectMessageEmailOutbox = stagedProof.indexOf(
+      "npx prisma migrate deploy",
+      restoreDirectMessageEmailOutbox,
+    );
     const finalAudit = stagedProof.lastIndexOf("npm run audit:db-grants");
     assert.ok(runtimeConvergence >= 0 && runtimeConvergence < preparationAudit);
     assert.ok(staffConvergence >= 0 && staffConvergence < preparationAudit);
@@ -5857,7 +5999,10 @@ describe("database grant inventory guardrails", () => {
       && applyAdminAuditLog < restoreCaseCorrection
       && restoreCaseCorrection < proveCaseCorrection
       && proveCaseCorrection < applyCaseCorrection
-      && applyCaseCorrection < finalAudit,
+      && applyCaseCorrection < caseCorrectionAudit
+      && caseCorrectionAudit < restoreDirectMessageEmailOutbox
+      && restoreDirectMessageEmailOutbox < applyDirectMessageEmailOutbox
+      && applyDirectMessageEmailOutbox < finalAudit,
     );
   });
 
@@ -6651,8 +6796,26 @@ describe("database grant inventory guardrails", () => {
   it("executes live grant-audit catalog checks against synthetic Postgres roles", { skip: auditIntegrationSkipReason() }, async () => {
     await withAuditFixture({ tableName: "SavedSearch" }, async ({ auditClient, databaseName, inventory, migrationRole, runtimeRole }) => {
       await assertGrantAuditConnectionMatches(auditClient, databaseName, migrationRole);
+      const sourceAheadInventory = {
+        ...inventory,
+        functions: [
+          ...inventory.functions,
+          "grainline_conversation_enqueue_message_email",
+        ],
+      };
+      const auditInventory = (
+        typeof readDirectMessageEmailOutboxState === "function"
+        && typeof withAppliedDirectMessageEmailOutboxAuthority === "function"
+      )
+        ? sourceAheadInventory
+        : inventory;
       assert.deepEqual(
-        await auditLiveDatabase({ client: auditClient, runtimeRole, migrationRole, inventory }),
+        await auditLiveDatabase({
+          client: auditClient,
+          runtimeRole,
+          migrationRole,
+          inventory: auditInventory,
+        }),
         [],
       );
       assert.deepEqual(await readSavedSearchCatalogState(auditClient), {
@@ -7658,13 +7821,17 @@ describe("database grant inventory guardrails", () => {
       /WITH conversation_message_public_authority\(function_signature\) AS \(\s+VALUES([\s\S]*?)\n\)\nSELECT format/,
     );
     assert.ok(conversationMessagePublicCatalog);
+    const messageEmailOutboxProvisioningPresent = provision.includes(
+      'public."grainline_conversation_enqueue_message_email"(text, text, text, text, text, text)',
+    );
     assert.equal(
       (
         conversationMessagePublicCatalog[1].match(
           /\('public\."grainline_[^"]+"\(/g,
         ) ?? []
       ).length,
-      typeof readBlockPreparationState === "function" ? 21 : 19,
+      (typeof readBlockPreparationState === "function" ? 21 : 19)
+        + (messageEmailOutboxProvisioningPresent ? 1 : 0),
     );
     const savedSearchGrantIndex = provision.indexOf('public."SavedSearch",');
     const savedSearchUpdateRevokeIndex = provision.indexOf(

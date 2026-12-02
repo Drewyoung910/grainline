@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import {
   CONVERSATION_MESSAGE_AUTHORITY_FUNCTIONS,
   CONVERSATION_MESSAGE_BLOCK_PREPARATION_FUNCTIONS,
+  CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS,
   CONVERSATION_MESSAGE_PRIVATE_FUNCTION_NAMES,
   CONVERSATION_MESSAGE_RECIPIENT_FUNCTIONS,
   CONVERSATION_MESSAGE_SERVICE_FUNCTIONS,
@@ -258,6 +259,13 @@ describe("Conversation and Message functions-only authority candidate", () => {
         (entry) => entry.runtimeExecute,
       ).length;
     assert.equal(predecessorPublicCount, 19);
+    assert.equal(CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS.length, 1);
+    for (const entry of CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS) {
+      assert.match(
+        publicCatalog[1],
+        new RegExp(`\\('public\\."${entry.name}"\\(`),
+      );
+    }
     assert.equal(
       (
         publicCatalog[1].match(
@@ -265,7 +273,8 @@ describe("Conversation and Message functions-only authority candidate", () => {
         ) ?? []
       ).length,
       predecessorPublicCount
-        + CONVERSATION_MESSAGE_BLOCK_PREPARATION_FUNCTIONS.length,
+        + CONVERSATION_MESSAGE_BLOCK_PREPARATION_FUNCTIONS.length
+        + CONVERSATION_MESSAGE_EMAIL_OUTBOX_FUNCTIONS.length,
     );
   });
 });

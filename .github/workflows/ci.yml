@@ -109,6 +109,11 @@ jobs:
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
       - name: Prove pending-order Case eligibility correction source package
         run: node --test tests/pending-order-case-eligibility-postgres.test.mjs
+      - name: Prove direct-message durable email source package
+        run: >-
+          node --test
+          tests/direct-message-email-outbox.test.mjs
+          tests/direct-message-email-outbox-postgres.test.mjs
       - name: Isolate pending-order Case correction from historical release guards
         shell: bash
         run: |
@@ -1890,6 +1895,7 @@ jobs:
           preparation=20261102050000_prepare_listing_domain_authorities
           activation=20261102060000_activate_listing_domain_rls
           featured_eligibility_correction=20261201010000_correct_seller_featured_listing_eligibility
+          direct_message_email_outbox=20261201020000_enqueue_direct_message_email_outbox
           mkdir -p "$holding/migrations"
           mv "prisma/migrations/$preparation" "$holding/migrations/$preparation"
           echo "LISTING_DOMAIN_PREPARATION_MIGRATION_PATH=$holding/migrations/$preparation/migration.sql" >> "$GITHUB_ENV"
@@ -1902,6 +1908,10 @@ jobs:
             "prisma/migrations/$featured_eligibility_correction" \
             "$holding/migrations/$featured_eligibility_correction"
           echo "SELLER_FEATURED_LISTING_ELIGIBILITY_MIGRATION_PATH=$holding/migrations/$featured_eligibility_correction/migration.sql" >> "$GITHUB_ENV"
+          mv \
+            "prisma/migrations/$direct_message_email_outbox" \
+            "$holding/migrations/$direct_message_email_outbox"
+          echo "DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=$holding/migrations/$direct_message_email_outbox/migration.sql" >> "$GITHUB_ENV"
       - name: Verify compatible Order checkout receipt authority release
         run: npm run audit:order-checkout-receipt-authority-release
       - name: Isolate Order checkout receipt authority until snapshot correction passes
@@ -3422,6 +3432,7 @@ jobs:
           preparation=20261102050000_prepare_listing_domain_authorities
           activation=20261102060000_activate_listing_domain_rls
           featured_eligibility_correction=20261201010000_correct_seller_featured_listing_eligibility
+          direct_message_email_outbox=20261201020000_enqueue_direct_message_email_outbox
           mv "$holding/migrations/$preparation" "prisma/migrations/$preparation"
           if [[ -d "$holding/migrations/$activation" ]]
           then
@@ -3430,10 +3441,14 @@ jobs:
           mv \
             "$holding/migrations/$featured_eligibility_correction" \
             "prisma/migrations/$featured_eligibility_correction"
+          mv \
+            "$holding/migrations/$direct_message_email_outbox" \
+            "prisma/migrations/$direct_message_email_outbox"
           rmdir "$holding/migrations" "$holding"
           echo "LISTING_DOMAIN_PREPARATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
           echo "LISTING_DOMAIN_RLS_ACTIVATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
           echo "SELLER_FEATURED_LISTING_ELIGIBILITY_MIGRATION_PATH=" >> "$GITHUB_ENV"
+          echo "DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore and prove the reviewed successors
         shell: bash
         run: |
@@ -5443,6 +5458,7 @@ jobs:
           preparation=20261102050000_prepare_listing_domain_authorities
           activation=20261102060000_activate_listing_domain_rls
           featured_eligibility_correction=20261201010000_correct_seller_featured_listing_eligibility
+          direct_message_email_outbox=20261201020000_enqueue_direct_message_email_outbox
           mkdir -p "$holding/migrations"
           mv "prisma/migrations/$preparation" "$holding/migrations/$preparation"
           echo "LISTING_DOMAIN_PREPARATION_MIGRATION_PATH=$holding/migrations/$preparation/migration.sql" >> "$GITHUB_ENV"
@@ -5454,6 +5470,10 @@ jobs:
           mv \
             "prisma/migrations/$featured_eligibility_correction" \
             "$holding/migrations/$featured_eligibility_correction"
+          mv \
+            "prisma/migrations/$direct_message_email_outbox" \
+            "$holding/migrations/$direct_message_email_outbox"
+          echo "DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=$holding/migrations/$direct_message_email_outbox/migration.sql" >> "$GITHUB_ENV"
       - name: Prepare SellerProfile public predecessor schema for historical audit replay
         shell: bash
         run: |
@@ -7263,6 +7283,7 @@ jobs:
           preparation=20261102050000_prepare_listing_domain_authorities
           activation=20261102060000_activate_listing_domain_rls
           featured_eligibility_correction=20261201010000_correct_seller_featured_listing_eligibility
+          direct_message_email_outbox=20261201020000_enqueue_direct_message_email_outbox
           mv "$holding/migrations/$preparation" "prisma/migrations/$preparation"
           if [[ -d "$holding/migrations/$activation" ]]
           then
@@ -7271,9 +7292,13 @@ jobs:
           mv \
             "$holding/migrations/$featured_eligibility_correction" \
             "prisma/migrations/$featured_eligibility_correction"
+          mv \
+            "$holding/migrations/$direct_message_email_outbox" \
+            "prisma/migrations/$direct_message_email_outbox"
           rmdir "$holding/migrations" "$holding"
           echo "LISTING_DOMAIN_PREPARATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
           echo "LISTING_DOMAIN_RLS_ACTIVATION_MIGRATION_PATH=" >> "$GITHUB_ENV"
+          echo "DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |
@@ -7453,6 +7478,7 @@ jobs:
           admin_audit_log_migration=20261102010000_prepare_admin_audit_log_authorities
           admin_audit_log_activation_migration=20261102020000_activate_admin_audit_log_rls
           case_correction_migration=20261130010000_correct_pending_order_case_eligibility
+          direct_message_email_outbox_migration=20261201020000_enqueue_direct_message_email_outbox
           case_holding="$RUNNER_TEMP/pending-order-case-eligibility"
           mkdir -p "$holding/migrations"
           mv "prisma/migrations/$deletion_migration" "$holding/migrations/$deletion_migration"
@@ -7466,6 +7492,12 @@ jobs:
           # rebuild, then restore them only after the email chain is complete.
           mv "prisma/migrations/$admin_audit_log_migration" "$holding/migrations/$admin_audit_log_migration"
           mv "prisma/migrations/$admin_audit_log_activation_migration" "$holding/migrations/$admin_audit_log_activation_migration"
+          # The direct-message outbox authority calls the held email enqueue
+          # primitive. Keep it out of the predecessor rebuild, then restore it
+          # only after every chronological predecessor is applied and audited.
+          mv \
+            "prisma/migrations/$direct_message_email_outbox_migration" \
+            "$holding/migrations/$direct_message_email_outbox_migration"
           # Historical release proofs intentionally reconstruct some accepted
           # states outside Prisma's ledger. Recreate only this disposable CI
           # database, then use the same reviewed full-chain runner that handles
@@ -7595,7 +7627,6 @@ jobs:
           mv \
             "$holding/migrations/$admin_audit_log_activation_migration" \
             "prisma/migrations/$admin_audit_log_activation_migration"
-          rmdir "$holding/migrations" "$holding"
           npx prisma migrate deploy
           npx prisma migrate status
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
@@ -7616,6 +7647,21 @@ jobs:
             tests/pending-order-case-eligibility-postgres.test.mjs
           rmdir "$case_holding"
           node --test tests/pending-order-case-eligibility-postgres.test.mjs
+          npx prisma migrate deploy
+          npx prisma migrate status
+          GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
+            RUNTIME_DB_ROLE=grainline_app_runtime \
+            MIGRATION_DB_ROLE=ci \
+            npm run audit:db-grants -- \
+              --allow-loopback-ci \
+              --staff-read-stage=order-user-combined
+
+          # The direct-message email authority is the repository tail. Apply
+          # and audit it only after the pending Case correction predecessor.
+          mv \
+            "$holding/migrations/$direct_message_email_outbox_migration" \
+            "prisma/migrations/$direct_message_email_outbox_migration"
+          rmdir "$holding/migrations" "$holding"
           npx prisma migrate deploy
           npx prisma migrate status
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \

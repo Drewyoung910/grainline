@@ -70,12 +70,13 @@ describe("notification email preferences", () => {
 
   it("honors new-message email preferences for text messages", () => {
     const messageThread = source("src/app/messages/[id]/page.tsx");
-    const emailStart = messageThread.indexOf("// Email notification for new message");
-    const emailBlock = messageThread.slice(emailStart, messageThread.indexOf("} catch (emailError)", emailStart));
+    const emailStart = messageThread.indexOf("const recipientUser = await userEmailDeliveryRecipient");
+    const emailBlock = messageThread.slice(emailStart, messageThread.indexOf("return {", emailStart));
 
-    assert.match(emailBlock, /userEmailDeliveryRecipient\(prisma, \{[\s\S]*userId: committedRecipientId,[\s\S]*preferenceKey: "EMAIL_NEW_MESSAGE"/);
+    assert.match(emailBlock, /userEmailDeliveryRecipient\(tx, \{[\s\S]*userId: recipientId,[\s\S]*preferenceKey: "EMAIL_NEW_MESSAGE"/);
     assert.match(emailBlock, /if \(recipientUser\)/);
-    assert.match(emailBlock, /messagePreview: truncateText\(body, 200\)/);
+    assert.match(emailBlock, /enqueueActorConversationMessageEmail/);
+    assert.doesNotMatch(emailBlock, /messagePreview/);
     assert.doesNotMatch(emailBlock, /Sent an attachment/);
   });
 

@@ -93,7 +93,7 @@ describe("email delivery guardrails", () => {
       "renderCaseOpenedEmail",
       "renderCaseMessageEmail",
       "sendCustomOrderRequest",
-      "sendNewMessageEmail",
+      "renderNewMessageEmail",
       "sendNewReviewEmail",
     ]) {
       const body = functionBody(email, name);
@@ -101,7 +101,8 @@ describe("email delivery guardrails", () => {
       assert.doesNotMatch(body, /truncateTextWithEllipsis/);
     }
     assert.match(functionBody(email, "renderCaseOpenedEmail"), /order <strong>#\$\{esc\(shortId\(orderId\)\)\}<\/strong>/);
-    assert.match(functionBody(email, "sendNewMessageEmail"), /Open the conversation to read and reply/);
+    assert.match(functionBody(email, "renderNewMessageEmail"), /Open the conversation to read and reply/);
+    assert.doesNotMatch(functionBody(email, "renderNewMessageEmail"), /messagePreview/);
     assert.match(functionBody(email, "sendNewReviewEmail"), /Open Grainline to read the full review/);
   });
 
