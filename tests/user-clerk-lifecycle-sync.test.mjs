@@ -16,6 +16,10 @@ test("Clerk lifecycle preparation is private, generation-fenced, and dormant", (
   assert.match(schema, /model UserClerkLifecycleSync \{/u);
   assert.match(
     migration,
+    /"sourceAuditLogId" varchar\(191\) NOT NULL/u,
+  );
+  assert.match(
+    migration,
     /ALTER TABLE public\."UserClerkLifecycleSync" FORCE ROW LEVEL SECURITY/u,
   );
   assert.doesNotMatch(migration, /CREATE POLICY/u);
