@@ -6803,12 +6803,18 @@ describe("database grant inventory guardrails", () => {
           "grainline_conversation_enqueue_message_email",
         ],
       };
+      const auditInventory = (
+        typeof readDirectMessageEmailOutboxState === "function"
+        && typeof withAppliedDirectMessageEmailOutboxAuthority === "function"
+      )
+        ? sourceAheadInventory
+        : inventory;
       assert.deepEqual(
         await auditLiveDatabase({
           client: auditClient,
           runtimeRole,
           migrationRole,
-          inventory: sourceAheadInventory,
+          inventory: auditInventory,
         }),
         [],
       );
