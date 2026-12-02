@@ -11,7 +11,7 @@ const DEFAULT_MANIFEST_NAME = "launch-evidence-manifest.json";
 const EVIDENCE_MAX_ISSUES = 80;
 
 const INVENTORY_ENV_PATTERN =
-  /["']?\b(?:LAUNCH_EVIDENCE_[A-Z0-9_]+|(?:RLS_CONTEXT_GATE|STRIPE_WEBHOOK_SUBSCRIPTIONS_PROOF|STRIPE_MONEY_PROOF|BUYER_DELETION_REPLAY_PROOF|R2_UPLOAD_SMOKE|DEPLOYED_HEADERS_PROOF|SENTRY_CRON_PROOF|SHIPPING_CURRENCY_PROOF|FOUNDING_MAKER_PROOF)_EVIDENCE_PATH)\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi;
+  /["']?\b(?:LAUNCH_EVIDENCE_[A-Z0-9_]+|(?:RLS_CONTEXT_GATE|STRIPE_WEBHOOK_SUBSCRIPTIONS_PROOF|STRIPE_PAYOUT_HOLD_PROOF|STRIPE_MONEY_PROOF|BUYER_DELETION_REPLAY_PROOF|R2_UPLOAD_SMOKE|DEPLOYED_HEADERS_PROOF|SENTRY_CRON_PROOF|SHIPPING_CURRENCY_PROOF|FOUNDING_MAKER_PROOF)_EVIDENCE_PATH)\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi;
 const SECRET_ASSIGNMENT_PATTERN =
   /["']?\b(?:[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_KEY|PRIVATE_KEY)[A-Z0-9_]*|password|pass|pwd|PGPASSWORD)\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi;
 const STRIPE_SECRET_PATTERN = /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9_]+|whsec_[A-Za-z0-9_]+)/g;
@@ -19,6 +19,23 @@ const URL_USERINFO_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi;
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
 
 export const MACHINE_ARTIFACTS = [
+  {
+    command: "npm run audit:stripe-payout-holds",
+    defaultPath: "stripe-payout-hold-evidence.json",
+    envPath: "STRIPE_PAYOUT_HOLD_PROOF_EVIDENCE_PATH",
+    id: "stripe-payout-holds",
+    label: "Stripe connected-account payout holds",
+    requiredFor: "launch",
+    validate(payload) {
+      const issues = [];
+      if (payload.mode !== "live") issues.push("mode must be live");
+      if (payload.readOnly !== true) issues.push("readOnly must be true");
+      const accounts = payload.checks?.applicationLiableExpressAccounts;
+      if (!accounts) issues.push("application-liable Express account check missing");
+      if (accounts?.nonManualAccountCount !== 0) issues.push("nonManualAccountCount must be 0");
+      return issues;
+    },
+  },
   {
     command: "npm run audit:stripe-webhooks",
     defaultPath: "stripe-webhook-subscriptions-evidence.json",
@@ -150,6 +167,7 @@ export const MANUAL_EVIDENCE_ITEMS = [
   { id: "clerk-security-controls", label: "Clerk security controls", requiredFor: "launch" },
   { id: "owner-admin-hardware-mfa", label: "Provider owner/admin hardware MFA", requiredFor: "launch" },
   { id: "stripe-signing-secret-matching", label: "Stripe/Vercel signing-secret matching", requiredFor: "launch" },
+  { id: "stripe-seller-payout-controls", label: "Stripe Express seller-initiated payout controls disabled", requiredFor: "launch" },
   { id: "stripe-pci-saq-a", label: "Stripe PCI SAQ A", requiredFor: "launch" },
   { id: "cloudflare-r2-dashboard-posture", label: "Cloudflare R2 dashboard/CLI posture", requiredFor: "launch" },
   { id: "cloudflare-tls-waf-settings", label: "Cloudflare TLS/WAF settings", requiredFor: "launch" },

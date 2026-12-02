@@ -278,6 +278,7 @@
     "ops:checkout-stock-reservation-production-smoke": "node scripts/checkout-stock-reservation-production-smoke.mjs",
     "seed:rls-saved-search-canary": "node scripts/seed-saved-search-rls-canary.mjs",
     "audit:stripe-webhooks": "node scripts/stripe-webhook-subscriptions-proof.mjs",
+    "audit:stripe-payout-holds": "node scripts/stripe-payout-hold-readiness.mjs",
     "ops:stripe-connect-bootstrap": "node scripts/stripe-connect-webhook-bootstrap.mjs",
     "ops:stripe-connect-provider-cutover": "node scripts/stripe-connect-provider-cutover.mjs",
     "ops:stripe-connect-signed-payout-proof": "node scripts/stripe-connect-signed-payout-proof.mjs",
