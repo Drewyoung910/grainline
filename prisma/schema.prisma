@@ -1048,7 +1048,7 @@ model UserClerkLifecycleSync {
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 
-  @@index([nextAttemptAt, desiredGeneration, appliedGeneration])
+  @@index([nextAttemptAt, desiredGeneration, appliedGeneration], map: "UserClerkLifecycleSync_pending_idx")
   @@index([processingStartedAt])
   @@index([sourceAuditLogId])
 }

@@ -20,6 +20,13 @@ test("Clerk lifecycle preparation is private, generation-fenced, and dormant", (
   );
   assert.match(
     migration,
+    /CREATE INDEX "UserClerkLifecycleSync_pending_idx"/u,
+  );
+  for (const match of migration.matchAll(/(?:CONSTRAINT|CREATE INDEX)\s+"([^"]+)"/gu)) {
+    assert.ok(Buffer.byteLength(match[1], "utf8") <= 63);
+  }
+  assert.match(
+    migration,
     /ALTER TABLE public\."UserClerkLifecycleSync" FORCE ROW LEVEL SECURITY/u,
   );
   assert.doesNotMatch(migration, /CREATE POLICY/u);

@@ -75,7 +75,7 @@ CREATE TABLE public."UserClerkLifecycleSync" (
     )
 );
 
-CREATE INDEX "UserClerkLifecycleSync_nextAttemptAt_desiredGeneration_appliedGeneration_idx"
+CREATE INDEX "UserClerkLifecycleSync_pending_idx"
   ON public."UserClerkLifecycleSync"(
     "nextAttemptAt", "desiredGeneration", "appliedGeneration"
   );
