@@ -5971,7 +5971,7 @@ describe("database grant inventory guardrails", () => {
     const runtimeConvergence = stagedProof.indexOf(
       "--file=scripts/provision-runtime-db-role.sql",
     );
-    const staffConvergence = stagedProof.indexOf(
+    const staffConvergence = stagedProof.lastIndexOf(
       "--file=scripts/provision-order-staff-read-role.sql",
     );
     const restoreDeletionFence = stagedProof.indexOf(
@@ -6068,9 +6068,16 @@ describe("database grant inventory guardrails", () => {
       "npx prisma migrate deploy",
       restoreDirectMessageEmailOutbox,
     );
+    const restoreUserClerkLifecycle = stagedProof.indexOf(
+      '"$holding/migrations/$user_clerk_lifecycle_sync_migration" \\\n            "prisma/migrations/$user_clerk_lifecycle_sync_migration"',
+    );
+    const applyUserClerkLifecycle = stagedProof.indexOf(
+      "npx prisma migrate deploy",
+      restoreUserClerkLifecycle,
+    );
     const finalAudit = stagedProof.lastIndexOf("npm run audit:db-grants");
     assert.ok(runtimeConvergence >= 0 && runtimeConvergence < preparationAudit);
-    assert.ok(staffConvergence >= 0 && staffConvergence < preparationAudit);
+    assert.ok(staffConvergence >= 0 && staffConvergence < finalAudit);
     assert.ok(preparationAudit < restoreDeletionFence);
     assert.ok(
       restoreDeletionFence < applyDeletionFence
@@ -6106,7 +6113,10 @@ describe("database grant inventory guardrails", () => {
       && applyCaseCorrection < caseCorrectionAudit
       && caseCorrectionAudit < restoreDirectMessageEmailOutbox
       && restoreDirectMessageEmailOutbox < applyDirectMessageEmailOutbox
-      && applyDirectMessageEmailOutbox < finalAudit,
+      && applyDirectMessageEmailOutbox < restoreUserClerkLifecycle
+      && restoreUserClerkLifecycle < applyUserClerkLifecycle
+      && applyUserClerkLifecycle < staffConvergence
+      && staffConvergence < finalAudit,
     );
   });
 

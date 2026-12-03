@@ -7560,12 +7560,6 @@ jobs:
           mv \
             "prisma/migrations/$direct_message_email_outbox_migration" \
             "$holding/migrations/$direct_message_email_outbox_migration"
-          # The Clerk lifecycle sync reads AdminAuditLog and is newer than the
-          # direct-message authority. Keep it out until both predecessors have
-          # been restored, applied, and audited in chronological order.
-          mv \
-            "prisma/migrations/$user_clerk_lifecycle_sync_migration" \
-            "$holding/migrations/$user_clerk_lifecycle_sync_migration"
           # Historical release proofs intentionally reconstruct some accepted
           # states outside Prisma's ledger. Recreate only this disposable CI
           # database, then use the same reviewed full-chain runner that handles
@@ -7577,15 +7571,69 @@ jobs:
           createdb --host=localhost --username=ci --owner=ci grainline_ci
           DATABASE_FULL_CHAIN_PROOF_DATABASE_URL="$DIRECT_URL" \
             node tools/database-full-chain/apply-ci-chain.mjs
+          # The full-chain runner must see the chronological Clerk tail so its
+          # final role convergence proves the current staff-role contract.
+          # Rewind only that empty tail in this disposable database after the
+          # proof, then hold its source while the protected predecessors replay.
+          mv \
+            "prisma/migrations/$user_clerk_lifecycle_sync_migration" \
+            "$holding/migrations/$user_clerk_lifecycle_sync_migration"
+          psql "$DIRECT_URL" --set=ON_ERROR_STOP=on <<'SQL'
+          BEGIN;
+          DO $grainline_preflight_user_clerk_lifecycle_rewind$
+          BEGIN
+            IF pg_catalog.to_regclass('public."UserClerkLifecycleSync"') IS NULL
+               OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)'
+                  ) IS NULL
+               OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_claim(text)'
+                  ) IS NULL
+               OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_complete(text,bigint,uuid)'
+                  ) IS NULL
+               OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)'
+                  ) IS NULL THEN
+              RAISE EXCEPTION
+                'Disposable Clerk lifecycle tail is incomplete before rewind';
+            END IF;
+            IF EXISTS (SELECT 1 FROM public."UserClerkLifecycleSync") THEN
+              RAISE EXCEPTION
+                'Disposable Clerk lifecycle tail contains data before rewind';
+            END IF;
+          END
+          $grainline_preflight_user_clerk_lifecycle_rewind$;
+          DROP FUNCTION
+            public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean),
+            public.grainline_user_clerk_lifecycle_claim(text),
+            public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
+            public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text);
+          DROP TABLE public."UserClerkLifecycleSync";
+          DO $grainline_rewind_user_clerk_lifecycle_ledger$
+          DECLARE
+            removed_migrations integer;
+          BEGIN
+            DELETE FROM public."_prisma_migrations"
+             WHERE migration_name =
+                   '20261202020000_prepare_user_clerk_lifecycle_sync'
+               AND finished_at IS NOT NULL
+               AND rolled_back_at IS NULL
+               AND applied_steps_count = 1;
+            GET DIAGNOSTICS removed_migrations = ROW_COUNT;
+            IF removed_migrations <> 1 THEN
+              RAISE EXCEPTION
+                'Disposable Clerk lifecycle ledger rewind removed % rows',
+                removed_migrations;
+            END IF;
+          END
+          $grainline_rewind_user_clerk_lifecycle_ledger$;
+          COMMIT;
+          SQL
           psql "$DIRECT_URL" --set=ON_ERROR_STOP=on \
             --set=runtime_role=grainline_app_runtime \
             --set=migration_role=ci \
             --file=scripts/provision-runtime-db-role.sql
-          psql "$DIRECT_URL" --set=ON_ERROR_STOP=on \
-            --set=staff_role=grainline_staff_read_runtime \
-            --set=runtime_role=grainline_app_runtime \
-            --set=migration_role=ci \
-            --file=scripts/provision-order-staff-read-role.sql
           npx prisma migrate status
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
             RUNTIME_DB_ROLE=grainline_app_runtime \
@@ -7746,6 +7794,15 @@ jobs:
           rmdir "$holding/migrations" "$holding"
           npx prisma migrate deploy
           npx prisma migrate status
+          # Re-run the strict current staff-role contract only after the held
+          # Clerk functions exist again; every predecessor-stage audit above
+          # relies on the successful full-chain convergence proved before the
+          # disposable rewind.
+          psql "$DIRECT_URL" --set=ON_ERROR_STOP=on \
+            --set=staff_role=grainline_staff_read_runtime \
+            --set=runtime_role=grainline_app_runtime \
+            --set=migration_role=ci \
+            --file=scripts/provision-order-staff-read-role.sql
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
             RUNTIME_DB_ROLE=grainline_app_runtime \
             MIGRATION_DB_ROLE=ci \

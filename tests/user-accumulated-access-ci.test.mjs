@@ -1202,6 +1202,10 @@ test("final Production build applies Clerk lifecycle sync after AdminAuditLog", 
   const clerkHold = finalBuild.indexOf(
     '"prisma/migrations/$user_clerk_lifecycle_sync_migration"',
   );
+  const clerkRewind = finalBuild.indexOf(
+    "DO $grainline_preflight_user_clerk_lifecycle_rewind$",
+  );
+  const firstAudit = finalBuild.indexOf("npm run audit:db-grants");
   const adminAuditActivationRestore = finalBuild.lastIndexOf(
     '"$holding/migrations/$admin_audit_log_activation_migration"',
   );
@@ -1211,17 +1215,27 @@ test("final Production build applies Clerk lifecycle sync after AdminAuditLog", 
   const clerkRestore = finalBuild.lastIndexOf(
     '"$holding/migrations/$user_clerk_lifecycle_sync_migration"',
   );
+  const finalStaffConvergence = finalBuild.lastIndexOf(
+    "--file=scripts/provision-order-staff-read-role.sql",
+  );
 
   assert.ok(clerkHold >= 0);
-  assert.ok(clerkHold < fullChain);
+  assert.ok(fullChain < clerkHold);
+  assert.ok(clerkHold < clerkRewind);
+  assert.ok(clerkRewind < firstAudit);
+  assert.match(
+    finalBuild.slice(clerkRewind, firstAudit),
+    /DROP FUNCTION[\s\S]*DROP TABLE public\."UserClerkLifecycleSync";[\s\S]*DELETE FROM public\."_prisma_migrations"/u,
+  );
   assert.ok(adminAuditActivationRestore < directMessageEmailOutboxRestore);
   assert.ok(directMessageEmailOutboxRestore < clerkRestore);
+  assert.ok(clerkRestore < finalStaffConvergence);
   assert.ok(
     finalBuild.indexOf('rmdir "$holding/migrations" "$holding"') > clerkRestore,
   );
   assert.match(
     finalBuild.slice(clerkRestore),
-    /npx prisma migrate deploy[\s\S]*npm run audit:db-grants/,
+    /npx prisma migrate deploy[\s\S]*provision-order-staff-read-role\.sql[\s\S]*npm run audit:db-grants/,
   );
 });
 
