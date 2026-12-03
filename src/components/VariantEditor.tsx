@@ -123,10 +123,11 @@ export default function VariantEditor({
         >
           <div className="flex items-center gap-3">
             <div className="flex-1">
-              <label className="block text-xs font-medium text-neutral-500 mb-1">
+              <label htmlFor={`variant-group-${gi}-name`} className="block text-xs font-medium text-neutral-500 mb-1">
                 Group name
               </label>
               <input
+                id={`variant-group-${gi}-name`}
                 type="text"
                 value={group.name}
                 onChange={(e) => updateGroupName(gi, e.target.value)}

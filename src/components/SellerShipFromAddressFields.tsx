@@ -27,70 +27,107 @@ export default function SellerShipFromAddressFields({
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <input
-          name="shipFromName"
-          autoComplete="name"
-          placeholder="Sender name"
-          defaultValue={defaults.shipFromName ?? ""}
-          className={inputClass}
-        />
-        <input
-          name="shipFromLine1"
-          autoComplete="address-line1"
-          placeholder="Address line 1 *"
-          value={line1}
-          onChange={(event) => setLine1(event.target.value)}
-          className={`${inputClass} md:col-span-2`}
-        />
-        <input
-          name="shipFromLine2"
-          autoComplete="address-line2"
-          placeholder="Address line 2"
-          value={line2}
-          onChange={(event) => setLine2(event.target.value)}
-          className={`${inputClass} md:col-span-2`}
-        />
-        <input
-          name="shipFromCity"
-          autoComplete="address-level2"
-          placeholder="City *"
-          value={city}
-          onChange={(event) => setCity(event.target.value)}
-          className={inputClass}
-        />
-        <input
-          name="shipFromState"
-          autoComplete="address-level1"
-          placeholder="State * (e.g., TX)"
-          value={state}
-          onChange={(event) => setState(event.target.value.toUpperCase().slice(0, 2))}
-          className={inputClass}
-        />
-        <input
-          name="shipFromPostal"
-          autoComplete="postal-code"
-          placeholder="Postal code *"
-          value={postal}
-          onChange={(event) => setPostal(event.target.value)}
-          className={inputClass}
-        />
-        <div>
+        <div className="space-y-1">
+          <label htmlFor="ship-from-name" className="block text-xs font-medium text-neutral-600">
+            Sender name
+          </label>
+          <input
+            id="ship-from-name"
+            name="shipFromName"
+            autoComplete="name"
+            defaultValue={defaults.shipFromName ?? ""}
+            className={inputClass}
+          />
+        </div>
+        <div className="space-y-1 md:col-span-2">
+          <label htmlFor="ship-from-line-1" className="block text-xs font-medium text-neutral-600">
+            Address line 1 <span aria-hidden="true">*</span>
+          </label>
+          <input
+            id="ship-from-line-1"
+            name="shipFromLine1"
+            autoComplete="address-line1"
+            value={line1}
+            onChange={(event) => setLine1(event.target.value)}
+            className={inputClass}
+          />
+        </div>
+        <div className="space-y-1 md:col-span-2">
+          <label htmlFor="ship-from-line-2" className="block text-xs font-medium text-neutral-600">
+            Address line 2
+          </label>
+          <input
+            id="ship-from-line-2"
+            name="shipFromLine2"
+            autoComplete="address-line2"
+            value={line2}
+            onChange={(event) => setLine2(event.target.value)}
+            className={inputClass}
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="ship-from-city" className="block text-xs font-medium text-neutral-600">
+            City <span aria-hidden="true">*</span>
+          </label>
+          <input
+            id="ship-from-city"
+            name="shipFromCity"
+            autoComplete="address-level2"
+            value={city}
+            onChange={(event) => setCity(event.target.value)}
+            className={inputClass}
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="ship-from-state" className="block text-xs font-medium text-neutral-600">
+            State <span aria-hidden="true">*</span>{" "}
+            <span className="font-normal text-neutral-500">(e.g. TX)</span>
+          </label>
+          <input
+            id="ship-from-state"
+            name="shipFromState"
+            autoComplete="address-level1"
+            value={state}
+            onChange={(event) => setState(event.target.value.toUpperCase().slice(0, 2))}
+            className={inputClass}
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="ship-from-postal" className="block text-xs font-medium text-neutral-600">
+            Postal code <span aria-hidden="true">*</span>
+          </label>
+          <input
+            id="ship-from-postal"
+            name="shipFromPostal"
+            autoComplete="postal-code"
+            value={postal}
+            onChange={(event) => setPostal(event.target.value)}
+            className={inputClass}
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="ship-from-country" className="block text-xs font-medium text-neutral-600">
+            Country
+          </label>
           <input type="hidden" name="shipFromCountry" value="US" />
           <input
-            aria-label="Ship-from country"
+            id="ship-from-country"
             autoComplete="country-name"
             value="United States"
             readOnly
             className={inputClass}
           />
         </div>
-        <div>
+        <div className="space-y-1">
+          <label htmlFor="ship-from-phone" className="block text-xs font-medium text-neutral-600">
+            Shipping phone
+          </label>
           <input
+            id="ship-from-phone"
             name="shipFromPhone"
             type="tel"
             autoComplete="tel"
             inputMode="tel"
-            placeholder="Shipping phone (for labels)"
             defaultValue={defaults.shipFromPhone ?? ""}
             className={inputClass}
             aria-describedby="ship-from-phone-help"

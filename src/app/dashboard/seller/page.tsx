@@ -357,8 +357,9 @@ export default async function SellerSettingsPage({
       <ActionForm action={updateSellerProfile} preserveOnError className="card-section space-y-6 p-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">City</label>
+            <label htmlFor="seller-city" className="block text-sm font-medium text-neutral-700 mb-1">City</label>
             <input
+              id="seller-city"
               name="city"
               autoComplete="address-level2"
               defaultValue={currentRow?.city ?? ""}
@@ -366,8 +367,9 @@ export default async function SellerSettingsPage({
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">State</label>
+            <label htmlFor="seller-state" className="block text-sm font-medium text-neutral-700 mb-1">State</label>
             <input
+              id="seller-state"
               name="state"
               autoComplete="address-level1"
               defaultValue={currentRow?.state ?? ""}
@@ -378,7 +380,7 @@ export default async function SellerSettingsPage({
 
         {/* Location picker */}
         <div>
-          <label className="block text-sm font-medium text-neutral-700 mb-2">Pickup location</label>
+          <p className="block text-sm font-medium text-neutral-700 mb-2">Pickup location</p>
           <SellerLocationSection
             defaultLat={currentRow?.lat != null ? Number(currentRow.lat) : null}
             defaultLng={currentRow?.lng != null ? Number(currentRow.lng) : null}
@@ -400,8 +402,9 @@ export default async function SellerSettingsPage({
           <h2 className="text-lg font-semibold font-display">Shipping</h2>
 
           <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">Flat shipping rate ($)</label>
+            <label htmlFor="seller-flat-shipping-rate" className="block text-sm font-medium text-neutral-700 mb-1">Flat shipping rate ($)</label>
             <input
+              id="seller-flat-shipping-rate"
               type="text"
               inputMode="decimal"
               pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
@@ -414,8 +417,9 @@ export default async function SellerSettingsPage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">Free shipping over ($)</label>
+            <label htmlFor="seller-free-shipping-over" className="block text-sm font-medium text-neutral-700 mb-1">Free shipping over ($)</label>
             <input
+              id="seller-free-shipping-over"
               type="text"
               inputMode="decimal"
               pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
@@ -459,8 +463,8 @@ export default async function SellerSettingsPage({
           </p>
 
           {/* Preferred Carriers */}
-          <div className="space-y-2">
-            <label className="block text-sm font-medium">Preferred carriers</label>
+          <fieldset className="space-y-2">
+            <legend className="block text-sm font-medium">Preferred carriers</legend>
             <p className="text-xs text-neutral-500">Only show rates from selected carriers. Leave all unchecked to show all available carriers.</p>
             {["UPS", "USPS", "FedEx", "DHL"].map((c) => (
               <label key={c} className="flex items-center gap-2 text-sm cursor-pointer">
@@ -474,7 +478,7 @@ export default async function SellerSettingsPage({
                 {c}
               </label>
             ))}
-          </div>
+          </fieldset>
         </div>
 
         <div className="border-t border-neutral-100 pt-4 space-y-3">
@@ -502,6 +506,7 @@ export default async function SellerSettingsPage({
           </p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <input
+              aria-label="Default package length in inches"
               name="defaultPkgLengthIn"
               type="number"
               inputMode="decimal"
@@ -518,6 +523,7 @@ export default async function SellerSettingsPage({
               className={inputClass}
             />
             <input
+              aria-label="Default package width in inches"
               name="defaultPkgWidthIn"
               type="number"
               inputMode="decimal"
@@ -534,6 +540,7 @@ export default async function SellerSettingsPage({
               className={inputClass}
             />
             <input
+              aria-label="Default package height in inches"
               name="defaultPkgHeightIn"
               type="number"
               inputMode="decimal"
@@ -550,6 +557,7 @@ export default async function SellerSettingsPage({
               className={inputClass}
             />
             <input
+              aria-label="Default package weight in pounds"
               name="defaultPkgWeightLb"
               type="number"
               inputMode="decimal"

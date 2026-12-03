@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 const LOCKOUT_STORAGE_KEY = "grainline.adminPin.lockoutUntil";
 
@@ -50,6 +50,10 @@ export default function AdminPinGate({
   const [attempts, setAttempts] = useState(0);
   const [lockoutUntil, setLockoutUntil] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const pinInputId = useId();
+  const pinHelpId = useId();
+  const pinErrorId = useId();
+  const pinLockoutId = useId();
 
   const locked = Boolean(lockoutUntil && now < lockoutUntil);
   const lockoutSeconds = lockoutUntil ? Math.max(0, Math.ceil((lockoutUntil - now) / 1000)) : 0;
@@ -61,7 +65,6 @@ export default function AdminPinGate({
     setLockoutUntil(storedLockoutUntil);
     setNow(Date.now());
     setAttempts(5);
-    setError(`Too many attempts. Try again in ${Math.max(1, Math.ceil((storedLockoutUntil - Date.now()) / 60000))} minutes.`);
   }, []);
 
   useEffect(() => {
@@ -82,7 +85,7 @@ export default function AdminPinGate({
   if (verified) return <>{children}</>;
 
   async function handleVerify() {
-    if (loading || locked || pin.length < 4) return;
+    if (loading || locked || pin.length === 0) return;
     setError(null);
     setLoading(true);
     try {
@@ -102,7 +105,7 @@ export default function AdminPinGate({
         storeLockoutUntil(until);
         setLockoutUntil(until);
         setNow(Date.now());
-        setError(`Too many attempts. Try again in ${Math.max(1, Math.ceil((until - Date.now()) / 60000))} minutes.`);
+        setError(null);
       } else if (res.status === 503) {
         // 503 is either missing configuration or a limiter outage; the route says which.
         const data = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -124,38 +127,52 @@ export default function AdminPinGate({
       <div className="card-section p-8 max-w-sm w-full space-y-4">
         <h1 className="text-lg font-semibold text-center font-display">Admin Access</h1>
         <p className="text-sm text-neutral-500 text-center">
-          Enter your admin PIN to continue
+          Enter the PIN or passphrase configured for your admin access.
         </p>
+        <label htmlFor={pinInputId} className="sr-only">
+          Admin PIN or passphrase
+        </label>
         <input
+          id={pinInputId}
           type="password"
-          inputMode="numeric"
           autoComplete="off"
-          maxLength={6}
+          autoCapitalize="none"
+          spellCheck={false}
           value={pin}
           onChange={(e) => {
-            setPin(e.target.value.replace(/\D/g, ""));
+            setPin(e.target.value);
             setError(null);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !loading && !locked && pin.length >= 4) {
+            if (e.key === "Enter" && !loading && !locked && pin.length > 0) {
               void handleVerify();
             }
           }}
-          placeholder="------"
+          placeholder="Admin PIN or passphrase"
           disabled={locked}
-          className="w-full border border-neutral-200 rounded-md px-4 py-3 text-center text-2xl tracking-[0.5em] font-mono disabled:opacity-50"
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={locked ? pinLockoutId : error ? pinErrorId : pinHelpId}
+          className="w-full border border-neutral-200 rounded-md px-4 py-3 text-center text-lg font-mono disabled:opacity-50"
         />
+        {!error && !locked && (
+          <p id={pinHelpId} className="text-xs text-neutral-500 text-center">
+            Use the exact value; letters and symbols are allowed.
+          </p>
+        )}
         {error && (
-          <p className="text-sm text-red-600 text-center">{error}</p>
+          <p id={pinErrorId} role="alert" className="text-sm text-red-600 text-center">
+            {error}
+          </p>
         )}
         {locked && (
-          <p className="text-sm text-red-600 text-center">
+          <p id={pinLockoutId} role="alert" className="text-sm text-red-600 text-center">
             Too many incorrect attempts. Try again in {lockoutMinutes} minute{lockoutMinutes === 1 ? "" : "s"}.
           </p>
         )}
         <button
+          type="button"
           onClick={handleVerify}
-          disabled={pin.length < 4 || locked || loading}
+          disabled={pin.length === 0 || locked || loading}
           className="w-full rounded-md bg-[#2C1F1A] text-white py-2.5 text-sm font-medium hover:bg-[#3A2A24] disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {loading ? "Verifying..." : "Verify"}

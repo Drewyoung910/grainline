@@ -496,7 +496,7 @@ export default async function CustomListingPage({
         </div>
 
         <div>
-          <label className="block text-sm mb-1">Photos (optional for custom orders)</label>
+          <p className="block text-sm mb-1">Photos (optional for custom orders)</p>
           <PhotoManager max={10} />
         </div>
 

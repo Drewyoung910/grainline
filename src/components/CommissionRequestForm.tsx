@@ -154,12 +154,13 @@ export default function CommissionRequestForm({
         </div>
 
         {/* Budget */}
-        <div>
-          <label className="block text-sm font-medium text-neutral-700 mb-1">Budget range (optional)</label>
+        <fieldset>
+          <legend className="block text-sm font-medium text-neutral-700 mb-1">Budget range (optional)</legend>
           <div className="flex items-center gap-3">
             <div className="relative flex-1">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500 text-sm">$</span>
               <input
+                aria-label="Minimum budget in dollars"
                 type="text"
                 inputMode="decimal"
                 pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
@@ -174,6 +175,7 @@ export default function CommissionRequestForm({
             <div className="relative flex-1">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500 text-sm">$</span>
               <input
+                aria-label="Maximum budget in dollars"
                 type="text"
                 inputMode="decimal"
                 pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
@@ -185,7 +187,7 @@ export default function CommissionRequestForm({
               />
             </div>
           </div>
-        </div>
+        </fieldset>
 
         {/* Timeline */}
         <div>
@@ -203,9 +205,9 @@ export default function CommissionRequestForm({
 
         {/* Reference images */}
         <div>
-          <label className="block text-sm font-medium text-neutral-700 mb-1">
+          <p className="block text-sm font-medium text-neutral-700 mb-1">
             Reference images (optional, up to 3)
-          </label>
+          </p>
           <p className="text-xs text-neutral-500 mb-2">
             Share photos of styles, finishes, or designs you like.
             Only upload images you own or have permission to share.
@@ -254,10 +256,10 @@ export default function CommissionRequestForm({
         </div>
 
         {/* Scope */}
-        <div>
-          <label className="block text-sm font-medium text-neutral-700 mb-2">
+        <fieldset>
+          <legend className="block text-sm font-medium text-neutral-700 mb-2">
             Where should makers discover this request?
-          </label>
+          </legend>
           <div className="flex gap-6">
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -296,7 +298,7 @@ export default function CommissionRequestForm({
               .
             </p>
           )}
-        </div>
+        </fieldset>
 
         {/* Beside the button that caused it, so it can't be off-screen. */}
         {error && (

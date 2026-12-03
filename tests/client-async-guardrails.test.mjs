@@ -224,13 +224,17 @@ describe("client async guardrails", () => {
     assert.match(threadMessages, /if \(formId !== refreshEventFormId\) return/);
   });
 
-  it("keeps the admin PIN input out of autocomplete and blocks double-submit while loading", () => {
+  it("keeps the admin PIN input accessible, format-compatible, and single-submit", () => {
     const pinGate = source("src/components/AdminPinGate.tsx");
 
-    assert.match(pinGate, /if \(loading \|\| locked \|\| pin\.length < 4\) return/);
+    assert.match(pinGate, /if \(loading \|\| locked \|\| pin\.length === 0\) return/);
     assert.match(pinGate, /autoComplete="off"/);
-    assert.match(pinGate, /e\.key === "Enter" && !loading && !locked && pin\.length >= 4/);
+    assert.match(pinGate, /<label htmlFor=\{pinInputId\}/);
+    assert.match(pinGate, /setPin\(e\.target\.value\)/);
+    assert.doesNotMatch(pinGate, /replace\(\/\\D\/g/);
+    assert.match(pinGate, /e\.key === "Enter" && !loading && !locked && pin\.length > 0/);
     assert.match(pinGate, /void handleVerify\(\)/);
+    assert.match(pinGate, /role="alert"/);
   });
 
   it("waits for Clerk loading and bounds notification dropdown payloads", () => {

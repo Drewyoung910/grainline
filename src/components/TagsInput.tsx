@@ -88,6 +88,7 @@ export default function TagsInput({
           </span>
         ))}
         <input
+          aria-label={placeholder || "Add tag"}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={onKeyDown}
