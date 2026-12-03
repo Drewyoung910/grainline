@@ -26,6 +26,13 @@ Current evidence baseline:
   closed unless the server-only `MARKETPLACE_TRANSACTIONS_ENABLED` value is
   exactly `true`. This prevents an accidental source release from opening live
   transactions, but it does not close any legal, provider, or deployment gate.
+- December 3 browser follow-up: desktop and mobile homepage structure had no
+  page-level horizontal overflow, broken images, or heading/landmark drift. The
+  live skip link exposed one keyboard defect: fragment activation returned focus
+  to the document body instead of bypassing shared navigation. The source
+  candidate makes `#main-content` programmatically focusable; repeat the
+  keyboard proof on the exact deployed launch commit before closing the browser
+  accessibility gate.
 
 - Source baseline before this candidate: `35a39d9c4a4dd979f8c83478460f4595058d893a`.
 - Production observed during the audit: deployment
