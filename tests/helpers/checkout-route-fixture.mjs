@@ -9,8 +9,20 @@ import { stripeRefusedCheckoutSessionCreate } from "../../src/lib/checkoutLockSt
 const require = createRequire(import.meta.url);
 
 // Runs the real checkout routes with the database, Redis and Stripe replaced.
-export function checkoutRouteFixture(path, { listingType = "IN_STOCK", createSession, existingLock = null, reserveError = null } = {}) {
-  const state = { reservations: 0, aborts: 0, lockReleases: 0, createOptions: null };
+export function checkoutRouteFixture(path, {
+  listingType = "IN_STOCK",
+  createSession,
+  existingLock = null,
+  reserveError = null,
+  transactionsEnabled = true,
+} = {}) {
+  const state = {
+    reservations: 0,
+    aborts: 0,
+    lockReleases: 0,
+    createCalls: 0,
+    createOptions: null,
+  };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const seller = {
     id: "seller", userId: "maker", displayName: "Maker", chargesEnabled: true,
@@ -48,6 +60,11 @@ export function checkoutRouteFixture(path, { listingType = "IN_STOCK", createSes
       privateResponse: (response) => response,
     },
     "@/lib/httpStatus": { HTTP_STATUS },
+    "@/lib/marketplaceTransactionGate": {
+      MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE: "Checkout disabled",
+      MARKETPLACE_TRANSACTIONS_RETRY_AFTER_SECONDS: 3600,
+      marketplaceTransactionsEnabled: () => transactionsEnabled,
+    },
     "@/lib/addressFields": { normalizeCheckoutShippingAddress: (address) => address },
     "@/lib/usStates": { normalizeUsState: (value) => value },
     "@/lib/shipping-token": {
@@ -122,6 +139,7 @@ export function checkoutRouteFixture(path, { listingType = "IN_STOCK", createSes
         checkout: {
           sessions: {
             create: async (_params, options) => {
+              state.createCalls += 1;
               state.createOptions = options;
               return createSession ? createSession() : session;
             },
