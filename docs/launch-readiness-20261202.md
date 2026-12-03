@@ -92,6 +92,10 @@ Current evidence baseline:
 - Adds the fail-closed marketplace transaction gate to both cart and Buy Now
   Checkout Session creation paths. The example and launch checklist keep the
   flag disabled until the exact authorized launch environment is ready.
+- Surfaces that server-only gate on listing and signed-in cart screens before a
+  buyer enters an address or requests shipping rates. Buyers can still save
+  pieces, and an already-open Checkout Session remains resumable; the POST gate
+  remains authoritative if the environment changes after a page was rendered.
 
 The first exact-head full-chain run failed closed at the legacy reviewed
 production-middleware fingerprint. The candidate intentionally removes the

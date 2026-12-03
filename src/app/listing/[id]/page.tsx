@@ -52,6 +52,10 @@ import { formatCityState } from "@/lib/locationDisplay";
 import { getCheckoutLock, singleCheckoutLockKey } from "@/lib/checkoutSessionLock";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import {
+  MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
+  marketplaceTransactionsEnabled,
+} from "@/lib/marketplaceTransactionGate";
+import {
   listingActorDetailSource,
   listingStaffDetailSource,
 } from "@/lib/listingDetailAccess";
@@ -379,6 +383,7 @@ export default async function ListingPage({
     listing.seller.chargesEnabled &&
     listing.seller.stripeAccountSupported &&
     listing.seller.acceptingNewOrders !== false;
+  const newCheckoutEnabled = marketplaceTransactionsEnabled();
 
   // Processing time label
   let processingLabel: string | null = null;
@@ -571,6 +576,8 @@ export default async function ListingPage({
             isOwnListing={isOwnListing}
             isOutOfStock={isOutOfStock}
             checkoutHeld={checkoutHeldForViewer}
+            newCheckoutEnabled={newCheckoutEnabled}
+            checkoutDisabledMessage={MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE}
             canSubscribeForStockNotification={canSubscribeForStockNotification}
             isNotified={isNotified}
             listingType={listing.listingType}

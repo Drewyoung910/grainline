@@ -48,6 +48,8 @@ export default function ListingPurchasePanel({
   isOwnListing,
   isOutOfStock,
   checkoutHeld,
+  newCheckoutEnabled,
+  checkoutDisabledMessage,
   canSubscribeForStockNotification,
   isNotified,
   listingType,
@@ -73,6 +75,10 @@ export default function ListingPurchasePanel({
   isOutOfStock: boolean;
   // This buyer's own open Buy Now is what holds the last unit.
   checkoutHeld: boolean;
+  // This is only an early UX signal. The checkout POST remains authoritative,
+  // so a runtime gate change still stops a stale page from opening a session.
+  newCheckoutEnabled: boolean;
+  checkoutDisabledMessage: string;
   canSubscribeForStockNotification: boolean;
   isNotified: boolean;
   listingType: string;
@@ -207,60 +213,69 @@ export default function ListingPurchasePanel({
             setBlockedVariantAttempts((count) => count + 1);
           }}
         >
-          {userId ? (
-            <BuyNowButton
-              signedIn
+          {!newCheckoutEnabled && !checkoutHeld && (
+            <p className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              {checkoutDisabledMessage} You can still save this piece in your cart.
+            </p>
+          )}
+          {(newCheckoutEnabled || checkoutHeld) &&
+            (userId ? (
+              <BuyNowButton
+                signedIn
+                listingId={listingId}
+                listingTitle={listingTitle}
+                listingImageUrl={listingImageUrl}
+                sellerName={sellerName}
+                sellerId={sellerId}
+                priceCents={totalPriceCents}
+                currency={displayCurrency}
+                offersGiftWrapping={offersGiftWrapping}
+                giftWrappingPriceCents={giftWrappingPriceCents}
+                selectedVariantOptionIds={selectedOptionIds}
+                variantSelectionComplete={variantSelectionComplete}
+                autoOpen={shouldAutoOpenBuyNow}
+                resumeOnly={checkoutHeld}
+                className="btn btn-primary w-full min-h-[50px] disabled:opacity-100"
+              >
+                {checkoutHeld ? "Finish your checkout" : "Buy now"}
+              </BuyNowButton>
+            ) : (
+              <button
+                type="button"
+                data-purchase-action=""
+                onClick={() => {
+                  if (!variantSelectionComplete) return;
+                  window.location.href = signUpPathForRedirect(buyNowRedirectPath);
+                }}
+                className="btn btn-primary w-full min-h-[50px]"
+              >
+                Buy now
+              </button>
+            ))}
+          {!checkoutHeld && (
+            <AddToCartButton
               listingId={listingId}
               listingTitle={listingTitle}
-              listingImageUrl={listingImageUrl}
-              sellerName={sellerName}
-              sellerId={sellerId}
-              priceCents={totalPriceCents}
-              currency={displayCurrency}
-              offersGiftWrapping={offersGiftWrapping}
-              giftWrappingPriceCents={giftWrappingPriceCents}
+              signedIn={!!userId}
               selectedVariantOptionIds={selectedOptionIds}
               variantSelectionComplete={variantSelectionComplete}
-              autoOpen={shouldAutoOpenBuyNow}
-              resumeOnly={checkoutHeld}
-              className="btn btn-primary w-full min-h-[50px] disabled:opacity-100"
-            >
-              {checkoutHeld ? "Finish your checkout" : "Buy now"}
-            </BuyNowButton>
-          ) : (
-            <button
-              type="button"
-              data-purchase-action=""
-              onClick={() => {
-                if (!variantSelectionComplete) return;
-                window.location.href = signUpPathForRedirect(buyNowRedirectPath);
+              anonymousSnapshot={{
+                title: listingTitle,
+                sellerId,
+                sellerName,
+                priceCents: totalPriceCents,
+                imageUrl: listingImageUrl ?? null,
+                variantLabels: selectedVariantLabels,
+                listingType,
+                currency: displayCurrency,
+                maxQuantity:
+                  listingType === "MADE_TO_ORDER" ? 1 : stockQuantity,
+                offersGiftWrapping,
+                giftWrappingPriceCents,
               }}
-              className="btn btn-primary w-full min-h-[50px]"
-            >
-              Buy now
-            </button>
+              className="btn btn-secondary w-full min-h-[50px]"
+            />
           )}
-          {!checkoutHeld && <AddToCartButton
-            listingId={listingId}
-            listingTitle={listingTitle}
-            signedIn={!!userId}
-            selectedVariantOptionIds={selectedOptionIds}
-            variantSelectionComplete={variantSelectionComplete}
-            anonymousSnapshot={{
-              title: listingTitle,
-              sellerId,
-              sellerName,
-              priceCents: totalPriceCents,
-              imageUrl: listingImageUrl ?? null,
-              variantLabels: selectedVariantLabels,
-              listingType,
-              currency: displayCurrency,
-              maxQuantity: listingType === "MADE_TO_ORDER" ? 1 : stockQuantity,
-              offersGiftWrapping,
-              giftWrappingPriceCents,
-            }}
-            className="btn btn-secondary w-full min-h-[50px]"
-          />}
         </div>
       )}
 
