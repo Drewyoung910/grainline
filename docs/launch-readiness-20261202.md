@@ -18,6 +18,11 @@ flows, backup/alert evidence, and deployment of one exact verified candidate.
 
 Current evidence baseline:
 
+- December 3 provider follow-up: the exact-main Shippo quote and Cloudflare R2
+  write/read/delete proofs passed; Sentry remained blocked by a 403 read-token
+  scope. See `docs/launch-provider-evidence-20261203.md` for the exact scope,
+  retained artifact hashes, and gates that remain open.
+
 - Source baseline before this candidate: `35a39d9c4a4dd979f8c83478460f4595058d893a`.
 - Production observed during the audit: deployment
   `dpl_D41pp3BRPSzjARNEp12V5Y8SSu6K`, commit
