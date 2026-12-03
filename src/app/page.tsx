@@ -182,6 +182,8 @@ const CATEGORIES = [
   { key: "STORAGE",   label: "Gifts",         Icon: Gift      },
 ];
 
+const HOME_LISTING_ROW_SIZE = 8;
+
 export default async function HomePage() {
   const { userId } = await auth();
   let meDbId: string | null = null;
@@ -261,12 +263,19 @@ export default async function HomePage() {
   );
   const fresh = hydrateHomeListingCards(freshRows, homeListingCardById);
   const topSaved = hydrateHomeListingCards(topSavedRows, homeListingCardById);
-  // A small catalogue puts the same pieces in both rows. Top Picks shows six,
-  // and New Arrivals skips those six unless nothing else is left.
-  const topPicks = topSaved.slice(0, 6);
+  // Fill wide desktop rows when the catalogue can support it. Quality-ranked
+  // pieces lead Top Picks, with fresh public pieces filling any open slots;
+  // New Arrivals may repeat a Top Pick rather than collapse into a short row.
+  const topSavedIds = new Set(topSaved.map((listing) => listing.id));
+  const topPickCandidates = [
+    ...topSaved,
+    ...fresh.filter((listing) => !topSavedIds.has(listing.id)),
+  ];
+  const topPicks = topPickCandidates.slice(0, HOME_LISTING_ROW_SIZE);
   const topPickIds = new Set(topPicks.map((l) => l.id));
   const otherFresh = fresh.filter((l) => !topPickIds.has(l.id));
-  const newArrivals = otherFresh.length > 0 ? otherFresh : fresh;
+  const newArrivals = (otherFresh.length >= HOME_LISTING_ROW_SIZE ? otherFresh : fresh)
+    .slice(0, HOME_LISTING_ROW_SIZE);
 
   const featuredMakers = featuredMakerBlock;
 
@@ -867,9 +876,10 @@ export default async function HomePage() {
                   <div className="mb-6 flex flex-wrap items-center gap-2.5">
                     <Link
                       href={publicSellerPath(spotlight.id, spotlight.displayName)}
-                      className="inline-flex items-center text-sm font-semibold text-neutral-900 underline-offset-4 transition-colors hover:text-amber-800 hover:underline"
+                      className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-900 underline-offset-4 transition-colors hover:text-amber-800 hover:underline"
                     >
-                      Visit the Workshop →
+                      Visit the Workshop
+                      <span aria-hidden="true" className="inline-block transition-transform duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] motion-safe:group-hover:translate-x-[3px]">→</span>
                     </Link>
                     {meDbId !== spotlight.userId && (
                       <FollowButton

@@ -15,11 +15,12 @@ describe("header, favorite, cart, and review regressions", () => {
     assert.doesNotMatch(header, /sign-in\?redirect_url=\/messages/);
   });
 
-  it("keeps a 44px favorite target around a centered pale frosted circle", () => {
+  it("keeps a 44px favorite target around a centered, strongly frosted circle", () => {
     const favorite = source("src/components/FavoriteButton.tsx");
     assert.match(favorite, /h-11 w-11/);
-    assert.match(favorite, /absolute h-8 w-8 rounded-full bg-white\/92/);
-    assert.match(favorite, /backdrop-blur-md/);
+    assert.match(favorite, /absolute h-8 w-8 rounded-full bg-\[#F7F5F0\]\/62/);
+    assert.match(favorite, /backdrop-blur-xl/);
+    assert.match(favorite, /group-hover\/fav:backdrop-blur-sm/);
     assert.match(favorite, /group-hover\/fav:scale-\[1\.06\]/);
     // Pending saves ignore clicks without the disabled attribute, which
     // restyled the button mid-tap.
@@ -28,7 +29,7 @@ describe("header, favorite, cart, and review regressions", () => {
     assert.match(favorite, /saved \? "fill-red-500 stroke-red-500" : "fill-transparent stroke-neutral-900"/);
     assert.match(favorite, /toast\(next \? "Saved to favorites\." : "Removed from favorites\.", "success"\)/);
     assert.doesNotMatch(favorite, /-translate-y-px/);
-    assert.match(favorite, /0_0_0_1px_rgba\(44,31,26,0\.16\)/);
+    assert.match(favorite, /translate-y-px/);
   });
 
   it("confirms saved blog changes with the same durable toast system", () => {
@@ -38,7 +39,7 @@ describe("header, favorite, cart, and review regressions", () => {
     assert.match(savedPost, /toast\(data\.saved \? "Post saved\." : "Removed from saved posts\.", "success"\)/);
     assert.match(savedPost, /aria-pressed=\{saved\}/);
     assert.match(savedPost, /onPointerUp=\{\(event\) => event\.currentTarget\.blur\(\)\}/);
-    assert.match(savedPost, /absolute h-8 w-8 rounded-full bg-white\/92/);
+    assert.match(savedPost, /absolute h-8 w-8 rounded-full bg-\[#F7F5F0\]\/62/);
     assert.match(savedPost, /stroke="#171717"/);
   });
 

@@ -37,9 +37,9 @@ export default function MessagesShell({ children }: { children: React.ReactNode 
 
   if (!isThread) return <>{children}</>;
   return (
-    <div className="mx-auto w-full max-w-[1280px] overflow-x-clip lg:grid lg:grid-cols-[400px_minmax(0,1fr)] lg:items-start lg:gap-8 lg:px-6">
+    <div className="mx-auto w-full max-w-[1280px] overflow-x-clip lg:grid lg:h-[calc(100dvh-var(--site-header-offset))] lg:min-h-0 lg:grid-cols-[400px_minmax(0,1fr)] lg:items-stretch lg:gap-8 lg:px-6">
       <ConversationRail />
-      <div ref={threadRef} className="min-w-0">{children}</div>
+      <div ref={threadRef} className="min-h-0 min-w-0">{children}</div>
     </div>
   );
 }

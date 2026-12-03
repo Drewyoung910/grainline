@@ -4,6 +4,7 @@ import { unblockUser } from "./actions";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import { avatarInitials } from "@/lib/avatarInitials";
 import { getBlockedAccountsFor } from "@/lib/blocks";
+import { EyeOff } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Blocked Users", robots: { index: false, follow: false } };
 
@@ -20,10 +21,16 @@ export default async function BlockedUsersPage() {
       </div>
 
       {blocks.length === 0 ? (
-        <div className="text-center py-16">
-          <p className="text-neutral-500 text-sm">You haven&apos;t blocked anyone.</p>
-          <Link href="/map" className="mt-4 inline-block text-sm text-neutral-700 hover:underline">
-            Browse makers →
+        <div className="card-section mx-auto max-w-xl px-6 py-10 text-center sm:px-10">
+          <span className="mx-auto inline-flex size-12 items-center justify-center rounded-full bg-[#EFEAE0] text-neutral-600">
+            <EyeOff size={21} />
+          </span>
+          <h2 className="mt-4 font-display text-xl font-semibold text-neutral-900">No blocked accounts</h2>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-neutral-600">
+            Accounts you block will appear here, where you can review or unblock them at any time.
+          </p>
+          <Link href="/browse" className="btn btn-secondary btn-sm mt-5">
+            Browse Grainline
           </Link>
         </div>
       ) : (

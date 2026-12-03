@@ -41,6 +41,16 @@ type OtherUser = {
 
 type ClientMessageCursor = { createdAtMs: number; id: string };
 
+const messageTimestampFormatter = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function formatMessageTimestamp(value: string | Date): string {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? messageTimestampFormatter.format(date) : "";
+}
+
 function compareMessages(left: Msg, right: Msg) {
   const timeDelta = new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
   if (timeDelta !== 0) return timeDelta;
@@ -123,7 +133,7 @@ export default function ThreadMessages({
   initial,
   initialHasMoreBefore = false,
   otherUser,
-  height = "60vh",
+  height,
   refreshEventFormId,
   liveUpdates = true,
   canCreateCustomListings = true,
@@ -463,7 +473,7 @@ export default function ThreadMessages({
     };
   }, [convoId, liveUpdates, queueLiveInboundRead]);
 
-  const boxHeight = typeof height === "number" ? `${height}px` : height ?? "60vh";
+  const boxHeight = typeof height === "number" ? `${height}px` : height;
 
   // Pre-compute the final message in each consecutive sender run. Participant
   // views still use this only for the other party, while staff review can show
@@ -484,8 +494,8 @@ export default function ThreadMessages({
   return (
     <div
       ref={boxRef}
-      className="w-full min-w-0 max-w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-8 md:card-section md:p-4"
-      style={{ height: boxHeight }}
+      className="min-h-0 w-full min-w-0 max-w-full flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-8 md:card-section md:p-4"
+      style={boxHeight ? { height: boxHeight } : undefined}
     >
       {streamError && (
         <div role="status" className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -588,7 +598,7 @@ export default function ThreadMessages({
                   )}
                 </div>
                 <div className="mt-1 text-[11px] text-neutral-500">
-                  {new Date(m.createdAt).toLocaleString("en-US")}
+                  {formatMessageTimestamp(m.createdAt)}
                 </div>
               </li>
             );
@@ -636,7 +646,7 @@ export default function ThreadMessages({
                   )}
                 </div>
                 <div className="mt-1 text-[11px] text-neutral-500">
-                  {new Date(m.createdAt).toLocaleString("en-US")}
+                  {formatMessageTimestamp(m.createdAt)}
                 </div>
               </li>
             );
@@ -672,7 +682,7 @@ export default function ThreadMessages({
                   )}
                 </div>
                 <div className="mt-1 text-[11px] text-neutral-500">
-                  {new Date(m.createdAt).toLocaleString("en-US")}
+                  {formatMessageTimestamp(m.createdAt)}
                 </div>
               </li>
             );
@@ -801,7 +811,7 @@ export default function ThreadMessages({
                   {bubble}
                 </div>
                 <div className="mt-1 text-[11px] text-neutral-500">
-                  {new Date(m.createdAt).toLocaleString("en-US")}
+                  {formatMessageTimestamp(m.createdAt)}
                 </div>
               </div>
             </li>

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { useToast } from "@/components/Toast";
 import { useDialogFocus } from "@/lib/dialogFocus";
+import { MoreHorizontal } from "@/components/icons";
 
 type Props = {
   targetUserId: string;
@@ -182,12 +183,12 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       <button
         ref={triggerRef}
         onClick={open ? handleClose : handleOpen}
-        className="text-xs text-neutral-500 hover:text-neutral-600 px-2 py-1 rounded"
+        className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-[#EFEAE0] hover:text-neutral-800"
         aria-label="More options"
         aria-expanded={open}
         aria-haspopup="dialog"
       >
-        •••
+        <MoreHorizontal size={18} />
       </button>
 
       {open && mounted && createPortal(

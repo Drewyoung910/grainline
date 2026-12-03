@@ -30,6 +30,7 @@ import { Suspense } from "react";
 import { BrowseCitySkeleton } from "@/components/LocalDiscoverySkeletons";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
 
 const BASE_URL = "https://thegrainline.com";
 
@@ -229,7 +230,7 @@ async function BrowseMetroContent({
 
       {/* Category filter tabs */}
       {categoryCounts.length > 0 && (
-        <div className="scrollbar-hidden flex overflow-x-auto gap-2 pb-2 mb-6">
+        <ScrollFadeRow className="mb-6 flex gap-2 overflow-x-auto pb-2">
           <Link
             href={`/browse/${metroSlug}`}
             className="flex-none whitespace-nowrap rounded-full bg-[#2C1F1A] px-4 py-1.5 text-sm font-medium text-white"
@@ -245,7 +246,7 @@ async function BrowseMetroContent({
               {CATEGORY_LABELS[category]} ({count})
             </Link>
           ))}
-        </div>
+        </ScrollFadeRow>
       )}
 
       <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-4 sm:gap-y-8 mb-10">

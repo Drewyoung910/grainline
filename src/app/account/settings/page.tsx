@@ -4,19 +4,32 @@ import { ensureUserForPage } from "@/lib/pageAuth";
 import { NotificationToggle } from "@/components/NotificationToggle";
 import { AccountDeletionButton } from "@/components/AccountDeletionButton";
 import { AccountExportButton } from "@/components/AccountExportButton";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
+import SegmentedControl from "@/components/SegmentedControl";
+import SignInSecurityButton from "@/components/SignInSecurityButton";
 import { isEmailDeliverySuppressed } from "@/lib/emailSuppression";
 import { isAlwaysOnInAppPreferenceKey, normalizeNotificationPreferences, type NotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
 import type { Metadata } from "next";
 import { sellerOwnerAccountSummary } from "@/lib/sellerProfileOwnerAccess";
 
 export const metadata: Metadata = {
-  title: "Notification Preferences",
+  title: "Account Settings",
   robots: { index: false, follow: false },
 };
 
 const DEFAULT_OFF_EMAIL: NotificationPreferenceKey[] = ["EMAIL_SELLER_BROADCAST"];
+type SettingsSection = "notifications" | "security" | "data";
 
-export default async function AccountSettingsPage() {
+export default async function AccountSettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ section?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const rawSection = Array.isArray(params.section) ? params.section[0] : params.section;
+  const section: SettingsSection = rawSection === "security" || rawSection === "data"
+    ? rawSection
+    : "notifications";
   const me = await ensureUserForPage("/account/settings");
 
   const sellerProfile = await sellerOwnerAccountSummary(me.id);
@@ -64,25 +77,39 @@ export default async function AccountSettingsPage() {
   }
 
   return (
-    <main className="max-w-2xl mx-auto p-6 md:p-8 space-y-8">
+    <main className="mx-auto max-w-3xl space-y-8 p-6 md:p-8">
       <header>
-        <h1 className="font-display page-title">Notification Preferences</h1>
+        <h1 className="font-display page-title">Account settings</h1>
         <p className="text-sm text-neutral-500 mt-1">
-          Choose which notifications you receive from Grainline.
+          Manage notifications, sign-in security, and your account data in one place.
         </p>
+        <ScrollFadeRow className="mt-5 overflow-x-auto pb-1">
+          <SegmentedControl
+            label="Account settings section"
+            size="sm"
+            value={section}
+            options={[
+              { value: "notifications", label: "Notifications", href: "/account/settings?section=notifications" },
+              { value: "security", label: "Sign-in & security", href: "/account/settings?section=security" },
+              { value: "data", label: "Data & privacy", href: "/account/settings?section=data" },
+            ]}
+          />
+        </ScrollFadeRow>
       </header>
 
-      {emailBlocked && (
-        <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          We can&apos;t reach {me.email}. A past email bounced or was marked as spam, so order, case and refund
-          emails are not arriving. Contact <a className="underline" href="mailto:support@thegrainline.com">support@thegrainline.com</a> to fix this.
-        </p>
-      )}
+      {section === "notifications" && (
+        <>
+          {emailBlocked && (
+            <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              We can&apos;t reach {me.email}. A past email bounced or was marked as spam, so order, case and refund
+              emails are not arriving. Contact <a className="underline" href="mailto:support@thegrainline.com">support@thegrainline.com</a> to fix this.
+            </p>
+          )}
 
-      {/* ── Your notifications (all users) ───────────────────── */}
-      <div>
-        <h2 className="text-lg font-semibold font-display">Your notifications</h2>
-        <p className="text-sm text-neutral-500 mt-1 mb-4">These appear in your notification bell and are sent to your email.</p>
+          {/* ── Your notifications (all users) ───────────────────── */}
+          <div>
+            <h2 className="text-lg font-semibold font-display">Your notifications</h2>
+            <p className="text-sm text-neutral-500 mt-1 mb-4">Choose what appears in your notification bell and email.</p>
 
         {/* In-App: From Makers You Follow */}
         <section className="card-section p-5 mb-4">
@@ -195,38 +222,56 @@ export default async function AccountSettingsPage() {
             description="Email broadcasts and announcements (off by default)"
           />
         </section>
-      </div>
+          </div>
 
-      {hasSeller && (
-        <p className="text-xs text-neutral-500">
-          Seller-specific notifications are managed in{" "}
-          <Link href="/dashboard/seller" className="underline hover:text-neutral-600">Shop Settings</Link>.
-        </p>
+          {hasSeller && (
+            <p className="text-xs text-neutral-500">
+              Seller-specific notifications are managed in{" "}
+              <Link href="/dashboard/seller" className="underline hover:text-neutral-600">Shop Settings</Link>.
+            </p>
+          )}
+        </>
       )}
 
-      <section className="card-section p-5">
-        <h2 className="text-lg font-semibold font-display">Account data</h2>
-        <p className="mt-1 text-sm text-neutral-600">
-          Download a JSON copy of your Grainline account, orders, messages, listings, reviews, and saved activity.
-        </p>
-        <AccountExportButton />
-      </section>
+      {section === "security" && (
+        <section className="card-section p-6">
+          <h2 className="font-display text-xl font-semibold">Sign-in &amp; security</h2>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-neutral-600">
+            Update your email address, password, connected sign-in methods, and active sessions. These controls are protected by our sign-in provider.
+          </p>
+          <SignInSecurityButton />
+        </section>
+      )}
 
-      <section className="card-section border-red-200 bg-red-50/40 p-5">
-        <h2 className="text-lg font-semibold font-display text-red-950">Delete account</h2>
-        <p className="mt-1 text-sm text-red-900/80">
-          This anonymizes your Grainline account, hides your shop if you have one, removes saved
-          preferences, and then deletes your Clerk login. Order, tax, refund, and dispute records are
-          retained where legally required.
-        </p>
-        <div className="mt-4">
-          <AccountDeletionButton />
-        </div>
-      </section>
+      {section === "data" && (
+        <>
+          <section className="card-section p-5">
+            <h2 className="text-lg font-semibold font-display">Download your data</h2>
+            <p className="mt-1 text-sm text-neutral-600">
+              Download a JSON copy of your Grainline account, orders, messages, listings, reviews, and saved activity.
+            </p>
+            <AccountExportButton />
+          </section>
 
-      <p className="text-xs text-neutral-500">
-        Changes take effect immediately. Security and account notices cannot be disabled.
-      </p>
+          <section className="card-section border-red-200 bg-red-50/40 p-5">
+            <h2 className="text-lg font-semibold font-display text-red-950">Delete account</h2>
+            <p className="mt-1 text-sm text-red-900/80">
+              This anonymizes your Grainline account, hides your shop if you have one, removes saved
+              preferences, and then deletes your Clerk login. Order, tax, refund, and dispute records are
+              retained where legally required.
+            </p>
+            <div className="mt-4">
+              <AccountDeletionButton />
+            </div>
+          </section>
+        </>
+      )}
+
+      {section === "notifications" && (
+        <p className="text-xs text-neutral-500">
+          Changes take effect immediately. Security and account notices cannot be disabled.
+        </p>
+      )}
     </main>
   );
 }

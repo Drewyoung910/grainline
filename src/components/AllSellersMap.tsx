@@ -101,9 +101,10 @@ export default function AllSellersMap({
         style: "https://tiles.openfreemap.org/styles/liberty",
         center,
         zoom: resolvedInitialZoom,
-        // Embedded maps let their page keep scrolling. The dedicated map owns
-        // its surface and can use ordinary one-finger and wheel gestures.
-        cooperativeGestures: embedded,
+        // Keep one-finger page scrolling safe on touch devices, but let a
+        // desktop trackpad use its ordinary two-finger zoom without requiring
+        // Command. The dedicated map already owns all of its gestures.
+        cooperativeGestures: embedded && window.matchMedia("(pointer: coarse)").matches,
       });
     } catch {
       setMapUnavailable(true);

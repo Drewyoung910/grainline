@@ -86,7 +86,7 @@ describe("homepage hero and header contracts", () => {
     for (const href of ["/browse", "/blog", "/commission"]) {
       assert.match(header, new RegExp(`href="${href}" aria-current=\\{navLinkCurrent\\("${href}"\\)\\}`));
     }
-    assert.match(header, /data-header-actions className="ml-auto flex shrink-0 items-center gap-1"/);
+    assert.match(header, /data-header-actions className="ml-auto flex shrink-0 items-center gap-1\.5"/);
     assert.match(header, /border border-current\/35 px-4 text-sm font-medium/);
     // Popovers are solid in every state.
     assert.doesNotMatch(header, /overlay=\{/);
@@ -146,7 +146,7 @@ describe("homepage hero and header contracts", () => {
     assert.match(layout, /<html[^>]*bg-\[#F7F5F0\]/);
     assert.match(layout, /<body[^>]*bg-\[#F7F5F0\]/);
     assert.equal(manifest.background_color, "#F7F5F0");
-    assert.equal(manifest.theme_color, "#1C1917");
+    assert.equal(manifest.theme_color, "#F7F5F0");
 
     const home = source("src/app/page.tsx");
     const hero = openingTagWith(home, "data-home-hero");
