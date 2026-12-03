@@ -99,8 +99,7 @@ export default function TrustAndSafetyHelpPage() {
         <p>
           If you believe a listing infringes a trademark or copyright you own, send a takedown request
           to <a href="mailto:legal@thegrainline.com">legal@thegrainline.com</a> with the listing URL
-          and proof of your rights. We registered a DMCA designated agent with the US Copyright Office
-          and respond to valid notices promptly.
+          and proof of your rights. We respond to valid notices promptly.
         </p>
 
         <h2>Still need help?</h2>

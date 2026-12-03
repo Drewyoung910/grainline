@@ -392,20 +392,23 @@ export default function SellerHandbookPage() {
           <h3>Chargebacks</h3>
           <p>
             If a buyer bypasses our case system and disputes the charge directly with their bank, we&apos;ll work with you
-            to respond. Chargebacks cost $15 in fees regardless of outcome. They&apos;re bad for everyone.
+            to respond. The payment processor may assess a chargeback fee; the amount and responsibility depend on the
+            provider terms and Grainline seller terms in effect for the transaction.
           </p>
         </section>
 
         <section id="taxes">
           <h2>10. Taxes</h2>
           <p>
-            Grainline is registered as a <strong>marketplace facilitator</strong> in Texas, so we collect and remit
-            state sales tax on all Texas-bound orders. You don&apos;t need to do anything for those orders.
+            Where Grainline is legally required and registered to act as a <strong>marketplace facilitator</strong>,
+            we calculate, collect, report, and remit applicable sales tax on marketplace orders. This does not replace
+            any registration, filing, collection, or payment obligations you may have for sales outside Grainline.
           </p>
           <p>
-            For income tax: Stripe issues you a 1099-K if you cross the IRS reporting threshold (it has changed
-            several times recently, so check the current IRS rules). Save your sales records. You&apos;re responsible for federal income tax on your earnings.
-            Consult a tax professional for anything complicated; we don&apos;t give tax advice.
+            For income tax: Grainline will file and furnish Form 1099-K or other required information returns when
+            Grainline is the responsible filer under applicable law and its Stripe Connect configuration. Federal and
+            state thresholds differ and may change. Save your sales records. You&apos;re responsible for income tax on your
+            earnings. Consult a tax professional for anything complicated; we don&apos;t give tax advice.
           </p>
         </section>
 

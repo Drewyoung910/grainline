@@ -51,11 +51,12 @@ export default function AcceptTermsForm({ redirectUrl }: { redirectUrl: string }
           className="mt-1 h-4 w-4 shrink-0 accent-[#2C1F1A]"
         />
         <span>
-          I agree to Grainline&apos;s{" "}
+          I have read and agree to Grainline&apos;s{" "}
           <Link href="/terms" className="underline hover:text-neutral-900" target="_blank" rel="noopener noreferrer">
             Terms of Service
-          </Link>{" "}
-          and{" "}
+          </Link>, including the agreement to resolve disputes through binding individual arbitration
+          and the class-action waiver, subject to the opt-out procedure in those Terms. I acknowledge
+          Grainline&apos;s{" "}
           <Link href="/privacy" className="underline hover:text-neutral-900" target="_blank" rel="noopener noreferrer">
             Privacy Policy
           </Link>

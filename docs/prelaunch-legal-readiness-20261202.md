@@ -1,0 +1,284 @@
+# Grainline Prelaunch Legal Readiness
+
+Snapshot date: 2026-12-02
+Repository baseline: `18d25e9d7e11f1ab87aa5536b0eedb97eb7f9163`
+
+This is an engineering and operations risk assessment, not legal advice. It identifies factual
+misstatements, product/legal mismatches, and evidence Grainline should obtain from qualified US
+marketplace counsel, a tax professional, insurers, and service providers before taking live orders.
+Primary sources linked below must be rechecked when launch occurs because law and agency guidance
+change.
+
+## Executive Decision
+
+Grainline should not take a live marketplace transaction yet. The main risk is not a missing legal
+page. It is that several public promises are not yet backed by the product or retained operational
+evidence.
+
+The minimum protective posture is:
+
+1. launch as a US-only, age-18-and-over marketplace;
+2. obtain counsel-approved Terms and Privacy Policy that describe the product actually being shipped;
+3. release those documents as one immutable, versioned clickwrap package with exact evidence of what
+   every user accepted;
+4. close tax, shipping-delay, payment-liability, INFORM, DMCA, product-safety, privacy-provider, and
+   incident-response operations before the first transaction; and
+5. temporarily prohibit a product category or feature when Grainline cannot yet operate its legal
+   requirements reliably.
+
+Do not try to solve this with more disclaimers. Operational controls and accurate evidence protect the
+business better than broad public claims.
+
+## Verified Current-State Failures
+
+### L0-1 — Accepted legal version does not identify the displayed text
+
+- `/terms` and `/privacy` now say `Last Updated: December 2, 2026`; their displayed text had already
+  changed after the accepted version was frozen.
+- `CURRENT_TERMS_VERSION`, the owner mutation function, and provenance inspection all identify the
+  accepted package as `2026-06-14`.
+- The acceptance record stores a version and timestamp, but not a digest or immutable snapshot of the
+  exact Terms and Privacy text.
+- Both public documents still say `DRAFT — Under Attorney Review`.
+
+This prevents Grainline from reliably proving that a user accepted the currently displayed text. Do not change
+only the TypeScript constant: the database authority is pinned to the old value and the documents
+still require counsel approval.
+
+Closure evidence:
+
+- final counsel-approved Terms and Privacy files;
+- one new package version shared by UI, API, and database authority;
+- SHA-256 digests or immutable document snapshot IDs recorded with every acceptance;
+- conspicuous clickwrap text for arbitration and the class-action waiver;
+- a re-acceptance rule for every account on material changes;
+- a successful inspection proving version, document digests, acceptance time, user, and audit event;
+- ordered release evidence showing the compatible database authority exists before the application
+  begins sending the new version.
+
+### L0-2 — Tax representations exceed retained evidence
+
+The application uses Stripe Tax calculation, but source code does not prove state registrations,
+nexus analysis, filing calendars, returns, remittance, exemption handling, or reconciliations.
+Calculating tax is not the same as being registered and filing/remitting it. The old copy also used a
+stale fixed federal Form 1099-K threshold and said Stripe issues the form even though responsibility
+depends on Grainline's Connect configuration.
+
+Closure evidence:
+
+- accountant/counsel nexus memo covering seller and buyer locations and launch volume;
+- permits/registrations for every launch jurisdiction where required;
+- marketplace-provider certifications actually delivered where required;
+- written owner and calendar for returns, remittance, amendments, notices, and four-year Texas
+  records;
+- live test proving checkout calculation, accounting ledger, return report, remittance reconciliation,
+  refund adjustment, and seller statement agree;
+- written determination of the responsible Form 1099-K filer for the exact Stripe Express setup,
+  including federal and state thresholds, TIN solicitation, backup withholding, corrections, and
+  delivery.
+
+### L0-3 — Shipping promises lack the required delay operation
+
+The product has processing and estimated-delivery dates, but this review found no complete workflow
+that detects a missed promised ship date, gives the buyer a legally sufficient delay notice, records
+the buyer's consent, and cancels/refunds when consent is not obtained. The FTC Mail, Internet, or
+Telephone Order Merchandise Rule requires a reasonable basis for the promised ship time and a delay
+or cancellation/refund process when that promise cannot be met.
+
+Closure evidence:
+
+- immutable order-level promised ship date and the evidence used to calculate it;
+- automated missed-date detection;
+- buyer notice stating the revised date and cancellation/refund choice;
+- affirmative consent record when the rule requires consent;
+- automatic cancellation/refund when consent is refused or not obtained by the applicable deadline;
+- provider and email delivery/retry evidence plus staff exception tooling;
+- tests for in-stock, made-to-order, custom, multi-seller, pickup, seller suspension, and provider
+  failure cases.
+
+### L0-4 — Marketplace money liability is not finalized
+
+Grainline controls checkout, platform fees, tax handling, refunds, disputes, transfer reversals,
+seller payout timing, and negative-balance recovery. The current Connect v2 setup makes the
+application responsible for fees and losses. Public payout language still describes the current
+model, while the selected launch design includes delivery-based holds and explicit negative-balance
+handling that are not yet the shipped contract.
+
+Closure evidence:
+
+- counsel memo on marketplace/collection-agent and money-transmission posture for the exact funds
+  flow;
+- accounting approval of fee, loss, reserve, refund, dispute, label, tax, and negative-balance
+  allocation;
+- Stripe contract/configuration evidence for responsibilities and prohibited activities;
+- completed payout-hold and money-movement launch gates already tracked in the launch checklist;
+- final Terms and seller disclosures matching the implementation exactly.
+
+### L0-5 — INFORM Consumers Act operations are incomplete
+
+The Terms describe the federal high-volume third-party seller threshold, but the repository records
+that no dedicated threshold tracker exists. A statement of intent is not an operating program.
+
+Closure evidence:
+
+- rolling 12-month transaction and gross-revenue tracking per seller;
+- collection and verification of required identity, tax, bank, and contact information;
+- deadline tracking, annual certification, change notices, suspension, and reinstatement;
+- required consumer-facing seller disclosures for qualifying sellers;
+- a clearly accessible suspicious-activity reporting channel and response ledger;
+- counsel-approved treatment of refunds, cancelled sales, multiple accounts, and pre-launch history.
+
+### L0-6 — DMCA safe-harbor operations are not proven
+
+The Trust and Safety page claimed Grainline had registered a Copyright Office designated agent, while
+the existing legal register said registration was unconfirmed. The unsupported public claim has been
+removed. Grainline should not represent or rely on section 512 safe harbor until it can prove the
+whole operating package.
+
+Closure evidence:
+
+- current Copyright Office agent registration with matching public contact details and renewal owner;
+- notice intake that validates required elements and preserves original evidence;
+- prompt takedown/disablement, uploader notice, counter-notice, claimant forwarding, and the statutory
+  restore window;
+- repeat-infringer policy with consistent enforcement and appeal evidence;
+- trademark and non-copyright reports kept distinct from DMCA notices.
+
+### L0-7 — High-risk goods need a narrower launch scope or verification
+
+Children's products, food-contact items, furniture, finishes, recalled goods, and products making US-
+origin claims create obligations that a general seller promise cannot discharge. CPSC says recalled
+products may not be sold and covered children's products require testing and certification. The
+repository has no complete certificate, insurance, recall, incident, or evidence-review operation.
+
+Safest launch choice: prohibit children's products and food-contact products until verification is
+implemented; consider prohibiting weight-bearing furniture unless insurance and safety evidence are
+reviewed. This is cheaper and safer than building a superficial document-upload feature.
+
+Closure evidence for any allowed high-risk category:
+
+- category-specific seller attestation and required certificate/insurance schema;
+- staff review, expiry, change, and re-verification workflow;
+- CPSC recall and prohibited-product screening before publication and on a recurring schedule;
+- immediate listing disablement, buyer/seller notification, evidence preservation, and regulator/
+  insurer escalation for recalls or safety incidents;
+- counsel-approved Made in USA and product-claim guidance.
+
+### L0-8 — Privacy promises require provider-side proof
+
+The application has substantial account export/deletion and retention controls, but provider copies
+and legacy media remain an acknowledged launch gap. The prior Privacy text also inaccurately described
+Clerk passwords as collected by Grainline, Sentry data as anonymous, and California breach reporting as
+a 72-hour rule. Those source-level errors have been corrected in this branch.
+
+Closure evidence:
+
+- signed DPA and current subprocessor/transfer review for each production provider;
+- data inventory mapping every field to purpose, legal basis, recipient, retention, deletion, export,
+  and security owner;
+- end-to-end deletion/export proof covering Clerk, Stripe limits, R2, legacy UploadThing, Resend,
+  Sentry, OpenAI, Upstash, Neon, backups, logs, and legal holds;
+- precise-location consent and revocation proof;
+- state-law request identity verification, appeal, authorized-agent, and response-SLA runbook;
+- incident matrix using current deadlines by affected jurisdiction, plus insurer and provider notice
+  steps;
+- annual threshold/applicability review for state comprehensive privacy statutes.
+
+### L0-9 — Entity, notice channels, and insurance must be real
+
+The public documents identify Grainline LLC, a registered-agent address, and legal, privacy, security,
+and support mailboxes. Before launch, verify that these are legally and operationally usable rather
+than treating the page text as evidence.
+
+Closure evidence:
+
+- entity formation, good standing, assumed-name/domain ownership, and any foreign qualification;
+- authority to publish the stated mailing address and a tested process for receiving legal process;
+- delivery/reply/escalation tests for every public mailbox and support form;
+- general liability, product liability, cyber/privacy, technology/E&O, and marketplace coverage, or a
+  signed risk acceptance stating limits, exclusions, retention, notice duties, and responsible owner;
+- seller insurance policy and verification decision for each allowed product category.
+
+## Important Prelaunch Controls
+
+These are not substitutes for the L0 gates, but should close before public hard launch.
+
+| Area | Current posture | Required protection |
+| --- | --- | --- |
+| Arbitration and class waiver | Terms contain AAA arbitration, opt-out, and waiver; old clickwrap did not call them out | Counsel review, conspicuous assent, accessible opt-out intake, retained delivery and opt-out evidence |
+| Returns/custom work | Seller policies and Cases exist; custom deposits may be described as non-refundable | Ensure mandatory consumer rights override policy; capture the policy shown at purchase; define cancellation and custom-work milestones |
+| Reviews/endorsements | Verified-order review path and anti-fake-review terms are strong | Ban paid positive sentiment, undisclosed insiders, suppression, and retaliatory conditioning in product and staff playbook |
+| Marketing email | Physical address and unsubscribe/double opt-in controls exist | Retain consent/source, suppression, sender identity, content classification, and ten-business-day unsubscribe proof |
+| Accessibility | Public accessibility page and partial audits exist | Complete keyboard, screen-reader, zoom, contrast, errors, checkout, account, seller, and support evidence; keep public claims aligned with results |
+| AI content review | OpenAI use is disclosed | Human appeal, accuracy monitoring, prohibited-data controls, vendor retention settings, and Texas AI applicability review |
+| Security/breach | Security page, security.txt, RLS, audit logs, and launch security work exist | Incident roles, evidence preservation, regulator/consumer/insurer matrices, tabletop, backup restore, and current vendor contacts |
+| Sanctions/export | US-only positioning and country-header block exist | Risk-based OFAC assessment; Stripe screening scope; staff escalation for name/location hits; do not treat a missing country header as proof of US location |
+| Seller status | Sellers are independent marketplace participants | Avoid employment-like control; counsel review seller agreement, tax classification, licenses, home-business compliance, and indemnity/insurance |
+| IP/UGC license | Terms contain user-content license and moderation rights | Counsel scope review; preserve authorship, report, takedown, counter-notice, appeal, and repeat-abuse evidence |
+| Made in USA claims | Terms require substantiation | Structured claim choice, seller evidence, staff review for unqualified claims, and takedown/complaint workflow |
+| Records and litigation hold | Numerous audit and retention systems exist | Written schedule, hold authority, suspension of deletion, export integrity, access log, and documented destruction |
+
+## Deliberately Out Of Launch Scope
+
+Keep these out unless separately designed and reviewed:
+
+- accounts for anyone under 18;
+- international buyers, sellers, or shipping;
+- SMS marketing;
+- stored-value gift cards, platform wallets, or withdrawable credits;
+- subscriptions or automatic renewals;
+- auctions;
+- seller-financing or buy-now-pay-later offered by Grainline;
+- health, biometric, or precise-location collection beyond the separately consented workshop pin;
+- children's products and food-contact products until L0-7 closes.
+
+Adding one of these features requires a new legal/product review before implementation, not after
+release.
+
+## Source Corrections Made In This Branch
+
+- removed the unverified statement that Grainline registered a DMCA designated agent;
+- aligned Terms and Privacy copy with the actual age-18 acceptance gate;
+- made arbitration and the class waiver conspicuous in clickwrap copy;
+- removed the stale fixed Form 1099-K threshold and corrected responsible-filer language;
+- made marketplace-facilitator claims conditional on applicable law and operational registration;
+- aligned seller self-service refunds with the full-refund-only implementation;
+- removed a fixed chargeback fee that could drift from provider terms;
+- corrected Clerk password, Sentry pseudonymous-data, and breach-notification descriptions.
+- removed unsupported SCC/GDPR coverage claims and made state privacy-rights language conditional on
+  the laws that actually apply while preserving a request channel for every user.
+
+These are factual risk reductions, not final legal approval. DRAFT banners remain. The accepted
+version remains unchanged until the complete counsel-approved package and compatible database change
+are ready.
+
+## Primary Sources To Recheck At Launch
+
+- [FTC Mail, Internet, or Telephone Order Merchandise Rule](https://www.ftc.gov/legal-library/browse/rules/mail-internet-or-telephone-order-merchandise-rule)
+- [FTC business guide to shipping promises and delay options](https://www.ftc.gov/business-guidance/resources/business-guide-ftcs-mail-internet-or-telephone-order-merchandise-rule)
+- [FTC INFORM Consumers Act](https://www.ftc.gov/legal-library/browse/statutes/inform-consumers-act)
+- [FTC INFORM guidance for third-party sellers](https://www.ftc.gov/business-guidance/resources/what-third-party-sellers-need-know-about-inform-consumers-act)
+- [Copyright Office section 512 and designated-agent system](https://www.copyright.gov/512/)
+- [Copyright Office designated-agent directory FAQ](https://www.copyright.gov/dmca-directory/faq.html)
+- [CPSC online sellers' safety guide](https://www.cpsc.gov/Business--Manufacturing/Online-Sellers-Safety-Guide)
+- [CPSC children's product certificate guidance](https://www.cpsc.gov/Business--Manufacturing/Testing-Certification/Childrens-Product-Certificate)
+- [FTC consumer reviews and testimonials rule](https://www.ftc.gov/news-events/news/press-releases/2024/08/federal-trade-commission-announces-final-rule-banning-fake-reviews-testimonials)
+- [FTC CAN-SPAM compliance guide](https://www.ftc.gov/business-guidance/resources/can-spam-act-compliance-guide-business)
+- [FTC Made in USA standard](https://www.ftc.gov/business-guidance/resources/complying-made-usa-standard)
+- [IRS Form 1099-K general FAQ](https://www.irs.gov/newsroom/form-1099-k-faqs-general-information)
+- [IRS Form 1099-K third-party filer FAQ](https://www.irs.gov/newsroom/form-1099-k-faqs-third-party-filers-of-form-1099-k)
+- [Texas Comptroller marketplace providers and sellers](https://comptroller.texas.gov/taxes/sales/marketplace-providers-sellers.php)
+- [Texas Data Privacy and Security Act guidance](https://www.texasattorneygeneral.gov/consumer-protection/file-consumer-complaint/consumer-privacy-rights/texas-data-privacy-and-security-act)
+- [Texas Attorney General breach-reporting requirements](https://www.texasattorneygeneral.gov/consumer-protection/data-breach-reporting)
+- [California consumer privacy guidance](https://oag.ca.gov/privacy/ccpa)
+- [California breach-reporting guidance](https://oag.ca.gov/privacy/databreach/reporting)
+- [FTC COPPA guidance](https://www.ftc.gov/business-guidance/resources/complying-coppa-frequently-asked-questions)
+- [ADA web accessibility guidance](https://www.ada.gov/resources/web-guidance/)
+- [OFAC framework for risk-based sanctions compliance](https://ofac.treasury.gov/media/16331/download?inline)
+
+## Release Rule
+
+The launch owner must attach evidence for every L0 closure to one dated release record. Counsel or an
+accountant saying “looks good” without identifying the exact documents, product commit, provider
+configuration, jurisdictions, and operating procedure is not closure. A code test proves behavior; it
+does not prove registration, insurance, legal advice, or a provider setting.
