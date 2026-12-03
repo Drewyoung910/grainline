@@ -213,8 +213,9 @@ export default function LocationPicker({
 
       <div className="grid gap-3 sm:max-w-sm">
         <div>
-          <label className="block text-xs mb-1">Approximate radius (miles)</label>
+          <label htmlFor="pickup-radius-miles" className="block text-xs mb-1">Approximate radius (miles)</label>
           <input
+            id="pickup-radius-miles"
             type="range"
             min={0}
             max={5}

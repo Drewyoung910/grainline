@@ -17,6 +17,7 @@ type Props = {
   placeholder?: string;
   name?: string;
   required?: boolean;
+  ariaLabel?: string;
 };
 
 function normalizeSafeLink(raw: string): string | null {
@@ -50,6 +51,7 @@ export default function MarkdownToolbar({
   onChange,
   placeholder,
   name,
+  ariaLabel = "Rich text editor",
 }: Props) {
   const { toast } = useToast();
   const [showLinkInput, setShowLinkInput] = useState(false);
@@ -74,6 +76,7 @@ export default function MarkdownToolbar({
           "prose-a:text-amber-700 prose-img:rounded-xl " +
           "p-4 min-h-[300px] focus:outline-none",
         "data-placeholder": placeholder ?? "Write your post...",
+        "aria-label": ariaLabel,
       },
     },
   });

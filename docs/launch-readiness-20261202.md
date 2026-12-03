@@ -96,6 +96,15 @@ Current evidence baseline:
   buyer enters an address or requests shipping rates. Buyers can still save
   pieces, and an already-open Checkout Session remains resumable; the POST gate
   remains authoritative if the environment changes after a page was rendered.
+- Aligns the Admin PIN challenge with the server contract: configured values may
+  contain letters or symbols and may be longer than six characters. The field
+  now has a programmatic label, one announced error, and no duplicate lockout
+  message.
+- Closes the repo-wide set of 47 genuinely unassociated form labels found by
+  `jsx-a11y/label-has-associated-control`, including listing, seller profile,
+  shop settings, blog authoring, commission, location, and variant controls.
+  The rule is now a standard lint error so the defect class cannot silently
+  return.
 
 The first exact-head full-chain run failed closed at the legacy reviewed
 production-middleware fingerprint. The candidate intentionally removes the

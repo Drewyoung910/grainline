@@ -554,8 +554,9 @@ export default async function NewListingPage({
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-neutral-700 mb-1">Materials used</label>
+          <label htmlFor="listing-materials" className="block text-sm font-medium text-neutral-700 mb-1">Materials used</label>
           <input
+            id="listing-materials"
             name="materials"
             placeholder="e.g. walnut, maple, brass hardware"
             className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
@@ -565,34 +566,34 @@ export default async function NewListingPage({
           </p>
         </div>
 
-        <div>
-          <label className="block text-sm font-medium text-neutral-700 mb-1">
+        <fieldset>
+          <legend className="block text-sm font-medium text-neutral-700 mb-1">
             Product dimensions (inches)
             <span className="text-neutral-500 ml-1 font-normal">optional</span>
-          </label>
+          </legend>
           <div className="grid grid-cols-3 gap-3">
             <input name="productLengthIn" type="number" inputMode="decimal" step="0.1" min="0"
-              placeholder="Length" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
+              aria-label="Product length in inches" placeholder="Length" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
             <input name="productWidthIn" type="number" inputMode="decimal" step="0.1" min="0"
-              placeholder="Width" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
+              aria-label="Product width in inches" placeholder="Width" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
             <input name="productHeightIn" type="number" inputMode="decimal" step="0.1" min="0"
-              placeholder="Height" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
+              aria-label="Product height in inches" placeholder="Height" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
           </div>
           <p className="text-xs text-neutral-500 mt-1">The actual product size, not the shipping package.</p>
+        </fieldset>
+
+        <div>
+          <label htmlFor="listing-price" className="block text-sm font-medium text-neutral-700 mb-1">Price (USD)</label>
+          <input id="listing-price" name="price" type="text" inputMode="decimal" pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"} required className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-neutral-700 mb-1">Price (USD)</label>
-          <input name="price" type="text" inputMode="decimal" pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"} required className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-        </div>
-
-        <div>
-          <label className="block text-sm mb-1">Photos</label>
+          <p className="block text-sm mb-1">Photos</p>
           <PhotoManager max={10} />
         </div>
 
         <div>
-          <label className="block text-sm mb-1">Tags</label>
+          <p className="block text-sm mb-1">Tags</p>
           <TagsInput />
         </div>
 

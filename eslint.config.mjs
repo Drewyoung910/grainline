@@ -13,6 +13,7 @@ const eslintConfig = [
       "react-hooks/purity": "off",
       "react-hooks/set-state-in-effect": "off",
       "react-hooks/static-components": "off",
+      "jsx-a11y/label-has-associated-control": "error",
       "@typescript-eslint/no-unused-vars": [
         "warn",
         {

@@ -56,8 +56,9 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
     <ActionForm action={action} className="space-y-6">
       {/* Title */}
       <div className="space-y-1">
-        <label className="block text-sm font-medium">Title <span className="text-red-500">*</span></label>
+        <label htmlFor="blog-post-title" className="block text-sm font-medium">Title <span className="text-red-500">*</span></label>
         <input
+          id="blog-post-title"
           name="title"
           type="text"
           required
@@ -71,8 +72,9 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
 
       {/* Type */}
       <div className="space-y-1">
-        <label className="block text-sm font-medium">Post type</label>
+        <label htmlFor="blog-post-type" className="block text-sm font-medium">Post type</label>
         <select
+          id="blog-post-type"
           name="type"
           defaultValue={defaultValues.type ?? "STANDARD"}
           className={selectClass}
@@ -85,7 +87,7 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
 
       {/* Cover image */}
       <div className="space-y-1">
-        <label className="block text-sm font-medium">Cover image</label>
+        <p className="block text-sm font-medium">Cover image</p>
         <input type="hidden" name="coverImageUrl" value={coverImageUrl} />
         {coverImageUrl ? (
           <div className="relative inline-block">
@@ -121,8 +123,9 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
 
       {/* Video URL */}
       <div className="space-y-1">
-        <label className="block text-sm font-medium">Video URL <span className="text-neutral-500 font-normal">(optional)</span></label>
+        <label htmlFor="blog-post-video-url" className="block text-sm font-medium">Video URL <span className="text-neutral-500 font-normal">(optional)</span></label>
         <input
+          id="blog-post-video-url"
           name="videoUrl"
           type="url"
           defaultValue={defaultValues.videoUrl ?? ""}
@@ -133,12 +136,13 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
 
       {/* Body */}
       <div className="space-y-1">
-        <label className="block text-sm font-medium">Body <span className="text-red-500">*</span></label>
+        <p className="block text-sm font-medium">Body <span className="text-red-500">*</span></p>
         <MarkdownToolbar
           key={defaultValues.body ?? "new"}
           value={body}
           onChange={setBody}
           name="body"
+          ariaLabel="Post body"
           placeholder="Write your post..."
         />
         <p className="text-xs text-neutral-500">
@@ -152,8 +156,9 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
 
       {/* Material disclosure */}
       <div className="space-y-1">
-        <label className="block text-sm font-medium">Material connection disclosure <span className="text-neutral-500 font-normal">(if applicable)</span></label>
+        <label htmlFor="blog-post-material-disclosure" className="block text-sm font-medium">Material connection disclosure <span className="text-neutral-500 font-normal">(if applicable)</span></label>
         <textarea
+          id="blog-post-material-disclosure"
           name="materialDisclosure"
           rows={3}
           maxLength={500}
@@ -167,8 +172,9 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
 
       {/* Excerpt */}
       <div className="space-y-1">
-        <label className="block text-sm font-medium">Excerpt <span className="text-neutral-500 font-normal">(max 200 chars)</span></label>
+        <label htmlFor="blog-post-excerpt" className="block text-sm font-medium">Excerpt <span className="text-neutral-500 font-normal">(max 200 chars)</span></label>
         <textarea
+          id="blog-post-excerpt"
           name="excerpt"
           rows={3}
           maxLength={200}
@@ -182,8 +188,9 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
 
       {/* Meta description */}
       <div className="space-y-1">
-        <label className="block text-sm font-medium">Meta description <span className="text-neutral-500 font-normal">(max 160 chars)</span></label>
+        <label htmlFor="blog-post-meta-description" className="block text-sm font-medium">Meta description <span className="text-neutral-500 font-normal">(max 160 chars)</span></label>
         <input
+          id="blog-post-meta-description"
           name="metaDescription"
           type="text"
           maxLength={160}
@@ -197,8 +204,9 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
 
       {/* Tags */}
       <div className="space-y-1">
-        <label className="block text-sm font-medium">Tags <span className="text-neutral-500 font-normal">(comma-separated)</span></label>
+        <label htmlFor="blog-post-tags" className="block text-sm font-medium">Tags <span className="text-neutral-500 font-normal">(comma-separated)</span></label>
         <input
+          id="blog-post-tags"
           name="tags"
           type="text"
           defaultValue={defaultValues.tags ?? ""}
@@ -209,8 +217,8 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
 
       {/* Featured listings */}
       {listings.length > 0 && (
-        <div className="space-y-2">
-          <label className="block text-sm font-medium">Feature listings in this post</label>
+        <fieldset className="space-y-2">
+          <legend className="block text-sm font-medium">Feature listings in this post</legend>
           <div className="scrollbar-hidden max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-3">
             {listings.map((l) => (
               <label key={l.id} className="flex items-center gap-2 text-sm cursor-pointer">
@@ -225,13 +233,14 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
               </label>
             ))}
           </div>
-        </div>
+        </fieldset>
       )}
 
       {/* Status */}
       <div className="space-y-1">
-        <label className="block text-sm font-medium">Status</label>
+        <label htmlFor="blog-post-status" className="block text-sm font-medium">Status</label>
         <select
+          id="blog-post-status"
           name="status"
           defaultValue={defaultValues.status ?? "DRAFT"}
           className={selectClass}

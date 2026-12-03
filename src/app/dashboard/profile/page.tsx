@@ -440,7 +440,7 @@ export default async function ProfilePage({
           <h2 className="border-b border-neutral-100 pb-2 text-lg font-semibold font-display">Shop Identity</h2>
 
           <div>
-            <label className="block text-sm font-medium mb-2">Profile avatar</label>
+            <p className="block text-sm font-medium mb-2">Profile avatar</p>
             <ProfileAvatarUploader key={fullSeller.avatarImageUrl ?? "none"} initialUrl={fullSeller.avatarImageUrl} />
             {fullSeller.avatarImageUrl && (
               <div className="mt-2">
@@ -461,7 +461,7 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">Banner image</label>
+            <p className="block text-sm font-medium mb-1">Banner image</p>
             <p className="text-xs text-neutral-500 mb-2">
               Displayed at the top of your public profile. Ideal size: 1800×600.
             </p>
@@ -469,10 +469,11 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">
+            <label htmlFor="profile-display-name" className="block text-sm font-medium mb-1">
               Display name <span className="text-red-500">*</span>
             </label>
             <input
+              id="profile-display-name"
               name="displayName"
               required
               autoComplete="off"
@@ -482,8 +483,9 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">Tagline</label>
+            <label htmlFor="profile-tagline" className="block text-sm font-medium mb-1">Tagline</label>
             <input
+              id="profile-tagline"
               name="tagline"
               autoComplete="off"
               maxLength={100}
@@ -494,8 +496,9 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">Years in business</label>
+            <label htmlFor="profile-years-in-business" className="block text-sm font-medium mb-1">Years in business</label>
             <input
+              id="profile-years-in-business"
               type="number"
               inputMode="numeric"
               name="yearsInBusiness"
@@ -526,8 +529,9 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">Story title</label>
+            <label htmlFor="profile-story-title" className="block text-sm font-medium mb-1">Story title</label>
             <input
+              id="profile-story-title"
               name="storyTitle"
               defaultValue={fullSeller.storyTitle ?? ""}
               placeholder="e.g. How I got into woodworking"
@@ -549,7 +553,7 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">Workshop photo</label>
+            <p className="block text-sm font-medium mb-1">Workshop photo</p>
             <p className="text-xs text-neutral-500 mb-2">
               A photo of your workspace or tools.
             </p>
@@ -557,7 +561,7 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">Workshop gallery</label>
+            <p className="block text-sm font-medium mb-1">Workshop gallery</p>
             <p className="text-xs text-neutral-500 mb-2">
               Add supporting photos of your workspace, process, and finished details.
             </p>
@@ -583,8 +587,9 @@ export default async function ProfilePage({
             ] as const
           ).map(([field, label, placeholder]) => (
             <div key={field}>
-              <label className="block text-sm font-medium mb-1">{label}</label>
+              <label htmlFor={`profile-${field}`} className="block text-sm font-medium mb-1">{label}</label>
               <input
+                id={`profile-${field}`}
                 name={field}
                 type="url"
                 autoComplete="url"
@@ -601,8 +606,9 @@ export default async function ProfilePage({
           <h2 className="border-b border-neutral-100 pb-2 text-lg font-semibold font-display">Shop Policies</h2>
 
           <div>
-            <label className="block text-sm font-medium mb-1">Return policy</label>
+            <label htmlFor="profile-return-policy" className="block text-sm font-medium mb-1">Return policy</label>
             <textarea
+              id="profile-return-policy"
               name="returnPolicy"
               autoComplete="off"
               rows={4}
@@ -614,8 +620,9 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">Custom order policy</label>
+            <label htmlFor="profile-custom-order-policy" className="block text-sm font-medium mb-1">Custom order policy</label>
             <textarea
+              id="profile-custom-order-policy"
               name="customOrderPolicy"
               autoComplete="off"
               rows={4}
@@ -627,8 +634,9 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">Shipping policy</label>
+            <label htmlFor="profile-shipping-policy" className="block text-sm font-medium mb-1">Shipping policy</label>
             <textarea
+              id="profile-shipping-policy"
               name="shippingPolicy"
               autoComplete="off"
               rows={4}
@@ -671,10 +679,11 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">
+            <label htmlFor="profile-custom-order-turnaround" className="block text-sm font-medium mb-1">
               Custom order turnaround (days)
             </label>
             <input
+              id="profile-custom-order-turnaround"
               type="number"
               inputMode="numeric"
               name="customOrderTurnaroundDays"
@@ -704,10 +713,11 @@ export default async function ProfilePage({
           </div>
 
           <div>
-            <label className="block text-sm font-medium mb-1">
+            <label htmlFor="profile-gift-wrapping-price" className="block text-sm font-medium mb-1">
               Gift wrapping price (USD)
             </label>
             <input
+              id="profile-gift-wrapping-price"
               type="text"
               inputMode="decimal"
               pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
@@ -769,8 +779,9 @@ export default async function ProfilePage({
           <form action={addFaq} className="space-y-3 rounded-md border border-neutral-200 bg-white p-4">
             <h3 className="text-sm font-medium">Add a FAQ</h3>
             <div>
-              <label className="block text-xs text-neutral-500 mb-1">Question</label>
+              <label htmlFor="profile-faq-question" className="block text-xs text-neutral-500 mb-1">Question</label>
               <input
+                id="profile-faq-question"
                 name="question"
                 autoComplete="off"
                 required
@@ -779,8 +790,9 @@ export default async function ProfilePage({
               />
             </div>
             <div>
-              <label className="block text-xs text-neutral-500 mb-1">Answer</label>
+              <label htmlFor="profile-faq-answer" className="block text-xs text-neutral-500 mb-1">Answer</label>
               <textarea
+                id="profile-faq-answer"
                 name="answer"
                 autoComplete="off"
                 required
