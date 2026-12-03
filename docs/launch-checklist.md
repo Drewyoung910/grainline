@@ -30,6 +30,9 @@ Confirm production and preview values in Vercel:
 - `CLERK_WEBHOOK_SECRET`
 - `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`
 - `STRIPE_SECRET_KEY`
+- `MARKETPLACE_TRANSACTIONS_ENABLED` must remain `false` until every stop-ship
+  gate is closed and the exact release candidate is authorized to accept new
+  marketplace transactions. Set it to `true` only on the authorized environment.
 - `STRIPE_WEBHOOK_SECRET`
 - `STRIPE_CONNECT_WEBHOOK_SECRET`
 - `STRIPE_V2_WEBHOOK_SECRET`

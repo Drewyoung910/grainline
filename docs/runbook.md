@@ -415,6 +415,21 @@ Vendor contact tree to maintain before launch:
 
 Every contact entry should include: console URL, support URL/email, account owner, MFA recovery path, emergency notes, and last-verified date.
 
+## Marketplace Transaction Gate
+
+`MARKETPLACE_TRANSACTIONS_ENABLED` is a server-only fail-closed control for new
+Stripe Checkout Sessions. Missing, empty, or any value other than exact `true`
+makes both cart and Buy Now creation return a private `503` before rate-limit,
+database-reservation, or Stripe mutation work begins. Webhooks, refunds, and
+checkout cancellation remain available so disabling sales does not strand
+already-paid orders or cleanup work.
+
+Keep the value `false` until every launch stop-ship gate is closed and the exact
+deployment is separately authorized. If checkout must be stopped later, set it
+to `false` and release that environment change through the normal deployment
+path. The gate does not revoke a client secret already issued for an open Stripe
+Session; inspect and expire open Sessions separately during an incident.
+
 ## Deploy Rollback
 
 1. Identify the last known-good deployment in Vercel.

@@ -22,6 +22,10 @@ Current evidence baseline:
   write/read/delete proofs passed; Sentry remained blocked by a 403 read-token
   scope. See `docs/launch-provider-evidence-20261203.md` for the exact scope,
   retained artifact hashes, and gates that remain open.
+- December 3 source follow-up: new Stripe Checkout Session creation now fails
+  closed unless the server-only `MARKETPLACE_TRANSACTIONS_ENABLED` value is
+  exactly `true`. This prevents an accidental source release from opening live
+  transactions, but it does not close any legal, provider, or deployment gate.
 
 - Source baseline before this candidate: `35a39d9c4a4dd979f8c83478460f4595058d893a`.
 - Production observed during the audit: deployment
@@ -78,6 +82,9 @@ Current evidence baseline:
 - Removes the two expired dependency-audit exceptions. Every high or critical
   advisory is fail-closed again; the current real audit has none.
 - Adds the missing `UPLOAD_VERIFICATION_SECRET` launch requirement.
+- Adds the fail-closed marketplace transaction gate to both cart and Buy Now
+  Checkout Session creation paths. The example and launch checklist keep the
+  flag disabled until the exact authorized launch environment is ready.
 
 The first exact-head full-chain run failed closed at the legacy reviewed
 production-middleware fingerprint. The candidate intentionally removes the

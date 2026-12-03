@@ -60,6 +60,11 @@ import { checkoutShippingPackageMetadata } from "@/lib/orderItemSnapshot";
 import { normalizeUsState } from "@/lib/usStates";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
 import { sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
+import {
+  MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
+  MARKETPLACE_TRANSACTIONS_RETRY_AFTER_SECONDS,
+  marketplaceTransactionsEnabled,
+} from "@/lib/marketplaceTransactionGate";
 
 const CheckoutSellerSchema = z.object({
   sellerId: z.string().min(1),
@@ -121,6 +126,21 @@ export async function POST(req: Request) {
 
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
+
+    if (!marketplaceTransactionsEnabled()) {
+      return privateJson(
+        {
+          error: MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
+          code: "MARKETPLACE_TRANSACTIONS_DISABLED",
+        },
+        {
+          status: HTTP_STATUS.SERVICE_UNAVAILABLE,
+          headers: {
+            "Retry-After": String(MARKETPLACE_TRANSACTIONS_RETRY_AFTER_SECONDS),
+          },
+        },
+      );
+    }
 
     const { success, reset } = await safeRateLimit(checkoutRatelimit, userId);
     if (!success) return privateResponse(rateLimitResponse(reset, "Too many checkout attempts."));
