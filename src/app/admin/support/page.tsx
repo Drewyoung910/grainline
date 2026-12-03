@@ -3,6 +3,7 @@ import AdminPinGate from "@/components/AdminPinGate";
 import Link from "next/link";
 import type { Metadata } from "next";
 import InlineActionButton from "@/components/InlineActionButton";
+import { AdminEmailForm } from "@/components/admin/AdminEmailForm";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import {
   SUPPORT_REQUEST_CLOSURE_EVIDENCE_MAX_CHARS,
@@ -35,6 +36,12 @@ function statusClass(status: string) {
 
 function kindLabel(kind: string) {
   return kind === "DATA_REQUEST" ? "Data request" : "Support";
+}
+
+function replySubject(request: SupportRequestStaffRow) {
+  const reference = ` [Grainline support #${request.id}]`;
+  const topic = `Re: ${request.topic}`.replace(/\s+/g, " ").trim();
+  return `${topic.slice(0, Math.max(0, 200 - reference.length))}${reference}`;
 }
 
 function RequestCard({ request }: { request: SupportRequestRow }) {
@@ -107,6 +114,19 @@ function RequestCard({ request }: { request: SupportRequestRow }) {
           <p className="whitespace-pre-wrap rounded-md bg-neutral-50 px-3 py-2 text-sm leading-6 text-neutral-800">
             {request.message}
           </p>
+
+          <div className="border-t border-neutral-100 pt-3">
+            <AdminEmailForm
+              userName={request.name ?? request.email}
+              defaultTo={request.email}
+              defaultSubject={replySubject(request)}
+              lockRecipient
+              triggerLabel="Reply"
+              contextLabel={`Support request #${request.id}`}
+              formTitle={`Reply to ${request.name ?? request.email}`}
+              triggerClassName="btn btn-primary btn-sm"
+            />
+          </div>
 
           {request.kind === "DATA_REQUEST" && request.closureEvidence && (
             <div className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-800">
