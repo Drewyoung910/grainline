@@ -7,6 +7,13 @@ function source(path) {
 }
 
 describe("accessibility follow-ups", () => {
+  it("moves skip-link focus past the shared navigation", () => {
+    const layout = source("src/app/layout.tsx");
+
+    assert.match(layout, /<a href="#main-content"/);
+    assert.match(layout, /<div id="main-content" tabIndex=\{-1\}/);
+  });
+
   it("exposes listing variant choices as accessible radio groups", () => {
     const selector = source("src/components/VariantSelector.tsx");
     assert.match(selector, /role="radiogroup"/);

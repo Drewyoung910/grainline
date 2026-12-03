@@ -97,8 +97,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               SearchParamsListener, so it renders in the first HTML flush
               instead of appearing after paint and shifting the page. */}
           <Header />
-          <div id="main-content" className="flex-1 bg-[#F7F5F0]">
-          {children}
+          <div id="main-content" tabIndex={-1} className="flex-1 bg-[#F7F5F0] outline-none">
+            {children}
           </div>
           <footer className="bg-[#EFEAE0] border-t border-stone-200/60 text-neutral-700 pt-14 pb-8 px-4 sm:px-6 lg:px-8 text-sm">
             <div className="max-w-[1600px] mx-auto">
