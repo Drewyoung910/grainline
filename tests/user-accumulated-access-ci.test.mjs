@@ -1192,6 +1192,39 @@ test("final Production build applies email service after its required email corr
   );
 });
 
+test("final Production build applies Clerk lifecycle sync after AdminAuditLog", () => {
+  const finalBuild = step(
+    "Apply complete public SellerProfile chain for final Production build",
+  );
+  const fullChain = finalBuild.indexOf(
+    "node tools/database-full-chain/apply-ci-chain.mjs",
+  );
+  const clerkHold = finalBuild.indexOf(
+    '"prisma/migrations/$user_clerk_lifecycle_sync_migration"',
+  );
+  const adminAuditActivationRestore = finalBuild.lastIndexOf(
+    '"$holding/migrations/$admin_audit_log_activation_migration"',
+  );
+  const directMessageEmailOutboxRestore = finalBuild.lastIndexOf(
+    '"$holding/migrations/$direct_message_email_outbox_migration"',
+  );
+  const clerkRestore = finalBuild.lastIndexOf(
+    '"$holding/migrations/$user_clerk_lifecycle_sync_migration"',
+  );
+
+  assert.ok(clerkHold >= 0);
+  assert.ok(clerkHold < fullChain);
+  assert.ok(adminAuditActivationRestore < directMessageEmailOutboxRestore);
+  assert.ok(directMessageEmailOutboxRestore < clerkRestore);
+  assert.ok(
+    finalBuild.indexOf('rmdir "$holding/migrations" "$holding"') > clerkRestore,
+  );
+  assert.match(
+    finalBuild.slice(clerkRestore),
+    /npx prisma migrate deploy[\s\S]*npm run audit:db-grants/,
+  );
+});
+
 test("Favorite preparation and activation are proved, isolated, and restored around historical guards", () => {
   const verifyName = "Verify Favorite source packages";
   const isolateName = "Isolate Favorite source packages until historical release guards pass";

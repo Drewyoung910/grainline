@@ -7540,6 +7540,7 @@ jobs:
           admin_audit_log_activation_migration=20261102020000_activate_admin_audit_log_rls
           case_correction_migration=20261130010000_correct_pending_order_case_eligibility
           direct_message_email_outbox_migration=20261201020000_enqueue_direct_message_email_outbox
+          user_clerk_lifecycle_sync_migration=20261202020000_prepare_user_clerk_lifecycle_sync
           case_holding="$RUNNER_TEMP/pending-order-case-eligibility"
           mkdir -p "$holding/migrations"
           mv "prisma/migrations/$deletion_migration" "$holding/migrations/$deletion_migration"
@@ -7559,6 +7560,12 @@ jobs:
           mv \
             "prisma/migrations/$direct_message_email_outbox_migration" \
             "$holding/migrations/$direct_message_email_outbox_migration"
+          # The Clerk lifecycle sync reads AdminAuditLog and is newer than the
+          # direct-message authority. Keep it out until both predecessors have
+          # been restored, applied, and audited in chronological order.
+          mv \
+            "prisma/migrations/$user_clerk_lifecycle_sync_migration" \
+            "$holding/migrations/$user_clerk_lifecycle_sync_migration"
           # Historical release proofs intentionally reconstruct some accepted
           # states outside Prisma's ledger. Recreate only this disposable CI
           # database, then use the same reviewed full-chain runner that handles
@@ -7717,11 +7724,25 @@ jobs:
               --allow-loopback-ci \
               --staff-read-stage=order-user-combined
 
-          # The direct-message email authority is the repository tail. Apply
-          # and audit it only after the pending Case correction predecessor.
+          # Apply the direct-message email authority only after the pending
+          # Case correction predecessor.
           mv \
             "$holding/migrations/$direct_message_email_outbox_migration" \
             "prisma/migrations/$direct_message_email_outbox_migration"
+          npx prisma migrate deploy
+          npx prisma migrate status
+          GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
+            RUNTIME_DB_ROLE=grainline_app_runtime \
+            MIGRATION_DB_ROLE=ci \
+            npm run audit:db-grants -- \
+              --allow-loopback-ci \
+              --staff-read-stage=order-user-combined
+
+          # The Clerk lifecycle sync is the chronological tail and reads the
+          # sealed AdminAuditLog authority. Apply and audit it last.
+          mv \
+            "$holding/migrations/$user_clerk_lifecycle_sync_migration" \
+            "prisma/migrations/$user_clerk_lifecycle_sync_migration"
           rmdir "$holding/migrations" "$holding"
           npx prisma migrate deploy
           npx prisma migrate status
