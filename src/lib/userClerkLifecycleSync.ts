@@ -1,0 +1,196 @@
+import * as Sentry from "@sentry/nextjs";
+import { Prisma } from "@prisma/client";
+import { banClerkUserAndRevokeSessions, unbanClerkUser } from "@/lib/clerkUserLifecycle";
+import { sanitizeEmailOutboxError } from "@/lib/emailOutboxSanitize";
+import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
+
+type QueryClient = Pick<Prisma.TransactionClient, "$queryRaw">;
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const USER_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/u;
+
+export type UserClerkLifecycleClaim = Readonly<{
+  userId: string;
+  clerkId: string;
+  desiredBanned: boolean;
+  desiredGeneration: bigint;
+  sourceAuditLogId: string | null;
+  attemptCount: number;
+  claimToken: string;
+}>;
+
+export type UserClerkLifecycleClaimResult =
+  | Readonly<{ action: "process"; claim: UserClerkLifecycleClaim }>
+  | Readonly<{ action: "done" | "missing" | "unavailable" }>;
+
+function validId(value: unknown): value is string {
+  return typeof value === "string" && USER_ID_PATTERN.test(value);
+}
+
+export async function enqueueUserClerkLifecycleSync(
+  client: QueryClient,
+  input: {
+    actorId: string;
+    targetId: string;
+    sourceAuditLogId: string;
+    desiredBanned: boolean;
+  },
+) {
+  const rows = await client.$queryRaw<Array<{ generation: unknown }>>(Prisma.sql`
+    SELECT public.grainline_user_clerk_lifecycle_enqueue(
+      ${input.actorId}::text,
+      ${input.targetId}::text,
+      ${input.sourceAuditLogId}::text,
+      ${input.desiredBanned}::boolean
+    ) AS generation
+  `);
+  const generation = rows[0]?.generation;
+  if (rows.length !== 1 || typeof generation !== "bigint" || generation < 1n) {
+    throw new TypeError("User Clerk lifecycle enqueue returned an invalid generation");
+  }
+  return generation;
+}
+
+export async function claimUserClerkLifecycleSync(
+  targetUserId: string | null = null,
+  client: QueryClient = getOrderStaffReadClient(),
+): Promise<UserClerkLifecycleClaimResult> {
+  const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
+    SELECT * FROM public.grainline_user_clerk_lifecycle_claim(
+      ${targetUserId}::text
+    )
+  `);
+  const row = rows[0];
+  if (rows.length !== 1 || !row || typeof row.action !== "string") {
+    throw new TypeError("User Clerk lifecycle claim returned an invalid result");
+  }
+  if (row.action !== "process") {
+    if (!new Set(["done", "missing", "unavailable"]).has(row.action)) {
+      throw new TypeError("User Clerk lifecycle claim returned an unknown action");
+    }
+    return Object.freeze({
+      action: row.action as "done" | "missing" | "unavailable",
+    });
+  }
+  if (
+    !validId(row.userId)
+    || !validId(row.clerkId)
+    || typeof row.desiredBanned !== "boolean"
+    || typeof row.desiredGeneration !== "bigint"
+    || row.desiredGeneration < 1n
+    || (row.sourceAuditLogId !== null && !validId(row.sourceAuditLogId))
+    || typeof row.attemptCount !== "number"
+    || !Number.isSafeInteger(row.attemptCount)
+    || row.attemptCount < 1
+    || typeof row.claimToken !== "string"
+    || !UUID_PATTERN.test(row.claimToken)
+  ) {
+    throw new TypeError("User Clerk lifecycle claim returned an invalid payload");
+  }
+  return Object.freeze({
+    action: "process" as const,
+    claim: Object.freeze({
+      userId: row.userId,
+      clerkId: row.clerkId,
+      desiredBanned: row.desiredBanned,
+      desiredGeneration: row.desiredGeneration,
+      sourceAuditLogId: row.sourceAuditLogId,
+      attemptCount: row.attemptCount,
+      claimToken: row.claimToken,
+    }),
+  });
+}
+
+export async function completeUserClerkLifecycleSync(
+  claim: UserClerkLifecycleClaim,
+  client: QueryClient = getOrderStaffReadClient(),
+) {
+  const rows = await client.$queryRaw<Array<{ result: unknown }>>(Prisma.sql`
+    SELECT public.grainline_user_clerk_lifecycle_complete(
+      ${claim.userId}::text,
+      ${claim.desiredGeneration}::bigint,
+      ${claim.claimToken}::uuid
+    ) AS result
+  `);
+  const result = rows[0]?.result;
+  if (
+    rows.length !== 1
+    || !new Set(["completed", "superseded", "missing"]).has(String(result))
+  ) {
+    throw new TypeError("User Clerk lifecycle completion returned an invalid result");
+  }
+  return String(result) as "completed" | "superseded" | "missing";
+}
+
+export async function failUserClerkLifecycleSync(
+  claim: UserClerkLifecycleClaim,
+  error: unknown,
+  client: QueryClient = getOrderStaffReadClient(),
+) {
+  const sanitizedError = sanitizeEmailOutboxError(error).slice(0, 1000) || "Clerk lifecycle sync failed";
+  const rows = await client.$queryRaw<Array<{ result: unknown }>>(Prisma.sql`
+    SELECT public.grainline_user_clerk_lifecycle_fail(
+      ${claim.userId}::text,
+      ${claim.desiredGeneration}::bigint,
+      ${claim.claimToken}::uuid,
+      ${sanitizedError}::text
+    ) AS result
+  `);
+  const result = rows[0]?.result;
+  if (
+    rows.length !== 1
+    || !new Set(["failed", "superseded", "missing"]).has(String(result))
+  ) {
+    throw new TypeError("User Clerk lifecycle failure returned an invalid result");
+  }
+  return String(result) as "failed" | "superseded" | "missing";
+}
+
+export async function processUserClerkLifecycleSyncBatch(
+  { take = 20, targetUserId = null }: { take?: number; targetUserId?: string | null } = {},
+) {
+  if (!Number.isSafeInteger(take) || take < 1 || take > 100) {
+    throw new RangeError("User Clerk lifecycle batch size is invalid");
+  }
+  if (targetUserId !== null && !validId(targetUserId)) {
+    throw new RangeError("User Clerk lifecycle target is invalid");
+  }
+
+  let checked = 0;
+  let completed = 0;
+  let superseded = 0;
+  let failed = 0;
+
+  while (checked < take) {
+    const result = await claimUserClerkLifecycleSync(targetUserId);
+    if (result.action !== "process") break;
+    checked += 1;
+    const claim = result.claim;
+    try {
+      if (claim.desiredBanned) {
+        await banClerkUserAndRevokeSessions(claim.clerkId);
+      } else {
+        await unbanClerkUser(claim.clerkId);
+      }
+      const completion = await completeUserClerkLifecycleSync(claim);
+      if (completion === "completed") completed += 1;
+      else superseded += 1;
+    } catch (error) {
+      Sentry.captureException(error, {
+        tags: { source: "user_clerk_lifecycle_sync" },
+        extra: {
+          userId: claim.userId,
+          desiredBanned: claim.desiredBanned,
+          desiredGeneration: claim.desiredGeneration.toString(),
+          sourceAuditLogId: claim.sourceAuditLogId,
+          attemptCount: claim.attemptCount,
+        },
+      });
+      const failure = await failUserClerkLifecycleSync(claim, error);
+      if (failure === "superseded") superseded += 1;
+      else failed += 1;
+    }
+  }
+
+  return Object.freeze({ checked, completed, superseded, failed });
+}

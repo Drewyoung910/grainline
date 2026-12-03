@@ -131,6 +131,7 @@ model User {
   bannedBy                   String?                     @db.VarChar(255)
   adminActions               AdminAuditLog[]             @relation("AdminActions")
   orderRefundReconciliations OrderRefundReconciliation[]
+  clerkLifecycleSync         UserClerkLifecycleSync?
 
   blocks          Block[]      @relation("UserBlocks")
   blockedBy       Block[]      @relation("UserBlockedBy")
@@ -1022,6 +1023,34 @@ model OrderStaffCapability {
   createdAt    DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([expiresAt])
+}
+
+// Durable desired-state fence for Clerk ban/unban convergence. The row is
+// policyless FORCE RLS; ordinary callers and the isolated staff worker use only
+// the fixed enqueue/claim/finalize operations prepared by the source migration.
+model UserClerkLifecycleSync {
+  userId                 String   @id @db.VarChar(191)
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  desiredBanned          Boolean
+  desiredGeneration      BigInt   @default(1)
+  appliedGeneration      BigInt   @default(0)
+  appliedBanned          Boolean?
+  sourceAuditLogId       String   @db.VarChar(191)
+  claimGeneration        BigInt?
+  claimDesiredBanned     Boolean?
+  claimSourceAuditLogId  String?  @db.VarChar(191)
+  claimToken             String?  @db.Uuid
+  attemptCount           Int      @default(0)
+  processingStartedAt    DateTime?
+  nextAttemptAt          DateTime?
+  appliedAt              DateTime?
+  lastError              String?  @db.VarChar(1000)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@index([nextAttemptAt, desiredGeneration, appliedGeneration], map: "UserClerkLifecycleSync_pending_idx")
+  @@index([processingStartedAt])
+  @@index([sourceAuditLogId])
 }
 
 model SellerPayoutEvent {

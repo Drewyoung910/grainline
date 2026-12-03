@@ -4159,6 +4159,7 @@ FROM (
     ('OrderRefundReconciliation'),
     ('OrderSellerPayout'),
     ('OrderSellerPayoutAttempt'),
+    ('UserClerkLifecycleSync'),
     ('SellerProfilePrivate'),
     ('SellerExactMapConsentEvent')
 ) AS private_table(table_name)
@@ -5625,6 +5626,9 @@ WITH user_isolated_staff_private(function_signature) AS (
     ('public."grainline_user_staff_ban_target"(text, text)'),
     ('public."grainline_user_staff_capability_mint"(text, text, text, timestamp without time zone)'),
     ('public."grainline_user_ban_repair_target"(text, text)'),
+    ('public."grainline_user_clerk_lifecycle_claim"(text)'),
+    ('public."grainline_user_clerk_lifecycle_complete"(text, bigint, uuid)'),
+    ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)'),
     ('public."grainline_seller_guild_staff_roster"(text, text)'),
     ('public."grainline_seller_guild_staff_master_pending"(text)'),
     ('public."grainline_seller_guild_staff_transition"(text, text, text, text, text, boolean)'),
@@ -5649,10 +5653,26 @@ SELECT format(
  WHERE to_regprocedure(function_signature) IS NOT NULL;
 \gexec
 
+WITH user_clerk_lifecycle_staff(function_signature) AS (
+  VALUES
+    ('public."grainline_user_clerk_lifecycle_claim"(text)'),
+    ('public."grainline_user_clerk_lifecycle_complete"(text, bigint, uuid)'),
+    ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)')
+)
+SELECT format(
+  'GRANT EXECUTE ON FUNCTION %s TO %I',
+  function_signature,
+  'grainline_staff_read_runtime'
+)
+  FROM user_clerk_lifecycle_staff
+ WHERE to_regprocedure(function_signature) IS NOT NULL;
+\gexec
+
 WITH user_staff_ban_runtime(function_signature) AS (
   VALUES
     ('public."grainline_user_staff_ban_apply"(text, text, timestamp without time zone, text)'),
-    ('public."grainline_user_staff_unban_apply"(text, text, timestamp without time zone)')
+    ('public."grainline_user_staff_unban_apply"(text, text, timestamp without time zone)'),
+    ('public."grainline_user_clerk_lifecycle_enqueue"(text, text, text, boolean)')
 )
 SELECT format(
   'REVOKE ALL ON FUNCTION %s FROM PUBLIC, %I',
@@ -5666,7 +5686,8 @@ SELECT format(
 WITH user_staff_ban_runtime(function_signature) AS (
   VALUES
     ('public."grainline_user_staff_ban_apply"(text, text, timestamp without time zone, text)'),
-    ('public."grainline_user_staff_unban_apply"(text, text, timestamp without time zone)')
+    ('public."grainline_user_staff_unban_apply"(text, text, timestamp without time zone)'),
+    ('public."grainline_user_clerk_lifecycle_enqueue"(text, text, text, boolean)')
 )
 SELECT format(
   'GRANT EXECUTE ON FUNCTION %s TO %I',

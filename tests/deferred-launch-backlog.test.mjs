@@ -56,7 +56,7 @@ describe("deferred launch backlog", () => {
   });
 
   it("tracks final Clerk state convergence for opposing ban and unban actions", () => {
-    assert.match(backlog, /durable per-user lifecycle generation or desired-state outbox/);
+    assert.match(backlog, /private per-user desired generation/);
     assert.match(backlog, /Keep this separate from Order RLS activation/);
   });
 });

@@ -1946,6 +1946,15 @@ jobs:
           mkdir "$holding"
           mv "prisma/migrations/$migration" "$holding/migration"
           echo "ORDER_SELLER_PAYOUT_LEDGER_MIGRATION_PATH=$holding/migration/migration.sql" >> "$GITHUB_ENV"
+      - name: Isolate User Clerk lifecycle sync until historical release guards pass
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/user-clerk-lifecycle-sync"
+          migration=20261202020000_prepare_user_clerk_lifecycle_sync
+          mkdir "$holding"
+          mv "prisma/migrations/$migration" "$holding/migration"
+          echo "USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH=$holding/migration/migration.sql" >> "$GITHUB_ENV"
       - name: Verify compatible Order checkout receipt authority release
         run: npm run audit:order-checkout-receipt-authority-release
       - name: Isolate Order checkout receipt authority until snapshot correction passes
@@ -5516,7 +5525,7 @@ jobs:
           predecessor=e92b7a329cf3f7c1d45e8c2857e26b336d26ff65
           predecessor_schema_blob=8a28e26d614771b9ce0a2febf8bc8a717b3ed1b9
           predecessor_staff_blob=43e85a986eb4790e222482e81a00afbfcc91dce5
-          current_schema_blob=d040593d4792d04bc565d7f8db6b25d1eb0c81df
+          current_schema_blob=8ea879f5c0b2bdcef32a2ff629500069da2d5042
           git cat-file -e "$predecessor^{commit}"
           git merge-base --is-ancestor "$predecessor" HEAD
           test "$(git hash-object prisma/schema.prisma)" = "$current_schema_blob"
@@ -5536,11 +5545,11 @@ jobs:
           schema="$root/prisma/schema.prisma"
           current="$holding/current-schema.$$.prisma"
           test ! -e "$current"
-          test "$(git hash-object "$schema")" = d040593d4792d04bc565d7f8db6b25d1eb0c81df
+          test "$(git hash-object "$schema")" = 8ea879f5c0b2bdcef32a2ff629500069da2d5042
           cp "$schema" "$current"
           cleanup() {
             mv "$current" "$schema"
-            test "$(git hash-object "$schema")" = d040593d4792d04bc565d7f8db6b25d1eb0c81df
+            test "$(git hash-object "$schema")" = 8ea879f5c0b2bdcef32a2ff629500069da2d5042
           }
           trap cleanup EXIT
           cp "$holding/predecessor-schema.prisma" "$schema"
@@ -7342,6 +7351,15 @@ jobs:
           mv "$holding/migration" "prisma/migrations/$migration"
           rmdir "$holding"
           echo "ORDER_SELLER_PAYOUT_LEDGER_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore User Clerk lifecycle sync after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/user-clerk-lifecycle-sync"
+          migration=20261202020000_prepare_user_clerk_lifecycle_sync
+          mv "$holding/migration" "prisma/migrations/$migration"
+          rmdir "$holding"
+          echo "USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |
@@ -7522,6 +7540,7 @@ jobs:
           admin_audit_log_activation_migration=20261102020000_activate_admin_audit_log_rls
           case_correction_migration=20261130010000_correct_pending_order_case_eligibility
           direct_message_email_outbox_migration=20261201020000_enqueue_direct_message_email_outbox
+          user_clerk_lifecycle_sync_migration=20261202020000_prepare_user_clerk_lifecycle_sync
           case_holding="$RUNNER_TEMP/pending-order-case-eligibility"
           mkdir -p "$holding/migrations"
           mv "prisma/migrations/$deletion_migration" "$holding/migrations/$deletion_migration"
@@ -7552,15 +7571,69 @@ jobs:
           createdb --host=localhost --username=ci --owner=ci grainline_ci
           DATABASE_FULL_CHAIN_PROOF_DATABASE_URL="$DIRECT_URL" \
             node tools/database-full-chain/apply-ci-chain.mjs
+          # The full-chain runner must see the chronological Clerk tail so its
+          # final role convergence proves the current staff-role contract.
+          # Rewind only that empty tail in this disposable database after the
+          # proof, then hold its source while the protected predecessors replay.
+          mv \
+            "prisma/migrations/$user_clerk_lifecycle_sync_migration" \
+            "$holding/migrations/$user_clerk_lifecycle_sync_migration"
+          psql "$DIRECT_URL" --set=ON_ERROR_STOP=on <<'SQL'
+          BEGIN;
+          DO $grainline_preflight_user_clerk_lifecycle_rewind$
+          BEGIN
+            IF pg_catalog.to_regclass('public."UserClerkLifecycleSync"') IS NULL
+               OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)'
+                  ) IS NULL
+               OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_claim(text)'
+                  ) IS NULL
+               OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_complete(text,bigint,uuid)'
+                  ) IS NULL
+               OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)'
+                  ) IS NULL THEN
+              RAISE EXCEPTION
+                'Disposable Clerk lifecycle tail is incomplete before rewind';
+            END IF;
+            IF EXISTS (SELECT 1 FROM public."UserClerkLifecycleSync") THEN
+              RAISE EXCEPTION
+                'Disposable Clerk lifecycle tail contains data before rewind';
+            END IF;
+          END
+          $grainline_preflight_user_clerk_lifecycle_rewind$;
+          DROP FUNCTION
+            public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean),
+            public.grainline_user_clerk_lifecycle_claim(text),
+            public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
+            public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text);
+          DROP TABLE public."UserClerkLifecycleSync";
+          DO $grainline_rewind_user_clerk_lifecycle_ledger$
+          DECLARE
+            removed_migrations integer;
+          BEGIN
+            DELETE FROM public."_prisma_migrations"
+             WHERE migration_name =
+                   '20261202020000_prepare_user_clerk_lifecycle_sync'
+               AND finished_at IS NOT NULL
+               AND rolled_back_at IS NULL
+               AND applied_steps_count = 1;
+            GET DIAGNOSTICS removed_migrations = ROW_COUNT;
+            IF removed_migrations <> 1 THEN
+              RAISE EXCEPTION
+                'Disposable Clerk lifecycle ledger rewind removed % rows',
+                removed_migrations;
+            END IF;
+          END
+          $grainline_rewind_user_clerk_lifecycle_ledger$;
+          COMMIT;
+          SQL
           psql "$DIRECT_URL" --set=ON_ERROR_STOP=on \
             --set=runtime_role=grainline_app_runtime \
             --set=migration_role=ci \
             --file=scripts/provision-runtime-db-role.sql
-          psql "$DIRECT_URL" --set=ON_ERROR_STOP=on \
-            --set=staff_role=grainline_staff_read_runtime \
-            --set=runtime_role=grainline_app_runtime \
-            --set=migration_role=ci \
-            --file=scripts/provision-order-staff-read-role.sql
           npx prisma migrate status
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
             RUNTIME_DB_ROLE=grainline_app_runtime \
@@ -7699,14 +7772,37 @@ jobs:
               --allow-loopback-ci \
               --staff-read-stage=order-user-combined
 
-          # The direct-message email authority is the repository tail. Apply
-          # and audit it only after the pending Case correction predecessor.
+          # Apply the direct-message email authority only after the pending
+          # Case correction predecessor.
           mv \
             "$holding/migrations/$direct_message_email_outbox_migration" \
             "prisma/migrations/$direct_message_email_outbox_migration"
+          npx prisma migrate deploy
+          npx prisma migrate status
+          GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
+            RUNTIME_DB_ROLE=grainline_app_runtime \
+            MIGRATION_DB_ROLE=ci \
+            npm run audit:db-grants -- \
+              --allow-loopback-ci \
+              --staff-read-stage=order-user-combined
+
+          # The Clerk lifecycle sync is the chronological tail and reads the
+          # sealed AdminAuditLog authority. Apply and audit it last.
+          mv \
+            "$holding/migrations/$user_clerk_lifecycle_sync_migration" \
+            "prisma/migrations/$user_clerk_lifecycle_sync_migration"
           rmdir "$holding/migrations" "$holding"
           npx prisma migrate deploy
           npx prisma migrate status
+          # Re-run the strict current staff-role contract only after the held
+          # Clerk functions exist again; every predecessor-stage audit above
+          # relies on the successful full-chain convergence proved before the
+          # disposable rewind.
+          psql "$DIRECT_URL" --set=ON_ERROR_STOP=on \
+            --set=staff_role=grainline_staff_read_runtime \
+            --set=runtime_role=grainline_app_runtime \
+            --set=migration_role=ci \
+            --file=scripts/provision-order-staff-read-role.sql
           GRANT_AUDIT_DATABASE_URL="$DIRECT_URL" \
             RUNTIME_DB_ROLE=grainline_app_runtime \
             MIGRATION_DB_ROLE=ci \

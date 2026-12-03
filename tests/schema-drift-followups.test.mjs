@@ -49,6 +49,21 @@ function migrationFiles() {
     });
   }
 
+  const userClerkLifecycleMigrationName =
+    "20261202020000_prepare_user_clerk_lifecycle_sync";
+  const isolatedUserClerkLifecyclePath =
+    process.env.USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH;
+  if (
+    isolatedUserClerkLifecyclePath
+    && !migrations.some(({ name }) => name === userClerkLifecycleMigrationName)
+    && fs.existsSync(isolatedUserClerkLifecyclePath)
+  ) {
+    migrations.push({
+      name: userClerkLifecycleMigrationName,
+      sql: fs.readFileSync(isolatedUserClerkLifecyclePath, "utf8"),
+    });
+  }
+
   const sellerPrivateBoundaryMigrationName =
     "20261013120000_prepare_seller_profile_private_boundary";
   const sellerPrivateBoundaryIsolated =
