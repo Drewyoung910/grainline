@@ -62,6 +62,26 @@ describe("marketplace transaction launch gate", () => {
     assert.equal(MARKETPLACE_TRANSACTIONS_RETRY_AFTER_SECONDS, 3600);
   });
 
+  it("warns before new checkout work while preserving already-open sessions", () => {
+    const listingPage = source("src/app/listing/[id]/page.tsx");
+    const purchasePanel = source("src/components/ListingPurchasePanel.tsx");
+    const cartRoute = source("src/app/api/cart/route.ts");
+    const cartPage = source("src/app/cart/page.tsx");
+
+    assert.match(listingPage, /const newCheckoutEnabled = marketplaceTransactionsEnabled\(\);/);
+    assert.match(listingPage, /newCheckoutEnabled=\{newCheckoutEnabled\}/);
+    assert.match(listingPage, /checkoutDisabledMessage=\{MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE\}/);
+    assert.match(purchasePanel, /!newCheckoutEnabled && !checkoutHeld/);
+    assert.match(purchasePanel, /newCheckoutEnabled \|\| checkoutHeld/);
+    assert.match(purchasePanel, /You can still save this piece in your cart\./);
+
+    assert.match(cartRoute, /newCheckoutEnabled: marketplaceTransactionsEnabled\(\)/);
+    assert.match(cartRoute, /disabledMessage: MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE/);
+    assert.match(cartPage, /newCheckoutEnabled === false/);
+    assert.match(cartPage, /Existing sessions remain resumable and payable\./);
+    assert.match(cartPage, /Checkout opens soon/);
+  });
+
   it("documents the flag as disabled by default and launch-gated", () => {
     const envExample = source(".env.example");
     const launchChecklist = source("docs/launch-checklist.md");

@@ -9,6 +9,10 @@ import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { ownerCartForDisplay } from "@/lib/cartOwnerAccess";
+import {
+  MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
+  marketplaceTransactionsEnabled,
+} from "@/lib/marketplaceTransactionGate";
 
 export const runtime = "nodejs";
 
@@ -94,7 +98,13 @@ export async function GET() {
       };
     });
 
-    return privateJson({ items });
+    return privateJson({
+      items,
+      checkoutAvailability: {
+        newCheckoutEnabled: marketplaceTransactionsEnabled(),
+        disabledMessage: MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
+      },
+    });
   } catch (err) {
     if (isAccountAccessError(err)) {
       return privateJson({ error: err.message, code: err.code }, { status: err.status });

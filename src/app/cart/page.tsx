@@ -188,6 +188,11 @@ type Group = {
 
 type CheckoutStep = "review" | "address" | "shipping" | "payment";
 
+type CheckoutAvailability = {
+  newCheckoutEnabled?: boolean;
+  disabledMessage?: string;
+};
+
 type ClientSecretEntry = {
   sellerId: string;
   sellerName: string;
@@ -430,6 +435,12 @@ function CartPage() {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [needsSignIn, setNeedsSignIn] = React.useState(false);
+  const [newCheckoutEnabled, setNewCheckoutEnabled] = React.useState<
+    boolean | null
+  >(null);
+  const [checkoutDisabledMessage, setCheckoutDisabledMessage] = React.useState<
+    string | null
+  >(null);
 
   // A checkout this buyer left open, which still holds their pieces. Looked up
   // before the first paint so a held piece never flashes as out of stock.
@@ -924,6 +935,47 @@ function CartPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, shippingAddress, clientSecrets, resumingCheckout]);
 
+  // Do not let a deep link or stale client-side navigation send someone
+  // through address and rate selection when new Checkout Sessions are closed.
+  // Existing sessions remain resumable and payable.
+  React.useEffect(() => {
+    if (
+      newCheckoutEnabled !== false ||
+      step === "review" ||
+      heldCheckout ||
+      resumingCheckout ||
+      clientSecrets.length > 0
+    ) {
+      return;
+    }
+    setStep("review");
+    router.replace("/cart", { scroll: false });
+  }, [
+    clientSecrets.length,
+    heldCheckout,
+    newCheckoutEnabled,
+    resumingCheckout,
+    router,
+    step,
+  ]);
+
+  function applyCheckoutAvailability(data: {
+    checkoutAvailability?: CheckoutAvailability;
+  }) {
+    const availability = data.checkoutAvailability;
+    setNewCheckoutEnabled(
+      typeof availability?.newCheckoutEnabled === "boolean"
+        ? availability.newCheckoutEnabled
+        : null,
+    );
+    setCheckoutDisabledMessage(
+      typeof availability?.disabledMessage === "string" &&
+        availability.disabledMessage.trim()
+        ? availability.disabledMessage
+        : null,
+    );
+  }
+
   async function load() {
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
@@ -938,16 +990,19 @@ function CartPage() {
       if (isStale()) return;
       if (res.status === 401) {
         setNeedsSignIn(true);
+        setNewCheckoutEnabled(null);
+        setCheckoutDisabledMessage(null);
         setItems(cartItemsFromAnonymous(anonymousItems));
         return;
       }
       // Cleared only once the server answers, so a reload never flashes the
       // signed-in layout over a signed-out cart.
       setNeedsSignIn(false);
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
         throw new Error(data?.error || "Failed to load cart");
       }
+      applyCheckoutAvailability(data);
 
       if (anonymousItems.length > 0) {
         const mergeResult = await mergeAnonymousCartIntoAccount(anonymousItems);
@@ -970,11 +1025,11 @@ function CartPage() {
         }
         const refreshedData = await refreshed.json();
         if (isStale()) return;
+        applyCheckoutAvailability(refreshedData);
         setItems(refreshedData.items || []);
         return;
       }
 
-      const data = await res.json();
       if (isStale()) return;
       setItems(data.items || []);
     } catch (e) {
@@ -1802,6 +1857,16 @@ function CartPage() {
         </div>
       )}
 
+      {newCheckoutEnabled === false &&
+        !heldCheckout &&
+        clientSecrets.length === 0 &&
+        !resumingCheckout && (
+          <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            {checkoutDisabledMessage ?? "Checkout is not open yet."} You can
+            still keep pieces in your cart.
+          </div>
+        )}
+
       {/* Step 1: Review */}
       {step === "review" && (
         <>
@@ -1908,7 +1973,15 @@ function CartPage() {
             >
               Sign in to check out
             </Link>
-          ) : heldCheckout ? null : (
+          ) : heldCheckout ? null : newCheckoutEnabled === false ? (
+            <button
+              type="button"
+              disabled
+              className="btn btn-primary mt-6 w-full sm:w-auto"
+            >
+              Checkout opens soon
+            </button>
+          ) : (
             <button
               onClick={() => {
                 // Waits for a running save without dimming, so the button
