@@ -71,6 +71,22 @@ describe("admin query and email guardrails", () => {
     assert.match(supportMigration, /LIMIT p_recent_limit/);
   });
 
+  it("lets staff reply from the support request without weakening external-recipient controls", () => {
+    const support = source("src/app/admin/support/page.tsx");
+    const emailForm = source("src/components/admin/AdminEmailForm.tsx");
+    const emailRoute = source("src/app/api/admin/email/route.ts");
+
+    assert.match(support, /<AdminEmailForm/);
+    assert.match(support, /defaultTo=\{request\.email\}/);
+    assert.match(support, /defaultSubject=\{replySubject\(request\)\}/);
+    assert.match(support, /contextLabel=\{`Support request #\$\{request\.id\}`\}/);
+    assert.match(support, /lockRecipient/);
+    assert.match(emailForm, /Send through Grainline/);
+    assert.match(emailForm, /Open email app/);
+    assert.match(emailForm, /readApiErrorMessage/);
+    assert.match(emailRoute, /Admin email can only be sent to an existing Grainline user/);
+  });
+
   it("bounds free-text search params before contains queries", () => {
     const users = source("src/app/admin/users/page.tsx");
     const broadcasts = source("src/app/admin/broadcasts/page.tsx");

@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Package, AlertTriangle, Shield, Edit, Rss, Eye, User, Star, File } from "@/components/icons";
+import { Package, AlertTriangle, Shield, Edit, Rss, Eye, User, Star, MessageCircle } from "@/components/icons";
 import { isAdminNavItemActive } from "@/lib/adminNavState";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 
@@ -25,7 +25,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/admin/review",       label: "Review",     Icon: Eye, badgeKey: "pendingReviewCount" as const },
   { href: "/admin/reviews",       label: "Reviews",    Icon: Star },
   { href: "/admin/reports",      label: "Reports",    Icon: AlertTriangle, badgeKey: "openReportCount" as const },
-  { href: "/admin/support",      label: "Support",    Icon: File, badgeKey: "openSupportRequestCount" as const },
+  { href: "/admin/support",      label: "Support",    Icon: MessageCircle, badgeKey: "openSupportRequestCount" as const },
   { href: "/admin/users",        label: "Users",      Icon: User, adminOnly: true },
   { href: "/admin/audit",        label: "Audit",      Icon: Shield, adminOnly: true },
 ];
