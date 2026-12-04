@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 
 const root = new URL("../", import.meta.url);
 const source = (path) => readFileSync(new URL(path, root), "utf8");
+const { messageInboxReturnPath } = await import("../src/lib/messageInboxNavigation.ts");
 
 describe("message UI consistency", () => {
   it("shares the inbox controls between the inbox and an open thread", () => {
@@ -14,8 +15,8 @@ describe("message UI consistency", () => {
     assert.match(rail, /<MessageInboxControls/);
     assert.match(inbox, /<ConversationListItem/);
     assert.match(rail, /<ConversationListItem/);
-    assert.match(rail, /onTabChange=\{setTab\}/);
-    assert.match(rail, /onQueryChange=\{setQuery\}/);
+    assert.match(rail, /onTabChange=\{changeTab\}/);
+    assert.match(rail, /onQueryChange=\{changeQuery\}/);
     assert.match(controls, /const controlled = Boolean\(onTabChange \|\| onQueryChange\)/);
     assert.match(controls, /event\.preventDefault\(\)/);
     assert.doesNotMatch(inbox, />\s*Back to browse\s*</);
@@ -50,6 +51,42 @@ describe("message UI consistency", () => {
     assert.match(route, /url\.searchParams\.get\("q"\)/);
     assert.match(route, /countActorUnreadMessages\(me\.id\)/);
     assert.match(rail, /Older conversations/);
+    assert.match(rail, /href=\{inboxReturnPath\}/);
+  });
+
+  it("preserves inbox filters and pagination when a thread opens", () => {
+    const inbox = source("src/app/messages/page.tsx");
+    const item = source("src/components/ConversationListItem.tsx");
+    const rail = source("src/components/ConversationRail.tsx");
+    const thread = source("src/app/messages/[id]/page.tsx");
+    const backLink = source("src/components/MessageThreadBackLink.tsx");
+    const route = source("src/app/api/messages/inbox/route.ts");
+    const navigation = source("src/lib/messageInboxNavigation.ts");
+    assert.match(inbox, /inboxReturnPath=\{currentInboxPath\}/);
+    assert.match(item, /returnTo=\$\{encodeURIComponent\(inboxReturnPath\)\}/);
+    assert.match(rail, /messageInboxReturnPath\(params\.get\("returnTo"\)\)/);
+    assert.match(thread, /<MessageThreadBackLink staffReview=\{isStaffReviewMode\}/);
+    assert.match(backLink, /useSearchParams\(\)/);
+    assert.match(backLink, /messageInboxReturnPath\(searchParams\.get\("returnTo"\)\)/);
+    assert.match(rail, /window\.history\.replaceState\(null/);
+    assert.match(rail, /params\.set\("before", before\)/);
+    assert.match(route, /parseMessageCursor\(/);
+    assert.match(route, /cursor,\s*limit: RAIL_CONVERSATIONS \+ 1/);
+    assert.match(navigation, /parseMessageCursor/);
+  });
+
+  it("normalizes preserved inbox state without accepting an external return target", () => {
+    assert.equal(messageInboxReturnPath(null), "/messages");
+    assert.equal(messageInboxReturnPath("//example.com/messages"), "/messages");
+    assert.equal(messageInboxReturnPath("/messages/not-a-thread?tab=unread"), "/messages");
+    assert.equal(
+      messageInboxReturnPath("/messages?tab=unread&q=%20oak%20&before=1710000000000&beforeId=msg_1"),
+      "/messages?tab=unread&q=oak&before=1710000000000&beforeId=msg_1",
+    );
+    assert.equal(
+      messageInboxReturnPath("/messages?tab=unknown&q=oak&before=bad&beforeId=bad%2Fid&extra=1"),
+      "/messages?q=oak",
+    );
   });
 
   it("preserves every thread action while the surrounding layout changes", () => {

@@ -13,6 +13,7 @@ export default function ConversationListItem({
   current = false,
   archived = false,
   contextThumb = null,
+  inboxReturnPath = "/messages",
 }: {
   id: string;
   title: string;
@@ -23,13 +24,17 @@ export default function ConversationListItem({
   current?: boolean;
   archived?: boolean;
   contextThumb?: string | null;
+  inboxReturnPath?: string;
 }) {
   const unread = unreadCount > 0 && !current;
+  const threadHref = inboxReturnPath === "/messages"
+    ? `/messages/${id}`
+    : `/messages/${id}?returnTo=${encodeURIComponent(inboxReturnPath)}`;
 
   return (
     <li>
       <Link
-        href={`/messages/${id}`}
+        href={threadHref}
         aria-current={current ? "page" : undefined}
         className={`flex min-w-0 items-center gap-2.5 rounded-xl px-3 py-3 transition-[background-color,box-shadow] duration-150 ${
           current

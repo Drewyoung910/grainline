@@ -2,9 +2,11 @@
 
 import { useClerk } from "@clerk/nextjs";
 import { Shield } from "@/components/icons";
+import { useToast } from "@/components/Toast";
 
 export default function SignInSecurityButton() {
   const { openUserProfile } = useClerk();
+  const { toast } = useToast();
 
   const handleOpenUserProfile = () => {
     try {
@@ -16,6 +18,7 @@ export default function SignInSecurityButton() {
       });
     } catch (error) {
       console.warn("[sign-in-security] open user profile failed", error);
+      toast("Couldn’t open sign-in & security. Please try again.", "error");
     }
   };
 

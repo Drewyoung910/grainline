@@ -82,7 +82,7 @@ export default async function MyReviewsPage({
                 <Link href={publicListingPath(r.listing.id, r.listing.title)} className="font-medium text-sm text-neutral-900 hover:underline line-clamp-1">
                   {r.listing.title}
                 </Link>
-                <div className="flex items-center gap-2 mt-0.5">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="text-amber-500 text-sm">
                     {"★".repeat(Math.round(r.ratingX2 / 2))}{"☆".repeat(5 - Math.round(r.ratingX2 / 2))}
                   </span>
@@ -97,8 +97,14 @@ export default async function MyReviewsPage({
                 )}
                 {r.photos.length > 0 && (
                   <div className="flex gap-1.5 mt-2">
-                    {r.photos.map((photo) => (
-                      <a key={photo.id} href={photo.url} target="_blank" rel="noopener noreferrer">
+                    {r.photos.map((photo, index) => (
+                      <a
+                        key={photo.id}
+                        href={photo.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open review photo ${index + 1}`}
+                      >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={photo.url}

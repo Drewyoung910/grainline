@@ -172,4 +172,30 @@ test("admin queues retain practical narrow-screen navigation", () => {
 
   const reviews = source("src/app/admin/reviews/page.tsx");
   assert.match(reviews, /aria-label=\{`Open review photo \$\{index \+ 1\}`\}/);
+
+  const users = source("src/app/admin/users/page.tsx");
+  assert.match(users, /flex min-w-0 flex-col gap-2 sm:flex-row/);
+  assert.match(users, /htmlFor="admin-user-search"/);
+  assert.match(users, /min-w-0 w-full flex-1/);
+  assert.match(users, /users\.length === 0/);
+  assert.match(users, /colSpan=\{5\}/);
+  assert.match(users, /sticky right-0 bg-neutral-50/);
+  assert.match(users, /bg-white group-hover:bg-neutral-50/);
+});
+
+test("admin verification pagination returns staff to the queue they paged", () => {
+  const verification = source("src/app/admin/verification/page.tsx");
+  assert.match(verification, /return `verification-\$\{queue\}`/);
+  assert.match(
+    verification,
+    /return `\/admin\/verification\?\$\{params\.toString\(\)\}#\$\{staffQueueFragment\(queue\)\}`/,
+  );
+  assert.match(verification, /href=\{`\/admin\/verification#\$\{staffQueueFragment\(queue\)\}`\}/);
+  assert.match(verification, /scroll-mt-\[calc\(var\(--site-header-offset\)\+4rem\)\]/);
+  for (const queue of ["member-pending", "master-pending", "member-active", "master-active", "revoked"]) {
+    assert.match(
+      verification,
+      new RegExp(`id=\\{staffQueueFragment\\("${queue}"\\)\\}`),
+    );
+  }
 });

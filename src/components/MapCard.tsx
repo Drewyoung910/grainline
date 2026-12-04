@@ -63,7 +63,6 @@ export default function MapCard({
 
     paintGrainlineMapColors(map);
 
-    map.scrollZoom.disable(); // prevent scroll hijacking on page
     map.addControl(new maplibregl.NavigationControl(), "top-right");
 
     // On a phone MapLibre opens the map credit as a wide pill over the

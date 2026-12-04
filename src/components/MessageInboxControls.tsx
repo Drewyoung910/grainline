@@ -7,10 +7,10 @@ import { Search, X } from "@/components/icons";
 
 export type MessageInboxTab = "inbox" | "unread" | "sent" | "archived";
 
-function messageInboxHref(tab: MessageInboxTab, query: string): string {
+export function messageInboxHref(tab: MessageInboxTab, query: string): string {
   const params = new URLSearchParams();
   if (tab !== "inbox") params.set("tab", tab);
-  if (query) params.set("q", query);
+  if (query.trim()) params.set("q", query.trim());
   const suffix = params.toString();
   return suffix ? `/messages?${suffix}` : "/messages";
 }

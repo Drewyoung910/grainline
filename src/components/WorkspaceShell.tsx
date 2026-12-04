@@ -20,7 +20,11 @@ export default function WorkspaceShell({
   if (!kind) return <>{children}</>;
   return (
     <div className="mx-auto w-full max-w-[1600px] px-4 sm:px-6 lg:grid lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-10 lg:px-8">
-      <div className="min-w-0">{kind === "workshop" ? workshopSidebar : accountSidebar}</div>
+      {/* `contents` lets the mobile sticky nav use this full workspace frame as
+          its containing block. Restore the grid item wrapper on desktop. */}
+      <div className="contents lg:block lg:min-w-0">
+        {kind === "workshop" ? workshopSidebar : accountSidebar}
+      </div>
       <div className="min-w-0 [&>main]:mx-0 [&>main]:px-0 [&>main]:pb-12 [&>main]:pt-6 lg:[&>main]:pt-8">
         {children}
       </div>

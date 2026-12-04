@@ -122,7 +122,25 @@ test("account security, mobile fades, and embedded maps share the intended inter
   assert.match(fadeRow, /scroll-fade-spacer/);
   assert.match(css, /:not\(\.scroll-fade-direct\) > \*::after/);
   assert.match(map, /cooperativeGestures:\s*window\.matchMedia\("\(pointer: coarse\)"\)\.matches/);
+  assert.doesNotMatch(map, /scrollZoom\.disable\(\)/);
   assert.match(legacyMap, /permanentRedirect\("\/map"\)/);
+});
+
+test("workspace and account utilities remain practical on narrow screens", async () => {
+  const [shell, sidebar, security, profile, reviews] = await Promise.all([
+    source("src/components/WorkspaceShell.tsx"),
+    source("src/components/WorkspaceSidebar.tsx"),
+    source("src/components/SignInSecurityButton.tsx"),
+    source("src/app/dashboard/profile/page.tsx"),
+    source("src/app/account/reviews/page.tsx"),
+  ]);
+  assert.match(shell, /contents lg:block lg:min-w-0/);
+  assert.match(sidebar, /sticky top-\[var\(--site-header-offset\)\]/);
+  assert.match(security, /toast\("Couldn’t open sign-in & security\. Please try again\."/);
+  assert.match(profile, /fixed inset-x-0 bottom-0/);
+  assert.match(profile, /5rem\+env\(safe-area-inset-bottom\)/);
+  assert.match(reviews, /flex flex-wrap items-center gap-x-2 gap-y-1/);
+  assert.match(reviews, /aria-label=\{`Open review photo \$\{index \+ 1\}`\}/);
 });
 
 test("public editorial pages keep buyer-facing copy and a shared expressive header", async () => {
