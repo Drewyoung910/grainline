@@ -103,13 +103,14 @@ describe("client async guardrails", () => {
   it("handles Clerk client actions without clearing local state before failed sign-out", () => {
     const header = source("src/components/Header.tsx");
     const avatarMenu = source("src/components/UserAvatarMenu.tsx");
+    const securityButton = source("src/components/SignInSecurityButton.tsx");
 
     for (const text of [header, avatarMenu]) {
-      assert.match(text, /handleOpenUserProfile/);
-      assert.match(text, /try \{[\s\S]*?openUserProfile/);
-      assert.match(text, /catch \(error\) \{[\s\S]*?console\.warn/);
       assert.match(text, /await signOut\(\{ redirectUrl: "\/" \}\);[\s\S]*?clearSignedOutLocalAccountState\(\)/);
     }
+    assert.match(securityButton, /handleOpenUserProfile/);
+    assert.match(securityButton, /try \{[\s\S]*?openUserProfile/);
+    assert.match(securityButton, /catch \(error\) \{[\s\S]*?console\.warn/);
   });
 
   it("keeps Buy Now mounted after first open and rolls back late checkout sessions", () => {
