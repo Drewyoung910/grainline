@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
 
 export type SectionTab = { id: string; label: string };
 
@@ -131,9 +132,10 @@ export default function SectionTabs({
       className="sticky top-[var(--site-header-offset)] z-30 bg-[#F7F5F0]/90 backdrop-blur-xl [clip-path:inset(0_-100vmax)]"
       style={{ boxShadow: "0 0 0 100vmax rgb(247 245 240 / 0.9)" }}
     >
-      <div
-        ref={listRef}
-        className="relative mx-auto flex max-w-[1600px] gap-1 overflow-x-auto border-b border-stone-200/70 [scrollbar-width:none] sm:gap-2 [&::-webkit-scrollbar]:hidden"
+      <ScrollFadeRow
+        scrollRef={listRef}
+        directChildren
+        className="relative mx-auto flex max-w-[1600px] gap-1 overflow-x-auto border-b border-stone-200/70 sm:gap-2"
       >
         {sections.map((section) => (
           <a
@@ -159,7 +161,7 @@ export default function SectionTabs({
             style={{ width: indicator.width, translate: `${indicator.left}px 0` }}
           />
         )}
-      </div>
+      </ScrollFadeRow>
     </nav>
   );
 }

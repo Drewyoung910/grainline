@@ -475,26 +475,28 @@ export default function ThreadMessages({
 
   const boxHeight = typeof height === "number" ? `${height}px` : height;
 
-  // Pre-compute the final message in each consecutive sender run. Participant
-  // views still use this only for the other party, while staff review can show
-  // both authors without pretending either participant is the staff viewer.
+  // Group consecutive messages from the same sender, but break a run after a
+  // five-minute pause. Only the final bubble carries the avatar and timestamp,
+  // which keeps a busy thread readable without hiding meaningful time gaps.
   const isLastInSenderRun = React.useMemo(() => {
     const result = new Set<string>();
     for (let i = 0; i < msgs.length; i++) {
-      if (msgs[i].senderId !== meId) {
-        const isLast = i === msgs.length - 1 || msgs[i + 1].senderId !== msgs[i].senderId;
-        if (isLast) result.add(msgs[i].id);
-      }
+      const next = msgs[i + 1];
+      const gapMs = next
+        ? new Date(next.createdAt).getTime() - new Date(msgs[i].createdAt).getTime()
+        : Number.POSITIVE_INFINITY;
+      const isLast = !next || next.senderId !== msgs[i].senderId || gapMs > 5 * 60 * 1000;
+      if (isLast) result.add(msgs[i].id);
     }
     return result;
-  }, [msgs, meId]);
+  }, [msgs]);
 
   const otherAvatar = otherUser?.avatarImageUrl ?? otherUser?.imageUrl ?? null;
 
   return (
     <div
       ref={boxRef}
-      className="min-h-0 w-full min-w-0 max-w-full flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-8 md:card-section md:p-4"
+      className="min-h-0 w-full min-w-0 max-w-full flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-8 md:rounded-2xl md:border md:border-stone-200/60 md:bg-[#F3EEE5]/45 md:p-5 md:shadow-[inset_0_1px_0_rgba(255,255,255,0.55)]"
       style={boxHeight ? { height: boxHeight } : undefined}
     >
       {streamError && (
@@ -527,7 +529,7 @@ export default function ThreadMessages({
           </p>
         </div>
       )}
-      <ul className="min-w-0 space-y-3 pb-4">
+      <ul className="min-w-0 space-y-1.5 pb-4">
         {msgs.map((m) => {
           const mine = m.senderId === meId;
           const reviewPresentation = staffThreadMessagePresentation(
@@ -703,10 +705,10 @@ export default function ThreadMessages({
           // Attachment bubbles are always light for readability
           const isAttachment = file || isImage || isPdf;
           const bubbleClass = isAttachment
-            ? "bg-white text-neutral-900 border border-stone-200/60"
+            ? "border border-stone-200/70 bg-white text-neutral-900 shadow-[0_8px_24px_-20px_rgba(44,31,26,0.7)]"
             : mine
-            ? "bg-[#2C1F1A] text-white"
-            : "bg-white text-neutral-900 shadow-[0_1px_0_rgba(44,31,26,0.08)]";
+            ? "bg-[#2C1F1A] text-[#FBF8F3] shadow-[0_9px_24px_-18px_rgba(44,31,26,0.95)]"
+            : "border border-white/70 bg-white/95 text-neutral-900 shadow-[0_8px_24px_-20px_rgba(44,31,26,0.72)]";
 
           let bubble: React.ReactNode;
 
@@ -767,12 +769,13 @@ export default function ThreadMessages({
           const showAvatar = !mine && isLastInSenderRun.has(m.id);
           const avatarPlaceholder = !mine && !isLastInSenderRun.has(m.id);
           const senderAvatar = reviewPresentation?.imageUrl ?? otherAvatar;
+          const isLastInRun = isLastInSenderRun.has(m.id);
 
           return (
             <li
               key={m.id}
               aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
-              className={`flex items-end gap-2 ${alignRight ? "justify-end" : "justify-start"} ${
+              className={`flex items-end gap-2 ${isLastInRun ? "pb-2" : ""} ${alignRight ? "justify-end" : "justify-start"} ${
                 new Date(m.createdAt).getTime() > openedAt
                   ? alignRight ? "message-new origin-bottom-right" : "message-new origin-bottom-left"
                   : ""
@@ -807,12 +810,16 @@ export default function ThreadMessages({
                     Regarding {m.contextListing.title}
                   </Link>
                 ) : null}
-                <div className={`inline-block max-w-full [overflow-wrap:anywhere] rounded-2xl px-3 py-2 text-left ${bubbleClass}`}>
+                <div className={`inline-block max-w-full [overflow-wrap:anywhere] rounded-[1.15rem] px-3.5 py-2.5 text-left leading-relaxed ${
+                  isLastInRun ? alignRight ? "rounded-br-md" : "rounded-bl-md" : ""
+                } ${bubbleClass}`}>
                   {bubble}
                 </div>
-                <div className="mt-1 text-[11px] text-neutral-500">
-                  {formatMessageTimestamp(m.createdAt)}
-                </div>
+                {isLastInRun && (
+                  <div className="mt-1 px-1 text-[11px] text-neutral-500">
+                    {formatMessageTimestamp(m.createdAt)}
+                  </div>
+                )}
               </div>
             </li>
           );

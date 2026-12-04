@@ -7,6 +7,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
+import PublicPageHeader from "@/components/PublicPageHeader";
 
 export const metadata: Metadata = {
   title: "Seller Handbook",
@@ -25,20 +26,15 @@ export const metadata: Metadata = {
 
 export default function SellerHandbookPage() {
   return (
-    <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
-      <header className="mb-12">
-        <p className="text-sm font-medium text-amber-700 mb-2">For Makers</p>
-        <h1 className="font-display text-3xl sm:text-4xl font-bold text-neutral-900 mb-4">
-          Seller Handbook
-        </h1>
-        <p className="text-lg text-neutral-700 leading-relaxed">
-          Everything you need to set up shop and sell handmade woodworking on Grainline.
-          Read it once; come back when something changes.
-        </p>
-      </header>
+    <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
+      <PublicPageHeader
+        eyebrow="For makers"
+        title="The seller handbook, without the corporate fog."
+        description="The practical details for setting up shop, presenting your work, shipping it safely, and getting paid on Grainline."
+      />
 
       {/* Table of contents */}
-      <nav aria-label="Handbook sections" className="mb-12 rounded-lg border border-stone-200/60 bg-[#EFEAE0] p-5">
+      <nav aria-label="Handbook sections" className="mb-12 mt-8 rounded-2xl border border-stone-200/60 bg-white/70 p-5">
         <p className="text-xs font-semibold uppercase tracking-wider text-neutral-700 mb-3">On this page</p>
         <ul className="space-y-1 text-sm">
           <li><a href="#getting-started" className="text-neutral-800 hover:underline">1. Getting started</a></li>

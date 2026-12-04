@@ -31,6 +31,8 @@ import { BrowseCitySkeleton } from "@/components/LocalDiscoverySkeletons";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
+import LocationBrowseSortSelect from "@/components/LocationBrowseSortSelect";
+import { normalizeLocationBrowseSort } from "@/lib/browseSortOptions";
 
 const BASE_URL = "https://thegrainline.com";
 
@@ -79,6 +81,7 @@ export async function generateMetadata({
 // ---------------------------------------------------------------------------
 export default function BrowseMetroPage(props: {
   params: Promise<{ metroSlug: string }>;
+  searchParams: Promise<{ sort?: string | string[] }>;
 }) {
   return (
     <Suspense fallback={<BrowseCitySkeleton />}>
@@ -89,10 +92,14 @@ export default function BrowseMetroPage(props: {
 
 async function BrowseMetroContent({
   params,
+  searchParams,
 }: {
   params: Promise<{ metroSlug: string }>;
+  searchParams: Promise<{ sort?: string | string[] }>;
 }) {
-  const { metroSlug } = await params;
+  const [{ metroSlug }, query] = await Promise.all([params, searchParams]);
+  const sort = normalizeLocationBrowseSort(query.sort);
+  const withSort = (path: string) => sort === "newest" ? path : `${path}?sort=${sort}`;
 
   const metro = await prisma.metro.findUnique({
     where: { slug: metroSlug },
@@ -127,7 +134,7 @@ async function BrowseMetroContent({
 
   const catalogFilter = {
     ...(isMajorMetro ? { metroId: metro.id } : { cityMetroId: metro.id }),
-    sort: "newest" as const,
+    sort,
     includeCategoryCounts: true,
   };
 
@@ -228,26 +235,30 @@ async function BrowseMetroContent({
         Discover {listingCount} handmade piece{listingCount !== 1 ? "s" : ""} from {sellerCount} local maker{sellerCount !== 1 ? "s" : ""} in {cityName}. From custom furniture to kitchen accessories, connect directly with makers in the {metro.name} area.
       </p>
 
-      {/* Category filter tabs */}
-      {categoryCounts.length > 0 && (
-        <ScrollFadeRow className="mb-6 flex gap-2 overflow-x-auto pb-2">
+      {/* Location pages keep category and sort controls visible instead of
+          dropping the browse tools when a visitor follows a city link. */}
+      <div className="mb-6 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        {categoryCounts.length > 0 ? (
+          <ScrollFadeRow directChildren className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1">
           <Link
-            href={`/browse/${metroSlug}`}
-            className="flex-none whitespace-nowrap rounded-full bg-[#2C1F1A] px-4 py-1.5 text-sm font-medium text-white"
+            href={withSort(`/browse/${metroSlug}`)}
+            className="inline-flex min-h-8 flex-none items-center whitespace-nowrap rounded-full bg-[#2C1F1A] px-4 text-sm font-medium text-white pointer-coarse:min-h-11"
           >
             All
           </Link>
           {categoryCounts.map(({ category, count }) => (
             <Link
               key={category}
-              href={`/browse/${metroSlug}/${category.toLowerCase()}`}
-              className="flex-none whitespace-nowrap rounded-full bg-[#EFEAE0] px-4 py-1.5 text-sm font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors"
+              href={withSort(`/browse/${metroSlug}/${category.toLowerCase()}`)}
+              className="inline-flex min-h-8 flex-none items-center whitespace-nowrap rounded-full bg-[#EFEAE0] px-4 text-sm font-medium text-neutral-800 transition-colors hover:bg-[#E3DCCB] pointer-coarse:min-h-11"
             >
               {CATEGORY_LABELS[category]} ({count})
             </Link>
           ))}
-        </ScrollFadeRow>
-      )}
+          </ScrollFadeRow>
+        ) : <span />}
+        <LocationBrowseSortSelect basePath={`/browse/${metroSlug}`} currentSort={sort} />
+      </div>
 
       <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-4 sm:gap-y-8 mb-10">
         {listings.map((listing) => (
@@ -283,7 +294,7 @@ async function BrowseMetroContent({
 
       {listingCount > 24 && (
         <div className="text-center mb-10">
-          <Link href={`/browse?lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50`} className="text-sm text-neutral-500 hover:underline">
+          <Link href={`/browse?lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`} className="text-sm text-neutral-500 hover:underline">
             Showing 24 of {listingCount} pieces — use filters on the main browse page for more
           </Link>
         </div>
@@ -297,8 +308,8 @@ async function BrowseMetroContent({
             {nearbyWithContent.map((m) => (
               <Link
                 key={m.id}
-                href={`/browse/${m.slug}`}
-                className="rounded-full bg-[#EFEAE0] px-3 py-1 text-sm font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors"
+                href={withSort(`/browse/${m.slug}`)}
+                className="inline-flex min-h-8 items-center rounded-full bg-[#EFEAE0] px-3 text-sm font-medium text-neutral-800 transition-colors hover:bg-[#E3DCCB] pointer-coarse:min-h-11"
               >
                 {m.name}
               </Link>

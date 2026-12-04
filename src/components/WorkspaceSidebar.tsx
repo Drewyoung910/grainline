@@ -8,6 +8,7 @@ import {
   Settings, Shield, Star, Store, Tag, User,
 } from "@/components/icons";
 import MediaImage from "@/components/MediaImage";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
 import { avatarInitial } from "@/lib/avatarInitials";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import {
@@ -164,14 +165,15 @@ export default function WorkspaceSidebar({
           ) : null}
           {displayName && <p className="min-w-0 truncate text-sm font-medium text-neutral-900">{displayName}</p>}
         </div>
-        <div
-          ref={phoneRowRef}
-          className="relative flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:px-6 [&::-webkit-scrollbar]:hidden"
+        <ScrollFadeRow
+          scrollRef={phoneRowRef}
+          directChildren
+          className="relative flex gap-2 overflow-x-auto px-4 pb-1 sm:px-6"
         >
           {groups.flatMap((group) => group.items).map((item) => (
             <PhoneLink key={item.href} item={item} current={current === item.href} />
           ))}
-        </div>
+        </ScrollFadeRow>
       </nav>
 
       {/* Desktop: reserved space keeps the links still while the name loads. */}

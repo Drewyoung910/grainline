@@ -99,7 +99,7 @@ export function BlogEditorSkeleton({ variant = "new" }: { variant?: "new" | "edi
 
 export function CreateListingSkeleton() {
   return (
-    <main className="mx-auto max-w-2xl p-8" aria-busy="true" aria-label="Loading listing form">
+    <main className="mx-auto max-w-2xl" aria-busy="true" aria-label="Loading listing form">
       <Pulse className="mb-6 h-7 w-44" />
       <div className="space-y-4">
         <Field />
@@ -221,8 +221,17 @@ export function ShopProfileSkeleton() {
 
 export function SellerSettingsSkeleton() {
   return (
-    <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-8" aria-busy="true" aria-label="Loading shop settings">
-      <Pulse className="h-7 w-40" />
+    <main className="mx-auto max-w-3xl space-y-6" aria-busy="true" aria-label="Loading shop settings">
+      <header className="space-y-2">
+        <Pulse className="h-9 w-44" />
+        <Pulse className="h-4 w-96 max-w-full" />
+        <div className="flex gap-2 overflow-hidden pt-3">
+          <Pulse className="h-9 w-28 shrink-0 rounded-full" />
+          <Pulse className="h-9 w-36 shrink-0 rounded-full" />
+          <Pulse className="h-9 w-28 shrink-0 rounded-full" />
+          <Pulse className="h-9 w-28 shrink-0 rounded-full" />
+        </div>
+      </header>
       <section className="card-section space-y-3 p-6">
         <Pulse className="h-6 w-44" />
         <Pulse className="h-4 w-full" />
@@ -233,25 +242,6 @@ export function SellerSettingsSkeleton() {
         <Pulse className="h-4 w-4/5" />
         <Pulse className="h-10 w-full" />
       </section>
-      <section className="card-section space-y-6 p-6">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field />
-          <Field />
-        </div>
-        <div className="space-y-2">
-          <Pulse className="h-4 w-28" />
-          <Pulse className="h-72 w-full" />
-        </div>
-        <Pulse className="h-6 w-36" />
-        <Field />
-        <Field />
-        <Pulse className="h-6 w-40" />
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, index) => <Pulse key={index} className="h-10 w-full" />)}
-        </div>
-        <Pulse className="h-10 w-32" />
-      </section>
-      <ProfileSection rows={5} />
     </main>
   );
 }

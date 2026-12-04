@@ -112,7 +112,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src="/logo-espresso.svg" alt="Grainline" className="h-6 w-auto opacity-80" />
                   <p className="text-xs text-neutral-500 leading-relaxed max-w-[200px]">
-                    Handmade woodworking from makers in your area.
+                    Distinctive woodwork from independent makers near and far.
                   </p>
                 </div>
 
@@ -180,7 +180,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               {/* Bottom bar — copyright + trust note */}
               <div className="border-t border-stone-300/60 pt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-neutral-500">
                 <p>&copy; {new Date().getFullYear()} Grainline LLC. All rights reserved.</p>
-                <p>Built in Texas. Made by hand. Meant to last.</p>
+                <p>Made by hand. Chosen with care. Kept for years.</p>
               </div>
             </div>
           </footer>

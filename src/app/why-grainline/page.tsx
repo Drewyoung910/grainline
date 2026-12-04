@@ -241,7 +241,7 @@ export default async function WhyGrainlinePage() {
       <section className="bg-[#EFEAE0]/40 py-16">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center">
           <p className="text-xs uppercase tracking-wider text-amber-700 mb-3 font-semibold">
-            Built in Texas for independent woodworking.
+            Made for people who care how a thing came to be.
           </p>
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
             Handmade work, with the maker behind it.

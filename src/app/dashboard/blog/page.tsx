@@ -171,7 +171,7 @@ async function DashboardBlogContent({
       ) : (
         <ul className="divide-y divide-neutral-100 card-section">
           {posts.map((p) => (
-            <li key={p.id} className="flex items-center gap-4 px-4 py-3 bg-white hover:bg-neutral-50">
+            <li key={p.id} className="flex flex-col items-stretch gap-3 bg-white px-4 py-3 hover:bg-neutral-50 sm:flex-row sm:items-center sm:gap-4">
               <Link
                 href={p.status === "PUBLISHED" ? `/blog/${p.slug}` : `/dashboard/blog/${p.id}/edit`}
                 className="flex-1 min-w-0 rounded-md focus:outline-none focus:ring-2 focus:ring-neutral-300"
@@ -192,7 +192,7 @@ async function DashboardBlogContent({
                   {p.readingTimeMinutes ? ` · ${p.readingTimeMinutes} min read` : ""}
                 </div>
               </Link>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto sm:shrink-0">
                 {p.status === "PUBLISHED" && (
                   <Link
                     href={`/blog/${p.slug}`}

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import PublicPageHeader from "@/components/PublicPageHeader";
 
 export const metadata: Metadata = {
   title: "Accessibility",
@@ -10,16 +11,14 @@ export const revalidate = 86400;
 
 export default function AccessibilityPage() {
   return (
-    <main className="max-w-3xl mx-auto px-6 py-12 space-y-8">
-      <h1 className="text-3xl font-bold font-display">Accessibility Statement</h1>
+    <main className="mx-auto max-w-4xl space-y-8 px-4 py-12 sm:px-6 sm:py-16">
+      <PublicPageHeader
+        eyebrow="Accessibility"
+        title="A workshop everyone can enter."
+        description="We want Grainline to work for people with different bodies, senses, devices, and ways of navigating the web."
+      />
 
       <section className="space-y-3 text-sm text-neutral-700 leading-relaxed">
-        <p>
-          Grainline LLC is committed to ensuring digital accessibility for people with disabilities.
-          We are continually improving the user experience for everyone and applying the relevant
-          accessibility standards.
-        </p>
-
         <h2 className="text-lg font-semibold font-display pt-4">Conformance Status</h2>
         <p>
           We aim to conform to the Web Content Accessibility Guidelines (WCAG) 2.1 at Level AA.

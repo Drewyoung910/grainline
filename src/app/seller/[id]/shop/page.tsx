@@ -314,10 +314,10 @@ export default async function SellerShopPage({
       {/* ── Category tabs + sort ────────────────────────────────────── */}
       <div className="flex items-start justify-between gap-4 mb-3">
         {/* Tabs */}
-        <ScrollFadeRow className="flex flex-1 min-w-0 gap-2 overflow-x-auto pb-1">
+        <ScrollFadeRow directChildren className="flex flex-1 min-w-0 gap-2 overflow-x-auto pb-1">
           <Link
             href={shopUrl({ category: null, page: 1 })}
-            className={`shrink-0 rounded-full px-3 py-1 text-sm font-medium transition-colors ${
+            className={`inline-flex min-h-7 shrink-0 items-center rounded-full px-3 text-sm font-medium transition-colors pointer-coarse:min-h-11 ${
               !category
                 ? "bg-[#2C1F1A] text-white"
                 : "bg-[#EFEAE0] text-neutral-800 hover:bg-[#E3DCCB]"
@@ -329,7 +329,7 @@ export default async function SellerShopPage({
             <Link
               key={cat}
               href={shopUrl({ category: cat, page: 1 })}
-              className={`shrink-0 rounded-full px-3 py-1 text-sm font-medium transition-colors ${
+              className={`inline-flex min-h-7 shrink-0 items-center rounded-full px-3 text-sm font-medium transition-colors pointer-coarse:min-h-11 ${
                 category === cat
                   ? "bg-[#2C1F1A] text-white"
                   : "bg-[#EFEAE0] text-neutral-800 hover:bg-[#E3DCCB]"
@@ -364,7 +364,7 @@ export default async function SellerShopPage({
 
       {/* ── Status tabs (owner only) ────────────────────────────────── */}
       {isOwner && (
-        <ScrollFadeRow className="mb-5 flex gap-2 overflow-x-auto pb-1">
+        <ScrollFadeRow directChildren className="mb-5 flex gap-2 overflow-x-auto pb-1">
           {STATUS_TABS.map((tab) => (
             <Link
               key={tab.value}
@@ -388,18 +388,18 @@ export default async function SellerShopPage({
 
       {/* ── Grid ────────────────────────────────────────────────────── */}
       {listings.length === 0 ? (
-        <div className="border border-neutral-200 p-12 text-center text-neutral-500">
+        <div className="card-section p-8 text-center text-neutral-500 sm:p-12">
           {isOwner && statusFilter ? (
             <div>
               <p>{`No ${STATUS_TABS.find((t) => t.value === statusFilter)?.label.toLowerCase() ?? ""} listings.`}</p>
-              <Link href={shopUrl({ status: null, page: 1 })} className="mt-2 inline-block text-sm text-neutral-700 underline hover:text-neutral-900">
+              <Link href={shopUrl({ status: null, page: 1 })} className="btn btn-secondary btn-sm mt-4">
                 View all listings
               </Link>
             </div>
           ) : isOwner && !category ? (
             <div>
               <p>{"Your workshop is empty — list your first piece and start selling."}</p>
-              <Link href="/dashboard/listings/new" className="mt-2 inline-block text-sm text-neutral-700 underline hover:text-neutral-900">
+              <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm mt-4">
                 Create a listing →
               </Link>
             </div>

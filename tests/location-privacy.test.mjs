@@ -124,7 +124,6 @@ describe("public location source boundaries", () => {
 
     const publicMaps = [
       source("src/app/map/page.tsx"),
-      source("src/app/sellers/map/page.tsx"),
       source("src/app/page.tsx"),
     ];
     for (const publicMap of publicMaps) {

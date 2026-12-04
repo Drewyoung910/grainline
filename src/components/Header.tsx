@@ -71,7 +71,7 @@ export default function Header() {
   // Message threads keep their own pinned chat header and composer, so the
   // site header scrolls away there instead of eating a third of a phone.
   const pinned = !pathname.startsWith("/messages/");
-  const { signOut, openUserProfile } = useClerk();
+  const { signOut } = useClerk();
   // Clerk auth state — used to re-fetch /api/me when the session appears or
   // disappears client-side. Without this, signing in could leave the header
   // showing stale signed-out data (e.g. "Start Selling" for an established
@@ -256,15 +256,6 @@ export default function Header() {
       document.removeEventListener("touchmove", preventBackgroundScroll);
     };
   }, [drawerOpen]);
-
-  const handleOpenUserProfile = React.useCallback(() => {
-    try {
-      openUserProfile();
-      closeDrawer();
-    } catch (error) {
-      console.warn("[header] open user profile failed", error);
-    }
-  }, [openUserProfile, closeDrawer]);
 
   const handleSignOut = React.useCallback(async () => {
     closeDrawer();
@@ -893,15 +884,13 @@ export default function Header() {
                   <span className="truncate text-sm font-medium text-neutral-800">{name ?? "Account"}</span>
                 </div>
 
-                {/* Clerk manages login methods and session security; keep that
-                    distinct from Grainline's My Account pages. */}
-                <button
-                  type="button"
-                  onClick={handleOpenUserProfile}
+                <Link
+                  href="/account/settings?section=security"
+                  onClick={() => closeDrawer()}
                   className="flex min-h-[44px] w-full items-center rounded-md px-3 py-2 text-sm text-neutral-700 hover:bg-[#F7F5F0]"
                 >
                   Sign-in &amp; security
-                </button>
+                </Link>
 
                 {/* Sign Out */}
                 <button

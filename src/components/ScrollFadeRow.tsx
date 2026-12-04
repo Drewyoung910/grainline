@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useCallback, useEffect, type WheelEvent } from "react";
+import { useRef, useCallback, useEffect, type MutableRefObject, type WheelEvent } from "react";
 
 type Props = {
   children: React.ReactNode;
@@ -13,6 +13,13 @@ type Props = {
    * arrow controls: touch, wheel, and trackpad scrolling are the interaction. */
   mobileOnly?: boolean;
   hideAtBreakpoint?: "sm" | "lg";
+  /** Optional access to the scrolling element for callers that keep the active
+   * item centered (workspace nav and sticky section tabs). */
+  scrollRef?: MutableRefObject<HTMLDivElement | null>;
+  /** Set when the scroll row's children are the actual tabs/cards instead of
+   * one inner flex/grid container. This adds one trailing spacer without
+   * attaching a pseudo-element to every child. */
+  directChildren?: boolean;
 };
 
 export default function ScrollFadeRow({
@@ -20,8 +27,14 @@ export default function ScrollFadeRow({
   className = "",
   mobileOnly = false,
   hideAtBreakpoint,
+  scrollRef,
+  directChildren = false,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const setScrollElement = useCallback((element: HTMLDivElement | null) => {
+    ref.current = element;
+    if (scrollRef) scrollRef.current = element;
+  }, [scrollRef]);
 
   const updateEdgeState = useCallback(() => {
     const el = ref.current;
@@ -81,12 +94,13 @@ export default function ScrollFadeRow({
 
   return (
     <div
-      ref={ref}
+      ref={setScrollElement}
       onScroll={updateEdgeState}
       onWheel={handleWheel}
-      className={`${fadeClass} scrollbar-hidden ${className}`}
+      className={`${fadeClass} ${directChildren ? "scroll-fade-direct" : ""} scrollbar-hidden ${className}`}
     >
       {children}
+      {directChildren && <span aria-hidden="true" className="scroll-fade-spacer" />}
     </div>
   );
 }

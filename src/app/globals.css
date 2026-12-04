@@ -602,9 +602,10 @@ input, textarea, select {
    flex container adds symmetric scroll-end inset so the last card
    doesn't sit flush against the right edge. */
 
-.scroll-fade-edges > *::after,
-.scroll-fade-edges-sm > *::after,
-.scroll-fade-edges-lg > *::after {
+.scroll-fade-edges:not(.scroll-fade-direct) > *::after,
+.scroll-fade-edges-sm:not(.scroll-fade-direct) > *::after,
+.scroll-fade-edges-lg:not(.scroll-fade-direct) > *::after,
+.scroll-fade-direct > .scroll-fade-spacer {
   content: "";
   display: block;
   flex: 0 0 1rem;
@@ -612,19 +613,22 @@ input, textarea, select {
   align-self: stretch;
 }
 @media (min-width: 640px) {
-  .scroll-fade-edges > *::after {
+  .scroll-fade-edges:not(.scroll-fade-direct) > *::after,
+  .scroll-fade-direct.scroll-fade-edges > .scroll-fade-spacer {
     flex-basis: 2rem;
     width: 2rem;
   }
   /* At responsive grid breakpoints the row stops scrolling and the
      inner ul switches from flex to grid — the spacer would become
      an empty grid cell, so hide it. */
-  .scroll-fade-edges-sm > *::after {
+  .scroll-fade-edges-sm:not(.scroll-fade-direct) > *::after,
+  .scroll-fade-direct.scroll-fade-edges-sm > .scroll-fade-spacer {
     display: none;
   }
 }
 @media (min-width: 1024px) {
-  .scroll-fade-edges-lg > *::after {
+  .scroll-fade-edges-lg:not(.scroll-fade-direct) > *::after,
+  .scroll-fade-direct.scroll-fade-edges-lg > .scroll-fade-spacer {
     display: none;
   }
 }

@@ -460,8 +460,9 @@ describe("post-launch UI follow-ups", () => {
     // The site header scrolls away on threads (Header.tsx `pinned`), so a page
     // offset here would leave a strip of messages showing above this header.
     assert.match(threadPage, /sticky top-0 z-10/);
-    // Thread container uses card-section on md+ instead of bare md:border.
-    assert.match(thread, /md:card-section md:p-4/);
+    // Thread container uses the redesigned bordered cream surface on md+;
+    // keep it visually distinct without returning to the dated generic card.
+    assert.match(thread, /md:rounded-2xl md:border md:border-stone-200\/60 md:bg-\[#F3EEE5\]\/45 md:p-5/);
     // Empty-state visual when there are no messages yet.
     assert.match(thread, /msgs\.length === 0 &&/);
     assert.match(thread, /Start the conversation/);

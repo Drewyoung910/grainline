@@ -166,7 +166,6 @@ describe("User Clerk identity authority", () => {
       "src/app/seller/[id]/customer-photos/page.tsx",
       "src/app/seller/[id]/page.tsx",
       "src/app/seller/[id]/shop/page.tsx",
-      "src/app/sellers/map/page.tsx",
       "src/app/tag/[slug]/page.tsx",
       "src/lib/supportRequestAccount.ts",
     ];
@@ -179,7 +178,7 @@ describe("User Clerk identity authority", () => {
       );
       return count + (text.match(/userIdByClerkId\(prisma,\s*[A-Za-z][A-Za-z0-9]*\)/g) ?? []).length;
     }, 0);
-    assert.equal(idCalls, 28);
+    assert.equal(idCalls, 27);
   });
 
   it("isolates the package from historical cutoffs, then proves it in disposable PostgreSQL", () => {

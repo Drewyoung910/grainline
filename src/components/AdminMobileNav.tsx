@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Package, AlertTriangle, Shield, Edit, Rss, Eye, User, Star, File } from "@/components/icons";
 import { isAdminNavItemActive } from "@/lib/adminNavState";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
 
 type NavItem = {
   href: string;
@@ -45,8 +46,9 @@ export default function AdminMobileNav(counts: Counts) {
   const { staffRole } = counts;
 
   return (
-    <nav aria-label="Admin sections" className="scrollbar-hidden md:hidden flex overflow-x-auto border-b bg-white px-1 py-1 gap-0.5 shrink-0">
-      {NAV_ITEMS.filter(({ adminOnly }) => !adminOnly || staffRole === "ADMIN").map(({ href, label, Icon, badgeKey }) => {
+    <nav aria-label="Admin sections" className="shrink-0 border-b bg-white md:hidden">
+      <ScrollFadeRow directChildren className="flex gap-0.5 overflow-x-auto px-1 py-1">
+        {NAV_ITEMS.filter(({ adminOnly }) => !adminOnly || staffRole === "ADMIN").map(({ href, label, Icon, badgeKey }) => {
         const active = isAdminNavItemActive(pathname, href);
         const badge = badgeKey ? counts[badgeKey] : 0;
         return (
@@ -71,7 +73,8 @@ export default function AdminMobileNav(counts: Counts) {
             )}
           </Link>
         );
-      })}
+        })}
+      </ScrollFadeRow>
     </nav>
   );
 }
