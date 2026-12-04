@@ -7,6 +7,7 @@ import AdminPinGate from "@/components/AdminPinGate";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { readStaffOrderPage } from "@/lib/orderStaffReadAuthority";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
+import { ChevronRight } from "@/components/icons";
 
 const PAGE_SIZE = 25;
 
@@ -112,9 +113,10 @@ export default async function FlaggedOrdersPage({
                       <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                         <Link
                           href={`/admin/orders/${order.id}`}
-                          className="inline-block py-1.5 text-blue-600 hover:underline text-xs whitespace-nowrap"
+                          className="group inline-flex items-center gap-1 py-1.5 text-blue-600 hover:underline text-xs whitespace-nowrap"
                         >
-                          View →
+                          View
+                          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                         </Link>
                       </td>
                     </tr>

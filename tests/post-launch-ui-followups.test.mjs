@@ -580,15 +580,14 @@ describe("post-launch UI follow-ups", () => {
     assert.match(homepage, /followStates\.filter\(\(state\) => state\.following\)\.map\(\(state\) => state\.sellerProfileId\)/);
     assert.match(homepage, /getCachedPublicSellerStats\(featuredMakers\[0\]\.maker\.id\)/);
     assert.match(homepage, /<h2 className="font-display text-2xl font-semibold sm:text-3xl">In the Workshop<\/h2>/);
-    assert.match(homepage, /href=\{publicSellerPath\(spotlight\.id, spotlight\.displayName\)\}[\s\S]*Visit the Workshop[\s\S]*group-hover:translate-x-\[3px\][^>]*>→<\/span>/);
+    assert.match(homepage, /href=\{publicSellerPath\(spotlight\.id, spotlight\.displayName\)\}[\s\S]*Visit the Workshop[\s\S]*<ChevronRight size=\{14\} className="[^"]*group-hover:translate-x-0\.5[^"]*" \/>/);
     assert.match(homepage, /hover:underline[\s\S]*Visit the Workshop/);
     assert.match(homepage, /meDbId !== spotlight\.userId && \(/);
     assert.match(homepage, /initialFollowing=\{featuredFollowing\.has\(spotlight\.id\)\}/);
     assert.match(homepage, /initialCount=\{featuredFollowerCounts\.get\(spotlight\.id\) \?\? 0\}/);
     assert.match(homepage, /meDbId !== also\.userId && \(/);
     assert.match(homepage, /initialFollowing=\{featuredFollowing\.has\(also\.id\)\}/);
-    // The arrow sits in its own span so it can nudge on hover.
-    assert.match(homepage, /hover:underline[\s\S]*Visit shop <span aria-hidden="true"[^>]*>→<\/span>/);
+    assert.match(homepage, /hover:underline[\s\S]*Visit shop\s*<ChevronRight size=\{14\} className="[^"]*group-hover:translate-x-0\.5[^"]*" \/>/);
     assert.match(blogPost, /const isMakerPost = post\.authorType === "MAKER" && !!post\.sellerProfileId/);
     assert.match(blogPost, /const viewerIsAuthor = !!meId && post\.authorId === meId/);
     assert.match(blogPost, /!viewerIsAuthor && \(/);

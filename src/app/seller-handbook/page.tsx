@@ -8,6 +8,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
 import PublicPageHeader from "@/components/PublicPageHeader";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = {
   title: "Seller Handbook",
@@ -428,8 +429,8 @@ export default function SellerHandbookPage() {
           <ul>
             <li><strong>Instagram + Pinterest</strong>: post your hero shots with the listing link. Your followers
               become Grainline traffic.</li>
-            <li><strong>Shop updates</strong>: send a broadcast to your followers when you list a new piece. From{" "}
-              <Link href="/dashboard/seller">Shop Settings → Shop Updates</Link>.</li>
+            <li><strong>Shop updates</strong>: send a broadcast to your followers when you list a new piece. Open{" "}
+              <Link href="/dashboard/seller">Shop Updates in Shop Settings</Link>.</li>
             <li><strong>Local craft fairs</strong>: bring 1-page handouts with your shop QR code.</li>
           </ul>
 
@@ -452,9 +453,10 @@ export default function SellerHandbookPage() {
         </p>
         <Link
           href="/become-a-maker"
-          className="inline-flex items-center rounded-md bg-[#2C1F1A] text-white px-6 py-3 text-sm font-medium hover:bg-[#3A2A24] transition-colors"
+          className="group inline-flex items-center gap-1 rounded-md bg-[#2C1F1A] text-white px-6 py-3 text-sm font-medium hover:bg-[#3A2A24] transition-colors"
         >
-          Become a maker →
+          Become a maker
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
       </section>
 

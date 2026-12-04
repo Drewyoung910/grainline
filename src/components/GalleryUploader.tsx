@@ -7,6 +7,7 @@ import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { uploadedFileUrls } from "@/lib/uploadedFileUrl";
+import { ChevronRight } from "@/components/icons";
 
 export default function GalleryUploader({
   initialUrls = [],
@@ -154,7 +155,7 @@ export default function GalleryUploader({
                   style={{ borderRadius: "9999px" }}
                   aria-label={`Move gallery image ${i + 1} right`}
                 >
-                  →
+                  <ChevronRight size={16} />
                 </button>
               </div>
               <button

@@ -22,6 +22,7 @@ import {
   parseOrderHistoryCursor,
 } from "@/lib/orderHistoryCursor";
 import type { Metadata } from "next";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = {
   title: "My Orders",
@@ -112,9 +113,10 @@ export default async function AccountOrdersPage({
           <p className="text-neutral-600">No orders yet.</p>
           <Link
             href="/browse"
-            className="btn btn-primary btn-sm"
+            className="group btn btn-primary btn-sm inline-flex items-center gap-1"
           >
-            Browse pieces →
+            Browse pieces
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         </div>
       ) : (
@@ -246,9 +248,10 @@ export default async function AccountOrdersPage({
           {nextHref && (
             <Link
               href={nextHref}
-              className="btn btn-secondary btn-sm"
+              className="group btn btn-secondary btn-sm inline-flex items-center gap-1"
             >
-              Next →
+              Next
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           )}
         </div>

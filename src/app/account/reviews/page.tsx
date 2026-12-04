@@ -6,6 +6,7 @@ import { DeleteOwnReviewButton } from "@/components/DeleteOwnReviewButton";
 import { publicListingPath } from "@/lib/publicPaths";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { listingActorReviewContexts } from "@/lib/listingReviewHistoryAccess";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = { title: "My Reviews", robots: { index: false, follow: false } };
 
@@ -60,8 +61,9 @@ export default async function MyReviewsPage({
       {reviews.length === 0 ? (
         <div className="text-center py-16">
           <p className="text-neutral-500 text-sm">You haven&apos;t written any reviews yet.</p>
-          <Link href="/browse" className="mt-4 inline-block text-sm text-neutral-700 hover:underline">
-            Browse listings →
+          <Link href="/browse" className="group mt-4 inline-flex items-center gap-1 text-sm text-neutral-700 hover:underline">
+            Browse listings
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         </div>
       ) : (
@@ -143,9 +145,10 @@ export default async function MyReviewsPage({
           {page < totalPages && (
             <Link
               href={`/account/reviews?page=${page + 1}`}
-              className="btn btn-secondary btn-sm"
+              className="group btn btn-secondary btn-sm inline-flex items-center gap-1"
             >
-              Next →
+              Next
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           )}
         </div>

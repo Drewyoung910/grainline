@@ -7,6 +7,7 @@ import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { uploadedFileUrls } from "@/lib/uploadedFileUrl";
+import { ChevronRight } from "@/components/icons";
 
 type ManagedPhoto = {
   url: string;
@@ -224,7 +225,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
                     title="Move later"
                     aria-label={`Move photo ${i + 1} later in order`}
                   >
-                    →
+                    <ChevronRight size={16} />
                   </button>
                 </div>
                 <div className="flex items-center gap-1">

@@ -30,6 +30,7 @@ import {
 } from "@/lib/orderHistoryCursor";
 import { sellerOwnerPrivateState } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -109,15 +110,17 @@ async function SalesContent({
           <div className="mt-5 flex flex-wrap gap-2">
             <Link
               href="/dashboard/onboarding"
-              className="btn btn-primary btn-sm"
+              className="group inline-flex items-center gap-1 btn btn-primary btn-sm"
             >
-              Continue setup →
+              Continue setup
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
             <Link
               href="/dashboard/seller"
-              className="btn btn-secondary btn-sm"
+              className="group inline-flex items-center gap-1 btn btn-secondary btn-sm"
             >
-              Connect Stripe Payouts →
+              Connect Stripe Payouts
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           </div>
         </section>

@@ -272,7 +272,7 @@ async function updateListing(
   // Meta description
   const metaDescription = truncateText(sanitizeText(String(formData.get("metaDescription") ?? "").trim()), 160) || null;
 
-  // Materials (comma-separated string → array)
+  // Materials (comma-separated string converted to an array)
   const materialsResult = parseListingMaterials(String(formData.get("materials") ?? ""));
   if (!materialsResult.ok) return { ok: false, error: materialsResult.error };
   const materials = materialsResult.value;
@@ -739,8 +739,8 @@ export default async function EditListingPage(props: {
         listingType: listing.listingType, mutationId: randomUUID(), issuedAt: Date.now(),
       })} className="space-y-4 mb-10" preventEnterSubmit preserveOnError>
         {/* Section order intentionally mirrors the create-listing page:
-            Title → Description → Meta → Materials → Product dimensions →
-            Price → Tags → Listing type/variants → Packaged dimensions.
+            Title, Description, Meta, Materials, Product dimensions, Price,
+            Tags, Listing type/variants, and Packaged dimensions.
             Keep these in lockstep so the create and edit flows feel like
             the same form. */}
         <div>

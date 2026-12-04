@@ -16,8 +16,8 @@ describe("onboarding-incomplete dashboard access", () => {
     assert.match(dashboard, /const onboardingComplete = sellerPrivate\?\.onboardingComplete \?\? false/);
     assert.match(dashboard, /forceSetupBanner = params\.setup === "required"/);
     assert.match(dashboard, /Finish setup to start selling/);
-    assert.match(dashboard, /Continue setup →/);
-    assert.match(dashboard, /Connect Stripe Payouts →/);
+    assert.match(dashboard, /Continue setup[\s\S]*<ChevronRight size=\{14\}/);
+    assert.match(dashboard, /Connect Stripe Payouts[\s\S]*<ChevronRight size=\{14\}/);
     assert.match(dashboard, /!chargesEnabled && onboardingComplete/);
   });
 

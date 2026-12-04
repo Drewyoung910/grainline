@@ -5,7 +5,7 @@ import Link from "next/link";
 import RollingAmount from "@/components/RollingAmount";
 import RollingNumber from "@/components/RollingNumber";
 import SegmentedControl from "@/components/SegmentedControl";
-import { ArrowRight } from "@/components/icons";
+import { ChevronRight } from "@/components/icons";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 
 type Range = "last7" | "last30" | "alltime";
@@ -112,7 +112,7 @@ export default function WorkshopStats() {
       )}
       <Link href="/dashboard/analytics" className="group mt-3 inline-flex items-center gap-1 text-sm font-medium text-neutral-800 underline-offset-4 hover:underline">
         Full analytics
-        <ArrowRight size={14} className="transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+        <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
       </Link>
     </section>
   );

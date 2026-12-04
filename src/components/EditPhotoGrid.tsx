@@ -6,6 +6,7 @@ import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { uploadedFileUrls } from "@/lib/uploadedFileUrl";
+import { ChevronRight } from "@/components/icons";
 
 type Photo = {
   id: string;
@@ -230,7 +231,7 @@ export default function EditPhotoGrid({
                       title="Move later"
                       aria-label={`Move photo ${idx + 1} later in order`}
                     >
-                      →
+                      <ChevronRight size={16} />
                     </button>
                   </div>
                   <div className="flex items-center gap-1">

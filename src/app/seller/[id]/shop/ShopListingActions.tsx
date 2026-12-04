@@ -9,6 +9,7 @@ import {
   publishListingAction,
   withdrawListingReviewAction,
 } from "./actions";
+import { ChevronRight } from "@/components/icons";
 
 interface Props {
   listingId: string;
@@ -195,9 +196,10 @@ export default function ShopListingActions({ listingId, status }: Props) {
       {status !== "PENDING_REVIEW" && (
         <a
           href={`/dashboard/listings/${listingId}/edit`}
-          className={SHOP_ACTION_CLASS}
+          className={`${SHOP_ACTION_CLASS} group gap-1`}
         >
-          Edit →
+          Edit
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </a>
       )}
 

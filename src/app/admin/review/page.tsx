@@ -11,6 +11,7 @@ import {
   sellerProfileStaffListingReviewQueue,
   sellerProfileStaffReportTargets,
 } from "@/lib/sellerProfileStaffAccess";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Review Queue — Admin" };
 
@@ -147,9 +148,10 @@ export default async function AdminReviewPage() {
                     href={`${publicListingPath(listing.id, listing.title)}?preview=admin`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm text-neutral-500 underline hover:text-neutral-900"
+                    className="group inline-flex items-center gap-1 text-sm text-neutral-500 underline hover:text-neutral-900"
                   >
-                    Preview →
+                    Preview
+                    <ChevronRight size={14} className="shrink-0" />
                   </Link>
                 </div>
               </div>

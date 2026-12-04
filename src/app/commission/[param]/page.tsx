@@ -39,6 +39,7 @@ import {
   CommissionDetailSkeleton,
   CommissionMetroSkeleton,
 } from "@/components/CommissionRouteSkeletons";
+import { ChevronRight } from "@/components/icons";
 
 const COMMISSION_INTEREST_DISPLAY_LIMIT = 100;
 
@@ -450,8 +451,9 @@ async function CommissionDetailPage({ id }: { id: string }) {
           const m = request.cityMetro ?? request.metro!;
           return (
             <div className="mt-3">
-              <Link href={`/commission/${m.slug}`} className="text-xs text-neutral-500 hover:underline">
-                More commissions in {formatCityState(m.name, m.state)} →
+              <Link href={`/commission/${m.slug}`} className="group inline-flex items-center gap-1 text-xs text-neutral-500 hover:underline">
+                More commissions in {formatCityState(m.name, m.state)}
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
             </div>
           );

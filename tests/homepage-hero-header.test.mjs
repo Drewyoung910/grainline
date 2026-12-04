@@ -274,7 +274,7 @@ describe("homepage hero and header contracts", () => {
   it("keeps homepage editorial links and featured surfaces visually consistent", () => {
     const home = source("src/app/page.tsx");
     const sharedLinkClass =
-      "group text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline";
+      "group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline";
     const storiesLink = openingTagWith(home, "Read more stories");
     const alsoFeaturedIndex = home.indexOf("Also featured this week");
 
@@ -282,7 +282,10 @@ describe("homepage hero and header contracts", () => {
       storiesLink.includes(`className="${sharedLinkClass}"`),
       "Read more stories should share the View more and Visit shop link treatment",
     );
-    assert.match(home, /Read more stories <span aria-hidden="true"[^>]*>→<\/span>/);
+    assert.match(
+      home,
+      /Read more stories\s*<ChevronRight size=\{14\} className="[^"]*group-hover:translate-x-0\.5[^"]*" \/>/,
+    );
     assert.notEqual(alsoFeaturedIndex, -1, "expected the Also featured strip");
     assert.match(
       home.slice(alsoFeaturedIndex, alsoFeaturedIndex + 1_000),

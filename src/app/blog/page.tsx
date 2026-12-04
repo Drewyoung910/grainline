@@ -25,6 +25,7 @@ import { ownerSavedBlogPostIdRows } from "@/lib/savedBlogPostOwnerAccess";
 import { Suspense } from "react";
 import { BlogIndexSkeleton } from "@/components/RouteSkeletons";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
+import { ChevronRight } from "@/components/icons";
 
 const BLOG_TITLE = "Stories from the Workshop";
 const BLOG_DESCRIPTION = "Spotlights, gift guides, build stories, and woodworking education from the Grainline community.";
@@ -389,7 +390,7 @@ async function BlogIndexPageContent({
           </p>
           {q && tagCloud.length > 0 && (
             <>
-              <p className="text-sm text-neutral-500 mb-4">Try browsing by topic →</p>
+              <p className="text-sm text-neutral-500 mb-4">Try browsing by topic.</p>
               <div className="flex flex-wrap justify-center gap-2">
                 {tagCloud.slice(0, 10).map((t) => (
                   <Link
@@ -541,9 +542,10 @@ async function BlogIndexPageContent({
               {clampedPage < totalPages && (
                 <Link
                   href={buildHref({ page: String(clampedPage + 1) })}
-                  className="rounded-md border border-neutral-200 px-4 py-2 text-sm hover:bg-neutral-50"
+                  className="group inline-flex items-center gap-1 rounded-md border border-neutral-200 px-4 py-2 text-sm hover:bg-neutral-50"
                 >
-                  Next →
+                  Next
+                  <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                 </Link>
               )}
             </div>

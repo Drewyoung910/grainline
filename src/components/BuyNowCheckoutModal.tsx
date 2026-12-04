@@ -9,6 +9,7 @@ import GiftNoteSection from "./GiftNoteSection";
 import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
+import { ChevronRight } from "@/components/icons";
 
 const EmbeddedCheckoutPanel = dynamic(() => import("./EmbeddedCheckoutPanel"), {
   ssr: false,
@@ -445,7 +446,7 @@ export default function BuyNowCheckoutModal({
             { key: "payment", label: "Payment" },
           ].map((s, i) => (
             <span key={s.key} className="flex items-center gap-2">
-              {i > 0 && <span className="text-neutral-300">→</span>}
+              {i > 0 && <ChevronRight size={13} className="shrink-0 text-neutral-300" />}
               <span
                 className={
                   step === s.key
@@ -591,11 +592,16 @@ export default function BuyNowCheckoutModal({
               <button
                 onClick={handleProceedToPayment}
                 disabled={!selectedRate || creatingSession}
-                className="btn btn-primary w-full"
+                className="group btn btn-primary w-full inline-flex items-center justify-center gap-1"
               >
-                {creatingSession
-                  ? "Preparing payment..."
-                  : "Continue to payment →"}
+                {creatingSession ? (
+                  "Preparing payment..."
+                ) : (
+                  <>
+                    <span>Continue to payment</span>
+                    <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                  </>
+                )}
               </button>
 
               <button

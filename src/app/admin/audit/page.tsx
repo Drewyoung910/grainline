@@ -11,6 +11,7 @@ import {
   adminAuditLogStaffPage,
 } from "@/lib/adminAuditLogAccess";
 import type { Metadata } from "next";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Audit Log — Admin" };
 
@@ -210,9 +211,10 @@ export default async function AdminAuditPage({
           {page < totalPages && (
             <a
               href={pageHref(page + 1)}
-              className="btn btn-secondary btn-sm"
+              className="group btn btn-secondary btn-sm inline-flex items-center gap-1"
             >
-              Next →
+              Next
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </a>
           )}
         </div>

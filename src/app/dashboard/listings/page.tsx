@@ -11,7 +11,7 @@ import MediaImage from "@/components/MediaImage";
 import ResubmitButton from "@/components/ResubmitButton";
 import SegmentedControl from "@/components/SegmentedControl";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
-import { Bell, Eye, Heart, MousePointer } from "@/components/icons";
+import { Bell, ChevronRight, Eye, Heart, MousePointer } from "@/components/icons";
 import { ensureSeller } from "@/lib/ensureSeller";
 import { formatCurrencyCents } from "@/lib/money";
 import { publicListingPath, publicSellerShopPath } from "@/lib/publicPaths";
@@ -155,8 +155,8 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
           {listings.map((l) => {
             const thumb = l.photos[0]?.url;
             // Link target depends on public visibility:
-            // ACTIVE/SOLD/SOLD_OUT → public listing page
-            // DRAFT/HIDDEN/REJECTED/PENDING_REVIEW → preview page (?preview=1) so the
+            // ACTIVE/SOLD/SOLD_OUT use the public listing page.
+            // DRAFT/HIDDEN/REJECTED/PENDING_REVIEW use the preview page (?preview=1) so the
             // owner can see their listing without hitting the public 404.
             const isPublicStatus = l.status === "ACTIVE" || l.status === "SOLD" || l.status === "SOLD_OUT";
             const cardHref = isPublicStatus
@@ -206,11 +206,12 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                     {(l.status === "DRAFT" || l.status === "HIDDEN" || l.status === "PENDING_REVIEW" || l.status === "REJECTED") && (
                       <Link
                         href={`${publicListingPath(l.id, l.title)}?preview=1`}
-                        className={DASHBOARD_ACTION_CLASS}
+                        className={`group inline-flex items-center gap-1 ${DASHBOARD_ACTION_CLASS}`}
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        Preview →
+                        Preview
+                        <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                       </Link>
                     )}
 

@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
+import { ChevronRight } from "@/components/icons";
 
 export type GuildLevelValue = "NONE" | "GUILD_MEMBER" | "GUILD_MASTER";
 
@@ -150,10 +151,12 @@ function GuildPopup({
       </p>
       <Link
         href="/terms#guild"
+        className="group inline-flex items-center gap-1"
         style={{ fontSize: 11, color, textDecoration: "underline" }}
         onClick={onClose}
       >
-        Learn more about Guild Verification →
+        Learn more about Guild Verification
+        <ChevronRight size={12} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
       </Link>
     </div>,
     document.body

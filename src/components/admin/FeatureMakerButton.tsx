@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
+import { ChevronRight } from "@/components/icons";
 
 interface Props {
   sellerProfileId: string;
@@ -63,9 +64,9 @@ export function FeatureMakerButton({ sellerProfileId, isFeatured, featureAction,
       <button
         type="submit"
         disabled={loading}
-        className="btn btn-warning btn-sm"
+        className="group btn btn-warning btn-sm inline-flex items-center gap-1"
       >
-        {loading ? "…" : "Feature →"}
+        {loading ? "…" : <><span>Feature</span><ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" /></>}
       </button>
     </form>
   );

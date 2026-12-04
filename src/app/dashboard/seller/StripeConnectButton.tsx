@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { safeStripeRedirectUrl } from "@/lib/stripeRedirect";
+import { ChevronRight } from "@/components/icons";
 
 export default function StripeConnectButton() {
   const [loading, setLoading] = React.useState(false);
@@ -34,9 +35,14 @@ export default function StripeConnectButton() {
       <button
         onClick={handleClick}
         disabled={loading}
-        className="btn btn-primary btn-sm"
+        className="group inline-flex items-center gap-1 btn btn-primary btn-sm"
       >
-        {loading ? "Setting up…" : "Connect Stripe →"}
+        {loading ? "Setting up…" : (
+          <>
+            Connect Stripe
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+          </>
+        )}
       </button>
       {error && <p className="text-sm text-red-600 mt-2">{error}</p>}
     </div>

@@ -18,6 +18,7 @@ import {
   type SupportRequestStaffRow,
 } from "@/lib/supportRequestAccess";
 import { publicListingPath } from "@/lib/publicPaths";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Support Requests — Admin" };
 
@@ -314,12 +315,16 @@ export default async function AdminSupportPage({
           {page < totalPages ? (
             <Link
               href={`/admin/support?page=${page + 1}`}
-              className="btn btn-secondary btn-sm"
+              className="group btn btn-secondary btn-sm inline-flex items-center gap-1"
             >
-              Next →
+              Next
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           ) : (
-            <span className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-neutral-500">Next →</span>
+            <span className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-neutral-500">
+              Next
+              <ChevronRight size={14} className="shrink-0" />
+            </span>
           )}
         </nav>
       )}

@@ -32,6 +32,7 @@ import { publicSellerShopPath } from "@/lib/publicPaths";
 import { safeRateLimit, sellerProfileRatelimit } from "@/lib/ratelimit";
 import { revalidateFooterMetrosCache } from "@/lib/footerMetros";
 import { logServerError } from "@/lib/serverErrorLogger";
+import { ChevronRight } from "@/components/icons";
 import { mirrorStripeChargesEnabled } from "@/lib/stripeWebhookMirror";
 import { latestSellerPayoutFailure } from "@/lib/sellerPayoutEventAuthority";
 import { userOwnerNotificationPreferences } from "@/lib/userRelationshipAccess";
@@ -353,9 +354,10 @@ export default async function SellerSettingsPage({
                 </p>
                 <a
                   href={`${publicSellerShopPath(seller.id, seller.displayName)}?status=DRAFT`}
-                  className="text-sm text-amber-700 underline"
+                  className="group inline-flex items-center gap-1 text-sm text-amber-700 underline"
                 >
-                  Go to My Shop to publish →
+                  Go to My Shop to publish
+                  <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                 </a>
               </div>
             )}

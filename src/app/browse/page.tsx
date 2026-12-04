@@ -54,6 +54,7 @@ import {
   isPublicCatalogTagCandidate,
 } from "@/lib/listingPublicCatalogFilter";
 import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
+import { ChevronRight } from "@/components/icons";
 
 const PAGE_SIZE = 24;
 const MAX_SHIPS_WITHIN_DAYS = 365;
@@ -547,9 +548,15 @@ async function BrowseContent({
         </span>
       )}
       {clampedPage < totalPages ? (
-        <Link href={makePageHref(clampedPage + 1)} className="btn btn-sm btn-secondary">Next →</Link>
+        <Link href={makePageHref(clampedPage + 1)} className="group inline-flex items-center gap-1 btn btn-sm btn-secondary">
+          Next
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+        </Link>
       ) : (
-        <span aria-disabled="true" className="btn btn-sm btn-secondary pointer-events-none opacity-45">Next →</span>
+        <span aria-disabled="true" className="inline-flex items-center gap-1 btn btn-sm btn-secondary pointer-events-none opacity-45">
+          Next
+          <ChevronRight size={14} className="shrink-0" />
+        </span>
       )}
     </nav>
   );

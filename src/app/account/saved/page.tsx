@@ -21,6 +21,7 @@ import { truncateText } from "@/lib/sanitize";
 import SavedManagementSection, {
   SavedManagementItem,
 } from "@/app/account/saved/SavedManagementSection";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = {
   title: "Saved",
@@ -224,8 +225,9 @@ function Pagination({
         Page {page} of {totalPages}
       </span>
       {page < totalPages && (
-        <Link href={`${baseHref}&page=${page + 1}`} className="btn btn-secondary btn-sm">
-          Next →
+        <Link href={`${baseHref}&page=${page + 1}`} className="group btn btn-secondary btn-sm inline-flex items-center gap-1">
+          Next
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
       )}
     </div>

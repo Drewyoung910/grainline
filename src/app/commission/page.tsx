@@ -11,7 +11,7 @@ import { auth } from "@clerk/nextjs/server";
 import { Category } from "@prisma/client";
 import { CATEGORY_LABELS, CATEGORY_VALUES } from "@/lib/categories";
 import CommissionInterestButton from "./CommissionInterestButton";
-import { MapPin } from "@/components/icons";
+import { ChevronRight, MapPin } from "@/components/icons";
 import { publicCommissionInterestCounts } from "@/lib/commissionInterestCount";
 import {
   actorCommissionInterestRequestIds,
@@ -222,8 +222,9 @@ async function CommissionPageContent({
             Be the first to post a custom piece request. Describe what you&apos;re looking for
             and makers will reach out directly.
           </p>
-          <CommissionPostButton canPostLocal={canPostLocal} className="btn btn-primary">
-            Post a Request →
+          <CommissionPostButton canPostLocal={canPostLocal} className="group inline-flex items-center gap-1 btn btn-primary">
+            Post a Request
+            <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </CommissionPostButton>
         </div>
       ) : (
@@ -327,8 +328,9 @@ async function CommissionPageContent({
             Page {page} of {totalPages}
           </span>
           {page < totalPages && (
-            <Link href={buildHref({ page: String(page + 1) })} className="btn btn-sm btn-secondary">
-              Next →
+            <Link href={buildHref({ page: String(page + 1) })} className="group inline-flex items-center gap-1 btn btn-sm btn-secondary">
+              Next
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           )}
         </nav>

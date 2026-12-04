@@ -33,6 +33,7 @@ import { defaultOpenGraphImages } from "@/lib/siteMetadata";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 import LocationBrowseSortSelect from "@/components/LocationBrowseSortSelect";
 import { normalizeLocationBrowseSort } from "@/lib/browseSortOptions";
+import { ChevronRight } from "@/components/icons";
 
 const BASE_URL = "https://thegrainline.com";
 
@@ -320,8 +321,9 @@ async function BrowseMetroContent({
 
       {/* Makers link */}
       <div className="border-t border-neutral-100 pt-8">
-        <Link href={`/makers/${metroSlug}`} className="text-sm text-neutral-600 hover:underline">
-          Meet the woodworkers in {cityName} →
+        <Link href={`/makers/${metroSlug}`} className="group inline-flex items-center gap-1 text-sm text-neutral-600 hover:underline">
+          Meet the woodworkers in {cityName}
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
       </div>
     </main>
