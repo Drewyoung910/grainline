@@ -80,8 +80,7 @@ export default function TrustAndSafetyHelpPage() {
           Don&apos;t want to interact with a particular buyer or maker? Use the &ldquo;Block&rdquo;
           option on their profile or message thread. Blocked users can&apos;t message you, follow you, or
           favorite your listings, and won&apos;t see your content while signed in. You can manage your
-          blocked list under{" "}
-          <Link href="/account/blocked">My Account → Blocked users</Link>.
+          blocked list under <Link href="/account/blocked">Blocked users in My Account</Link>.
         </p>
 
         <h2>Your data and privacy</h2>

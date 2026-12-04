@@ -39,7 +39,7 @@ import {
   effectiveCartGiftSelection,
   type CartGiftSelection,
 } from "@/lib/cartGiftSelection";
-import { ShoppingBag } from "@/components/icons";
+import { ChevronRight, ShoppingBag } from "@/components/icons";
 import RollingAmount from "@/components/RollingAmount";
 import RollingNumber from "@/components/RollingNumber";
 import { useToast } from "@/components/Toast";
@@ -1992,9 +1992,10 @@ function CartPage() {
               }}
               disabled={items.length === 0 || hasBlockingCartChange}
               aria-busy={cartBusy || undefined}
-              className="btn btn-primary mt-6 w-full sm:w-auto"
+              className="group inline-flex items-center justify-center gap-1 btn btn-primary mt-6 w-full sm:w-auto"
             >
-              Continue to shipping →
+              Continue to shipping
+              <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </button>
           )}
         </>
@@ -2148,11 +2149,16 @@ function CartPage() {
                 disabled={
                   !allRatesSelected || creatingSession || hasBlockingCartChange
                 }
-                className="btn btn-primary w-full"
+                className="group inline-flex items-center justify-center gap-1 btn btn-primary w-full"
               >
                 {creatingSession
                   ? "Preparing checkout..."
-                  : "Continue to payment →"}
+                  : (
+                    <>
+                      Continue to payment
+                      <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                    </>
+                  )}
               </button>
 
               <button

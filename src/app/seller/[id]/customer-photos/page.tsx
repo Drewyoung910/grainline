@@ -10,6 +10,7 @@ import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { sellerPublicCustomerPhotoHeader } from "@/lib/sellerProfilePublicAccess";
 import { listingPublicCustomerPhotoPage } from "@/lib/listingReviewHistoryAccess";
 import CustomerPhotosGallery from "@/components/CustomerPhotosGallery";
+import { ChevronRight } from "@/components/icons";
 
 const PAGE_SIZE = 24;
 
@@ -126,12 +127,16 @@ export default async function CustomerPhotosPage({ params, searchParams }: Props
           {page < totalPages ? (
             <Link
               href={`/seller/${id}/customer-photos?page=${page + 1}`}
-              className="rounded-md border border-neutral-300 px-4 py-2 hover:bg-neutral-50"
+              className="group inline-flex items-center gap-1 rounded-md border border-neutral-300 px-4 py-2 hover:bg-neutral-50"
             >
-              Next →
+              Next
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           ) : (
-            <span className="rounded-md border border-neutral-200 px-4 py-2 text-neutral-500 cursor-not-allowed">Next →</span>
+            <span className="inline-flex items-center gap-1 rounded-md border border-neutral-200 px-4 py-2 text-neutral-500 cursor-not-allowed">
+              Next
+              <ChevronRight size={14} className="shrink-0" />
+            </span>
           )}
         </nav>
       )}

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ProfileAvatarUploader from "@/components/ProfileAvatarUploader";
-import { Store } from "@/components/icons";
+import { ChevronRight, Store } from "@/components/icons";
 import { safeStripeRedirectUrl } from "@/lib/stripeRedirect";
 import { saveStep1, saveStep2, advanceStep, completeOnboarding } from "./actions";
 
@@ -261,9 +261,14 @@ export default function OnboardingWizard({
             <button
               onClick={() => advance(1)}
               disabled={loading}
-              className="rounded-md bg-[#2C1F1A] px-8 py-3 font-medium text-white transition-colors hover:bg-[#3A2A24] disabled:opacity-50 min-h-[44px]"
+              className="group inline-flex items-center justify-center gap-1 rounded-md bg-[#2C1F1A] px-8 py-3 font-medium text-white transition-colors hover:bg-[#3A2A24] disabled:opacity-50 min-h-[44px]"
             >
-              {loading ? "Loading…" : "Get Started →"}
+              {loading ? "Loading…" : (
+                <>
+                  Get Started
+                  <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                </>
+              )}
             </button>
           </div>
         )}
@@ -343,8 +348,13 @@ export default function OnboardingWizard({
                 >
                   Skip for now
                 </button>
-                <button type="submit" disabled={loading} className={btnPrimary}>
-                  {loading ? "Saving…" : "Save & Continue →"}
+                <button type="submit" disabled={loading} className={`group inline-flex items-center gap-1 ${btnPrimary}`}>
+                  {loading ? "Saving…" : (
+                    <>
+                      Save & Continue
+                      <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                    </>
+                  )}
                 </button>
               </div>
             </form>
@@ -474,8 +484,13 @@ export default function OnboardingWizard({
                 >
                   Skip for now
                 </button>
-                <button type="submit" disabled={loading} className={btnPrimary}>
-                  {loading ? "Saving…" : "Save & Continue →"}
+                <button type="submit" disabled={loading} className={`group inline-flex items-center gap-1 ${btnPrimary}`}>
+                  {loading ? "Saving…" : (
+                    <>
+                      Save & Continue
+                      <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                    </>
+                  )}
                 </button>
               </div>
             </form>
@@ -523,9 +538,14 @@ export default function OnboardingWizard({
                 <button
                   onClick={handleConnectStripe}
                   disabled={connectingStripe || loading}
-                  className="w-full rounded-md bg-[#635bff] hover:bg-[#5147e6] text-white font-medium px-6 py-3 min-h-[44px] disabled:opacity-50 transition-colors"
+                  className="group inline-flex w-full items-center justify-center gap-1 rounded-md bg-[#635bff] hover:bg-[#5147e6] text-white font-medium px-6 py-3 min-h-[44px] disabled:opacity-50 transition-colors"
                 >
-                  {connectingStripe ? "Connecting…" : "Continue Stripe Setup →"}
+                  {connectingStripe ? "Connecting…" : (
+                    <>
+                      Continue Stripe Setup
+                      <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                    </>
+                  )}
                 </button>
               </div>
             ) : (
@@ -534,9 +554,14 @@ export default function OnboardingWizard({
                 <button
                   onClick={handleConnectStripe}
                   disabled={connectingStripe || loading}
-                  className="w-full rounded-md bg-[#635bff] hover:bg-[#5147e6] text-white font-medium px-6 py-3 min-h-[44px] disabled:opacity-50 transition-colors"
+                  className="group inline-flex w-full items-center justify-center gap-1 rounded-md bg-[#635bff] hover:bg-[#5147e6] text-white font-medium px-6 py-3 min-h-[44px] disabled:opacity-50 transition-colors"
                 >
-                  {connectingStripe ? "Connecting…" : "Connect Stripe →"}
+                  {connectingStripe ? "Connecting…" : (
+                    <>
+                      Connect Stripe
+                      <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                    </>
+                  )}
                 </button>
                 <p className="text-xs text-neutral-500">
                   You can draft your first listing now, but Stripe must be fully connected before
@@ -560,12 +585,17 @@ export default function OnboardingWizard({
             <button
               onClick={() => advance(4)}
               disabled={loading}
-              className="w-full rounded-md border border-neutral-200 px-4 py-2.5 text-sm text-neutral-600 hover:bg-neutral-50 min-h-[44px] disabled:opacity-50"
+              className="group inline-flex w-full items-center justify-center gap-1 rounded-md border border-neutral-200 px-4 py-2.5 text-sm text-neutral-600 hover:bg-neutral-50 min-h-[44px] disabled:opacity-50"
             >
               {loading
                 ? "Loading…"
                 : stripeReady
-                ? "Continue →"
+                ? (
+                  <>
+                    Continue
+                    <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                  </>
+                )
                 : "Skip for now"}
             </button>
           </div>
@@ -600,9 +630,14 @@ export default function OnboardingWizard({
                 <button
                   onClick={() => advance(5)}
                   disabled={loading}
-                  className="w-full rounded-md border border-neutral-200 px-4 py-2.5 text-sm text-neutral-600 hover:bg-neutral-50 min-h-[44px] disabled:opacity-50"
+                  className="group inline-flex w-full items-center justify-center gap-1 rounded-md border border-neutral-200 px-4 py-2.5 text-sm text-neutral-600 hover:bg-neutral-50 min-h-[44px] disabled:opacity-50"
                 >
-                  {loading ? "Loading…" : "Continue →"}
+                  {loading ? "Loading…" : (
+                    <>
+                      Continue
+                      <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                    </>
+                  )}
                 </button>
               </>
             ) : (
@@ -612,9 +647,10 @@ export default function OnboardingWizard({
                   onClick={() => {
                     void advanceStep(5);
                   }}
-                  className="mb-3 block w-full rounded-md bg-[#2C1F1A] px-6 py-3 text-center font-medium text-white transition-colors hover:bg-[#3A2A24] min-h-[44px]"
+                  className="group mb-3 inline-flex w-full items-center justify-center gap-1 rounded-md bg-[#2C1F1A] px-6 py-3 text-center font-medium text-white transition-colors hover:bg-[#3A2A24] min-h-[44px]"
                 >
-                  Create a Listing →
+                  Create a Listing
+                  <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                 </Link>
                 <button
                   type="button"
@@ -738,9 +774,14 @@ export default function OnboardingWizard({
                   type="button"
                   onClick={handleConnectStripe}
                   disabled={connectingStripe || loading}
-                  className="mb-3 w-full rounded-md bg-[#635bff] hover:bg-[#5147e6] text-white font-medium px-8 py-3 min-h-[44px] disabled:opacity-50 transition-colors"
+                  className="group mb-3 inline-flex w-full items-center justify-center gap-1 rounded-md bg-[#635bff] hover:bg-[#5147e6] text-white font-medium px-8 py-3 min-h-[44px] disabled:opacity-50 transition-colors"
                 >
-                  {connectingStripe ? "Connecting…" : "Connect Stripe Payouts →"}
+                  {connectingStripe ? "Connecting…" : (
+                    <>
+                      Connect Stripe Payouts
+                      <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                    </>
+                  )}
                 </button>
               </>
             )}
@@ -748,9 +789,14 @@ export default function OnboardingWizard({
             <button
               onClick={handleComplete}
               disabled={loading || !stripeReady || listingCount < 1}
-              className="btn btn-primary w-full"
+              className="group inline-flex items-center justify-center gap-1 btn btn-primary w-full"
             >
-              {loading ? "Loading…" : "Go to My Dashboard →"}
+              {loading ? "Loading…" : (
+                <>
+                  Go to My Dashboard
+                  <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                </>
+              )}
             </button>
           </div>
         )}

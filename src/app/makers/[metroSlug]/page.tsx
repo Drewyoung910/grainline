@@ -18,6 +18,7 @@ import {
 } from "@/lib/sellerProfilePublicAccess";
 import { displayUsState, formatCityState } from "@/lib/locationDisplay";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
+import { ChevronRight } from "@/components/icons";
 
 const BASE_URL = "https://thegrainline.com";
 
@@ -230,15 +231,17 @@ export default async function MakersMetroPage({
 
       {/* Map + browse links */}
       <div className="border-t border-neutral-100 pt-8 flex flex-col sm:flex-row sm:items-center gap-4">
-        <Link href={`/browse/${metroSlug}`} className="text-sm text-neutral-600 hover:underline">
-          Browse handmade pieces in {cityName} →
+        <Link href={`/browse/${metroSlug}`} className="group inline-flex items-center gap-1 text-sm text-neutral-600 hover:underline">
+          Browse handmade pieces in {cityName}
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
         {metro.latitude != null && metro.longitude != null && (
           <Link
             href={`/map?near=${metro.latitude.toFixed(2)},${metro.longitude.toFixed(2)}&zoom=10`}
-            className="text-sm text-neutral-600 hover:underline"
+            className="group inline-flex items-center gap-1 text-sm text-neutral-600 hover:underline"
           >
-            View makers on map →
+            View makers on map
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         )}
       </div>

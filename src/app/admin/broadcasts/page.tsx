@@ -22,6 +22,7 @@ import {
   sellerProfileStaffBroadcastTargets,
 } from "@/lib/sellerProfileStaffAccess";
 import { cancelSellerBroadcastEmails } from "@/lib/emailServiceAccess";
+import { ChevronRight } from "@/components/icons";
 
 async function deleteBroadcast(formData: FormData) {
   "use server";
@@ -238,8 +239,9 @@ export default async function AdminBroadcastsPage({
             Page {page} of {totalPages}
           </span>
           {page < totalPages && (
-            <Link href={buildHref({ page: String(page + 1) })} className="btn btn-secondary btn-sm">
-              Next →
+            <Link href={buildHref({ page: String(page + 1) })} className="group btn btn-secondary btn-sm inline-flex items-center gap-1">
+              Next
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           )}
         </div>

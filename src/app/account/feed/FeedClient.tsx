@@ -8,6 +8,7 @@ import FavoriteButton from "@/components/FavoriteButton";
 import SaveBlogButton from "@/components/SaveBlogButton";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { FeedSkeleton } from "@/components/RouteSkeletons";
+import { ChevronRight } from "@/components/icons";
 
 export default function FeedClient() {
   const [items, setItems] = useState<FeedItem[]>([]);
@@ -94,9 +95,10 @@ export default function FeedClient() {
         </p>
         <Link
           href="/map"
-          className="btn btn-primary btn-sm justify-center"
+          className="group btn btn-primary btn-sm inline-flex items-center justify-center gap-1"
         >
-          Browse Makers →
+          Browse Makers
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
         </div>
       </div>
@@ -107,8 +109,9 @@ export default function FeedClient() {
     <div className="max-w-2xl pb-8">
       <div className="flex items-center justify-between mb-6">
         <h1 className="font-display page-title">Your Feed</h1>
-        <Link href="/account/following" className="text-sm text-neutral-500 hover:underline">
-          Manage following →
+        <Link href="/account/following" className="group inline-flex items-center gap-1 text-sm text-neutral-500 hover:underline">
+          Manage following
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
       </div>
 

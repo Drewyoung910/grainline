@@ -126,16 +126,18 @@ async function DashboardPageContent({
             <div className="flex flex-wrap gap-2">
               <Link
                 href="/dashboard/onboarding"
-                className="inline-flex rounded-md border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                className="group inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100"
               >
-                Continue setup →
+                Continue setup
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
               {!chargesEnabled && (
                 <Link
                   href="/dashboard/seller"
-                  className="inline-flex rounded-md bg-amber-900 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-800"
+                  className="group inline-flex items-center gap-1 rounded-md bg-amber-900 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-800"
                 >
-                  Connect Stripe Payouts →
+                  Connect Stripe Payouts
+                  <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                 </Link>
               )}
             </div>
@@ -169,8 +171,9 @@ async function DashboardPageContent({
             <p className="font-medium text-amber-900 text-sm">Your listings are not visible to buyers yet</p>
             <p className="text-amber-700 text-xs mt-0.5">Connect Stripe to receive payments and make your listings public</p>
           </div>
-          <Link href="/dashboard/seller" className="text-xs font-medium text-amber-900 underline whitespace-nowrap ml-4">
-            Connect Stripe →
+          <Link href="/dashboard/seller" className="group inline-flex items-center gap-1 text-xs font-medium text-amber-900 underline whitespace-nowrap ml-4">
+            Connect Stripe
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         </div>
       )}
@@ -190,9 +193,10 @@ async function DashboardPageContent({
           </div>
           <a
             href="/dashboard/seller"
-            className="shrink-0 self-start rounded-md text-xs border border-amber-400 bg-white px-3 py-1.5 text-amber-900 hover:bg-amber-100 transition-colors sm:self-auto"
+            className="group inline-flex items-center gap-1 shrink-0 self-start rounded-md text-xs border border-amber-400 bg-white px-3 py-1.5 text-amber-900 hover:bg-amber-100 transition-colors sm:self-auto"
           >
-            Turn off vacation mode →
+            Turn off vacation mode
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </a>
         </div>
       )}

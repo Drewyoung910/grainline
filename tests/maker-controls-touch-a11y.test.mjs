@@ -42,7 +42,8 @@ describe("maker dashboard control sizing and state announcements (#1245, #1247, 
     }
     assert.match(ui, /flex flex-wrap gap-2/);
     // Delete renders last, after Edit, pushed to the far edge with extra padding.
-    assert.ok(ui.indexOf("Edit →") < ui.indexOf("Delete\n"), "Delete should follow Edit");
+    assert.ok(ui.indexOf("Edit\n") < ui.indexOf("Delete\n"), "Delete should follow Edit");
+    assert.match(ui, /Edit\s*<ChevronRight size=\{14\}/);
     assert.match(ui, /<div className="ml-auto flex pl-2">\s*<button[\s\S]*?className=\{SHOP_DANGER_ACTION_CLASS\}/);
   });
 

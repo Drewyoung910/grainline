@@ -47,6 +47,7 @@ import {
 } from "@/lib/sellerProfilePublicAccess";
 import { messageRouteId } from "@/lib/messageInputState";
 import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
+import { ChevronRight } from "@/components/icons";
 
 export default async function ThreadPage({
   params,
@@ -500,7 +501,7 @@ export default async function ThreadPage({
           {ctx && contextListingHref ? (
             <Link
               href={contextListingHref}
-              className="mx-4 flex min-w-0 items-center gap-3 rounded-lg border border-stone-200/60 bg-[#EFEAE0] p-3 transition-shadow hover:shadow-md sm:mx-0"
+              className="group mx-4 flex min-w-0 items-center gap-3 rounded-lg border border-stone-200/60 bg-[#EFEAE0] p-3 transition-shadow hover:shadow-md sm:mx-0"
             >
               <div className="h-14 w-14 rounded-md overflow-hidden bg-[#F7F5F0] shrink-0">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -512,7 +513,10 @@ export default async function ThreadPage({
                   {formatCurrencyCents(ctx.priceCents, ctx.currency ?? DEFAULT_CURRENCY)}
                 </div>
               </div>
-              <div className="ml-auto text-sm text-neutral-600 shrink-0">View listing →</div>
+              <div className="ml-auto inline-flex shrink-0 items-center gap-1 text-sm text-neutral-600">
+                View listing
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+              </div>
             </Link>
           ) : ctx ? (
             <div className="mx-4 flex min-w-0 items-center gap-3 rounded-lg border border-stone-200/60 bg-[#EFEAE0] p-3 sm:mx-0">

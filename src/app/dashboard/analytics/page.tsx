@@ -3,7 +3,7 @@
 
 import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import Link from "next/link";
-import { Eye, Heart, Bell, MousePointer } from "@/components/icons";
+import { Bell, ChevronRight, Eye, Heart, MousePointer } from "@/components/icons";
 import { publicListingPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -677,16 +677,18 @@ export default function AnalyticsPage() {
           <div className="mt-5 flex flex-wrap gap-2">
             <Link
               href="/dashboard/onboarding"
-              className="btn btn-primary btn-sm"
+              className="group inline-flex items-center gap-1 btn btn-primary btn-sm"
             >
-              Continue setup →
+              Continue setup
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
             {!setupRequired.chargesEnabled && (
               <Link
                 href="/dashboard/seller"
-                className="btn btn-secondary btn-sm"
+                className="group inline-flex items-center gap-1 btn btn-secondary btn-sm"
               >
-                Connect Stripe Payouts →
+                Connect Stripe Payouts
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
             )}
           </div>
@@ -831,9 +833,10 @@ export default function AnalyticsPage() {
           <h2 className="font-display text-xl font-semibold">Top Listings</h2>
           <Link
             href={data?.sellerProfileId ? publicSellerShopPath(data.sellerProfileId, null) : "/dashboard"}
-            className="text-sm text-neutral-600 underline hover:text-neutral-900"
+            className="group inline-flex items-center gap-1 text-sm text-neutral-600 underline hover:text-neutral-900"
           >
-            View all →
+            View all
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         </div>
         {loading ? (
@@ -963,9 +966,10 @@ export default function AnalyticsPage() {
                   <p className="text-sm text-amber-900 font-medium">You qualify for Guild Master!</p>
                   <Link
                     href="/dashboard/verification"
-                    className="btn btn-secondary btn-sm"
+                    className="group inline-flex items-center gap-1 btn btn-secondary btn-sm"
                   >
-                    Apply →
+                    Apply
+                    <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </Link>
                 </div>
               ) : data.guildMasterFailures.length > 0 ? (
@@ -1082,9 +1086,10 @@ function RecentSales() {
         <h2 className="font-display text-xl font-semibold">Recent Sales</h2>
         <Link
           href="/dashboard/sales"
-          className="text-sm text-neutral-600 underline hover:text-neutral-900"
+          className="group inline-flex items-center gap-1 text-sm text-neutral-600 underline hover:text-neutral-900"
         >
-          View all sales →
+          View all sales
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
       </div>
       {loading ? (

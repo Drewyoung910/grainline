@@ -38,8 +38,7 @@ export default function ShippingAndReturnsHelpPage() {
         </ul>
         <p>
           Once your maker ships, you&apos;ll get an email with tracking. You can also see status updates
-          on your order page under{" "}
-          <Link href="/account/orders">My Account → Orders</Link>.
+          on the <Link href="/account/orders">Orders page in My Account</Link>.
         </p>
 
         <h2>Local pickup</h2>
@@ -58,8 +57,8 @@ export default function ShippingAndReturnsHelpPage() {
 
         <h2>If something arrives damaged, late, or wrong</h2>
         <p>
-          Open a case from your order page. Go to{" "}
-          <Link href="/account/orders">My Account → Orders</Link>, open the order, and look for the
+          Open a case from your order page. Go to <Link href="/account/orders">Orders in My Account</Link>,
+          open the order, and look for the
           &ldquo;Open a case&rdquo; button. It appears once enough time has passed for the piece to have
           been delivered.
         </p>

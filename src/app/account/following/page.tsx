@@ -18,6 +18,7 @@ import {
 import FollowingManagementSection, {
   FollowingManagementItem,
 } from "@/app/account/following/FollowingManagementSection";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = {
   title: "Makers You Follow",
@@ -55,9 +56,10 @@ export default async function FollowingPage({
         <h1 className="font-display page-title">Makers You Follow</h1>
         <Link
           href="/account/feed"
-          className="btn btn-sm btn-primary"
+          className="group btn btn-sm btn-primary inline-flex items-center gap-1"
         >
-          View Feed →
+          View Feed
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
       </div>
 

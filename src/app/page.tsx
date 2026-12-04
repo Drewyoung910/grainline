@@ -11,7 +11,7 @@ import MakersMapSection from "@/components/MakersMapSection";
 import { ScrollSection } from "@/components/ScrollSection";
 import GuildBadge from "@/components/GuildBadge";
 import FoundingMakerBadge from "@/components/FoundingMakerBadge";
-import { Armchair, Utensils, Candle, Toy, Box, Gift, TreePine, Palette, MapPin } from "@/components/icons";
+import { Armchair, Utensils, Candle, Toy, Box, Gift, TreePine, Palette, MapPin, ChevronRight } from "@/components/icons";
 import ClickTracker from "@/components/ClickTracker";
 import ListingCard from "@/components/ListingCard";
 import MediaImage from "@/components/MediaImage";
@@ -571,7 +571,10 @@ export default async function HomePage() {
           <ScrollSection>
             <div data-home-top-picks className="mb-4 flex items-center justify-between">
               <h2 className="font-display text-2xl font-semibold sm:text-3xl">Top Picks</h2>
-              <Link href="/browse?sort=popular" className="group text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline">View more <span aria-hidden="true" className="inline-block transition-transform duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] motion-safe:group-hover:translate-x-[3px]">→</span></Link>
+              <Link href="/browse?sort=popular" className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline">
+                View more
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+              </Link>
             </div>
 
             <ScrollFadeRow className="overflow-x-auto -mx-4 px-4 sm:-mx-0 sm:px-0">
@@ -638,7 +641,7 @@ export default async function HomePage() {
                 href="/browse"
                 className="group flex flex-col items-center justify-center gap-2 rounded-xl bg-[#EFEAE0] p-4 lg:px-2 lg:py-5 text-center transition-[background-color,box-shadow,scale] duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:bg-[#E9E2D4] hover:shadow-[0_16px_34px_-22px_rgba(44,31,26,0.55)] motion-safe:active:scale-[0.97] flex-none w-28 lg:w-auto"
               >
-                <span aria-hidden="true" className="flex h-7 items-center text-2xl leading-none text-neutral-900 transition-transform duration-300 ease-out motion-safe:group-hover:translate-x-1">→</span>
+                <ChevronRight size={22} className="h-7 shrink-0 text-neutral-900 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                 <span className="text-xs font-medium text-neutral-900">Browse all</span>
               </Link>
             </div>
@@ -649,7 +652,10 @@ export default async function HomePage() {
         <ScrollSection>
           <div data-home-new-arrivals className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-2xl font-semibold sm:text-3xl">New Arrivals</h2>
-            <Link href="/browse?sort=newest" className="group text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline">View more <span aria-hidden="true" className="inline-block transition-transform duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] motion-safe:group-hover:translate-x-[3px]">→</span></Link>
+            <Link href="/browse?sort=newest" className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline">
+              View more
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+            </Link>
           </div>
 
           {newArrivals.length === 0 ? (
@@ -705,8 +711,9 @@ export default async function HomePage() {
           <ScrollSection>
             <div data-home-followed-makers className="mb-5 flex items-center justify-between">
               <h2 className="font-display text-2xl font-semibold sm:text-3xl">Makers You Follow</h2>
-              <Link href="/account/feed" className="group text-sm text-neutral-600 hover:underline">
-                See full feed <span aria-hidden="true" className="inline-block transition-transform duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] motion-safe:group-hover:translate-x-[3px]">→</span>
+              <Link href="/account/feed" className="group inline-flex items-center gap-1 text-sm text-neutral-600 hover:underline">
+                See full feed
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
             </div>
             <ScrollFadeRow className="overflow-x-auto -mx-1 px-1">
@@ -879,7 +886,7 @@ export default async function HomePage() {
                       className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-900 underline-offset-4 transition-colors hover:text-amber-800 hover:underline"
                     >
                       Visit the Workshop
-                      <span aria-hidden="true" className="inline-block transition-transform duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] motion-safe:group-hover:translate-x-[3px]">→</span>
+                      <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                     </Link>
                     {meDbId !== spotlight.userId && (
                       <FollowButton
@@ -974,9 +981,10 @@ export default async function HomePage() {
                       )}
                       <Link
                         href={publicSellerPath(also.id, also.displayName)}
-                        className="group text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline"
+                        className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline"
                       >
-                        Visit shop <span aria-hidden="true" className="inline-block transition-transform duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] motion-safe:group-hover:translate-x-[3px]">→</span>
+                        Visit shop
+                        <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                       </Link>
                     </div>
                   </div>
@@ -991,8 +999,9 @@ export default async function HomePage() {
           <ScrollSection>
             <div data-home-blog className="mb-5 flex items-center justify-between">
               <h2 className="font-display text-2xl font-semibold sm:text-3xl">From the Blog</h2>
-              <Link href="/blog" className="group text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline">
-                Read more stories <span aria-hidden="true" className="inline-block transition-transform duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] motion-safe:group-hover:translate-x-[3px]">→</span>
+              <Link href="/blog" className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline">
+                Read more stories
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
             </div>
             <ul className="grid grid-cols-1 sm:grid-cols-3 gap-6">

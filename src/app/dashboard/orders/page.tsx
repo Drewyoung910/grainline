@@ -21,6 +21,7 @@ import {
   countBuyerOrders,
   readBuyerOrderSummaryPage,
 } from "@/lib/orderParticipantReadAuthority";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -182,8 +183,9 @@ async function OrdersContent() {
         </ul>
         {totalOrders > LIMIT && (
           <div className="text-center pt-4">
-            <Link href="/account/orders" className="text-sm text-neutral-500 hover:text-neutral-700 underline">
-              View all {totalOrders} orders →
+            <Link href="/account/orders" className="group inline-flex items-center gap-1 text-sm text-neutral-500 hover:text-neutral-700 underline">
+              View all {totalOrders} orders
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           </div>
         )}

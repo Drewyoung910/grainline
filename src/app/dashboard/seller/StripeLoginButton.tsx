@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { safeStripeRedirectUrl } from "@/lib/stripeRedirect";
+import { ChevronRight } from "@/components/icons";
 
 export default function StripeLoginButton({ hasStripeAccount }: { hasStripeAccount: boolean }) {
   const [loading, setLoading] = React.useState(false);
@@ -10,7 +11,10 @@ export default function StripeLoginButton({ hasStripeAccount }: { hasStripeAccou
     return (
       <p className="text-sm text-neutral-500">
         No Stripe account connected yet.{" "}
-        <a href="/dashboard/onboarding" className="underline">Complete onboarding →</a>
+        <a href="/dashboard/onboarding" className="group inline-flex items-center gap-1 underline">
+          Complete onboarding
+          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+        </a>
       </p>
     );
   }
@@ -39,9 +43,14 @@ export default function StripeLoginButton({ hasStripeAccount }: { hasStripeAccou
       <button
         onClick={handleClick}
         disabled={loading}
-        className="btn btn-primary btn-sm"
+        className="group inline-flex items-center gap-1 btn btn-primary btn-sm"
       >
-        {loading ? "Opening…" : "Go to Stripe Dashboard →"}
+        {loading ? "Opening…" : (
+          <>
+            Go to Stripe Dashboard
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+          </>
+        )}
       </button>
       {error && <p className="text-sm text-red-600 mt-2">{error}</p>}
     </div>

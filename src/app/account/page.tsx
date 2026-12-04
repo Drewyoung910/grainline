@@ -223,8 +223,9 @@ async function AccountPageContent() {
         {recentOrders.length === 0 ? (
           <div className="py-1 text-neutral-600 text-sm space-y-2">
             <p>No orders yet.</p>
-            <Link href="/browse" className="underline hover:text-neutral-900">
-              Start browsing →
+            <Link href="/browse" className="group inline-flex items-center gap-1 underline hover:text-neutral-900">
+              Start browsing
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           </div>
         ) : (
@@ -409,9 +410,10 @@ async function AccountPageContent() {
             <div className="flex gap-3 flex-wrap">
               <Link
                 href="/dashboard"
-                className="btn btn-sm btn-primary"
+                className="group btn btn-sm btn-primary inline-flex items-center gap-1"
               >
-                Go to Workshop →
+                Go to Workshop
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
               <Link
                 href="/dashboard/blog"
@@ -441,9 +443,10 @@ async function AccountPageContent() {
             </div>
             <Link
               href="/dashboard"
-              className="btn btn-sm btn-primary shrink-0"
+              className="group btn btn-sm btn-primary inline-flex shrink-0 items-center gap-1"
             >
-              Become a Maker →
+              Become a Maker
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           </div>
         </section>

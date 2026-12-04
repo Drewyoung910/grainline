@@ -17,6 +17,7 @@ import {
   type UserReportStaffCursor,
 } from "@/lib/userReportAccess";
 import { listingStaffReferenceTargets } from "@/lib/listingStaffAccess";
+import { ChevronRight } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Reports — Admin" };
 const REPORT_PAGE_SIZE = 25;
@@ -226,7 +227,10 @@ export default async function AdminReportsPage({
                         listings still open; targets known to be gone render as text. */}
                     {r.targetType === "LISTING" && (
                       listingPathMap.has(r.targetId) ? (
-                        <Link href={`${listingPathMap.get(r.targetId)}?preview=admin`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">View listing →</Link>
+                        <Link href={`${listingPathMap.get(r.targetId)}?preview=admin`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                          View listing
+                          <ChevronRight size={14} className="shrink-0" />
+                        </Link>
                       ) : (
                         <span className="text-xs text-neutral-500">Listing no longer exists</span>
                       )
@@ -243,22 +247,37 @@ export default async function AdminReportsPage({
                       reportUserById.get(r.reportedId)?.deletedAt ? (
                         <span className="text-xs text-neutral-500">Seller account deleted</span>
                       ) : sellerPathMap.has(r.targetId) ? (
-                        <Link href={sellerPathMap.get(r.targetId)!} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">View seller →</Link>
+                        <Link href={sellerPathMap.get(r.targetId)!} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                          View seller
+                          <ChevronRight size={14} className="shrink-0" />
+                        </Link>
                       ) : (
                         <span className="text-xs text-neutral-500">Seller profile no longer exists</span>
                       )
                     )}
                     {r.targetType === "MESSAGE_THREAD" && (
-                      <Link href={`/messages/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">View thread →</Link>
+                      <Link href={`/messages/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                        View thread
+                        <ChevronRight size={14} className="shrink-0" />
+                      </Link>
                     )}
                     {r.targetType === "BLOG_POST" && (
-                      <Link href={`/blog/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">View post →</Link>
+                      <Link href={`/blog/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                        View post
+                        <ChevronRight size={14} className="shrink-0" />
+                      </Link>
                     )}
                     {r.targetType === "REVIEW" && reviewListingMap.has(r.targetId) && (
-                      <Link href={`${publicListingPath(reviewListingMap.get(r.targetId)!.id, reviewListingMap.get(r.targetId)!.title)}?preview=admin#reviews`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">View review →</Link>
+                      <Link href={`${publicListingPath(reviewListingMap.get(r.targetId)!.id, reviewListingMap.get(r.targetId)!.title)}?preview=admin#reviews`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                        View review
+                        <ChevronRight size={14} className="shrink-0" />
+                      </Link>
                     )}
                     {r.targetType === "BLOG_COMMENT" && blogCommentSlugMap.has(r.targetId) && (
-                      <Link href={`/blog/${blogCommentSlugMap.get(r.targetId)}`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">View blog post →</Link>
+                      <Link href={`/blog/${blogCommentSlugMap.get(r.targetId)}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                        View blog post
+                        <ChevronRight size={14} className="shrink-0" />
+                      </Link>
                     )}
                   </div>
                 )}
@@ -290,9 +309,10 @@ export default async function AdminReportsPage({
             return (
               <Link
                 href={`/admin/reports?${href.toString()}`}
-                className="btn btn-secondary btn-sm"
+                className="group btn btn-secondary btn-sm inline-flex items-center gap-1"
               >
-                Next {REPORT_PAGE_SIZE} →
+                Next {REPORT_PAGE_SIZE}
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
             );
           })()}

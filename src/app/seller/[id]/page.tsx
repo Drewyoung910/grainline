@@ -17,7 +17,7 @@ import {
 import CustomOrderRequestForm from "@/components/CustomOrderRequestForm";
 import ClickTracker from "@/components/ClickTracker";
 import { BLOG_TYPE_LABELS, BLOG_TYPE_COLORS } from "@/lib/blog";
-import { Instagram, Facebook, Pinterest, TikTok, Globe, Wrench, MapPin } from "@/components/icons";
+import { ChevronRight, Instagram, Facebook, Pinterest, TikTok, Globe, Wrench, MapPin } from "@/components/icons";
 import GuildBadge from "@/components/GuildBadge";
 import FoundingMakerBadge from "@/components/FoundingMakerBadge";
 import FollowButton from "@/components/FollowButton";
@@ -371,8 +371,9 @@ async function SellerPublicContent({
           {seller.vacationMessage && (
             <p className="text-amber-800 text-sm mt-0.5">{seller.vacationMessage}</p>
           )}
-          <Link href="/browse" className="inline-block mt-2 text-sm text-amber-900 underline hover:text-amber-700">
-            Browse other makers →
+          <Link href="/browse" className="group mt-2 inline-flex items-center gap-1 text-sm text-amber-900 underline hover:text-amber-700">
+            Browse other makers
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         </div>
       )}
@@ -630,9 +631,10 @@ async function SellerPublicContent({
                 {activePublicListingCount > 0 && (
                   <Link
                     href={publicSellerShopPath(seller.id, seller.displayName)}
-                    className="text-sm font-semibold text-neutral-800 underline-offset-4 hover:underline"
+                    className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 hover:underline"
                   >
-                    See all {activePublicListingCount} {activePublicListingCount === 1 ? "piece" : "pieces"} →
+                    See all {activePublicListingCount} {activePublicListingCount === 1 ? "piece" : "pieces"}
+                    <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </Link>
                 )}
               </div>
@@ -694,9 +696,10 @@ async function SellerPublicContent({
                 <div className="mt-5 text-center">
                   <Link
                     href={publicSellerShopPath(seller.id, seller.displayName)}
-                    className="btn btn-secondary"
+                    className="btn btn-secondary group inline-flex items-center gap-1"
                   >
-                    See all {activePublicListingCount} pieces →
+                    See all {activePublicListingCount} pieces
+                    <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </Link>
                 </div>
               ) : null}
@@ -721,9 +724,10 @@ async function SellerPublicContent({
                 {hasMoreCustomerPhotos && (
                   <Link
                     href={`${publicSellerPath(seller.id, seller.displayName)}/customer-photos`}
-                    className="text-sm font-semibold text-neutral-800 underline-offset-4 hover:underline"
+                    className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 hover:underline"
                   >
-                    View all customer photos →
+                    View all customer photos
+                    <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </Link>
                 )}
               </div>
@@ -909,11 +913,13 @@ async function SellerPublicContent({
                   More from {formatCityState(candidate.name, candidate.state)}
                 </div>
                 <div className="flex flex-col gap-1 text-sm">
-                  <Link href={`/makers/${candidate.slug}`} className="font-semibold text-neutral-800 underline-offset-4 hover:underline">
-                    Other makers in {candidate.name} →
+                  <Link href={`/makers/${candidate.slug}`} className="group inline-flex items-center gap-1 font-semibold text-neutral-800 underline-offset-4 hover:underline">
+                    Other makers in {candidate.name}
+                    <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </Link>
-                  <Link href={`/browse/${candidate.slug}`} className="font-semibold text-neutral-800 underline-offset-4 hover:underline">
-                    Browse {candidate.name} listings →
+                  <Link href={`/browse/${candidate.slug}`} className="group inline-flex items-center gap-1 font-semibold text-neutral-800 underline-offset-4 hover:underline">
+                    Browse {candidate.name} listings
+                    <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </Link>
                 </div>
               </section>

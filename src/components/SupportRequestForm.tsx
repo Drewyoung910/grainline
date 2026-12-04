@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowRight, CheckCircle } from "@/components/icons";
+import { ChevronRight, CheckCircle } from "@/components/icons";
 import { readApiErrorMessage } from "@/lib/apiError";
 
 type TopicOption = {
@@ -188,10 +188,10 @@ export default function SupportRequestForm({
         <button
           type="submit"
           disabled={status === "loading"}
-          className="btn btn-primary"
+          className="group btn btn-primary inline-flex items-center gap-1"
         >
           {status === "loading" ? "Submitting..." : submitLabel}
-          <ArrowRight size={16} />
+          <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </button>
         {status === "error" && error && (
           <p role="alert" className="text-sm text-red-700">

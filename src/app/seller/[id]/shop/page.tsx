@@ -29,6 +29,7 @@ import {
   listingOwnerCatalogPage,
   type ListingOwnerCatalogSort,
 } from "@/lib/listingOwnerCatalogAccess";
+import { ChevronRight } from "@/components/icons";
 
 const PAGE_SIZE = 20;
 
@@ -254,8 +255,9 @@ export default async function SellerShopPage({
           {seller.vacationMessage && (
             <p className="text-amber-800 text-sm mt-0.5">{seller.vacationMessage}</p>
           )}
-          <Link href="/browse" className="inline-block mt-2 text-sm text-amber-900 underline hover:text-amber-700">
-            Browse other makers →
+          <Link href="/browse" className="group mt-2 inline-flex items-center gap-1 text-sm text-amber-900 underline hover:text-amber-700">
+            Browse other makers
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         </div>
       )}
@@ -399,8 +401,9 @@ export default async function SellerShopPage({
           ) : isOwner && !category ? (
             <div>
               <p>{"Your workshop is empty — list your first piece and start selling."}</p>
-              <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm mt-4">
-                Create a listing →
+              <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm group mt-4 inline-flex items-center gap-1">
+                Create a listing
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
             </div>
           ) : category ? (
@@ -492,9 +495,10 @@ export default async function SellerShopPage({
           {clampedPage < totalPages ? (
             <Link
               href={shopUrl({ page: clampedPage + 1 })}
-              className="rounded border border-neutral-300 px-4 py-2 hover:bg-neutral-50"
+              className="group inline-flex items-center gap-1 rounded border border-neutral-300 px-4 py-2 hover:bg-neutral-50"
             >
-              Next →
+              Next
+              <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
           ) : (
             <span />

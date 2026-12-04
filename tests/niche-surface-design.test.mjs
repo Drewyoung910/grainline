@@ -20,8 +20,8 @@ describe("niche surfaces use the shared visual contract", () => {
 
     assert.match(
       source("src/components/SupportRequestForm.tsx"),
-      // Shared prototype pill button (2026-10-30).
-      /className="btn btn-primary"/,
+      // Shared primary button with a compact, animated trailing chevron.
+      /className="group btn btn-primary inline-flex items-center gap-1"[\s\S]*<ChevronRight size=\{16\}/,
     );
   });
 

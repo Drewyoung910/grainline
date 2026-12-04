@@ -144,7 +144,7 @@ async function createListing(_prevState: unknown, formData: FormData) {
   // Meta description
   const metaDescription = truncateText(sanitizeText(String(formData.get("metaDescription") ?? "").trim()), 160) || null;
 
-  // Materials (comma-separated string → array)
+  // Materials (comma-separated string converted to an array)
   const materialsResult = parseListingMaterials(String(formData.get("materials") ?? ""));
   if (!materialsResult.ok) return { ok: false, error: materialsResult.error };
   const materials = materialsResult.value;

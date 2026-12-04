@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { isPageZoomed, useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { publicListingPath } from "@/lib/publicPaths";
+import { ChevronRight } from "@/components/icons";
 
 export type CustomerPhoto = {
   id: string;
@@ -144,10 +145,11 @@ export default function CustomerPhotosGallery({ photos }: Props) {
             <div className="flex items-center gap-4 text-sm text-white/90">
               <Link
                 href={`${publicListingPath(activePhoto.listingId, activePhoto.listingTitle ?? "")}#reviews`}
-                className="inline-flex items-center gap-1 underline hover:text-white"
+                className="group inline-flex items-center gap-1 underline hover:text-white"
                 onClick={() => setOpenIndex(null)}
               >
-                View review →
+                View review
+                <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
               {photos.length > 1 && (
                 <span className="text-xs text-white/60">
