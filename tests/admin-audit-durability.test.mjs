@@ -112,7 +112,10 @@ describe("admin audit durability", () => {
     const orderActions = source("src/app/admin/actions.ts");
     const orderAuthority = source("docs/rls-drafts/order-staff-mutation-authority.sql");
     assert.match(orderActions, /markStaffOrderReviewed\([\s\S]*?admin\.id,[\s\S]*?orderId,[\s\S]*?getOrderStaffReadClient\(\)/);
-    assert.match(orderActions, /recordStaffOrderLabelVoided\([\s\S]*?admin\.id,[\s\S]*?orderId,[\s\S]*?getOrderStaffReadClient\(\)/);
+    assert.match(orderActions, /staffClient\.\$transaction\(async \(tx\) =>/);
+    assert.match(orderActions, /appendStaffOrderNote\([\s\S]*?admin\.id,[\s\S]*?orderId,[\s\S]*?evidence[\s\S]*?tx/);
+    assert.match(orderActions, /recordStaffOrderLabelVoided\(admin\.id, orderId, tx\)/);
+    assert.match(orderActions, /throw new LabelVoidTransitionError\(labelStatus\)/);
     assert.match(orderActions, /appendStaffOrderNote\([\s\S]*?admin\.id,[\s\S]*?orderId,[\s\S]*?note,[\s\S]*?getOrderStaffReadClient\(\)/);
     assert.doesNotMatch(orderActions, /prisma\.order\.(?:update|updateMany)/);
     assert.equal(

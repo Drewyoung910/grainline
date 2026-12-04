@@ -7,11 +7,13 @@ import { formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 export default function CaseResolutionPanel({
   caseId,
   currency,
+  orderTotalCents,
   restorableItems = [],
   canRestoreStock = false,
 }: {
   caseId: string;
   currency: string;
+  orderTotalCents: number;
   restorableItems?: RestorableCaseRefundItem[];
   canRestoreStock?: boolean;
 }) {
@@ -31,7 +33,7 @@ export default function CaseResolutionPanel({
   ) {
     let confirmation: string;
     if (resolution === "REFUND_FULL") {
-      confirmation = "Issue the full refund and resolve this case? Stripe refunds cannot be undone.";
+      confirmation = `Issue a full refund of ${formatCurrencyCents(orderTotalCents, currency)} and resolve this case? Stripe refunds cannot be undone.`;
     } else if (resolution === "REFUND_PARTIAL") {
       if (refundAmountCents == null) {
         setError("Enter a valid refund amount.");
@@ -78,6 +80,10 @@ export default function CaseResolutionPanel({
     const cents = parseMoneyInputToCents(partialAmount);
     if (cents === null || cents <= 0) {
       setError("Enter a valid refund amount.");
+      return;
+    }
+    if (cents > orderTotalCents) {
+      setError(`Partial refunds cannot exceed the order total of ${formatCurrencyCents(orderTotalCents, currency)}.`);
       return;
     }
 
@@ -136,7 +142,10 @@ export default function CaseResolutionPanel({
               pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
               placeholder="0.00"
               value={partialAmount}
-              onChange={(e) => setPartialAmount(e.target.value)}
+              onChange={(e) => {
+                setPartialAmount(e.target.value);
+                setError(null);
+              }}
               className="w-28 rounded-md border border-neutral-200 px-2 py-1 text-sm"
               disabled={loading}
             />

@@ -123,8 +123,8 @@ export default function AdminPinGate({
   }
 
   return (
-    <div className="min-h-[100svh] flex items-center justify-center bg-[#F7F5F0]">
-      <div className="card-section p-8 max-w-sm w-full space-y-4">
+    <div className="flex min-h-[100svh] items-center justify-center bg-[#F7F5F0] p-4">
+      <div className="card-section w-full max-w-sm space-y-4 p-6 sm:p-8">
         <h1 className="text-lg font-semibold text-center font-display">Admin Access</h1>
         <p className="text-sm text-neutral-500 text-center">
           Enter the PIN or passphrase configured for your admin access.
@@ -173,7 +173,7 @@ export default function AdminPinGate({
           type="button"
           onClick={handleVerify}
           disabled={pin.length === 0 || locked || loading}
-          className="w-full rounded-md bg-[#2C1F1A] text-white py-2.5 text-sm font-medium hover:bg-[#3A2A24] disabled:opacity-50 disabled:cursor-not-allowed"
+          className="btn btn-primary w-full disabled:cursor-not-allowed"
         >
           {loading ? "Verifying..." : "Verify"}
         </button>

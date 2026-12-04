@@ -1,6 +1,7 @@
 // src/components/AdminMobileNav.tsx
 "use client";
 
+import React, { useLayoutEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Package, AlertTriangle, Shield, Edit, Rss, Eye, User, Star, MessageCircle } from "@/components/icons";
@@ -16,9 +17,9 @@ type NavItem = {
 };
 
 const NAV_ITEMS: readonly NavItem[] = [
+  { href: "/admin/flagged",      label: "Needs Review", Icon: AlertTriangle, badgeKey: "reviewNeededOrderCount" as const },
   { href: "/admin/orders",       label: "Orders",     Icon: Package },
   { href: "/admin/cases",        label: "Cases",      Icon: AlertTriangle, badgeKey: "openCaseCount" as const },
-  { href: "/admin/flagged",      label: "Needs Review", Icon: AlertTriangle, badgeKey: "reviewNeededOrderCount" as const },
   { href: "/admin/verification", label: "Verify",     Icon: Shield, badgeKey: "pendingVerificationCount" as const },
   { href: "/admin/blog",         label: "Blog",       Icon: Edit, badgeKey: "pendingCommentCount" as const },
   { href: "/admin/broadcasts",   label: "Broadcasts", Icon: Rss },
@@ -44,10 +45,27 @@ type Counts = {
 export default function AdminMobileNav(counts: Counts) {
   const pathname = usePathname();
   const { staffRole } = counts;
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  // A direct link or reload can land on a section near the end of this long
+  // strip. Keep the current section visible without moving the page itself.
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    const active = row?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!row || !active) return;
+    row.scrollLeft = Math.max(0, active.offsetLeft - (row.clientWidth - active.offsetWidth) / 2);
+  }, [pathname]);
 
   return (
-    <nav aria-label="Admin sections" className="shrink-0 border-b bg-white md:hidden">
-      <ScrollFadeRow directChildren className="flex gap-0.5 overflow-x-auto px-1 py-1">
+    <nav
+      aria-label="Admin sections"
+      className="sticky top-[var(--site-header-offset)] z-40 shrink-0 border-b bg-white md:hidden"
+    >
+      <ScrollFadeRow
+        scrollRef={rowRef}
+        directChildren
+        className="flex gap-0.5 overflow-x-auto px-1 py-1"
+      >
         {NAV_ITEMS.filter(({ adminOnly }) => !adminOnly || staffRole === "ADMIN").map(({ href, label, Icon, badgeKey }) => {
         const active = isAdminNavItemActive(pathname, href);
         const badge = badgeKey ? counts[badgeKey] : 0;
@@ -63,9 +81,7 @@ export default function AdminMobileNav(counts: Counts) {
               }`}
           >
             <Icon size={18} />
-            {/* Show label on sm+ screens; icon-only on very small */}
-            <span className="text-[10px] leading-none hidden xs:block sm:block">{label}</span>
-            <span className="text-[10px] leading-none sm:hidden">{label}</span>
+            <span className="text-[10px] leading-none">{label}</span>
             {badge > 0 && (
               <span className="absolute right-1 top-1 min-w-[14px] rounded-full bg-amber-500 px-1 text-[9px] font-bold leading-4 text-white text-center">
                 {badge > 99 ? "99+" : badge}

@@ -159,7 +159,13 @@ describe("admin server action guardrails", () => {
     const page = source("src/app/admin/orders/[id]/page.tsx");
 
     assert.match(actions, /export async function recordLabelVoided/);
-    assert.match(actions, /recordStaffOrderLabelVoided\([\s\S]*?admin\.id,[\s\S]*?orderId,[\s\S]*?getOrderStaffReadClient\(\)/);
+    assert.match(actions, /const evidence = String\(formData\.get\("evidence"\)/);
+    assert.match(actions, /evidence\.length < 10/);
+    assert.match(actions, /evidence\.length > LABEL_VOID_EVIDENCE_MAX_CHARS/);
+    assert.match(actions, /staffClient\.\$transaction\(async \(tx\) =>/);
+    assert.match(actions, /appendStaffOrderNote\([\s\S]*?admin\.id,[\s\S]*?orderId,[\s\S]*?evidence[\s\S]*?tx/);
+    assert.match(actions, /recordStaffOrderLabelVoided\(admin\.id, orderId, tx\)/);
+    assert.match(actions, /throw new LabelVoidTransitionError\(labelStatus\)/);
     assert.match(actions, /verifyAdminPinCookieValue/);
     const authority = source("docs/rls-drafts/order-staff-mutation-authority.sql");
     assert.match(authority, /"labelStatus" IS DISTINCT FROM 'PURCHASED'/);
@@ -169,6 +175,8 @@ describe("admin server action guardrails", () => {
     assert.match(actions, /source: "admin_order_record_label_voided"/);
     assert.match(panel, /recordLabelVoided/);
     assert.match(panel, /Only use this after staff has voided or reconciled the carrier label outside Grainline/);
+    assert.match(panel, /window\.confirm\("Confirm that the carrier label has already been voided or externally reconciled/);
+    assert.match(panel, /name="evidence"[\s\S]*?minLength=\{10\}[\s\S]*?maxLength=\{1000\}[\s\S]*?required/);
     assert.match(panel, /labelStatus === "PURCHASED"/);
     assert.match(panel, /labelClawbackStatus !== "RETRY_PENDING"/);
     assert.match(page, /labelStatus=\{order\.labelStatus \?\? null\}/);

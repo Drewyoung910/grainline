@@ -81,4 +81,11 @@ describe("route loading boundaries", () => {
     assert.equal(exists("src/app/blog/[slug]/loading.tsx"), true);
     assert.match(source("src/app/dashboard/verification/loading.tsx"), /VerificationSkeleton/);
   });
+
+  it("keeps the admin fallback local to the existing admin content gutter", () => {
+    const admin = source("src/app/admin/loading.tsx");
+    assert.match(admin, /aria-label="Loading admin page"/);
+    assert.doesNotMatch(admin, /PageLoadingSkeleton/);
+    assert.doesNotMatch(admin, /p-6 sm:p-8/);
+  });
 });

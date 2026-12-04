@@ -267,6 +267,9 @@ async function approveGuildMember(_prevState: unknown, formData: FormData): Prom
   const me = await requireStaff();
   const verificationId = String(formData.get("verificationId") ?? "");
   const adminOverride = me.role === "ADMIN" && formData.get("adminOverride") === "on";
+  if (formData.get("checklistConfirmed") !== "on") {
+    return { ok: false, error: "Confirm that you reviewed every Guild Member checklist item before approving." };
+  }
 
   const verification = await sellerProfileStaffVerificationTarget(getOrderStaffReadClient(), {
     actorId: me.id,
@@ -378,11 +381,14 @@ async function approveGuildMember(_prevState: unknown, formData: FormData): Prom
   return { ok: true };
 }
 
-async function rejectGuildMember(formData: FormData) {
+async function rejectGuildMember(_prevState: unknown, formData: FormData): Promise<ActionState> {
   "use server";
   const me = await requireStaff();
   const verificationId = String(formData.get("verificationId") ?? "");
   const reviewNotes = truncateText(sanitizeText(String(formData.get("reviewNotes") ?? "")), 2000) || null;
+  if (!reviewNotes || reviewNotes.length < 3) {
+    return { ok: false, error: "Add a specific rejection reason of at least 3 characters." };
+  }
 
   const rejection = await applySellerGuildStaffTransition(getOrderStaffReadClient(), {
     actorId: me.id,
@@ -396,7 +402,7 @@ async function rejectGuildMember(formData: FormData) {
     || !rejection.sellerProfileId
     || !rejection.sellerUserId
     || !rejection.sellerDisplayName
-  ) return;
+  ) return { ok: false, error: "Application changed while rejecting. Refresh and try again." };
 
   await createNotification({
     userId: rejection.sellerUserId,
@@ -431,6 +437,7 @@ async function rejectGuildMember(formData: FormData) {
   }
 
   revalidatePath("/admin/verification");
+  return { ok: true };
 }
 
 async function revokeMember(_prevState: unknown, formData: FormData): Promise<ActionState> {
@@ -581,11 +588,14 @@ async function approveGuildMaster(_prevState: unknown, formData: FormData): Prom
   return { ok: true };
 }
 
-async function rejectGuildMaster(formData: FormData) {
+async function rejectGuildMaster(_prevState: unknown, formData: FormData): Promise<ActionState> {
   "use server";
   const me = await requireStaff();
   const verificationId = String(formData.get("verificationId") ?? "");
   const reviewNotes = truncateText(sanitizeText(String(formData.get("reviewNotes") ?? "")), 2000) || null;
+  if (!reviewNotes || reviewNotes.length < 3) {
+    return { ok: false, error: "Add a specific rejection reason of at least 3 characters." };
+  }
 
   const rejection = await applySellerGuildStaffTransition(getOrderStaffReadClient(), {
     actorId: me.id,
@@ -599,7 +609,7 @@ async function rejectGuildMaster(formData: FormData) {
     || !rejection.sellerProfileId
     || !rejection.sellerUserId
     || !rejection.sellerDisplayName
-  ) return;
+  ) return { ok: false, error: "Application changed while rejecting. Refresh and try again." };
 
   await createNotification({
     userId: rejection.sellerUserId,
@@ -632,6 +642,7 @@ async function rejectGuildMaster(formData: FormData) {
   }
 
   revalidatePath("/admin/verification");
+  return { ok: true };
 }
 
 async function revokeMaster(_prevState: unknown, formData: FormData): Promise<ActionState> {
@@ -919,8 +930,8 @@ export default async function AdminVerificationPage({
         ) : (
           <div className="space-y-4">
             {memberPending.map((v) => (
-              <div key={v.id} className="card-section p-6 space-y-4">
-                <div className="flex items-start justify-between gap-4">
+              <div key={v.id} className="card-section p-4 sm:p-6 space-y-4">
+                <div className="flex flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-4">
                   <div>
                     <div className="font-semibold text-base">{v.sellerProfile.displayName}</div>
                     <div className="text-xs text-neutral-500 mt-0.5">
@@ -976,10 +987,20 @@ export default async function AdminVerificationPage({
                       </li>
                     ))}
                   </ul>
+                  <label className="flex items-start gap-2 border-t border-neutral-200 pt-2 text-xs font-medium text-neutral-800">
+                    <input
+                      type="checkbox"
+                      name="checklistConfirmed"
+                      required
+                      form={`approve-member-${v.id}`}
+                      className="mt-0.5 accent-green-700"
+                    />
+                    I reviewed every checklist item above for this seller.
+                  </label>
                 </div>
 
                 <div className="flex flex-wrap items-start gap-3 pt-2 border-t border-neutral-100">
-                  <ActionForm action={approveGuildMember} className="flex flex-col gap-2">
+                  <ActionForm id={`approve-member-${v.id}`} action={approveGuildMember} className="flex flex-col gap-2">
                     <input type="hidden" name="verificationId" value={v.id} />
                     {staff.role === "ADMIN" && (
                       <div className="flex items-center gap-2 text-xs text-neutral-600">
@@ -999,18 +1020,26 @@ export default async function AdminVerificationPage({
                       Approve Guild Member
                     </SubmitButton>
                   </ActionForm>
-                  <form action={rejectGuildMember} className="flex items-start gap-2 flex-wrap">
+                  <ActionForm
+                    action={rejectGuildMember}
+                    className="flex w-full flex-col items-start gap-2 sm:w-auto sm:flex-row sm:flex-wrap"
+                    preventEnterSubmit
+                    preserveOnError
+                  >
                     <input type="hidden" name="verificationId" value={v.id} />
-                    <input
+                    <textarea
                       name="reviewNotes"
-                      type="text"
-                      placeholder="Rejection notes (optional)"
-                      className="rounded-lg border px-3 py-2 text-sm w-56"
+                      rows={2}
+                      required
+                      minLength={3}
+                      maxLength={2000}
+                      placeholder="Required rejection reason"
+                      className="w-full rounded-lg border px-3 py-2 text-sm sm:w-72"
                     />
-                    <button type="submit" className="btn btn-danger btn-sm">
+                    <SubmitButton pendingLabel="Rejecting..." className="btn btn-danger btn-sm disabled:cursor-not-allowed">
                       Reject
-                    </button>
-                  </form>
+                    </SubmitButton>
+                  </ActionForm>
                 </div>
               </div>
             ))}
@@ -1042,8 +1071,8 @@ export default async function AdminVerificationPage({
               const m = masterMetricsMap.get(v.id);
               const mc = m ? meetsGuildMasterRequirements(m) : null;
               return (
-              <div key={v.id} className="card-section p-6 space-y-4">
-                <div className="flex items-start justify-between gap-4">
+              <div key={v.id} className="card-section p-4 sm:p-6 space-y-4">
+                <div className="flex flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-4">
                   <div>
                     <div className="font-semibold text-base">{v.sellerProfile.displayName}</div>
                     <div className="text-xs text-neutral-500 mt-0.5">
@@ -1081,13 +1110,13 @@ export default async function AdminVerificationPage({
                 {/* ── Cached metrics dashboard ── */}
                 {m && mc ? (
                   <div className="rounded-lg border border-indigo-100 bg-indigo-50 px-4 py-3 space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:justify-between">
                       <p className="text-xs font-semibold text-indigo-800 uppercase tracking-wide">Cached Metrics</p>
                       {mc.allMet
                         ? <span className="text-xs text-green-700 font-medium">✓ All requirements met</span>
                         : <span className="text-xs text-amber-700 font-medium">⚠ Some requirements not met</span>}
                     </div>
-                    <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs">
+                    <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2">
                       {[
                         { label: "Avg Rating", value: `${floorMetric(m.averageRating)} ★`, req: `≥${GUILD_MASTER_REQUIREMENTS.averageRating}`, met: mc.ratingMet },
                         { label: "Reviews", value: String(m.reviewCount), req: `≥${GUILD_MASTER_REQUIREMENTS.reviewCount}`, met: mc.reviewsMet },
@@ -1098,7 +1127,7 @@ export default async function AdminVerificationPage({
                         { label: "Open Cases", value: String(m.activeCaseCount), req: "0", met: mc.casesMet },
                         { label: "Orders", value: String(m.completedOrderCount), req: "—", met: true },
                       ].map(({ label, value, req, met }) => (
-                        <div key={label} className="flex items-center gap-1.5">
+                        <div key={label} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                           <span className={met ? "text-green-600" : "text-red-500"}>{met ? "✓" : "✗"}</span>
                           <span className="text-indigo-900 font-medium">{label}:</span>
                           <span className={met ? "text-green-700" : "text-red-600"}>{value}</span>
@@ -1123,18 +1152,26 @@ export default async function AdminVerificationPage({
                       Approve Guild Master
                     </SubmitButton>
                   </ActionForm>
-                  <form action={rejectGuildMaster} className="flex items-start gap-2 flex-wrap">
+                  <ActionForm
+                    action={rejectGuildMaster}
+                    className="flex w-full flex-col items-start gap-2 sm:w-auto sm:flex-row sm:flex-wrap"
+                    preventEnterSubmit
+                    preserveOnError
+                  >
                     <input type="hidden" name="verificationId" value={v.id} />
-                    <input
+                    <textarea
                       name="reviewNotes"
-                      type="text"
-                      placeholder="Rejection notes (optional)"
-                      className="rounded-lg border px-3 py-2 text-sm w-56"
+                      rows={2}
+                      required
+                      minLength={3}
+                      maxLength={2000}
+                      placeholder="Required rejection reason"
+                      className="w-full rounded-lg border px-3 py-2 text-sm sm:w-72"
                     />
-                    <button type="submit" className="btn btn-danger btn-sm">
+                    <SubmitButton pendingLabel="Rejecting..." className="btn btn-danger btn-sm disabled:cursor-not-allowed">
                       Reject
-                    </button>
-                  </form>
+                    </SubmitButton>
+                  </ActionForm>
                 </div>
               </div>
               );
@@ -1158,7 +1195,7 @@ export default async function AdminVerificationPage({
           </h2>
           <div className="space-y-2">
             {memberActive.map((s) => (
-              <div key={s.id} className="flex items-center justify-between card-section px-5 py-3">
+              <div key={s.id} className="card-section flex flex-col items-start gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div>
                   <div className="font-medium text-sm">{s.displayName}</div>
                   {s.guildMemberApprovedAt && (
@@ -1167,7 +1204,7 @@ export default async function AdminVerificationPage({
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <FeatureMakerButton
                     sellerProfileId={s.id}
                     isFeatured={s.featuredUntil != null && s.featuredUntil > new Date()}
@@ -1205,7 +1242,7 @@ export default async function AdminVerificationPage({
           </h2>
           <div className="space-y-2">
             {masterActive.map((s) => (
-              <div key={s.id} className="flex items-center justify-between card-section px-5 py-3">
+              <div key={s.id} className="card-section flex flex-col items-start gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div>
                   <div className="font-medium text-sm">{s.displayName}</div>
                   {s.guildMasterApprovedAt && (
@@ -1214,7 +1251,7 @@ export default async function AdminVerificationPage({
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <FeatureMakerButton
                     sellerProfileId={s.id}
                     isFeatured={s.featuredUntil != null && s.featuredUntil > new Date()}
@@ -1251,7 +1288,7 @@ export default async function AdminVerificationPage({
           </h2>
           <div className="space-y-2">
             {revokedMembers.map((s) => (
-              <div key={s.id} className="flex items-center justify-between card-section px-5 py-3">
+              <div key={s.id} className="card-section flex flex-col items-start gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div>
                   <div className="font-medium text-sm">{s.displayName}</div>
                   {s.guildMemberApprovedAt && (

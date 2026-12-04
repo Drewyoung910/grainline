@@ -130,8 +130,20 @@ describe("admin navigation current-page state (#1296)", () => {
     assert.doesNotMatch(layout, /<Link\b/);
     const sidebarHrefs = [...layout.matchAll(/<AdminSidebarLink\s+href="([^"]+)"/g)].map((m) => m[1]);
     const mobileHrefs = [...source("src/components/AdminMobileNav.tsx").matchAll(/href: "([^"]+)"/g)].map((m) => m[1]);
-    assert.deepEqual([...sidebarHrefs].sort(), [...mobileHrefs].sort());
+    assert.deepEqual(
+      sidebarHrefs,
+      mobileHrefs,
+      "desktop and mobile admin navigation must keep the same task order",
+    );
     assert.match(layout, /reviewNeededOrderCount > 99 \? "99\+" : reviewNeededOrderCount/);
+
+    const mobileNav = source("src/components/AdminMobileNav.tsx");
+    assert.match(mobileNav, /scrollRef=\{rowRef\}/);
+    assert.match(mobileNav, /querySelector<HTMLElement>\('\[aria-current="page"\]'\)/);
+    assert.match(mobileNav, /sticky top-\[var\(--site-header-offset\)\]/);
+    assert.match(layout, /md:sticky md:top-\[var\(--site-header-offset\)\]/);
+    assert.match(layout, /md:max-h-\[calc\(100dvh-var\(--site-header-offset\)\)\]/);
+    assert.match(layout, /className="min-w-0 flex-1 overflow-auto p-4 md:p-8"/);
   });
 });
 

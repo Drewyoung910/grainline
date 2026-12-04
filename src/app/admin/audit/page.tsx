@@ -74,7 +74,7 @@ export default async function AdminAuditPage({
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Audit Log</h1>
+        <h1 className="font-display text-2xl font-semibold">Audit Log</h1>
         <span className="text-sm text-neutral-500">{total} entries</span>
       </div>
 
@@ -110,7 +110,7 @@ export default async function AdminAuditPage({
         )}
       </form>
 
-      <div className="border border-neutral-200 bg-white overflow-x-auto">
+      <div className="card-section overflow-x-auto">
         <table className="w-full text-sm">
           <caption className="sr-only">Admin audit log entries</caption>
           <thead className="border-b border-neutral-200 bg-neutral-50">
@@ -124,6 +124,13 @@ export default async function AdminAuditPage({
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-100">
+            {logs.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-4 py-12 text-center text-sm text-neutral-500">
+                  No audit entries match this filter.
+                </td>
+              </tr>
+            )}
             {logs.map((log) => {
               const adminLabel = adminLabelById.get(log.adminId);
               const hoursAgo = (now - new Date(log.createdAt).getTime()) / 3600000;

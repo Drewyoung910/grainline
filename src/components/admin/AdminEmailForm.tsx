@@ -15,6 +15,7 @@ export function AdminEmailForm({
   contextLabel,
   formTitle,
   triggerClassName = "btn btn-secondary btn-sm",
+  allowServerSend = true,
 }: {
   userId?: string;
   userName?: string;
@@ -27,6 +28,7 @@ export function AdminEmailForm({
   contextLabel?: string;
   formTitle?: string;
   triggerClassName?: string;
+  allowServerSend?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [toEmail, setToEmail] = useState(defaultTo ?? "");
@@ -54,6 +56,7 @@ export function AdminEmailForm({
 
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!allowServerSend) return;
     if (!subject.trim() || !body.trim()) return;
     if (!userId && !toEmail.trim()) return;
     setStatus("sending");
@@ -185,24 +188,30 @@ export function AdminEmailForm({
         />
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="submit"
-          disabled={status === "sending" || !subject.trim() || !body.trim() || (!userId && !toEmail.trim())}
-          className="btn btn-primary btn-sm"
-        >
-          {status === "sending" ? "Sending…" : "Send through Grainline"}
-        </button>
+        {allowServerSend && (
+          <button
+            type="submit"
+            disabled={status === "sending" || !subject.trim() || !body.trim() || (!userId && !toEmail.trim())}
+            className="btn btn-primary btn-sm"
+          >
+            {status === "sending" ? "Sending…" : "Send through Grainline"}
+          </button>
+        )}
         {mailtoHref && (
           <a href={mailtoHref} className="btn btn-secondary btn-sm">
             Open email app
           </a>
         )}
       </div>
-      {!userId && mailtoHref && (
+      {!allowServerSend && mailtoHref ? (
+        <p className="text-xs leading-5 text-neutral-500">
+          Open your email app to reply. Sending through Grainline is available to administrators.
+        </p>
+      ) : !userId && mailtoHref ? (
         <p className="text-xs leading-5 text-neutral-500">
           Send through Grainline for a registered user, or use your email app for an external requester.
         </p>
-      )}
+      ) : null}
       <div id={statusId} role="status" aria-live="polite" className="min-h-4 text-xs">
         {status === "sent" && <span className="font-medium text-green-700">Sent through Grainline.</span>}
         {status === "error" && <span className="text-red-700">{errorMessage}</span>}

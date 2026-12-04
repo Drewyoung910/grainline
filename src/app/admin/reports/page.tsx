@@ -165,7 +165,7 @@ export default async function AdminReportsPage({
   const reporterMap = new Map(reporterUsers.map((u) => [u.id, u]));
 
   return (
-    <main className="md:p-6 max-w-7xl mx-auto">
+    <main className="mx-auto max-w-7xl">
       <h1 className="text-2xl font-semibold font-display mb-2">User Reports ({openCount} open)</h1>
       <p className="mb-6 text-sm text-neutral-500">Oldest unresolved reports are shown first.</p>
 
@@ -192,13 +192,22 @@ export default async function AdminReportsPage({
 
       <div className="space-y-3">
         {reports.map((r) => (
-          <div key={r.id} className="border border-neutral-200 rounded-lg p-4">
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1">
+          <div key={r.id} className="card-section p-4">
+            <div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
+              <div className="min-w-0 flex-1 space-y-1">
                 <div className="text-sm">
                   <span className="font-medium">{reportUserLabel(reportUserById.get(r.reporterId))}</span>
                   <span className="text-neutral-500"> reported </span>
-                  <Link href={`/admin/users?q=${encodeURIComponent(reportUserSearchValue(reportUserById.get(r.reportedId)))}`} className="font-medium hover:underline">{reportUserLabel(reportUserById.get(r.reportedId))}</Link>
+                  {staff.role === "ADMIN" ? (
+                    <Link
+                      href={`/admin/users?q=${encodeURIComponent(reportUserSearchValue(reportUserById.get(r.reportedId)))}`}
+                      className="font-medium hover:underline"
+                    >
+                      {reportUserLabel(reportUserById.get(r.reportedId))}
+                    </Link>
+                  ) : (
+                    <span className="font-medium">{reportUserLabel(reportUserById.get(r.reportedId))}</span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs bg-red-50 text-red-700 border border-red-200 rounded-full px-2 py-0.5">
@@ -259,26 +268,36 @@ export default async function AdminReportsPage({
           </div>
         ))}
         {reports.length === 0 && (
-          <p className="text-neutral-500 text-sm">No open reports.</p>
+          <div className="card-section p-8 text-sm text-neutral-500">No open reports.</div>
         )}
       </div>
-      {reports.length === REPORT_PAGE_SIZE && (() => {
-        const last = reports.at(-1)!;
-        const href = new URLSearchParams({
-          afterCreatedAt: last.createdAt.toISOString(),
-          afterId: last.id,
-        });
-        return (
-          <div className="mt-6 flex justify-end">
+      {(cursor || reports.length === REPORT_PAGE_SIZE) && (
+        <nav className="mt-6 flex flex-wrap items-center justify-end gap-2" aria-label="Report pagination">
+          {cursor && (
             <Link
-              href={`/admin/reports?${href.toString()}`}
-              className="rounded-md border border-neutral-200 px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-50"
+              href="/admin/reports"
+              className="btn btn-secondary btn-sm"
             >
-              Next {REPORT_PAGE_SIZE} →
+              ← Back to first
             </Link>
-          </div>
-        );
-      })()}
+          )}
+          {reports.length === REPORT_PAGE_SIZE && (() => {
+            const last = reports.at(-1)!;
+            const href = new URLSearchParams({
+              afterCreatedAt: last.createdAt.toISOString(),
+              afterId: last.id,
+            });
+            return (
+              <Link
+                href={`/admin/reports?${href.toString()}`}
+                className="btn btn-secondary btn-sm"
+              >
+                Next {REPORT_PAGE_SIZE} →
+              </Link>
+            );
+          })()}
+        </nav>
+      )}
     </main>
   );
 }

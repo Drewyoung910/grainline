@@ -23,6 +23,13 @@ export type AdminOrderActionState = { ok: boolean; error?: string };
 
 const ORDER_NOTE_MAX_CHARS = 2_000;
 const ORDER_REVIEW_NOTE_MAX_CHARS = 10_000;
+const LABEL_VOID_EVIDENCE_MAX_CHARS = 1_000;
+
+class LabelVoidTransitionError extends Error {
+  constructor(readonly status: string) {
+    super(`Label void transition failed with status: ${status}`);
+  }
+}
 
 async function requireAdmin() {
   const { userId, sessionId } = await auth();
@@ -77,21 +84,47 @@ export async function markReviewed(orderId: string, _prevState?: unknown): Promi
   }
 }
 
-export async function recordLabelVoided(orderId: string, _prevState?: unknown): Promise<AdminOrderActionState> {
+export async function recordLabelVoided(
+  orderId: string,
+  _prevState: unknown,
+  formData: FormData,
+): Promise<AdminOrderActionState> {
   try {
     const admin = await requireAdmin();
-    const result = await recordStaffOrderLabelVoided(
-      admin.id,
-      orderId,
-      getOrderStaffReadClient(),
-    );
-
-    if (result === "missing") return { ok: false, error: "Order not found." };
-    if (result === "not_purchased") return { ok: false, error: "This order does not have a purchased Grainline label." };
-    if (result === "active_clawback") {
-      return { ok: false, error: "Resolve active label-cost reconciliation before voiding the label status." };
+    const evidence = String(formData.get("evidence") ?? "").trim();
+    if (evidence.length < 10) {
+      return { ok: false, error: "Add at least 10 characters of carrier void or reconciliation evidence." };
     }
-    if (result === "too_long") {
+    if (evidence.length > LABEL_VOID_EVIDENCE_MAX_CHARS) {
+      return {
+        ok: false,
+        error: `Evidence is limited to ${LABEL_VOID_EVIDENCE_MAX_CHARS.toLocaleString("en-US")} characters.`,
+      };
+    }
+
+    const staffClient = getOrderStaffReadClient();
+    const result = await staffClient.$transaction(async (tx) => {
+      const noteStatus = await appendStaffOrderNote(
+        admin.id,
+        orderId,
+        `Carrier label void/reconciliation evidence: ${evidence}`,
+        tx,
+      );
+      if (noteStatus !== "updated") {
+        return { noteStatus, labelStatus: null };
+      }
+
+      const labelStatus = await recordStaffOrderLabelVoided(admin.id, orderId, tx);
+      if (labelStatus !== "updated") {
+        // The evidence note and its audit record must not persist unless the
+        // label transition succeeds in the same transaction.
+        throw new LabelVoidTransitionError(labelStatus);
+      }
+      return { noteStatus, labelStatus };
+    });
+
+    if (result.noteStatus === "missing") return { ok: false, error: "Order not found." };
+    if (result.noteStatus === "too_long") {
       return {
         ok: false,
         error: `This order already has too many review notes. Keep total notes under ${ORDER_REVIEW_NOTE_MAX_CHARS.toLocaleString("en-US")} characters.`,
@@ -102,6 +135,21 @@ export async function recordLabelVoided(orderId: string, _prevState?: unknown): 
     revalidatePath("/admin/orders");
     return { ok: true };
   } catch (error) {
+    if (error instanceof LabelVoidTransitionError) {
+      if (error.status === "missing") return { ok: false, error: "Order not found." };
+      if (error.status === "not_purchased") {
+        return { ok: false, error: "This order does not have a purchased Grainline label." };
+      }
+      if (error.status === "active_clawback") {
+        return { ok: false, error: "Resolve active label-cost reconciliation before voiding the label status." };
+      }
+      if (error.status === "too_long") {
+        return {
+          ok: false,
+          error: `This order already has too many review notes. Keep total notes under ${ORDER_REVIEW_NOTE_MAX_CHARS.toLocaleString("en-US")} characters.`,
+        };
+      }
+    }
     const pinExpired = adminPinExpiredActionState(error);
     if (pinExpired) return pinExpired;
     logServerError(error, {

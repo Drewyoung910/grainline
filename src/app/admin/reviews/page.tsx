@@ -59,7 +59,7 @@ export default async function AdminReviewsPage({
   const reviewerLabelById = new Map(reviewerLabels.map((label) => [label.id, label]));
 
   return (
-    <main className="md:p-6 max-w-7xl mx-auto">
+    <main className="mx-auto max-w-7xl">
       <div className="mb-6 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
         <h1 className="text-2xl font-semibold font-display">All Reviews</h1>
         <p className="text-sm text-neutral-500">
@@ -68,7 +68,7 @@ export default async function AdminReviewsPage({
       </div>
       <div className="space-y-3">
         {reviews.map((r) => (
-          <div key={r.id} className="border border-neutral-200 rounded-lg p-4">
+          <div key={r.id} className="card-section p-4">
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -98,8 +98,14 @@ export default async function AdminReviewsPage({
                 )}
                 {r.photos.length > 0 && (
                   <div className="flex gap-1.5 mt-2">
-                    {r.photos.map((photo) => (
-                      <a key={photo.id} href={photo.url} target="_blank" rel="noopener noreferrer">
+                    {r.photos.map((photo, index) => (
+                      <a
+                        key={photo.id}
+                        href={photo.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open review photo ${index + 1}`}
+                      >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={photo.url}
@@ -118,7 +124,7 @@ export default async function AdminReviewsPage({
           </div>
         ))}
         {reviews.length === 0 && (
-          <p className="text-neutral-500 text-sm">No reviews yet.</p>
+          <div className="card-section p-8 text-sm text-neutral-500">No reviews yet.</div>
         )}
       </div>
       {totalPages > 1 && (

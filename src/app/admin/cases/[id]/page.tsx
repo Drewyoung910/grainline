@@ -320,6 +320,7 @@ export default async function AdminCaseDetailPage({
           <CaseResolutionPanel
             caseId={caseRecord.id}
             currency={currency}
+            orderTotalCents={orderTotalCents(caseRecord.order)}
             restorableItems={restorableRefundItems}
             canRestoreStock={canRestoreRefundStock}
           />

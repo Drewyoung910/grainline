@@ -92,6 +92,7 @@ test("review queue explains an approve or reject that the server skipped", () =>
 
 test("admin blog queue states when it shows fewer pending comments than the badge", () => {
   const page = source("src/app/admin/blog/page.tsx");
+  const deleteButton = source("src/app/admin/blog/DeleteCommentButton.tsx");
   assert.match(page, /const PENDING_COMMENT_LIMIT = 30;/);
   assert.match(page, /take: PENDING_COMMENT_LIMIT \+ 1/);
   assert.match(page, /pendingCommentQueueFull \? `\$\{PENDING_COMMENT_LIMIT\}\+` : pendingComments\.length/);
@@ -100,6 +101,17 @@ test("admin blog queue states when it shows fewer pending comments than the badg
   assert.equal((page.match(/href=\{`\/blog\/\$\{post\.slug\}`\}/g) ?? []).length, 1);
   assert.match(page, /"Not public: scheduled"/);
   assert.match(page, /\{postViewControl\(p\)\}/);
+  assert.match(page, /<DeleteCommentButton action=\{deleteComment\.bind\(null, c\.id\)\} \/>/);
+  assert.match(deleteButton, /useFormStatus/);
+  assert.match(deleteButton, /window\.confirm\("Delete this blog comment\? This cannot be undone\."\)/);
+  assert.match(deleteButton, /disabled=\{pending\}/);
+  assert.match(deleteButton, /pending \? "Deleting…" : "Delete"/);
+});
+
+test("admin ban controls refresh server state and bound their reason", () => {
+  const button = source("src/components/BanUserButton.tsx");
+  assert.match(button, /maxLength=\{500\}/);
+  assert.match(button, /router\.refresh\(\)/);
 });
 
 test("admin moderation links avoid known 404 targets", () => {
@@ -137,4 +149,27 @@ test("admin reviews page exposes review deletion only to ADMIN", () => {
     /\{staff\.role === "ADMIN" && \(\s*<DeleteReviewButton reviewId=\{r\.id\} \/>\s*\)\}/,
   );
   assert.equal((reviews.match(/<DeleteReviewButton reviewId=\{r\.id\} \/>/g) ?? []).length, 1);
+});
+
+test("admin queues retain practical narrow-screen navigation", () => {
+  for (const path of [
+    "src/app/admin/orders/page.tsx",
+    "src/app/admin/cases/page.tsx",
+    "src/app/admin/flagged/page.tsx",
+  ]) {
+    const page = source(path);
+    assert.match(page, /sticky right-0 bg-white/);
+    assert.match(page, /flex flex-col items-center gap-3[^"]*sm:flex-row/);
+  }
+
+  const reports = source("src/app/admin/reports/page.tsx");
+  assert.match(reports, /flex flex-col items-start gap-4 sm:flex-row/);
+  assert.match(reports, /← Back to first/);
+  assert.match(reports, /staff\.role === "ADMIN" \? \(/);
+
+  const reviewQueue = source("src/app/admin/review/page.tsx");
+  assert.match(reviewQueue, /publicListingPath\(listing\.id, listing\.title\)[\s\S]*?\?preview=admin/);
+
+  const reviews = source("src/app/admin/reviews/page.tsx");
+  assert.match(reviews, /aria-label=\{`Open review photo \$\{index \+ 1\}`\}/);
 });

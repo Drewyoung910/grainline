@@ -226,6 +226,11 @@ describe("order-state audit follow-up guardrails", () => {
     assert.match(sellerCheckout, /tokenLength: body\.selectedRate\.token\.length/);
 
     const panel = source("src/components/CaseResolutionPanel.tsx");
+    const casePage = source("src/app/admin/cases/[id]/page.tsx");
+    assert.match(casePage, /orderTotalCents=\{orderTotalCents\(caseRecord\.order\)\}/);
+    assert.match(panel, /Issue a full refund of \$\{formatCurrencyCents\(orderTotalCents, currency\)\}/);
+    assert.match(panel, /if \(cents > orderTotalCents\)/);
+    assert.match(panel, /Partial refunds cannot exceed the order total/);
     assert.match(panel, /try \{/);
     assert.match(panel, /await res\.text\(\)/);
     assert.match(panel, /Network error\. Check your connection and try again\./);

@@ -90,7 +90,7 @@ export default async function AdminCasesPage({
   return (
     <div>
       <div className="flex items-center justify-between mb-1">
-        <h1 className="text-xl font-semibold">Cases</h1>
+        <h1 className="font-display text-2xl font-semibold">Cases</h1>
       </div>
       <p className="text-sm text-neutral-500 mb-4">{total} case{total !== 1 ? "s" : ""}</p>
 
@@ -122,7 +122,7 @@ export default async function AdminCasesPage({
       </div>
 
       {total === 0 ? (
-        <div className="rounded-xl border border-neutral-200 bg-white px-6 py-16 text-center text-neutral-500">
+        <div className="card-section px-6 py-16 text-center text-neutral-500">
           No cases{statusFilter ? ` with status ${statusFilter}` : ""}.
         </div>
       ) : (
@@ -177,7 +177,7 @@ export default async function AdminCasesPage({
                     <td className="px-4 py-3 text-xs text-neutral-500 whitespace-nowrap">
                       {c.createdAt.toLocaleDateString("en-US")}
                     </td>
-                    <td className="sticky right-0 bg-white px-4 py-3 md:static">
+                    <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                       <Link
                         href={`/admin/cases/${c.id}`}
                         className="inline-block py-1.5 text-blue-600 hover:underline text-xs whitespace-nowrap"
@@ -192,8 +192,8 @@ export default async function AdminCasesPage({
           </div>
 
           {/* Pagination */}
-          <div className="mt-4 flex items-center justify-between text-sm text-neutral-500">
-            <span>
+          <div className="mt-4 flex flex-col items-center gap-3 text-sm text-neutral-500 sm:flex-row sm:justify-between">
+            <span className="text-center sm:text-left">
               {total} case{total !== 1 ? "s" : ""} · Page {safePage} of {totalPages}
             </span>
             <div className="flex gap-2">

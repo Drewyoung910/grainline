@@ -39,11 +39,11 @@ export default async function AllOrdersPage({
 
   return (
     <div>
-      <h1 className="text-xl font-semibold mb-1">All Orders</h1>
+      <h1 className="mb-1 font-display text-2xl font-semibold">All Orders</h1>
       <p className="text-sm text-neutral-500 mb-6">{total} orders total</p>
 
       {total === 0 ? (
-        <div className="rounded-xl border border-neutral-200 bg-white px-6 py-16 text-center text-neutral-500">
+        <div className="card-section px-6 py-16 text-center text-neutral-500">
           No orders yet
         </div>
       ) : (
@@ -125,7 +125,7 @@ export default async function AllOrdersPage({
                           {fulfillmentStatusLabel(order.fulfillmentStatus)}
                         </span>
                       </td>
-                      <td className="sticky right-0 bg-white px-4 py-3 md:static">
+                      <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                         <Link
                           href={`/admin/orders/${order.id}`}
                           className="inline-block py-1.5 text-blue-600 hover:underline text-xs whitespace-nowrap"
@@ -141,8 +141,8 @@ export default async function AllOrdersPage({
           </div>
 
           {/* Pagination */}
-          <div className="mt-4 flex items-center justify-between text-sm text-neutral-500">
-            <span>
+          <div className="mt-4 flex flex-col items-center gap-3 text-sm text-neutral-500 sm:flex-row sm:justify-between">
+            <span className="text-center sm:text-left">
               {total} order{total !== 1 ? "s" : ""} · Page {safePage} of {totalPages}
             </span>
             <div className="flex gap-2">

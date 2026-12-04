@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
 export function BanUserButton({
@@ -15,6 +16,7 @@ export function BanUserButton({
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const router = useRouter();
   const { toast } = useToast();
 
   async function handleToggle() {
@@ -38,6 +40,7 @@ export function BanUserButton({
         setBanned(!banned);
         setOpen(false);
         setReason("");
+        router.refresh();
       } else {
         const data = await res.json().catch(() => null);
         toast(data?.error || "Failed", "error");
@@ -79,7 +82,7 @@ export function BanUserButton({
             id={`ban-reason-${userId}`}
             value={reason}
             onChange={(event) => setReason(event.target.value)}
-            maxLength={1000}
+            maxLength={500}
             rows={3}
             className={`w-full rounded border bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 ${
               banned

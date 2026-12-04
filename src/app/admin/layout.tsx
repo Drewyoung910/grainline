@@ -70,7 +70,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       />
 
       {/* ── Desktop sidebar (md+) ── */}
-      <aside className="hidden md:block w-52 shrink-0 border-r border-neutral-200 bg-white px-3 py-8">
+      <aside className="hidden w-52 shrink-0 self-start overflow-y-auto overscroll-contain border-r border-neutral-200 bg-white px-3 py-8 md:sticky md:top-[var(--site-header-offset)] md:block md:max-h-[calc(100dvh-var(--site-header-offset))]">
         <div className="px-2 mb-5">
           <span className="text-xs font-semibold uppercase tracking-widest text-neutral-500">
             Admin
@@ -95,7 +95,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             href="/admin/orders"
             className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"
           >
-            <Package size={16} className="shrink-0 text-neutral-500" />
+            <Package size={16} className="shrink-0" />
             All Orders
           </AdminSidebarLink>
           <AdminSidebarLink
@@ -103,7 +103,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             className="flex items-center justify-between rounded-md px-2 py-2 text-sm"
           >
             <div className="flex items-center gap-2">
-              <AlertTriangle size={16} className="shrink-0 text-neutral-500" />
+              <AlertTriangle size={16} className="shrink-0" />
               Cases
             </div>
             {openCaseCount > 0 && (
@@ -117,7 +117,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             className="flex items-center justify-between rounded-md px-2 py-2 text-sm"
           >
             <div className="flex items-center gap-2">
-              <Shield size={16} className="shrink-0 text-neutral-500" />
+              <Shield size={16} className="shrink-0" />
               Verification
             </div>
             {pendingVerificationCount > 0 && (
@@ -131,7 +131,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             className="flex items-center justify-between rounded-md px-2 py-2 text-sm"
           >
             <div className="flex items-center gap-2">
-              <Edit size={16} className="shrink-0 text-neutral-500" />
+              <Edit size={16} className="shrink-0" />
               Blog
             </div>
             {pendingCommentCount > 0 && (
@@ -144,7 +144,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             href="/admin/broadcasts"
             className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"
           >
-            <Rss size={16} className="shrink-0 text-neutral-500" />
+            <Rss size={16} className="shrink-0" />
             Broadcasts
           </AdminSidebarLink>
           <AdminSidebarLink
@@ -152,7 +152,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             className="flex items-center justify-between rounded-md px-2 py-2 text-sm"
           >
             <div className="flex items-center gap-2">
-              <Eye size={16} className="shrink-0 text-neutral-500" />
+              <Eye size={16} className="shrink-0" />
               Review Queue
             </div>
             {pendingReviewCount > 0 && (
@@ -165,7 +165,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             href="/admin/reviews"
             className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"
           >
-            <Star size={16} className="shrink-0 text-neutral-500" />
+            <Star size={16} className="shrink-0" />
             Reviews
           </AdminSidebarLink>
           <AdminSidebarLink
@@ -173,7 +173,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             className="flex items-center justify-between rounded-md px-2 py-2 text-sm"
           >
             <div className="flex items-center gap-2">
-              <AlertTriangle size={16} className="shrink-0 text-neutral-500" />
+              <AlertTriangle size={16} className="shrink-0" />
               Reports
             </div>
             {openReportCount > 0 && (
@@ -187,7 +187,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             className="flex items-center justify-between rounded-md px-2 py-2 text-sm"
           >
             <div className="flex items-center gap-2">
-              <MessageCircle size={16} className="shrink-0 text-neutral-500" />
+              <MessageCircle size={16} className="shrink-0" />
               Support
             </div>
             {openSupportRequestCount > 0 && (
@@ -202,14 +202,14 @@ export default async function AdminLayout({ children }: { children: React.ReactN
                 href="/admin/users"
                 className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"
               >
-                <User size={16} className="shrink-0 text-neutral-500" />
+                <User size={16} className="shrink-0" />
                 Users
               </AdminSidebarLink>
               <AdminSidebarLink
                 href="/admin/audit"
                 className="flex items-center gap-2 rounded-md px-2 py-2 text-sm"
               >
-                <Shield size={16} className="shrink-0 text-neutral-500" />
+                <Shield size={16} className="shrink-0" />
                 Audit Log
               </AdminSidebarLink>
             </>
@@ -217,7 +217,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         </nav>
       </aside>
 
-      <div className="flex-1 overflow-auto p-4 md:p-8">{children}</div>
+      <div className="min-w-0 flex-1 overflow-auto p-4 md:p-8">{children}</div>
     </div>
   );
 }

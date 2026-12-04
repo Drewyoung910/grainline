@@ -134,18 +134,20 @@ export default async function AdminBroadcastsPage({
   return (
     <div>
       <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold">Shop Broadcasts</h1>
+        <h1 className="font-display text-2xl font-semibold">Shop Broadcasts</h1>
         <span className="text-sm text-neutral-500">{total} total</span>
       </div>
 
       {/* Search */}
-      <form method="get" className="mb-6 flex gap-2">
+      <form method="get" className="mb-6 flex flex-col gap-2 sm:flex-row">
+        <label htmlFor="broadcast-search" className="sr-only">Search broadcasts</label>
         <input
+          id="broadcast-search"
           name="q"
           defaultValue={q}
           maxLength={200}
           placeholder="Search message text…"
-          className="flex-1 border rounded-lg px-3 py-2 text-sm"
+          className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm"
         />
         <button type="submit" className="btn btn-primary btn-sm">
           Search
