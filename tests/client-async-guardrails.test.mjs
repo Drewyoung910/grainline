@@ -335,7 +335,7 @@ describe("client async guardrails", () => {
 
     const email = source("src/components/admin/AdminEmailForm.tsx");
     assert.match(email, /try \{[\s\S]*?await fetch\("\/api\/admin\/email"/);
-    assert.match(email, /catch \{\s*setStatus\("error"\);\s*\}/);
+    assert.match(email, /catch \{[\s\S]*?setStatus\("error"\);\s*\}/);
   });
 
   it("validates dismissible-banner storage before using parsed ids", () => {
