@@ -34,7 +34,7 @@ export default function SortSelect({
       <select
         value={currentSort}
         onChange={onChange}
-        className="h-9 appearance-none rounded-full border border-neutral-200 bg-white py-0 pl-3 pr-9 text-sm font-medium text-neutral-700 transition hover:bg-neutral-50"
+        className="h-9 appearance-none rounded-full border border-neutral-200 bg-white py-0 pl-3 pr-9 text-sm font-medium text-neutral-700 transition hover:bg-neutral-50 pointer-coarse:min-h-11"
         aria-label="Sort listings"
       >
         <option value="newest">Newest</option>

@@ -43,6 +43,8 @@ function loadModule(path, modules = {}) {
 
 const Link = ({ href, className, children, ...rest }) =>
   React.createElement("a", { href, className, "aria-current": rest["aria-current"] }, children);
+const ScrollFadeRow = ({ className, children }) =>
+  React.createElement("div", { className }, children);
 const icons = new Proxy({}, {
   get: (_target, key) => (key === "__esModule" ? undefined : () => null),
 });
@@ -55,6 +57,7 @@ function adminModules() {
     "next/link": { __esModule: true, default: Link },
     "next/navigation": navigation,
     "@/components/icons": icons,
+    "@/components/ScrollFadeRow": { __esModule: true, default: ScrollFadeRow },
     "@/lib/adminNavState": loadModule("src/lib/adminNavState.ts"),
   };
 }

@@ -500,7 +500,7 @@ export default async function NewListingPage({
     : null;
 
   return (
-    <div className="max-w-2xl mx-auto p-8">
+    <main className="mx-auto max-w-2xl">
       {!chargesEnabled && (
         <div className="mb-6 bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 rounded">
           Connect your bank account in{" "}
@@ -634,6 +634,6 @@ export default async function NewListingPage({
           </p>
         )}
       </ActionForm>
-    </div>
+    </main>
   );
 }

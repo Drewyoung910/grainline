@@ -65,7 +65,7 @@ export default function UserAvatarMenu({
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const popoverRef = React.useRef<HTMLDivElement>(null);
   const restoreFocusRef = React.useRef(false);
-  const { signOut, openUserProfile } = useClerk();
+  const { signOut } = useClerk();
   const pathname = usePathname();
 
   // Close on navigation
@@ -122,20 +122,6 @@ export default function UserAvatarMenu({
     document.addEventListener("focusin", onFocusIn);
     return () => document.removeEventListener("focusin", onFocusIn);
   }, [open, closeMenu]);
-
-  const handleOpenUserProfile = React.useCallback(() => {
-    try {
-      openUserProfile({
-        appearance: {
-          elements: { rootBox: "cl-rootBox", card: "cl-card" },
-          variables: { colorBackground: "#ffffff" },
-        },
-      });
-      closeMenu();
-    } catch (error) {
-      console.warn("[user-avatar-menu] open user profile failed", error);
-    }
-  }, [openUserProfile, closeMenu]);
 
   const handleSignOut = React.useCallback(async () => {
     closeMenu();
@@ -258,13 +244,13 @@ export default function UserAvatarMenu({
             )}
             <div className={`-mx-1.5 my-1.5 border-t ${accountSeparatorClass}`} />
 
-            <button
-              type="button"
-              onClick={handleOpenUserProfile}
+            <Link
+              href="/account/settings?section=security"
+              onClick={closeMenu}
               className={`flex w-full items-center rounded-xl px-3 py-2.5 text-sm text-neutral-800 ${accountItemHoverClass}`}
             >
               Sign-in &amp; security
-            </button>
+            </Link>
 
             <button
               type="button"

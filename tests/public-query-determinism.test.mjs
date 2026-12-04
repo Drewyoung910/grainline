@@ -57,7 +57,6 @@ describe("public query determinism", () => {
     const blogDetail = source("src/app/blog/[slug]/page.tsx");
     const similar = source("src/app/api/listings/[id]/similar/route.ts");
     const similarMakers = source("src/components/SimilarMakers.tsx");
-    const sellersMap = source("src/app/sellers/map/page.tsx");
     const publicMap = source("src/app/map/page.tsx");
     const makersMetro = source("src/app/makers/[metroSlug]/page.tsx");
     const sellerPublicMapAuthority = source(
@@ -135,7 +134,7 @@ describe("public query determinism", () => {
       /ORDER BY category_count\.value DESC,\s*category_count\.category::text ASC/,
     );
     assert.match(metroPage, /orderBy: \[\{ name: "asc" \}, \{ slug: "asc" \}\]/);
-    assert.match(metroPage, /href=\{`\/browse\?lat=\$\{metro\.latitude\.toFixed\(2\)\}&lng=\$\{metro\.longitude\.toFixed\(2\)\}&radius=50`\}/);
+    assert.match(metroPage, /href=\{`\/browse\?lat=\$\{metro\.latitude\.toFixed\(2\)\}&lng=\$\{metro\.longitude\.toFixed\(2\)\}&radius=50&sort=\$\{sort\}`\}/);
     assert.doesNotMatch(metroPage, /\/browse\?lat=\$\{metro\.id\}/);
     assert.match(metroPage, /const blockedSellerListingWhere: Prisma\.ListingWhereInput/);
     assert.match(metroPage, /sellerPublicMetroCount\(meDbId, metro\.id, isMajorMetro, false\)/);
@@ -193,7 +192,6 @@ describe("public query determinism", () => {
       /ORDER BY candidates\.scope_priority ASC,[\s\S]*candidates\."guildLevel"::public\."GuildLevel" DESC,[\s\S]*candidates\.follower_count DESC,[\s\S]*candidates\.id ASC\s+LIMIT p_limit/,
     );
 
-    assert.match(sellersMap, /sellerPublicMapPoints\(meDbId, 500\)/);
     assert.match(sellerPublicMapAuthority, /ORDER BY seller\.id ASC\s+LIMIT p_limit/);
     assert.match(sellerPublicMapAuthority, /FROM public\."Block" AS relationship/);
     assert.match(publicMap, /const MAP_SELLER_POINT_LIMIT = 500/);

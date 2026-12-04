@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SupportRequestForm from "@/components/SupportRequestForm";
+import PublicPageHeader from "@/components/PublicPageHeader";
 
 export const metadata: Metadata = {
   title: "Support",
@@ -21,15 +22,11 @@ export default function SupportPage() {
   return (
     <main className="min-h-[100svh] bg-[#F7F5F0] px-4 py-12 sm:px-6">
       <div className="mx-auto max-w-3xl space-y-8">
-        <header className="space-y-3">
-          <p className="text-sm font-medium text-neutral-500">Support</p>
-          <h1 className="font-display text-3xl font-semibold text-neutral-950 sm:text-4xl">
-            Get help from Grainline
-          </h1>
-          <p className="max-w-2xl text-sm leading-6 text-neutral-600">
-            Send order, account, payment, seller, or site issues to the support queue. Each request gets a reference ID for follow-up.
-          </p>
-        </header>
+        <PublicPageHeader
+          eyebrow="Support"
+          title="Tell us what went sideways."
+          description="Send an order, account, payment, seller, or site issue to the support queue. You’ll get a reference ID so the conversation stays attached to the problem."
+        />
 
         <SupportRequestForm
           endpoint="/api/support"

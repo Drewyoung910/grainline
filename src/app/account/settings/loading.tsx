@@ -24,30 +24,21 @@ function PreferenceCard({ rows }: { rows: number }) {
 
 export default function AccountSettingsLoading() {
   return (
-    <main className="mx-auto max-w-2xl space-y-8 p-6 md:p-8" aria-busy="true" aria-label="Loading account settings">
-      <Pulse className="h-4 w-24" />
+    <main className="mx-auto max-w-3xl space-y-8" aria-busy="true" aria-label="Loading account settings">
       <header className="space-y-2">
         <Pulse className="h-9 w-80 max-w-full" />
         <Pulse className="h-4 w-96 max-w-full" />
+        <div className="flex gap-2 overflow-hidden pt-3">
+          <Pulse className="h-9 w-28 shrink-0 rounded-full" />
+          <Pulse className="h-9 w-36 shrink-0 rounded-full" />
+          <Pulse className="h-9 w-28 shrink-0 rounded-full" />
+        </div>
       </header>
       <div>
         <Pulse className="h-6 w-44" />
         <Pulse className="mb-4 mt-2 h-4 w-full max-w-lg" />
-        <PreferenceCard rows={3} />
-        <PreferenceCard rows={9} />
-        <PreferenceCard rows={6} />
-        <PreferenceCard rows={2} />
+        <PreferenceCard rows={4} />
       </div>
-      <section className="card-section space-y-3 p-5">
-        <Pulse className="h-6 w-32" />
-        <Pulse className="h-4 w-full" />
-        <Pulse className="h-10 w-44" />
-      </section>
-      <section className="card-section space-y-3 border-red-200 bg-red-50/40 p-5">
-        <Pulse className="h-6 w-32" />
-        <Pulse className="h-4 w-full" />
-        <Pulse className="h-10 w-36" />
-      </section>
     </main>
   );
 }

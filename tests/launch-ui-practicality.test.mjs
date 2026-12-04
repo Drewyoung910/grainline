@@ -83,3 +83,57 @@ test("high-friction visual controls use intentional icons and interactions", asy
   assert.match(menu, /<MoreHorizontal/);
   assert.match(analytics, /event\.pointerType === "mouse"/);
 });
+
+test("location browse pages keep useful controls and a path beyond the first page", async () => {
+  const [city, category, sortSelect] = await Promise.all([
+    source("src/app/browse/[metroSlug]/page.tsx"),
+    source("src/app/browse/[metroSlug]/[category]/page.tsx"),
+    source("src/components/LocationBrowseSortSelect.tsx"),
+  ]);
+  for (const page of [city, category]) {
+    assert.match(page, /normalizeLocationBrowseSort/);
+    assert.match(page, /<LocationBrowseSortSelect/);
+    assert.match(page, /listingCount > 24/);
+    assert.match(page, /pointer-coarse:min-h-11/);
+  }
+  assert.match(city, /href=\{withSort\(`\/browse\/\$\{m\.slug\}`\)\}/);
+  assert.match(category, /includeCategoryCounts:\s*true/);
+  assert.match(sortSelect, /appearance-none/);
+  assert.match(sortSelect, /router\.push\(/);
+});
+
+test("account security, mobile fades, and embedded maps share the intended interaction paths", async () => {
+  const [avatar, header, sidebar, tabs, fadeRow, css, map, legacyMap] = await Promise.all([
+    source("src/components/UserAvatarMenu.tsx"),
+    source("src/components/Header.tsx"),
+    source("src/components/WorkspaceSidebar.tsx"),
+    source("src/components/SectionTabs.tsx"),
+    source("src/components/ScrollFadeRow.tsx"),
+    source("src/app/globals.css"),
+    source("src/components/MapCard.tsx"),
+    source("src/app/sellers/map/page.tsx"),
+  ]);
+  assert.match(avatar, /\/account\/settings\?section=security/);
+  assert.match(header, /\/account\/settings\?section=security/);
+  assert.match(sidebar, /<ScrollFadeRow/);
+  assert.match(tabs, /<ScrollFadeRow/);
+  assert.match(sidebar, /directChildren/);
+  assert.match(tabs, /directChildren/);
+  assert.match(fadeRow, /scroll-fade-spacer/);
+  assert.match(css, /:not\(\.scroll-fade-direct\) > \*::after/);
+  assert.match(map, /cooperativeGestures:\s*window\.matchMedia\("\(pointer: coarse\)"\)\.matches/);
+  assert.match(legacyMap, /permanentRedirect\("\/map"\)/);
+});
+
+test("public editorial pages keep buyer-facing copy and a shared expressive header", async () => {
+  const [layout, about, support, why] = await Promise.all([
+    source("src/app/layout.tsx"),
+    source("src/app/about/page.tsx"),
+    source("src/app/support/page.tsx"),
+    source("src/app/why-grainline/page.tsx"),
+  ]);
+  assert.doesNotMatch(layout, /fair fees/i);
+  assert.doesNotMatch(why, /Built in Texas/i);
+  assert.match(about, /<PublicPageHeader/);
+  assert.match(support, /<PublicPageHeader/);
+});

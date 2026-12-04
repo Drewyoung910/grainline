@@ -20,6 +20,8 @@ import { sellerPublicListingCards } from "@/lib/sellerProfilePublicAccess";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
+import LocationBrowseSortSelect from "@/components/LocationBrowseSortSelect";
+import { normalizeLocationBrowseSort } from "@/lib/browseSortOptions";
 
 const BASE_URL = "https://thegrainline.com";
 
@@ -78,17 +80,21 @@ export async function generateMetadata({
 // ---------------------------------------------------------------------------
 export default async function BrowseMetroCategoryPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ metroSlug: string; category: string }>;
+  searchParams: Promise<{ sort?: string | string[] }>;
 }) {
-  const { metroSlug, category } = await params;
+  const [{ metroSlug, category }, query] = await Promise.all([params, searchParams]);
+  const sort = normalizeLocationBrowseSort(query.sort);
+  const withSort = (path: string) => sort === "newest" ? path : `${path}?sort=${sort}`;
 
   const categoryKey = category.toUpperCase();
   if (!CATEGORY_VALUES.includes(categoryKey)) return notFound();
 
   const metro = await prisma.metro.findUnique({
     where: { slug: metroSlug },
-    select: { id: true, name: true, state: true, parentMetroId: true },
+    select: { id: true, name: true, state: true, latitude: true, longitude: true, parentMetroId: true },
   });
   if (!metro) return notFound();
 
@@ -103,16 +109,23 @@ export default async function BrowseMetroCategoryPage({
     const meRow = await userIdByClerkId(prisma, userId);
     meDbId = meRow?.id ?? null;
   }
+  const locationFilter = isMajorMetro ? { metroId: metro.id } : { cityMetroId: metro.id };
   const catalogFilter = {
     category: categoryKey as Category,
-    ...(isMajorMetro ? { metroId: metro.id } : { cityMetroId: metro.id }),
-    sort: "newest" as const,
+    ...locationFilter,
+    sort,
   };
 
-  const {
-    listings: listingRows,
-    total: listingCount,
-  } = await listingPublicCatalogPage(meDbId, catalogFilter, 0, 24);
+  const [catalogPage, locationFacets] = await Promise.all([
+    listingPublicCatalogPage(meDbId, catalogFilter, 0, 24),
+    listingPublicCatalogPage(meDbId, {
+      ...locationFilter,
+      sort: "newest",
+      includeCategoryCounts: true,
+    }, 0, 0),
+  ]);
+  const { listings: listingRows, total: listingCount } = catalogPage;
+  const { categoryCounts } = locationFacets;
   const listingCards = await sellerPublicListingCards(meDbId, listingRows.map((listing) => listing.id));
   const listingCardById = new Map(listingCards.map((seller) => [seller.listingId, seller]));
   const listings = listingRows.flatMap((listing) => {
@@ -178,38 +191,44 @@ export default async function BrowseMetroCategoryPage({
         Shop {listingCount} handmade {categoryLabel.toLowerCase()} piece{listingCount !== 1 ? "s" : ""} from local artisans in {cityName}. Custom made to order or ready to ship.
       </p>
 
-      {/* Category tabs */}
-      <ScrollFadeRow className="mb-6 flex gap-2 overflow-x-auto pb-2">
-        <Link
-          href={`/browse/${metroSlug}`}
-          className="flex-none whitespace-nowrap rounded-full bg-[#EFEAE0] px-4 py-1.5 text-sm font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors"
-        >
-          All
-        </Link>
-        {CATEGORY_VALUES.map((cat) => (
+      {/* Keep the same populated category and sort tools across city pages. */}
+      <div className="mb-6 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <ScrollFadeRow directChildren className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1">
           <Link
-            key={cat}
-            href={`/browse/${metroSlug}/${cat.toLowerCase()}`}
-            className={`flex-none whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
-              cat === categoryKey
-                ? "bg-[#2C1F1A] text-white"
-                : "bg-[#EFEAE0] text-neutral-800 hover:bg-[#E3DCCB]"
-            }`}
+            href={withSort(`/browse/${metroSlug}`)}
+            className="inline-flex min-h-8 flex-none items-center whitespace-nowrap rounded-full bg-[#EFEAE0] px-4 text-sm font-medium text-neutral-800 transition-colors hover:bg-[#E3DCCB] pointer-coarse:min-h-11"
           >
-            {CATEGORY_LABELS[cat]}
+            All
           </Link>
-        ))}
-      </ScrollFadeRow>
+          {categoryCounts.map(({ category: cat, count }) => (
+            <Link
+              key={cat}
+              href={withSort(`/browse/${metroSlug}/${cat.toLowerCase()}`)}
+              className={`inline-flex min-h-8 flex-none items-center whitespace-nowrap rounded-full px-4 text-sm font-medium transition-colors pointer-coarse:min-h-11 ${
+                cat === categoryKey
+                  ? "bg-[#2C1F1A] text-white"
+                  : "bg-[#EFEAE0] text-neutral-800 hover:bg-[#E3DCCB]"
+              }`}
+            >
+              {CATEGORY_LABELS[cat]} ({count})
+            </Link>
+          ))}
+        </ScrollFadeRow>
+        <LocationBrowseSortSelect
+          basePath={`/browse/${metroSlug}/${category.toLowerCase()}`}
+          currentSort={sort}
+        />
+      </div>
 
       {listingCount === 0 ? (
         <div className="card-section p-8 text-center">
           <p className="text-neutral-500 mb-4">No {categoryLabel.toLowerCase()} listings in {cityName} yet.</p>
-          <Link href={`/browse/${metroSlug}`} className="inline-block rounded-md border border-neutral-200 text-sm px-4 py-2 hover:bg-neutral-50 transition-colors">
+          <Link href={withSort(`/browse/${metroSlug}`)} className="btn btn-secondary btn-sm">
             View all pieces in {metro.name}
           </Link>
         </div>
       ) : (
-        <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-4 sm:gap-y-8">
+        <ul className="mb-10 grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 sm:gap-y-8 lg:grid-cols-4">
           {listings.map((listing) => (
             <ClickTracker key={listing.id} listingId={listing.id}>
               <ListingCard
@@ -240,6 +259,17 @@ export default async function BrowseMetroCategoryPage({
             </ClickTracker>
           ))}
         </ul>
+      )}
+
+      {listingCount > 24 && (
+        <div className="mb-10 text-center">
+          <Link
+            href={`/browse?category=${categoryKey}&lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`}
+            className="text-sm text-neutral-500 hover:underline"
+          >
+            Showing 24 of {listingCount} pieces — continue with the full filters
+          </Link>
+        </div>
       )}
     </main>
   );

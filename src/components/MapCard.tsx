@@ -51,7 +51,10 @@ export default function MapCard({
         style: "https://tiles.openfreemap.org/styles/liberty",
         center: [displayLng, displayLat],
         zoom: privacyRadiusMeters ? Math.max(9, 14 - Math.log2(privacyRadiusMeters / 100)) : 13,
-        // interactive defaults to true — pan and zoom enabled
+        // Embedded cards sit inside a scrolling page: require a deliberate
+        // two-finger gesture on touch, while desktop trackpads keep their
+        // ordinary pan/zoom behavior without a Command-key detour.
+        cooperativeGestures: window.matchMedia("(pointer: coarse)").matches,
       });
     } catch {
       setMapUnavailable(true);

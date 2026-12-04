@@ -10,6 +10,7 @@ import InventoryQuantityControl from "@/components/InventoryQuantityControl";
 import MediaImage from "@/components/MediaImage";
 import ResubmitButton from "@/components/ResubmitButton";
 import SegmentedControl from "@/components/SegmentedControl";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
 import { Bell, Eye, Heart, MousePointer } from "@/components/icons";
 import { ensureSeller } from "@/lib/ensureSeller";
 import { formatCurrencyCents } from "@/lib/money";
@@ -111,7 +112,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
       </header>
 
       {filterCounts.all > 0 && (
-        <div className="-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0 [&::-webkit-scrollbar]:hidden">
+        <ScrollFadeRow className="-mx-4 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
           <SegmentedControl
             label="Filter listings"
             size="sm"
@@ -123,7 +124,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
               href: hrefFor(option.value),
             }))}
           />
-        </div>
+        </ScrollFadeRow>
       )}
 
       {filterCounts.review > 0 && (

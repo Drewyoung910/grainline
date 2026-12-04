@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import PublicPageHeader from "@/components/PublicPageHeader";
 
 export const metadata: Metadata = {
   title: "Shipping & Returns",
@@ -10,19 +11,14 @@ export const metadata: Metadata = {
 
 export default function ShippingAndReturnsHelpPage() {
   return (
-    <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
-      <header className="mb-10">
-        <p className="text-xs uppercase tracking-wider text-stone-500 mb-2">Help</p>
-        <h1 className="text-3xl sm:text-4xl font-display font-semibold text-neutral-900 mb-3">
-          Shipping &amp; returns
-        </h1>
-        <p className="text-stone-600 text-lg leading-relaxed">
-          Everything you need to know about delivery times, tracking, and getting your money back if
-          something goes wrong.
-        </p>
-      </header>
+    <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
+      <PublicPageHeader
+        eyebrow="Help"
+        title="Shipping, returns, and the space between."
+        description="How delivery timing, tracking, pickup, damage, and refunds work when every piece has a real maker behind it."
+      />
 
-      <div className="prose prose-neutral max-w-none prose-headings:font-display prose-headings:font-semibold prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:text-amber-700 prose-a:no-underline hover:prose-a:underline">
+      <div className="prose prose-neutral mt-10 max-w-3xl prose-headings:font-display prose-headings:font-semibold prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:text-amber-700 prose-a:no-underline hover:prose-a:underline">
         <h2>When will my order ship?</h2>
         <p>
           Two things determine when a piece ships: <strong>processing time</strong> (how long the maker
