@@ -125,7 +125,7 @@ export default function FavoriteButton({
           photo. The surface grows gently on hover; its center never moves. */}
       <span
         aria-hidden="true"
-        className="absolute h-8 w-8 rounded-full bg-white/92 shadow-[0_5px_16px_-6px_rgba(44,31,26,0.62),0_0_0_1px_rgba(44,31,26,0.16)] backdrop-blur-md transition-[background-color,scale,box-shadow] duration-180 ease-out motion-safe:group-hover/fav:scale-[1.06] group-hover/fav:bg-white group-hover/fav:shadow-[0_7px_20px_-7px_rgba(44,31,26,0.7),0_0_0_1px_rgba(44,31,26,0.22)] motion-safe:group-active/fav:scale-[0.92] group-focus-visible/fav:ring-2 group-focus-visible/fav:ring-neutral-900 group-focus-visible/fav:ring-offset-2 group-focus-visible/fav:ring-offset-white"
+        className="absolute h-8 w-8 rounded-full bg-[#F7F5F0]/62 shadow-[0_5px_16px_-6px_rgba(44,31,26,0.62),0_0_0_1px_rgba(255,255,255,0.55)] backdrop-blur-xl transition-[background-color,backdrop-filter,scale,box-shadow] duration-180 ease-out motion-safe:group-hover/fav:scale-[1.06] group-hover/fav:bg-[#F7F5F0]/90 group-hover/fav:backdrop-blur-sm group-hover/fav:shadow-[0_7px_20px_-7px_rgba(44,31,26,0.7),0_0_0_1px_rgba(44,31,26,0.2)] motion-safe:group-active/fav:scale-[0.92] group-focus-visible/fav:ring-2 group-focus-visible/fav:ring-neutral-900 group-focus-visible/fav:ring-offset-2 group-focus-visible/fav:ring-offset-white"
       />
       {popCount > 0 && (
         <span key={`burst-${popCount}`} aria-hidden="true" className="pointer-events-none absolute inset-0">
@@ -138,24 +138,25 @@ export default function FavoriteButton({
           ))}
         </span>
       )}
-      <svg
-        key={`heart-${popCount}`}
-        width={size - 2}
-        height={size - 2}
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        className={`relative block transform-gpu overflow-visible${popCount > 0 ? " heart-pop" : ""}`}
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <path
-          d={heartPath}
-          strokeWidth={1.8}
-          strokeLinejoin="round"
-          className={`transition-[fill,stroke] duration-200 ${
-            saved ? "fill-red-500 stroke-red-500" : "fill-transparent stroke-neutral-900"
-          }`}
-        />
-      </svg>
+      <span aria-hidden="true" className="relative translate-y-px">
+        <svg
+          key={`heart-${popCount}`}
+          width={size - 2}
+          height={size - 2}
+          viewBox="0 0 24 24"
+          className={`block transform-gpu overflow-visible${popCount > 0 ? " heart-pop" : ""}`}
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d={heartPath}
+            strokeWidth={1.8}
+            strokeLinejoin="round"
+            className={`transition-[fill,stroke] duration-200 ${
+              saved ? "fill-red-500 stroke-red-500" : "fill-transparent stroke-neutral-900"
+            }`}
+          />
+        </svg>
+      </span>
     </button>
   );
 }

@@ -8,6 +8,8 @@ import { publicListingPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { clampTooltipCenter } from "./chartLayout";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
+import SegmentedControl from "@/components/SegmentedControl";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -322,23 +324,13 @@ function LineChartSection({
     <section>
       <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
         <h2 className="font-display text-xl font-semibold">Performance Over Time</h2>
-        <div className="flex gap-2">
-          {metrics.map((m) => (
-            <button
-              key={m.key}
-              type="button"
-              aria-pressed={metric === m.key}
-              onClick={() => onMetricChange(m.key)}
-              className={`text-xs px-3 py-1.5 border font-medium transition-colors pointer-coarse:min-h-11 ${
-                metric === m.key
-                  ? "bg-[#2C1F1A] text-white border-[#2C1F1A]"
-                  : "border-neutral-300 text-neutral-600 hover:bg-neutral-50"
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          label="Chart metric"
+          size="sm"
+          options={metrics.map((item) => ({ value: item.key, label: item.label }))}
+          value={metric}
+          onChange={(value) => onMetricChange(value as ChartMetric)}
+        />
       </div>
 
       <div className="card-section p-4 relative" ref={containerRef}>
@@ -445,6 +437,7 @@ function LineChartSection({
               width={CW + 36}
               height={CH + 28}
               fill="transparent"
+              className="outline-none focus-visible:stroke-[#2C1F1A] focus-visible:stroke-2"
               style={{ cursor: "crosshair", touchAction: "none" }}
               role="slider"
               tabIndex={0}
@@ -473,7 +466,14 @@ function LineChartSection({
               }}
               onPointerUp={(event) => {
                 draggingRef.current = false;
-                pinCurrentPoint();
+                if (event.pointerType === "mouse") {
+                  // Desktop is hover-driven: clicking must not strand a
+                  // tooltip after the pointer leaves the chart. Touch keeps
+                  // the selected point because a thumb obscures hover data.
+                  pinnedIndexRef.current = null;
+                } else {
+                  pinCurrentPoint();
+                }
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                   event.currentTarget.releasePointerCapture(event.pointerId);
                 }
@@ -650,23 +650,16 @@ export default function AnalyticsPage() {
         <h1 className="font-display page-title">Analytics</h1>
 
         {/* Range selector */}
-        <div className="scrollbar-hidden mt-4 flex overflow-x-auto gap-2 pb-1">
-          {RANGE_OPTIONS.map((r) => (
-            <button
-              key={r.key}
-              type="button"
-              aria-pressed={range === r.key}
-              onClick={() => setRange(r.key)}
-              className={`shrink-0 text-sm px-3 py-1.5 border font-medium transition-colors pointer-coarse:min-h-11 ${
-                range === r.key
-                  ? "bg-[#2C1F1A] text-white border-[#2C1F1A]"
-                  : "border-neutral-300 text-neutral-600 hover:bg-neutral-50"
-              }`}
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
+        <ScrollFadeRow className="mt-4 overflow-x-auto pb-1">
+          <SegmentedControl
+            label="Analytics date range"
+            size="sm"
+            className="shrink-0"
+            options={RANGE_OPTIONS.map((option) => ({ value: option.key, label: option.label }))}
+            value={range}
+            onChange={(value) => setRange(value as RangeKey)}
+          />
+        </ScrollFadeRow>
       </header>
 
       {error && (

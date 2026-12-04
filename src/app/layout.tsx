@@ -28,7 +28,10 @@ const releaseCommit = [
 ].find((commit) => commit && /^[0-9a-f]{40}$/.test(commit));
 
 export const viewport: Viewport = {
-  themeColor: "#1C1917",
+  // Keep Safari's translucent browser chrome on the same warm paper as the
+  // site canvas. A global dark theme color made the address-bar surround
+  // flash charcoal during otherwise light route transitions.
+  themeColor: "#F7F5F0",
   viewportFit: "cover",
 };
 
@@ -177,7 +180,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               {/* Bottom bar — copyright + trust note */}
               <div className="border-t border-stone-300/60 pt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-neutral-500">
                 <p>&copy; {new Date().getFullYear()} Grainline LLC. All rights reserved.</p>
-                <p>Built in Texas. Handmade pieces, real makers, fair fees.</p>
+                <p>Built in Texas. Made by hand. Meant to last.</p>
               </div>
             </div>
           </footer>

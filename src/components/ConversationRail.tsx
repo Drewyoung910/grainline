@@ -117,9 +117,8 @@ export default function ConversationRail() {
       className="mt-6 hidden max-h-[calc(100dvh-var(--site-header-offset)-2rem)] min-w-0 flex-col overflow-hidden rounded-3xl border border-[#2C1F1A]/10 bg-[#F2EEE6]/80 shadow-[0_12px_34px_-30px_rgba(44,31,26,0.75)] lg:flex"
     >
       <div className="shrink-0 border-b border-[#2C1F1A]/10 p-3">
-        <div className="mb-3 flex items-center justify-between px-1">
+        <div className="mb-3 px-1">
           <h2 className="font-display text-xl">Messages</h2>
-          <Link href="/messages" className="text-sm text-neutral-600 underline-offset-4 hover:underline">Open inbox</Link>
         </div>
         <MessageInboxControls
           tab={tab}

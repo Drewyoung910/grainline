@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { publicSellerShopPath } from "@/lib/publicPaths";
+import { ChevronDown } from "@/components/icons";
 
 export default function SortSelect({
   currentSort,
@@ -29,16 +30,22 @@ export default function SortSelect({
   };
 
   return (
-    <select
-      value={currentSort}
-      onChange={onChange}
-      className="h-9 shrink-0 rounded-full border border-neutral-200 bg-white px-3 pr-8 text-sm font-medium text-neutral-700 transition hover:bg-neutral-50"
-      aria-label="Sort listings"
-    >
-      <option value="newest">Newest</option>
-      <option value="price_asc">Price: Low to High</option>
-      <option value="price_desc">Price: High to Low</option>
-      <option value="popular">Most Popular</option>
-    </select>
+    <span className="relative shrink-0">
+      <select
+        value={currentSort}
+        onChange={onChange}
+        className="h-9 appearance-none rounded-full border border-neutral-200 bg-white py-0 pl-3 pr-9 text-sm font-medium text-neutral-700 transition hover:bg-neutral-50"
+        aria-label="Sort listings"
+      >
+        <option value="newest">Newest</option>
+        <option value="price_asc">Price: Low to High</option>
+        <option value="price_desc">Price: High to Low</option>
+        <option value="popular">Most Popular</option>
+      </select>
+      <ChevronDown
+        size={15}
+        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500"
+      />
+    </span>
   );
 }

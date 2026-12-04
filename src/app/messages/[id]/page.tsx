@@ -377,13 +377,13 @@ export default async function ThreadPage({
   const messageComposerFormId = `message-composer-${convo.id}`;
 
   return (
-    <main className="min-h-[100svh] w-full max-w-full overflow-x-clip bg-[#F7F5F0]">
-      <div className="mx-auto w-full min-w-0 max-w-4xl px-0 py-0 sm:px-6 sm:py-6">
+    <main className="h-[calc(100dvh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-[#F7F5F0]">
+      <div className="mx-auto flex h-full w-full min-w-0 max-w-4xl flex-col px-0 py-0 sm:px-6 sm:py-6">
         {isParticipant && <MarkReadClient id={id} />}
 
         {/* Compact chat header — single row with all actions inline. Edge-to-edge
             on mobile, contained on desktop. */}
-        <header className="sticky top-0 z-10 bg-[#F7F5F0]/95 backdrop-blur-sm border-b border-neutral-200 px-4 sm:px-5 py-3 sm:rounded-t-2xl">
+        <header className="sticky top-0 z-10 shrink-0 bg-[#F7F5F0]/95 backdrop-blur-sm border-b border-neutral-200 px-4 sm:px-5 py-3 sm:rounded-t-2xl">
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href={isStaffReviewMode ? "/admin/reports" : "/messages"}
@@ -496,7 +496,7 @@ export default async function ThreadPage({
           )}
         </header>
 
-        <div className="min-w-0 space-y-4 px-0 pt-4 sm:px-5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 px-0 pt-4 sm:px-5">
           {otherUnavailableReason ? (
             <div className="mx-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:mx-0">
               {otherUnavailableReason}
@@ -567,7 +567,7 @@ export default async function ThreadPage({
           <ActionForm
             id={messageComposerFormId}
             action={sendMessage}
-            className="w-full min-w-0 max-w-full"
+            className="w-full min-w-0 max-w-full shrink-0"
           >
             <MessageComposer
               successEventFormId={messageComposerFormId}

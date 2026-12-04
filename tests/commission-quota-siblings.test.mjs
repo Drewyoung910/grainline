@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
+import * as customOrderRequestInput from "../src/lib/customOrderRequestInput.ts";
 import * as money from "../src/lib/money.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const common = (limiterCalls) => ({
   zod: { z },
+  "@/lib/customOrderRequestInput": customOrderRequestInput,
   "@/lib/money": money,
   "@/lib/sanitize": sanitize,
   "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-1" }) },
@@ -104,7 +106,10 @@ function loadCustomOrderRoute({ acceptsCustomOrders = true } = {}) {
   return { limiterCalls, route };
 }
 
-const validRequest = { sellerUserId: "maker-1", description: "A walnut desk" };
+const validRequest = {
+  sellerUserId: "maker-1",
+  description: "A walnut desk with drawers",
+};
 
 test("a refused custom-order request does not spend the daily quota", async () => {
   const cases = [
@@ -147,6 +152,6 @@ test("an over-limit attempt is refused before any account or seller lookup", asy
 test("an accepted custom-order request spends one quota token", async () => {
   const { limiterCalls, route } = loadCustomOrderRoute();
   const response = await route.POST({ body: validRequest });
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.deepEqual(limiterCalls, ["attempt", "custom-order-quota"]);
 });

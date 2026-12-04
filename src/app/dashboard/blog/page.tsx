@@ -214,7 +214,7 @@ async function DashboardBlogContent({
                     <BlogStatusButton
                       confirm="Unarchive this post?"
                       pendingLabel="Unarchiving…"
-                      className="inline-flex min-h-[30px] items-center justify-center rounded-md border border-amber-200 bg-white px-3 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50 pointer-coarse:min-h-11"
+                      className="btn btn-secondary btn-sm text-amber-800 pointer-coarse:min-h-11"
                     >
                       Unarchive
                     </BlogStatusButton>
@@ -224,7 +224,7 @@ async function DashboardBlogContent({
                     <BlogStatusButton
                       confirm="Archive this post?"
                       pendingLabel="Archiving…"
-                      className="inline-flex min-h-[30px] items-center justify-center rounded-md border border-amber-200 bg-white px-3 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50 pointer-coarse:min-h-11"
+                      className="btn btn-secondary btn-sm text-amber-800 pointer-coarse:min-h-11"
                     >
                       Archive
                     </BlogStatusButton>

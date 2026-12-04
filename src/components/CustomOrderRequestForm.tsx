@@ -3,6 +3,11 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { ChevronDown } from "@/components/icons";
+import {
+  CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH,
+  hasUsefulCustomOrderDescription,
+} from "@/lib/customOrderRequestInput";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { parseMoneyInputToCents } from "@/lib/money";
 
@@ -36,12 +41,14 @@ export default function CustomOrderRequestForm({
   const [submitting, setSubmitting] = React.useState(false);
   const [success, setSuccess] = React.useState(false);
   const [conversationId, setConversationId] = React.useState<string | null>(null);
+  const [description, setDescription] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const dialogRef = React.useRef<HTMLDivElement>(null);
   const successHeadingRef = React.useRef<HTMLHeadingElement>(null);
   const submittingRef = React.useRef(false);
   const dialogTitleId = React.useId();
   const descriptionId = React.useId();
+  const descriptionHelpId = React.useId();
   const dimensionsId = React.useId();
   const budgetId = React.useId();
   const timelineId = React.useId();
@@ -62,6 +69,12 @@ export default function CustomOrderRequestForm({
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!hasUsefulCustomOrderDescription(description)) {
+      setError(
+        `Please add at least ${CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH} characters so the maker has enough detail to respond.`,
+      );
+      return;
+    }
     submittingRef.current = true;
     setSubmitting(true);
     setError(null);
@@ -101,6 +114,8 @@ export default function CustomOrderRequestForm({
     if (submittingRef.current || submitting) return;
     setOpen(false);
     setSuccess(false);
+    setConversationId(null);
+    setDescription("");
     setError(null);
   }
 
@@ -212,12 +227,19 @@ export default function CustomOrderRequestForm({
                     <textarea
                       id={descriptionId}
                       name="description"
+                      value={description}
+                      onChange={(event) => setDescription(event.target.value)}
                       required
+                      minLength={CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH}
                       maxLength={500}
+                      aria-describedby={descriptionHelpId}
                       rows={3}
                       placeholder="Describe what you'd like — wood type, style, purpose…"
                       className="w-full resize-none rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
                     />
+                    <p id={descriptionHelpId} className="mt-1 text-[11px] text-neutral-500">
+                      {description.trim().length}/500 characters · {CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH} minimum
+                    </p>
                   </div>
 
                   <div>
@@ -249,17 +271,23 @@ export default function CustomOrderRequestForm({
                     </div>
                     <div>
                       <label htmlFor={timelineId} className="block text-xs font-medium text-neutral-700 mb-1">Timeline</label>
-                      <select
-                        id={timelineId}
-                        name="timeline"
-                        className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
-                      >
-                        {TIMELINE_OPTIONS.map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="relative">
+                        <select
+                          id={timelineId}
+                          name="timeline"
+                          className="w-full appearance-none rounded-md border border-neutral-200 bg-white py-2 pl-3 pr-9 text-sm"
+                        >
+                          {TIMELINE_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          size={16}
+                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500"
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -279,7 +307,7 @@ export default function CustomOrderRequestForm({
                 <div className="shrink-0 flex gap-2 border-t border-stone-200/60 bg-[#EFEAE0] px-5 py-3">
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || !hasUsefulCustomOrderDescription(description)}
                     aria-describedby={error ? errorId : undefined}
                     className="btn btn-primary flex-1"
                   >

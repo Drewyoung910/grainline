@@ -834,6 +834,8 @@ export default function SearchBar({
   const activeOptionId = activeIndex >= 0 && options[activeIndex]
     ? `${searchListboxId}-${activeIndex}`
     : undefined;
+  const showRecommendationSkeleton = open && query.length === 0 && !popularLoaded && options.length === 0;
+  const showDropdown = options.length > 0 || showRecommendationSkeleton;
 
   return (
     <div
@@ -895,7 +897,7 @@ export default function SearchBar({
             role="combobox"
             aria-label="Search Grainline"
             aria-autocomplete="list"
-            aria-expanded={open && !closing && options.length > 0}
+            aria-expanded={open && !closing && showDropdown}
             aria-controls={searchListboxId}
             aria-activedescendant={activeOptionId}
             autoFocus={autoFocus}
@@ -922,11 +924,11 @@ export default function SearchBar({
         </div>
       </form>
 
-      {options.length > 0 && (
+      {showDropdown && (
         <ul
           id={searchListboxId}
           role="listbox"
-          aria-busy={waitingForResults || undefined}
+          aria-busy={showRecommendationSkeleton || waitingForResults || undefined}
           onMouseLeave={() => setActiveIndex(-1)}
           // Scrollable, so browsers would make it a Tab stop; arrow keys on
           // the input drive it instead.
@@ -935,6 +937,24 @@ export default function SearchBar({
             closing ? "animate-search-pop-out pointer-events-none" : "animate-search-pop-in"
           }`}
         >
+          {showRecommendationSkeleton && (
+            <li role="presentation" className="px-2 pb-2 pt-1.5">
+              <span className="sr-only" role="status">Loading search suggestions</span>
+              <div aria-hidden="true" className="space-y-1.5">
+                <div className="h-3 w-28 animate-pulse rounded bg-[#EFEAE0] motion-reduce:animate-none" />
+                {Array.from({ length: 4 }).map((_, index) => (
+                  <div
+                    key={index}
+                    className="search-option-in flex min-h-11 items-center gap-3 rounded-xl px-1.5"
+                    style={{ "--search-option-index": index } as React.CSSProperties}
+                  >
+                    <div className="size-8 shrink-0 animate-pulse rounded-full bg-[#EFEAE0] motion-reduce:animate-none" />
+                    <div className={`h-3.5 animate-pulse rounded bg-[#EFEAE0] motion-reduce:animate-none ${index % 2 === 0 ? "w-2/3" : "w-1/2"}`} />
+                  </div>
+                ))}
+              </div>
+            </li>
+          )}
           {options.map((option, index) => (
             <React.Fragment key={option.key}>
               {option.section !== "Search"

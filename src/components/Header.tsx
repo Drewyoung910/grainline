@@ -11,7 +11,7 @@ import SearchBar from "@/components/SearchBar";
 import SearchParamsListener from "@/components/SearchParamsListener";
 import NotificationBell from "@/components/NotificationBell";
 import UserAvatarMenu from "@/components/UserAvatarMenu";
-import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, Edit, Wrench } from "@/components/icons";
+import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, Edit, Hammer } from "@/components/icons";
 import { anonymousCartCount } from "@/lib/anonymousCart";
 import { subscribeCartUpdated } from "@/lib/cartEvents";
 import { clearSignedOutLocalAccountState } from "@/lib/localAccountState";
@@ -466,7 +466,7 @@ export default function Header() {
     "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
   const navLinkClass = (href: string) => {
     const current = pathname === href || pathname.startsWith(`${href}/`);
-    return `relative py-1 text-[15px] font-medium text-current after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 ${
+    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[scale] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 motion-safe:active:scale-[0.96] ${
       current ? "after:scale-x-100" : "after:scale-x-0"
     }`;
   };
@@ -527,12 +527,12 @@ export default function Header() {
         </Link>
 
         {/* ── Desktop (lg+): search, nav, tools ─────────────────────────── */}
-        <div className="hidden min-w-0 flex-1 items-center gap-4 lg:flex xl:gap-6">
+        <div className="hidden min-w-0 flex-1 items-center gap-5 lg:flex xl:gap-7">
           <span data-header-search-slot className="flex min-w-[240px] max-w-[820px] flex-1">
             <SearchBar tone={clear ? "glass" : "solid"} />
           </span>
 
-          <div data-header-nav className="flex shrink-0 items-center gap-5 xl:gap-6">
+          <div data-header-nav className="flex shrink-0 items-center gap-4 xl:gap-5">
             <Link href="/browse" aria-current={navLinkCurrent("/browse")} className={navLinkClass("/browse")}>
               Browse
             </Link>
@@ -544,7 +544,7 @@ export default function Header() {
             </Link>
           </div>
 
-          <div data-header-actions className="ml-auto flex shrink-0 items-center gap-1">
+          <div data-header-actions className="ml-auto flex shrink-0 items-center gap-1.5">
             {/* Reserve both signed-in action cells before Clerk resolves so
                 the search and cart never jump when the icons appear. */}
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center">
@@ -777,7 +777,7 @@ export default function Header() {
                   className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
                   onClick={() => closeDrawer()}
                 >
-                  <Wrench size={18} className={drawerIconText} />
+                  <Hammer size={18} className={drawerIconText} />
                   Commission Room
                 </Link>
 

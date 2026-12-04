@@ -386,7 +386,7 @@ describe("post-launch UI follow-ups", () => {
     // Search grows to the reviewed 820px cap, the text nav follows it, and
     // the tools sit at the far right without an oversized avatar gap.
     assert.match(header, /data-header-search-slot className="flex min-w-\[240px\] max-w-\[820px\] flex-1"/);
-    assert.match(header, /data-header-actions className="ml-auto flex shrink-0 items-center gap-1"/);
+    assert.match(header, /data-header-actions className="ml-auto flex shrink-0 items-center gap-1\.5"/);
   });
 
   it("keeps metro SEO page widths matched to their content density", () => {
@@ -579,8 +579,8 @@ describe("post-launch UI follow-ups", () => {
     assert.match(homepage, /followStates\.filter\(\(state\) => state\.following\)\.map\(\(state\) => state\.sellerProfileId\)/);
     assert.match(homepage, /getCachedPublicSellerStats\(featuredMakers\[0\]\.maker\.id\)/);
     assert.match(homepage, /<h2 className="font-display text-2xl font-semibold sm:text-3xl">In the Workshop<\/h2>/);
-    assert.match(homepage, /href=\{publicSellerPath\(spotlight\.id, spotlight\.displayName\)\}[\s\S]*Visit the Workshop →/);
-    assert.match(homepage, /hover:underline[\s\S]*Visit the Workshop →/);
+    assert.match(homepage, /href=\{publicSellerPath\(spotlight\.id, spotlight\.displayName\)\}[\s\S]*Visit the Workshop[\s\S]*group-hover:translate-x-\[3px\][^>]*>→<\/span>/);
+    assert.match(homepage, /hover:underline[\s\S]*Visit the Workshop/);
     assert.match(homepage, /meDbId !== spotlight\.userId && \(/);
     assert.match(homepage, /initialFollowing=\{featuredFollowing\.has\(spotlight\.id\)\}/);
     assert.match(homepage, /initialCount=\{featuredFollowerCounts\.get\(spotlight\.id\) \?\? 0\}/);

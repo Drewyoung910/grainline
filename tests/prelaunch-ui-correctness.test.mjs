@@ -54,7 +54,8 @@ describe("pre-launch UI correctness guardrails", () => {
     assert.match(form, /useDialogFocus\(open, dialogRef, handleClose\)/);
     assert.match(form, /if \(e\.target === e\.currentTarget\) handleClose\(\)/);
     assert.equal((form.match(/onClick=\{handleClose\}/g) ?? []).length, 3);
-    assert.equal((form.match(/disabled=\{submitting\}/g) ?? []).length, 3);
+    assert.equal((form.match(/disabled=\{submitting\}/g) ?? []).length, 2);
+    assert.match(form, /disabled=\{submitting \|\| !hasUsefulCustomOrderDescription\(description\)\}/);
     assert.match(form, /aria-busy=\{submitting\}/);
     assert.match(form, /Sending your custom order request\. This dialog will remain open until it finishes\./);
     assert.match(form, /Sending request; close unavailable/);

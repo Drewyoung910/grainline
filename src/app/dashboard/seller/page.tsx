@@ -9,6 +9,8 @@ import VacationModeForm from "./VacationModeForm";
 import BroadcastComposer from "@/components/BroadcastComposer";
 import SellerShipFromAddressFields from "@/components/SellerShipFromAddressFields";
 import ActionForm from "@/components/ActionForm";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
+import SegmentedControl from "@/components/SegmentedControl";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -52,6 +54,7 @@ import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
 const MAX_SELLER_SHIPPING_MONEY_CENTS = 500_000; // $5,000
 const MAX_DEFAULT_PACKAGE_DIMENSION_IN = 240;
 const MAX_DEFAULT_PACKAGE_WEIGHT_LB = 500;
+type SellerSettingsSection = "operations" | "shipping" | "notifications" | "updates";
 
 const inputClass =
   "w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm";
@@ -231,7 +234,11 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
 export default async function SellerSettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ stripe_return?: string | string[]; onboarded?: string | string[] }>;
+  searchParams: Promise<{
+    stripe_return?: string | string[];
+    onboarded?: string | string[];
+    section?: string | string[];
+  }>;
 }) {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/seller");
@@ -257,6 +264,12 @@ export default async function SellerSettingsPage({
   ]);
 
   const stripeParams = await searchParams;
+  const rawSection = Array.isArray(stripeParams.section) ? stripeParams.section[0] : stripeParams.section;
+  const section: SellerSettingsSection = rawSection === "shipping"
+    || rawSection === "notifications"
+    || rawSection === "updates"
+    ? rawSection
+    : "operations";
   let currentRow = row;
   if ((stripeParams.stripe_return != null || stripeParams.onboarded != null) && currentRow?.stripeAccountId) {
     try {
@@ -291,10 +304,29 @@ export default async function SellerSettingsPage({
 
   return (
     <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-8">
-      <h1 className="font-display page-title">Shop Settings</h1>
+      <header>
+        <h1 className="font-display page-title">Shop settings</h1>
+        <p className="mt-1 text-sm text-neutral-500">Manage the practical side of your workshop without hunting through one long form.</p>
+        <ScrollFadeRow className="mt-5 overflow-x-auto pb-1">
+          <SegmentedControl
+            label="Shop settings section"
+            size="sm"
+            value={section}
+            className="shrink-0"
+            options={[
+              { value: "operations", label: "Operations", href: "/dashboard/seller?section=operations" },
+              { value: "shipping", label: "Shipping & pickup", href: "/dashboard/seller?section=shipping" },
+              { value: "notifications", label: "Notifications", href: "/dashboard/seller?section=notifications" },
+              { value: "updates", label: "Shop updates", href: "/dashboard/seller?section=updates" },
+            ]}
+          />
+        </ScrollFadeRow>
+      </header>
 
-      {/* Payouts & Banking */}
-      <section className="card-section p-6 space-y-3">
+      {section === "operations" && (
+        <>
+          {/* Payouts & Banking */}
+          <section className="card-section p-6 space-y-3">
         <h2 className="font-display text-xl font-semibold">Payouts & Banking</h2>
         <p className="text-sm text-neutral-500">
           View your balance, payout history, and update your bank account in your Stripe dashboard.
@@ -344,17 +376,20 @@ export default async function SellerSettingsPage({
             <StripeConnectButton />
           </div>
         )}
-      </section>
+          </section>
 
-      {/* Vacation Mode */}
-      <VacationModeForm
-        sellerId={seller.id}
-        vacationMode={currentRow?.vacationMode ?? false}
-        vacationReturnDate={currentRow?.vacationReturnDate ?? null}
-        vacationMessage={currentRow?.vacationMessage ?? null}
-      />
+          {/* Vacation Mode */}
+          <VacationModeForm
+            sellerId={seller.id}
+            vacationMode={currentRow?.vacationMode ?? false}
+            vacationReturnDate={currentRow?.vacationReturnDate ?? null}
+            vacationMessage={currentRow?.vacationMessage ?? null}
+          />
+        </>
+      )}
 
-      <ActionForm action={updateSellerProfile} preserveOnError className="card-section space-y-6 p-6">
+      {section === "shipping" && (
+        <ActionForm action={updateSellerProfile} preserveOnError className="card-section space-y-6 p-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="seller-city" className="block text-sm font-medium text-neutral-700 mb-1">City</label>
@@ -579,10 +614,12 @@ export default async function SellerSettingsPage({
         <button type="submit" className="btn btn-primary">
           Save settings
         </button>
-      </ActionForm>
+        </ActionForm>
+      )}
 
       {/* Shop Notifications */}
-      <section className="card-section p-6 space-y-4">
+      {section === "notifications" && (
+        <section className="card-section p-6 space-y-4">
         <div>
           <h2 className="text-lg font-semibold font-display">Shop Notifications</h2>
           <p className="text-sm text-neutral-500 mt-1">Notifications about your shop and listings.</p>
@@ -644,10 +681,12 @@ export default async function SellerSettingsPage({
             We always try to send new-order, case, and refund emails. You can&apos;t turn them off.
           </p>
         </div>
-      </section>
+        </section>
+      )}
 
       {/* Shop Updates / Broadcasts */}
-      <section id="shop-updates" className="card-section p-6 space-y-4">
+      {section === "updates" && (
+        <section id="shop-updates" className="card-section p-6 space-y-4">
         <div>
           <h2 className="text-lg font-semibold">Shop Updates</h2>
           <p className="text-sm text-neutral-500 mt-1">
@@ -659,13 +698,14 @@ export default async function SellerSettingsPage({
           followerCount={followerCount}
           disabledReason={
             !currentRow?.chargesEnabled
-              ? "Connect Stripe payouts above to send shop updates to your followers."
+              ? "Connect Stripe payouts under Operations to send shop updates to your followers."
               : currentRow.vacationMode
-                ? "Shop updates are paused while vacation mode is on. Turn off vacation mode above to send one."
+                ? "Shop updates are paused while vacation mode is on. Turn it off under Operations to send one."
                 : null
           }
         />
-      </section>
+        </section>
+      )}
     </main>
   );
 }

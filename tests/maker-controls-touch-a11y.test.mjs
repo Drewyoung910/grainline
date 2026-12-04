@@ -68,14 +68,17 @@ describe("maker dashboard control sizing and state announcements (#1245, #1247, 
 
   it("fits analytics totals at phone width and exposes toggle state", () => {
     const page = source("src/app/dashboard/analytics/page.tsx");
+    const segmentedControl = source("src/components/SegmentedControl.tsx");
 
     const overview = page.slice(page.indexOf("Section A: Overview"), page.indexOf("Section B: Engagement"));
     assert.equal(overview.match(/className="card-section min-w-0 p-4 sm:p-5"/g)?.length, 4);
     assert.equal(overview.match(/className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl"/g)?.length, 4);
     assert.doesNotMatch(overview, /text-2xl font-bold"/);
 
-    assert.match(page, /aria-pressed=\{range === r\.key\}/);
-    assert.match(page, /aria-pressed=\{metric === m\.key\}/);
+    assert.match(page, /label="Analytics date range"[\s\S]*value=\{range\}/);
+    assert.match(page, /label="Chart metric"[\s\S]*value=\{metric\}/);
+    assert.match(segmentedControl, /role=\{linkMode \? "group" : "radiogroup"\}/);
+    assert.match(segmentedControl, /role="radio"[\s\S]*aria-checked=\{selected\}/);
     assert.doesNotMatch(page, /reviewCount\} reviews\)/);
     assert.match(page, /reviewCount\} review\$\{data\.guildMetrics\.reviewCount === 1 \? "" : "s"\}\)/);
   });

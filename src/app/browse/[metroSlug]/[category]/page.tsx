@@ -19,6 +19,7 @@ import { formatCityState } from "@/lib/locationDisplay";
 import { sellerPublicListingCards } from "@/lib/sellerProfilePublicAccess";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
 
 const BASE_URL = "https://thegrainline.com";
 
@@ -178,7 +179,7 @@ export default async function BrowseMetroCategoryPage({
       </p>
 
       {/* Category tabs */}
-      <div className="scrollbar-hidden flex overflow-x-auto gap-2 pb-2 mb-6">
+      <ScrollFadeRow className="mb-6 flex gap-2 overflow-x-auto pb-2">
         <Link
           href={`/browse/${metroSlug}`}
           className="flex-none whitespace-nowrap rounded-full bg-[#EFEAE0] px-4 py-1.5 text-sm font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors"
@@ -198,7 +199,7 @@ export default async function BrowseMetroCategoryPage({
             {CATEGORY_LABELS[cat]}
           </Link>
         ))}
-      </div>
+      </ScrollFadeRow>
 
       {listingCount === 0 ? (
         <div className="card-section p-8 text-center">

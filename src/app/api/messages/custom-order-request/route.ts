@@ -17,6 +17,7 @@ import { z } from "zod";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { createCustomOrderRequestMessage } from "@/lib/customOrderRequestAccess";
+import { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH } from "@/lib/customOrderRequestInput";
 import { userClerkActor } from "@/lib/userIdentityAccess";
 import { userEmailDeliveryRecipient } from "@/lib/userEmailDeliveryAccess";
 import { userCustomOrderSellerState } from "@/lib/userRelationshipAccess";
@@ -27,7 +28,7 @@ const BudgetInputSchema = z.union([z.string().max(20), z.number().finite()]);
 
 const CustomOrderRequestSchema = z.object({
   sellerUserId: z.string().min(1),
-  description: z.string().min(1).max(500),
+  description: z.string().trim().min(CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH).max(500),
   dimensions: z.string().max(200).optional().nullable(),
   budget: BudgetInputSchema.optional().nullable(),
   timeline: z.enum(["no_rush", "2_months", "1_month", "2_weeks"]).optional().nullable(),

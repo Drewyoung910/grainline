@@ -44,9 +44,10 @@ describe("message skeleton colors", () => {
       /rounded-lg border border-stone-200\/60 bg-\[#EFEAE0\] p-3/,
     );
     assert.match(composer, /sticky bottom-0[\s\S]*bg-\[#EFEAE0\]/);
-    assert.match(fallback, /sticky bottom-0[\s\S]*bg-\[#EFEAE0\]/);
+    assert.match(fallback, /max-w-full shrink-0[^\n]*bg-\[#EFEAE0\]/);
+    assert.doesNotMatch(fallback, /sticky bottom-0/);
     assert.match(fallback, /h-10 flex-1 rounded-2xl bg-\[#F7F5F0\] animate-pulse/);
     assert.match(fallback, /h-10 w-20 rounded-full bg-\[#2C1F1A\]\/40 animate-pulse/);
-    assert.doesNotMatch(fallback, /sticky bottom-0[^\n]*bg-white/);
+    assert.doesNotMatch(fallback, /max-w-full shrink-0[^\n]*bg-white/);
   });
 });

@@ -261,9 +261,15 @@ describe("workspace sidebar", async () => {
     }
   });
 
-  it("leaves focused flows and public pages alone", () => {
-    for (const path of ["/dashboard/onboarding", "/dashboard/listings/new", "/dashboard/listings/custom", "/dashboard/listings/abc/edit", "/dashboard/blog/new", "/dashboard/blog/abc/edit", "/account/deleted", "/", "/messages", "/dashboardish", "/accounting"]) {
+  it("leaves setup, blog editors, deleted accounts, and public pages alone", () => {
+    for (const path of ["/dashboard/onboarding", "/dashboard/blog/new", "/dashboard/blog/abc/edit", "/account/deleted", "/", "/messages", "/dashboardish", "/accounting"]) {
       assert.equal(workspaceKindForPath(path), null, path);
+    }
+  });
+
+  it("keeps listing creation and editing inside the Workshop frame", () => {
+    for (const path of ["/dashboard/listings/new", "/dashboard/listings/custom", "/dashboard/listings/abc/edit"]) {
+      assert.equal(workspaceKindForPath(path), "workshop", path);
     }
   });
 

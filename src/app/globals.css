@@ -161,7 +161,10 @@
     cursor: default;
   }
   &[aria-busy="true"] {
-    cursor: wait;
+    /* Optimistic controls already show their new state immediately. The
+       macOS wait cursor looks like a stray blue spinner beside the pointer
+       and adds no useful progress information. */
+    cursor: default;
   }
   @media (prefers-reduced-motion: no-preference) {
     &:active {

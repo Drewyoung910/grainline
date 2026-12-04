@@ -242,6 +242,12 @@ export const Plus = icon(<>
   <line x1="5" y1="12" x2="19" y2="12" />
 </>);
 
+export const MoreHorizontal = icon(<>
+  <circle cx="5" cy="12" r="1" fill="currentColor" stroke="none" />
+  <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
+  <circle cx="19" cy="12" r="1" fill="currentColor" stroke="none" />
+</>);
+
 export const Trash = icon(<>
   <polyline points="3 6 5 6 21 6" />
   <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />

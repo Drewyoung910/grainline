@@ -30,12 +30,12 @@ export type WorkspaceCounts = Readonly<{
   notifications?: number | null;
 }>;
 
-// Long forms keep the whole screen, so a stray click can't lose a draft, and
-// setup has its own wizard. A deleted account's closing page has no account.
+// Setup has its own wizard. A deleted account's closing page has no account.
+// Listing forms stay inside the Workshop shell so makers do not lose their
+// place in the product; draft-loss protection belongs to the form, not to
+// removing the site's navigation.
 const NO_SHELL_PATHS: readonly RegExp[] = [
   /^\/dashboard\/onboarding(\/|$)/,
-  /^\/dashboard\/listings\/(new|custom)(\/|$)/,
-  /^\/dashboard\/listings\/[^/]+\/edit(\/|$)/,
   /^\/dashboard\/blog\/new(\/|$)/,
   /^\/dashboard\/blog\/[^/]+\/edit(\/|$)/,
   /^\/account\/deleted(\/|$)/,
@@ -79,7 +79,7 @@ export function workshopNavGroups(input: { counts?: WorkspaceCounts; guildLabel?
       label: "Grow",
       items: [
         { href: "/dashboard/analytics", label: "Analytics", icon: "chart" },
-        { href: "/dashboard/seller#shop-updates", label: "Shop updates", icon: "rss", anchorOnly: true },
+        { href: "/dashboard/seller?section=updates", label: "Shop updates", icon: "rss", anchorOnly: true },
         { href: "/dashboard/blog", label: "Blog", icon: "edit" },
         { href: "/dashboard/verification", label: input.guildLabel || "Guild", icon: "shield" },
       ],
