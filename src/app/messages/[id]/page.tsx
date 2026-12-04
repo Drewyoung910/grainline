@@ -21,6 +21,7 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 import Link from "next/link";
 import ThreadCustomOrderButton from "@/components/ThreadCustomOrderButton";
 import BlockReportButton from "@/components/BlockReportButton";
+import MessageThreadBackLink from "@/components/MessageThreadBackLink";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { messagingUnavailableReason } from "@/lib/messageRecipientState";
 import { sanitizeText, truncateText } from "@/lib/sanitize";
@@ -52,7 +53,7 @@ export default async function ThreadPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ listing?: string }>;
+  searchParams: Promise<{ listing?: string; returnTo?: string }>;
 }) {
   const [{ id }, { listing: requestedListingParam }] = await Promise.all([params, searchParams]);
 
@@ -385,14 +386,7 @@ export default async function ThreadPage({
             on mobile, contained on desktop. */}
         <header className="sticky top-0 z-10 shrink-0 bg-[#F7F5F0]/95 backdrop-blur-sm border-b border-neutral-200 px-4 sm:px-5 py-3 sm:rounded-t-2xl">
           <div className="flex items-center gap-3 min-w-0">
-            <Link
-              href={isStaffReviewMode ? "/admin/reports" : "/messages"}
-              className="shrink-0 inline-flex items-center gap-1 text-sm text-neutral-600 hover:text-neutral-900"
-              aria-label={isStaffReviewMode ? "Back to reports" : "Back to inbox"}
-            >
-              <span aria-hidden="true" className="text-base">←</span>
-              <span className="hidden sm:inline">{isStaffReviewMode ? "Reports" : "Inbox"}</span>
-            </Link>
+            <MessageThreadBackLink staffReview={isStaffReviewMode} />
 
             {sellerProfileHref ? (
               <Link

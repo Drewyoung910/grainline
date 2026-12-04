@@ -3,8 +3,9 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import MessageInboxControls, { type MessageInboxTab } from "@/components/MessageInboxControls";
+import MessageInboxControls, { messageInboxHref, type MessageInboxTab } from "@/components/MessageInboxControls";
 import ConversationListItem from "@/components/ConversationListItem";
+import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
 
 type RailConversation = {
   id: string;
@@ -46,13 +47,26 @@ export default function ConversationRail() {
   const [hasMore, setHasMore] = React.useState(false);
   const [tab, setTab] = React.useState<MessageInboxTab>("inbox");
   const [query, setQuery] = React.useState("");
+  const [inboxReturnPath, setInboxReturnPath] = React.useState("/messages");
+  const [contextReady, setContextReady] = React.useState(false);
   const [unreadTotal, setUnreadTotal] = React.useState(0);
   const [awaitingReplyTotal, setAwaitingReplyTotal] = React.useState(0);
   const [awaitingReplyMore, setAwaitingReplyMore] = React.useState(false);
   const controllerRef = React.useRef<AbortController | null>(null);
 
+  React.useLayoutEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const returnPath = messageInboxReturnPath(params.get("returnTo"));
+    const returnUrl = new URL(returnPath, window.location.origin);
+    const nextTab = returnUrl.searchParams.get("tab");
+    setTab(nextTab === "unread" || nextTab === "sent" || nextTab === "archived" ? nextTab : "inbox");
+    setQuery(returnUrl.searchParams.get("q") ?? "");
+    setInboxReturnPath(returnPath);
+    setContextReady(true);
+  }, [pathname]);
+
   const load = React.useCallback(async () => {
-    if (!window.matchMedia(DESKTOP).matches) return;
+    if (!contextReady || !window.matchMedia(DESKTOP).matches) return;
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -60,6 +74,13 @@ export default function ConversationRail() {
       const params = new URLSearchParams();
       if (tab !== "inbox") params.set("tab", tab);
       if (query.trim()) params.set("q", query.trim());
+      const returnUrl = new URL(inboxReturnPath, window.location.origin);
+      const before = returnUrl.searchParams.get("before");
+      const beforeId = returnUrl.searchParams.get("beforeId");
+      if (before && beforeId) {
+        params.set("before", before);
+        params.set("beforeId", beforeId);
+      }
       const suffix = params.toString();
       const res = await fetch(`/api/messages/inbox${suffix ? `?${suffix}` : ""}`, { cache: "no-store", signal: controller.signal });
       if (!res.ok) throw new Error(`Inbox failed (${res.status})`);
@@ -81,7 +102,7 @@ export default function ConversationRail() {
       // Keep whatever is already on screen; the thread itself still works.
       if (!controller.signal.aborted) setFailed(true);
     }
-  }, [query, tab]);
+  }, [contextReady, inboxReturnPath, query, tab]);
 
   React.useEffect(() => {
     const delay = query ? 220 : 0;
@@ -111,6 +132,21 @@ export default function ConversationRail() {
   }, [load]);
 
   const currentId = pathname.split("/")[2] ?? null;
+  const replaceInboxReturnPath = (nextPath: string) => {
+    setInboxReturnPath(nextPath);
+    const url = new URL(window.location.href);
+    if (nextPath === "/messages") url.searchParams.delete("returnTo");
+    else url.searchParams.set("returnTo", nextPath);
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  };
+  const changeTab = (nextTab: MessageInboxTab) => {
+    setTab(nextTab);
+    replaceInboxReturnPath(messageInboxHref(nextTab, query));
+  };
+  const changeQuery = (nextQuery: string) => {
+    setQuery(nextQuery);
+    replaceInboxReturnPath(messageInboxHref(tab, nextQuery));
+  };
   return (
     <aside
       aria-label="Conversations"
@@ -127,8 +163,8 @@ export default function ConversationRail() {
           awaitingReplyTotal={awaitingReplyTotal}
           awaitingReplyMore={awaitingReplyMore}
           compact
-          onTabChange={setTab}
-          onQueryChange={setQuery}
+          onTabChange={changeTab}
+          onQueryChange={changeQuery}
         />
       </div>
       <div className="min-h-0 overflow-y-auto overscroll-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -180,6 +216,7 @@ export default function ConversationRail() {
                 unreadCount={conversation.unreadCount}
                 current={current}
                 archived={tab === "archived"}
+                inboxReturnPath={inboxReturnPath}
               />
             );
           })}
@@ -187,7 +224,7 @@ export default function ConversationRail() {
       )}
       {hasMore && (
         <div className="px-2.5 pb-2 pt-3 text-center">
-          <Link href="/messages" className="text-sm font-medium text-neutral-700 underline-offset-4 hover:underline">
+          <Link href={inboxReturnPath} className="text-sm font-medium text-neutral-700 underline-offset-4 hover:underline">
             Older conversations
           </Link>
         </div>

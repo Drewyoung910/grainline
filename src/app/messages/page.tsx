@@ -146,6 +146,15 @@ async function MessagesInbox({
         return `/messages?${params.toString()}`;
       })()
     : null;
+  const currentInboxParams = new URLSearchParams();
+  if (tab !== "inbox") currentInboxParams.set("tab", tab);
+  if (q) currentInboxParams.set("q", q);
+  if (pageCursor?.id) {
+    currentInboxParams.set("before", String(pageCursor.createdAt.getTime()));
+    currentInboxParams.set("beforeId", pageCursor.id);
+  }
+  const currentInboxSuffix = currentInboxParams.toString();
+  const currentInboxPath = currentInboxSuffix ? `/messages?${currentInboxSuffix}` : "/messages";
 
   return (
     <main className="mx-auto max-w-4xl p-4 sm:p-8 lg:grid lg:max-w-[1280px] lg:grid-cols-[400px_minmax(0,1fr)] lg:items-start lg:gap-8 lg:px-6">
@@ -201,6 +210,7 @@ async function MessagesInbox({
                 unreadCount={unreadCount}
                 archived={tab === "archived"}
                 contextThumb={ctxThumb}
+                inboxReturnPath={currentInboxPath}
               />
             );
           })}

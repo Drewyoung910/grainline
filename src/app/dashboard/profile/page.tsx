@@ -430,11 +430,14 @@ export default async function ProfilePage({
       </div>
 
       <p className="text-sm text-neutral-600">
-        Photos and text below are kept when you press Save profile, at the end of the form. FAQs and featured
-        listings save right away.
+        Photos and text below are kept when you press Save profile. FAQs and featured listings save right away.
       </p>
 
-      <ActionForm action={updateSellerProfile} preserveOnError className="space-y-6">
+      <ActionForm
+        action={updateSellerProfile}
+        preserveOnError
+        className="space-y-6 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:pb-0"
+      >
         {/* ── A. Shop Identity ─────────────────────────────────────────────── */}
         <section className="card-section space-y-4 p-6">
           <h2 className="border-b border-neutral-100 pb-2 text-lg font-semibold font-display">Shop Identity</h2>
@@ -734,10 +737,10 @@ export default async function ProfilePage({
           </div>
         </section>
 
-        <div>
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#2C1F1A]/10 bg-[#F7F5F0]/95 px-4 py-3 shadow-[0_-10px_24px_-20px_rgba(44,31,26,0.7)] backdrop-blur-md [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:static sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:shadow-none sm:backdrop-blur-none">
           <button
             type="submit"
-            className={primaryButtonClass}
+            className={`${primaryButtonClass} w-full sm:w-auto`}
           >
             Save profile
           </button>

@@ -100,10 +100,14 @@ function parseStaffCursor(input: {
   return Number.isNaN(at.getTime()) ? null : { queue, at, id: input.cursorId };
 }
 
+function staffQueueFragment(queue: StaffQueueKey) {
+  return `verification-${queue}`;
+}
+
 function staffPageHref(queue: StaffQueueKey, at: Date | null, id: string) {
   const params = new URLSearchParams({ queue, cursorId: id });
   if (at) params.set("cursorAt", at.toISOString());
-  return `/admin/verification?${params.toString()}`;
+  return `/admin/verification?${params.toString()}#${staffQueueFragment(queue)}`;
 }
 
 function StaffPager({
@@ -123,7 +127,10 @@ function StaffPager({
   return (
     <div className="flex items-center gap-3 pt-2 text-sm">
       {cursor?.queue === queue && (
-        <Link className="underline text-neutral-600 hover:text-neutral-900" href="/admin/verification">
+        <Link
+          className="underline text-neutral-600 hover:text-neutral-900"
+          href={`/admin/verification#${staffQueueFragment(queue)}`}
+        >
           Back to first 50
         </Link>
       )}
@@ -917,7 +924,7 @@ export default async function AdminVerificationPage({
       </section>
 
       {/* ── Guild Member Applications ── */}
-      <section className="space-y-4">
+      <section id={staffQueueFragment("member-pending")} className="scroll-mt-[calc(var(--site-header-offset)+4rem)] space-y-4 md:scroll-mt-[calc(var(--site-header-offset)+0.75rem)]">
         <h2 className="text-lg font-semibold border-b border-neutral-100 pb-2">
           Guild Member Applications{" "}
           <span className="text-sm font-normal text-neutral-500">({memberPendingCount} pending)</span>
@@ -1055,7 +1062,7 @@ export default async function AdminVerificationPage({
       </section>
 
       {/* ── Guild Master Applications ── */}
-      <section className="space-y-4">
+      <section id={staffQueueFragment("master-pending")} className="scroll-mt-[calc(var(--site-header-offset)+4rem)] space-y-4 md:scroll-mt-[calc(var(--site-header-offset)+0.75rem)]">
         <h2 className="text-lg font-semibold border-b border-neutral-100 pb-2">
           Guild Master Applications{" "}
           <span className="text-sm font-normal text-neutral-500">({masterPendingCount} pending)</span>
@@ -1189,7 +1196,7 @@ export default async function AdminVerificationPage({
 
       {/* ── Active Guild Members (revocable) ── */}
       {memberActiveCount > 0 && (
-        <section className="space-y-4">
+        <section id={staffQueueFragment("member-active")} className="scroll-mt-[calc(var(--site-header-offset)+4rem)] space-y-4 md:scroll-mt-[calc(var(--site-header-offset)+0.75rem)]">
           <h2 className="text-lg font-semibold border-b border-neutral-100 pb-2 text-amber-800">
             Active Guild Members ({memberActiveCount})
           </h2>
@@ -1236,7 +1243,7 @@ export default async function AdminVerificationPage({
 
       {/* ── Active Guild Masters (revocable) ── */}
       {masterActiveCount > 0 && (
-        <section className="space-y-4">
+        <section id={staffQueueFragment("master-active")} className="scroll-mt-[calc(var(--site-header-offset)+4rem)] space-y-4 md:scroll-mt-[calc(var(--site-header-offset)+0.75rem)]">
           <h2 className="text-lg font-semibold border-b border-neutral-100 pb-2 text-indigo-800">
             Active Guild Masters ({masterActiveCount})
           </h2>
@@ -1282,7 +1289,7 @@ export default async function AdminVerificationPage({
       )}
       {/* ── Revoked Guild Members (reinstateable) ── */}
       {revokedMemberCount > 0 && (
-        <section className="space-y-4">
+        <section id={staffQueueFragment("revoked")} className="scroll-mt-[calc(var(--site-header-offset)+4rem)] space-y-4 md:scroll-mt-[calc(var(--site-header-offset)+0.75rem)]">
           <h2 className="text-lg font-semibold border-b border-neutral-100 pb-2 text-neutral-600">
             Revoked Guild Members ({revokedMemberCount})
           </h2>

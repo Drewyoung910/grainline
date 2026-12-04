@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { countActorUnreadMessages, listActorConversationInbox } from "@/lib/conversationMessageAuthority";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
+import { parseMessageCursor } from "@/lib/messageCursor";
 import { messageSearchQuery } from "@/lib/messageInputState";
 import { formatSnippet } from "@/lib/messageSnippet";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
@@ -11,7 +12,7 @@ import { messageInboxRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/r
 import { truncateText } from "@/lib/sanitize";
 import { sellerConversationParticipantCards } from "@/lib/sellerProfileParticipantAccess";
 
-const RAIL_CONVERSATIONS = 30;
+const RAIL_CONVERSATIONS = 50;
 const SNIPPET_LENGTH = 120;
 
 export async function GET(request: Request) {
@@ -36,12 +37,17 @@ export async function GET(request: Request) {
     ? rawTab
     : "inbox";
   const query = messageSearchQuery(url.searchParams.get("q"));
+  const cursor = parseMessageCursor(
+    url.searchParams.get("before"),
+    url.searchParams.get("beforeId"),
+    { requireId: true },
+  );
   const archived = tab === "archived";
   const [conversations, unreadTotal] = await Promise.all([
     listActorConversationInbox(me.id, {
       archived,
       query,
-      cursor: null,
+      cursor,
       limit: RAIL_CONVERSATIONS + 1,
     }),
     countActorUnreadMessages(me.id),
@@ -53,7 +59,7 @@ export async function GET(request: Request) {
       : conversations;
   const visibleConversations = tabConversations.slice(0, RAIL_CONVERSATIONS);
 
-  const summaryConversations = archived || query
+  const summaryConversations = archived || query || cursor
     ? await listActorConversationInbox(me.id, {
         archived: false,
         query: "",

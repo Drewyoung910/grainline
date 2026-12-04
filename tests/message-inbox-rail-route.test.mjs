@@ -24,7 +24,7 @@ function row(index, { unreadCount = 0, latestFromMe = false } = {}) {
   };
 }
 
-async function get(rows, totalUnread, search = "") {
+async function get(rows, totalUnread, search = "", optionsSeen = []) {
   const javascript = ts.transpileModule(readFileSync(routePath, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
@@ -32,10 +32,19 @@ async function get(rows, totalUnread, search = "") {
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-me" }) },
     "@/lib/apiAccountAccess": { accountAccessErrorResponse: () => null },
     "@/lib/conversationMessageAuthority": {
-      listActorConversationInbox: async () => rows,
+      listActorConversationInbox: async (_userId, options) => {
+        optionsSeen.push(options);
+        return rows;
+      },
       countActorUnreadMessages: async () => totalUnread,
     },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "me" }) },
+    "@/lib/messageCursor": {
+      parseMessageCursor: (timestamp, id, options = {}) => {
+        if (!timestamp || (options.requireId && !id)) return null;
+        return { createdAt: new Date(Number(timestamp)), id: id || null };
+      },
+    },
     "@/lib/messageInputState": { messageSearchQuery: (value) => value ?? "" },
     "@/lib/messageSnippet": { formatSnippet: (body) => body },
     "@/lib/privateResponse": { privateJson, privateResponse },
@@ -66,7 +75,7 @@ async function get(rows, totalUnread, search = "") {
 }
 
 test("the unread badge counts every conversation, not only the newest page", async () => {
-  const rows = Array.from({ length: 31 }, (_, index) => row(index));
+  const rows = Array.from({ length: 51 }, (_, index) => row(index));
   const body = await get(rows, 7, "?tab=unread");
   assert.equal(body.unreadTotal, 7);
   // None of the newest page is unread, and older pages may still be: the rail
@@ -81,8 +90,21 @@ test("the awaiting-reply count says when it stopped at the newest page", async (
   assert.equal(short.awaitingReplyMore, false);
 
   const long = await get(
-    Array.from({ length: 31 }, (_, index) => row(index, { latestFromMe: index === 0 })),
+    Array.from({ length: 51 }, (_, index) => row(index, { latestFromMe: index === 0 })),
     0,
   );
   assert.equal(long.awaitingReplyMore, true);
+});
+
+test("the rail stays on the full inbox page that opened the thread", async () => {
+  const optionsSeen = [];
+  await get(
+    [row(1)],
+    0,
+    "?before=1710000000000&beforeId=conversation-50",
+    optionsSeen,
+  );
+  assert.equal(optionsSeen[0].cursor.createdAt.getTime(), 1710000000000);
+  assert.equal(optionsSeen[0].cursor.id, "conversation-50");
+  assert.equal(optionsSeen[1].cursor, null);
 });

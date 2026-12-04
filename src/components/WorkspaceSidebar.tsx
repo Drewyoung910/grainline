@@ -143,10 +143,7 @@ export default function WorkspaceSidebar({
   return (
     <>
       {/* Phones and tablets */}
-      <nav
-        aria-label={navLabel}
-        className="-mx-4 pt-4 sm:-mx-6 lg:hidden"
-      >
+      <div className="-mx-4 pt-4 sm:-mx-6 lg:hidden">
         {/* Space is reserved so the links stay still while the name loads. */}
         <div className="flex min-h-[36px] items-center gap-2.5 px-4 pb-2 sm:px-6">
           {identity?.avatarUrl ? (
@@ -165,10 +162,15 @@ export default function WorkspaceSidebar({
           ) : null}
           {displayName && <p className="min-w-0 truncate text-sm font-medium text-neutral-900">{displayName}</p>}
         </div>
+      </div>
+      <nav
+        aria-label={navLabel}
+        className="sticky top-[var(--site-header-offset)] z-30 -mx-4 border-y border-[#2C1F1A]/10 bg-[#F7F5F0]/95 py-2 shadow-[0_8px_18px_-18px_rgba(44,31,26,0.65)] backdrop-blur-md sm:-mx-6 lg:hidden"
+      >
         <ScrollFadeRow
           scrollRef={phoneRowRef}
           directChildren
-          className="relative flex gap-2 overflow-x-auto px-4 pb-1 sm:px-6"
+          className="relative flex gap-2 overflow-x-auto px-4 sm:px-6"
         >
           {groups.flatMap((group) => group.items).map((item) => (
             <PhoneLink key={item.href} item={item} current={current === item.href} />

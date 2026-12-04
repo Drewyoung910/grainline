@@ -83,13 +83,15 @@ export default async function AdminUsersPage({
       )}
 
       {/* Search */}
-      <form method="get" className="flex gap-2">
+      <form method="get" className="flex min-w-0 flex-col gap-2 sm:flex-row">
+        <label htmlFor="admin-user-search" className="sr-only">Search users</label>
         <input
+          id="admin-user-search"
           name="q"
           defaultValue={q}
           maxLength={200}
           placeholder="Search by email or name..."
-          className="flex-1 border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-neutral-400"
+          className="min-w-0 w-full flex-1 border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-neutral-400"
         />
         <button
           type="submit"
@@ -108,7 +110,7 @@ export default async function AdminUsersPage({
       </form>
 
       {/* Users table */}
-      <div className="border border-neutral-200 bg-white overflow-x-auto">
+      <div className="relative overflow-x-auto rounded-xl border border-neutral-200 bg-white">
         <table className="w-full text-sm">
           <caption className="sr-only">Admin user management list</caption>
           <thead className="border-b border-neutral-200 bg-neutral-50">
@@ -117,17 +119,23 @@ export default async function AdminUsersPage({
               <th scope="col" className="text-left px-4 py-3 font-medium text-neutral-500">Role</th>
               <th scope="col" className="text-left px-4 py-3 font-medium text-neutral-500">Joined</th>
               <th scope="col" className="text-left px-4 py-3 font-medium text-neutral-500">Status</th>
-              <th scope="col" className="text-left px-4 py-3 font-medium text-neutral-500">Action</th>
+              <th scope="col" className="sticky right-0 bg-neutral-50 px-4 py-3 text-left font-medium text-neutral-500 shadow-[-1px_0_0_#e5e5e5]">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-100">
-            {users.map((u) => {
+            {users.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="px-4 py-10 text-center text-sm text-neutral-500">
+                  {q ? `No users match “${q}”.` : "No users found."}
+                </td>
+              </tr>
+            ) : users.map((u) => {
               const accountState = userStaffDirectoryAccountState(u);
               const deleted = isDeletedStaffDirectoryAccount(accountState);
               return (
                 <tr
                   key={u.id}
-                  className={deleted ? "bg-neutral-50" : u.banned ? "bg-red-50" : "hover:bg-neutral-50"}
+                  className={`group ${deleted ? "bg-neutral-50" : u.banned ? "bg-red-50" : "hover:bg-neutral-50"}`}
                 >
                   <td className="px-4 py-3">
                     <div className="font-medium">{u.name ?? "—"}</div>
@@ -181,7 +189,9 @@ export default async function AdminUsersPage({
                       <span className="text-xs text-green-700 font-medium">Active</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 space-y-1">
+                  <td className={`sticky right-0 space-y-1 px-4 py-3 shadow-[-1px_0_0_#e5e5e5] ${
+                    deleted ? "bg-neutral-50" : u.banned ? "bg-red-50" : "bg-white group-hover:bg-neutral-50"
+                  }`}>
                     {/* Unban fails or re-opens a shop nobody can sign in to, and the email
                         route refuses deleted and banned recipients, so deleted rows get no actions. */}
                     {deleted ? (
