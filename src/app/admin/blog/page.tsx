@@ -18,6 +18,7 @@ import { withDbUserContext } from "@/lib/dbUserContext";
 import { deleteBlogCommentNotificationServiceRows } from "@/lib/notificationServiceAccess";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { userStaffAdminLabels } from "@/lib/userStaffAccess";
+import DeleteCommentButton from "./DeleteCommentButton";
 
 async function requireAdmin() {
   const { userId } = await auth();
@@ -252,11 +253,7 @@ export default async function AdminBlogPage() {
                         Approve
                       </button>
                     </form>
-                    <form action={deleteComment.bind(null, c.id)}>
-                      <button type="submit" className="btn btn-danger btn-sm">
-                        Delete
-                      </button>
-                    </form>
+                    <DeleteCommentButton action={deleteComment.bind(null, c.id)} />
                   </div>
                 </div>
                 <p className="text-sm text-neutral-700 whitespace-pre-wrap">{c.body}</p>

@@ -17,6 +17,7 @@ import {
   readSupportRequestStaffState,
   type SupportRequestStaffRow,
 } from "@/lib/supportRequestAccess";
+import { publicListingPath } from "@/lib/publicPaths";
 
 export const metadata: Metadata = { title: "Support Requests — Admin" };
 
@@ -44,7 +45,15 @@ function replySubject(request: SupportRequestStaffRow) {
   return `${topic.slice(0, Math.max(0, 200 - reference.length))}${reference}`;
 }
 
-function RequestCard({ request }: { request: SupportRequestRow }) {
+function RequestCard({
+  request,
+  canViewUsers,
+  canSendThroughGrainline,
+}: {
+  request: SupportRequestRow;
+  canViewUsers: boolean;
+  canSendThroughGrainline: boolean;
+}) {
   const overdue = request.status !== "CLOSED" && request.slaDueAt.getTime() < Date.now();
   const emailState = supportRequestEmailNotificationState(request);
   const emailMessageClass =
@@ -73,7 +82,17 @@ function RequestCard({ request }: { request: SupportRequestRow }) {
           <dl className="grid gap-2 text-sm text-neutral-700 sm:grid-cols-2">
             <div>
               <dt className="text-xs font-medium uppercase text-neutral-500">From</dt>
-              <dd>{request.name ? `${request.name} <${request.email}>` : request.email}</dd>
+              <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>{request.name ? `${request.name} <${request.email}>` : request.email}</span>
+                {canViewUsers && (
+                  <Link
+                    href={`/admin/users?q=${encodeURIComponent(request.email)}`}
+                    className="text-xs font-medium text-neutral-600 underline underline-offset-2 hover:text-neutral-950"
+                  >
+                    Find user
+                  </Link>
+                )}
+              </dd>
             </div>
             <div>
               <dt className="text-xs font-medium uppercase text-neutral-500">Topic</dt>
@@ -82,13 +101,27 @@ function RequestCard({ request }: { request: SupportRequestRow }) {
             {request.orderId && (
               <div>
                 <dt className="text-xs font-medium uppercase text-neutral-500">Order ID</dt>
-                <dd className="font-mono text-xs">{request.orderId}</dd>
+                <dd>
+                  <Link
+                    href={`/admin/orders/${request.orderId}`}
+                    className="font-mono text-xs font-medium text-neutral-700 underline underline-offset-2 hover:text-neutral-950"
+                  >
+                    {request.orderId}
+                  </Link>
+                </dd>
               </div>
             )}
             {request.listingId && (
               <div>
                 <dt className="text-xs font-medium uppercase text-neutral-500">Listing ID</dt>
-                <dd className="font-mono text-xs">{request.listingId}</dd>
+                <dd>
+                  <Link
+                    href={`${publicListingPath(request.listingId)}?preview=admin`}
+                    className="font-mono text-xs font-medium text-neutral-700 underline underline-offset-2 hover:text-neutral-950"
+                  >
+                    {request.listingId}
+                  </Link>
+                </dd>
               </div>
             )}
             <div>
@@ -125,6 +158,7 @@ function RequestCard({ request }: { request: SupportRequestRow }) {
               contextLabel={`Support request #${request.id}`}
               formTitle={`Reply to ${request.name ?? request.email}`}
               triggerClassName="btn btn-primary btn-sm"
+              allowServerSend={canSendThroughGrainline}
             />
           </div>
 
@@ -238,7 +272,7 @@ export default async function AdminSupportPage({
   const recentlyClosed = recentlyClosedRows.map(attachClosureLabel);
 
   return (
-    <main className="mx-auto max-w-7xl md:p-6">
+    <main className="mx-auto max-w-7xl">
       <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-semibold">Support Requests ({activeCount} open)</h1>
@@ -250,7 +284,12 @@ export default async function AdminSupportPage({
 
       <section className="space-y-3">
         {activeRequests.map((request) => (
-          <RequestCard key={request.id} request={request} />
+          <RequestCard
+            key={request.id}
+            request={request}
+            canViewUsers={staff.role === "ADMIN"}
+            canSendThroughGrainline={staff.role === "ADMIN"}
+          />
         ))}
         {activeRequests.length === 0 && (
           <div className="rounded-lg border border-neutral-200 bg-white p-8 text-sm text-neutral-500">
@@ -289,7 +328,12 @@ export default async function AdminSupportPage({
         <section className="mt-8 space-y-3">
           <h2 className="text-lg font-semibold text-neutral-950">Recently closed</h2>
           {recentlyClosed.map((request) => (
-            <RequestCard key={request.id} request={request} />
+            <RequestCard
+              key={request.id}
+              request={request}
+              canViewUsers={staff.role === "ADMIN"}
+              canSendThroughGrainline={staff.role === "ADMIN"}
+            />
           ))}
         </section>
       )}

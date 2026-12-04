@@ -43,7 +43,7 @@ export default async function AdminReviewPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Review Queue</h1>
+        <h1 className="font-display text-2xl font-semibold">Review Queue</h1>
         <span className={`text-sm font-medium px-2 py-0.5 rounded-full ${
           listings.length > 0 ? "bg-amber-100 text-amber-800" : "bg-neutral-100 text-neutral-600"
         }`}>
@@ -58,7 +58,7 @@ export default async function AdminReviewPage() {
       )}
 
       {listings.length === 0 ? (
-        <div className="border border-neutral-200 bg-white p-12 text-center">
+        <div className="card-section p-12 text-center">
           <p className="text-neutral-500">All clear — no listings pending review.</p>
         </div>
       ) : (
@@ -74,7 +74,7 @@ export default async function AdminReviewPage() {
             return (
               <div
                 key={listing.id}
-                className="border border-neutral-200 bg-white p-4 space-y-3"
+                className="card-section space-y-3 p-4"
               >
                 <div className="flex gap-4">
                   {thumb ? (
@@ -90,7 +90,7 @@ export default async function AdminReviewPage() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start gap-2 flex-wrap">
                       <Link
-                        href={publicListingPath(listing.id, listing.title)}
+                        href={`${publicListingPath(listing.id, listing.title)}?preview=admin`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="font-semibold hover:underline"

@@ -138,7 +138,28 @@ export default function AdminOrderActions({
             Only use this after staff has voided or reconciled the carrier label outside Grainline.
             Recording the label as voided removes the app-level refund block.
           </p>
-          <form action={labelAction} className="space-y-2">
+          <form
+            action={labelAction}
+            className="space-y-2"
+            onSubmit={(event) => {
+              if (!window.confirm("Confirm that the carrier label has already been voided or externally reconciled. Recording this removes the app-level refund block.")) {
+                event.preventDefault();
+              }
+            }}
+          >
+            <label htmlFor="label-void-evidence" className="block text-sm font-medium text-amber-950">
+              Carrier void or reconciliation evidence
+            </label>
+            <textarea
+              id="label-void-evidence"
+              name="evidence"
+              rows={3}
+              minLength={10}
+              maxLength={1000}
+              required
+              placeholder="Record the carrier confirmation, provider reference, or reconciliation details..."
+              className="w-full rounded-md border border-amber-300 bg-white px-3 py-2 text-sm"
+            />
             <SubmitButton>Record Label Voided</SubmitButton>
             <ActionMessage state={labelState} />
           </form>

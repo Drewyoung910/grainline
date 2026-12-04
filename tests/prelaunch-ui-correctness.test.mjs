@@ -86,4 +86,12 @@ describe("pre-launch UI correctness guardrails", () => {
       assert.match(boundary, /useEffect\(\(\) => \{\s*console\.error\(error\);\s*Sentry\.captureException\(error\);\s*\}, \[error\]\)/);
     }
   });
+
+  it("does not claim a failed admin render proves an action did not complete", () => {
+    const boundary = source("src/app/admin/error.tsx");
+    assert.match(boundary, /import \{ useEffect \} from "react"/);
+    assert.match(boundary, /useEffect\(\(\) => \{\s*console\.error\(error\);\s*\}, \[error\]\)/);
+    assert.match(boundary, /verify its current[\s\S]*state before trying again/);
+    assert.doesNotMatch(boundary, /No action was completed/);
+  });
 });

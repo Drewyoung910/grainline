@@ -87,12 +87,36 @@ describe("security lifecycle follow-ups", () => {
       assert.match(body, new RegExp(`operation: "${operation}"`), `${action} must select the fixed transition`);
     }
     const memberBody = functionBody(page, "approveGuildMember");
+    assert.match(memberBody, /formData\.get\("checklistConfirmed"\) !== "on"/);
+    assert.ok(
+      memberBody.indexOf('formData.get("checklistConfirmed")') <
+        memberBody.indexOf("sellerProfileStaffVerificationTarget"),
+      "approveGuildMember must require the completed review checklist before data reads",
+    );
     assert.match(memberBody, /userStaffAdminLabels\(getOrderStaffReadClient\(\), \{/, "approveGuildMember must load the current owner account label");
     assert.match(memberBody, /sellerAccount\.deletedAt/, "approveGuildMember must block deleted owner accounts before approval");
     assert.match(verificationAuthority, /seller\."ownerAccountActive",/);
     assert.match(staffGuildAccess, /grainline_seller_guild_staff_transition/);
     assert.match(transitionAuthority, /NOT source_seller\."ownerAccountActive"/);
     assert.match(transitionAuthority, /RETURN QUERY SELECT false/);
+  });
+
+  it("requires visible, bounded reasons for Guild application rejections", () => {
+    const page = source("src/app/admin/verification/page.tsx");
+
+    for (const action of ["rejectGuildMember", "rejectGuildMaster"]) {
+      const body = functionBody(page, action);
+      assert.match(body, /: Promise<ActionState>/, `${action} must return visible action state`);
+      assert.match(body, /truncateText\(sanitizeText\(String\(formData\.get\("reviewNotes"\)/);
+      assert.match(body, /reviewNotes\.length < 3/);
+      assert.match(body, /return \{ ok: false, error:/);
+      assert.match(body, /return \{ ok: true \}/);
+    }
+
+    assert.match(page, /<ActionForm[\s\S]*?action=\{rejectGuildMember\}[\s\S]*?preserveOnError/);
+    assert.match(page, /<ActionForm[\s\S]*?action=\{rejectGuildMaster\}[\s\S]*?preserveOnError/);
+    assert.equal((page.match(/name="reviewNotes"[\s\S]*?required[\s\S]*?minLength=\{3\}[\s\S]*?maxLength=\{2000\}/g) ?? []).length, 2);
+    assert.match(page, /name="checklistConfirmed"[\s\S]*?required[\s\S]*?form=\{`approve-member-\$\{v\.id\}`\}/);
   });
 
   it("keeps Guild verification notifications scoped to the source action", () => {

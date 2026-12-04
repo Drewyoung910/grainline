@@ -9,14 +9,14 @@ import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 const require = createRequire(import.meta.url);
 const path = "src/app/api/admin/email/route.ts";
 
-function fixture({ hardSuppressed = false } = {}) {
+function fixture({ hardSuppressed = false, role = "ADMIN" } = {}) {
   const state = { sent: [] };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     zod: require("zod"),
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk", sessionId: "s" }) },
     "@/lib/userIdentityAccess": {
-      userClerkGate: async () => ({ id: "admin", role: "ADMIN", banned: false, deletedAt: null }),
+      userClerkGate: async () => ({ id: "admin", role, banned: false, deletedAt: null }),
     },
     "@/lib/ratelimit": {
       safeRateLimit: async () => ({ success: true, reset: 0 }),
@@ -73,10 +73,16 @@ function fixture({ hardSuppressed = false } = {}) {
   };
 }
 
-test("staff can write to someone who once clicked unsubscribe", async () => {
+test("an ADMIN can write to someone who once clicked unsubscribe", async () => {
   const subject = fixture();
   assert.equal((await subject.post("About your order")).status, 200);
   assert.equal(subject.state.sent.length, 1);
+});
+
+test("an EMPLOYEE cannot send through the admin email route", async () => {
+  const subject = fixture({ role: "EMPLOYEE" });
+  assert.equal((await subject.post("About your order")).status, 403);
+  assert.equal(subject.state.sent.length, 0);
 });
 
 test("a bounce or complaint still stops it, and says why", async () => {

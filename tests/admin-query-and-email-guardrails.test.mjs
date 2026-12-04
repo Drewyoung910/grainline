@@ -81,6 +81,13 @@ describe("admin query and email guardrails", () => {
     assert.match(support, /defaultSubject=\{replySubject\(request\)\}/);
     assert.match(support, /contextLabel=\{`Support request #\$\{request\.id\}`\}/);
     assert.match(support, /lockRecipient/);
+    assert.match(support, /canViewUsers=\{staff\.role === "ADMIN"\}/);
+    assert.match(support, /canSendThroughGrainline=\{staff\.role === "ADMIN"\}/);
+    assert.match(support, /href=\{`\/admin\/orders\/\$\{request\.orderId\}`\}/);
+    assert.match(support, /publicListingPath\(request\.listingId\)[\s\S]*?\?preview=admin/);
+    assert.match(emailForm, /allowServerSend = true/);
+    assert.match(emailForm, /if \(!allowServerSend\) return/);
+    assert.match(emailForm, /\{allowServerSend && \(/);
     assert.match(emailForm, /Send through Grainline/);
     assert.match(emailForm, /Open email app/);
     assert.match(emailForm, /readApiErrorMessage/);

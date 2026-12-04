@@ -107,6 +107,15 @@ describe("accessibility follow-ups", () => {
     assert.match(form, /aria-live="polite"/);
   });
 
+  it("labels admin search and review-photo controls", () => {
+    const broadcasts = source("src/app/admin/broadcasts/page.tsx");
+    const reviews = source("src/app/admin/reviews/page.tsx");
+
+    assert.match(broadcasts, /<label htmlFor="broadcast-search" className="sr-only">Search broadcasts<\/label>/);
+    assert.match(broadcasts, /id="broadcast-search"/);
+    assert.match(reviews, /aria-label=\{`Open review photo \$\{index \+ 1\}`\}/);
+  });
+
   it("announces toggle and badge state for compact header controls", () => {
     const follow = source("src/components/FollowButton.tsx");
     const unread = source("src/components/UnreadBadge.tsx");
