@@ -66,8 +66,14 @@ describe("route loading boundaries", () => {
     const settings = source("src/app/account/settings/loading.tsx");
     assert.match(
       settings,
-      /PreferenceCard rows=\{3\}[\s\S]*PreferenceCard rows=\{9\}[\s\S]*PreferenceCard rows=\{6\}[\s\S]*PreferenceCard rows=\{2\}/,
-      "account settings should mirror all four notification cards and their row counts",
+      /h-9 w-28 shrink-0 rounded-full[\s\S]*h-9 w-36 shrink-0 rounded-full[\s\S]*h-9 w-28 shrink-0 rounded-full/,
+      "account settings should reserve space for all three section controls",
+    );
+    assert.match(settings, /<PreferenceCard rows=\{4\} \/>/);
+    assert.equal(
+      settings.match(/<PreferenceCard\b/g)?.length,
+      1,
+      "the sectioned settings loader should show one compact active-section card",
     );
   });
 
