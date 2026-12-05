@@ -11,7 +11,7 @@ import SearchBar from "@/components/SearchBar";
 import SearchParamsListener from "@/components/SearchParamsListener";
 import NotificationBell from "@/components/NotificationBell";
 import UserAvatarMenu from "@/components/UserAvatarMenu";
-import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, Edit, Hammer } from "@/components/icons";
+import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, CustomWork, BookOpen } from "@/components/icons";
 import { anonymousCartCount } from "@/lib/anonymousCart";
 import { subscribeCartUpdated } from "@/lib/cartEvents";
 import { clearSignedOutLocalAccountState } from "@/lib/localAccountState";
@@ -457,7 +457,7 @@ export default function Header() {
     "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
   const navLinkClass = (href: string) => {
     const current = pathname === href || pathname.startsWith(`${href}/`);
-    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[scale] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 motion-safe:active:scale-[0.96] ${
+    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[translate,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 motion-safe:active:translate-y-px ${
       current ? "after:scale-x-100" : "after:scale-x-0"
     }`;
   };
@@ -523,7 +523,7 @@ export default function Header() {
             <SearchBar tone={clear ? "glass" : "solid"} />
           </span>
 
-          <div data-header-nav className="flex shrink-0 items-center gap-4 xl:gap-5">
+          <div data-header-nav className="flex shrink-0 items-center gap-5 xl:gap-6">
             <Link href="/browse" aria-current={navLinkCurrent("/browse")} className={navLinkClass("/browse")}>
               Browse
             </Link>
@@ -564,7 +564,9 @@ export default function Header() {
             {/* Keep one stable auth slot while Clerk resolves. Without the
                 reserved width, the late Sign in pill shifted the cart and
                 search after first paint on every signed-out desktop load. */}
-            <span className="inline-flex w-[84px] shrink-0 justify-end">
+            {/* Signed in, the avatar sits one even step after the cart. The
+                wider slot is only held for the signed-out Sign in pill. */}
+            <span className={`inline-flex shrink-0 justify-end ${isLoaded && !isSignedIn ? "w-[84px] pl-1" : "w-10"}`}>
               <Show
                 when="signed-in"
                 fallback={
@@ -760,7 +762,7 @@ export default function Header() {
                   className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
                   onClick={() => closeDrawer()}
                 >
-                  <Edit size={18} className={drawerIconText} />
+                  <BookOpen size={18} className={drawerIconText} />
                   Blog
                 </Link>
                 <Link
@@ -768,7 +770,7 @@ export default function Header() {
                   className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
                   onClick={() => closeDrawer()}
                 >
-                  <Hammer size={18} className={drawerIconText} />
+                  <CustomWork size={18} className={drawerIconText} />
                   Commission Room
                 </Link>
 

@@ -150,11 +150,11 @@ export default function ConversationRail() {
   return (
     <aside
       aria-label="Conversations"
-      className="mt-6 hidden max-h-[calc(100dvh-var(--site-header-offset)-2rem)] min-w-0 flex-col overflow-hidden rounded-3xl border border-[#2C1F1A]/10 bg-[#F2EEE6]/80 shadow-[0_12px_34px_-30px_rgba(44,31,26,0.75)] lg:flex"
+      className="hidden min-h-0 min-w-0 flex-col overflow-hidden border-r border-stone-200/70 bg-[#FBFAF7] lg:flex"
     >
-      <div className="shrink-0 border-b border-[#2C1F1A]/10 p-3">
+      <div className="shrink-0 border-b border-stone-200/70 px-4 pb-3 pt-4">
         <div className="mb-3 px-1">
-          <h2 className="font-display text-xl">Messages</h2>
+          <h1 className="font-display text-2xl leading-tight text-neutral-900">Messages</h1>
         </div>
         <MessageInboxControls
           tab={tab}
@@ -171,11 +171,11 @@ export default function ConversationRail() {
       {conversations === null && !failed && (
         <div aria-hidden="true" className="grid gap-1">
           {Array.from({ length: 6 }).map((_, index) => (
-            <div key={index} className="flex items-center gap-2.5 rounded-md px-2.5 py-2.5">
-              <div className="size-9 shrink-0 animate-pulse rounded-full bg-white/70 motion-reduce:animate-none" />
+            <div key={index} className="flex items-center gap-3 rounded-xl px-3 py-3">
+              <div className="search-skeleton size-10 shrink-0 rounded-full" />
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="h-3.5 w-2/3 animate-pulse rounded bg-white/70 motion-reduce:animate-none" />
-                <div className="h-3 w-5/6 animate-pulse rounded bg-white/70 motion-reduce:animate-none" />
+                <div className="search-skeleton h-3.5 w-2/3 rounded-full" />
+                <div className="search-skeleton h-3 w-5/6 rounded-full" />
               </div>
             </div>
           ))}

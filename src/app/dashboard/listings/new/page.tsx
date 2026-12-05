@@ -623,7 +623,7 @@ export default async function NewListingPage({
             name="saveAsDraft"
             value="true"
             pendingLabel="Saving draft…"
-            className="btn btn-secondary flex-1 disabled:cursor-wait"
+            className="btn btn-secondary flex-1 disabled:cursor-default"
           >
             Save as Draft
           </SubmitButton>

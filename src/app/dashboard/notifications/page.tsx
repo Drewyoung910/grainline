@@ -21,7 +21,7 @@ import {
   Package,
   MessageCircle,
   Heart,
-  Wrench,
+  CustomWork,
   AlertTriangle,
   CheckCircle,
   XCircle,
@@ -48,7 +48,7 @@ function typeIcon(type: NotificationType) {
       return { Icon: Heart, color: "text-red-500" };
     case "CUSTOM_ORDER_REQUEST":
     case "CUSTOM_ORDER_LINK":
-      return { Icon: Wrench, color: "text-amber-600" };
+      return { Icon: CustomWork, color: "text-amber-700" };
     case "CASE_OPENED":
     case "CASE_RESOLVED":
     case "REFUND_ISSUED":

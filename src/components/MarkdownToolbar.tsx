@@ -73,7 +73,7 @@ export default function MarkdownToolbar({
       attributes: {
         class:
           "prose prose-neutral max-w-none prose-headings:font-semibold " +
-          "prose-a:text-amber-700 prose-img:rounded-xl " +
+          "prose-a:text-[#2C1F1A] prose-a:underline-offset-4 prose-img:rounded-xl " +
           "p-4 min-h-[300px] focus:outline-none",
         "data-placeholder": placeholder ?? "Write your post...",
         "aria-label": ariaLabel,

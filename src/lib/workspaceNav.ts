@@ -3,7 +3,7 @@
 export type WorkspaceKind = "workshop" | "account";
 
 export type WorkspaceIcon =
-  | "bell" | "chart" | "edit" | "eyeOff" | "grid" | "hammer" | "heart" | "message" | "package"
+  | "bell" | "chart" | "edit" | "eyeOff" | "grid" | "customWork" | "heart" | "message" | "package"
   | "rss" | "search" | "settings" | "shield" | "star" | "store" | "tag" | "user";
 
 export type WorkspaceNavItem = Readonly<{
@@ -120,7 +120,7 @@ export function accountNavGroups(input: { counts?: WorkspaceCounts; hasSeller?: 
       items: [
         { href: "/messages", label: "Messages", icon: "message", count: counts.messages ?? undefined },
         { href: "/account/reviews", label: "Reviews", icon: "star" },
-        { href: "/account/commissions", label: "Commission requests", icon: "hammer" },
+        { href: "/account/commissions", label: "Commission requests", icon: "customWork" },
       ],
     },
     {

@@ -48,6 +48,7 @@ import {
 import { messageRouteId } from "@/lib/messageInputState";
 import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
 import { ChevronRight } from "@/components/icons";
+import { avatarInitials } from "@/lib/avatarInitials";
 
 export default async function ThreadPage({
   params,
@@ -379,29 +380,29 @@ export default async function ThreadPage({
   const messageComposerFormId = `message-composer-${convo.id}`;
 
   return (
-    <main className="h-[calc(100dvh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-[#F7F5F0]">
-      <div className="mx-auto flex h-full w-full min-w-0 max-w-4xl flex-col px-0 py-0 sm:px-6 sm:py-6">
+    <main data-messages-app className="h-[calc(100dvh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-white lg:h-full">
+      <div className="flex h-full w-full min-w-0 flex-col">
         {isParticipant && <MarkReadClient id={id} />}
 
         {/* Compact chat header — single row with all actions inline. Edge-to-edge
             on mobile, contained on desktop. */}
-        <header className="sticky top-0 z-10 shrink-0 bg-[#F7F5F0]/95 backdrop-blur-sm border-b border-neutral-200 px-4 sm:px-5 py-3 sm:rounded-t-2xl">
+        <header className="sticky top-0 z-10 shrink-0 border-b border-stone-200/70 bg-white/95 px-3 py-2.5 backdrop-blur-sm sm:px-5 sm:py-3">
           <div className="flex items-center gap-3 min-w-0">
             <MessageThreadBackLink staffReview={isStaffReviewMode} />
 
             {sellerProfileHref ? (
               <Link
                 href={sellerProfileHref}
-                className="h-10 w-10 rounded-full bg-neutral-200 overflow-hidden shrink-0 ring-1 ring-neutral-200 shadow-sm hover:ring-stone-400 transition-shadow"
+                className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFEAE0] text-xs font-semibold text-neutral-700 transition-opacity hover:opacity-85"
                 aria-label={`Visit ${participantLabel}'s shop`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {otherAvatarUrl ? <img src={otherAvatarUrl} alt="" className="h-full w-full object-cover" /> : null}
+                {otherAvatarUrl ? <img src={otherAvatarUrl} alt="" className="h-full w-full object-cover" /> : <span aria-hidden="true">{avatarInitials(participantLabel, "?")}</span>}
               </Link>
             ) : (
-              <div className="h-10 w-10 rounded-full bg-neutral-200 overflow-hidden shrink-0 ring-1 ring-neutral-200 shadow-sm">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFEAE0] text-xs font-semibold text-neutral-700">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {otherAvatarUrl ? <img src={otherAvatarUrl} alt="" className="h-full w-full object-cover" /> : null}
+                {otherAvatarUrl ? <img src={otherAvatarUrl} alt="" className="h-full w-full object-cover" /> : <span aria-hidden="true">{avatarInitials(participantLabel, "?")}</span>}
               </div>
             )}
 
@@ -409,7 +410,7 @@ export default async function ThreadPage({
               {sellerProfileHref ? (
                 <Link
                   href={sellerProfileHref}
-                  className="font-semibold truncate text-neutral-900 hover:underline block"
+                  className="block truncate font-semibold text-neutral-900 underline-offset-4 hover:underline"
                 >
                   {participantLabel}
                 </Link>
@@ -444,7 +445,7 @@ export default async function ThreadPage({
               )}
               {isParticipant && (
                 <ActionForm action={archivedForMe ? unarchiveThread : archiveThread}>
-                  <SubmitButton className="rounded-md bg-[#EFEAE0] px-3 py-1.5 text-xs font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors">
+                  <SubmitButton className="btn btn-sm btn-secondary" pendingLabel={archivedForMe ? "Unarchiving…" : "Archiving…"}>
                     {archivedForMe ? "Unarchive" : "Archive"}
                   </SubmitButton>
                 </ActionForm>
@@ -482,7 +483,7 @@ export default async function ThreadPage({
               )}
               {isParticipant && (
                 <ActionForm action={archivedForMe ? unarchiveThread : archiveThread}>
-                  <SubmitButton className="rounded-md bg-[#EFEAE0] px-3 py-1.5 text-xs font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors">
+                  <SubmitButton className="btn btn-sm btn-secondary" pendingLabel={archivedForMe ? "Unarchiving…" : "Archiving…"}>
                     {archivedForMe ? "Unarchive" : "Archive"}
                   </SubmitButton>
                 </ActionForm>
@@ -491,9 +492,9 @@ export default async function ThreadPage({
           )}
         </header>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 px-0 pt-4 sm:px-5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 pt-3">
           {otherUnavailableReason ? (
-            <div className="mx-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:mx-0">
+            <div className="mx-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200 sm:mx-6">
               {otherUnavailableReason}
             </div>
           ) : null}
@@ -501,31 +502,31 @@ export default async function ThreadPage({
           {ctx && contextListingHref ? (
             <Link
               href={contextListingHref}
-              className="group mx-4 flex min-w-0 items-center gap-3 rounded-lg border border-stone-200/60 bg-[#EFEAE0] p-3 transition-shadow hover:shadow-md sm:mx-0"
+              className="group mx-4 flex min-w-0 shrink-0 items-center gap-3 rounded-xl bg-[#F7F5F0] p-2.5 ring-1 ring-stone-200/70 transition-colors hover:bg-[#F3EFE7] sm:mx-6"
             >
-              <div className="h-14 w-14 rounded-md overflow-hidden bg-[#F7F5F0] shrink-0">
+              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-[#EFEAE0]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 {ctxImg ? <img src={ctxImg} alt="" className="h-full w-full object-cover" /> : null}
               </div>
               <div className="min-w-0">
-                <div className="truncate font-medium">{ctx.title}</div>
+                <div className="truncate text-sm font-medium text-neutral-900">{ctx.title}</div>
                 <div className="text-sm text-neutral-600">
                   {formatCurrencyCents(ctx.priceCents, ctx.currency ?? DEFAULT_CURRENCY)}
                 </div>
               </div>
-              <div className="ml-auto inline-flex shrink-0 items-center gap-1 text-sm text-neutral-600">
+              <div className="ml-auto inline-flex shrink-0 items-center gap-1 pr-1 text-sm font-medium text-neutral-700 group-hover:text-neutral-950">
                 View listing
                 <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </div>
             </Link>
           ) : ctx ? (
-            <div className="mx-4 flex min-w-0 items-center gap-3 rounded-lg border border-stone-200/60 bg-[#EFEAE0] p-3 sm:mx-0">
-              <div className="h-14 w-14 rounded-md overflow-hidden bg-[#F7F5F0] shrink-0">
+            <div className="mx-4 flex min-w-0 shrink-0 items-center gap-3 rounded-xl bg-[#F7F5F0] p-2.5 ring-1 ring-stone-200/70 sm:mx-6">
+              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-[#EFEAE0]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 {ctxImg ? <img src={ctxImg} alt="" className="h-full w-full object-cover" /> : null}
               </div>
               <div className="min-w-0">
-                <div className="truncate font-medium">{ctx.title}</div>
+                <div className="truncate text-sm font-medium text-neutral-900">{ctx.title}</div>
                 <div className="text-sm text-neutral-600">
                   {formatCurrencyCents(ctx.priceCents, ctx.currency ?? DEFAULT_CURRENCY)}
                 </div>

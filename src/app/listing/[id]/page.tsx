@@ -26,7 +26,7 @@ import { safeJsonLd } from "@/lib/json-ld";
 import ListingGallery from "@/components/ListingGallery";
 import DescriptionExpander from "@/components/DescriptionExpander";
 import BlockReportButton from "@/components/BlockReportButton";
-import { Wrench } from "@/components/icons";
+import { CustomWork } from "@/components/icons";
 import { DeleteListingButton } from "@/components/admin/DeleteListingButton";
 import { STAFF_REMOVAL_REJECTION_REASON } from "@/lib/listingActionState";
 import { canViewListingDetail, isPublicListingDetail } from "@/lib/listingVisibility";
@@ -614,7 +614,7 @@ export default async function ListingPage({
                   rel="nofollow"
                   className="btn btn-sm btn-secondary"
                 >
-                  <Wrench size={15} />
+                  <CustomWork size={15} />
                   Request Something Similar
                 </Link>
               )}

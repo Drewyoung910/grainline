@@ -18,7 +18,7 @@ export default function TrustAndSafetyHelpPage() {
         description="How Grainline reviews handmade work, handles payments, protects buyers, and gives everyone a direct path to report a problem."
       />
 
-      <div className="prose prose-neutral mt-10 max-w-3xl prose-headings:font-display prose-headings:font-semibold prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:text-amber-700 prose-a:no-underline hover:prose-a:underline">
+      <div className="prose prose-neutral mt-10 max-w-3xl prose-headings:font-display prose-headings:font-semibold prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:font-medium prose-a:text-[#2C1F1A] prose-a:underline prose-a:decoration-[#2C1F1A]/30 prose-a:underline-offset-4 hover:prose-a:decoration-[#2C1F1A]">
         <h2>Real handmade work, real makers</h2>
         <p>
           Every Grainline maker connects a verified Stripe account before they can sell. We don&apos;t
@@ -106,7 +106,7 @@ export default function TrustAndSafetyHelpPage() {
       </div>
 
       <div className="mt-12 pt-8 border-t border-stone-200">
-        <Link href="/" className="text-sm text-amber-700 hover:underline">
+        <Link href="/" className="text-sm font-medium text-[#2C1F1A] underline decoration-[#2C1F1A]/30 underline-offset-4 hover:decoration-[#2C1F1A]">
           ← Back to Grainline
         </Link>
       </div>

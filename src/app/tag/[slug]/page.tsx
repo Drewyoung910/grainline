@@ -248,7 +248,7 @@ export default async function TagLandingPage({
                 <Link
                   key={relatedTag}
                   href={publicTagPath(relatedTag)}
-                  className="rounded-full border border-neutral-200 bg-white px-3 py-1 text-xs text-neutral-700 hover:bg-amber-50"
+                  className="rounded-full border border-neutral-200 bg-white px-3 py-1 text-xs text-neutral-700 hover:bg-[#EFEAE0]"
                 >
                   {humanizeSearchTag(relatedTag)}
                 </Link>

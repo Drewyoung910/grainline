@@ -348,7 +348,7 @@ async function BlogIndexPageContent({
               {humanizeSearchTag(tag)}
               <Link
                 href={buildHref({ tags: tagsFilter.filter((t) => t !== tag).join(","), page: "" })}
-                className="hover:text-amber-900 ml-0.5"
+                className="ml-0.5 hover:text-neutral-950"
                 aria-label={`Remove tag ${tag}`}
               >
                 ×

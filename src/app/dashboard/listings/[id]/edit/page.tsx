@@ -869,7 +869,7 @@ export default async function EditListingPage(props: {
             name="publish"
             value="false"
             pendingLabel="Saving..."
-            className={`btn ${canPublishFromEdit ? "btn-secondary" : "btn-primary"} flex-1 disabled:cursor-wait`}
+            className={`btn ${canPublishFromEdit ? "btn-secondary" : "btn-primary"} flex-1 disabled:cursor-default`}
           >
             Save changes
           </SubmitButton>

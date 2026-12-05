@@ -13,15 +13,17 @@ export function SubmitButton({
   title,
   value,
   "aria-describedby": ariaDescribedBy,
+  "aria-label": ariaLabel,
 }: {
   children: React.ReactNode;
   className?: string;
   disabled?: boolean;
   name?: string;
-  pendingLabel?: string;
+  pendingLabel?: React.ReactNode;
   title?: string;
   value?: string;
   "aria-describedby"?: string;
+  "aria-label"?: string;
 }) {
   const { pending, data } = useFormStatus();
   // Every submit button stays disabled while the form is pending, but only
@@ -39,6 +41,8 @@ export function SubmitButton({
       disabled={isDisabled}
       title={title}
       aria-describedby={ariaDescribedBy}
+      aria-label={ariaLabel}
+      aria-busy={showPending || undefined}
       className={className}
     >
       {showPending ? pendingLabel : children}

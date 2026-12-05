@@ -151,6 +151,9 @@ function SuggestionThumb({ src, fallback }: { src?: string | null; fallback: Rea
 // the suggestions panel is always solid so it reads over any background.
 export type SearchBarTone = "glass" | "solid";
 
+// Word widths for the recommendation skeleton (one per loaded row).
+const SEARCH_SKELETON_WIDTHS = ["5.5rem", "4rem", "3.5rem", "4.75rem", "4rem", "3.25rem", "2rem", "3.5rem"] as const;
+
 // How long the suggestions keep their entrance stagger after the panel opens.
 // Later result updates swap in place, so typing never replays the animation.
 const SUGGESTION_STAGGER_MS = 520;
@@ -938,18 +941,22 @@ export default function SearchBar({
           }`}
         >
           {showRecommendationSkeleton && (
-            <li role="presentation" className="px-2 pb-2 pt-1.5">
+            // Mirrors the loaded "Recommended searches" panel row for row (same
+            // label, icon and row geometry), so nothing jumps when it arrives.
+            <li role="presentation">
               <span className="sr-only" role="status">Loading search suggestions</span>
-              <div aria-hidden="true" className="space-y-1.5">
-                <div className="h-3 w-28 animate-pulse rounded bg-[#EFEAE0] motion-reduce:animate-none" />
-                {Array.from({ length: 4 }).map((_, index) => (
+              <div aria-hidden="true">
+                <div className="px-3 pb-1.5 pt-2.5">
+                  <div className="search-skeleton h-[11px] w-36 rounded-full" />
+                </div>
+                {SEARCH_SKELETON_WIDTHS.map((width, index) => (
                   <div
                     key={index}
-                    className="search-option-in flex min-h-11 items-center gap-3 rounded-xl px-1.5"
+                    className="search-option-in flex min-h-11 items-center gap-3 px-3.5 py-2.5"
                     style={{ "--search-option-index": index } as React.CSSProperties}
                   >
-                    <div className="size-8 shrink-0 animate-pulse rounded-full bg-[#EFEAE0] motion-reduce:animate-none" />
-                    <div className={`h-3.5 animate-pulse rounded bg-[#EFEAE0] motion-reduce:animate-none ${index % 2 === 0 ? "w-2/3" : "w-1/2"}`} />
+                    <div className="search-skeleton size-[15px] shrink-0 rounded-full" />
+                    <div className="search-skeleton h-3 rounded-full" style={{ width }} />
                   </div>
                 ))}
               </div>

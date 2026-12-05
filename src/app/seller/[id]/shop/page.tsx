@@ -255,7 +255,7 @@ export default async function SellerShopPage({
           {seller.vacationMessage && (
             <p className="text-amber-800 text-sm mt-0.5">{seller.vacationMessage}</p>
           )}
-          <Link href="/browse" className="group mt-2 inline-flex items-center gap-1 text-sm text-amber-900 underline hover:text-amber-700">
+          <Link href="/browse" className="group mt-2 inline-flex items-center gap-1 text-sm text-amber-900 underline hover:text-amber-950">
             Browse other makers
             <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>

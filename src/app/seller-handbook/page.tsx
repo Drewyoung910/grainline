@@ -52,7 +52,7 @@ export default function SellerHandbookPage() {
         </ul>
       </nav>
 
-      <div className="prose prose-neutral max-w-none prose-headings:font-semibold prose-h2:font-display prose-h2:text-2xl prose-h2:mt-12 prose-h2:mb-4 prose-h3:text-lg prose-h3:mt-8 prose-h3:mb-3 prose-p:leading-relaxed prose-code:before:content-none prose-code:after:content-none prose-a:text-amber-700 prose-a:no-underline hover:prose-a:underline">
+      <div className="prose prose-neutral max-w-none prose-headings:font-semibold prose-h2:font-display prose-h2:text-2xl prose-h2:mt-12 prose-h2:mb-4 prose-h3:text-lg prose-h3:mt-8 prose-h3:mb-3 prose-p:leading-relaxed prose-code:before:content-none prose-code:after:content-none prose-a:font-medium prose-a:text-[#2C1F1A] prose-a:underline prose-a:decoration-[#2C1F1A]/30 prose-a:underline-offset-4 hover:prose-a:decoration-[#2C1F1A]">
 
         <section id="getting-started">
           <h2>1. Getting started</h2>

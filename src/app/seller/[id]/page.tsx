@@ -17,7 +17,7 @@ import {
 import CustomOrderRequestForm from "@/components/CustomOrderRequestForm";
 import ClickTracker from "@/components/ClickTracker";
 import { BLOG_TYPE_LABELS, BLOG_TYPE_COLORS } from "@/lib/blog";
-import { ChevronRight, Instagram, Facebook, Pinterest, TikTok, Globe, Wrench, MapPin } from "@/components/icons";
+import { ChevronRight, Instagram, Facebook, Pinterest, TikTok, Globe, CustomWork, MapPin } from "@/components/icons";
 import GuildBadge from "@/components/GuildBadge";
 import FoundingMakerBadge from "@/components/FoundingMakerBadge";
 import FollowButton from "@/components/FollowButton";
@@ -371,7 +371,7 @@ async function SellerPublicContent({
           {seller.vacationMessage && (
             <p className="text-amber-800 text-sm mt-0.5">{seller.vacationMessage}</p>
           )}
-          <Link href="/browse" className="group mt-2 inline-flex items-center gap-1 text-sm text-amber-900 underline hover:text-amber-700">
+          <Link href="/browse" className="group mt-2 inline-flex items-center gap-1 text-sm text-amber-900 underline hover:text-amber-950">
             Browse other makers
             <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
@@ -505,7 +505,7 @@ async function SellerPublicContent({
                       rel="nofollow"
                       className="btn btn-sm btn-secondary"
                     >
-                      <Wrench size={15} />
+                      <CustomWork size={15} />
                       Request a Custom Piece
                     </Link>
                   )
