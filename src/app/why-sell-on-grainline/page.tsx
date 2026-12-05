@@ -30,7 +30,7 @@ export default async function WhySellOnGrainlinePage() {
     <main className="min-h-[100svh]">
       {/* Hero */}
       <section className="max-w-4xl mx-auto px-4 sm:px-6 pt-16 sm:pt-20 pb-12 text-center">
-        <p className="text-xs uppercase tracking-wider text-amber-700 mb-4 font-semibold">
+        <p className="text-[11px] uppercase tracking-[0.18em] text-[#2C1F1A]/70 mb-4 font-semibold">
           For makers
         </p>
         <h1 className="text-4xl sm:text-5xl lg:text-6xl font-display font-bold text-neutral-900 mb-6 leading-tight">
@@ -214,19 +214,19 @@ export default async function WhySellOnGrainlinePage() {
               </div>
               <ul className="space-y-2 text-sm text-neutral-700">
                 <li className="flex items-start gap-2">
-                  <CheckCircle size={16} className="text-amber-700 mt-0.5 flex-none" />
+                  <CheckCircle size={16} className="text-[#2C1F1A] mt-0.5 flex-none" />
                   <span>Numbered #1 through #250 in order of first active listing.</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <CheckCircle size={16} className="text-amber-700 mt-0.5 flex-none" />
+                  <CheckCircle size={16} className="text-[#2C1F1A] mt-0.5 flex-none" />
                   <span>The badge is permanent and its number is never reassigned.</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <CheckCircle size={16} className="text-amber-700 mt-0.5 flex-none" />
+                  <CheckCircle size={16} className="text-[#2C1F1A] mt-0.5 flex-none" />
                   <span>Displayed on your shop, your listings, and your maker profile.</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <CheckCircle size={16} className="text-amber-700 mt-0.5 flex-none" />
+                  <CheckCircle size={16} className="text-[#2C1F1A] mt-0.5 flex-none" />
                   <span>Independent of Guild Member or Guild Master. You can have all three.</span>
                 </li>
               </ul>
@@ -297,7 +297,7 @@ export default async function WhySellOnGrainlinePage() {
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-8">
           <div>
-            <Truck size={24} className="text-amber-700 mb-3" />
+            <Truck size={24} className="text-[#2C1F1A] mb-3" />
             <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">Live carrier rates</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               USPS, UPS, FedEx, DHL pulled live at checkout. Buy your shipping label directly from your sales
@@ -305,7 +305,7 @@ export default async function WhySellOnGrainlinePage() {
             </p>
           </div>
           <div>
-            <Sparkles size={24} className="text-amber-700 mb-3" />
+            <Sparkles size={24} className="text-[#2C1F1A] mb-3" />
             <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">Direct Stripe payouts</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               Connected directly to your bank account. Payouts arrive on Stripe&apos;s standard schedule, typically
@@ -313,7 +313,7 @@ export default async function WhySellOnGrainlinePage() {
             </p>
           </div>
           <div>
-            <Shield size={24} className="text-amber-700 mb-3" />
+            <Shield size={24} className="text-[#2C1F1A] mb-3" />
             <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">AI listing review</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               Every new listing is scanned for trust and quality. Approved listings go live in seconds. Anything
@@ -321,7 +321,7 @@ export default async function WhySellOnGrainlinePage() {
             </p>
           </div>
           <div>
-            <BarChart size={24} className="text-amber-700 mb-3" />
+            <BarChart size={24} className="text-[#2C1F1A] mb-3" />
             <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">Real analytics</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               Views, clicks, favorites, conversion rate, profile visits, top listings, repeat-buyer rate. The data
@@ -329,7 +329,7 @@ export default async function WhySellOnGrainlinePage() {
             </p>
           </div>
           <div>
-            <Hammer size={24} className="text-amber-700 mb-3" />
+            <Hammer size={24} className="text-[#2C1F1A] mb-3" />
             <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">Custom orders + commissions</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               Buyers request custom pieces. You quote, build a private listing reserved for them, they check out
@@ -337,7 +337,7 @@ export default async function WhySellOnGrainlinePage() {
             </p>
           </div>
           <div>
-            <Edit size={24} className="text-amber-700 mb-3" />
+            <Edit size={24} className="text-[#2C1F1A] mb-3" />
             <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">A blog that features makers</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               Maker spotlights, build guides, and behind-the-build stories on the Grainline blog. You can also
