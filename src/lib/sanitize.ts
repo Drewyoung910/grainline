@@ -16,7 +16,10 @@ function stripHtmlTags(input: string): string {
     allowedAttributes: {},
     disallowedTagsMode: "discard",
   });
-  return output.replace(/&lt;|&gt;/gi, "").replace(/[<>]/g, "");
+  // sanitize-html returns HTML-escaped text. The result is stored and shown as
+  // plain text (React escapes it again), so turn its &amp; back into "&":
+  // otherwise "Oak & Iron" is saved and displayed as "Oak &amp; Iron".
+  return output.replace(/&lt;|&gt;/gi, "").replace(/[<>]/g, "").replace(/&amp;/g, "&");
 }
 
 // Strip HTML tags and dangerous characters from user input
