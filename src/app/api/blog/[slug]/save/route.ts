@@ -18,6 +18,13 @@ async function getPost(slug: string) {
   return prisma.blogPost.findFirst({ where: publicBlogPostWhere({ slug }), select: { id: true } });
 }
 
+// Removing a bookmark must work even after the post was archived or hidden;
+// otherwise the bookmark survives and comes back if the post is republished.
+// This only finds the id for deleting the visitor's own saved row.
+async function getPostForUnsave(slug: string) {
+  return prisma.blogPost.findFirst({ where: { slug }, select: { id: true } });
+}
+
 async function getMe(userId: string) {
   return ensureUserByClerkId(userId);
 }
@@ -106,7 +113,7 @@ export async function DELETE(
     throw err;
   }
 
-  const post = await getPost(slug);
+  const post = await getPostForUnsave(slug);
   if (!post) return privateJson({ saved: false });
 
   await deleteOwnerSavedBlogPost(me.id, post.id);

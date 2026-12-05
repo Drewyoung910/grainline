@@ -48,6 +48,7 @@ import {
 } from "@/lib/orderItemSnapshot";
 import { readBuyerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { canOfferBuyerReceiptConfirmation } from "@/lib/orderReceiptOfferState";
+import ListBackLink from "@/components/ListBackLink";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -596,6 +597,17 @@ export default async function BuyerOrderDetailPage({
             isHistoricalPage={caseMessageHistory.isHistoricalPage}
           />
 
+          {/* Same warning the maker's page shows: the buyer has to act, or the
+              case closes on its own. */}
+          {activeCase.status === "PENDING_CLOSE" && !activeCase.buyerMarkedResolved && !caseMessageHistory.isHistoricalPage && (
+            <div className="border-t border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">
+              <div className="font-semibold">The maker marked this case resolved</div>
+              <div>
+                If it&apos;s settled, confirm below. If not, reply. With no reply for 7 days, the case closes with no refund.
+              </div>
+            </div>
+          )}
+
           {caseOpen && !caseMessageHistory.isHistoricalPage && (
             <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-4">
               {caseReplyUnavailableMessage ? (
@@ -680,12 +692,9 @@ export default async function BuyerOrderDetailPage({
       ) : null}
 
       <div className="flex gap-3">
-        <Link
-          href="/account/orders"
-          className="btn btn-secondary btn-sm"
-        >
+        <ListBackLink href="/account/orders" className="btn btn-secondary btn-sm">
           Back to orders
-        </Link>
+        </ListBackLink>
         {messageHref ? (
           <Link
             href={messageHref}

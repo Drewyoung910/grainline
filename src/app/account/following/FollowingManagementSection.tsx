@@ -35,6 +35,14 @@ export default function FollowingManagementSection({
   const [removedSellerIds, setRemovedSellerIds] = React.useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  // Fresh server data is the truth: once a new list arrives, forget removal
+  // markers, or a maker followed again elsewhere would stay hidden.
+  const sellerIdsSignature = sellerProfileIds.join("|");
+  const [seenSignature, setSeenSignature] = React.useState(sellerIdsSignature);
+  if (seenSignature !== sellerIdsSignature) {
+    setSeenSignature(sellerIdsSignature);
+    setRemovedSellerIds(new Set());
+  }
   const currentSellerIds = React.useMemo(
     () => new Set(sellerProfileIds),
     [sellerProfileIds],

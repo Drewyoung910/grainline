@@ -33,11 +33,16 @@ export default function SectionTabs({
     if (elements.length === 0) return;
 
     let frame = 0;
+    let settleTimer = 0;
     const update = () => {
       frame = 0;
       if (Date.now() < spyPausedUntilRef.current) {
         // A long glide outlasts the initial pause, so hold until scrolling stops.
         spyPausedUntilRef.current = Math.max(spyPausedUntilRef.current, Date.now() + 150);
+        // If the glide is interrupted no more scroll events come, so check
+        // once more after the pause instead of leaving the wrong tab lit.
+        window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(update, spyPausedUntilRef.current - Date.now() + 20);
         return;
       }
       // Only a page that actually scrolled to its end lights the last tab;
@@ -69,6 +74,7 @@ export default function SectionTabs({
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
       if (frame !== 0) window.cancelAnimationFrame(frame);
+      window.clearTimeout(settleTimer);
     };
   }, [sectionKey]);
 

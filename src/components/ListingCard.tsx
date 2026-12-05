@@ -60,6 +60,11 @@ export default function ListingCard({ listing: l, initialSaved = false, href, hi
   const shop = l.rating;
   const location = formatCityState(l.seller.city, l.seller.state);
   const hasGuildBadge = Boolean(l.seller.guildLevel && l.seller.guildLevel !== "NONE");
+  const unavailableLabel = l.status === "SOLD"
+    ? "Sold"
+    : l.status === "SOLD_OUT" || (l.listingType === "IN_STOCK" && l.stockQuantity === 0)
+      ? "Sold out"
+      : null;
 
   // Only a photo that has not started rendering yet is hidden; it fades in
   // once it loads. Photos already painted (cached or above the fold) are
@@ -133,6 +138,12 @@ export default function ListingCard({ listing: l, initialSaved = false, href, hi
         {/* A soft shimmer holds the space until a late photo arrives. */}
         {photoState === "pending" && (
           <span aria-hidden="true" className="card-shimmer pointer-events-none absolute inset-0" />
+        )}
+        {/* Saved lists and feeds can hold pieces that are no longer for sale. */}
+        {unavailableLabel && (
+          <span className="pointer-events-none absolute left-3 top-3 z-10 rounded-full bg-white/90 px-2.5 py-1 text-xs font-medium text-neutral-800 shadow-sm">
+            {unavailableLabel}
+          </span>
         )}
         {listingHref ? (
           <Link href={listingHref} className="block" onClick={travelToListing}>

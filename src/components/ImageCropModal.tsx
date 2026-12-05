@@ -51,6 +51,9 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
   }, [file]);
 
   function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    // The crop is already drawn once "Use this crop" is pressed; moving it
+    // after that would change the preview but not the uploaded photo.
+    if (processing) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragStart({ pointerId: event.pointerId, x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y });
   }
@@ -197,7 +200,8 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
           step="0.05"
           value={zoom}
           onChange={(event) => handleZoomChange(Number(event.target.value))}
-          className="mt-2 w-full accent-[#2C1F1A]"
+          disabled={processing}
+          className="mt-2 w-full accent-[#2C1F1A] disabled:opacity-50"
         />
 
         {error && <p className="mt-3 text-sm text-red-600">{error}</p>}

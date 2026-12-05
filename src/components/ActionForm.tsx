@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { emitToast } from "@/components/Toast";
 
@@ -70,6 +70,23 @@ export default function ActionForm({
 }) {
   const [state, formAction] = useActionState(action, { ok: false });
   const formRef = useRef<HTMLFormElement>(null);
+  // Photo uploads inside this form report when they start and finish; Save
+  // waits for them, or it would send the image that was there before.
+  const busyUploadsRef = useRef(new Set<string>());
+  const [uploadWaitMessage, setUploadWaitMessage] = useState<string | null>(null);
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form) return;
+    const onBusy = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; busy?: boolean }>).detail;
+      if (!detail?.id) return;
+      if (detail.busy) busyUploadsRef.current.add(detail.id);
+      else busyUploadsRef.current.delete(detail.id);
+      if (busyUploadsRef.current.size === 0) setUploadWaitMessage(null);
+    };
+    form.addEventListener("grainline:upload-busy", onBusy);
+    return () => form.removeEventListener("grainline:upload-busy", onBusy);
+  }, []);
   const errorRef = useRef<HTMLDivElement>(null);
   const lastSubmissionRef = useRef<Array<[string, FormDataEntryValue]> | null>(null);
   // Edits made after the last submit. A failed save must not overwrite them
@@ -147,6 +164,12 @@ export default function ActionForm({
   }, [id, preserveOnError, state]);
 
   function handleSubmitCapture(event: React.FormEvent<HTMLFormElement>) {
+    if (busyUploadsRef.current.size > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      setUploadWaitMessage("A photo is still uploading. Save again once it finishes.");
+      return;
+    }
     editedSinceSubmitRef.current = false;
     if (!preserveOnError) return;
     lastSubmissionRef.current = Array.from(new FormData(event.currentTarget).entries());
@@ -174,6 +197,9 @@ export default function ActionForm({
         onChange={() => { dirtyRef.current = true; editedSinceSubmitRef.current = true; }}
       >
         {children}
+        {uploadWaitMessage && (
+          <p role="status" className="text-sm text-amber-800">{uploadWaitMessage}</p>
+        )}
         {state?.error && (
           <div
             ref={errorRef}

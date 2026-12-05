@@ -28,7 +28,10 @@ export default function OpenCaseForm({
   const reasonEntries = Object.entries(REASON_LABELS).filter(
     ([value]) => allowNotReceived || value !== "NOT_RECEIVED",
   );
-  const [reason, setReason] = useState(allowNotReceived ? "NOT_RECEIVED" : "DAMAGED");
+  const [chosenReason, setReason] = useState(allowNotReceived ? "NOT_RECEIVED" : "DAMAGED");
+  // Once delivery is confirmed, "Item not received" leaves the list; never
+  // send a reason the buyer can no longer see.
+  const reason = !allowNotReceived && chosenReason === "NOT_RECEIVED" ? "DAMAGED" : chosenReason;
   const [description, setDescription] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

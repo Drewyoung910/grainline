@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { unblockUser } from "./actions";
+import InlineActionButton from "@/components/InlineActionButton";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import { avatarInitials } from "@/lib/avatarInitials";
 import { getBlockedAccountsFor } from "@/lib/blocks";
@@ -17,7 +18,11 @@ export default async function BlockedUsersPage() {
     <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
       <WorkspacePageHeader
         title="Blocked users"
-        description={`${blocks.length} blocked user${blocks.length !== 1 ? "s" : ""}`}
+        // The list holds the 50 most recent blocks; at the cap the count
+        // isn't the total, so say so.
+        description={blocks.length >= 50
+          ? "Your 50 most recent blocks"
+          : `${blocks.length} blocked user${blocks.length !== 1 ? "s" : ""}`}
       />
 
       {blocks.length === 0 ? (
@@ -50,14 +55,13 @@ export default async function BlockedUsersPage() {
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-sm text-neutral-900">{name}</p>
                 </div>
-                <form action={unblockUser.bind(null, b.blockedId)}>
-                  <button
-                    type="submit"
-                    className="btn btn-secondary btn-sm"
-                  >
-                    Unblock
-                  </button>
-                </form>
+                <InlineActionButton
+                  action={unblockUser.bind(null, b.blockedId)}
+                  className="btn btn-secondary btn-sm"
+                  pendingLabel="Unblocking…"
+                >
+                  Unblock
+                </InlineActionButton>
               </div>
             );
           })}

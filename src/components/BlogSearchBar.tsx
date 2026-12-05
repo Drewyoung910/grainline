@@ -185,6 +185,12 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   const activeOptionId = activeIndex >= 0 && options[activeIndex]
     ? `${blogSearchListboxId}-${activeIndex}`
     : undefined;
+  // Arrow keys can move the highlight past the edge of the list; keep the
+  // highlighted result in view so Enter never picks one that can't be seen.
+  React.useEffect(() => {
+    if (!activeOptionId) return;
+    document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" });
+  }, [activeOptionId]);
 
   React.useEffect(() => {
     setActiveIndex((index) => {
@@ -270,7 +276,14 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   }
 
   return (
-    <div ref={containerRef} className="relative w-full">
+    <div
+      ref={containerRef}
+      className="relative w-full"
+      // Tabbing away closes the list, as the header search does.
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dismissDropdown();
+      }}
+    >
       <form onSubmit={handleSubmit} role="search" aria-label="Search the blog">
         <label htmlFor={`${blogSearchListboxId}-input`} className="sr-only">
           Search blog posts

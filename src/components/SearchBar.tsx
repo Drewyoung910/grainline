@@ -205,7 +205,11 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
       if (generation !== searchRecommendationGeneration) {
         return { tags: [], pieces: [] };
       }
-      searchRecommendationCache = recommendations;
+      // Keep only a fully successful answer; after a failed request the next
+      // opening of search asks again instead of showing a lasting empty set.
+      if (tags.status === "fulfilled" && pieces.status === "fulfilled") {
+        searchRecommendationCache = recommendations;
+      }
       return recommendations;
     })
     .finally(() => {
@@ -837,6 +841,12 @@ export default function SearchBar({
   const activeOptionId = activeIndex >= 0 && options[activeIndex]
     ? `${searchListboxId}-${activeIndex}`
     : undefined;
+  // Arrow keys can move the highlight past the edge of the list; keep the
+  // highlighted result in view so Enter never picks one that can't be seen.
+  React.useEffect(() => {
+    if (!activeOptionId) return;
+    document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" });
+  }, [activeOptionId]);
   const showRecommendationSkeleton = open && query.length === 0 && !popularLoaded && options.length === 0;
   const showDropdown = options.length > 0 || showRecommendationSkeleton;
 

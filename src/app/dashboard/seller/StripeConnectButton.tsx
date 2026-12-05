@@ -16,12 +16,14 @@ export default function StripeConnectButton() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ returnUrl: "/dashboard/seller?stripe_return=1" }),
       });
-      const data = await res.json();
-      const redirectUrl = safeStripeRedirectUrl(data.url);
+      const data = await res.json().catch(() => null);
+      const redirectUrl = safeStripeRedirectUrl(data?.url);
       if (redirectUrl) {
         window.location.href = redirectUrl;
       } else {
-        setError("Could not start Stripe setup. Try again.");
+        // Keep the server's own explanation (for example, an older account
+        // that needs support to reconnect); retrying can't fix that.
+        setError(typeof data?.error === "string" && data.error.trim() ? data.error : "Could not start Stripe setup. Try again.");
       }
     } catch {
       setError("Something went wrong. Try again.");

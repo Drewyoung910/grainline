@@ -18,6 +18,19 @@ export default function FeedClient() {
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // A shop-update notification links here with ?broadcast=<id>; find that
+  // update once it has loaded and bring it into view.
+  const [targetBroadcastId, setTargetBroadcastId] = useState<string | null>(null);
+  const [targetHandled, setTargetHandled] = useState(false);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("broadcast");
+    if (id) setTargetBroadcastId(id);
+  }, []);
+  useEffect(() => {
+    // After the first page has loaded, the note below can say whether the
+    // update was found.
+    if (!initialLoading && targetBroadcastId) setTargetHandled(true);
+  }, [initialLoading, targetBroadcastId]);
   const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(false);
@@ -138,10 +151,29 @@ export default function FeedClient() {
         </div>
       )}
 
+      {targetBroadcastId && targetHandled && !items.some((item) => item.kind === "broadcast" && item.id === targetBroadcastId) && (
+        <p role="status" className="mb-4 rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700">
+          That shop update isn&apos;t in your recent feed any more. It&apos;s still on the maker&apos;s shop page.
+        </p>
+      )}
+
       <div className="space-y-4">
-        {items.map((item, idx) => (
-          <FeedCard key={`${item.kind}-${item.id ?? item.slug ?? idx}`} item={item} />
-        ))}
+        {items.map((item, idx) => {
+          const isTarget = item.kind === "broadcast" && !!targetBroadcastId && item.id === targetBroadcastId;
+          return (
+            <div
+              key={`${item.kind}-${item.id ?? item.slug ?? idx}`}
+              ref={isTarget && !targetHandled ? (element) => {
+                if (!element) return;
+                setTargetHandled(true);
+                window.requestAnimationFrame(() => element.scrollIntoView({ block: "center" }));
+              } : undefined}
+              className={isTarget ? "rounded-xl ring-2 ring-[#2C1F1A]/30 ring-offset-4 ring-offset-[#F7F5F0]" : undefined}
+            >
+              <FeedCard item={item} />
+            </div>
+          );
+        })}
       </div>
 
       {/* Sentinel for infinite scroll */}

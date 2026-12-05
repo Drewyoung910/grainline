@@ -49,6 +49,7 @@ import {
 import { readSellerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { sellerOwnerPrivateState } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
+import ListBackLink from "@/components/ListBackLink";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -201,9 +202,9 @@ export default async function SellerOrderDetailPage({
 
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
-      <Link href="/dashboard/sales" className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
+      <ListBackLink href="/dashboard/sales" className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
         <ArrowLeft size={14} /> Back to orders
-      </Link>
+      </ListBackLink>
       <header className="space-y-1">
         <h1 className="font-display page-title">
           Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
@@ -769,12 +770,9 @@ export default async function SellerOrderDetailPage({
       </section>
 
       <div className="flex gap-3">
-        <Link
-          href="/dashboard/sales"
-          className="btn btn-secondary btn-sm"
-        >
+        <ListBackLink href="/dashboard/sales" className="btn btn-secondary btn-sm">
           Back to orders
-        </Link>
+        </ListBackLink>
         {order.buyerId ? (
           <Link
             href={`/messages/new?to=${order.buyerId}`}

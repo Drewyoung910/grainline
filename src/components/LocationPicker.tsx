@@ -47,6 +47,7 @@ export default function LocationPicker({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const [mapVersion, setMapVersion] = useState(0);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const onLocationChangeRef = useRef(onLocationChange);
 
@@ -83,6 +84,8 @@ export default function LocationPicker({
 
     paintGrainlineMapColors(map);
     mapRef.current = map;
+    // A new map has no radius circle yet; let the circle effect draw it.
+    setMapVersion((version) => version + 1);
     map.addControl(new maplibregl.NavigationControl(), "top-right");
 
     const marker = new maplibregl.Marker({ color: "#1C1C1A", draggable: true })
@@ -175,7 +178,7 @@ export default function LocationPicker({
         ? "none"
         : "";
     }
-  }, [meters, pos]);
+  }, [meters, pos, mapVersion]);
 
   return (
     <div className="space-y-2">
