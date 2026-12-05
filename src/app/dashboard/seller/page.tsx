@@ -546,74 +546,86 @@ export default async function SellerSettingsPage({
             Used for live carrier quotes when a listing doesn&apos;t specify its own packaged dimensions and weight.
           </p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <input
-              aria-label="Default package length in inches"
-              name="defaultPkgLengthIn"
-              type="number"
-              inputMode="decimal"
-              step="0.1"
-              min="0"
-              max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
-              placeholder="Length (in)"
-              autoComplete="off"
-              defaultValue={
-                currentRow?.defaultPkgLengthCm != null
-                  ? Math.round((currentRow.defaultPkgLengthCm / 2.54) * 10) / 10
-                  : ""
-              }
-              className={inputClass}
-            />
-            <input
-              aria-label="Default package width in inches"
-              name="defaultPkgWidthIn"
-              type="number"
-              inputMode="decimal"
-              step="0.1"
-              min="0"
-              max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
-              placeholder="Width (in)"
-              autoComplete="off"
-              defaultValue={
-                currentRow?.defaultPkgWidthCm != null
-                  ? Math.round((currentRow.defaultPkgWidthCm / 2.54) * 10) / 10
-                  : ""
-              }
-              className={inputClass}
-            />
-            <input
-              aria-label="Default package height in inches"
-              name="defaultPkgHeightIn"
-              type="number"
-              inputMode="decimal"
-              step="0.1"
-              min="0"
-              max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
-              placeholder="Height (in)"
-              autoComplete="off"
-              defaultValue={
-                currentRow?.defaultPkgHeightCm != null
-                  ? Math.round((currentRow.defaultPkgHeightCm / 2.54) * 10) / 10
-                  : ""
-              }
-              className={inputClass}
-            />
-            <input
-              aria-label="Default package weight in pounds"
-              name="defaultPkgWeightLb"
-              type="number"
-              inputMode="decimal"
-              step="0.1"
-              min="0"
-              max={MAX_DEFAULT_PACKAGE_WEIGHT_LB}
-              placeholder="Weight (lb)"
-              autoComplete="off"
-              defaultValue={
-                currentRow?.defaultPkgWeightGrams != null
-                  ? Math.round((currentRow.defaultPkgWeightGrams / 453.592) * 10) / 10
-                  : ""
-              }
-              className={inputClass}
-            />
+            <label className="space-y-1">
+              <span className="block text-xs font-medium text-neutral-600">Length (in)</span>
+              <input
+                aria-label="Default package length in inches"
+                name="defaultPkgLengthIn"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                min="0"
+                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                placeholder="Length (in)"
+                autoComplete="off"
+                defaultValue={
+                  currentRow?.defaultPkgLengthCm != null
+                    ? Math.round((currentRow.defaultPkgLengthCm / 2.54) * 10) / 10
+                    : ""
+                }
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-xs font-medium text-neutral-600">Width (in)</span>
+              <input
+                aria-label="Default package width in inches"
+                name="defaultPkgWidthIn"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                min="0"
+                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                placeholder="Width (in)"
+                autoComplete="off"
+                defaultValue={
+                  currentRow?.defaultPkgWidthCm != null
+                    ? Math.round((currentRow.defaultPkgWidthCm / 2.54) * 10) / 10
+                    : ""
+                }
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-xs font-medium text-neutral-600">Height (in)</span>
+              <input
+                aria-label="Default package height in inches"
+                name="defaultPkgHeightIn"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                min="0"
+                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                placeholder="Height (in)"
+                autoComplete="off"
+                defaultValue={
+                  currentRow?.defaultPkgHeightCm != null
+                    ? Math.round((currentRow.defaultPkgHeightCm / 2.54) * 10) / 10
+                    : ""
+                }
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-xs font-medium text-neutral-600">Weight (lb)</span>
+              <input
+                aria-label="Default package weight in pounds"
+                name="defaultPkgWeightLb"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                min="0"
+                max={MAX_DEFAULT_PACKAGE_WEIGHT_LB}
+                placeholder="Weight (lb)"
+                autoComplete="off"
+                defaultValue={
+                  currentRow?.defaultPkgWeightGrams != null
+                    ? Math.round((currentRow.defaultPkgWeightGrams / 453.592) * 10) / 10
+                    : ""
+                }
+                className={inputClass}
+              />
+            </label>
           </div>
         </div>
 

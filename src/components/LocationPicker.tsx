@@ -230,7 +230,7 @@ export default function LocationPicker({
               setMiles(v);
               onMilesChange?.(v);
             }}
-            className="w-full disabled:cursor-not-allowed disabled:opacity-40"
+            className="w-full accent-[#2C1F1A] disabled:cursor-not-allowed disabled:opacity-40"
           />
           <div className="text-xs mt-1">
             {pos === null
