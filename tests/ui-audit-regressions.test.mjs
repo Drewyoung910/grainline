@@ -214,7 +214,7 @@ describe("guards behind the browser checks", () => {
   });
 
   it("keeps a seller's listing page payload to what the stock control needs", () => {
-    const page = source("src/app/dashboard/listings/page.tsx");
+    const page = source("src/app/dashboard/listings/(manage)/page.tsx");
     const inventory = source("src/app/dashboard/inventory/page.tsx");
     assert.match(page, /listing=\{\{ id: l\.id, stockQuantity: l\.stockQuantity \}\}/);
     assert.match(inventory, /listingOwnerSummaryRows\(me\.id, \{/);

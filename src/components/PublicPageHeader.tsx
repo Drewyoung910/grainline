@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+// Open editorial header for the footer pages: a small ruled kicker, a large
+// display title and a lede, set straight on the page rather than in a card.
 export default function PublicPageHeader({
   eyebrow,
   title,
@@ -10,16 +12,15 @@ export default function PublicPageHeader({
   description: ReactNode;
 }) {
   return (
-    <header className="relative isolate overflow-hidden rounded-[1.75rem] border border-stone-200/70 bg-[#EFEAE0] px-6 py-9 shadow-[0_24px_70px_-54px_rgba(44,31,26,0.9)] sm:px-10 sm:py-12">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-16 -top-20 -z-10 size-64 rounded-full bg-white/55 blur-3xl"
-      />
-      <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-amber-800">{eyebrow}</p>
-      <h1 className="max-w-3xl font-display text-4xl font-semibold leading-[1.04] text-neutral-950 sm:text-5xl">
+    <header className="border-b border-stone-200/80 pb-10 pt-2 sm:pb-12">
+      <p className="mb-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#2C1F1A]/70">
+        <span aria-hidden="true" className="h-px w-8 bg-[#2C1F1A]/35" />
+        {eyebrow}
+      </p>
+      <h1 className="max-w-4xl font-display text-[clamp(2.4rem,5.2vw,4rem)] font-normal leading-[1.03] tracking-[-0.02em] text-neutral-950">
         {title}
       </h1>
-      <div className="mt-4 max-w-2xl text-base leading-7 text-neutral-600 sm:text-lg">
+      <div className="mt-5 max-w-2xl text-[17px] leading-8 text-neutral-600 sm:text-lg">
         {description}
       </div>
     </header>

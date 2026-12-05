@@ -27,7 +27,7 @@ import {
   WORKSHOP_LISTING_FILTERS,
   workshopListingFilterCounts,
 } from "@/lib/workshopQueue";
-import { deleteListing, setStatus, withdrawListingReview } from "./actions";
+import { deleteListing, setStatus, withdrawListingReview } from "../actions";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
