@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useCallback, useEffect, type MutableRefObject, type WheelEvent } from "react";
+import { useRef, useCallback, useEffect, type MutableRefObject } from "react";
 
 type Props = {
   children: React.ReactNode;
@@ -70,19 +70,8 @@ export default function ScrollFadeRow({
     return () => ro.disconnect();
   }, [updateEdgeState, children]);
 
-  const handleWheel = useCallback((event: WheelEvent<HTMLDivElement>) => {
-    const el = event.currentTarget;
-    // Native horizontal trackpad gestures already work. Translate a regular
-    // mouse wheel only while the row can move in that direction; at either
-    // end the page resumes vertical scrolling normally.
-    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || event.deltaY === 0) return;
-    const canMove = event.deltaY > 0
-      ? el.scrollLeft + el.clientWidth < el.scrollWidth - 2
-      : el.scrollLeft > 2;
-    if (!canMove) return;
-    event.preventDefault();
-    el.scrollLeft += event.deltaY;
-  }, []);
+  // Vertical wheel movement always scrolls the page. Rows move with a
+  // horizontal trackpad swipe, Shift + wheel, touch, or their arrow buttons.
 
   // Back-compat: mobileOnly === "sm" hide breakpoint.
   const breakpoint = hideAtBreakpoint ?? (mobileOnly ? "sm" : undefined);
@@ -96,7 +85,6 @@ export default function ScrollFadeRow({
     <div
       ref={setScrollElement}
       onScroll={updateEdgeState}
-      onWheel={handleWheel}
       className={`${fadeClass} ${directChildren ? "scroll-fade-direct" : ""} scrollbar-hidden ${className}`}
     >
       {children}

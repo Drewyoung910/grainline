@@ -7,6 +7,7 @@ import MapFallback from "@/components/MapFallback";
 import { maplibreSupported } from "@/lib/mapSupport";
 import { createMapPinElement, MAP_PIN_HEIGHT } from "@/lib/mapPinElement";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
+import { guardEmbeddedMapWheel } from "@/lib/mapWheelGuard";
 
 type Props = {
   /** Coordinates already reduced to their public precision by the server. */
@@ -64,6 +65,7 @@ export default function MapCard({
     paintGrainlineMapColors(map);
 
     map.addControl(new maplibregl.NavigationControl(), "top-right");
+    const releaseWheelGuard = guardEmbeddedMapWheel(map);
 
     // On a phone MapLibre opens the map credit as a wide pill over the
     // bottom of the map until the first drag. OSM's attribution guideline
@@ -125,6 +127,7 @@ export default function MapCard({
 
     return () => {
       clearTimeout(collapseCredit);
+      releaseWheelGuard();
       map.remove();
     };
   }, [lat, lng, privacyRadiusMeters, hasPrivacyRadius, showPinWithRadius, label]);

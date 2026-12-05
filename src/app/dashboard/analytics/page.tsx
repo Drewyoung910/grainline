@@ -150,13 +150,17 @@ const METRIC_COLORS: Record<ChartMetric, string> = {
 
 function LineChartSection({
   chartData,
-  metric,
+  metric: requestedMetric,
   onMetricChange,
+  hourly = false,
 }: {
   chartData: ChartBucket[];
   metric: ChartMetric;
   onMetricChange: (m: ChartMetric) => void;
+  /** Views are only recorded per day, so an hourly chart cannot show them. */
+  hourly?: boolean;
 }) {
+  const metric: ChartMetric = hourly && requestedMetric === "views" ? "revenue" : requestedMetric;
   const [tooltip, setTooltip] = useState<{
     label: string;
     value: string;
@@ -183,7 +187,7 @@ function LineChartSection({
   const metrics: { key: ChartMetric; label: string }[] = [
     { key: "revenue", label: "Sales" },
     { key: "orders", label: "Orders" },
-    { key: "views", label: "Views" },
+    ...(hourly ? [] : [{ key: "views" as ChartMetric, label: "Views" }]),
   ];
 
   const values = chartData.map((d) => d[metric] as number);
@@ -620,12 +624,16 @@ export default function AnalyticsPage() {
   const [setupRequired, setSetupRequired] = useState<SetupRequiredState | null>(null);
 
   useEffect(() => {
+    // Only the latest range may update the page: a slower earlier request is
+    // aborted so its data can never land under a newer selection.
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
     setSetupRequired(null);
-    fetch(`/api/seller/analytics?range=${range}`)
+    fetch(`/api/seller/analytics?range=${range}`, { signal: controller.signal })
       .then(async (r) => {
         const body = await r.json().catch(() => null) as { code?: string; chargesEnabled?: boolean } | null;
+        if (controller.signal.aborted) return null;
         if (r.status === 409 && body?.code === "SETUP_REQUIRED") {
           setSetupRequired({ chargesEnabled: body.chargesEnabled === true });
           setData(null);
@@ -637,14 +645,16 @@ export default function AnalyticsPage() {
         return body as AnalyticsData;
       })
       .then((d) => {
-        if (!d) return;
+        if (!d || controller.signal.aborted) return;
         setData(d);
         setLoading(false);
       })
       .catch((e) => {
+        if (controller.signal.aborted) return;
         setError((e as Error).message);
         setLoading(false);
       });
+    return () => controller.abort();
   }, [range]);
 
   return (
@@ -759,9 +769,9 @@ export default function AnalyticsPage() {
                 note: "times a listing card was clicked across the site",
               },
               {
-                label: "Click-through Rate",
+                label: "Clicks per view",
                 value: data.engagement.clickThroughRate !== null ? pct(data.engagement.clickThroughRate) : "—",
-                note: "listing clicks ÷ listing views",
+                note: "card clicks ÷ listing page views",
               },
               {
                 label: "Conversion",
@@ -824,6 +834,7 @@ export default function AnalyticsPage() {
             chartData={data.chartData}
             metric={chartMetric}
             onMetricChange={setChartMetric}
+            hourly={data.chartGrouping === "hour"}
           />
         ) : null}
       </section>

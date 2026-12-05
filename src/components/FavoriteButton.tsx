@@ -4,6 +4,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useState,
   useTransition,
   type CSSProperties,
@@ -37,6 +38,8 @@ export function FavoriteManagementProvider({
   );
 }
 
+const FAVORITE_CHANGED_EVENT = "grainline:favorite-changed";
+
 export default function FavoriteButton({
   listingId,
   initialSaved,
@@ -53,6 +56,18 @@ export default function FavoriteButton({
   const { toast } = useToast();
   const router = useRouter();
   const reportManagementChange = useContext(FavoriteManagementContext);
+
+  // Every heart for the same piece on the page agrees: a confirmed save or
+  // removal is broadcast, and other copies (Recently viewed, similar items,
+  // the gallery) follow it.
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ listingId: string; saved: boolean }>).detail;
+      if (detail?.listingId === listingId) setSaved(detail.saved);
+    };
+    window.addEventListener(FAVORITE_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(FAVORITE_CHANGED_EVENT, onChange);
+  }, [listingId]);
 
   const toggle = () => {
     if (isPending) return;
@@ -97,6 +112,7 @@ export default function FavoriteButton({
 
         toast(next ? "Saved to favorites." : "Removed from favorites.", "success");
         reportManagementChange?.(listingId, next);
+        window.dispatchEvent(new CustomEvent(FAVORITE_CHANGED_EVENT, { detail: { listingId, saved: next } }));
       } catch (err) {
         setSaved(!next);
         console.error(err);

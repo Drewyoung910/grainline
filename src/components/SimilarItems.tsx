@@ -5,6 +5,7 @@ import ClickTracker from "@/components/ClickTracker";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 
 type SimilarListing = {
+  saved?: boolean;
   id: string;
   title: string;
   priceCents: number;
@@ -85,7 +86,7 @@ export default function SimilarItems({ listingId }: { listingId: string }) {
                       acceptingNewOrders: l.seller.acceptingNewOrders,
                     },
                   }}
-                  initialSaved={false}
+                  initialSaved={l.saved === true}
                   variant="scroll"
                 />
               </ClickTracker>

@@ -159,7 +159,12 @@ export default async function ThreadPage({
     const { success: rlOk } = await safeRateLimit(messageRatelimit, me.id);
     if (!rlOk) return { ok: false, error: "You're sending messages too quickly. Please wait a moment." };
 
-    const body = truncateText(sanitizeText(String(formData.get("body") ?? "").trim()), 2000);
+    const rawBody = String(formData.get("body") ?? "").trim();
+    // Never shorten a message silently: say so and let the sender trim it.
+    if (Array.from(rawBody).length > 2000) {
+      return { ok: false, error: "Messages can be up to 2,000 characters. Please shorten it and try again." };
+    }
+    const body = truncateText(sanitizeText(rawBody), 2000);
     const submittedContextListingId = String(formData.get("contextListingId") ?? "").trim();
     if (submittedContextListingId.length > 191) {
       return { ok: false, error: "The listing context is invalid." };

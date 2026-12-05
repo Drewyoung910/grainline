@@ -2,7 +2,11 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useFormStatus } from "react-dom";
 import { SubmitButton } from "@/components/ActionForm";
+
+// Matches the server action's message length limit.
+const MESSAGE_MAX_LENGTH = 2000;
 
 export default function MessageComposer({
   placeholder = "Write a message…",
@@ -17,7 +21,20 @@ export default function MessageComposer({
 }) {
   const [value, setValue] = React.useState("");
   const taRef = React.useRef<HTMLTextAreaElement | null>(null);
-  const canSend = value.trim().length > 0;
+  // The text that was actually sent. After a successful send only that text is
+  // cleared, so anything typed while it was sending stays in the box.
+  const submittedRef = React.useRef<string | null>(null);
+  const { pending } = useFormStatus();
+  const canSend = value.trim().length > 0 && value.length <= MESSAGE_MAX_LENGTH;
+  const nearLimit = value.length > MESSAGE_MAX_LENGTH - 200;
+
+  React.useEffect(() => {
+    const form = taRef.current?.form;
+    if (!form) return;
+    const onSubmit = () => { submittedRef.current = taRef.current?.value ?? null; };
+    form.addEventListener("submit", onSubmit);
+    return () => form.removeEventListener("submit", onSubmit);
+  }, []);
 
   // Clear after successful submit (make sure ActionForm dispatches `actionform:ok`)
   React.useEffect(() => {
@@ -25,6 +42,15 @@ export default function MessageComposer({
       if (successEventFormId) {
         const formId = event instanceof CustomEvent ? event.detail?.formId : null;
         if (formId !== successEventFormId) return;
+      }
+      const sent = submittedRef.current;
+      submittedRef.current = null;
+      const current = taRef.current?.value ?? "";
+      if (sent !== null && current !== sent) {
+        // Keep what was typed after sending, minus the part that went out.
+        const rest = current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, "") : current;
+        setValue(rest);
+        return;
       }
       setValue("");
       if (taRef.current) {
@@ -62,6 +88,8 @@ export default function MessageComposer({
           ref={taRef}
           name="body"
           aria-label="Message"
+          aria-describedby={nearLimit ? "message-length" : undefined}
+          maxLength={MESSAGE_MAX_LENGTH}
           rows={1}
           value={value}
           onChange={(e) => {
@@ -73,7 +101,7 @@ export default function MessageComposer({
             if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (canSend) e.currentTarget.form?.requestSubmit();
+              if (canSend && !pending) e.currentTarget.form?.requestSubmit();
             }
           }}
           placeholder={placeholder}
@@ -100,6 +128,11 @@ export default function MessageComposer({
         )}
       </div>
 
+      {nearLimit ? (
+        <p id="message-length" aria-live="polite" className="mt-1.5 px-2 text-right text-xs tabular-nums text-neutral-500">
+          {value.length.toLocaleString("en-US")} / {MESSAGE_MAX_LENGTH.toLocaleString("en-US")}
+        </p>
+      ) : null}
       <input
         type="hidden"
         name="contextListingId"
