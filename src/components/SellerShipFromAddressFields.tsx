@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { US_STATES, normalizeUsState } from "@/lib/usStates";
 const inputClass =
   "w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm";
 
@@ -21,7 +22,7 @@ export default function SellerShipFromAddressFields({
   const [line1, setLine1] = useState(defaults.shipFromLine1 ?? "");
   const [line2, setLine2] = useState(defaults.shipFromLine2 ?? "");
   const [city, setCity] = useState(defaults.shipFromCity ?? "");
-  const [state, setState] = useState(defaults.shipFromState ?? "");
+  const [state, setState] = useState(normalizeUsState(defaults.shipFromState) || (defaults.shipFromState ?? ""));
   const [postal, setPostal] = useState(defaults.shipFromPostal ?? "");
 
   return (
@@ -80,17 +81,25 @@ export default function SellerShipFromAddressFields({
         </div>
         <div className="space-y-1">
           <label htmlFor="ship-from-state" className="block text-xs font-medium text-neutral-600">
-            State <span aria-hidden="true">*</span>{" "}
-            <span className="font-normal text-neutral-500">(e.g. TX)</span>
+            State <span aria-hidden="true">*</span>
           </label>
-          <input
+          {/* A list, not free typing: cutting "New York" to two letters gave
+              "NE", which is Nebraska. */}
+          <select
             id="ship-from-state"
             name="shipFromState"
             autoComplete="address-level1"
             value={state}
-            onChange={(event) => setState(event.target.value.toUpperCase().slice(0, 2))}
+            onChange={(event) => setState(event.target.value)}
             className={inputClass}
-          />
+          >
+            <option value="">Choose a state</option>
+            {US_STATES.map((option) => (
+              <option key={option.code} value={option.code}>
+                {option.name}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="space-y-1">
           <label htmlFor="ship-from-postal" className="block text-xs font-medium text-neutral-600">

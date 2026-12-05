@@ -211,7 +211,9 @@ export default function ListingGallery({
     if (e.touches.length > 0 || isPageZoomed()) return;
     touchEndX.current = e.changedTouches[0].clientX;
     const diff = touchStartX.current - touchEndX.current;
-    if (Math.abs(diff) > 50) {
+    const verticalDiff = touchStartY.current - e.changedTouches[0].clientY;
+    // A mostly vertical drag is a scroll, not a swipe to the next photo.
+    if (Math.abs(diff) > 50 && Math.abs(diff) > Math.abs(verticalDiff) * 1.5) {
       if (diff > 0) showNextLightboxPhoto();
       else showPreviousLightboxPhoto();
     }
@@ -228,7 +230,9 @@ export default function ListingGallery({
     mainHorizontalLocked.current = false;
     if (e.touches.length > 0 || isPageZoomed()) return;
     const diff = mainTouchStartX.current - e.changedTouches[0].clientX;
-    if (Math.abs(diff) >= 50) {
+    const verticalDiff = mainTouchStartY.current - e.changedTouches[0].clientY;
+    // A mostly vertical drag is the page scrolling, not a swipe.
+    if (Math.abs(diff) >= 50 && Math.abs(diff) > Math.abs(verticalDiff) * 1.5) {
       mainSwiped.current = true;
       if (diff > 0) showNextPhoto();
       else showPreviousPhoto();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { STATE_CODES, US_STATES } from "@/lib/usStates";
 import type { ShippingAddress } from "@/types/checkout";
 
@@ -30,6 +30,13 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(isSignedIn && !initialAddress);
   const [saving, setSaving] = useState(false);
+  // If the buyer goes Back while the address is saving, the form unmounts;
+  // a late answer must not push checkout forward again.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const loadSavedAddress = useCallback(async (signal: AbortSignal) => {
     try {
@@ -108,10 +115,11 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
         setSaveError("We couldn't save this address. Try again or uncheck save to continue.");
         return;
       } finally {
-        setSaving(false);
+        if (mountedRef.current) setSaving(false);
       }
     }
 
+    if (!mountedRef.current) return;
     onConfirm(address);
   }
 

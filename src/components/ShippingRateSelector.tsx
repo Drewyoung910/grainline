@@ -115,8 +115,14 @@ export default function ShippingRateSelector({
         }
         setRates(mapped);
         const previousSelection = selectedRateRef.current;
+        // A refreshed quote gives every rate a new id, so also match the
+        // same carrier and service; otherwise an Express choice would quietly
+        // turn back into the cheapest option.
         const matchingFreshRate = previousSelection
           ? mapped.find((rate) => rate.objectId === previousSelection.objectId)
+            ?? mapped.find((rate) =>
+              rate.carrier === previousSelection.carrier
+              && rate.displayName === previousSelection.displayName)
           : null;
         onSelect(matchingFreshRate ?? preferredAutomaticShippingRate(mapped));
 
