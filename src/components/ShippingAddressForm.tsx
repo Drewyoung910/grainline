@@ -10,22 +10,25 @@ type Props = {
   onConfirm: (address: ShippingAddress) => void;
   onBack?: () => void;
   isSignedIn: boolean;
+  /** The address already chosen for this checkout. "Change" reopens it as
+   * entered instead of replacing it with the saved account address. */
+  initialAddress?: ShippingAddress | null;
 };
 
 type FieldErrors = Partial<Record<keyof ShippingAddress, string>>;
 
-export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn }: Props) {
-  const [name, setName] = useState("");
-  const [line1, setLine1] = useState("");
-  const [line2, setLine2] = useState("");
-  const [city, setCity] = useState("");
-  const [state, setState] = useState("");
-  const [postalCode, setPostalCode] = useState("");
-  const [phone, setPhone] = useState("");
+export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, initialAddress = null }: Props) {
+  const [name, setName] = useState(initialAddress?.name ?? "");
+  const [line1, setLine1] = useState(initialAddress?.line1 ?? "");
+  const [line2, setLine2] = useState(initialAddress?.line2 ?? "");
+  const [city, setCity] = useState(initialAddress?.city ?? "");
+  const [state, setState] = useState(initialAddress?.state ?? "");
+  const [postalCode, setPostalCode] = useState(initialAddress?.postalCode ?? "");
+  const [phone, setPhone] = useState(initialAddress?.phone ?? "");
   const [saveAddress, setSaveAddress] = useState(true);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(isSignedIn);
+  const [loading, setLoading] = useState(isSignedIn && !initialAddress);
   const [saving, setSaving] = useState(false);
 
   const loadSavedAddress = useCallback(async (signal: AbortSignal) => {
@@ -50,13 +53,15 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn }: P
   }, []);
 
   useEffect(() => {
-    if (!isSignedIn) {
+    if (!isSignedIn || initialAddress) {
       setLoading(false);
       return;
     }
     const controller = new AbortController();
     void loadSavedAddress(controller.signal);
     return () => controller.abort();
+    // Only the first mount reads the saved address; a supplied address wins.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSignedIn, loadSavedAddress]);
 
   function validate(): FieldErrors {

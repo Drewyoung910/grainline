@@ -478,6 +478,7 @@ export default function BuyNowCheckoutModal({
           {!resumingSession && step === "address" && (
             <ShippingAddressForm
               isSignedIn={isSignedIn}
+              initialAddress={shippingAddress}
               onConfirm={handleAddressConfirmed}
             />
           )}
@@ -515,7 +516,8 @@ export default function BuyNowCheckoutModal({
                 }}
               />
 
-              {offersGiftWrapping && (
+              {/* Gift notes work for every maker; wrapping only shows when offered. */}
+              {(
                 <div className="pt-3 border-t border-neutral-100">
                   <GiftNoteSection
                     offersGiftWrapping={offersGiftWrapping}
@@ -529,7 +531,7 @@ export default function BuyNowCheckoutModal({
               )}
 
               {/* Order summary */}
-              <div className="border border-neutral-200 rounded-lg p-4 space-y-2 text-sm bg-neutral-50">
+              <div className="space-y-2 rounded-xl bg-[#F7F5F0] p-4 text-sm ring-1 ring-stone-200/70">
                 <div className="flex justify-between text-neutral-600">
                   <span>Items</span>
                   <span>

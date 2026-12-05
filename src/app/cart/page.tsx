@@ -2009,6 +2009,7 @@ function CartPage() {
           </h2>
           <ShippingAddressForm
             isSignedIn={!needsSignIn}
+            initialAddress={shippingAddress}
             onBack={() => {
               setStep("review");
               router.push("/cart", { scroll: false });

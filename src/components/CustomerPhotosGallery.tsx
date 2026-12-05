@@ -42,6 +42,8 @@ export default function CustomerPhotosGallery({ photos }: Props) {
 
   function handleTouchStart(e: React.TouchEvent) {
     touchStartX.current = e.targetTouches[0].clientX;
+    // A tap has no movement: start the end point where the touch began.
+    touchEndX.current = touchStartX.current;
   }
   function handleTouchMove(e: React.TouchEvent) {
     touchEndX.current = e.targetTouches[0].clientX;

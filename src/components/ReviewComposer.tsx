@@ -46,6 +46,8 @@ export default function ReviewComposer(props: {
     existing?.photos?.map((p) => p.url) ?? []
   );
   const [submitting, setSubmitting] = React.useState(false);
+  // Uploads in flight. Posting waits for them so no photo is left behind.
+  const [uploading, setUploading] = React.useState(false);
   const ratingId = React.useId();
   const commentId = React.useId();
   const photoUrlsRef = React.useRef(photoUrls);
@@ -72,7 +74,7 @@ export default function ReviewComposer(props: {
       toast("This review is locked because the maker has replied.", "error");
       return;
     }
-    if (submitting) return;
+    if (submitting || uploading) return;
     setSubmitting(true);
 
     const payload = editing ? {
@@ -168,11 +170,16 @@ export default function ReviewComposer(props: {
         value={comment}
         onChange={(e) => setComment(e.target.value)}
         rows={4}
+        maxLength={2000}
+        aria-describedby={`${commentId}-count`}
         placeholder="Share details about the item, quality, fit, etc."
-        className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+        className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-sm"
         readOnly={locked}
         disabled={submitting}
       />
+      <p id={`${commentId}-count`} aria-live="polite" className="-mt-1 text-right text-xs tabular-nums text-neutral-500">
+        {comment.length.toLocaleString("en-US")} / 2,000
+      </p>
 
       {/* Thumbs */}
       {photoUrls.length > 0 && (
@@ -200,22 +207,30 @@ export default function ReviewComposer(props: {
       {/* Visible Add photos button */}
       <UploadButton
         endpoint="reviewPhoto"
+        onUploadBegin={() => setUploading(true)}
         onClientUploadComplete={(res) => {
+          setUploading(false);
           if (locked) return;
-          const first = res?.[0];
-          const url = uploadedFileUrl(first);
-          const result = appendReviewPhotoUrl(photoUrlsRef.current, url);
-          photoUrlsRef.current = result.urls;
-          setPhotoUrls(result.urls);
-          if (result.status === "limit") {
-            toast(`Reviews can include up to ${MAX_REVIEW_PHOTOS} photos.`, "error");
-          } else if (result.status === "duplicate") {
-            toast("That photo is already attached.", "error");
-          } else if (result.status === "empty") {
-            toast("Upload finished, but no image URL was returned.", "error");
+          // Keep every photo from a multi-file pick, not only the first.
+          for (const file of res ?? []) {
+            const url = uploadedFileUrl(file);
+            const result = appendReviewPhotoUrl(photoUrlsRef.current, url);
+            photoUrlsRef.current = result.urls;
+            setPhotoUrls(result.urls);
+            if (result.status === "limit") {
+              toast(`Reviews can include up to ${MAX_REVIEW_PHOTOS} photos.`, "error");
+              break;
+            } else if (result.status === "duplicate") {
+              toast("That photo is already attached.", "error");
+            } else if (result.status === "empty") {
+              toast("Upload finished, but no image URL was returned.", "error");
+            }
           }
         }}
-        onUploadError={(e: Error) => toast(e?.message || "Upload failed", "error")}
+        onUploadError={(e: Error) => {
+          setUploading(false);
+          toast(e?.message || "Upload failed", "error");
+        }}
         appearance={{
           button:
             "inline-flex items-center gap-2 rounded-full bg-[#EFEAE0] hover:bg-[#E3DCCB] text-neutral-800 px-3 py-1.5 text-xs font-medium transition-colors",
@@ -239,10 +254,10 @@ export default function ReviewComposer(props: {
         <button
           type="submit"
           className="btn btn-primary disabled:pointer-events-auto"
-          disabled={submitting || locked}
+          disabled={submitting || uploading || locked}
           title={locked ? "This review is locked" : undefined}
         >
-          {submitting ? (editing ? "Saving..." : "Posting...") : editing ? "Save changes" : "Post review"}
+          {submitting ? (editing ? "Saving..." : "Posting...") : uploading ? "Waiting for photos…" : editing ? "Save changes" : "Post review"}
         </button>
       </div>
     </form>
