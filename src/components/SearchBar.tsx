@@ -492,6 +492,21 @@ export default function SearchBar({
     return () => window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
   }, [loadPopularTags]);
 
+  // After a block or unblock, drop the cached "recently added" pieces so a
+  // blocked maker's work isn't still suggested; the next open loads fresh.
+  React.useEffect(() => {
+    function onBlocksChanged() {
+      resetSharedSearchRecommendations();
+      popularLoadIdRef.current += 1;
+      popularLoadingRef.current = false;
+      setRecentPieces([]);
+      popularLoadedRef.current = false;
+      setPopularLoaded(false);
+    }
+    window.addEventListener("grainline:blocks-changed", onBlocksChanged);
+    return () => window.removeEventListener("grainline:blocks-changed", onBlocksChanged);
+  }, []);
+
   React.useEffect(() => {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);

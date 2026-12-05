@@ -16,8 +16,8 @@ export default function StripeConnectButton() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ returnUrl: "/dashboard/seller?stripe_return=1" }),
       });
-      const data = await res.json().catch(() => null);
-      const redirectUrl = safeStripeRedirectUrl(data?.url);
+      const data = await res.json().catch(() => ({}));
+      const redirectUrl = safeStripeRedirectUrl(data.url);
       if (redirectUrl) {
         window.location.href = redirectUrl;
       } else {

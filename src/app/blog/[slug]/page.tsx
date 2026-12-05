@@ -116,13 +116,11 @@ export default async function BlogPostPage({
   const post = await prisma.blogPost.findFirst({
     where: viewerBlogPostWhere({ slug }),
     include: {
-      _count: {
-        select: { comments: { where: { ...commentVisibilityWhere, parentId: null } } },
-      },
       comments: {
         where: { ...commentVisibilityWhere, parentId: null },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        take: TOP_LEVEL_BLOG_COMMENT_LIMIT * commentPages,
+        // One extra row says whether "Show more comments" has anything to show.
+        take: TOP_LEVEL_BLOG_COMMENT_LIMIT * commentPages + 1,
         select: {
           id: true,
           body: true,
@@ -164,6 +162,9 @@ export default async function BlogPostPage({
     },
   });
   if (!post) return notFound();
+  const commentShownLimit = TOP_LEVEL_BLOG_COMMENT_LIMIT * commentPages;
+  const hasMoreComments = post.comments.length > commentShownLimit;
+  const visibleComments = post.comments.slice(0, commentShownLimit);
 
   let isSaved = false;
   if (meId) {
@@ -480,13 +481,13 @@ export default async function BlogPostPage({
       {/* Comments */}
       <section id="comments" className="mb-10 scroll-mt-24">
         <h2 className="font-display text-2xl font-semibold mb-1">
-          {post._count.comments} comment{post._count.comments !== 1 ? "s" : ""}
+          {visibleComments.length}{hasMoreComments ? "+" : ""} comment{visibleComments.length !== 1 || hasMoreComments ? "s" : ""}
         </h2>
         <p className="text-xs text-neutral-500 mb-5">Comments are moderated before appearing.</p>
 
-        {post.comments.length > 0 && (
+        {visibleComments.length > 0 && (
           <ul className="space-y-4 mb-6">
-            {post.comments.map((c) => {
+            {visibleComments.map((c) => {
               const cAvatarUrl = c.authorSellerAvatarUrl ?? c.authorImageUrl;
               return (
               <li key={c.id} id={`comment-${c.id}`} data-scroll-anchor className="flex flex-col gap-0">
@@ -529,7 +530,7 @@ export default async function BlogPostPage({
             })}
           </ul>
         )}
-        {post._count.comments > post.comments.length && commentPages < 20 && (
+        {hasMoreComments && commentPages < 20 && (
           <Link
             href={`/blog/${encodeURIComponent(slug)}?comments=${commentPages + 1}#comments`}
             scroll={false}

@@ -52,6 +52,7 @@ import { withDbUserContext } from "@/lib/dbUserContext";
 import { sellerOwnerFollowerCount } from "@/lib/sellerFollowAccess";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
+import Link from "next/link";
 
 const MAX_SELLER_SHIPPING_MONEY_CENTS = 500_000; // $5,000
 const MAX_DEFAULT_PACKAGE_DIMENSION_IN = 240;
@@ -627,13 +628,15 @@ export default async function SellerSettingsPage({
         <section className="card-section p-6 space-y-4">
         <div>
           <h2 className="text-lg font-semibold font-display">Shop Notifications</h2>
-          <p className="text-sm text-neutral-500 mt-1">Notifications about your shop and listings.</p>
+          <p className="text-sm text-neutral-500 mt-1">
+            Notifications about your shop and listings. Message and comment-reply
+            notifications are in <Link href="/account/settings?section=notifications" className="underline underline-offset-2">Account settings</Link>.
+          </p>
         </div>
 
         <div>
           <h3 className="text-sm font-semibold text-neutral-700 mb-2">In-app</h3>
           {([
-            { type: "NEW_MESSAGE", label: "New messages", desc: "When someone sends you a message" },
             { type: "NEW_REVIEW", label: "New reviews", desc: "When a buyer leaves a review" },
             { type: "NEW_FOLLOWER", label: "New followers", desc: "When someone follows your shop" },
             { type: "CUSTOM_ORDER_REQUEST", label: "Custom order requests", desc: "When a buyer requests a custom piece" },
@@ -642,7 +645,6 @@ export default async function SellerSettingsPage({
             { type: "REFUND_ISSUED", label: "Refunds issued", desc: "When a refund is issued on an order" },
             { type: "PAYMENT_DISPUTE", label: "Payment disputes", desc: "When Stripe opens or updates a dispute" },
             { type: "NEW_BLOG_COMMENT", label: "Blog comments", desc: "When someone comments on your blog post" },
-            { type: "BLOG_COMMENT_REPLY", label: "Blog replies", desc: "When someone replies to your comment" },
             { type: "LISTING_APPROVED", label: "Listing approved", desc: "When a listing passes review and goes live" },
             { type: "LISTING_REJECTED", label: "Listing rejected", desc: "When a listing needs changes before it can go live" },
             { type: "VERIFICATION_APPROVED", label: "Verification approved", desc: "When a Guild application is approved" },

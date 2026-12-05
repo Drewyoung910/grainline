@@ -24,8 +24,8 @@ export default function StripeLoginButton({ hasStripeAccount }: { hasStripeAccou
     setError(null);
     try {
       const res = await fetch("/api/stripe/connect/login-link", { method: "POST" });
-      const data = await res.json().catch(() => null);
-      const redirectUrl = safeStripeRedirectUrl(data?.url);
+      const data = await res.json().catch(() => ({}));
+      const redirectUrl = safeStripeRedirectUrl(data.url);
       if (redirectUrl) {
         window.open(redirectUrl, "_blank", "noopener,noreferrer");
       } else {

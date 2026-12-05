@@ -132,6 +132,23 @@ export default async function AccountSettingsPage({
           />
         </section>
 
+        {/* In-App: Messages & comments. These are about the person, not
+            the shop, so they live here for buyers and makers alike. */}
+        <section className="card-section p-5 mb-4">
+          <h3 className="text-base font-semibold mb-0.5">Messages &amp; Comments</h3>
+          <p className="text-xs text-neutral-500 mb-3">In-app</p>
+          <Row
+            type="NEW_MESSAGE"
+            label="New messages"
+            description="When someone sends you a message"
+          />
+          <Row
+            type="BLOG_COMMENT_REPLY"
+            label="Replies to your comments"
+            description="When someone replies to a comment you left on a story"
+          />
+        </section>
+
         {/* In-App: Orders & Cases */}
         <section className="card-section p-5 mb-4">
           <h3 className="text-base font-semibold mb-0.5">Orders &amp; Cases</h3>

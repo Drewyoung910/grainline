@@ -38,8 +38,24 @@ export default function SellerRefundPanel({
         <div className="mt-1">
           {refundAmbiguous
             ? "Stripe refund status is unclear. Staff must reconcile this order before another refund is attempted."
-            : "Stripe is processing this refund. Refresh in a few minutes before trying again."}
+            : "Stripe is processing this refund. If it stopped partway, you can try it again; Grainline only sends it once."}
         </div>
+        {/* After a recoverable failure the server allows the same refund to
+            be retried, and refuses it while one is still in flight. */}
+        {!refundAmbiguous && (
+          <div className="mt-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => void submitFullRefund()}
+              disabled={loading}
+              aria-busy={loading || undefined}
+              className="btn btn-secondary btn-sm"
+            >
+              {loading ? "Checking…" : "Try the refund again"}
+            </button>
+            {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+          </div>
+        )}
       </div>
     );
   }

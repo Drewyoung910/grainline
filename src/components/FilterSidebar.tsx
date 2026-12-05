@@ -108,9 +108,20 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   const [minInput, setMinInput] = React.useState(currentMin);
   const [maxInput, setMaxInput] = React.useState(currentMax);
   const [priceError, setPriceError] = React.useState<string | null>(null);
+  // Typing marks a field as edited. When the URL changes (Back, Forward, a
+  // filter link), an unedited field follows it even if it still has focus;
+  // only a price the shopper is in the middle of typing is kept.
+  const minEditedRef = React.useRef(false);
+  const maxEditedRef = React.useRef(false);
   React.useEffect(() => {
-    if (document.activeElement !== minRef.current) setMinInput(currentMin);
-    if (document.activeElement !== maxRef.current) setMaxInput(currentMax);
+    if (!minEditedRef.current || document.activeElement !== minRef.current) {
+      minEditedRef.current = false;
+      setMinInput(currentMin);
+    }
+    if (!maxEditedRef.current || document.activeElement !== maxRef.current) {
+      maxEditedRef.current = false;
+      setMaxInput(currentMax);
+    }
   }, [currentMin, currentMax]);
   const pendingMin = cleanBrowsePriceInput(minInput);
   const pendingMax = cleanBrowsePriceInput(maxInput);
@@ -233,6 +244,8 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
       return;
     }
     setPriceError(null);
+    minEditedRef.current = false;
+    maxEditedRef.current = false;
     if (pendingMin !== minInput) setMinInput(pendingMin);
     if (pendingMax !== maxInput) setMaxInput(pendingMax);
     if (pendingMin === currentMin && pendingMax === currentMax) return;
@@ -441,7 +454,10 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
               type="text"
               inputMode="decimal"
               value={minInput}
-              onChange={(event) => setMinInput(event.target.value)}
+              onChange={(event) => {
+                minEditedRef.current = true;
+                setMinInput(event.target.value);
+              }}
               placeholder="$ Min"
               aria-invalid={pendingMin === null || undefined}
               aria-describedby={priceError ? `${baseId}-price-error` : undefined}
@@ -456,7 +472,10 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
               type="text"
               inputMode="decimal"
               value={maxInput}
-              onChange={(event) => setMaxInput(event.target.value)}
+              onChange={(event) => {
+                maxEditedRef.current = true;
+                setMaxInput(event.target.value);
+              }}
               placeholder="$ Max"
               aria-invalid={pendingMax === null || undefined}
               aria-describedby={priceError ? `${baseId}-price-error` : undefined}

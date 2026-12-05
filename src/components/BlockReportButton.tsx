@@ -147,7 +147,11 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not update block settings."));
       const nowBlocked = !blocked;
       setBlocked(nowBlocked);
+      statusRef.current = "idle";
+      setStatus("idle");
       handleClose();
+      // Cached search suggestions may name this person; let them reload.
+      window.dispatchEvent(new Event("grainline:blocks-changed"));
       toast(nowBlocked ? `Blocked ${targetName}` : `Unblocked ${targetName}`, "success");
       // Refresh so the page immediately reflects the block (hidden content,
       // disabled composer, etc.). On pages that 404 once blocked, navigate

@@ -84,7 +84,9 @@ test("ActionForm announces saves through the site toast and renders errors as an
   // The error banner belongs inside the form, after the caller's buttons.
   const source = readFileSync("src/components/ActionForm.tsx", "utf8");
   assert.match(source, /emitToast\("Saved", "success"\)/);
-  assert.match(source, /\{children\}\s*\{state\?\.error && \(\s*<div\s+ref=\{errorRef\}\s+role="alert"\s+tabIndex=\{-1\}/);
+  // After the caller's buttons: the upload-wait note, then the error alert
+  // (shown as a toast instead when the form asks for errorAsToast).
+  assert.match(source, /\{children\}\s*\{uploadWaitMessage && \([\s\S]*?\)\}\s*\{state\?\.error && !errorAsToast && \(\s*<div\s+ref=\{errorRef\}\s+role="alert"\s+tabIndex=\{-1\}/);
   assert.match(source, /const \{ pending, data \} = useFormStatus\(\)/);
   assert.match(source, /data\.getAll\(name\)\.includes\(value \?\? ""\)/);
 });

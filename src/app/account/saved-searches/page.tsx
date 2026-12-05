@@ -11,23 +11,29 @@ import { safeRateLimit, savedSearchRatelimit } from "@/lib/ratelimit";
 import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 import { CATEGORY_LABELS } from "@/lib/categories";
+import InlineActionButton from "@/components/InlineActionButton";
 
 export const metadata: Metadata = {
   title: "Saved Searches",
   robots: { index: false, follow: false },
 };
 
-async function deleteSavedSearch(searchId: string) {
+async function deleteSavedSearch(
+  searchId: string,
+  _prevState?: unknown,
+  _formData?: FormData,
+): Promise<{ ok: boolean; error?: string }> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to delete saved searches." };
   const { success } = await safeRateLimit(savedSearchRatelimit, `account-delete:${userId}`);
-  if (!success) return;
+  if (!success) return { ok: false, error: "You've deleted a lot of searches in the last hour. Try again later." };
   const me = await userClerkGate(prisma, userId);
-  if (!me || me.banned || me.deletedAt) return;
+  if (!me || me.banned || me.deletedAt) return { ok: false, error: "Your account can't make changes right now." };
   await deleteOwnerSavedSearch(me.id, searchId, prisma);
   revalidatePath("/account");
   revalidatePath("/account/saved-searches");
+  return { ok: true };
 }
 
 type SavedSearchRow = Awaited<ReturnType<typeof listOwnerSavedSearches>>[number];
@@ -120,11 +126,13 @@ export default async function AccountSavedSearchesPage() {
                     >
                       Browse
                     </Link>
-                    <form action={deleteSavedSearch.bind(null, search.id)}>
-                      <button className="btn btn-danger btn-sm">
-                        Delete
-                      </button>
-                    </form>
+                    <InlineActionButton
+                      action={deleteSavedSearch.bind(null, search.id)}
+                      className="btn btn-danger btn-sm"
+                      pendingLabel="Deleting…"
+                    >
+                      Delete
+                    </InlineActionButton>
                   </div>
                 </div>
               </li>
