@@ -107,6 +107,19 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     return `/browse?${p.toString()}`;
   }
 
+  // The sheets only exist below md. Rotating or resizing past it closes them so
+  // an invisible sheet can never keep the page scroll-locked.
+  React.useEffect(() => {
+    const media = window.matchMedia("(min-width: 768px)");
+    const onChange = () => {
+      if (!media.matches) return;
+      setMobileOpen(false);
+      setSortOpen(false);
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
   // Re-sync geo state and close sheets when URL changes (e.g. after Apply or sort click)
   React.useEffect(() => {
     setGeoLat(searchParams.get("lat") ?? "");
@@ -136,6 +149,9 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   const [draftShips, setDraftShips] = React.useState(currentShips);
   const [draftRating, setDraftRating] = React.useState(currentRating);
   const [draftRadius, setDraftRadius] = React.useState(currentRadius);
+  // Tags wait for Apply like every other filter in the sheet.
+  const [draftTags, setDraftTags] = React.useState<string[]>(selectedTags);
+  const selectedTagKey = selectedTags.join("\u0000");
 
   React.useEffect(() => {
     setDraftCategory(currentCategory);
@@ -143,7 +159,8 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     setDraftShips(currentShips);
     setDraftRating(currentRating);
     setDraftRadius(currentRadius);
-  }, [currentCategory, currentRadius, currentRating, currentShips, currentType]);
+    setDraftTags(selectedTagKey ? selectedTagKey.split("\u0000") : []);
+  }, [currentCategory, currentRadius, currentRating, currentShips, currentType, selectedTagKey]);
   const hasAppliedPrice = Boolean(
     (currentMin && cleanBrowsePriceInput(currentMin) !== null)
     || (currentMax && cleanBrowsePriceInput(currentMax) !== null),
@@ -170,6 +187,10 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     setDraftShips(currentShips);
     setDraftRating(currentRating);
     setDraftRadius(currentRadius);
+    setDraftTags(selectedTags);
+    // Closing the sheet discards unapplied changes, including a cleared location.
+    setGeoLat(searchParams.get("lat") ?? "");
+    setGeoLng(searchParams.get("lng") ?? "");
     setCategoryOpen(false);
     setMobileOpen(true);
   }
@@ -230,7 +251,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       {geoLat && geoLng && draftRadius && <input type="hidden" name="radius" value={draftRadius} />}
       <input type="hidden" name="sort" value={currentSort} />
       {/* Selected tags preserved as hidden inputs */}
-      {selectedTags.map((t) => (
+      {draftTags.map((t) => (
         <input key={t} type="hidden" name="tag" value={t} />
       ))}
 
@@ -482,11 +503,16 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       <div className="font-medium mb-2 text-sm">Popular tags</div>
       <div className="flex flex-wrap gap-1.5">
         {popularTags.map((t) => {
-          const active = selectedTags.includes(t);
+          const active = draftTags.includes(t);
           return (
-            <Link
+            <button
               key={t}
-              href={tagToggleHref(t)}
+              type="button"
+              aria-pressed={active}
+              onPointerUp={(event) => event.currentTarget.blur()}
+              onClick={() => setDraftTags((current) => (
+                current.includes(t) ? current.filter((tag) => tag !== t) : [...current, t].slice(0, 10)
+              ))}
               className={`inline-flex min-h-[44px] items-center rounded-full px-3 py-1 text-xs transition-colors ${
                 active
                   ? "bg-[#2C1F1A] text-white"
@@ -494,7 +520,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
               }`}
             >
               {t.replace(/[-_]+/g, " ")}
-            </Link>
+            </button>
           );
         })}
       </div>
