@@ -59,7 +59,7 @@ export default function AdminMobileNav(counts: Counts) {
   return (
     <nav
       aria-label="Admin sections"
-      className="sticky top-[var(--site-header-offset)] z-40 shrink-0 border-b bg-white md:hidden"
+      className="sticky top-[var(--site-header-offset)] z-40 shrink-0 border-b border-stone-200/60 bg-[#F7F5F0]/90 backdrop-blur md:hidden"
     >
       <ScrollFadeRow
         scrollRef={rowRef}
