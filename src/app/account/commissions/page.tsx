@@ -47,6 +47,7 @@ export default async function MyCommissionsPage() {
   const fetchedRows = await ownerCommissionRequestPage(me.id, COMMISSION_HISTORY_LIMIT + 1);
   const historyTruncated = fetchedRows.length > COMMISSION_HISTORY_LIMIT;
   const requestRows = fetchedRows.slice(0, COMMISSION_HISTORY_LIMIT);
+  const now = new Date();
   const interestSummaries: ReadonlyMap<string, OwnerCommissionInterestSummary> = requestRows.length > 0
     ? await ownerCommissionInterestSummaries(me.id, requestRows.map(({ id }) => id), 3)
     : new Map<string, OwnerCommissionInterestSummary>();
@@ -82,14 +83,20 @@ export default async function MyCommissionsPage() {
         </div>
       ) : (
         <div className="space-y-4">
-          {requests.map((r) => (
+          {requests.map((r) => {
+            // An open request past its expiry date is closed to makers (the
+            // detail page says so) even before the nightly job marks it.
+            const shownStatus: CommissionStatus = r.status === "OPEN" && r.expiresAt && new Date(r.expiresAt) <= now
+              ? "EXPIRED"
+              : r.status;
+            return (
             <article key={r.id} className="card-section p-4 transition-shadow hover:shadow-md">
               <div className="mb-2 flex items-start justify-between gap-3">
                 <Link href={`/commission/${r.id}`} className="min-w-0 flex-1 text-base font-semibold text-neutral-900 hover:underline">
                   {r.title}
                 </Link>
-                <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_COLORS[r.status]}`}>
-                  {STATUS_LABELS[r.status]}
+                <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_COLORS[shownStatus]}`}>
+                  {STATUS_LABELS[shownStatus]}
                 </span>
               </div>
 
@@ -139,7 +146,8 @@ export default async function MyCommissionsPage() {
                 </div>
               )}
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
       {historyTruncated && (

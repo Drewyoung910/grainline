@@ -135,6 +135,9 @@ export default function SupportRequestForm({
 
   return (
     <form onSubmit={handleSubmit} className="rounded-lg border border-neutral-200 bg-white p-5 shadow-sm">
+      {/* Fields lock while the request sends, so a late answer can't clear
+          corrections typed in the meantime. */}
+      <fieldset disabled={status === "loading"} className="m-0 min-w-0 border-0 p-0">
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="space-y-1.5 text-sm font-medium text-neutral-800">
           Name
@@ -199,6 +202,7 @@ export default function SupportRequestForm({
           </p>
         )}
       </div>
+      </fieldset>
     </form>
   );
 }

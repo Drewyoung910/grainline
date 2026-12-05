@@ -104,14 +104,18 @@ function GuildPopup({
         onClose();
       }
     }
+    // Escape closes only this popup: it runs first (capture) and marks the
+    // key handled, so a card or dialog underneath stays open.
     function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      onClose();
     }
     document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKey);
+    document.addEventListener("keydown", handleKey, true);
     return () => {
       document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKey);
+      document.removeEventListener("keydown", handleKey, true);
     };
   }, [onClose, anchorRef]);
 

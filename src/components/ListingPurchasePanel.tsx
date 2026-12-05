@@ -95,12 +95,13 @@ export default function ListingPurchasePanel({
     () => selectedOptionIdsFromIntent(variantGroups, searchParams.get("variant_options")),
     [searchParams, variantGroups],
   );
-  const initialPriceCents = useMemo(
-    () => priceForSelectedOptions(variantGroups, basePriceCents, intentSelectedOptionIds),
-    [basePriceCents, intentSelectedOptionIds, variantGroups],
-  );
-  const [totalPriceCents, setTotalPriceCents] = useState(initialPriceCents);
   const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>(intentSelectedOptionIds);
+  // Worked out from the current base price and options every render, so a
+  // refreshed page with a new price shows it (and Buy now uses it).
+  const totalPriceCents = useMemo(
+    () => priceForSelectedOptions(variantGroups, basePriceCents, selectedOptionIds),
+    [basePriceCents, selectedOptionIds, variantGroups],
+  );
   // An open checkout already has its options; the dialog resumes it as it stands.
   const variantSelectionComplete = checkoutHeld || isListingVariantSelectionComplete(variantGroups, selectedOptionIds);
   const [blockedVariantAttempts, setBlockedVariantAttempts] = useState(0);
@@ -125,9 +126,8 @@ export default function ListingPurchasePanel({
   const shouldAutoOpenBuyNow = userId != null && searchParams.get("buy_now") === "1" && variantSelectionComplete;
 
   const handleSelectionChange = useCallback(
-    (ids: string[], price: number) => {
+    (ids: string[]) => {
       setSelectedOptionIds(ids);
-      setTotalPriceCents(price);
     },
     []
   );

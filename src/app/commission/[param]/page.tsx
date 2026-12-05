@@ -471,20 +471,26 @@ async function CommissionDetailPage({ id }: { id: string }) {
               if (!sp) return null;
               const avatar = sp.avatarImageUrl ?? sp.ownerImageUrl;
               return (
-                <Link
+                // The Guild badge is its own button, so it sits beside the
+                // shop link rather than inside it.
+                <span
                   key={interest.id}
-                  href={publicSellerPath(sp.id, sp.displayName)}
-                  className="flex items-center gap-2 border border-neutral-200 rounded-full px-3 py-1.5 hover:bg-neutral-50 transition-colors"
+                  className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white pr-1.5 transition-colors hover:bg-neutral-50"
                 >
-                  {avatar ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={avatar} alt={sp.displayName} className="w-6 h-6 rounded-full object-cover" />
-                  ) : (
-                    <div className="w-6 h-6 rounded-full bg-neutral-200" />
-                  )}
-                  <span className="text-sm text-neutral-800">{sp.displayName}</span>
+                  <Link
+                    href={publicSellerPath(sp.id, sp.displayName)}
+                    className="flex items-center gap-2 rounded-full py-1.5 pl-3 pr-1"
+                  >
+                    {avatar ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={avatar} alt="" className="w-6 h-6 rounded-full object-cover" />
+                    ) : (
+                      <div className="w-6 h-6 rounded-full bg-neutral-200" />
+                    )}
+                    <span className="text-sm text-neutral-800">{sp.displayName}</span>
+                  </Link>
                   <GuildBadge level={sp.guildLevel as GuildLevelValue} size={22} showLabel={false} />
-                </Link>
+                </span>
               );
             })}
           </div>

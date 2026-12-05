@@ -8,7 +8,7 @@ import { verifyFirstPartyMediaUrlPairsForUser } from "@/lib/uploadPersistenceVer
 import { sanitizeRichText, sanitizeText, truncateText } from "@/lib/sanitize";
 import { sendCustomOrderReadyLink } from "@/lib/customOrderReadyLink";
 import { sellerFacingUserLabel } from "@/lib/sellerFacingUser";
-import ActionForm from "@/components/ActionForm";
+import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import PhotoManager from "@/components/PhotoManager";
 import ListingTypeFields from "@/components/ListingTypeFields";
 import ListingPackageFields from "@/components/ListingPackageFields";
@@ -16,7 +16,8 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 import { Palette } from "@/components/icons";
-import { ListingStatus, type ListingType } from "@prisma/client";
+import { ListingStatus, type Category, type ListingType } from "@prisma/client";
+import { CATEGORY_VALUES } from "@/lib/categories";
 import type { AIReviewResult } from "@/lib/ai-review";
 import { publicListingPath } from "@/lib/publicPaths";
 import { parseJsonArrayField, parseJsonObjectField } from "@/lib/formJson";
@@ -176,6 +177,9 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
   // Listing type
   const listingTypeRaw = String(formData.get("listingType") ?? "MADE_TO_ORDER");
   const listingType: ListingType = listingTypeRaw === "IN_STOCK" ? "IN_STOCK" : "MADE_TO_ORDER";
+  // The form offers a category; keep what the maker picked.
+  const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
+  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
   const stockQuantityRaw = parseInt(String(formData.get("stockQuantity") ?? ""), 10);
   const stockQuantity =
     listingType === "IN_STOCK" && Number.isFinite(stockQuantityRaw) && stockQuantityRaw > 0
@@ -225,7 +229,7 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
       packagedWidthCm,
       packagedHeightCm,
       packagedWeightGrams,
-      category: null,
+      category,
       listingType,
       stockQuantity,
       shipsWithinDays,
@@ -507,12 +511,9 @@ export default async function CustomListingPage({
 
         <ListingPackageFields />
 
-        <button
-          type="submit"
-          className="btn btn-primary"
-        >
+        <SubmitButton className="btn btn-primary" pendingLabel="Creating…">
           Create Custom Listing &amp; Notify Buyer
-        </button>
+        </SubmitButton>
       </ActionForm>
     </main>
   );

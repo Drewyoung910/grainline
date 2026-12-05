@@ -26,6 +26,10 @@ export default function Header() {
   // The query string arrives through SearchParamsListener so the header can
   // render in the first HTML flush (see that component).
   const [searchQuery, setSearchQuery] = React.useState("");
+  // Sign in returns to the page it was opened from.
+  const signInHref = pathname && !pathname.startsWith("/sign-") && pathname !== "/"
+    ? `/sign-in?redirect_url=${encodeURIComponent(pathname)}`
+    : "/sign-in";
   // The homepage opens clear over the photo, then settles into frosted paper
   // as soon as the visitor starts scrolling. A tiny two-way buffer avoids
   // elastic-scroll flicker without delaying the transition until the hero is
@@ -190,8 +194,14 @@ export default function Header() {
     setDrawerClosing(false);
     setDrawerOpen(true);
   }, [clearDrawerCloseTimer]);
-  const closeMobileSearch = React.useCallback(() => {
+  const mobileSearchTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const closeMobileSearch = React.useCallback((returnFocus = false) => {
     if (!searchOpen) return;
+    // Escape from inside the search hands focus back to its button instead
+    // of dropping it on the page.
+    if (returnFocus && document.activeElement && document.getElementById(mobileSearchId)?.contains(document.activeElement)) {
+      mobileSearchTriggerRef.current?.focus({ preventScroll: true });
+    }
     setSearchClosing((alreadyClosing) => {
       if (alreadyClosing) return alreadyClosing;
       mobileSearchCloseTimerRef.current = window.setTimeout(() => {
@@ -201,7 +211,7 @@ export default function Header() {
       }, 140);
       return true;
     });
-  }, [searchOpen]);
+  }, [searchOpen, mobileSearchId]);
   const openMobileSearch = React.useCallback(() => {
     clearMobileSearchCloseTimer();
     setSearchClosing(false);
@@ -247,6 +257,9 @@ export default function Header() {
       return scrollRegion.scrollHeight > scrollRegion.clientHeight + 1;
     };
     const preventBackgroundScroll = (event: Event) => {
+      // Let two-finger pinch zoom and ctrl+wheel zoom through.
+      if (typeof TouchEvent !== "undefined" && event instanceof TouchEvent && event.touches.length > 1) return;
+      if (event instanceof WheelEvent && event.ctrlKey) return;
       if (!canScrollDrawer(event.target)) event.preventDefault();
     };
 
@@ -291,7 +304,7 @@ export default function Header() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         closeDrawer(true);
-        closeMobileSearch();
+        closeMobileSearch(true);
       }
     };
     document.addEventListener("keydown", onKey);
@@ -599,7 +612,7 @@ export default function Header() {
                 fallback={
                   isLoaded ? (
                     <Link
-                      href="/sign-in"
+                      href={signInHref}
                       className="inline-flex h-10 items-center whitespace-nowrap rounded-full border border-current/35 px-4 text-sm font-medium text-current transition-[background-color,border-color,scale] duration-200 hover:bg-current/10 motion-safe:active:scale-[0.97]"
                     >
                       Sign in
@@ -635,6 +648,7 @@ export default function Header() {
 
           {/* Search toggle */}
           <button
+            ref={mobileSearchTriggerRef}
             onClick={() => {
               if (searchOpen) closeMobileSearch();
               else openMobileSearch();
@@ -693,7 +707,7 @@ export default function Header() {
           {/* Transparent backdrop — click outside closes the bar */}
           <div
             className="fixed inset-0 z-40 lg:hidden"
-            onClick={closeMobileSearch}
+            onClick={() => closeMobileSearch()}
             aria-hidden="true"
           />
           <div
@@ -872,7 +886,7 @@ export default function Header() {
                 <Show when="signed-out">
                   <div className="px-3 pt-4">
                     <Link
-                      href="/sign-in"
+                      href={signInHref}
                       className="flex min-h-[44px] items-center justify-center rounded-full bg-[#2C1F1A] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#3A2A24] transition-colors"
                       onClick={() => closeDrawer()}
                     >

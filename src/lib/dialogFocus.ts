@@ -145,6 +145,8 @@ export function useDialogFocus(
       if (!dialog) return;
 
       if (event.key === "Escape") {
+        // A popup inside the dialog (a badge explanation) closes first.
+        if (event.defaultPrevented) return;
         event.preventDefault();
         onCloseRef.current();
         return;

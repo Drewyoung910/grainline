@@ -96,6 +96,13 @@ export default function VariantSelector({
         nextOption = availableOptions[(currentIndex + delta + availableOptions.length) % availableOptions.length];
       }
       selectOption(group.id, nextOption.id);
+      // In a radio group, arrow keys move focus along with the choice.
+      const target = nextOption.id;
+      window.requestAnimationFrame(() => {
+        groupRefs.current[group.id]
+          ?.querySelector<HTMLElement>(`[data-option-id="${CSS.escape(target)}"]`)
+          ?.focus();
+      });
     },
     [selectOption],
   );

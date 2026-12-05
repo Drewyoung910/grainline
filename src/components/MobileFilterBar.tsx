@@ -50,6 +50,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   const [geoError, setGeoError] = React.useState<string | null>(null);
   const [priceError, setPriceError] = React.useState<string | null>(null);
   const [categoryOpen, setCategoryOpen] = React.useState(false);
+  const categoryTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [mounted, setMounted] = React.useState(false);
   const filterSheetRef = React.useRef<HTMLDivElement>(null);
   const sortSheetRef = React.useRef<HTMLDivElement>(null);
@@ -262,6 +263,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
         <span id={`${baseId}-mobile-category-label`} className={filterLegendClass}>Category</span>
         <input type="hidden" name="category" value={draftCategory} />
         <button
+          ref={categoryTriggerRef}
           type="button"
           aria-labelledby={`${baseId}-mobile-category-label`}
           aria-expanded={categoryOpen}
@@ -296,6 +298,8 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
                   onClick={() => {
                     setDraftCategory(value);
                     setCategoryOpen(false);
+                    // The option list closes; keep focus on its button.
+                    categoryTriggerRef.current?.focus({ preventScroll: true });
                   }}
                   className={`flex min-h-11 w-full items-center justify-between rounded-md px-3.5 text-left text-[15px] transition-[background-color,box-shadow,color] ${
                     selected
