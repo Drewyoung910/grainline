@@ -227,7 +227,7 @@ export default async function AccountSettingsPage({
           {hasSeller && (
             <p className="text-xs text-neutral-500">
               Seller-specific notifications are managed in{" "}
-              <Link href="/dashboard/seller" className="underline hover:text-neutral-600">Shop Settings</Link>.
+              <Link href="/dashboard/seller?section=notifications" className="underline hover:text-neutral-600">Shop Settings</Link>.
             </p>
           )}
         </>

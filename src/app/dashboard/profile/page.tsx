@@ -436,6 +436,7 @@ export default async function ProfilePage({
       <ActionForm
         action={updateSellerProfile}
         preserveOnError
+        warnOnUnsavedChanges
         className="space-y-6 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:pb-0"
       >
         {/* ── A. Shop Identity ─────────────────────────────────────────────── */}

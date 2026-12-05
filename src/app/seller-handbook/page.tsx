@@ -430,7 +430,7 @@ export default function SellerHandbookPage() {
             <li><strong>Instagram + Pinterest</strong>: post your hero shots with the listing link. Your followers
               become Grainline traffic.</li>
             <li><strong>Shop updates</strong>: send a broadcast to your followers when you list a new piece. Open{" "}
-              <Link href="/dashboard/seller">Shop Updates in Shop Settings</Link>.</li>
+              <Link href="/dashboard/seller?section=updates">Shop Updates in Shop Settings</Link>.</li>
             <li><strong>Local craft fairs</strong>: bring 1-page handouts with your shop QR code.</li>
           </ul>
 

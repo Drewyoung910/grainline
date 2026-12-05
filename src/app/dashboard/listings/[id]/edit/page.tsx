@@ -737,7 +737,7 @@ export default async function EditListingPage(props: {
 
       <ActionForm action={updateListing.bind(null, id, {
         listingType: listing.listingType, mutationId: randomUUID(), issuedAt: Date.now(),
-      })} className="space-y-4 mb-10" preventEnterSubmit preserveOnError>
+      })} className="space-y-4 mb-10" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
         {/* Section order intentionally mirrors the create-listing page:
             Title, Description, Meta, Materials, Product dimensions, Price,
             Tags, Listing type/variants, and Packaged dimensions.

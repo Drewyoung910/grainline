@@ -53,7 +53,7 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
   const slugPreview = title.trim() ? generateSlug(title) : "your-post-slug";
 
   return (
-    <ActionForm action={action} className="space-y-6">
+    <ActionForm action={action} className="space-y-6" preserveOnError warnOnUnsavedChanges>
       {/* Title */}
       <div className="space-y-1">
         <label htmlFor="blog-post-title" className="block text-sm font-medium">Title <span className="text-red-500">*</span></label>

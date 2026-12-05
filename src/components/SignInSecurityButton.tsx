@@ -11,6 +11,9 @@ export default function SignInSecurityButton() {
   const handleOpenUserProfile = () => {
     try {
       openUserProfile({
+        // Open straight on Clerk's Security page (password, two-step
+        // verification, active devices) instead of the Profile page.
+        __experimental_startPath: "/security",
         appearance: {
           elements: { rootBox: "cl-rootBox", card: "cl-card" },
           variables: { colorBackground: "#ffffff" },

@@ -518,7 +518,7 @@ export default async function NewListingPage({
 
       <h1 className="font-display page-title mb-6">Create a listing</h1>
 
-      <ActionForm action={createListing} className="space-y-4" preventEnterSubmit preserveOnError>
+      <ActionForm action={createListing} className="space-y-4" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
         <div>
           <label htmlFor="listing-title" className="block text-sm font-medium text-neutral-700 mb-1">Title</label>
           <InputCharCounter id="listing-title" name="title" maxLength={100} required />

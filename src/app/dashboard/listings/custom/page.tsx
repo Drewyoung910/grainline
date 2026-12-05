@@ -453,7 +453,7 @@ export default async function CustomListingPage({
         </div>
       )}
 
-      <ActionForm action={createCustomListing} className="space-y-4" preventEnterSubmit preserveOnError>
+      <ActionForm action={createCustomListing} className="space-y-4" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
         {/* Hidden fields */}
         <input type="hidden" name="conversationId" value={conversationId} />
         <input type="hidden" name="reservedForUserId" value={buyerId} />

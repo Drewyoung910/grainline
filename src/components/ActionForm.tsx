@@ -57,6 +57,7 @@ export default function ActionForm({
   id,
   preventEnterSubmit = false,
   preserveOnError = false,
+  warnOnUnsavedChanges = false,
 }: {
   action: (prevState: unknown, formData: FormData) => Promise<{ ok: boolean; error?: string }>;
   children: React.ReactNode;
@@ -64,14 +65,53 @@ export default function ActionForm({
   id?: string;
   preventEnterSubmit?: boolean;
   preserveOnError?: boolean;
+  /** Ask before leaving the page while the form has unsaved edits. */
+  warnOnUnsavedChanges?: boolean;
 }) {
   const [state, formAction] = useActionState(action, { ok: false });
   const formRef = useRef<HTMLFormElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const lastSubmissionRef = useRef<Array<[string, FormDataEntryValue]> | null>(null);
+  // Edits made after the last submit. A failed save must not overwrite them
+  // with the older submitted values.
+  const editedSinceSubmitRef = useRef(false);
+  const dirtyRef = useRef(false);
+
+  useEffect(() => {
+    if (!warnOnUnsavedChanges) return;
+    const message = "You have unsaved changes. Leave without saving?";
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    // In-app navigation never fires beforeunload, so ask on link clicks too.
+    const onClick = (event: MouseEvent) => {
+      if (!dirtyRef.current || event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!anchor || anchor.target === "_blank" || formRef.current?.contains(anchor)) return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      if (!window.confirm(message)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      } else {
+        dirtyRef.current = false;
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [warnOnUnsavedChanges]);
 
   useEffect(() => {
     if (state?.ok) {
+      if (!editedSinceSubmitRef.current) dirtyRef.current = false;
       const formId = formRef.current?.id || id || null;
       document.dispatchEvent(new CustomEvent("actionform:ok", {
         detail: { formId },
@@ -98,6 +138,7 @@ export default function ActionForm({
 
   useEffect(() => {
     if (!preserveOnError || !state?.error || !lastSubmissionRef.current || !formRef.current) return;
+    if (editedSinceSubmitRef.current) return;
     const formId = formRef.current.id || id || null;
     restoreFormValues(formRef.current, lastSubmissionRef.current);
     document.dispatchEvent(new CustomEvent("actionform:error", {
@@ -106,6 +147,7 @@ export default function ActionForm({
   }, [id, preserveOnError, state]);
 
   function handleSubmitCapture(event: React.FormEvent<HTMLFormElement>) {
+    editedSinceSubmitRef.current = false;
     if (!preserveOnError) return;
     lastSubmissionRef.current = Array.from(new FormData(event.currentTarget).entries());
   }
@@ -128,6 +170,8 @@ export default function ActionForm({
         id={id}
         onSubmitCapture={handleSubmitCapture}
         onKeyDown={handleKeyDown}
+        onInput={() => { dirtyRef.current = true; editedSinceSubmitRef.current = true; }}
+        onChange={() => { dirtyRef.current = true; editedSinceSubmitRef.current = true; }}
       >
         {children}
         {state?.error && (

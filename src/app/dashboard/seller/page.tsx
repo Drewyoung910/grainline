@@ -391,7 +391,7 @@ export default async function SellerSettingsPage({
       )}
 
       {section === "shipping" && (
-        <ActionForm action={updateSellerProfile} preserveOnError className="card-section space-y-6 p-6">
+        <ActionForm action={updateSellerProfile} preserveOnError warnOnUnsavedChanges className="card-section space-y-6 p-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="seller-city" className="block text-sm font-medium text-neutral-700 mb-1">City</label>
