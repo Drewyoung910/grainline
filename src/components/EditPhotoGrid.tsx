@@ -122,10 +122,11 @@ export default function EditPhotoGrid({
       {photos.length < maxPhotos && (
         <UploadButton
           endpoint="listingImage"
+          maxFiles={maxPhotos - photos.length}
           appearance={{
             container: "inline-block",
             button:
-              "rounded-md bg-[#2C1F1A] text-white px-3 py-1.5 text-sm font-medium hover:bg-[#3A2A24]",
+              "btn btn-sm btn-primary",
             allowedContent: "hidden",
           }}
           content={{

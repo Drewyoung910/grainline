@@ -7,6 +7,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { listingActorReviewContexts } from "@/lib/listingReviewHistoryAccess";
 import { ChevronRight } from "@/components/icons";
+import { ImageLightbox } from "@/components/ImageLightbox";
 
 export const metadata: Metadata = { title: "My Reviews", robots: { index: false, follow: false } };
 
@@ -85,11 +86,13 @@ export default async function MyReviewsPage({
                   {r.listing.title}
                 </Link>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="text-amber-500 text-sm">
-                    {"★".repeat(Math.round(r.ratingX2 / 2))}{"☆".repeat(5 - Math.round(r.ratingX2 / 2))}
+                  <span className="relative inline-block text-sm leading-none" role="img" aria-label={`${(r.ratingX2 / 2).toFixed(1)} out of 5 stars`}>
+                    <span aria-hidden="true" className="text-neutral-300">★★★★★</span>
+                    <span aria-hidden="true" className="absolute inset-0 overflow-hidden text-amber-500" style={{ width: `${(r.ratingX2 / 10) * 100}%` }}>★★★★★</span>
                   </span>
+                  <span className="text-xs font-medium text-neutral-700">{(r.ratingX2 / 2).toFixed(1)}</span>
                   <span className="text-xs text-neutral-500">
-                    {new Date(r.createdAt).toLocaleDateString("en-US")}
+                    {new Date(r.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}
                   </span>
                   <span className="text-xs text-neutral-300">·</span>
                   <DeleteOwnReviewButton reviewId={r.id} />
@@ -98,27 +101,12 @@ export default async function MyReviewsPage({
                   <p className="text-sm text-neutral-600 mt-1 line-clamp-3">{r.comment}</p>
                 )}
                 {r.photos.length > 0 && (
-                  <div className="flex gap-1.5 mt-2">
-                    {r.photos.map((photo, index) => (
-                      <a
-                        key={photo.id}
-                        href={photo.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Open review photo ${index + 1}`}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={photo.url}
-                          alt=""
-                          className="h-12 w-12 rounded-md border border-neutral-200 object-cover transition-opacity hover:opacity-80"
-                        />
-                      </a>
-                    ))}
+                  <div className="mt-2">
+                    <ImageLightbox images={r.photos.map((photo) => photo.url)} />
                   </div>
                 )}
                 {r.sellerReply && (
-                  <div className="mt-2 pl-3 border-l-2 border-amber-200">
+                  <div className="mt-2 rounded-xl bg-white p-3 ring-1 ring-stone-200/70">
                     <p className="text-xs text-neutral-500 font-medium">Maker replied:</p>
                     <p className="text-xs text-neutral-600 mt-0.5 line-clamp-2">{r.sellerReply}</p>
                   </div>

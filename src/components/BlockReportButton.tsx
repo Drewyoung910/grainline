@@ -55,6 +55,9 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   const reportCloseTimerRef = useRef<number | null>(null);
 
   function handleClose() {
+    // A report or block that is still sending keeps the dialog open, so its
+    // late answer can never land in a reopened, different dialog.
+    if (status === "loading") return;
     if (reportCloseTimerRef.current !== null) {
       window.clearTimeout(reportCloseTimerRef.current);
       reportCloseTimerRef.current = null;
@@ -280,6 +283,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
                   <button
                     type="button"
                     onClick={() => setView("menu")}
+                    disabled={status === "loading"}
                     className="btn btn-sm btn-secondary"
                   >
                     Back
