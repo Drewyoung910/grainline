@@ -76,7 +76,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       />
 
       {/* ── Desktop sidebar (md+) ── */}
-      <aside className="hidden w-52 shrink-0 self-start overflow-y-auto overscroll-contain border-r border-neutral-200 bg-white px-3 py-8 md:sticky md:top-[var(--site-header-offset)] md:block md:max-h-[calc(100dvh-var(--site-header-offset))]">
+      <aside className="hidden w-52 shrink-0 self-start overflow-y-auto overscroll-contain px-3 py-8 md:sticky md:top-[var(--site-header-offset)] md:block md:max-h-[calc(100dvh-var(--site-header-offset))]">
         <div className="px-2 mb-5">
           <span className="text-xs font-semibold uppercase tracking-widest text-neutral-500">
             Admin
