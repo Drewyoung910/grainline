@@ -276,16 +276,16 @@ export default async function BuyerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {suppressActiveFulfillment ? (
-          "Fully refunded — no fulfillment is required."
+          "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
           `${fulfillmentStatusLabel(status)}. This order has an open case.`
         ) : (
           <>
             {status === "PENDING" && "Your maker is preparing your piece"}
             {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> Your piece is on its way!</span>}
-            {status === "DELIVERED" && "Delivered — enjoy your piece!"}
+            {status === "DELIVERED" && "Delivered. Enjoy your piece!"}
             {status === "READY_FOR_PICKUP" && "Ready for pickup!"}
-            {status === "PICKED_UP" && "Picked up — enjoy!"}
+            {status === "PICKED_UP" && "Picked up. Enjoy!"}
           </>
         )}
       </div>
@@ -516,7 +516,7 @@ export default async function BuyerOrderDetailPage({
           ) : order.estimatedDeliveryDate ? (
             status === "SHIPPED" ? (
               <div className="mt-2 text-blue-700">
-                <span className="font-medium">In Transit</span> — Estimated delivery:{" "}
+                <span className="font-medium">In transit.</span> Estimated delivery:{" "}
                 <LocalDate date={order.estimatedDeliveryDate} />
               </div>
             ) : (

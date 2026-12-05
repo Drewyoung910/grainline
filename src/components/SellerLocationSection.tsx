@@ -95,7 +95,7 @@ export default function SellerLocationSection({
 
       {hasRadius && (
         <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
-          <strong>Note:</strong> Sellers with a radius set cannot appear on the public makers map — your approximate area is still shown on your shop page and listing pages. To enable makers map visibility, set your radius to 0.
+          <strong>Note:</strong> Sellers with a radius set cannot appear on the public makers map. Your approximate area is still shown on your shop page and listing pages. To enable makers map visibility, set your radius to 0.
         </div>
       )}
 
@@ -122,7 +122,7 @@ export default function SellerLocationSection({
         >
           Show an approximate pin on the public makers map
           {hasRadius ? (
-            <span className="ml-1 text-xs text-amber-600">(disabled — radius set)</span>
+            <span className="ml-1 text-xs text-amber-600">(off while a radius is set)</span>
           ) : pin === null ? (
             <span className="ml-1 text-xs text-amber-600">(set a location first)</span>
           ) : null}

@@ -140,7 +140,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
 
       <p className="text-xs text-neutral-500">
         Upload up to {max} photos (12MB each). First photo is the cover.
-        Cards crop to a 4:5 portrait — center your subject. Use Re-crop later if you want to control the framing.
+        Cards crop to a 4:5 portrait, so center your subject. Use Re-crop later if you want to control the framing.
       </p>
 
       {/* Hidden inputs for form submission */}
@@ -281,7 +281,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="photo-alt-dialog-title" className="text-sm font-semibold text-neutral-800">
-              Alt text — Photo {altModalIdx + 1}
+              Alt text for photo {altModalIdx + 1}
             </h3>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img

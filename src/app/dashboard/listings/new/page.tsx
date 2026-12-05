@@ -505,7 +505,7 @@ export default async function NewListingPage({
         <div className="mb-6 bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 rounded">
           Connect your bank account in{" "}
           <Link href="/dashboard/seller" className="underline font-medium">Shop Settings</Link>{" "}
-          to publish. You can still save drafts — they won&apos;t be visible to buyers until published.
+          to publish. You can still save drafts; buyers won&apos;t see them until they&apos;re published.
         </div>
       )}
       {vacationMode && (
@@ -533,7 +533,7 @@ export default async function NewListingPage({
             name="description"
             maxLength={2000}
             rows={6}
-            placeholder="Describe your piece — materials, dimensions, technique, story behind it..."
+            placeholder="Materials, dimensions, technique, the story behind it"
           />
         </div>
 
@@ -541,7 +541,7 @@ export default async function NewListingPage({
           <label htmlFor="listing-meta-description" className="block text-sm font-medium text-neutral-700 mb-1">
             Meta description
             <span className="text-neutral-500 ml-1 font-normal">
-              — helps your listing rank in search results
+              helps your listing rank in search results
             </span>
           </label>
           <CharCounter

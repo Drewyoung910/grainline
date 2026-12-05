@@ -205,7 +205,7 @@ export default function LabelSection({
       {shippingAmountCents > 0 && (
         <p className="text-xs text-neutral-500">
           Estimated label cost: {fmtMoney(shippingAmountCents, currency)} (based on
-          shipping charged at checkout — actual cost may vary)
+          shipping charged at checkout; actual cost may vary)
         </p>
       )}
     </div>

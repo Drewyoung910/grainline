@@ -227,18 +227,18 @@ export default async function SellerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {suppressActiveFulfillment ? (
-          "Fully refunded — no fulfillment is required."
+          "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
           `${fulfillmentStatusLabel(status)}. This order has an open case.`
         ) : order.reviewNeeded ? (
           `${fulfillmentStatusLabel(status)}.`
         ) : (
           <>
-            {status === "PENDING" && "New order — time to get crafting!"}
-            {status === "SHIPPED" && "Shipped — nice work!"}
-            {status === "DELIVERED" && "Delivered — another happy buyer!"}
+            {status === "PENDING" && "New order. Time to get crafting!"}
+            {status === "SHIPPED" && "Shipped. Nice work!"}
+            {status === "DELIVERED" && "Delivered. Another happy buyer!"}
             {status === "READY_FOR_PICKUP" && "Ready for pickup!"}
-            {status === "PICKED_UP" && "Picked up — great work!"}
+            {status === "PICKED_UP" && "Picked up. Great work!"}
           </>
         )}
       </div>
@@ -342,7 +342,7 @@ export default async function SellerOrderDetailPage({
 
       {activeCase?.status === "RESOLVED" && activeCase.resolution === "DISMISSED" && (
         <div className="rounded-md border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-900">
-          <div className="font-semibold">Case resolved — dismissed</div>
+          <div className="font-semibold">Case resolved: dismissed</div>
           <div>The case was reviewed and dismissed. No refund was issued.</div>
         </div>
       )}
@@ -352,7 +352,7 @@ export default async function SellerOrderDetailPage({
           activeCase.resolution === "REFUND_PARTIAL") && (
           <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <div className="font-semibold">
-              Case resolved —{" "}
+              Case resolved:{" "}
               {activeCase.resolution === "REFUND_FULL" ? "full refund issued" : "partial refund issued"}
             </div>
             {activeCase.refundAmountCents != null && (
@@ -645,7 +645,7 @@ export default async function SellerOrderDetailPage({
             const overdue = order.processingDeadline < now;
             return (
               <div className={`mt-2 font-medium ${overdue ? "text-red-700" : "text-amber-700"}`}>
-                {overdue ? "Overdue — should have shipped by " : "Ship by "}
+                {overdue ? "Overdue: should have shipped by " : "Ship by "}
                 <LocalDate date={order.processingDeadline} />
               </div>
             );

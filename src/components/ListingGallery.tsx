@@ -397,7 +397,7 @@ export default function ListingGallery({
             >
               <Image
                 src={p.url}
-                alt={p.altText ?? `${title} — photo ${i + 1}`}
+                alt={p.altText ?? `${title}, photo ${i + 1}`}
                 unoptimized={!isFirstPartyMediaUrl(p.url) || optimizerFailures.has(p.url)}
                 fill
                 sizes="64px"
@@ -464,7 +464,7 @@ export default function ListingGallery({
             <img
               ref={lightboxPhotoRef}
               src={showPreview ? lightboxPreview.src : photos[lightboxIndex]?.url}
-              alt={photos[lightboxIndex]?.altText ?? `${title} — photo ${lightboxIndex + 1}`}
+              alt={photos[lightboxIndex]?.altText ?? `${title}, photo ${lightboxIndex + 1}`}
               className="max-w-full max-h-[85dvh] object-contain"
               style={showPreview
                 ? { width: `min(56rem, 100vw - 2rem, 85dvh * ${lightboxPreview.ratio})`, aspectRatio: lightboxPreview.ratio }

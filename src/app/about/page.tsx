@@ -30,7 +30,7 @@ export default async function AboutPage() {
       <main className="mx-auto max-w-5xl px-4 py-12 sm:px-6 sm:py-16">
         <PublicPageHeader
           eyebrow="About Grainline"
-          title="For things made by hand—and meant to stay."
+          title="For things made by hand, and meant to stay."
           description="Grainline brings original furniture, kitchen pieces, decor, toys, and more into one marketplace built around the people who make them."
         />
 

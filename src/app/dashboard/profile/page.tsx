@@ -401,7 +401,7 @@ export default async function ProfilePage({
       {sp.warning === "duplicate-name" && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
           Another maker already uses this display name. Consider adding your location
-          or specialty to stand out (e.g. &quot;Oak &amp; Iron Woodworks — Austin&quot;).
+          or specialty to stand out (e.g. &quot;Oak &amp; Iron Woodworks, Austin&quot;).
         </div>
       )}
 
@@ -458,7 +458,7 @@ export default async function ProfilePage({
                 <div className="h-10 w-10 rounded-full bg-neutral-200 border border-neutral-200 shrink-0" />
               )}
               <p className="text-xs text-neutral-500">
-                <span className="font-medium">Current photo from Manage Account</span> — used as fallback if no custom photo is uploaded above.
+                <span className="font-medium">Current photo from Manage Account</span>, used as a fallback if no custom photo is uploaded above.
               </p>
             </div>
           </div>

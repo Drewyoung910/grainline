@@ -128,7 +128,7 @@ export default async function NotificationsPage({
 
       {notifications.length === 0 ? (
         <div className="card-section p-10 text-center text-neutral-500 text-sm">
-          No notifications yet — check back after your first sale or message.
+          No notifications yet. Check back after your first sale or message.
         </div>
       ) : (
         <ul className="divide-y divide-neutral-100 card-section overflow-hidden">

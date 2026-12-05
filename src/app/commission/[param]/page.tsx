@@ -90,7 +90,7 @@ export async function generateMetadata({
     ? "Ships Anywhere"
     : formatCityState(req.buyerSellerCity, req.buyerSellerState) || "Local";
 
-  const title = `${req.title} — ${location} | Custom Woodworking Commission`;
+  const title = `${req.title}, ${location} | Custom Woodworking Commission`;
 
   const budgetParts: string[] = [];
   const metadataBudgetRange = formatCommissionBudgetRange(req.budgetMinCents, req.budgetMaxCents);
@@ -354,7 +354,7 @@ async function CommissionDetailPage({ id }: { id: string }) {
   const jsonLd: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "Service",
-    "name": `${request.title} — Custom Woodworking Commission`,
+    "name": `${request.title}: Custom Woodworking Commission`,
     "description": truncateText(request.description, 160),
     "url": `https://thegrainline.com/commission/${request.id}`,
     "provider": { "@type": "Organization", "name": "Grainline", "url": "https://thegrainline.com" },

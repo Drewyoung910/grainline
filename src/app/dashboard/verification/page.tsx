@@ -282,7 +282,7 @@ export default async function VerificationPage() {
           <div className="rounded-xl border border-green-200 bg-green-50 px-6 py-4">
             <div className="flex items-center gap-2 text-green-800 font-semibold">
               <span>✓</span>
-              <span>Active — Guild Member</span>
+              <span>Active Guild Member</span>
             </div>
             {fullSeller.guildMemberApprovedAt && (
               <p className="text-green-700 text-xs mt-1">
@@ -377,7 +377,7 @@ export default async function VerificationPage() {
                 <li className="flex items-center gap-2">
                   <span className={profileComplete ? "text-green-600" : "text-amber-500"}>{profileComplete ? "✓" : "○"}</span>
                   <span className="text-neutral-600 text-xs">
-                    Profile complete (bio, photo, shop policy) —{" "}
+                    Profile complete (bio, photo, shop policy):{" "}
                     <span className="italic">recommended before applying</span>
                   </span>
                 </li>
@@ -403,7 +403,7 @@ export default async function VerificationPage() {
                     maxLength={500}
                     rows={4}
                     defaultValue={verification?.craftDescription ?? ""}
-                    placeholder="Describe your woodworking practice — what you make, your techniques, and what makes your work special."
+                    placeholder="Describe your woodworking practice: what you make, your techniques, and what makes your work special."
                     className={inputClass}
                   />
                   <p className="text-xs text-neutral-500">Max 500 characters</p>
@@ -472,7 +472,7 @@ export default async function VerificationPage() {
             <GuildBadge level="GUILD_MASTER" showLabel={true} size={28} />
           </div>
           <p className="text-sm text-neutral-600">
-            Our highest tier — awarded for sustained performance, ratings, and responsiveness.
+            Our highest tier, awarded for sustained performance, ratings, and responsiveness.
           </p>
 
           {/* Requirements + live metrics */}
@@ -569,7 +569,7 @@ export default async function VerificationPage() {
               <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-6 py-4">
                 <div className="flex items-center gap-2 text-indigo-800 font-semibold">
                   <span>◆</span>
-                  <span>Active — Guild Master</span>
+                  <span>Active Guild Master</span>
                 </div>
                 {fullSeller.guildMasterApprovedAt && (
                   <p className="text-indigo-700 text-xs mt-1">
@@ -613,7 +613,7 @@ export default async function VerificationPage() {
                     </span>
                   </p>
                 ) : (
-                  <p>Metrics have not yet been checked — first check runs on the 1st of next month.</p>
+                  <p>Metrics haven't been checked yet. The first check runs on the 1st of next month.</p>
                 )}
                 <p>Next scheduled check: <span className="text-neutral-700 font-medium">1st of next month</span></p>
               </div>
@@ -680,7 +680,7 @@ export default async function VerificationPage() {
                     required
                     maxLength={500}
                     rows={4}
-                    placeholder="Tell us about your business — volume, consistency, how you maintain quality at scale."
+                    placeholder="Tell us about your business: volume, consistency, how you maintain quality at scale."
                     className={inputClass}
                   />
                 </div>

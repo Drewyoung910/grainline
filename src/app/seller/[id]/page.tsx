@@ -107,7 +107,7 @@ export async function generateMetadata({
   if (!seller) return {};
 
   const name = seller.displayName ?? "Maker";
-  const title = `${name} — Handmade Woodworking on Grainline`;
+  const title = `${name} | Handmade Woodworking on Grainline`;
   const description =
     (seller.bio ? truncateText(seller.bio, 160) : null) ||
     seller.tagline ||

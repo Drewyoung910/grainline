@@ -149,7 +149,7 @@ export async function generateMetadata({
   const robots = hasIndexBlockingFilters ? { index: false, follow: true } : undefined;
 
   if (q) {
-    const title = `${q} — Handmade Woodworking | Grainline`;
+    const title = `${q} | Handmade Woodworking | Grainline`;
     const description = `Find handmade woodworking items matching "${q}" on Grainline`;
     return { title: { absolute: title }, description, robots, openGraph: { title, description, url: canonical, images: defaultOpenGraphImages() }, alternates: { canonical } };
   }

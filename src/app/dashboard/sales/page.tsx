@@ -173,7 +173,7 @@ async function SalesContent({
       </header>
 
       {total === 0 ? (
-        <div className="card-section p-8 text-neutral-600">No orders yet — your first sale is right around the corner</div>
+        <div className="card-section p-8 text-neutral-600">No orders yet. Your first sale is right around the corner.</div>
       ) : (
         <>
           <ul className="space-y-4">

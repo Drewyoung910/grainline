@@ -110,7 +110,7 @@ export default function MakerMapCard({
     <div
       ref={cardRef}
       role="dialog"
-      aria-label={`${name} — maker details`}
+      aria-label={`${name}, maker details`}
       tabIndex={-1}
       className="map-card-in pointer-events-auto min-h-[15rem] w-full overflow-hidden rounded-2xl bg-[#F7F5F0] shadow-2xl ring-1 ring-black/10"
     >

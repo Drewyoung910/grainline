@@ -112,7 +112,7 @@ export default function FollowButton({
       className={style}
     >
       {following ? <>Following <span aria-hidden="true">✓</span></> : "Follow"}
-      <span className="text-xs opacity-70">· <RollingNumber value={count} /></span>
+      {count > 0 && <span className="text-xs opacity-70">· <RollingNumber value={count} /></span>}
     </button>
   );
 }

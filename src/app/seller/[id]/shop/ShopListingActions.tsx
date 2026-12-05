@@ -54,7 +54,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
                 } else if (result.status === "ACTIVE") {
                   showToast("Published!");
                 } else {
-                  showToast("Sent for review — you'll be notified once approved.");
+                  showToast("Sent for review. We'll let you know once it's approved.");
                 }
               } catch (e) {
                 showToast(e instanceof Error ? e.message : "Failed to publish.");
@@ -95,7 +95,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
               } else if (result?.warning) {
                 showToast(result.warning);
               } else if (result?.status === "PENDING_REVIEW") {
-                showToast("Sent for review — you'll be notified once approved.");
+                showToast("Sent for review. We'll let you know once it's approved.");
               } else {
                 showToast("Listing is now active.");
               }
@@ -133,7 +133,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
               if (result && "error" in result) {
                 showToast(result.error);
               } else if (result?.status === "PENDING_REVIEW") {
-                showToast("Sent for review — you'll be notified once approved.");
+                showToast("Sent for review. We'll let you know once it's approved.");
               } else {
                 showToast("Listing is now active.");
               }

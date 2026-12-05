@@ -146,7 +146,7 @@ export default function CommissionRequestForm({
             onChange={(e) => setCategory(e.target.value)}
             className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
           >
-            <option value="">— Any category —</option>
+            <option value="">Any category</option>
             {CATEGORY_VALUES.map((cat) => (
               <option key={cat} value={cat}>{CATEGORY_LABELS[cat]}</option>
             ))}

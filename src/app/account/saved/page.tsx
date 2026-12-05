@@ -79,7 +79,7 @@ export default async function SavedPage({
           itemKeys={favorites.flatMap(({ listing }) => (
             listing ? [`listing:${listing.id}`] : []
           ))}
-          emptyMessage="Nothing saved yet — start hearting pieces you love while browsing."
+          emptyMessage="Nothing saved yet. Tap the heart on pieces you love while browsing."
           listClassName="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4"
           pagination={<Pagination page={listingPage} totalPages={totalPages} baseHref={tabHref("listings")} />}
         >
@@ -140,7 +140,7 @@ export default async function SavedPage({
         itemKeys={savedPosts.flatMap(({ blogPost }) => (
           blogPost ? [`post:${blogPost.slug}`] : []
         ))}
-        emptyMessage="No saved posts yet — bookmark posts from the blog to read later."
+        emptyMessage="No saved posts yet. Bookmark posts from the blog to read later."
         listClassName="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6"
         pagination={<Pagination page={postPage} totalPages={totalPages} baseHref={tabHref("posts")} />}
       >

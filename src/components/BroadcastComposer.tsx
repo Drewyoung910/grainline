@@ -91,7 +91,7 @@ export default function BroadcastComposer({
       setSentNotice(broadcastSentMessage(data));
       setSent((v) => !v); // toggle to trigger useEffect reload
     } catch {
-      setError("Failed to send — please try again.");
+      setError("Couldn't send that. Please try again.");
     } finally {
       setSending(false);
     }

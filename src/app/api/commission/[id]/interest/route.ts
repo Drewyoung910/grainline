@@ -113,7 +113,7 @@ export async function POST(
         userId: result.buyerUserId,
         type: "COMMISSION_INTEREST",
         title: `${result.sellerDisplayName} is interested in your commission`,
-        body: `"${result.commissionTitle}" — view the conversation`,
+        body: `"${result.commissionTitle}": view the conversation`,
         link: `/messages/${result.conversationId}`,
         dedupScope: id,
         relatedUserId: me.id,

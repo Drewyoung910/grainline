@@ -113,7 +113,7 @@ export default function MakersMapSection({
         <div className="min-w-0 lg:w-[34%] lg:pb-8">
           <h2 className={`text-2xl font-semibold ${headingClassName ?? ""}`}>{heading ?? "Find local artisans near you"}</h2>
           <p className="mt-2 text-neutral-600">
-            {subheading ?? "Explore makers in your area. Share your location to see who’s nearby—or browse the full map."}
+            {subheading ?? "Explore makers in your area. Share your location to see who’s nearby, or browse the full map."}
           </p>
           <div className="mt-4 grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:gap-3">
             <button

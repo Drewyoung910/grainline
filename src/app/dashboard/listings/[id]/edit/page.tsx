@@ -757,7 +757,7 @@ export default async function EditListingPage(props: {
           <label htmlFor="listing-meta-description" className="block text-sm font-medium text-neutral-700 mb-1">
             Meta description
             <span className="text-neutral-500 ml-1 font-normal">
-              — helps your listing rank in search results
+              helps your listing rank in search results
             </span>
           </label>
           <CharCounter

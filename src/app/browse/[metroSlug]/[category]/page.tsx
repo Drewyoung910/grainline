@@ -267,7 +267,7 @@ export default async function BrowseMetroCategoryPage({
             href={`/browse?category=${categoryKey}&lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`}
             className="text-sm text-neutral-500 hover:underline"
           >
-            Showing 24 of {listingCount} pieces — continue with the full filters
+            Showing 24 of {listingCount} pieces. Continue with the full filters.
           </Link>
         </div>
       )}

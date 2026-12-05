@@ -683,7 +683,7 @@ export default function OnboardingWizard({
                 <span className={completed.step1 ? "text-green-600 font-medium" : "text-neutral-300 font-medium"}>
                   {completed.step1 ? "✓" : "○"}
                 </span>
-                <span className="text-sm flex-1">Profile — display name, bio &amp; tagline</span>
+                <span className="text-sm flex-1">Profile: display name, bio &amp; tagline</span>
                 <button
                   type="button"
                   onClick={() => setStep(1)}
@@ -696,7 +696,7 @@ export default function OnboardingWizard({
                 <span className={completed.step2 ? "text-green-600 font-medium" : "text-neutral-300 font-medium"}>
                   {completed.step2 ? "✓" : "○"}
                 </span>
-                <span className="text-sm flex-1">Shop — location &amp; policies</span>
+                <span className="text-sm flex-1">Shop: location &amp; policies</span>
                 <button
                   type="button"
                   onClick={() => setStep(2)}
@@ -735,7 +735,7 @@ export default function OnboardingWizard({
                   {hasListing ? "✓" : "○"}
                 </span>
                 <span className="text-sm flex-1">
-                  {latestListing ? `First listing created — ${latestListingTitle}` : "First listing created"}
+                  {latestListing ? `First listing created: ${latestListingTitle}` : "First listing created"}
                 </span>
                 {latestListing ? (
                   <Link

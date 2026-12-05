@@ -88,14 +88,14 @@ export async function generateMetadata(
   const listingCore = await getListingForDetailPage(null, listingId);
   if (!listingCore) {
     return {
-      title: { absolute: "Private listing — Grainline" },
+      title: { absolute: "Private listing | Grainline" },
       robots: { index: false, follow: false },
     };
   }
   const seller = await getListingSellerForDetailPage(null, listingId);
   if (!seller) {
     return {
-      title: { absolute: "Private listing — Grainline" },
+      title: { absolute: "Private listing | Grainline" },
       robots: { index: false, follow: false },
     };
   }
@@ -107,7 +107,7 @@ export async function generateMetadata(
     // response generic so an unauthorized request learns no private title,
     // seller, price, image, or canonical URL; the page still returns 404.
     return {
-      title: { absolute: "Private listing — Grainline" },
+      title: { absolute: "Private listing | Grainline" },
       robots: { index: false, follow: false },
     };
   }
@@ -122,7 +122,7 @@ export async function generateMetadata(
   const currency = (listing.currency || DEFAULT_CURRENCY).toUpperCase();
 
   return {
-    title: { absolute: `${title} — Grainline` },
+    title: { absolute: `${title} | Grainline` },
     description: desc,
     openGraph: {
       title,
@@ -475,8 +475,8 @@ export default async function ListingPage({
     {isPreview && (
       <div className="bg-amber-50 border-b border-amber-200 px-4 py-3 text-sm text-amber-800 text-center">
         {listing.status === "PENDING_REVIEW"
-          ? "Under review — your listing will go live once our team approves it. This is the buyer-facing preview."
-          : "Preview mode — this is how your listing appears to buyers. It is not yet published."}
+          ? "Under review. Your listing goes live once our team approves it. This is how buyers will see it."
+          : "Preview: this is how your listing appears to buyers. It isn't published yet."}
         {listing.status === "PENDING_REVIEW" && listing.rejectionReason && (
           <p className="mt-1">Why it was held: {listing.rejectionReason}</p>
         )}

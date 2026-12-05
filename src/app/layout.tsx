@@ -38,7 +38,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL("https://thegrainline.com"),
   title: {
-    default: "Grainline — Handmade Woodworking Marketplace",
+    default: "Grainline | Handmade Woodworking Marketplace",
     template: "%s | Grainline",
   },
   description:
@@ -67,7 +67,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "Grainline",
-    title: "Grainline — Handmade Woodworking Marketplace",
+    title: "Grainline | Handmade Woodworking Marketplace",
     description: "Discover unique handmade woodworking pieces from local artisans.",
     images: [{ url: "/og-image.jpg", width: 1200, height: 630, alt: "Grainline" }],
   },

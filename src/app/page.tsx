@@ -182,7 +182,7 @@ const CATEGORIES = [
   { key: "STORAGE",   label: "Gifts",         Icon: Gift      },
 ];
 
-const HOME_LISTING_ROW_SIZE = 8;
+const HOME_LISTING_ROW_SIZE = 12;
 
 export default async function HomePage() {
   const { userId } = await auth();
@@ -208,7 +208,7 @@ export default async function HomePage() {
         ...(blockedSellerIds.length > 0 ? { sellerId: { notIn: blockedSellerIds } } : {}),
       }),
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 12,
+      take: 18,
       select: homeListingCardSelect,
     }).then(async (results) => {
       if (results.length >= 12) return results;
@@ -218,7 +218,7 @@ export default async function HomePage() {
           ...(blockedSellerIds.length > 0 ? { sellerId: { notIn: blockedSellerIds } } : {}),
         }),
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: 12,
+        take: 18,
         select: homeListingCardSelect,
       });
     }),
@@ -228,7 +228,7 @@ export default async function HomePage() {
         ...(blockedSellerIds.length > 0 ? { sellerId: { notIn: blockedSellerIds } } : {}),
       }),
       orderBy: [{ qualityScore: "desc" }, { createdAt: "desc" }, { id: "desc" }],
-      take: 12,
+      take: 18,
       select: homeListingCardSelect,
     }),
     sellerPublicMapPoints(meDbId, 200),
@@ -660,7 +660,7 @@ export default async function HomePage() {
 
           {newArrivals.length === 0 ? (
             <div className="card-section p-6 text-neutral-600">
-              Nothing listed yet — check back soon.
+              Nothing listed yet. Check back soon.
             </div>
           ) : (
             <ScrollFadeRow className="overflow-x-auto -mx-4 px-4 sm:-mx-0 sm:px-0">
@@ -821,7 +821,7 @@ export default async function HomePage() {
                         className="h-10 w-10 rounded-full object-cover"
                       />
                     ) : (
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-200 text-sm font-bold text-amber-800">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EFEAE0] text-sm font-semibold text-neutral-700">
                         {avatarInitial(spotlight.displayName, "M")}
                       </div>
                     )}
@@ -939,7 +939,7 @@ export default async function HomePage() {
                         className="h-10 w-10 rounded-full object-cover"
                       />
                     ) : (
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-200 text-sm font-bold text-amber-800">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EFEAE0] text-sm font-semibold text-neutral-700">
                         {avatarInitial(also.displayName, "M")}
                       </div>
                     )}

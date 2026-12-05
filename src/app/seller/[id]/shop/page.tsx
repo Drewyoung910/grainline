@@ -69,7 +69,7 @@ export async function generateMetadata({
   if (!seller) return {};
   const name = seller.displayName ?? "Maker";
   return {
-    title: { absolute: `${name}'s Shop — Grainline` },
+    title: { absolute: `${name}'s Shop | Grainline` },
     description: `Browse all handmade woodworking pieces by ${name} on Grainline`,
     alternates: { canonical: `https://thegrainline.com${publicSellerShopPath(sellerId, name)}` },
   };
@@ -404,7 +404,7 @@ export default async function SellerShopPage({
             </div>
           ) : isOwner && !category ? (
             <div>
-              <p>{"Your workshop is empty — list your first piece and start selling."}</p>
+              <p>{"Your workshop is empty. List your first piece and start selling."}</p>
               <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm group mt-4 inline-flex items-center gap-1">
                 Create a listing
                 <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />

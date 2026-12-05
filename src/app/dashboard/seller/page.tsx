@@ -692,7 +692,7 @@ export default async function SellerSettingsPage({
         <div>
           <h2 className="text-lg font-semibold">Shop Updates</h2>
           <p className="text-sm text-neutral-500 mt-1">
-            Send a message to all your followers — new projects, restocks, events, or anything you want to share.
+            Send a message to all your followers: new projects, restocks, events, or anything you want to share.
           </p>
         </div>
         {/* The broadcast API rejects inactive shops; say so before the maker writes a message. */}

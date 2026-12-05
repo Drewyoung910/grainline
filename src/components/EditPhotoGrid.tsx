@@ -288,7 +288,7 @@ export default function EditPhotoGrid({
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="edit-photo-alt-dialog-title" className="text-sm font-semibold text-neutral-800">
-              Alt text — Photo {altModalIdx + 1}
+              Alt text for photo {altModalIdx + 1}
             </h3>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
