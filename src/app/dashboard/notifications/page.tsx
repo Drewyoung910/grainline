@@ -1,5 +1,6 @@
 // src/app/dashboard/notifications/page.tsx
 import { auth } from "@clerk/nextjs/server";
+import MarkAllReadButton from "./MarkAllReadButton";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
@@ -118,11 +119,7 @@ export default async function NotificationsPage({
           )}
         </div>
         {unreadCount > 0 && (
-          <form action={markAllRead}>
-            <button className="text-sm font-medium text-neutral-800 underline-offset-4 hover:underline">
-              Mark all as read
-            </button>
-          </form>
+          <MarkAllReadButton action={markAllRead} />
         )}
       </div>
 

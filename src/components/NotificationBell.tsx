@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useUser } from "@clerk/nextjs";
 import type { NotificationType } from "@prisma/client";
 import {
@@ -36,11 +36,11 @@ const NOTIFICATION_CHANNEL = "grainline:notifications";
 const MAX_NOTIFICATION_ITEMS = 20;
 const MAX_UNREAD_COUNT = 999;
 
-type NotificationSyncMessage =
+export type NotificationSyncMessage =
   | { type: "all-read"; sourceId: string }
   | { type: "read"; id: string; sourceId: string };
 
-function broadcastNotificationSync(message: NotificationSyncMessage) {
+export function broadcastNotificationSync(message: NotificationSyncMessage) {
   if (typeof window === "undefined" || !("BroadcastChannel" in window)) return;
   const channel = new BroadcastChannel(NOTIFICATION_CHANNEL);
   channel.postMessage(message);
@@ -187,6 +187,8 @@ export default function NotificationBell({
   const [notifications, setNotifications] = React.useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = React.useState(initialUnreadCount);
   const [loaded, setLoaded] = React.useState(false);
+  // First load failed: show a retry instead of an endless "Loading…".
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const dropdownId = React.useId();
   const [syncSourceId] = React.useState(createNotificationSyncSourceId);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -209,15 +211,20 @@ export default function NotificationBell({
         signal: controller.signal,
       });
       if (requestId !== requestRef.current || controller.signal.aborted) return;
-      if (!res.ok) return;
+      if (!res.ok) {
+        setLoadFailed(true);
+        return;
+      }
       const data = await res.json();
       if (requestId !== requestRef.current || controller.signal.aborted) return;
       const normalized = normalizeNotificationsResponse(data);
       setNotifications(normalized.notifications);
       setUnreadCount(normalized.unreadCount);
       setLoaded(true);
+      setLoadFailed(false);
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+      setLoadFailed(true);
       // Polling failures are transient; preserve the last current-account view.
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
@@ -414,6 +421,20 @@ export default function NotificationBell({
     return () => document.removeEventListener("focusin", onFocusIn);
   }, [open, closeDropdown]);
 
+  // Reading a thread or marking notifications read elsewhere changes the
+  // count: refresh shortly after each page change instead of waiting for the
+  // next poll.
+  const badgePathname = usePathname();
+  const lastBadgePathRef = React.useRef(badgePathname);
+  React.useEffect(() => {
+    if (lastBadgePathRef.current === badgePathname) return;
+    lastBadgePathRef.current = badgePathname;
+    if (!isLoaded || !activeUserId) return;
+    const timer = window.setTimeout(() => { void fetchNotifications(); }, 700);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [badgePathname]);
+
   const markAllRead = async () => {
     const previousNotifications = notifications;
     const previousUnreadCount = unreadCount;
@@ -429,23 +450,25 @@ export default function NotificationBell({
     }
   };
 
-  const markRead = async (n: NotificationItem) => {
+  const markRead = (n: NotificationItem) => {
     const path = safeNotificationPath(n.link);
     if (!n.read) {
-      const previousNotifications = notifications;
-      const previousUnreadCount = unreadCount;
       setNotifications((prev) =>
         prev.map((x) => (x.id === n.id ? { ...x, read: true } : x))
       );
       setUnreadCount((c) => Math.max(0, c - 1));
-      try {
-        const res = await fetch(`/api/notifications/${n.id}/read`, { method: "POST" });
-        if (!res.ok) throw new Error("Failed to mark notification read");
-        broadcastNotificationSync({ type: "read", id: n.id, sourceId: syncSourceId });
-      } catch {
-        setNotifications(previousNotifications);
-        setUnreadCount(previousUnreadCount);
-      }
+      // The receipt is saved in the background and never decides where the
+      // visitor goes. If it fails, only this one notification turns unread
+      // again; other notifications marked read meanwhile stay read.
+      void fetch(`/api/notifications/${n.id}/read`, { method: "POST" })
+        .then((res) => {
+          if (!res.ok) throw new Error("Failed to mark notification read");
+          broadcastNotificationSync({ type: "read", id: n.id, sourceId: syncSourceId });
+        })
+        .catch(() => {
+          setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: false } : x)));
+          setUnreadCount((c) => c + 1);
+        });
     }
     if (path) {
       closeDropdown();
@@ -535,7 +558,14 @@ export default function NotificationBell({
 
           {/* List */}
           <ul className={`divide-y ${notificationDividerClass}`}>
-            {!loaded ? (
+            {!loaded && loadFailed ? (
+              <li className={`px-4 py-6 text-center text-sm ${notificationMutedTextClass}`}>
+                Couldn&apos;t load notifications.{" "}
+                <button type="button" onClick={() => { setLoadFailed(false); void fetchNotifications(); }} className="font-medium text-neutral-800 underline underline-offset-4">
+                  Try again
+                </button>
+              </li>
+            ) : !loaded ? (
               <li className={`px-4 py-6 text-center text-sm ${notificationMutedTextClass}`}>Loading…</li>
             ) : notifications.length === 0 ? (
               <li className={`px-4 py-6 text-center text-sm ${notificationMutedTextClass}`}>

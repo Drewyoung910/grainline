@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useUser } from "@clerk/nextjs";
+import { usePathname } from "next/navigation";
 
 export default function UnreadBadge({
   className = "",
@@ -54,6 +55,20 @@ export default function UnreadBadge({
       requestRef.current += 1;
     };
   }, [activeUserId, isLoaded, pollMs, refresh]);
+
+  // Reading a thread or marking notifications read elsewhere changes the
+  // count: refresh shortly after each page change instead of waiting for the
+  // next poll.
+  const badgePathname = usePathname();
+  const lastBadgePathRef = React.useRef(badgePathname);
+  React.useEffect(() => {
+    if (lastBadgePathRef.current === badgePathname) return;
+    lastBadgePathRef.current = badgePathname;
+    if (!isLoaded || !activeUserId) return;
+    const timer = window.setTimeout(() => { void refresh(); }, 700);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [badgePathname]);
 
   if (!count) return null;
 
