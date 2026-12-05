@@ -230,7 +230,7 @@ export default async function AdminReportsPage({
                         listings still open; targets known to be gone render as text. */}
                     {r.targetType === "LISTING" && (
                       listingPathMap.has(r.targetId) ? (
-                        <Link href={`${listingPathMap.get(r.targetId)}?preview=admin`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                        <Link href={`${listingPathMap.get(r.targetId)}?preview=admin`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                           View listing
                           <ChevronRight size={14} className="shrink-0" />
                         </Link>
@@ -250,7 +250,7 @@ export default async function AdminReportsPage({
                       reportUserById.get(r.reportedId)?.deletedAt ? (
                         <span className="text-xs text-neutral-500">Seller account deleted</span>
                       ) : sellerPathMap.has(r.targetId) ? (
-                        <Link href={sellerPathMap.get(r.targetId)!} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                        <Link href={sellerPathMap.get(r.targetId)!} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                           View seller
                           <ChevronRight size={14} className="shrink-0" />
                         </Link>
@@ -259,25 +259,25 @@ export default async function AdminReportsPage({
                       )
                     )}
                     {r.targetType === "MESSAGE_THREAD" && (
-                      <Link href={`/messages/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                      <Link href={`/messages/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                         View thread
                         <ChevronRight size={14} className="shrink-0" />
                       </Link>
                     )}
                     {r.targetType === "BLOG_POST" && (
-                      <Link href={`/blog/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                      <Link href={`/blog/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                         View post
                         <ChevronRight size={14} className="shrink-0" />
                       </Link>
                     )}
                     {r.targetType === "REVIEW" && reviewListingMap.has(r.targetId) && (
-                      <Link href={`${publicListingPath(reviewListingMap.get(r.targetId)!.id, reviewListingMap.get(r.targetId)!.title)}?preview=admin#reviews`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                      <Link href={`${publicListingPath(reviewListingMap.get(r.targetId)!.id, reviewListingMap.get(r.targetId)!.title)}?preview=admin#reviews`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                         View review
                         <ChevronRight size={14} className="shrink-0" />
                       </Link>
                     )}
                     {r.targetType === "BLOG_COMMENT" && blogCommentSlugMap.has(r.targetId) && (
-                      <Link href={`/blog/${blogCommentSlugMap.get(r.targetId)}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                      <Link href={`/blog/${blogCommentSlugMap.get(r.targetId)}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                         View blog post
                         <ChevronRight size={14} className="shrink-0" />
                       </Link>

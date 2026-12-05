@@ -225,7 +225,7 @@ export default async function AdminBlogPage({
   return (
     <div className="space-y-8">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Blog</h1>
+        <h1 className="font-display text-2xl font-semibold">Blog</h1>
       </div>
 
       {/* Pending comments */}

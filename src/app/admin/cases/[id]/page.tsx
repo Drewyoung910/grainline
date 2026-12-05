@@ -197,7 +197,7 @@ export default async function AdminCaseDetailPage({
               value={
                 <Link
                   href={`/admin/orders/${caseRecord.order.id}`}
-                  className="font-mono text-blue-600 hover:underline"
+                  className="font-mono font-medium text-[#2C1F1A] hover:underline"
                 >
                   #{caseRecord.order.id.slice(-8)}
                 </Link>

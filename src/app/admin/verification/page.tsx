@@ -192,7 +192,7 @@ function PortfolioUrlReviewLink({ url }: { url: string }) {
 
   return (
     <span className="inline-flex flex-col gap-1">
-      <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline break-all hover:text-blue-800">
+      <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="text-[#2C1F1A] underline break-all hover:text-[#3A2A24]">
         {safeUrl}
       </a>
       <span className="text-xs text-neutral-500">Seller-provided external URL.</span>
@@ -896,7 +896,7 @@ export default async function AdminVerificationPage({
   return (
     <div className="space-y-10">
       <div>
-        <h1 className="text-2xl font-bold">Guild Verification</h1>
+        <h1 className="font-display text-2xl font-semibold">Guild Verification</h1>
       </div>
 
       <section className="card-section p-5 bg-[#EFEAE0]">

@@ -61,7 +61,7 @@ export default async function AdminUsersPage({
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Users</h1>
+        <h1 className="font-display text-2xl font-semibold">Users</h1>
         <span className="text-sm text-neutral-500">{total} total</span>
       </div>
 
@@ -211,7 +211,7 @@ export default async function AdminUsersPage({
                         )}
                         <Link
                           href={`/admin/users?email=${encodeURIComponent(u.email)}`}
-                          className="text-xs text-blue-600 hover:underline"
+                          className="text-xs font-medium text-[#2C1F1A] hover:underline"
                         >
                           Email
                         </Link>

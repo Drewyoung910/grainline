@@ -62,7 +62,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const reviewNeededOrderCount = reviewNeededOrders.totalCount;
 
   return (
-    <div className="flex flex-col md:flex-row min-h-[100svh] bg-neutral-100">
+    <div className="flex flex-col md:flex-row min-h-[100svh] bg-[#F7F5F0]">
       {/* ── Mobile tab strip (< md) ── */}
       <AdminMobileNav
         staffRole={user.role}
