@@ -168,7 +168,7 @@ export default async function AdminCaseDetailPage({
         </div>
         <Link
           href="/admin/cases"
-          className="text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
+          className="shrink-0 whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
         >
           ← All cases
         </Link>

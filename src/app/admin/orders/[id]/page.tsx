@@ -125,7 +125,7 @@ export default async function AdminOrderDetailPage({
         </div>
         <Link
           href="/admin/orders"
-          className="text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
+          className="shrink-0 whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
         >
           ← All orders
         </Link>
