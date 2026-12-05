@@ -36,6 +36,8 @@ type Props = {
     tags?: string;
     featuredListingIds?: string[];
     status?: string;
+    /** An existing post keeps its URL when its title changes. */
+    slug?: string;
   };
 };
 
@@ -50,7 +52,7 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
   const allowedTypes = isStaff ? STAFF_TYPES : MAKER_TYPES;
 
   // Derive slug preview
-  const slugPreview = title.trim() ? generateSlug(title) : "your-post-slug";
+  const slugPreview = defaultValues.slug ?? (title.trim() ? generateSlug(title) : "your-post-slug");
 
   return (
     <ActionForm action={action} className="space-y-6" preserveOnError warnOnUnsavedChanges>
@@ -67,7 +69,7 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
           className={inputClass}
           placeholder="Enter post title"
         />
-        <p className="text-xs text-neutral-500">Slug preview: <code className="bg-neutral-100 px-1 rounded">/blog/{slugPreview}</code></p>
+        <p className="text-xs text-neutral-500">{defaultValues.slug ? "Post address" : "Address preview"}: <code className="bg-neutral-100 px-1 rounded">/blog/{slugPreview}</code></p>
       </div>
 
       {/* Type */}
@@ -150,7 +152,7 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
           <a href="https://www.markdownguide.org/cheat-sheet/" target="_blank" rel="noopener noreferrer" className="underline">
             Markdown syntax ↗
           </a>{" "}
-          directly. Click Preview to see how it will look.
+          also works if you prefer typing it.
         </p>
       </div>
 

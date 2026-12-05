@@ -71,7 +71,9 @@ export default function FeedClient() {
     if (!sentinel) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && !loading && hasMore) {
+        // After a failure only the Retry button loads again, so a broken
+        // request cannot spin in an automatic retry loop.
+        if (entries[0].isIntersecting && !loading && hasMore && !error) {
           loadMore();
         }
       },
@@ -79,17 +81,17 @@ export default function FeedClient() {
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loading, hasMore, loadMore]);
+  }, [loading, hasMore, loadMore, error]);
 
   if (initialLoading) {
     return <FeedSkeleton />;
   }
 
-  if (!initialLoading && items.length === 0 && !error) {
+  if (!initialLoading && !loading && items.length === 0 && !error) {
     return (
       <div className="max-w-2xl pb-16">
         <div className="card-section p-8 text-center sm:p-10">
-        <h1 className="mb-3 text-2xl font-semibold font-display text-neutral-900">Your feed is empty</h1>
+        <h1 className="mb-3 text-2xl font-semibold font-display text-neutral-900">{emptyMessage ? "Nothing new yet" : "Your feed is empty"}</h1>
         <p className="mx-auto mb-6 max-w-md text-sm text-neutral-500">
           {emptyMessage ?? "Follow some makers to see their latest listings and posts here."}
         </p>

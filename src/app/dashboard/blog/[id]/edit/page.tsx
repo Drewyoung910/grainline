@@ -223,6 +223,7 @@ export default async function EditBlogPostPage({
           tags: post.tags.join(", "),
           featuredListingIds: post.featuredListingIds,
           status: post.status,
+          slug: post.slug,
         }}
       />
     </main>

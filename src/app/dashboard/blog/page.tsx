@@ -188,9 +188,11 @@ async function DashboardBlogContent({
                 </div>
                 <div className="font-medium truncate">{p.title}</div>
                 <div className="text-xs text-neutral-500 mt-0.5">
-                  {p.publishedAt
-                    ? `Published ${new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
-                    : "Not published"}
+                  {p.status === "PUBLISHED" && p.publishedAt
+                    ? `Published ${new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}`
+                    : p.publishedAt
+                      ? `Not visible now · first published ${new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}`
+                      : "Not published yet"}
                   {p.readingTimeMinutes ? ` · ${p.readingTimeMinutes} min read` : ""}
                 </div>
               </Link>
