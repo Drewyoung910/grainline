@@ -485,7 +485,7 @@ async function SellerPublicContent({
                   variant="cream"
                 />
                 <Link
-                  href={meId ? `/messages/new?to=${sellerUserId}` : `/sign-in?redirect_url=${encodeURIComponent(publicSellerPath(seller.id, seller.displayName))}`}
+                  href={meId ? `/messages/new?to=${sellerUserId}` : `/sign-in?redirect_url=${encodeURIComponent(`/messages/new?to=${sellerUserId}`)}`}
                   rel="nofollow"
                   className="btn btn-sm btn-secondary"
                 >

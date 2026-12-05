@@ -49,6 +49,7 @@ import { messageRouteId } from "@/lib/messageInputState";
 import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
 import { Archive, ChevronRight } from "@/components/icons";
 import { avatarInitials } from "@/lib/avatarInitials";
+import { getBlockedAccountsFor } from "@/lib/blocks";
 
 export default async function ThreadPage({
   params,
@@ -111,7 +112,22 @@ export default async function ThreadPage({
       )
     : null;
 
-  const otherUnavailableReason = isParticipant ? messagingUnavailableReason(other) : null;
+  // A block in either direction keeps the history readable but stops new
+  // messages, so the composer and custom-order controls are hidden instead
+  // of failing after someone types. The menu shows Unblock when this viewer
+  // made the block.
+  const pairBlocked = isParticipant && other ? await userBlockPairIsBlocked(me.id, other.id) : false;
+  const viewerBlockedOther = pairBlocked && other
+    ? (await getBlockedAccountsFor(me.id)).some((block) => block.blockedId === other.id)
+    : false;
+  const otherUnavailableReason = isParticipant
+    ? messagingUnavailableReason(other)
+      ?? (pairBlocked
+        ? viewerBlockedOther
+          ? "You blocked this person. Unblock them from the menu to send messages again."
+          : "You can't send messages in this conversation."
+        : null)
+    : null;
 
   // Check if the other participant is a seller (display name overrides
   // account name so threads with makers show the shop name, not the
@@ -302,7 +318,8 @@ export default async function ThreadPage({
     await createNotification({
       userId: committedRecipientId,
       type: "NEW_MESSAGE",
-      title: `${me.name ?? "Someone"} sent you a message`,
+      // Same name as the email: the sender's shop name when they have one.
+      title: `${senderEmailName} sent you a message`,
       body,
       link: `/messages/${id}`,
       relatedUserId: me.id,
@@ -322,25 +339,25 @@ export default async function ThreadPage({
     return { ok: true };
   }
 
-  async function archiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean }> {
+  async function archiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean; error?: string }> {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
     const me = await userClerkGate(prisma, userId);
     if (!me) redirect(`/sign-in?redirect_url=/messages/${id}`);
-    if (me.banned || me.deletedAt) return { ok: false };
+    if (me.banned || me.deletedAt) return { ok: false, error: "Your account can't change conversations right now." };
     const { conversationStateRatelimit, safeRateLimit } = await import("@/lib/ratelimit");
     const { success } = await safeRateLimit(conversationStateRatelimit, me.id);
-    if (!success) return { ok: false };
+    if (!success) return { ok: false, error: "Too many changes in a short time. Try again in a minute." };
 
     try {
       if (!(await setActorConversationArchived(me.id, id, true))) {
-        return { ok: false };
+        return { ok: false, error: "This conversation is no longer available." };
       }
     } catch (error) {
       const sqlState = getPrismaRawSqlState(error);
       if (sqlState === "22023" || sqlState === "42501") {
-        return { ok: false };
+        return { ok: false, error: "This conversation can't be changed right now." };
       }
       throw error;
     }
@@ -348,25 +365,25 @@ export default async function ThreadPage({
     redirect("/messages?tab=archived");
   }
 
-  async function unarchiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean }> {
+  async function unarchiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean; error?: string }> {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
     const me = await userClerkGate(prisma, userId);
     if (!me) redirect(`/sign-in?redirect_url=/messages/${id}`);
-    if (me.banned || me.deletedAt) return { ok: false };
+    if (me.banned || me.deletedAt) return { ok: false, error: "Your account can't change conversations right now." };
     const { conversationStateRatelimit, safeRateLimit } = await import("@/lib/ratelimit");
     const { success } = await safeRateLimit(conversationStateRatelimit, me.id);
-    if (!success) return { ok: false };
+    if (!success) return { ok: false, error: "Too many changes in a short time. Try again in a minute." };
 
     try {
       if (!(await setActorConversationArchived(me.id, id, false))) {
-        return { ok: false };
+        return { ok: false, error: "This conversation is no longer available." };
       }
     } catch (error) {
       const sqlState = getPrismaRawSqlState(error);
       if (sqlState === "22023" || sqlState === "42501") {
-        return { ok: false };
+        return { ok: false, error: "This conversation can't be changed right now." };
       }
       throw error;
     }
@@ -449,7 +466,7 @@ export default async function ThreadPage({
                 />
               )}
               {isParticipant && (
-                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread}>
+                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread} errorAsToast>
                   <SubmitButton className="btn btn-sm btn-secondary" pendingLabel={archivedForMe ? "Unarchiving…" : "Archiving…"}>
                     {archivedForMe ? "Unarchive" : "Archive"}
                   </SubmitButton>
@@ -458,7 +475,8 @@ export default async function ThreadPage({
               {isParticipant && other && other.id !== me.id && (
                 <BlockReportButton
                   targetUserId={other.id}
-                  targetName={other.name ?? "this user"}
+                  targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
+                  initialBlocked={viewerBlockedOther}
                   targetType="MESSAGE_THREAD"
                   targetId={id}
                 />
@@ -473,7 +491,7 @@ export default async function ThreadPage({
                 />
               )}
               {isParticipant && (
-                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread}>
+                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread} errorAsToast>
                   <SubmitButton
                     className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-neutral-700 transition-colors hover:bg-[#F3EFE7]"
                     aria-label={archivedForMe ? "Unarchive conversation" : "Archive conversation"}
@@ -486,7 +504,8 @@ export default async function ThreadPage({
               {isParticipant && other && other.id !== me.id && (
                 <BlockReportButton
                   targetUserId={other.id}
-                  targetName={other.name ?? "this user"}
+                  targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
+                  initialBlocked={viewerBlockedOther}
                   targetType="MESSAGE_THREAD"
                   targetId={id}
                 />

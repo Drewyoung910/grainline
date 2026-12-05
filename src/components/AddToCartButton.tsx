@@ -76,6 +76,10 @@ export default function AddToCartButton({
         router.push(signInPathForRedirect(listingPath));
         return;
       }
+      if (result.unchanged) {
+        toast("Your cart already holds every one that's in stock.", "info");
+        return;
+      }
       notifyCartUpdated();
       if (redirectToCart) {
         router.push("/cart");

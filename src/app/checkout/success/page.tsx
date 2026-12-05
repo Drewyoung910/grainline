@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripe } from "@/lib/stripe";
 import LocalDate from "@/components/LocalDate";
+import CartCountRefresh from "./CartCountRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import { checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
 import { publicListingPath } from "@/lib/publicPaths";
@@ -60,6 +61,11 @@ function ReceiptLines({
                 <div className="text-xs text-neutral-500">
                   Maker: {item.snapshot.sellerName}
                 </div>
+                {item.selectedVariants && item.selectedVariants.length > 0 && (
+                  <div className="text-xs text-neutral-500">
+                    {item.selectedVariants.map((v) => `${v.groupName}: ${v.optionLabel}`).join(" · ")}
+                  </div>
+                )}
                 <div className="mt-1 text-sm text-neutral-700">
                   {fmtMoney(item.priceCents, orderCurrency)} × {item.quantity}
                 </div>
@@ -149,6 +155,7 @@ export default async function CheckoutSuccessPage({
 
       return (
         <main className="mx-auto max-w-3xl p-8 space-y-6">
+          <CartCountRefresh />
           <header className="space-y-1">
             <h1 className="font-display text-2xl font-semibold">Thanks for your purchase!</h1>
             <p className="text-neutral-600 text-sm">
@@ -223,6 +230,7 @@ export default async function CheckoutSuccessPage({
   if (!order) {
     return (
       <main className="mx-auto max-w-3xl p-8 space-y-6">
+        <CartCountRefresh />
         <header className="space-y-1">
           <h1 className="font-display text-2xl font-semibold">
             Payment successful!
@@ -255,6 +263,7 @@ export default async function CheckoutSuccessPage({
 
   return (
     <main className="mx-auto max-w-3xl p-8 space-y-6">
+      <CartCountRefresh />
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-semibold">Thanks for your purchase!</h1>
         <p className="text-neutral-600 text-sm">

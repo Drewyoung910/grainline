@@ -134,10 +134,13 @@ export default async function SellerOrderDetailPage({
     !!(order.shipToLine1 || order.shipToCity || order.shipToPostalCode || order.shipToCountry);
   const shippingDetailsPurged =
     !!order.buyerDataPurgedAt && !order.shipToLine1 && !order.shipToLine2;
-  const isPickup =
-    order.fulfillmentMethod === "PICKUP" ||
-    (order.shippingTitle?.toLowerCase().includes("pickup") ?? false) ||
-    (shipping === 0 && !hasAddress);
+  // The stored fulfillment method decides. The guesses below are only for
+  // old orders saved without one; a free-shipping sale whose address was
+  // later removed for privacy is still a shipping sale, not a pickup.
+  const isPickup = order.fulfillmentMethod
+    ? order.fulfillmentMethod === "PICKUP"
+    : (order.shippingTitle?.toLowerCase().includes("pickup") ?? false) ||
+      (shipping === 0 && !hasAddress && !shippingDetailsPurged);
 
   const status = order.fulfillmentStatus ?? "PENDING";
   const method = order.fulfillmentMethod ?? (isPickup ? "PICKUP" : "SHIPPING");

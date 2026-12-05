@@ -40,6 +40,12 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   const [reportReason, setReportReason] = useState("SPAM");
   const [reportDetails, setReportDetails] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "done">("idle");
+  // The auto-close timer runs a handler from an earlier render, so it reads
+  // the live status from this ref rather than the value it was created with.
+  const statusRef = useRef(status);
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   const [menuPos, setMenuPos] = useState<{
@@ -57,7 +63,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   function handleClose() {
     // A report or block that is still sending keeps the dialog open, so its
     // late answer can never land in a reopened, different dialog.
-    if (status === "loading") return;
+    if (statusRef.current === "loading") return;
     if (reportCloseTimerRef.current !== null) {
       window.clearTimeout(reportCloseTimerRef.current);
       reportCloseTimerRef.current = null;
@@ -132,6 +138,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   }, [open]);
 
   async function handleBlock() {
+    statusRef.current = "loading";
     setStatus("loading");
     setError(null);
     const method = blocked ? "DELETE" : "POST";
@@ -157,6 +164,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   }
 
   async function handleReport() {
+    statusRef.current = "loading";
     setStatus("loading");
     setError(null);
     try {
@@ -166,6 +174,10 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
         body: JSON.stringify({ reason: reportReason, details: reportDetails || undefined, ...(targetType ? { targetType } : {}), ...(targetId ? { targetId } : {}) }),
       });
       if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not submit report."));
+      // Sent: start the next report fresh. A failed send keeps the draft.
+      setReportReason("SPAM");
+      setReportDetails("");
+      statusRef.current = "done";
       setStatus("done");
       reportCloseTimerRef.current = window.setTimeout(handleClose, 1500);
     } catch (e) {

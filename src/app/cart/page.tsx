@@ -263,20 +263,33 @@ async function mergeAnonymousCartIntoAccount(
   errors: string[];
 }> {
   const result = await mergeAnonymousCartItemsToAccount(items, async (item) => {
-    const res = await fetch("/api/cart/add", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        listingId: item.listingId,
-        quantity: item.quantity,
-        selectedVariantOptionIds: item.selectedVariantOptionIds,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      return { ok: false, status: res.status, error: data?.error };
+    const add = async (quantity: number) => {
+      const res = await fetch("/api/cart/add", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          listingId: item.listingId,
+          quantity,
+          selectedVariantOptionIds: item.selectedVariantOptionIds,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { res, error: typeof data?.error === "string" ? data.error : undefined };
+    };
+    const first = await add(item.quantity);
+    if (first.res.ok) return { ok: true };
+    // "Only 1 available": keep the piece at the quantity that is in stock
+    // rather than dropping the whole line.
+    const available = first.res.status === 400 ? /Only (\d+) available/.exec(first.error ?? "") : null;
+    const availableQuantity = available ? Number(available[1]) : 0;
+    if (availableQuantity > 0 && availableQuantity < item.quantity) {
+      const retry = await add(availableQuantity);
+      if (retry.res.ok) return { ok: true };
+      // Still too many (the account cart already holds some): keep the
+      // saved line so the shopper can adjust it, instead of deleting it.
+      return { ok: false, status: 409, error: retry.error ?? first.error };
     }
-    return { ok: true };
+    return { ok: false, status: first.res.status, error: first.error };
   });
 
   if (result.remainingItems.length > 0) {

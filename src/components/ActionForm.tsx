@@ -58,6 +58,7 @@ export default function ActionForm({
   preventEnterSubmit = false,
   preserveOnError = false,
   warnOnUnsavedChanges = false,
+  errorAsToast = false,
 }: {
   action: (prevState: unknown, formData: FormData) => Promise<{ ok: boolean; error?: string }>;
   children: React.ReactNode;
@@ -67,6 +68,9 @@ export default function ActionForm({
   preserveOnError?: boolean;
   /** Ask before leaving the page while the form has unsaved edits. */
   warnOnUnsavedChanges?: boolean;
+  /** Show errors as a toast, for one-button forms in tight spots (a
+   * header icon) where an error box would break the layout. */
+  errorAsToast?: boolean;
 }) {
   const [state, formAction] = useActionState(action, { ok: false });
   const formRef = useRef<HTMLFormElement>(null);
@@ -144,6 +148,10 @@ export default function ActionForm({
   // submit button dropped focus to the page, without stealing focus from a
   // field the user is still typing in.
   useEffect(() => {
+    if (errorAsToast && state?.error) emitToast(state.error, "error");
+  }, [errorAsToast, state]);
+
+  useEffect(() => {
     const errorElement = errorRef.current;
     if (!state?.error || !errorElement) return;
     errorElement.scrollIntoView({ block: "nearest" });
@@ -200,7 +208,7 @@ export default function ActionForm({
         {uploadWaitMessage && (
           <p role="status" className="text-sm text-amber-800">{uploadWaitMessage}</p>
         )}
-        {state?.error && (
+        {state?.error && !errorAsToast && (
           <div
             ref={errorRef}
             role="alert"
