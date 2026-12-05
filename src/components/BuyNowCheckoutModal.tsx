@@ -78,9 +78,13 @@ export default function BuyNowCheckoutModal({
 }: Props) {
   const router = useRouter();
 
-  const [step, setStep] = useState<ModalStep>("address");
+  const [rawStep, setStep] = useState<ModalStep>("address");
   const [shippingAddress, setShippingAddress] =
     useState<ShippingAddress | null>(null);
+  // A resumed checkout has no address in this dialog. Once it is cancelled
+  // the dialog drops back a step, and "shipping" without an address would
+  // render nothing: show the address form instead.
+  const step: ModalStep = rawStep === "shipping" && !shippingAddress ? "address" : rawStep;
   const [selectedRate, setSelectedRate] = useState<SelectedShippingRate | null>(
     null,
   );

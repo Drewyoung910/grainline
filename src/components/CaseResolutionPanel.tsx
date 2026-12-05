@@ -135,8 +135,11 @@ export default function CaseResolutionPanel({
       {showPartial && (
         <form onSubmit={handlePartialSubmit} className="space-y-3">
           <div className="flex items-center gap-2">
-            <span className="text-sm text-neutral-600">{currency.toUpperCase()} $</span>
+            <label htmlFor="case-partial-refund-amount" className="text-sm text-neutral-600">
+              Refund amount ({currency.toUpperCase()} $)
+            </label>
             <input
+              id="case-partial-refund-amount"
               type="text"
               inputMode="decimal"
               pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
@@ -166,6 +169,7 @@ export default function CaseResolutionPanel({
                     </span>
                     <input
                       type="number"
+                      aria-label={`Quantity of ${item.title} to restore`}
                       inputMode="numeric"
                       min={0}
                       max={item.quantity}

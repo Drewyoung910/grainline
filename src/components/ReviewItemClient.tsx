@@ -115,6 +115,7 @@ export function SellerReplyForm({
   const [text, setText] = React.useState("");
   const [loading, setLoading] = React.useState(false);
   const { toast } = useToast();
+  const replyId = React.useId();
 
   if (!canReply) return null;
 
@@ -142,27 +143,40 @@ export function SellerReplyForm({
 
   return open ? (
     <div className="mt-2 w-full space-y-2">
+      <label htmlFor={replyId} className="block text-sm font-medium text-neutral-700">
+        Your public reply
+      </label>
       <textarea
+        id={replyId}
         rows={3}
         value={text}
+        maxLength={2000}
         onChange={(e) => setText(e.target.value)}
-        className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
-        placeholder="Write a public reply…"
+        aria-describedby={`${replyId}-count`}
+        className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm"
+        placeholder="Thank the buyer or answer their comment…"
       />
       <div className="flex items-center gap-2">
         <button
+          type="button"
           onClick={submit}
           disabled={loading || !text.trim()}
-          className="inline-flex items-center rounded-md bg-[#2C1F1A] text-white px-4 py-2 text-sm font-semibold hover:bg-[#3A2A24] disabled:opacity-50 transition-colors"
+          aria-busy={loading || undefined}
+          className="btn btn-primary btn-sm"
         >
           {loading ? "Posting…" : "Post reply"}
         </button>
         <button
+          type="button"
           onClick={() => setOpen(false)}
-          className="text-xs text-neutral-600 hover:underline"
+          disabled={loading}
+          className="btn btn-secondary btn-sm"
         >
           Cancel
         </button>
+        <span id={`${replyId}-count`} aria-live="polite" className="ml-auto text-xs text-neutral-500">
+          {text.length}/2000
+        </span>
       </div>
     </div>
   ) : (

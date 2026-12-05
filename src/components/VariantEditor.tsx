@@ -121,25 +121,44 @@ export default function VariantEditor({
           key={gi}
           className="space-y-3 border-t border-neutral-100 pt-4"
         >
-          <div className="flex items-center gap-3">
+          <div className="flex items-start gap-3">
             <div className="flex-1">
               <label htmlFor={`variant-group-${gi}-name`} className="block text-xs font-medium text-neutral-500 mb-1">
                 Group name
               </label>
-              <input
-                id={`variant-group-${gi}-name`}
-                type="text"
-                value={group.name}
-                onChange={(e) => updateGroupName(gi, e.target.value)}
-                placeholder="e.g. Size, Wood Type, Finish"
-                maxLength={50}
-                className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
-              />
+              {(() => {
+                // A group with options but no name would be dropped on save
+                // and the listing would sell at the base price, so the
+                // browser refuses to submit until it has a name.
+                const nameMissing =
+                  !group.name.trim() && group.options.some((option) => option.label.trim());
+                return (
+                  <>
+                    <input
+                      id={`variant-group-${gi}-name`}
+                      type="text"
+                      value={group.name}
+                      onChange={(e) => updateGroupName(gi, e.target.value)}
+                      placeholder="e.g. Size, Wood Type, Finish"
+                      maxLength={50}
+                      required={nameMissing}
+                      aria-invalid={nameMissing || undefined}
+                      aria-describedby={nameMissing ? `variant-group-${gi}-name-error` : undefined}
+                      className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
+                    />
+                    {nameMissing && (
+                      <p id={`variant-group-${gi}-name-error`} className="mt-1 text-xs text-red-600">
+                        Name this group (for example &ldquo;Size&rdquo;) or remove it.
+                      </p>
+                    )}
+                  </>
+                );
+              })()}
             </div>
             <button
               type="button"
               onClick={() => removeGroup(gi)}
-              className="mt-5 rounded-md border border-red-200 px-2.5 py-2 text-xs text-red-600 hover:bg-red-50 transition-colors"
+              className="mt-[22px] rounded-md border border-red-200 px-2.5 py-2 text-xs text-red-600 hover:bg-red-50 transition-colors"
               title="Remove group"
             >
               Remove

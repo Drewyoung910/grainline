@@ -9,7 +9,7 @@ import ProfileBannerUploader from "@/components/ProfileBannerUploader";
 import ProfileAvatarUploader from "@/components/ProfileAvatarUploader";
 import ProfileWorkshopUploader from "@/components/ProfileWorkshopUploader";
 import GalleryUploader from "@/components/GalleryUploader";
-import ActionForm from "@/components/ActionForm";
+import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import type { Metadata } from "next";
 import { ListingStatus } from "@prisma/client";
 
@@ -176,18 +176,31 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   if (!mediaUrlResult.ok) return mediaUrlResult;
   const { bannerImageUrl, avatarImageUrl, workshopImageUrl } = mediaUrlResult.value;
   const galleryImageUrlsTouched = formData.get("galleryImageUrlsTouched") === "1";
+  const submittedGalleryUrls = formData.getAll("galleryImageUrls").map(String);
+  const submittedGalleryAltTexts = formData.getAll("galleryAltTexts").map(String);
   const galleryImageUrls = await filterVerifiedFirstPartyMediaUrlsForUser({
-    urls: formData.getAll("galleryImageUrls").map(String),
+    urls: submittedGalleryUrls,
     max: 10,
     clerkUserId,
     accountUserId: seller.userId,
     allowedEndpoints: ["galleryImage"],
     existingUrls: seller.galleryImageUrls ?? [],
   });
-  const galleryAltTexts = galleryImageUrls.map((_, index) => {
-    const raw = formData.getAll("galleryAltTexts")[index];
-    return truncateText(sanitizeText(String(raw ?? "")), 240);
+  if (galleryImageUrlsTouched && galleryImageUrls.length < Math.min(submittedGalleryUrls.filter(Boolean).length, 10)) {
+    return {
+      ok: false,
+      error: "One of your workshop photos couldn't be verified. Remove it or upload it again, then save.",
+    };
+  }
+  // Pair each kept photo with the description typed for that photo, not the
+  // one at the same position after a photo was dropped.
+  const altTextByUrl = new Map<string, string>();
+  submittedGalleryUrls.forEach((url, index) => {
+    if (!altTextByUrl.has(url)) altTextByUrl.set(url, submittedGalleryAltTexts[index] ?? "");
   });
+  const galleryAltTexts = galleryImageUrls.map((url) =>
+    truncateText(sanitizeText(altTextByUrl.get(url) ?? ""), 240),
+  );
 
   const socialUrlResult = await captureProfileUrlValidation(() => ({
     instagramUrl: normalizeHttpsUrl(formData.get("instagramUrl"), ["instagram.com"]),
@@ -282,23 +295,27 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   return { ok: true };
 }
 
-async function addFaq(formData: FormData) {
+async function addFaq(_prevState: unknown, formData: FormData): Promise<{ ok: boolean; error?: string }> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to add a FAQ." };
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return;
+  if (!success) return { ok: false, error: "Too many profile updates. Try again shortly." };
   const { me, seller } = await ensureSeller();
 
   const question = truncateText(sanitizeText(String(formData.get("question") ?? "")), 200).trim();
   const answer = truncateText(sanitizeRichText(String(formData.get("answer") ?? "")), 2000).trim();
-  if (!question || !answer) return;
-  if (containsSlur(`${question}\n${answer}`)) redirect("/dashboard/profile?warning=blocked-language");
+  if (!question || !answer) return { ok: false, error: "Add both a question and an answer." };
+  if (containsSlur(`${question}\n${answer}`)) return { ok: false, error: SHOP_TEXT_SLUR_MESSAGE };
 
-  await createOwnerSellerFaq(me.id, question, answer);
+  const result = await createOwnerSellerFaq(me.id, question, answer);
+  if (result.resultStatus === "LIMIT_REACHED") {
+    return { ok: false, error: `You can add up to ${SELLER_FAQ_LIMIT} FAQs. Remove one to add another.` };
+  }
 
   revalidatePath("/dashboard/profile");
   revalidatePath(`/seller/${seller.id}`);
+  return { ok: true };
 }
 
 async function deleteFaq(faqId: string) {
@@ -780,7 +797,7 @@ export default async function ProfilePage({
             You can add up to {SELLER_FAQ_LIMIT} FAQs.
           </p>
         ) : (
-          <form action={addFaq} className="space-y-3 rounded-md border border-neutral-200 bg-white p-4">
+          <ActionForm action={addFaq} preserveOnError className="space-y-3 rounded-md border border-neutral-200 bg-white p-4">
             <h3 className="text-sm font-medium">Add a FAQ</h3>
             <div>
               <label htmlFor="profile-faq-question" className="block text-xs text-neutral-500 mb-1">Question</label>
@@ -805,13 +822,10 @@ export default async function ProfilePage({
                 placeholder="Your answer..."
               />
             </div>
-            <button
-              type="submit"
-              className={primaryButtonClass}
-            >
+            <SubmitButton className={primaryButtonClass} pendingLabel="Adding…">
               Add FAQ
-            </button>
-          </form>
+            </SubmitButton>
+          </ActionForm>
         )}
       </section>
 

@@ -33,6 +33,8 @@ const STATUS_COLORS: Record<CommissionStatus, string> = {
   EXPIRED: "bg-neutral-50 text-neutral-500 border-neutral-200",
 };
 
+const COMMISSION_HISTORY_LIMIT = 100;
+
 export default async function MyCommissionsPage() {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/account/commissions");
@@ -40,7 +42,10 @@ export default async function MyCommissionsPage() {
   const me = await userIdByClerkId(prisma, userId);
   if (!me) redirect("/sign-in");
 
-  const requestRows = await ownerCommissionRequestPage(me.id, 30);
+  // Fetch one extra row so the page can say when older requests are hidden.
+  const fetchedRows = await ownerCommissionRequestPage(me.id, COMMISSION_HISTORY_LIMIT + 1);
+  const historyTruncated = fetchedRows.length > COMMISSION_HISTORY_LIMIT;
+  const requestRows = fetchedRows.slice(0, COMMISSION_HISTORY_LIMIT);
   const interestSummaries: ReadonlyMap<string, OwnerCommissionInterestSummary> = requestRows.length > 0
     ? await ownerCommissionInterestSummaries(me.id, requestRows.map(({ id }) => id), 3)
     : new Map<string, OwnerCommissionInterestSummary>();
@@ -138,6 +143,11 @@ export default async function MyCommissionsPage() {
             </article>
           ))}
         </div>
+      )}
+      {historyTruncated && (
+        <p className="mt-6 text-center text-sm text-neutral-500">
+          Showing your {COMMISSION_HISTORY_LIMIT} most recent requests.
+        </p>
       )}
     </main>
   );

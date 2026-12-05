@@ -136,10 +136,16 @@ export default async function AdminAuditPage({
               const adminLabel = adminLabelById.get(log.adminId);
               const hoursAgo = (now - new Date(log.createdAt).getTime()) / 3600000;
               const undoable = isUndoableAdminAction(log.action);
+              const ownAction = log.adminId === staff.id;
               const canUndo =
                 undoable &&
                 !log.undone &&
+                !ownAction &&
                 hoursAgo <= 24;
+              // A ban undo can finish in the database but fail to reach the
+              // sign-in provider; the server can retry that last step.
+              const retrySync =
+                log.action === "BAN_USER" && log.undone && !ownAction && hoursAgo <= 24;
 
               return (
                 <tr key={log.id} className={log.undone ? "opacity-50" : "hover:bg-neutral-50"}>
@@ -183,7 +189,12 @@ export default async function AdminAuditPage({
                   </td>
                   <td className="px-4 py-3">
                     {undoable ? (
-                      <UndoActionButton logId={log.id} canUndo={canUndo} />
+                      <UndoActionButton
+                        logId={log.id}
+                        canUndo={canUndo}
+                        retrySync={retrySync}
+                        blockedReason={ownAction && !log.undone ? "Another admin must undo" : undefined}
+                      />
                     ) : (
                       <span className="text-xs text-neutral-500">Not undoable</span>
                     )}

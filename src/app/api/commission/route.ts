@@ -16,6 +16,7 @@ import {
   searchRatelimit,
 } from "@/lib/ratelimit";
 import { sanitizeText, sanitizeRichText, truncateText } from "@/lib/sanitize";
+import { COMMISSION_DESCRIPTION_MIN_LENGTH, COMMISSION_TITLE_MIN_LENGTH } from "@/lib/customOrderRequestInput";
 import { containsProfanity, containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { publicCommissionInterestCounts } from "@/lib/commissionInterestCount";
@@ -237,6 +238,18 @@ export async function POST(req: NextRequest) {
   if (!cleanedTitle || !cleanedDescription) {
     return privateJson(
       { error: "Title and description must include visible text." },
+      { status: HTTP_STATUS.BAD_REQUEST },
+    );
+  }
+  if (Array.from(cleanedTitle).length < COMMISSION_TITLE_MIN_LENGTH) {
+    return privateJson(
+      { error: `Give your request a title of at least ${COMMISSION_TITLE_MIN_LENGTH} characters.` },
+      { status: HTTP_STATUS.BAD_REQUEST },
+    );
+  }
+  if (Array.from(cleanedDescription).length < COMMISSION_DESCRIPTION_MIN_LENGTH) {
+    return privateJson(
+      { error: `Please add at least ${COMMISSION_DESCRIPTION_MIN_LENGTH} characters of description so makers have enough detail to respond.` },
       { status: HTTP_STATUS.BAD_REQUEST },
     );
   }

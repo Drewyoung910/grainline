@@ -151,6 +151,7 @@ function RequestCard({
 
           <div className="border-t border-neutral-100 pt-3">
             <AdminEmailForm
+              key={request.id}
               userName={request.name ?? request.email}
               defaultTo={request.email}
               defaultSubject={replySubject(request)}

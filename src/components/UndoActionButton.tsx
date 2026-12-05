@@ -5,9 +5,15 @@ import { useToast } from "@/components/Toast";
 export function UndoActionButton({
   logId,
   canUndo,
+  blockedReason,
+  retrySync = false,
 }: {
   logId: string;
   canUndo: boolean;
+  /** Shown instead of the button when undo isn't possible for this viewer. */
+  blockedReason?: string;
+  /** An undone ban whose account sync may still need finishing. */
+  retrySync?: boolean;
 }) {
   const [done, setDone] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -15,10 +21,47 @@ export function UndoActionButton({
   const [reason, setReason] = useState("");
   const { toast } = useToast();
 
+  if (retrySync && !done) {
+    return (
+      <button
+        type="button"
+        disabled={loading}
+        aria-busy={loading || undefined}
+        onClick={async () => {
+          setLoading(true);
+          try {
+            const res = await fetch(`/api/admin/audit/${logId}/undo`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ reason: "Retry account sync after undo" }),
+            });
+            if (res.ok) {
+              setDone(true);
+              toast("Account sync finished.", "success");
+            } else {
+              const data = await res.json().catch(() => null);
+              const message = data?.error === "Already undone"
+                ? "Nothing left to retry: this undo already finished."
+                : data?.error || "Retry failed";
+              toast(message, "error");
+            }
+          } catch {
+            toast("Network error. Please try again.", "error");
+          } finally {
+            setLoading(false);
+          }
+        }}
+        className="btn btn-secondary btn-sm"
+      >
+        {loading ? "Retrying…" : "Retry sync"}
+      </button>
+    );
+  }
+
   if (!canUndo || done) {
     return (
       <span className="text-xs text-neutral-500">
-        {done ? "Undone" : "Expired"}
+        {done ? "Undone" : blockedReason ?? "Expired"}
       </span>
     );
   }
@@ -76,7 +119,7 @@ export function UndoActionButton({
             id={`undo-reason-${logId}`}
             value={reason}
             onChange={(event) => setReason(event.target.value)}
-            maxLength={1000}
+            maxLength={500}
             rows={3}
             className="w-full rounded border border-amber-200 bg-white px-2 py-1 text-sm"
           />

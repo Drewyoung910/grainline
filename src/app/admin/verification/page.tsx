@@ -1212,12 +1212,14 @@ export default async function AdminVerificationPage({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <FeatureMakerButton
-                    sellerProfileId={s.id}
-                    isFeatured={s.featuredUntil != null && s.featuredUntil > new Date()}
-                    featureAction={featureMaker}
-                    unfeatureAction={unfeatureMaker}
-                  />
+                  {staff.role === "ADMIN" && (
+                    <FeatureMakerButton
+                      sellerProfileId={s.id}
+                      isFeatured={s.featuredUntil != null && s.featuredUntil > new Date()}
+                      featureAction={featureMaker}
+                      unfeatureAction={unfeatureMaker}
+                    />
+                  )}
                   <ActionForm action={revokeMember}>
                     <input type="hidden" name="sellerProfileId" value={s.id} />
                     <SubmitButton
@@ -1259,12 +1261,14 @@ export default async function AdminVerificationPage({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <FeatureMakerButton
-                    sellerProfileId={s.id}
-                    isFeatured={s.featuredUntil != null && s.featuredUntil > new Date()}
-                    featureAction={featureMaker}
-                    unfeatureAction={unfeatureMaker}
-                  />
+                  {staff.role === "ADMIN" && (
+                    <FeatureMakerButton
+                      sellerProfileId={s.id}
+                      isFeatured={s.featuredUntil != null && s.featuredUntil > new Date()}
+                      featureAction={featureMaker}
+                      unfeatureAction={unfeatureMaker}
+                    />
+                  )}
                   <ActionForm action={revokeMaster}>
                     <input type="hidden" name="sellerProfileId" value={s.id} />
                     <SubmitButton
@@ -1304,15 +1308,19 @@ export default async function AdminVerificationPage({
                     </div>
                   )}
                 </div>
-                <ActionForm action={reinstateGuildMember}>
-                  <input type="hidden" name="sellerProfileId" value={s.id} />
-                  <SubmitButton
-                    pendingLabel="Reinstating..."
-                    className="btn btn-success btn-sm disabled:cursor-not-allowed"
-                  >
-                    Reinstate
-                  </SubmitButton>
-                </ActionForm>
+                {staff.role === "ADMIN" ? (
+                  <ActionForm action={reinstateGuildMember}>
+                    <input type="hidden" name="sellerProfileId" value={s.id} />
+                    <SubmitButton
+                      pendingLabel="Reinstating..."
+                      className="btn btn-success btn-sm disabled:cursor-not-allowed"
+                    >
+                      Reinstate
+                    </SubmitButton>
+                  </ActionForm>
+                ) : (
+                  <span className="text-xs text-neutral-500">An admin can reinstate</span>
+                )}
               </div>
             ))}
           </div>

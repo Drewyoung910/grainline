@@ -70,6 +70,9 @@ export default async function AdminUsersPage({
         <div className="border border-blue-200 rounded-lg p-4 bg-blue-50">
           {emailTarget ? (
             <AdminEmailForm
+              // A new recipient starts a fresh draft; without the key Next
+              // keeps the old subject and body across ?email= changes.
+              key={emailTarget.id}
               userId={emailTarget.id}
               userName={emailTarget.name ?? emailTarget.email}
               defaultOpen

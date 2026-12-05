@@ -183,9 +183,14 @@ export function addAnonymousCartItem(
     addedAt: existing?.addedAt ?? Date.now(),
     snapshot,
   };
+  // A full cart refuses the new line instead of reporting success and
+  // quietly dropping it.
+  if (!existing && items.length >= MAX_ANONYMOUS_CART_LINES) {
+    return { ok: false, items, item: null };
+  }
   const nextItems = existing
     ? items.map((item) => (item.lineKey === lineKey ? nextItem : item))
-    : [...items, nextItem].slice(0, MAX_ANONYMOUS_CART_LINES);
+    : [...items, nextItem];
   const ok = writeAnonymousCartItems(nextItems, storage);
   return { ok, items: ok ? nextItems : items, item: ok ? nextItem : null };
 }

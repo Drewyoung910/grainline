@@ -117,9 +117,11 @@ function CartLoadingSkeleton() {
 function CartEmptyState({
   children,
   title = "Your cart is empty",
+  description = "Pieces you add to your cart will appear here.",
 }: {
   children: React.ReactNode;
   title?: string;
+  description?: string;
 }) {
   return (
     <main className="mx-auto max-w-2xl p-4 sm:p-8">
@@ -130,7 +132,7 @@ function CartEmptyState({
         </div>
         <h2 className="text-lg font-medium text-neutral-900 mb-2">{title}</h2>
         <p className="text-sm text-neutral-500 max-w-sm mx-auto mb-6">
-          Pieces you add to your cart will appear here.
+          {description}
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">
           {children}
@@ -434,6 +436,9 @@ function CartPage() {
   );
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  // Set when the cart itself could not be read, so an empty list means
+  // "unknown" rather than "your cart is empty".
+  const [cartLoadFailed, setCartLoadFailed] = React.useState(false);
   const [needsSignIn, setNeedsSignIn] = React.useState(false);
   const [newCheckoutEnabled, setNewCheckoutEnabled] = React.useState<
     boolean | null
@@ -984,6 +989,7 @@ function CartPage() {
     const isStale = () => requestId !== loadRequestRef.current;
     setLoading(true);
     setError(null);
+    setCartLoadFailed(false);
     try {
       const anonymousItems = readAnonymousCartItems();
       const res = await fetch("/api/cart", { cache: "no-store" });
@@ -1035,6 +1041,7 @@ function CartPage() {
     } catch (e) {
       if (isStale()) return;
       setError((e as Error).message || "Failed to load cart");
+      setCartLoadFailed(true);
     } finally {
       if (!isStale()) {
         setLoading(false);
@@ -1304,6 +1311,19 @@ function CartPage() {
         >
           Sign in
         </Link>
+      </CartEmptyState>
+    );
+  }
+
+  if (items.length === 0 && cartLoadFailed) {
+    return (
+      <CartEmptyState
+        title="We couldn't load your cart"
+        description="Your items are still saved. Check your connection and try again."
+      >
+        <button type="button" className="btn btn-primary" onClick={() => void load()}>
+          Try again
+        </button>
       </CartEmptyState>
     );
   }

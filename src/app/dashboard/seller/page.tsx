@@ -8,7 +8,7 @@ import SellerLocationSection from "@/components/SellerLocationSection";
 import VacationModeForm from "./VacationModeForm";
 import BroadcastComposer from "@/components/BroadcastComposer";
 import SellerShipFromAddressFields from "@/components/SellerShipFromAddressFields";
-import ActionForm from "@/components/ActionForm";
+import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 import SegmentedControl from "@/components/SegmentedControl";
 import type { Metadata } from "next";
@@ -68,7 +68,8 @@ function shortText(v: unknown, maxLength: number) {
 }
 function toBoundedNonNegativeFloat(v: unknown, max: number) {
   const raw = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim() : "";
-  if (!/^\d+(?:\.\d+)?$/.test(raw)) return null;
+  // Accept ".5" as well as "0.5".
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw)) return null;
   const n = Number(raw);
   if (n == null) return null;
   if (n < 0 || n > max) return null;
@@ -613,9 +614,9 @@ export default async function SellerSettingsPage({
           </div>
         </div>
 
-        <button type="submit" className="btn btn-primary">
+        <SubmitButton className="btn btn-primary" pendingLabel="Saving…">
           Save settings
-        </button>
+        </SubmitButton>
         </ActionForm>
       )}
 

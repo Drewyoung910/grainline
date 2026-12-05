@@ -7,13 +7,17 @@ export default function BlogCopyLinkButton({ url }: { url: string }) {
   const { toast } = useToast();
 
   async function handleCopy() {
+    // The button says "Copy link", so it always copies. Share sheets are
+    // only a fallback where the clipboard isn't available.
     try {
-      if (navigator.share) {
-        await navigator.share({ url });
-      } else {
+      if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
+      } else if (navigator.share) {
+        await navigator.share({ url });
+      } else {
+        throw new Error("No clipboard");
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -23,7 +27,9 @@ export default function BlogCopyLinkButton({ url }: { url: string }) {
 
   return (
     <button
+      type="button"
       onClick={handleCopy}
+      aria-live="polite"
       className="rounded-full bg-[#EFEAE0] px-3 py-1.5 text-xs font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors"
     >
       {copied ? "Copied!" : "Copy link"}

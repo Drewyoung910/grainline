@@ -15,6 +15,7 @@ import { ChevronRight, MapPin } from "@/components/icons";
 import { publicCommissionInterestCounts } from "@/lib/commissionInterestCount";
 import {
   actorCommissionInterestRequestIds,
+  ownerCommissionRequestPage,
   publicCommissionRequestCount,
   publicCommissionRequestPage,
 } from "@/lib/commissionRequestAccess";
@@ -115,11 +116,19 @@ async function CommissionPageContent({
 
   // Load interest set for this seller
   let interestedSet = new Set<string>();
+  // The board's rows don't say who posted them; a maker's own requests must
+  // not offer "Express interest" (the server refuses it).
+  let ownRequestIds = new Set<string>();
   if (meId && sellerProfileId && requests.length > 0) {
-    interestedSet = await actorCommissionInterestRequestIds(
-      meId,
-      requests.map((request) => request.id),
-    );
+    const [interested, own] = await Promise.all([
+      actorCommissionInterestRequestIds(
+        meId,
+        requests.map((request) => request.id),
+      ),
+      ownerCommissionRequestPage(meId, 1000),
+    ]);
+    interestedSet = interested;
+    ownRequestIds = new Set(own.map((request) => request.id));
   }
 
   function buildHref(overrides: Record<string, string>) {
@@ -301,8 +310,10 @@ async function CommissionPageContent({
                       <span className="whitespace-nowrap">{r.interestedCount} interested</span>
                     </span>
 
-                    {/* Interest button — only for sellers, not buyer */}
-                    {sellerProfileId && (
+                    {/* Interest button: makers only, never on their own request */}
+                    {ownRequestIds.has(r.id) ? (
+                      <span className="text-xs font-medium text-neutral-500">Your request</span>
+                    ) : sellerProfileId && (
                       <CommissionInterestButton
                         requestId={r.id}
                         initialInterested={interestedSet.has(r.id)}
