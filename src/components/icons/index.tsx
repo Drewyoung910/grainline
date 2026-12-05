@@ -166,6 +166,12 @@ export const CustomWork = icon(<>
   <path d="M17.6 4.15a1.6 1.6 0 0 1 2.25 2.25l-7.1 7.1-3 .75.75-3z" />
 </>);
 
+export const Archive = icon(<>
+  <rect x="3" y="4" width="18" height="4.5" rx="1.25" />
+  <path d="M5 8.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5" />
+  <path d="M10 12.5h4" />
+</>);
+
 export const BookOpen = icon(<>
   <path d="M12 7c-1.6-1.4-3.9-2-7-2H3.5v12.5H5c3.1 0 5.4.6 7 2 1.6-1.4 3.9-2 7-2h1.5V5H19c-3.1 0-5.4.6-7 2z" />
   <path d="M12 7v12.5" />

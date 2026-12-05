@@ -23,8 +23,9 @@ type Props = {
   sellerName: string;
   listingId?: string;
   listingTitle?: string;
-  triggerLabel?: string;
+  triggerLabel?: React.ReactNode;
   triggerClassName?: string;
+  triggerAriaLabel?: string;
 };
 
 export default function CustomOrderRequestForm({
@@ -34,6 +35,7 @@ export default function CustomOrderRequestForm({
   listingTitle,
   triggerLabel,
   triggerClassName,
+  triggerAriaLabel,
 }: Props) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -130,6 +132,7 @@ export default function CustomOrderRequestForm({
       <button
         type="button"
         onClick={() => setOpen(true)}
+        aria-label={triggerAriaLabel}
         className={
           triggerClassName ??
           "inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium hover:bg-neutral-50"

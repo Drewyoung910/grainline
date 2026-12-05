@@ -47,7 +47,7 @@ import {
 } from "@/lib/sellerProfilePublicAccess";
 import { messageRouteId } from "@/lib/messageInputState";
 import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
-import { ChevronRight } from "@/components/icons";
+import { Archive, ChevronRight } from "@/components/icons";
 import { avatarInitials } from "@/lib/avatarInitials";
 
 export default async function ThreadPage({
@@ -459,37 +459,35 @@ export default async function ThreadPage({
                 />
               )}
             </div>
-            {isParticipant && other && other.id !== me.id && (
-              <div className="shrink-0 sm:hidden">
+            <div className="flex shrink-0 items-center sm:hidden">
+              {showCustomOrderButton && other && (
+                <ThreadCustomOrderButton
+                  sellerUserId={other.id}
+                  sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
+                  compact
+                />
+              )}
+              {isParticipant && (
+                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread}>
+                  <SubmitButton
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-neutral-700 transition-colors hover:bg-[#F3EFE7]"
+                    aria-label={archivedForMe ? "Unarchive conversation" : "Archive conversation"}
+                    pendingLabel={<span className="opacity-50"><Archive size={19} /></span>}
+                  >
+                    <Archive size={19} />
+                  </SubmitButton>
+                </ActionForm>
+              )}
+              {isParticipant && other && other.id !== me.id && (
                 <BlockReportButton
                   targetUserId={other.id}
                   targetName={other.name ?? "this user"}
                   targetType="MESSAGE_THREAD"
                   targetId={id}
                 />
-              </div>
-            )}
-          </div>
-
-          {/* Mobile-only action row: Custom Order + Archive on a second
-              line so they don't crowd the avatar+name+badges area. */}
-          {(showCustomOrderButton || isParticipant) && (
-            <div className="sm:hidden mt-2 flex flex-wrap items-center gap-1.5">
-              {showCustomOrderButton && other && (
-                <ThreadCustomOrderButton
-                  sellerUserId={other.id}
-                  sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
-                />
-              )}
-              {isParticipant && (
-                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread}>
-                  <SubmitButton className="btn btn-sm btn-secondary" pendingLabel={archivedForMe ? "Unarchiving…" : "Archiving…"}>
-                    {archivedForMe ? "Unarchive" : "Archive"}
-                  </SubmitButton>
-                </ActionForm>
               )}
             </div>
-          )}
+          </div>
         </header>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 pt-3">
