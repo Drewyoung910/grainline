@@ -10,6 +10,7 @@ import { formatCurrencyCents, formatCurrencyMinorUnitAmount } from "@/lib/money"
 import { safeRateLimit, savedSearchRatelimit } from "@/lib/ratelimit";
 import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
+import { CATEGORY_LABELS } from "@/lib/categories";
 
 export const metadata: Metadata = {
   title: "Saved Searches",
@@ -61,10 +62,13 @@ function savedSearchLabel(search: SavedSearchRow) {
     search.shipsWithinDays,
   );
   if (search.query) parts.push(`"${search.query}"`);
-  if (search.category) parts.push(search.category.charAt(0) + search.category.slice(1).toLowerCase());
+  // Same names Browse uses ("Home & Office", not "Tools").
+  if (search.category) {
+    parts.push(CATEGORY_LABELS[search.category as keyof typeof CATEGORY_LABELS] ?? search.category);
+  }
   if (availability.listingType) parts.push(availability.listingType === "IN_STOCK" ? "In stock" : "Made to order");
-  if (availability.shipsWithinDays != null) parts.push(`ships within ${availability.shipsWithinDays}d`);
-  if (search.minRating != null) parts.push(`${search.minRating} star+`);
+  if (availability.shipsWithinDays != null) parts.push(`ships within ${availability.shipsWithinDays} days`);
+  if (search.minRating != null) parts.push(`${search.minRating}+ stars`);
   if (search.minPrice != null) parts.push(`${formatCurrencyCents(search.minPrice)}+`);
   if (search.maxPrice != null) parts.push(`up to ${formatCurrencyCents(search.maxPrice)}`);
   if (search.lat != null && search.lng != null && search.radiusMiles != null) parts.push(`within ${search.radiusMiles} mi`);

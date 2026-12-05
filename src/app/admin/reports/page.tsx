@@ -65,12 +65,13 @@ export default async function AdminReportsPage({
   const staffClient = getOrderStaffReadClient();
 
   const cursor = parseReportCursor(await searchParams);
-  const [openCount, reports, topReporters] = await Promise.all([
+  const [openCount, reportPageRows, topReporters] = await Promise.all([
     userReportStaffOpenCount(staffClient, staff.id),
+    // One extra row says whether a next page really exists.
     userReportStaffOpenPage(staffClient, {
       actorUserId: staff.id,
       cursor,
-      limit: REPORT_PAGE_SIZE,
+      limit: REPORT_PAGE_SIZE + 1,
     }),
     userReportStaffTopReporters(staffClient, {
       actorUserId: staff.id,
@@ -78,6 +79,8 @@ export default async function AdminReportsPage({
       limit: 5,
     }),
   ]);
+  const hasNextReportPage = reportPageRows.length > REPORT_PAGE_SIZE;
+  const reports = reportPageRows.slice(0, REPORT_PAGE_SIZE);
   const reportUsers = await userStaffAdminLabels(staffClient, {
     actorId: staff.id,
     userIds: reports.flatMap((report) => [report.reporterId, report.reportedId]),
@@ -287,10 +290,12 @@ export default async function AdminReportsPage({
           </div>
         ))}
         {reports.length === 0 && (
-          <div className="card-section p-8 text-sm text-neutral-500">No open reports.</div>
+          <div className="card-section p-8 text-sm text-neutral-500">
+            {cursor ? "No more open reports past this point." : "No open reports."}
+          </div>
         )}
       </div>
-      {(cursor || reports.length === REPORT_PAGE_SIZE) && (
+      {(cursor || hasNextReportPage) && (
         <nav className="mt-6 flex flex-wrap items-center justify-end gap-2" aria-label="Report pagination">
           {cursor && (
             <Link
@@ -300,7 +305,7 @@ export default async function AdminReportsPage({
               ← Back to first
             </Link>
           )}
-          {reports.length === REPORT_PAGE_SIZE && (() => {
+          {hasNextReportPage && (() => {
             const last = reports.at(-1)!;
             const href = new URLSearchParams({
               afterCreatedAt: last.createdAt.toISOString(),

@@ -30,6 +30,24 @@ const ACTION_COLORS: Record<string, string> = {
   DELETE_BLOG_COMMENT: "bg-red-100 text-red-800",
 };
 
+const AUDIT_FILTER_ACTIONS = [...new Set([
+  ...Object.keys(ACTION_COLORS),
+  "SEND_EMAIL",
+  "DELETE_REVIEW",
+  "UPDATE_SUPPORT_REQUEST",
+  "RESOLVE_CASE",
+  "RESOLVE_REPORT",
+  "REMOVE_LISTING",
+  "BAN_USER",
+  "UNBAN_USER",
+  "BAN_USER_CLERK_SYNC_FAILED",
+  "UNDO_BAN_USER_CLERK_SYNC_FAILED",
+  "ADMIN_PIN_VERIFY_FAIL",
+  "ADMIN_PIN_RATE_LIMIT",
+  "APPROVE_GUILD_MEMBER_BLOCKED",
+  "APPROVE_GUILD_MASTER_BLOCKED",
+])].sort();
+
 export default async function AdminAuditPage({
   searchParams,
 }: {
@@ -84,19 +102,24 @@ export default async function AdminAuditPage({
           <label htmlFor="action" className="block text-xs font-medium text-neutral-500 mb-1">
             Action
           </label>
-          <select
+          {/* Any action name can be typed; the list suggests the common ones,
+              including those with no color of their own. */}
+          <input
             id="action"
             name="action"
+            list="audit-action-options"
             defaultValue={actionFilter}
-            className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm"
-          >
-            <option value="">All actions</option>
-            {Object.keys(ACTION_COLORS).sort().map((action) => (
+            placeholder="All actions"
+            autoComplete="off"
+            className="w-64 rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm"
+          />
+          <datalist id="audit-action-options">
+            {AUDIT_FILTER_ACTIONS.map((action) => (
               <option key={action} value={action}>
                 {action.replace(/_/g, " ")}
               </option>
             ))}
-          </select>
+          </datalist>
         </div>
         <button
           type="submit"

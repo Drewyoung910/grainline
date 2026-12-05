@@ -333,6 +333,9 @@ export default async function AdminSupportPage({
       {recentlyClosed.length > 0 && (
         <section className="mt-8 space-y-3">
           <h2 className="text-lg font-semibold text-neutral-950">Recently closed</h2>
+          <p className="-mt-2 text-xs text-neutral-500">
+            The {recentlyClosed.length} most recently closed requests. Older ones are kept but not listed here.
+          </p>
           {recentlyClosed.map((request) => (
             <RequestCard
               key={request.id}

@@ -47,23 +47,29 @@ export default function TagsInput({
     setTags((prev) => prev.filter((x) => x !== t));
   };
 
-  // Support pasting comma/space-separated lists
+  // Pasting a comma-, semicolon- or line-separated list adds each item as a
+  // tag. The paste joins whatever is already typed (at the cursor), so
+  // "handm" + "ade" becomes "handmade" rather than replacing the draft.
   const onPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const text = e.clipboardData.getData("text");
-    if (!text) return;
-    const parts = text.split(/[,;\n]/g).map(normalizeTag).filter(Boolean);
-    if (parts.length) {
-      e.preventDefault();
-      setTags((prev) => {
-        const set = new Set(prev);
-        for (const p of parts) {
-          if (set.size >= max) break;
-          set.add(p);
-        }
-        return Array.from(set);
-      });
-      setValue("");
-    }
+    if (!text || !/[,;\n]/.test(text)) return; // plain text: let it paste normally
+    e.preventDefault();
+    const input = e.currentTarget;
+    const start = input.selectionStart ?? value.length;
+    const end = input.selectionEnd ?? value.length;
+    const combined = value.slice(0, start) + text + value.slice(end);
+    const segments = combined.split(/[,;\n]/g);
+    const draft = segments.pop() ?? "";
+    const parts = segments.map(normalizeTag).filter(Boolean);
+    setTags((prev) => {
+      const set = new Set(prev);
+      for (const p of parts) {
+        if (set.size >= max) break;
+        set.add(p);
+      }
+      return Array.from(set);
+    });
+    setValue(draft.trimStart());
   };
 
   return (

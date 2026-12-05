@@ -70,7 +70,7 @@ export default function ProfileAvatarUploader({
           onUploadError={(e) => emitToast(e.message, "error")}
         />
         {url && (
-          <div className="mt-2">
+          <div className="mt-2 flex flex-wrap items-center gap-3">
             <ImageRecropButton
               imageUrl={url}
               endpoint="galleryImage"
@@ -78,6 +78,16 @@ export default function ProfileAvatarUploader({
               filename="shop-avatar.jpg"
               onCropped={(newUrl) => setUrl(newUrl)}
             />
+            {/* An unsaved photo can always be taken back off. */}
+            {url !== (initialUrl ?? null) && (
+              <button
+                type="button"
+                onClick={() => setUrl(initialUrl ?? null)}
+                className="text-xs font-medium text-neutral-600 underline-offset-4 hover:text-neutral-900 hover:underline"
+              >
+                Remove
+              </button>
+            )}
           </div>
         )}
         <p className="mt-1 text-xs text-neutral-500">

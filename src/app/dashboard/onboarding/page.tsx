@@ -59,6 +59,7 @@ export default async function OnboardingPage({
 
   return (
     <OnboardingWizard
+      sellerId={seller.id}
       initialStep={sp.onboardingStep}
       displayName={sp.displayName}
       bio={sp.bio}

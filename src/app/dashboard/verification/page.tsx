@@ -31,6 +31,7 @@ import {
 } from "@/lib/makerVerificationAccess";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
+import ActionForm from "@/components/ActionForm";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -175,20 +176,24 @@ export default async function VerificationPage() {
   const allCriteriaMet = criteriaListingsMet && criteriaSalesMet && criteriaAgeMet && criteriaCasesMet;
 
   // ── Server actions ─────────────────────────────────────────────────────────
-  async function applyForGuildMember(formData: FormData) {
+  async function applyForGuildMember(_prevState: unknown, formData: FormData): Promise<{ ok: boolean; error?: string }> {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect("/sign-in?redirect_url=/dashboard/verification");
     const { success } = await safeRateLimit(verificationApplyRatelimit, userId);
-    if (!success) return;
+    if (!success) return { ok: false, error: "Too many applications right now. Try again in a little while." };
     const { me: actor, seller: s } = await ensureSeller();
     const craftDescription = truncateText(sanitizeText(String(formData.get("craftDescription") ?? "")), 500);
     const yearsExperience = parseInt(String(formData.get("yearsExperience") ?? "0"), 10);
     const portfolioRaw = String(formData.get("portfolioUrl") ?? "").trim();
     const portfolioUrl = portfolioRaw ? normalizePublicHttpsUrl(portfolioRaw) : null;
     const confirmHandmade = formData.get("confirmHandmade") === "on";
-    if (!craftDescription || !Number.isFinite(yearsExperience) || yearsExperience < 0 || yearsExperience > 100 || !confirmHandmade) return;
-    if (portfolioRaw && !portfolioUrl) return;
+    if (!craftDescription) return { ok: false, error: "Tell us about your craft." };
+    if (!Number.isFinite(yearsExperience) || yearsExperience < 0 || yearsExperience > 100) {
+      return { ok: false, error: "Enter your years of experience as a number from 0 to 100." };
+    }
+    if (!confirmHandmade) return { ok: false, error: "Confirm that your pieces are handmade to apply." };
+    if (portfolioRaw && !portfolioUrl) return { ok: false, error: "Use a full https:// link for your portfolio (for example https://instagram.com/yourshop)." };
 
     const current = await sellerOwnerGuildApplicationState(s.id, s.userId);
     if (
@@ -221,19 +226,20 @@ export default async function VerificationPage() {
     redirect("/dashboard/verification");
   }
 
-  async function applyForGuildMaster(formData: FormData) {
+  async function applyForGuildMaster(_prevState: unknown, formData: FormData): Promise<{ ok: boolean; error?: string }> {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect("/sign-in?redirect_url=/dashboard/verification");
     const { success } = await safeRateLimit(verificationApplyRatelimit, userId);
-    if (!success) return;
+    if (!success) return { ok: false, error: "Too many applications right now. Try again in a little while." };
     const { seller: s } = await ensureSeller();
     const craftBusiness = truncateText(sanitizeText(String(formData.get("craftBusiness") ?? "")), 500);
     const portfolioRaw = String(formData.get("portfolioUrl") ?? "").trim();
     const portfolioUrl = portfolioRaw ? normalizePublicHttpsUrl(portfolioRaw) : null;
     const confirmStandards = formData.get("confirmStandards") === "on";
-    if (!craftBusiness || !confirmStandards) return;
-    if (portfolioRaw && !portfolioUrl) return;
+    if (!craftBusiness) return { ok: false, error: "Tell us about your craft business." };
+    if (!confirmStandards) return { ok: false, error: "Confirm the Guild Master standards to apply." };
+    if (portfolioRaw && !portfolioUrl) return { ok: false, error: "Use a full https:// link for your portfolio (for example https://instagram.com/yourshop)." };
 
     const current = await sellerOwnerGuildApplicationState(s.id, s.userId);
     if (
@@ -318,15 +324,17 @@ export default async function VerificationPage() {
               </div>
             )}
 
-            {isMemberRejected && verification?.reviewNotes && (
+            {/* A maker who held the badge had it revoked; one who never held
+                it had an application turned down. */}
+            {isMemberRejected && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-                <span className="font-medium">Your Guild badge was revoked.</span>{" "}
-                {verification.reviewNotes} You can re-apply when you meet all requirements.
-              </div>
-            )}
-            {isMemberRejected && !verification?.reviewNotes && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-                Your Guild badge was revoked. You can re-apply when you meet all requirements.
+                <span className="font-medium">
+                  {fullSeller.guildMemberApprovedAt
+                    ? "Your Guild badge was revoked."
+                    : "Your Guild application wasn't approved."}
+                </span>{" "}
+                {verification?.reviewNotes ? `${verification.reviewNotes} ` : ""}
+                You can re-apply when you meet all requirements.
               </div>
             )}
             {isMemberRejected && memberApplicationBlockReason && (
@@ -390,7 +398,7 @@ export default async function VerificationPage() {
             </div>
 
             {allCriteriaMet && !memberApplicationBlockReason && (
-              <form action={applyForGuildMember} className="space-y-5 card-section p-6">
+              <ActionForm action={applyForGuildMember} preserveOnError className="space-y-5 card-section p-6">
                 <div className="space-y-1.5">
                   <label htmlFor="craftDescription" className="block text-sm font-medium">
                     About your craft <span className="text-red-500">*</span>
@@ -437,6 +445,8 @@ export default async function VerificationPage() {
                     id="portfolioUrl"
                     name="portfolioUrl"
                     type="url"
+                    pattern="https://.*"
+                    title="Use a full https:// link"
                     defaultValue={verification?.portfolioUrl ?? ""}
                     placeholder="https://instagram.com/yourhandle"
                     className={inputClass}
@@ -457,7 +467,7 @@ export default async function VerificationPage() {
                 >
                   Apply for Guild Member Badge
                 </button>
-              </form>
+              </ActionForm>
             )}
           </>
         )}
@@ -668,7 +678,7 @@ export default async function VerificationPage() {
               {masterCriteria && !masterCriteria.allMet && null /* form hidden until requirements met */}
 
               {masterCriteria?.allMet === true && !masterApplicationBlockReason && (
-              <form action={applyForGuildMaster} className="space-y-5 card-section p-6">
+              <ActionForm action={applyForGuildMaster} preserveOnError className="space-y-5 card-section p-6">
                 <div className="space-y-1.5">
                   <label htmlFor="craftBusiness" className="block text-sm font-medium">
                     Describe your craft business <span className="text-red-500">*</span>
@@ -692,6 +702,8 @@ export default async function VerificationPage() {
                     id="gmPortfolioUrl"
                     name="portfolioUrl"
                     type="url"
+                    pattern="https://.*"
+                    title="Use a full https:// link"
                     defaultValue={verification?.portfolioUrl ?? ""}
                     placeholder="https://instagram.com/yourhandle"
                     className={inputClass}
@@ -712,7 +724,7 @@ export default async function VerificationPage() {
                 >
                   Apply for Guild Master Badge
                 </button>
-              </form>
+              </ActionForm>
               )}
             </>
           )}

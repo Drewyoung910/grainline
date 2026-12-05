@@ -44,19 +44,24 @@ export default function BroadcastComposer({
   const [broadcasts, setBroadcasts] = React.useState<Broadcast[] | null>(null);
   const [loadingHistory, setLoadingHistory] = React.useState(false);
   const [historyFailed, setHistoryFailed] = React.useState(false);
+  const [historyTotal, setHistoryTotal] = React.useState(0);
+  const [historyPage, setHistoryPage] = React.useState(1);
+  const [loadingOlder, setLoadingOlder] = React.useState(false);
 
   React.useEffect(() => {
     const controller = new AbortController();
     setLoadingHistory(true);
+    setHistoryPage(1);
     fetch("/api/seller/broadcast", { signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw new Error("Broadcast history request failed");
         return r.json();
       })
-      .then((data: { broadcasts: Broadcast[] }) => {
+      .then((data: { broadcasts: Broadcast[]; total?: number }) => {
         if (controller.signal.aborted) return;
         setHistoryFailed(false);
         setBroadcasts(data.broadcasts ?? []);
+        setHistoryTotal(typeof data.total === "number" ? data.total : (data.broadcasts ?? []).length);
       })
       .catch((error) => {
         if (!controller.signal.aborted && !(error instanceof DOMException && error.name === "AbortError")) {
@@ -68,6 +73,28 @@ export default function BroadcastComposer({
       });
     return () => controller.abort();
   }, [sent]);
+
+  // History loads ten at a time; "Show older" appends the next page.
+  async function loadOlder() {
+    if (loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const next = historyPage + 1;
+      const res = await fetch(`/api/seller/broadcast?page=${next}`);
+      if (!res.ok) throw new Error("Older updates request failed");
+      const data: { broadcasts?: Broadcast[]; total?: number } = await res.json();
+      setBroadcasts((current) => {
+        const seen = new Set((current ?? []).map((b) => b.id));
+        return [...(current ?? []), ...(data.broadcasts ?? []).filter((b) => !seen.has(b.id))];
+      });
+      if (typeof data.total === "number") setHistoryTotal(data.total);
+      setHistoryPage(next);
+    } catch {
+      setError("Older updates could not be loaded. Try again.");
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
@@ -141,9 +168,13 @@ export default function BroadcastComposer({
                 onChange={() => setSellersOnly(true)}
                 className="accent-[#2C1F1A]"
               />
-              Sellers only
+              Followers who are makers
             </label>
           </div>
+          <p className="-mt-1 text-xs text-neutral-500">
+            This only chooses who gets a notification. Every update also appears
+            publicly on your shop page.
+          </p>
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -179,6 +210,17 @@ export default function BroadcastComposer({
               </li>
             ))}
           </ul>
+          {broadcasts.length < historyTotal && (
+            <button
+              type="button"
+              onClick={() => void loadOlder()}
+              disabled={loadingOlder}
+              aria-busy={loadingOlder || undefined}
+              className="btn btn-secondary btn-sm"
+            >
+              {loadingOlder ? "Loading…" : "Show older updates"}
+            </button>
+          )}
         </div>
       ) : broadcasts && broadcasts.length === 0 ? (
         <p className="text-sm text-neutral-500">No updates sent yet.</p>

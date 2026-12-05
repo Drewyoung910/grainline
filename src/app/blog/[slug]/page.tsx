@@ -32,6 +32,7 @@ import { publicBlogAuthorPath, publicListingPath, publicSellerPath } from "@/lib
 import { extractBlogVideoEmbed } from "@/lib/blogVideo";
 import { formatCurrencyCents } from "@/lib/money";
 import { sellerPublicFollowState } from "@/lib/sellerFollowAccess";
+import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 
 function visibleBlogCommentWhere(blockedUserIds: string[]) {
   return {
@@ -77,10 +78,15 @@ export async function generateMetadata({
 
 export default async function BlogPostPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams?: Promise<{ comments?: string }>;
 }) {
   const { slug } = await params;
+  // Comments load a hundred at a time; "Show more comments" asks for more
+  // pages so newer comments never fall out of reach.
+  const commentPages = parseBoundedPositiveIntParam((await searchParams)?.comments, 1, 20);
   const { userId } = await auth();
   let meId: string | null = null;
   let blockedUserIdSet = new Set<string>();
@@ -110,10 +116,13 @@ export default async function BlogPostPage({
   const post = await prisma.blogPost.findFirst({
     where: viewerBlogPostWhere({ slug }),
     include: {
+      _count: {
+        select: { comments: { where: { ...commentVisibilityWhere, parentId: null } } },
+      },
       comments: {
         where: { ...commentVisibilityWhere, parentId: null },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        take: TOP_LEVEL_BLOG_COMMENT_LIMIT,
+        take: TOP_LEVEL_BLOG_COMMENT_LIMIT * commentPages,
         select: {
           id: true,
           body: true,
@@ -469,9 +478,9 @@ export default async function BlogPostPage({
       )}
 
       {/* Comments */}
-      <section className="mb-10">
+      <section id="comments" className="mb-10 scroll-mt-24">
         <h2 className="font-display text-2xl font-semibold mb-1">
-          {post.comments.length} comment{post.comments.length !== 1 ? "s" : ""}
+          {post._count.comments} comment{post._count.comments !== 1 ? "s" : ""}
         </h2>
         <p className="text-xs text-neutral-500 mb-5">Comments are moderated before appearing.</p>
 
@@ -519,6 +528,15 @@ export default async function BlogPostPage({
               );
             })}
           </ul>
+        )}
+        {post._count.comments > post.comments.length && commentPages < 20 && (
+          <Link
+            href={`/blog/${encodeURIComponent(slug)}?comments=${commentPages + 1}#comments`}
+            scroll={false}
+            className="btn btn-secondary btn-sm mb-6"
+          >
+            Show more comments
+          </Link>
         )}
 
         {meId ? (

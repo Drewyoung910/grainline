@@ -19,6 +19,7 @@ import { deleteBlogCommentNotificationServiceRows } from "@/lib/notificationServ
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { userStaffAdminLabels } from "@/lib/userStaffAccess";
 import DeleteCommentButton from "./DeleteCommentButton";
+import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 
 async function requireAdmin() {
   const { userId } = await auth();
@@ -143,12 +144,22 @@ async function deleteComment(commentId: string) {
 // the oldest PENDING_COMMENT_LIMIT, so the heading says when more are waiting.
 const PENDING_COMMENT_LIMIT = 30;
 
-export default async function AdminBlogPage() {
+const ADMIN_POSTS_PAGE_SIZE = 50;
+
+export default async function AdminBlogPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ page?: string }>;
+}) {
   const staff = await requireAdminPageAccess();
   if (!staff) return <AdminPinGate />;
+  const totalPosts = await prisma.blogPost.count();
+  const postPages = Math.max(1, Math.ceil(totalPosts / ADMIN_POSTS_PAGE_SIZE));
+  const postPage = Math.min(parseBoundedPositiveIntParam((await searchParams)?.page, 1, 1000), postPages);
   const posts = await prisma.blogPost.findMany({
-    orderBy: { updatedAt: "desc" },
-    take: 50,
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    skip: (postPage - 1) * ADMIN_POSTS_PAGE_SIZE,
+    take: ADMIN_POSTS_PAGE_SIZE,
     select: {
       id: true, slug: true, title: true, type: true, status: true,
       publishedAt: true, authorId: true,
@@ -265,7 +276,7 @@ export default async function AdminBlogPage() {
 
       {/* All posts */}
       <section>
-        <h2 className="text-lg font-semibold mb-3">All Posts ({posts.length})</h2>
+        <h2 className="text-lg font-semibold mb-3">All Posts ({totalPosts})</h2>
         {posts.length === 0 ? (
           <div className="card-section p-8 text-neutral-500 text-sm">No posts yet.</div>
         ) : (
@@ -300,6 +311,17 @@ export default async function AdminBlogPage() {
               </li>
             ))}
           </ul>
+        )}
+        {postPages > 1 && (
+          <nav aria-label="Post pages" className="mt-4 flex items-center justify-center gap-3 text-sm">
+            {postPage > 1 && (
+              <Link href={`/admin/blog?page=${postPage - 1}`} className="btn btn-secondary btn-sm">Newer</Link>
+            )}
+            <span className="text-neutral-500">Page {postPage} of {postPages}</span>
+            {postPage < postPages && (
+              <Link href={`/admin/blog?page=${postPage + 1}`} className="btn btn-secondary btn-sm">Older</Link>
+            )}
+          </nav>
         )}
       </section>
     </div>

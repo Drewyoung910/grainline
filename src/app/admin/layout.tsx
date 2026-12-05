@@ -15,6 +15,7 @@ import { readSupportRequestStaffState } from "@/lib/supportRequestAccess";
 import { makerVerificationStaffPendingCount } from "@/lib/makerVerificationAccess";
 import { userReportStaffOpenCount } from "@/lib/userReportAccess";
 import { sellerProfileStaffListingReviewQueue } from "@/lib/sellerProfileStaffAccess";
+import { sellerGuildStaffMasterPendingCount } from "@/lib/sellerGuildStaffPrivateAccess";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   // Defense in depth: re-check role here in addition to middleware
@@ -42,7 +43,12 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const [openCaseCountResult, reviewNeededOrders, pendingVerificationCount, pendingCommentCount, pendingReviewCount, openSupportRequestCount, openReportCount] = await Promise.all([
     getStaffActiveCaseCount(user.id),
     readStaffOrderPage(user.id, "REVIEW_NEEDED", 1, 1, staffClient),
-    makerVerificationStaffPendingCount(staffClient, user.id),
+    // The Verification badge counts both queues: Guild Member and Guild
+    // Master applications waiting for review.
+    Promise.all([
+      makerVerificationStaffPendingCount(staffClient, user.id),
+      sellerGuildStaffMasterPendingCount(staffClient, user.id),
+    ]).then(([member, master]) => member + master),
     prisma.blogComment.count({ where: { approved: false } }),
     sellerProfileStaffListingReviewQueue(staffClient, {
       actorId: user.id,

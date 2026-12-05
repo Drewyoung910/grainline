@@ -220,7 +220,9 @@ export default function MarkdownToolbar({
                 toast("Enter a valid http, https, mailto, or internal URL.", "error");
                 return;
               }
-              editor.chain().focus().setLink({ href: safeUrl }).run();
+              // With the cursor inside an existing link (and nothing
+              // selected), widen to the whole link so Apply changes it.
+              editor.chain().focus().extendMarkRange("link").setLink({ href: safeUrl }).run();
               setShowLinkInput(false);
               setLinkUrl("");
             }}
@@ -247,7 +249,7 @@ export default function MarkdownToolbar({
                 type="button"
                 className="h-8 rounded-md border border-neutral-300 px-2 text-xs text-neutral-700 hover:bg-neutral-100"
                 onClick={() => {
-                  editor.chain().focus().unsetLink().run();
+                  editor.chain().focus().extendMarkRange("link").unsetLink().run();
                   setShowLinkInput(false);
                   setLinkUrl("");
                 }}

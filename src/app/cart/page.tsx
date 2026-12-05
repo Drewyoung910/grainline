@@ -883,6 +883,12 @@ function CartPage() {
 
   React.useEffect(() => {
     function handleLocalAccountStateCleared() {
+      // A different account (or none) now owns this tab: drop the old rows,
+      // ignore any load still running for the previous account, and load
+      // the cart that belongs to whoever is signed in now.
+      loadRequestRef.current += 1;
+      setItems([]);
+      window.setTimeout(() => void crossTabStateRef.current.load(), 0);
       setShippingAddress(null);
       setSelectedRates({});
       setClientSecrets([]);
@@ -1056,6 +1062,29 @@ function CartPage() {
 
   React.useEffect(() => {
     load();
+  }, []);
+
+  // Another tab changed the cart (added, removed or changed a quantity):
+  // reload so this page shows the same cart that checkout will use. Only on
+  // the review step and when nothing here is mid-save; later steps check the
+  // cart again on the server before charging.
+  const crossTabStateRef = React.useRef({ step, busy: false, load });
+  React.useEffect(() => {
+    crossTabStateRef.current = {
+      step,
+      busy: loading || removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0,
+      load,
+    };
+  });
+  React.useEffect(() => {
+    if (!("BroadcastChannel" in window)) return;
+    const channel = new BroadcastChannel("grainline-cart");
+    channel.onmessage = (event) => {
+      if (event.data?.type !== "cart:updated") return;
+      const current = crossTabStateRef.current;
+      if (current.step === "review" && !current.busy) void current.load();
+    };
+    return () => channel.close();
   }, []);
 
   async function setQuantity(cartItemId: string, quantity: number) {

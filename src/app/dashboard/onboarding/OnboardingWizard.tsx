@@ -9,6 +9,9 @@ import { safeStripeRedirectUrl } from "@/lib/stripeRedirect";
 import { saveStep1, saveStep2, advanceStep, completeOnboarding } from "./actions";
 
 interface Props {
+  /** Scopes the unsaved-avatar draft to this shop, so another account's
+   * draft image is never restored here. */
+  sellerId: string;
   initialStep: number;
   displayName: string;
   bio: string | null;
@@ -32,6 +35,7 @@ interface Props {
 const TOTAL_STEPS = 5;
 
 export default function OnboardingWizard({
+  sellerId,
   initialStep,
   displayName,
   bio,
@@ -336,7 +340,7 @@ export default function OnboardingWizard({
                   Profile Photo{" "}
                   <span className="text-neutral-500 font-normal">(optional)</span>
                 </p>
-                <ProfileAvatarUploader initialUrl={avatarImageUrl} storageKey="grainline:onboarding:avatarImageUrl" />
+                <ProfileAvatarUploader initialUrl={avatarImageUrl} storageKey={`grainline:onboarding:avatarImageUrl:${sellerId}`} />
               </div>
 
               <div className="flex gap-3 pt-2">

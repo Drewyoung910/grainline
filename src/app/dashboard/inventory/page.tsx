@@ -16,10 +16,12 @@ export default async function InventoryPage() {
 
   const { me } = await ensureSeller();
 
+  // Sold pieces are filtered out below, so read well past them: with a cap
+  // of 100, a long sold history could crowd out every piece still in stock.
   const listingRows = await listingOwnerSummaryRows(me.id, {
     listingType: ListingType.IN_STOCK,
     includeArchived: false,
-    take: 100,
+    take: 1000,
   });
   const stockNotificationCounts = await sellerStockNotificationCounts(
     me.id,
