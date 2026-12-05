@@ -156,8 +156,8 @@ export default async function AdminCaseDetailPage({
       <div className="flex items-start justify-between">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-xl font-semibold">
-              Case <span className="font-mono">#{caseRecord.id.slice(-8)}</span>
+            <h1 className="font-display text-2xl font-semibold">
+              Case <span className="font-sans tabular-nums">#{caseRecord.id.slice(-8)}</span>
             </h1>
             <CaseStatusBadge status={caseRecord.status} />
           </div>

@@ -183,7 +183,7 @@ export default function CaseReplyBox({
               onChange={(event) => {
                 void uploadEvidence(Array.from(event.target.files ?? []));
               }}
-              className="mt-1 block w-full text-xs text-neutral-600 file:mr-3 file:rounded-md file:border file:border-neutral-200 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-neutral-700"
+              className="mt-1 block w-full text-xs text-neutral-600 file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-[#EFEAE0] file:px-3.5 file:py-1.5 file:text-xs file:font-medium file:text-neutral-800 hover:file:bg-[#E3DCCB] disabled:file:cursor-not-allowed disabled:file:opacity-50"
             />
           </label>
           {evidence.length > 0 && (
