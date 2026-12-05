@@ -103,7 +103,7 @@ export default async function MyReviewsPage({
                 )}
                 {r.photos.length > 0 && (
                   <div className="mt-2">
-                    <ImageLightbox images={r.photos.map((photo) => photo.url)} />
+                    <ImageLightbox images={r.photos.map((photo) => photo.url)} itemLabel="review photo" />
                   </div>
                 )}
                 {r.sellerReply && (

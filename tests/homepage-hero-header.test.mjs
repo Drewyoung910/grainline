@@ -143,7 +143,8 @@ describe("homepage hero and header contracts", () => {
     // WebKit's `default` mode insets standalone web content below the status
     // bar. `black-translucent` is the documented full-screen treatment.
     assert.match(layout, /statusBarStyle:\s*["']black-translucent["']/);
-    assert.match(layout, /<html[^>]*bg-\[#F7F5F0\]/);
+    // The canvas matches the footer so Safari's bottom bar blends with it.
+    assert.match(layout, /<html[^>]*bg-\[#EFEAE0\]/);
     assert.match(layout, /<body[^>]*bg-\[#F7F5F0\]/);
     assert.equal(manifest.background_color, "#F7F5F0");
     assert.equal(manifest.theme_color, "#F7F5F0");
@@ -274,7 +275,7 @@ describe("homepage hero and header contracts", () => {
   it("keeps homepage editorial links and featured surfaces visually consistent", () => {
     const home = source("src/app/page.tsx");
     const sharedLinkClass =
-      "group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline";
+      "group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-[#2C1F1A] hover:underline";
     const storiesLink = openingTagWith(home, "Read more stories");
     const alsoFeaturedIndex = home.indexOf("Also featured this week");
 

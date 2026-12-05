@@ -10,9 +10,7 @@ import {
 
 describe("Case-message stored text bounds", () => {
   it("accepts a sanitized body that exceeds 5,000 UTF-16 units but fits durable bounds", () => {
-    const result = normalizeCaseMessageBody(
-      `${"😀".repeat(900)}${"&".repeat(800)}`,
-    );
+    const result = normalizeCaseMessageBody("😀".repeat(2_600));
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.ok(result.body.length > CASE_MESSAGE_BODY_MAX_CODE_POINTS);
@@ -28,7 +26,9 @@ describe("Case-message stored text bounds", () => {
       ok: false,
       reason: "too_long",
     });
-    assert.deepEqual(normalizeCaseMessageBody("&".repeat(5_000)), {
+    // Ampersands stay one character each, so the limit is the typed length.
+    assert.equal(normalizeCaseMessageBody("&".repeat(5_000)).ok, true);
+    assert.deepEqual(normalizeCaseMessageBody("&".repeat(5_001)), {
       ok: false,
       reason: "too_long",
     });

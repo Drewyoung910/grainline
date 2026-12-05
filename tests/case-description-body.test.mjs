@@ -16,8 +16,14 @@ describe("Case-opening description durable text bounds", () => {
     assert.equal(normalizeCaseDescriptionBody("😀".repeat(20)).ok, true);
   });
 
-  it("rejects entity expansion before the fixed database authority", () => {
-    assert.deepEqual(normalizeCaseDescriptionBody("&".repeat(2_000)), {
+  it("keeps ampersands as typed and still bounds the stored length", () => {
+    // Sanitizing no longer turns "&" into "&amp;", so a full-length body of
+    // ampersands is stored exactly as typed; one more is too long.
+    assert.deepEqual(normalizeCaseDescriptionBody("&".repeat(CASE_DESCRIPTION_BODY_MAX_CODE_POINTS)), {
+      ok: true,
+      body: "&".repeat(CASE_DESCRIPTION_BODY_MAX_CODE_POINTS),
+    });
+    assert.deepEqual(normalizeCaseDescriptionBody("&".repeat(CASE_DESCRIPTION_BODY_MAX_CODE_POINTS + 1)), {
       ok: false,
       reason: "too_long",
     });

@@ -298,14 +298,17 @@ describe("client async guardrails", () => {
   it("does not trap notification navigation when marking read fails", () => {
     const bell = source("src/components/NotificationBell.tsx");
     const markRead = bell.slice(
-      bell.indexOf("const markRead = async"),
+      bell.indexOf("const markRead = "),
       bell.indexOf("const notificationSurfaceClass"),
     );
-    const failure = markRead.slice(markRead.indexOf("} catch {"), markRead.indexOf("if (path)"));
+    const failure = markRead.slice(markRead.indexOf(".catch(() => {"), markRead.indexOf("if (path)"));
 
-    assert.match(failure, /setNotifications\(previousNotifications\)/);
-    assert.match(failure, /setUnreadCount\(previousUnreadCount\)/);
-    assert.doesNotMatch(failure, /return;/);
+    // The read receipt is saved in the background: navigation never waits
+    // for it, and a failure turns only that one notification unread again.
+    assert.match(markRead, /void fetch\(`\/api\/notifications\/\$\{n\.id\}\/read`/);
+    assert.match(failure, /x\.id === n\.id \? \{ \.\.\.x, read: false \}/);
+    assert.match(failure, /setUnreadCount\(\(c\) => c \+ 1\)/);
+    assert.doesNotMatch(failure, /setNotifications\(previousNotifications\)/);
     assert.match(markRead, /if \(path\) \{[\s\S]*?closeDropdown\(\);[\s\S]*?router\.push\(path\)/);
   });
 

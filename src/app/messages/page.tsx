@@ -22,36 +22,32 @@ type MessagesPageProps = {
 };
 
 function MessagesInboxSkeleton() {
+  // Mirrors the loaded inbox: on phones the list is the page; on desktop the
+  // conversation rail already fills the left pane, so the right pane stays
+  // empty while the page loads.
   return (
-    <main className="mx-auto max-w-4xl p-4 sm:p-8 lg:grid lg:max-w-[1280px] lg:grid-cols-[400px_minmax(0,1fr)] lg:items-start lg:gap-8 lg:px-6" aria-busy="true" aria-label="Loading messages">
-      <section className="overflow-hidden rounded-3xl border border-[#2C1F1A]/10 bg-[#F2EEE6]/80 shadow-[0_12px_34px_-30px_rgba(44,31,26,0.75)]">
-        <div className="border-b border-[#2C1F1A]/10 p-3">
-          <div className="mb-3 flex items-center justify-between px-1">
-            <div className="h-7 w-28 animate-pulse rounded-md bg-white/70 motion-reduce:animate-none" />
+    <main className="lg:h-full" aria-busy="true" aria-label="Loading messages">
+      <section className="mx-auto min-w-0 max-w-2xl px-4 pb-8 pt-5 sm:px-6 lg:hidden">
+        <div className="pb-4">
+          <div className="mb-4 flex items-center justify-between">
+            <h1 className="font-display page-title">Messages</h1>
           </div>
-          <div className="grid grid-cols-4 gap-1 rounded-full bg-[#EFEAE0] p-1">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <div
-              key={index}
-              className="h-8 animate-pulse rounded-full bg-white/60 motion-reduce:animate-none"
-            />
-          ))}
-          </div>
-          <div className="mt-3 h-11 w-full animate-pulse rounded-full bg-white/70 motion-reduce:animate-none" />
+          <div className="search-skeleton h-10 w-full rounded-full" />
+          <div className="search-skeleton mt-3 h-11 w-full rounded-full" />
         </div>
-        <ul className="grid gap-0.5 p-2">
-        {Array.from({ length: 6 }).map((_, index) => (
-          <li key={index} className="flex items-center gap-2.5 rounded-xl px-3 py-3">
-              <div className="size-10 shrink-0 animate-pulse rounded-full bg-white/70 motion-reduce:animate-none" />
+        <ul className="grid gap-0.5 overflow-hidden rounded-2xl bg-white p-1.5 ring-1 ring-stone-200/80">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <li key={index} className="flex items-center gap-3 rounded-xl px-3 py-3">
+              <div className="search-skeleton size-10 shrink-0 rounded-full" />
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="h-3.5 w-2/3 animate-pulse rounded bg-white/70 motion-reduce:animate-none" />
-                <div className="h-3 w-5/6 animate-pulse rounded bg-white/70 motion-reduce:animate-none" />
+                <div className="search-skeleton h-3.5 w-2/3 rounded-full" />
+                <div className="search-skeleton h-3 w-5/6 rounded-full" />
               </div>
-          </li>
-        ))}
+            </li>
+          ))}
         </ul>
       </section>
-      <div className="hidden min-h-[420px] animate-pulse rounded-2xl border border-stone-200/60 bg-white/30 motion-reduce:animate-none lg:block" />
+      <div className="hidden h-full lg:block" />
     </main>
   );
 }

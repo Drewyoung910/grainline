@@ -411,7 +411,7 @@ export default async function ReviewsSection({
                     )}
                     {mine.photos.length > 0 && (
                       <div className="mt-2">
-                        <ImageLightbox images={mine.photos.map((p) => p.url)} />
+                        <ImageLightbox images={mine.photos.map((p) => p.url)} itemLabel="review photo" />
                       </div>
                     )}
                     {mine.sellerReply && (
@@ -539,6 +539,7 @@ export default async function ReviewsSection({
                         {r.photos.length > 0 && (
                           <div className="mt-2">
                             <ImageLightbox
+                              itemLabel="review photo"
                               images={r.photos.map((p) => p.url)}
                             />
                           </div>

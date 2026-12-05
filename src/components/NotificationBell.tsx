@@ -68,7 +68,7 @@ function typeIcon(type: NotificationType) {
       return { Icon: Heart, color: "text-red-500" };
     case "CUSTOM_ORDER_REQUEST":
     case "CUSTOM_ORDER_LINK":
-      return { Icon: CustomWork, color: "text-amber-700" };
+      return { Icon: CustomWork, color: "text-neutral-600" };
     case "CASE_OPENED":
     case "CASE_RESOLVED":
     case "REFUND_ISSUED":
