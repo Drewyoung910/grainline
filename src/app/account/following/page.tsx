@@ -19,6 +19,7 @@ import FollowingManagementSection, {
   FollowingManagementItem,
 } from "@/app/account/following/FollowingManagementSection";
 import { ChevronRight } from "@/components/icons";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = {
   title: "Makers You Follow",
@@ -52,16 +53,19 @@ export default async function FollowingPage({
 
   return (
     <main className="max-w-4xl mx-auto px-4 py-8">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="font-display page-title">Makers You Follow</h1>
-        <Link
-          href="/account/feed"
-          className="group btn btn-sm btn-primary inline-flex items-center gap-1"
-        >
-          View Feed
-          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-        </Link>
-      </div>
+      <WorkspacePageHeader
+        title="Following"
+        description="Makers whose new pieces and stories show up in your feed."
+        actions={
+          <Link
+            href="/account/feed"
+            className="group btn btn-sm btn-secondary inline-flex items-center gap-1"
+          >
+            View feed
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+          </Link>
+        }
+      />
 
       <FollowingManagementSection
         initialTotal={totalFollows}

@@ -111,7 +111,7 @@ export function accountNavGroups(input: { counts?: WorkspaceCounts; hasSeller?: 
         { href: "/account/orders", label: "Orders", icon: "package", also: ["/dashboard/orders"] },
         { href: "/account/saved", label: "Saved", icon: "heart", also: ["/dashboard/saved"] },
         { href: "/account/saved-searches", label: "Saved searches", icon: "search" },
-        { href: "/account/following", label: "Following", icon: "store" },
+        { href: "/account/following", label: "Following", icon: "user" },
         { href: "/account/feed", label: "Your feed", icon: "rss" },
       ],
     },

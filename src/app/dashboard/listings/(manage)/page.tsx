@@ -28,6 +28,7 @@ import {
   workshopListingFilterCounts,
 } from "@/lib/workshopQueue";
 import { deleteListing, setStatus, withdrawListingReview } from "../actions";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -96,20 +97,20 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
 
   return (
     <main className="mx-auto max-w-5xl space-y-5">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="font-display page-title">Listings</h1>
-          <p className="mt-2 text-neutral-500">Your pieces, their stock and their status.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link href={publicSellerShopPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
-            View My Shop
-          </Link>
-          <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm">
-            New listing
-          </Link>
-        </div>
-      </header>
+      <WorkspacePageHeader
+        title="Listings"
+        description="Your pieces, their stock and their status."
+        actions={
+          <>
+            <Link href={publicSellerShopPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
+              View shop
+            </Link>
+            <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm">
+              New listing
+            </Link>
+          </>
+        }
+      />
 
       {filterCounts.all > 0 && (
         <ScrollFadeRow className="-mx-4 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">

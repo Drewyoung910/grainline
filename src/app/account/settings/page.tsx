@@ -11,6 +11,7 @@ import { isEmailDeliverySuppressed } from "@/lib/emailSuppression";
 import { isAlwaysOnInAppPreferenceKey, normalizeNotificationPreferences, type NotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
 import type { Metadata } from "next";
 import { sellerOwnerAccountSummary } from "@/lib/sellerProfileOwnerAccess";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = {
   title: "Account Settings",
@@ -78,12 +79,11 @@ export default async function AccountSettingsPage({
 
   return (
     <main className="mx-auto max-w-3xl space-y-8 p-6 md:p-8">
-      <header>
-        <h1 className="font-display page-title">Account settings</h1>
-        <p className="text-sm text-neutral-500 mt-1">
-          Manage notifications, sign-in security, and your account data in one place.
-        </p>
-        <ScrollFadeRow className="mt-5 overflow-x-auto pb-1">
+      <WorkspacePageHeader
+        title="Account settings"
+        description="Notifications, sign-in security and your account data."
+      >
+        <ScrollFadeRow className="overflow-x-auto pb-1">
           <SegmentedControl
             label="Account settings section"
             size="sm"
@@ -95,7 +95,7 @@ export default async function AccountSettingsPage({
             ]}
           />
         </ScrollFadeRow>
-      </header>
+      </WorkspacePageHeader>
 
       {section === "notifications" && (
         <>

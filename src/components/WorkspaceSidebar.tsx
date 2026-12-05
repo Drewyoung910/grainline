@@ -181,7 +181,7 @@ export default function WorkspaceSidebar({
       {/* Desktop: reserved space keeps the links still while the name loads. */}
       <aside
         aria-label={navLabel}
-        className="sticky top-[calc(var(--site-header-offset)+1.25rem)] hidden max-h-[calc(100dvh-var(--site-header-offset)-2.5rem)] overflow-y-auto overscroll-contain pb-6 pt-8 [scrollbar-width:none] lg:block [&::-webkit-scrollbar]:hidden"
+        className="sticky top-[var(--site-header-offset)] hidden max-h-[calc(100dvh-var(--site-header-offset))] overflow-y-auto overscroll-contain pb-6 pt-8 [scrollbar-width:none] lg:block [&::-webkit-scrollbar]:hidden"
       >
         <div className="flex min-h-[46px] items-center gap-3 px-1">
           {identity?.avatarUrl ? (

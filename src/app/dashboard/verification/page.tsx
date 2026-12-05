@@ -30,6 +30,7 @@ import {
   applyOwnerGuildMemberVerification,
 } from "@/lib/makerVerificationAccess";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -261,12 +262,10 @@ export default async function VerificationPage() {
 
   return (
     <main className="mx-auto max-w-2xl space-y-10 px-4 py-8 sm:px-8">
-      <div>
-        <h1 className="font-display page-title">Guild Verification Program</h1>
-        <p className="text-neutral-600 mt-1 text-sm">
-          Guild badges appear on your profile and listings to signal trust and performance to buyers.
-        </p>
-      </div>
+      <WorkspacePageHeader
+        title="Guild verification"
+        description="Guild badges appear on your profile and listings to signal trust and performance to buyers."
+      />
 
       {/* ── Section A: Guild Member ── */}
       <section className="space-y-4">

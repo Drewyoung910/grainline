@@ -44,6 +44,7 @@ import {
 import { listingOwnerSummaryRows } from "@/lib/listingOwnerAccess";
 import { expireOpenCheckoutSessionsForSeller } from "@/lib/checkoutSessionExpiry";
 import { sellerPublicListingCards } from "@/lib/sellerProfilePublicAccess";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 const inputClass =
   "w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm";
@@ -434,21 +435,20 @@ export default async function ProfilePage({
         </div>
       )}
 
-      <div className="flex items-center justify-between">
-        <h1 className="font-display page-title">Shop Profile</h1>
-        <Link
-          href={publicSellerPath(seller.id, seller.displayName)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn btn-secondary btn-sm"
-        >
-          View public profile
-        </Link>
-      </div>
-
-      <p className="text-sm text-neutral-600">
-        Photos and text below are kept when you press Save profile. FAQs and featured listings save right away.
-      </p>
+      <WorkspacePageHeader
+        title="Shop profile"
+        description="What buyers see on your shop page. Press Save profile to keep your changes; FAQs and featured listings save right away."
+        actions={
+          <Link
+            href={publicSellerPath(seller.id, seller.displayName)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-secondary btn-sm"
+          >
+            View public profile
+          </Link>
+        }
+      />
 
       <ActionForm
         action={updateSellerProfile}

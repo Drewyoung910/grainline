@@ -9,6 +9,7 @@ import { deleteOwnerSavedSearch, listOwnerSavedSearches } from "@/lib/savedSearc
 import { formatCurrencyCents, formatCurrencyMinorUnitAmount } from "@/lib/money";
 import { safeRateLimit, savedSearchRatelimit } from "@/lib/ratelimit";
 import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = {
   title: "Saved Searches",
@@ -77,20 +78,15 @@ export default async function AccountSavedSearchesPage() {
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display page-title text-neutral-900">Saved Searches</h1>
-          <p className="mt-1 text-sm text-neutral-500">
-            Revisit filters you saved from Browse.
-          </p>
-        </div>
-        <Link
-          href="/browse"
-          className="btn btn-primary btn-sm w-fit"
-        >
-          Browse listings
-        </Link>
-      </div>
+      <WorkspacePageHeader
+        title="Saved searches"
+        description="Revisit filters you saved from Browse."
+        actions={
+          <Link href="/browse" className="btn btn-secondary btn-sm">
+            Browse listings
+          </Link>
+        }
+      />
 
       {searches.length === 0 ? (
         <section className="card-section p-8 text-center">

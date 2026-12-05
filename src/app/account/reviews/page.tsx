@@ -8,6 +8,7 @@ import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { listingActorReviewContexts } from "@/lib/listingReviewHistoryAccess";
 import { ChevronRight } from "@/components/icons";
 import { ImageLightbox } from "@/components/ImageLightbox";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { title: "My Reviews", robots: { index: false, follow: false } };
 
@@ -54,10 +55,10 @@ export default async function MyReviewsPage({
 
   return (
     <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
-      <div className="mb-6">
-        <h1 className="font-display page-title text-neutral-900">My Reviews</h1>
-        <p className="text-sm text-neutral-500 mt-1">{totalReviews} review{totalReviews !== 1 ? "s" : ""}</p>
-      </div>
+      <WorkspacePageHeader
+        title="Reviews"
+        description={`${totalReviews} review${totalReviews !== 1 ? "s" : ""} you've written`}
+      />
 
       {reviews.length === 0 ? (
         <div className="text-center py-16">

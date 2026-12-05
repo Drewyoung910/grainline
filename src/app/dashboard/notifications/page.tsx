@@ -33,6 +33,7 @@ import {
 import type { NotificationType } from "@prisma/client";
 import LocalDate from "@/components/LocalDate";
 import NotificationPageLink from "@/components/NotificationPageLink";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 const PAGE_SIZE = 20;
 
@@ -111,17 +112,11 @@ export default async function NotificationsPage({
 
   return (
     <main className="max-w-2xl mx-auto p-8">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="font-display page-title">Notifications</h1>
-          {unreadCount > 0 && (
-            <p className="text-sm text-neutral-500 mt-0.5">{unreadCount} unread</p>
-          )}
-        </div>
-        {unreadCount > 0 && (
-          <MarkAllReadButton action={markAllRead} />
-        )}
-      </div>
+      <WorkspacePageHeader
+        title="Notifications"
+        description={unreadCount > 0 ? `${unreadCount} unread` : "You're all caught up."}
+        actions={unreadCount > 0 ? <MarkAllReadButton action={markAllRead} /> : undefined}
+      />
 
       {notifications.length === 0 ? (
         <div className="card-section p-10 text-center text-neutral-500 text-sm">

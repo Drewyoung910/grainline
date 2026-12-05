@@ -14,6 +14,7 @@ import {
 import { formatCommissionBudgetRange } from "@/lib/commissionBudget";
 import type { CommissionStatus } from "@prisma/client";
 import { ownerCommissionRequestPage } from "@/lib/commissionRequestAccess";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { title: "My Commission Requests", robots: { index: false, follow: false } };
 
@@ -59,18 +60,15 @@ export default async function MyCommissionsPage() {
 
   return (
     <main className="mx-auto max-w-3xl px-4 pb-16 pt-8 sm:px-6">
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display page-title text-neutral-900">My Commission Requests</h1>
-          <p className="mt-1 text-sm text-neutral-500">Track custom project requests and interested makers.</p>
-        </div>
-        <Link
-          href="/commission/new"
-          className="btn btn-sm btn-primary w-fit"
-        >
-          Post a Request
-        </Link>
-      </div>
+      <WorkspacePageHeader
+        title="Commission requests"
+        description="Custom pieces you've asked for and the makers who are interested."
+        actions={
+          <Link href="/commission/new" className="btn btn-sm btn-primary">
+            Post a request
+          </Link>
+        }
+      />
 
       {requests.length === 0 ? (
         <div className="card-section p-12 text-center">

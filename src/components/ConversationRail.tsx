@@ -181,6 +181,16 @@ export default function ConversationRail() {
           ))}
         </div>
       )}
+      {conversations !== null && failed && (
+        // Earlier results stay visible, but say they may not match the
+        // current search or tab.
+        <p role="status" className="mx-1 mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          Couldn&apos;t refresh this list.{" "}
+          <button type="button" onClick={() => void load()} className="font-medium underline underline-offset-2">
+            Try again
+          </button>
+        </p>
+      )}
       {conversations === null && failed && (
         <p role="status" className="px-2.5 py-3 text-sm text-neutral-600">
           Couldn&apos;t load your conversations. <Link href="/messages" className="underline underline-offset-2">Open the inbox</Link>

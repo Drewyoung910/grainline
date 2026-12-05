@@ -22,6 +22,7 @@ import {
   readBuyerOrderSummaryPage,
 } from "@/lib/orderParticipantReadAuthority";
 import { ChevronRight } from "@/components/icons";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -57,20 +58,15 @@ async function OrdersContent() {
 
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display page-title">My orders</h1>
-          <p className="text-sm text-neutral-600">
-            View purchases you’ve made on Grainline.
-          </p>
-        </div>
-        <Link
-          href="/browse"
-          className="btn btn-secondary btn-sm w-full shrink-0 justify-center text-center sm:w-auto"
-        >
-          Continue shopping
-        </Link>
-      </header>
+      <WorkspacePageHeader
+        title="Orders"
+        description="Everything you've bought on Grainline."
+        actions={
+          <Link href="/browse" className="btn btn-secondary btn-sm">
+            Continue shopping
+          </Link>
+        }
+      />
 
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">

@@ -9,6 +9,7 @@ import SaveBlogButton from "@/components/SaveBlogButton";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { FeedSkeleton } from "@/components/RouteSkeletons";
 import { ChevronRight } from "@/components/icons";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export default function FeedClient() {
   const [items, setItems] = useState<FeedItem[]>([]);
@@ -109,13 +110,16 @@ export default function FeedClient() {
 
   return (
     <div className="max-w-2xl pb-8">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="font-display page-title">Your Feed</h1>
-        <Link href="/account/following" className="group inline-flex items-center gap-1 text-sm text-neutral-500 hover:underline">
-          Manage following
-          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-        </Link>
-      </div>
+      <WorkspacePageHeader
+        title="Your feed"
+        description="New pieces, stories and shop updates from makers you follow."
+        actions={
+          <Link href="/account/following" className="group btn btn-secondary btn-sm inline-flex items-center gap-1">
+            Manage following
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+          </Link>
+        }
+      />
 
       {error && (
         <div

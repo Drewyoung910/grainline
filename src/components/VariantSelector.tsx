@@ -143,6 +143,10 @@ export default function VariantSelector({
   // The reminder only appears once the buyer has started choosing; on first
   // load nothing is wrong yet, and the buy buttons validate on click.
   const anySelected = groups.some((g) => selected[g.id]);
+  const missingNames = groups.filter((g) => !selected[g.id]).map((g) => g.name.toLowerCase());
+  const missingLabel = missingNames.length === 1
+    ? `Choose ${/^[aeiou]/.test(missingNames[0]) ? "an" : "a"} ${missingNames[0]} to continue`
+    : "Choose an option in each group to continue";
 
   return (
     <div className="min-w-0 space-y-4">
@@ -231,9 +235,11 @@ export default function VariantSelector({
         <p
           key={blockedAttemptCount}
           role={blockedAttemptCount > 0 ? "alert" : undefined}
-          className={`text-xs text-amber-800${blockedAttemptCount > 0 ? " hint-shake" : ""}`}
+          // A quiet reminder while choosing; it only turns to a warning
+          // after someone tries to buy without finishing.
+          className={`text-xs ${blockedAttemptCount > 0 ? "text-amber-800 hint-shake" : "text-neutral-500"}`}
         >
-          Please select all options to continue
+          {missingLabel}
         </p>
       )}
     </div>

@@ -51,6 +51,7 @@ import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { withDbUserContext } from "@/lib/dbUserContext";
 import { sellerOwnerFollowerCount } from "@/lib/sellerFollowAccess";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 const MAX_SELLER_SHIPPING_MONEY_CENTS = 500_000; // $5,000
 const MAX_DEFAULT_PACKAGE_DIMENSION_IN = 240;
@@ -306,10 +307,11 @@ export default async function SellerSettingsPage({
 
   return (
     <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-8">
-      <header>
-        <h1 className="font-display page-title">Shop settings</h1>
-        <p className="mt-1 text-sm text-neutral-500">Manage the practical side of your workshop without hunting through one long form.</p>
-        <ScrollFadeRow className="mt-5 overflow-x-auto pb-1">
+      <WorkspacePageHeader
+        title="Shop settings"
+        description="Payouts, shipping, notifications and shop updates."
+      >
+        <ScrollFadeRow className="overflow-x-auto pb-1">
           <SegmentedControl
             label="Shop settings section"
             size="sm"
@@ -323,7 +325,7 @@ export default async function SellerSettingsPage({
             ]}
           />
         </ScrollFadeRow>
-      </header>
+      </WorkspacePageHeader>
 
       {section === "operations" && (
         <>

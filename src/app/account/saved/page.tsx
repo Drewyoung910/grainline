@@ -22,6 +22,7 @@ import SavedManagementSection, {
   SavedManagementItem,
 } from "@/app/account/saved/SavedManagementSection";
 import { ChevronRight } from "@/components/icons";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = {
   title: "Saved",
@@ -71,7 +72,7 @@ export default async function SavedPage({
 
     return (
       <main className="max-w-7xl mx-auto px-4 py-8">
-        <h1 className="font-display page-title mb-6">Saved</h1>
+        <WorkspacePageHeader title="Saved" description="Pieces and stories you've kept for later." />
         <SavedManagementSection
           tab={tab}
           listingTotal={listingTotal}
@@ -132,7 +133,7 @@ export default async function SavedPage({
 
   return (
     <main className="max-w-7xl mx-auto px-4 py-8">
-      <h1 className="font-display page-title mb-6">Saved</h1>
+      <WorkspacePageHeader title="Saved" description="Pieces and stories you've kept for later." />
       <SavedManagementSection
         tab={tab}
         listingTotal={listingTotal}

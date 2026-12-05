@@ -141,7 +141,7 @@ export default function ListingPurchasePanel({
           <RollingAmount cents={totalPriceCents} currency={displayCurrency} />
           {/* Options change the price; they aren't a discount, so the base
               price is not crossed out like a sale. */}
-          {hasVariants && totalPriceCents !== basePriceCents && (
+          {hasVariants && variantSelectionComplete && totalPriceCents !== basePriceCents && (
             <span className="ml-2 text-sm font-normal text-neutral-500">
               with your options
             </span>

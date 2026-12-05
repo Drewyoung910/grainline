@@ -4,6 +4,7 @@ import { ensureUserForPage } from "@/lib/pageAuth";
 import { avatarInitials } from "@/lib/avatarInitials";
 import { getBlockedAccountsFor } from "@/lib/blocks";
 import { EyeOff } from "@/components/icons";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { title: "Blocked Users", robots: { index: false, follow: false } };
 
@@ -14,10 +15,10 @@ export default async function BlockedUsersPage() {
 
   return (
     <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
-      <div className="mb-6">
-        <h1 className="font-display page-title text-neutral-900">Blocked users</h1>
-        <p className="text-sm text-neutral-500 mt-1">{blocks.length} blocked user{blocks.length !== 1 ? "s" : ""}</p>
-      </div>
+      <WorkspacePageHeader
+        title="Blocked users"
+        description={`${blocks.length} blocked user${blocks.length !== 1 ? "s" : ""}`}
+      />
 
       {blocks.length === 0 ? (
         <div className="card-section flex flex-col items-center px-6 py-14 text-center">
