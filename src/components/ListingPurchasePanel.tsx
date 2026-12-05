@@ -139,9 +139,11 @@ export default function ListingPurchasePanel({
         <div className="min-w-0 text-3xl font-semibold">
           {/* Rolls to the new total when an option changes the price. */}
           <RollingAmount cents={totalPriceCents} currency={displayCurrency} />
+          {/* Options change the price; they aren't a discount, so the base
+              price is not crossed out like a sale. */}
           {hasVariants && totalPriceCents !== basePriceCents && (
-            <span className="text-base font-normal text-neutral-500 ml-2 line-through">
-              {formatCurrencyCents(basePriceCents, displayCurrency)}
+            <span className="ml-2 text-sm font-normal text-neutral-500">
+              with your options
             </span>
           )}
         </div>

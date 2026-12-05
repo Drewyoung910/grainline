@@ -139,7 +139,11 @@ export default async function FollowingPage({
                       <span>Since {new Date(createdAt).toLocaleDateString("en-US", { month: "short", year: "numeric" })}</span>
                     </div>
                     {/* Latest listing */}
-                    {s.latestListing ? (
+                    {s.latestListing && s.vacationMode ? (
+                      // A shop on vacation hides its listings; a link here
+                      // would only lead to a missing page.
+                      <p className="text-xs text-neutral-500 mt-2">Listings return when the shop reopens.</p>
+                    ) : s.latestListing ? (
                       <Link href={publicListingPath(s.latestListing.id, s.latestListing.title)} className="flex max-w-full items-center gap-2 mt-2 group w-fit">
                         {s.latestListing.photoUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element

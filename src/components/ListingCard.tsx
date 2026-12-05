@@ -41,11 +41,13 @@ type Props = {
   href?: string | null;
   // On the maker's own pages every card is theirs, so the maker row repeats.
   hideMaker?: boolean;
+  // A maker can't save their own piece, so the heart is left off.
+  hideFavorite?: boolean;
 };
 
 type PhotoState = "idle" | "pending" | "revealed";
 
-export default function ListingCard({ listing: l, initialSaved = false, href, hideMaker = false }: Props) {
+export default function ListingCard({ listing: l, initialSaved = false, href, hideMaker = false, hideFavorite = false }: Props) {
   const photoRef = useRef<HTMLDivElement>(null);
   const photoPendingRef = useRef(false);
   const [photoState, setPhotoState] = useState<PhotoState>("idle");
@@ -140,7 +142,7 @@ export default function ListingCard({ listing: l, initialSaved = false, href, hi
           photo
         )}
         {/* Heart — top right */}
-        <FavoriteButton listingId={l.id} initialSaved={initialSaved} />
+        {!hideFavorite && <FavoriteButton listingId={l.id} initialSaved={initialSaved} />}
       </div>
 
       {/* Metadata area */}

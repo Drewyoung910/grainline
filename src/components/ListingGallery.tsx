@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useLayoutEffect, useRef, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import Image from "next/image";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
 import { createPortal } from "react-dom";
 import { isPageZoomed, useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { ChevronLeft, ChevronRight } from "@/components/icons";
@@ -371,7 +372,7 @@ export default function ListingGallery({
 
       {/* Thumbnails */}
       {photos.length > 1 && (
-        <div ref={thumbnailListRef} className="scrollbar-hidden relative mt-2 flex gap-2 overflow-x-auto pb-1">
+        <ScrollFadeRow scrollRef={thumbnailListRef as MutableRefObject<HTMLDivElement | null>} directChildren className="relative mt-2 flex gap-2 overflow-x-auto pb-1">
           {thumbnailIndicator && (
             <span
               aria-hidden="true"
@@ -409,7 +410,7 @@ export default function ListingGallery({
               />
             </button>
           ))}
-        </div>
+        </ScrollFadeRow>
       )}
 
       {/* Lightbox. On body, so the sticky gallery column cannot trap it

@@ -615,7 +615,7 @@ async function SellerPublicContent({
                     <ul className="flex gap-4 pb-4 sm:grid sm:max-w-5xl sm:grid-cols-2 sm:gap-5 sm:pb-0 lg:grid-cols-3">
                       {fallbackFeatured.slice(0, 3).map((listing) => (
                         <ClickTracker key={listing.id} listingId={listing.id} className="w-[220px] flex-none snap-start sm:w-auto">
-                          <ListingCard listing={wrap(listing)} initialSaved={savedSet.has(listing.id)} variant="grid" hideMaker />
+                          <ListingCard listing={wrap(listing)} initialSaved={savedSet.has(listing.id)} variant="grid" hideMaker hideFavorite={isOwner} />
                         </ClickTracker>
                       ))}
                     </ul>
@@ -687,6 +687,7 @@ async function SellerPublicContent({
                         initialSaved={savedSet.has(l.id)}
                         variant="grid"
                         hideMaker
+                        hideFavorite={isOwner}
                       />
                     </ClickTracker>
                   ))}

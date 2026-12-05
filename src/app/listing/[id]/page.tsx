@@ -531,7 +531,7 @@ export default async function ListingPage({
           <ListingGallery
             photos={listing.photos}
             title={listing.title}
-            saveControl={<FavoriteButton listingId={listingId} initialSaved={isFavorited} />}
+            saveControl={isOwnListing ? null : <FavoriteButton listingId={listingId} initialSaved={isFavorited} />}
           />
         </div>
 
@@ -909,7 +909,7 @@ export default async function ListingPage({
                       <div className="w-full h-full bg-neutral-200" />
                     )}
                   </Link>
-                  <FavoriteButton listingId={ml.id} initialSaved={moreFromSavedIds.has(ml.id)} />
+                  {!isOwnListing && <FavoriteButton listingId={ml.id} initialSaved={moreFromSavedIds.has(ml.id)} />}
                 </div>
                 <Link href={publicListingPath(ml.id, ml.title)} className="block">
                   <p className="mt-2 text-sm font-medium text-neutral-900 line-clamp-1">{ml.title}</p>

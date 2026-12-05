@@ -455,6 +455,7 @@ export default async function SellerShopPage({
                     initialSaved={savedSet.has(l.id)}
                     variant="grid"
                     hideMaker
+                    hideFavorite={isOwner}
                     href={
                       isOwner && l.status === "DRAFT"
                         ? `${publicListingPath(l.id, l.title)}?preview=1`

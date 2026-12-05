@@ -495,6 +495,10 @@ function CartPage() {
     Set<string>
   >(() => new Set());
   const [creatingSession, setCreatingSession] = React.useState(false);
+  // Bumped when checkout starts and whenever the buyer goes back to change
+  // the address or rates, so a checkout still being prepared for the old
+  // details is cancelled instead of opening payment.
+  const checkoutAttemptRef = React.useRef(0);
   const [rollingBackCheckout, setRollingBackCheckout] = React.useState(false);
   const [resumingCheckout, setResumingCheckout] = React.useState(false);
   const clientSecretsRef = React.useRef<ClientSecretEntry[]>([]);
@@ -1676,6 +1680,8 @@ function CartPage() {
     setCreatingSession(true);
     clearCompletedCheckoutSessions();
     setError(null);
+    const attempt = checkoutAttemptRef.current + 1;
+    checkoutAttemptRef.current = attempt;
 
     const secrets: ClientSecretEntry[] = [];
     const openedSessionIds: string[] = [];
@@ -1733,6 +1739,11 @@ function CartPage() {
         });
       }
 
+      if (attempt !== checkoutAttemptRef.current) {
+        // The buyer went back while this was being prepared.
+        if (openedSessionIds.length > 0) void rollbackCheckoutSessions(openedSessionIds);
+        return;
+      }
       setClientSecrets(secrets);
       setCurrentPaymentIndex(0);
       setStep("payment");
@@ -2062,13 +2073,16 @@ function CartPage() {
               {shippingAddress.postalCode}
             </p>
             <button
+              type="button"
+              disabled={creatingSession}
               onClick={() => {
+                checkoutAttemptRef.current += 1;
                 setSelectedRates({});
                 clearCartSessionStorage();
                 setStep("address");
                 router.push("/cart?step=address", { scroll: false });
               }}
-              className="text-sm text-neutral-500 hover:text-neutral-700 whitespace-nowrap flex-shrink-0"
+              className="text-sm text-neutral-500 hover:text-neutral-700 whitespace-nowrap flex-shrink-0 disabled:cursor-wait disabled:opacity-50"
             >
               Change
             </button>
@@ -2183,13 +2197,16 @@ function CartPage() {
               </button>
 
               <button
+                type="button"
+                disabled={creatingSession}
                 onClick={() => {
+                  checkoutAttemptRef.current += 1;
                   setSelectedRates({});
                   clearCartSessionStorage();
                   setStep("address");
                   router.push("/cart?step=address", { scroll: false });
                 }}
-                className="w-full text-sm text-neutral-500 hover:text-neutral-700"
+                className="w-full text-sm text-neutral-500 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50"
               >
                 ← Back to address
               </button>
