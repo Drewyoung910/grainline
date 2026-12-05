@@ -603,8 +603,11 @@ export default async function ListingPage({
                 <CustomOrderRequestForm
                   sellerUserId={sellerUserId!}
                   sellerName={sellerName}
-                  listingId={listingId}
-                  listingTitle={listing.title}
+                  // The request can only point at a piece that's on sale and
+                  // public; for a sold-out or private piece it is sent
+                  // without that link instead of being refused.
+                  listingId={listing.status === "ACTIVE" && !listing.isPrivate ? listingId : undefined}
+                  listingTitle={listing.status === "ACTIVE" && !listing.isPrivate ? listing.title : undefined}
                   triggerLabel="Request Something Similar"
                   triggerClassName="btn btn-sm btn-secondary"
                 />

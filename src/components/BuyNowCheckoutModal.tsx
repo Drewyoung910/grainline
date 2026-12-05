@@ -90,6 +90,9 @@ export default function BuyNowCheckoutModal({
   );
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  // Set when the payment form is an earlier checkout for this piece, which
+  // may have been started with different options than the ones on screen.
+  const [resumedEarlierSession, setResumedEarlierSession] = useState(false);
   const [giftNote, setGiftNote] = useState("");
   const [giftWrapping, setGiftWrapping] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
@@ -139,6 +142,7 @@ export default function BuyNowCheckoutModal({
 
       setClientSecret(null);
       setSessionId(null);
+      setResumedEarlierSession(false);
       setProcessingSessionId(null);
       setSelectedRate(null);
       setCreatingSession(false);
@@ -256,6 +260,7 @@ export default function BuyNowCheckoutModal({
           sessionIdRef.current = data.sessionId;
           setClientSecret(data.clientSecret);
           setSessionId(data.sessionId);
+          setResumedEarlierSession(true);
           setStep("payment");
           return;
         }
@@ -421,8 +426,12 @@ export default function BuyNowCheckoutModal({
                 {listingTitle}
               </p>
               <p className="text-xs text-neutral-500">
-                {formatCurrencyCents(priceCents, displayCurrency)}
-                {quantity > 1 && ` × ${quantity}`}
+                {resumedEarlierSession && step === "payment"
+                  ? "Your earlier checkout"
+                  : <>
+                      {formatCurrencyCents(priceCents, displayCurrency)}
+                      {quantity > 1 && ` × ${quantity}`}
+                    </>}
               </p>
             </div>
           </div>
@@ -624,6 +633,14 @@ export default function BuyNowCheckoutModal({
             step === "payment" &&
             clientSecret &&
             sessionId && (
+              <>
+              {resumedEarlierSession && (
+                <p role="status" className="mb-3 rounded-xl bg-[#F7F5F0] px-3 py-2.5 text-sm text-neutral-700 ring-1 ring-stone-200/70">
+                  You already started checking out this piece. This is that
+                  checkout, with the options you chose then. To change them,
+                  close this and let it expire, or finish it here.
+                </p>
+              )}
               <EmbeddedCheckoutPanel
                 clientSecret={clientSecret}
                 sellerName={sellerName}
@@ -637,6 +654,7 @@ export default function BuyNowCheckoutModal({
                   router.replace(`/checkout/success?session_id=${sessionId}`);
                 }}
               />
+              </>
             )}
 
           {!resumingSession && step === "payment" && processingSessionId && (

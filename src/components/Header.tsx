@@ -153,6 +153,7 @@ export default function Header() {
   const notifCountAbortRef = React.useRef<AbortController | null>(null);
   const loadAllRequestRef = React.useRef(0);
   const loadAllAbortRef = React.useRef<AbortController | null>(null);
+  const accountLoadFailedRef = React.useRef(false);
 
   // Animated close: play the pop-out animation, then unmount. All user
   // close paths (X, backdrop, Escape, link taps) go through closeDrawer so
@@ -406,8 +407,12 @@ export default function Header() {
       if (requestId !== loadAllRequestRef.current || controller.signal.aborted) return;
       if (!res.ok) {
         showSignedOutState();
+        // A server hiccup, not a sign-out: try again when the tab regains
+        // focus or the connection returns.
+        if (res.status >= 500) accountLoadFailedRef.current = true;
         return;
       }
+      accountLoadFailedRef.current = false;
       const data = await res.json().catch(() => ({ role: null, hasSeller: false }));
       if (requestId !== loadAllRequestRef.current || controller.signal.aborted) return;
       // Every account has a role; a null role means the server saw no
@@ -430,6 +435,7 @@ export default function Header() {
       if (requestId !== loadAllRequestRef.current) return;
       setRole(null);
       setHasSeller(false);
+      accountLoadFailedRef.current = true;
     } finally {
       if (loadAllAbortRef.current === controller) {
         loadAllAbortRef.current = null;
@@ -439,6 +445,20 @@ export default function Header() {
 
   React.useEffect(() => {
     loadAll();
+  }, [loadAll]);
+
+  // A failed account load would otherwise hide Workshop and Admin links
+  // until a full reload; retry when the tab is used again or comes online.
+  React.useEffect(() => {
+    const retry = () => {
+      if (accountLoadFailedRef.current) void loadAll();
+    };
+    window.addEventListener("focus", retry);
+    window.addEventListener("online", retry);
+    return () => {
+      window.removeEventListener("focus", retry);
+      window.removeEventListener("online", retry);
+    };
   }, [loadAll]);
 
   React.useEffect(() => {

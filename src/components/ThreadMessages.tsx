@@ -209,6 +209,7 @@ export default function ThreadMessages({
   const [msgs, setMsgs] = React.useState<Msg[]>(initial || []);
   const [streamError, setStreamError] = React.useState<string | null>(null);
   const [hasMoreBefore, setHasMoreBefore] = React.useState(initialHasMoreBefore);
+  const [earlierFailed, setEarlierFailed] = React.useState(false);
   const [loadingEarlier, setLoadingEarlier] = React.useState(false);
   const boxRef = React.useRef<HTMLDivElement | null>(null);
   const lastCursorRef = React.useRef<ClientMessageCursor | null>(
@@ -353,13 +354,17 @@ export default function ThreadMessages({
     if (!cursor) return;
 
     setLoadingEarlier(true);
+    setEarlierFailed(false);
     const box = boxRef.current;
     const previousHeight = box?.scrollHeight ?? 0;
     try {
       const url = new URL(`/api/messages/${convoId}/list`, window.location.origin);
       appendCursorParams(url, cursor, "before");
       const response = await fetch(url.toString(), { cache: "no-store" });
-      if (!response.ok) return;
+      if (!response.ok) {
+        setEarlierFailed(true);
+        return;
+      }
       const data = await response.json();
       const earlier: Msg[] = Array.isArray(data?.messages) ? data.messages : [];
       setHasMoreBefore(data?.hasMoreBefore === true);
@@ -370,6 +375,8 @@ export default function ThreadMessages({
           if (currentBox) currentBox.scrollTop += currentBox.scrollHeight - previousHeight;
         });
       }
+    } catch {
+      setEarlierFailed(true);
     } finally {
       setLoadingEarlier(false);
     }
@@ -478,6 +485,16 @@ export default function ThreadMessages({
           const messages = parseThreadMessagesEvent(ev.data);
           if (messages) apply(messages);
         };
+        // The server reports when it can't read new messages for a while,
+        // and when it can again.
+        es.addEventListener("degraded", () => {
+          if (closed || eventSource !== es) return;
+          setStreamError("New messages may be delayed. They'll appear when the connection recovers, or refresh the page.");
+        });
+        es.addEventListener("recovered", () => {
+          if (closed || eventSource !== es) return;
+          setStreamError(null);
+        });
         es.addEventListener("reconnect", () => {
           if (closed || eventSource !== es) return;
           es.close();
@@ -570,7 +587,7 @@ export default function ThreadMessages({
             disabled={loadingEarlier}
             className="btn btn-sm btn-secondary"
           >
-            {loadingEarlier ? "Loading earlier messages…" : "Load earlier messages"}
+            {loadingEarlier ? "Loading earlier messages…" : earlierFailed ? "Couldn't load. Try again" : "Load earlier messages"}
           </button>
         </div>
       )}

@@ -11,7 +11,9 @@ import { browseSortLabel, visibleBrowseSortOptions } from "@/lib/browseSortOptio
 export default function SortMenu() {
   const searchParams = useSearchParams();
   const q = searchParams.get("q") ?? "";
-  const currentSort = searchParams.get("sort") ?? (q ? "relevant" : "newest");
+  // Without a search the server sorts "relevant" as newest, so show that.
+  const requestedSort = searchParams.get("sort") ?? (q ? "relevant" : "newest");
+  const currentSort = requestedSort === "relevant" && !q ? "newest" : requestedSort;
   // "Most relevant" is offered with a search, and stays labelled (and
   // ticked) when the URL already asks for it without one.
   const options = visibleBrowseSortOptions(q, currentSort);

@@ -142,7 +142,9 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   const currentRating = searchParams.get("rating") ?? "";
   const currentMin = searchParams.get("min") ?? "";
   const currentMax = searchParams.get("max") ?? "";
-  const currentSort = searchParams.get("sort") ?? (q ? "relevant" : "newest");
+  // Without a search the server sorts "relevant" as newest, so show that.
+  const requestedSort = searchParams.get("sort") ?? (q ? "relevant" : "newest");
+  const currentSort = requestedSort === "relevant" && !q ? "newest" : requestedSort;
   const currentRadius = searchParams.get("radius") ?? "";
   const [draftCategory, setDraftCategory] = React.useState(currentCategory);
   const [draftType, setDraftType] = React.useState(currentType);
