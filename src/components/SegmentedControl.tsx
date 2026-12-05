@@ -127,12 +127,12 @@ export default function SegmentedControl({
       aria-label={labelledBy ? undefined : label}
       aria-labelledby={labelledBy}
       onKeyDown={linkMode ? undefined : onKeyDown}
-      className={`relative ${fullWidth ? "grid w-full grid-flow-col auto-cols-auto" : "inline-grid grid-flow-col auto-cols-auto"} rounded-full bg-[#EFEAE0] p-1 ${className}`}
+      className={`relative ${fullWidth ? "grid w-full grid-flow-col auto-cols-auto" : "inline-grid grid-flow-col auto-cols-auto"} rounded-full bg-[#EAE4D9] p-1 ring-1 ring-inset ring-[#2C1F1A]/[0.07] ${className}`}
     >
       {thumb && (
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute bottom-1 left-0 top-1 rounded-full bg-white shadow-[0_2px_8px_-3px_rgba(0,0,0,0.25)] ${
+          className={`pointer-events-none absolute bottom-1 left-0 top-1 rounded-full bg-white shadow-[0_1px_2px_rgba(44,31,26,0.14),0_4px_12px_-5px_rgba(44,31,26,0.35)] ${
             thumb.animate
               ? "transition-[translate,width] duration-[420ms] ease-[cubic-bezier(0.34,1.2,0.64,1)] motion-reduce:transition-none"
               : ""
@@ -144,11 +144,11 @@ export default function SegmentedControl({
         const selected = option.value === activeValue;
         // Before the thumb is measured (first paint), the chosen option
         // carries the white fill itself so nothing flashes.
-        const fallbackFill = selected && !thumb ? " bg-white shadow-[0_2px_8px_-3px_rgba(0,0,0,0.25)]" : "";
+        const fallbackFill = selected && !thumb ? " bg-white shadow-[0_1px_2px_rgba(44,31,26,0.14),0_4px_12px_-5px_rgba(44,31,26,0.35)]" : "";
         const optionClass = `relative z-[1] inline-flex ${height} items-center justify-center ${
           fullWidth ? "rounded-full px-2.5 text-center leading-[1.15]" : "whitespace-nowrap rounded-full px-3"
         } ${text} font-medium transition-colors duration-300 focus-visible:outline-offset-[-2px] ${
-          selected ? "text-neutral-900" : "text-neutral-600 hover:text-neutral-900"
+          selected ? "text-[#2C1F1A]" : "text-neutral-600 hover:text-neutral-900"
         }${fallbackFill}`;
         const setRef = (element: HTMLElement | null) => {
           if (element) optionRefs.current.set(option.value, element);

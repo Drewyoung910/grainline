@@ -30,6 +30,7 @@ import {
   type ListingOwnerCatalogSort,
 } from "@/lib/listingOwnerCatalogAccess";
 import { ChevronRight } from "@/components/icons";
+import { avatarInitials } from "@/lib/avatarInitials";
 
 const PAGE_SIZE = 20;
 
@@ -245,7 +246,7 @@ export default async function SellerShopPage({
     <main className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
       {/* ── Vacation notice ──────────────────────────────────────────── */}
       {seller.vacationMode && (
-        <div className="mb-6 border border-amber-300 bg-amber-50 px-5 py-4">
+        <div className="mb-6 rounded-2xl bg-amber-50 px-5 py-4 ring-1 ring-amber-200">
           <p className="font-medium text-amber-900">This maker is currently on vacation and not accepting new orders.</p>
           {seller.vacationReturnDate && (
             <p className="text-amber-800 text-sm mt-0.5">
@@ -272,13 +273,15 @@ export default async function SellerShopPage({
             className="h-10 w-10 shrink-0 rounded-full object-cover"
           />
         ) : (
-          <div className="h-10 w-10 rounded-full bg-neutral-200 shrink-0" />
+          <div aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EFEAE0] text-xs font-semibold text-neutral-700">
+            {avatarInitials(seller.displayName ?? "", "S")}
+          </div>
         )}
 
         <div className="flex-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="font-display text-2xl font-semibold sm:text-3xl">
-              {seller.displayName ? `${seller.displayName}'s Shop` : "Shop"}
+              {seller.displayName ? `${seller.displayName}` : "Shop"}
             </h1>
             {/* Badge labels move as a whole rather than breaking word by word. */}
             <span className="inline-flex flex-wrap items-center gap-2 whitespace-nowrap">
@@ -306,9 +309,10 @@ export default async function SellerShopPage({
           )}
           <Link
             href={publicSellerPath(seller.id, seller.displayName)}
-            className="text-sm text-neutral-600 underline"
+            className="group inline-flex items-center gap-1 text-sm font-medium text-neutral-700 underline-offset-4 hover:text-neutral-950 hover:underline"
           >
-            ← Back to profile
+            About this maker
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         </div>
       </div>

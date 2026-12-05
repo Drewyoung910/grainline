@@ -1,6 +1,7 @@
 // src/app/dashboard/blog/page.tsx
 import { redirect } from "next/navigation";
 import Link from "next/link";
+import { Plus } from "@/components/icons";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
@@ -148,16 +149,17 @@ async function DashboardBlogContent({
       )}
       <div className="flex items-center justify-between mb-8">
         <div>
-          <h1 className="font-display page-title">My Blog Posts</h1>
+          <h1 className="font-display page-title">My blog posts</h1>
           <p className="text-neutral-500 text-sm mt-0.5">
             {me.role === "EMPLOYEE" || me.role === "ADMIN" ? "Staff posts" : "Your maker posts"}
           </p>
         </div>
         <Link
           href="/dashboard/blog/new"
-          className="btn btn-primary btn-sm"
+          className="btn btn-primary btn-sm gap-1.5"
         >
-          + New Post
+          <Plus size={16} />
+          New post
         </Link>
       </div>
 
@@ -214,7 +216,7 @@ async function DashboardBlogContent({
                     <BlogStatusButton
                       confirm="Unarchive this post?"
                       pendingLabel="Unarchiving…"
-                      className="btn btn-secondary btn-sm text-amber-800 pointer-coarse:min-h-11"
+                      className="btn btn-secondary btn-sm justify-center pointer-coarse:min-h-11"
                     >
                       Unarchive
                     </BlogStatusButton>
@@ -224,7 +226,7 @@ async function DashboardBlogContent({
                     <BlogStatusButton
                       confirm="Archive this post?"
                       pendingLabel="Archiving…"
-                      className="btn btn-secondary btn-sm text-amber-800 pointer-coarse:min-h-11"
+                      className="btn btn-secondary btn-sm justify-center pointer-coarse:min-h-11"
                     >
                       Archive
                     </BlogStatusButton>

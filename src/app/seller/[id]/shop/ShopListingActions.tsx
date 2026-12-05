@@ -17,14 +17,12 @@ interface Props {
 }
 
 // 32px on mouse/trackpad, 44px touch targets on coarse pointers.
-const SHOP_ACTION_CLASS =
-  "inline-flex min-h-8 items-center rounded-md border border-neutral-200 bg-white px-3 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 pointer-coarse:min-h-11";
-const SHOP_WARNING_ACTION_CLASS =
-  "inline-flex min-h-8 items-center rounded-md border border-amber-200 bg-white px-3 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50 disabled:opacity-50 pointer-coarse:min-h-11";
-const SHOP_SUCCESS_ACTION_CLASS =
-  "inline-flex min-h-8 items-center rounded-md border border-green-200 bg-white px-3 py-1 text-xs font-medium text-green-700 hover:bg-green-50 disabled:opacity-50 pointer-coarse:min-h-11";
-const SHOP_DANGER_ACTION_CLASS =
-  "inline-flex min-h-8 items-center rounded-md border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 pointer-coarse:min-h-11";
+const SHOP_ACTION_BASE =
+  "inline-flex min-h-8 items-center rounded-full border px-3 text-xs font-medium transition-colors disabled:opacity-50 pointer-coarse:min-h-11";
+const SHOP_ACTION_CLASS = `${SHOP_ACTION_BASE} border-stone-300 bg-white text-neutral-800 hover:border-neutral-500`;
+const SHOP_WARNING_ACTION_CLASS = SHOP_ACTION_CLASS;
+const SHOP_SUCCESS_ACTION_CLASS = `${SHOP_ACTION_BASE} border-transparent bg-[#2C1F1A] text-[#FBF8F3] hover:bg-[#3A2A24]`;
+const SHOP_DANGER_ACTION_CLASS = `${SHOP_ACTION_BASE} border-stone-300 bg-white text-red-700 hover:border-red-300 hover:bg-red-50`;
 
 export default function ShopListingActions({ listingId, status }: Props) {
   const [isPending, startTransition] = React.useTransition();

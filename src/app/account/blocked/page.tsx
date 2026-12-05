@@ -1,4 +1,3 @@
-import Link from "next/link";
 import type { Metadata } from "next";
 import { unblockUser } from "./actions";
 import { ensureUserForPage } from "@/lib/pageAuth";
@@ -16,25 +15,22 @@ export default async function BlockedUsersPage() {
   return (
     <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
       <div className="mb-6">
-        <h1 className="font-display page-title text-neutral-900">Blocked Users</h1>
+        <h1 className="font-display page-title text-neutral-900">Blocked users</h1>
         <p className="text-sm text-neutral-500 mt-1">{blocks.length} blocked user{blocks.length !== 1 ? "s" : ""}</p>
       </div>
 
       {blocks.length === 0 ? (
-        <div className="card-section mx-auto max-w-xl px-6 py-10 text-center sm:px-10">
-          <span className="mx-auto inline-flex size-12 items-center justify-center rounded-full bg-[#EFEAE0] text-neutral-600">
+        <div className="card-section flex flex-col items-center px-6 py-14 text-center">
+          <span className="inline-flex size-12 items-center justify-center rounded-full bg-[#EFEAE0] text-[#2C1F1A]">
             <EyeOff size={21} />
           </span>
-          <h2 className="mt-4 font-display text-xl font-semibold text-neutral-900">No blocked accounts</h2>
-          <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-neutral-600">
-            Accounts you block will appear here, where you can review or unblock them at any time.
+          <h2 className="mt-4 font-display text-2xl text-neutral-900">You haven&apos;t blocked anyone</h2>
+          <p className="mt-2 max-w-md text-sm leading-6 text-neutral-600">
+            If you block someone from their shop, a listing or a conversation, they show up here and you can unblock them any time.
           </p>
-          <Link href="/browse" className="btn btn-secondary btn-sm mt-5">
-            Browse Grainline
-          </Link>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {blocks.map((b) => {
             const avatar = b.sellerAvatarImageUrl ?? b.imageUrl;
             const name = b.sellerDisplayName ?? b.name ?? "User";
@@ -42,7 +38,7 @@ export default async function BlockedUsersPage() {
 
             return (
               <div key={b.blockId} className="card-section p-4 flex gap-4 items-center">
-                <div className="h-10 w-10 shrink-0 rounded-full bg-neutral-200 overflow-hidden flex items-center justify-center">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFEAE0]">
                   {avatar ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={avatar} alt={name} className="h-full w-full object-cover" />

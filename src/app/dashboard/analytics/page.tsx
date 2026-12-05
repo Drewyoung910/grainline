@@ -8,8 +8,8 @@ import { publicListingPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { clampTooltipCenter } from "./chartLayout";
-import ScrollFadeRow from "@/components/ScrollFadeRow";
 import SegmentedControl from "@/components/SegmentedControl";
+import PillSelect from "@/components/PillSelect";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -437,7 +437,7 @@ function LineChartSection({
               width={CW + 36}
               height={CH + 28}
               fill="transparent"
-              className="outline-none focus-visible:stroke-[#2C1F1A] focus-visible:stroke-2"
+              className="outline-none focus:outline-none focus-visible:stroke-[#2C1F1A]/40 focus-visible:stroke-[1.5] [stroke-dasharray:4_4]"
               style={{ cursor: "crosshair", touchAction: "none" }}
               role="slider"
               tabIndex={0}
@@ -451,6 +451,10 @@ function LineChartSection({
                   ? `${points[activeIdx].label}: ${formatValue(points[activeIdx].value)}`
                   : "Use the arrow keys to inspect the chart"
               }
+              // A mouse or finger never focuses the chart, so no focus ring
+              // (Safari draws a blue box) stays behind after a click. Tab
+              // still focuses it for keyboard inspection.
+              onMouseDown={(event) => event.preventDefault()}
               onPointerDown={(event) => {
                 draggingRef.current = true;
                 event.currentTarget.setPointerCapture(event.pointerId);
@@ -646,20 +650,17 @@ export default function AnalyticsPage() {
   return (
     <main className="max-w-7xl mx-auto p-4 md:p-8 space-y-10">
       {/* ── Header ── */}
-      <header>
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <h1 className="font-display page-title">Analytics</h1>
+        {/* One compact range menu instead of a strip of nine pills. */}
+        <PillSelect
+          label="Date range"
+          value={range}
+          options={RANGE_OPTIONS.map((option) => ({ value: option.key, label: option.label }))}
+          onChange={(value) => setRange(value as RangeKey)}
+          className="pb-1"
+        />
 
-        {/* Range selector */}
-        <ScrollFadeRow className="mt-4 overflow-x-auto pb-1">
-          <SegmentedControl
-            label="Analytics date range"
-            size="sm"
-            className="shrink-0"
-            options={RANGE_OPTIONS.map((option) => ({ value: option.key, label: option.label }))}
-            value={range}
-            onChange={(value) => setRange(value as RangeKey)}
-          />
-        </ScrollFadeRow>
       </header>
 
       {error && (
