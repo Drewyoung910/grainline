@@ -90,7 +90,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const footerMetros = await getFooterMetros().catch(() => []);
 
   return (
-    <html lang="en" className={`${geist.variable} ${newsreader.variable} bg-[#F7F5F0]`}>
+    <html lang="en" className={`${geist.variable} ${newsreader.variable} bg-[#EFEAE0]`}>
       <body className="min-h-[100dvh] flex flex-col bg-[#F7F5F0] text-neutral-900">
         <a href="#main-content" className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-2 focus-visible:left-2 focus-visible:z-[9999] focus-visible:bg-[#2C1F1A] focus-visible:text-white focus-visible:px-4 focus-visible:py-2 focus-visible:rounded-md focus-visible:text-sm">
           Skip to content

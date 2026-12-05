@@ -217,6 +217,7 @@ export default async function BrowseMetroCategoryPage({
         <LocationBrowseSortSelect
           basePath={`/browse/${metroSlug}/${category.toLowerCase()}`}
           currentSort={sort}
+          filtersHref={`/browse?category=${categoryKey}&lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`}
         />
       </div>
 

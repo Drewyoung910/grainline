@@ -27,7 +27,15 @@
    made the site look white sitewide — do NOT bring it back. */
 :root { color-scheme: light; }
 @layer base {
-  html, body {
+  /* The canvas (html) carries the footer's darker cream: it is what Safari
+     shows when the page bounces past either end and what its floating bottom
+     toolbar sits over at the end of a page, so the very bottom always matches
+     the footer. The body paints the normal page cream over the full viewport. */
+  html {
+    background: #EFEAE0;
+    color: #111827; /* neutral-900 */
+  }
+  body {
     background: #F7F5F0;
     color: #111827; /* neutral-900 */
   }
