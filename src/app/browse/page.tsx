@@ -414,29 +414,31 @@ async function BrowseContent({
       : appliedMaxLabel
         ? `Under ${appliedMaxLabel}`
         : "";
-  const activeFilterChips: Array<{ key: string; label: string; href: string }> = [
+  const activeFilterChips: Array<{ key: string; label: string; href: string; removeKeys: string[]; removeTag?: string }> = [
     ...(categoryFilter
-      ? [{ key: "category", label: CATEGORY_LABELS[categoryFilter] ?? categoryFilter, href: browseHrefWithout(["category"]) }]
+      ? [{ key: "category", label: CATEGORY_LABELS[categoryFilter] ?? categoryFilter, href: browseHrefWithout(["category"]), removeKeys: ["category"] }]
       : []),
     ...(typeFilter
-      ? [{ key: "type", label: typeFilter === ListingType.IN_STOCK ? "In stock" : "Made to order", href: browseHrefWithout(["type", "ships"]) }]
+      ? [{ key: "type", label: typeFilter === ListingType.IN_STOCK ? "In stock" : "Made to order", href: browseHrefWithout(["type", "ships"]), removeKeys: ["type", "ships"] }]
       : []),
     ...(shipsFilter
-      ? [{ key: "ships", label: `Ships within ${shipsFilter} days`, href: browseHrefWithout(["ships"]) }]
+      ? [{ key: "ships", label: `Ships within ${shipsFilter} days`, href: browseHrefWithout(["ships"]), removeKeys: ["ships"] }]
       : []),
     ...(ratingFilter
-      ? [{ key: "rating", label: `${ratingFilter}+ stars`, href: browseHrefWithout(["rating"]) }]
+      ? [{ key: "rating", label: `${ratingFilter}+ stars`, href: browseHrefWithout(["rating"]), removeKeys: ["rating"] }]
       : []),
     ...(hasLocationFilter
-      ? [{ key: "location", label: `Within ${radiusFilter} mi`, href: browseHrefWithout(["lat", "lng", "radius"]) }]
+      ? [{ key: "location", label: `Within ${radiusFilter} mi`, href: browseHrefWithout(["lat", "lng", "radius"]), removeKeys: ["lat", "lng", "radius"] }]
       : []),
     ...(priceChipLabel
-      ? [{ key: "price", label: priceChipLabel, href: browseHrefWithout(["min", "max"]) }]
+      ? [{ key: "price", label: priceChipLabel, href: browseHrefWithout(["min", "max"]), removeKeys: ["min", "max"] }]
       : []),
     ...selectedTags.map((tag) => ({
       key: `tag:${tag}`,
       label: humanizeSearchTag(tag),
       href: browseHrefWithout([], tag),
+      removeKeys: [] as string[],
+      removeTag: tag,
     })),
   ];
   const clearFiltersHref = browseHrefWithout(
@@ -445,7 +447,7 @@ async function BrowseContent({
   const activeFiltersRow = activeFilterChips.length > 0 && (
     <div role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
       {activeFilterChips.map((chip) => (
-        <FilterChipLink key={chip.key} href={chip.href} label={chip.label} />
+        <FilterChipLink key={chip.key} href={chip.href} label={chip.label} removeKeys={chip.removeKeys} removeTag={chip.removeTag} />
       ))}
       {activeFilterChips.length > 1 && (
         <Link

@@ -50,12 +50,17 @@ export default function MakerMapCard({
 }) {
   const cardRef = React.useRef<HTMLDivElement>(null);
   const [data, setData] = React.useState<MakerMapCardData | "error" | null>(
-    () => cache.get(sellerId) ?? null
+    () => {
+      const cached = cache.get(sellerId);
+      return cached && cached !== "error" ? cached : null;
+    }
   );
 
   React.useEffect(() => {
     const cached = cache.get(sellerId);
-    if (cached) {
+    // Only successful answers are reused; a failure retries the next time
+    // this maker's card opens.
+    if (cached && cached !== "error") {
       setData(cached);
       return;
     }
@@ -71,7 +76,8 @@ export default function MakerMapCard({
           result !== "error" && result && typeof result.id === "string"
             ? result
             : ("error" as const);
-        cache.set(sellerId, value);
+        if (value === "error") cache.delete(sellerId);
+        else cache.set(sellerId, value);
         if (!cancelled) setData(value);
       });
     return () => {

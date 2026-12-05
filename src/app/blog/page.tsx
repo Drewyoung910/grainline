@@ -202,6 +202,9 @@ async function BlogIndexPageContent({
             OR: [
               { title: { contains: q, mode: "insensitive" } },
               { excerpt: { contains: q, mode: "insensitive" } },
+              // "Most relevant" searches post bodies too; Newest and A–Z
+              // must match the same stories, only in a different order.
+              { body: { contains: q, mode: "insensitive" } },
               { tags: { hasSome: [q.toLowerCase()] } },
             ],
           }

@@ -163,7 +163,15 @@ export function useDialogFocus(
       const last = focusable[focusable.length - 1];
       const active = document.activeElement;
 
-      if (event.shiftKey && active === first) {
+      // Focus can still be on the dialog itself (or outside it) right after
+      // opening; Tab from there must stay inside instead of leaving.
+      const focusInsideItems = active instanceof HTMLElement
+        && active !== dialog
+        && dialog.contains(active);
+      if (!focusInsideItems) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && active === last) {

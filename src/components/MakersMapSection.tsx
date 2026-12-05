@@ -47,7 +47,11 @@ export default function MakersMapSection({
 
   const locatingRef = useRef(false);
   const locatingResetRef = useRef<number | null>(null);
+  // Each lookup gets a number; leaving the page or giving up bumps it, so a
+  // late answer can't send someone to the map from wherever they went next.
+  const locateTokenRef = useRef(0);
   const stopLocating = () => {
+    locateTokenRef.current += 1;
     locatingRef.current = false;
     setLocating(false);
     if (locatingResetRef.current !== null) {
@@ -56,6 +60,7 @@ export default function MakersMapSection({
     }
   };
   useEffect(() => () => {
+    locateTokenRef.current += 1;
     if (locatingResetRef.current !== null) window.clearTimeout(locatingResetRef.current);
   }, []);
 
@@ -89,17 +94,20 @@ export default function MakersMapSection({
     }
     locatingRef.current = true;
     setLocating(true);
+    const token = locateTokenRef.current;
     // The browser's timeout only starts after permission is granted, so a
     // dismissed or ignored prompt would leave the spinner going forever.
     locatingResetRef.current = window.setTimeout(stopLocating, 15000);
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
+        if (token !== locateTokenRef.current) return;
         const url = new URL("/map", window.location.origin);
         url.searchParams.set("near", `${coords.latitude.toFixed(6)},${coords.longitude.toFixed(6)}`);
         url.searchParams.set("zoom", "12");
         router.push(url.toString());
       },
       (err) => {
+        if (token !== locateTokenRef.current) return;
         stopLocating();
         setGeoErr(err.message || "Could not get location.");
       },

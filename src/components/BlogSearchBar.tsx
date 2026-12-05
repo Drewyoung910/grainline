@@ -63,6 +63,18 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     }, 140);
   }, []);
 
+  // Closing on purpose (Escape, outside click) also cancels a request that is
+  // still on its way, so its answer can't reopen the list afterwards.
+  const dismissDropdown = React.useCallback(() => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    suggestionsAbortRef.current?.abort();
+    suggestionsRequestRef.current += 1;
+    closeDropdown();
+  }, [closeDropdown]);
+
   // Sync on navigation
   React.useEffect(() => {
     setValue(searchParams.get("bq") ?? "");
@@ -84,12 +96,12 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   React.useEffect(() => {
     function onMouseDown(e: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        closeDropdown();
+        dismissDropdown();
       }
     }
     document.addEventListener("mousedown", onMouseDown);
     return () => document.removeEventListener("mousedown", onMouseDown);
-  }, [closeDropdown]);
+  }, [dismissDropdown]);
 
   React.useEffect(() => {
     return () => {
@@ -103,6 +115,9 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     const v = e.target.value.slice(0, MAX_BLOG_SEARCH_QUERY_LENGTH);
     const q = normalizeBlogSearchQuery(v);
     setValue(v);
+    // The visible results belong to the previous text until the new answer
+    // arrives; drop the keyboard highlight so Enter searches what's typed.
+    setActiveIndex(-1);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     suggestionsAbortRef.current?.abort();
     if (q.length < 2) {
@@ -190,12 +205,12 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    closeDropdown();
+    dismissDropdown();
     navigate(value.trim());
   }
 
   function pick(s: BlogSuggestion) {
-    closeDropdown();
+    dismissDropdown();
     if (s.type === "post" && s.slug) {
       router.push(blogPostPath(s.slug));
     } else if (s.type === "tag" && s.tag) {
@@ -212,7 +227,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   }
 
   function pickTopic(tag: string) {
-    closeDropdown();
+    dismissDropdown();
     router.push(`/blog?bq=${encodeURIComponent(tag)}&sort=relevant`);
   }
 
@@ -227,7 +242,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
-      closeDropdown();
+      dismissDropdown();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       if (!open) {

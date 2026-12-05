@@ -267,13 +267,20 @@ export default function Header() {
     }
   }, [signOut, closeDrawer]);
 
-  // Close drawer and search on navigation (instant — new page context)
+  // Close drawer and search on navigation (instant — new page context).
+  // Clearing the search box also changes the URL query; that must leave the
+  // mobile search open with focus in it, so only a new non-empty query (a
+  // submitted search) or a new page closes it.
+  const lastHeaderPathRef = React.useRef(pathname);
   React.useEffect(() => {
+    const pageChanged = lastHeaderPathRef.current !== pathname;
+    lastHeaderPathRef.current = pathname;
     restoreMenuFocusRef.current = false;
     clearDrawerCloseTimer();
-    clearMobileSearchCloseTimer();
     setDrawerOpen(false);
     setDrawerClosing(false);
+    if (!pageChanged && !searchQuery) return;
+    clearMobileSearchCloseTimer();
     setSearchOpen(false);
     setSearchClosing(false);
   }, [pathname, searchQuery, clearDrawerCloseTimer, clearMobileSearchCloseTimer]);

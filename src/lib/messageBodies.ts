@@ -39,6 +39,7 @@ export type ThreadMessageEventMessage = {
   body: string;
   kind?: string | null;
   isSystemMessage?: boolean | null;
+  contextListing?: { id: string; title: string } | null;
   createdAt: string;
   readAt?: string | null;
 };
@@ -163,9 +164,20 @@ function parseThreadMessage(value: unknown): ThreadMessageEventMessage | null {
     isSystemMessage: typeof obj.isSystemMessage === "boolean" || obj.isSystemMessage === null
       ? obj.isSystemMessage
       : undefined,
+    contextListing: parseContextListing(obj.contextListing),
     createdAt: obj.createdAt,
     readAt: typeof obj.readAt === "string" || obj.readAt === null ? obj.readAt : undefined,
   };
+}
+
+function parseContextListing(value: unknown): { id: string; title: string } | null | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.id !== "string" || !obj.id || obj.id.length > 200) return undefined;
+  const title = optionalCleanNullableString(obj.title, MAX_STRUCTURED_MESSAGE_SHORT_TEXT_LENGTH);
+  if (!title) return undefined;
+  return { id: obj.id, title };
 }
 
 export function parseThreadMessagesEvent(raw: string): ThreadMessageEventMessage[] | null {
