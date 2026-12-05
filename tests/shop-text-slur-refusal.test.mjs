@@ -118,10 +118,13 @@ describe("shop text saves refuse slur-tier words and keep mild words", () => {
     });
   }
 
-  it("FAQ: a refused answer redirects to the warning banner and is not saved", async () => {
+  it("FAQ: a refused answer returns the message beside the form and is not saved", async () => {
+    // The FAQ form keeps what was typed and shows the refusal next to it.
     const { action, calls } = load("src/app/dashboard/profile/page.tsx", "addFaq");
-    await assert.rejects(action(form({ question: "Lead time?", answer: SLUR })), /redirected/);
-    assert.deepEqual(calls.redirects, ["/dashboard/profile?warning=blocked-language"]);
+    const result = await action(null, form({ question: "Lead time?", answer: SLUR }));
+    assert.equal(result.ok, false);
+    assert.equal(result.error, SHOP_TEXT_SLUR_MESSAGE);
+    assert.equal(calls.redirects.length, 0);
     assert.equal(calls.writes, 0);
   });
 

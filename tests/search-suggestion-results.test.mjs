@@ -15,24 +15,26 @@ function source(path) {
   return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 }
 
-// The input from audit #1264: an emoji plus `&`, repeated.
-const crashInput = "(🪵&)".repeat(16);
+// Audit #1264 crashed on an emoji plus `&`, repeated, because `&` used to be
+// stored as `&amp;`. Ampersands now stay one character, so the remaining way
+// to fit the code-point cap but not the UTF-16 one is a run of emoji.
+const crashInput = "🪵".repeat(80);
 
 describe("search suggestion seller-name input bounds (#1264)", () => {
   it("reproduces the normalized query that the seller-name lookup rejects", () => {
     const q = normalizeSearchSuggestionQuery(crashInput);
     const normalized = normalizeDisplayNameForLookup(q);
 
-    // `&` expands to `&amp;` and the cap counts code points, so the
-    // normalized key fits 100 code points but not 100 UTF-16 units, which
-    // is what sellerPublicNameSuggestions() measures.
-    assert.equal(Array.from(normalized).length, 100);
+    // The cap counts code points, so the normalized key fits the code-point
+    // limit but not 100 UTF-16 units, which is what
+    // sellerPublicNameSuggestions() measures.
+    assert.equal(Array.from(normalized).length, 80);
     assert.ok(normalized.length > 100, `expected > 100 UTF-16 units, got ${normalized.length}`);
     assert.equal(sellerNameSuggestionInputSupported(q, normalized), false);
   });
 
   it("accepts ordinary queries, including short emoji ones", () => {
-    for (const raw of ["walnut", "Oak & Iron", "🪵 boards", "(🪵&)".repeat(4)]) {
+    for (const raw of ["walnut", "Oak & Iron", "🪵 boards", "(🪵&)".repeat(4), "(🪵&)".repeat(16)]) {
       const q = normalizeSearchSuggestionQuery(raw);
       assert.equal(sellerNameSuggestionInputSupported(q, normalizeDisplayNameForLookup(q)), true, raw);
     }

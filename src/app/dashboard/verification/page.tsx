@@ -612,7 +612,7 @@ export default async function VerificationPage() {
                     </span>
                   </p>
                 ) : (
-                  <p>Metrics haven't been checked yet. The first check runs on the 1st of next month.</p>
+                  <p>Metrics haven&apos;t been checked yet. The first check runs on the 1st of next month.</p>
                 )}
                 <p>Next scheduled check: <span className="text-neutral-700 font-medium">1st of next month</span></p>
               </div>

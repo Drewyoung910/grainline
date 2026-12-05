@@ -15,7 +15,7 @@ describe("order refund presentation integration", () => {
       const page = source(path);
       assert.match(page, /orderPaymentPresentationState/);
       assert.match(page, /suppressActiveFulfillmentForPaymentState/);
-      assert.match(page, /Fully refunded — no fulfillment is required\./);
+      assert.match(page, /Fully refunded\. No fulfillment is needed\./);
       assert.doesNotMatch(page, /fulfillmentStatus\s*[:=]\s*["']CANCELLED["']/);
     }
   });

@@ -1108,6 +1108,7 @@ test("a mixed rollback after partial checkout creation preserves only live payme
     setStep: (value) => calls.push(["step", value]),
     router: { replace: (url) => calls.push(["replace", url]) },
     setCreatingSession() {},
+    checkoutAttemptRef: { current: 0 },
     clearCompletedCheckoutSessions: () => calls.push(["clearCompleted"]),
     newCheckoutGroupId: () => "group",
     effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: false }),
