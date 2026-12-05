@@ -107,7 +107,7 @@ describe("homepage hero and header contracts", () => {
     assert.match(header, /id=\{mobileSearchId\}/);
     assert.match(header, /data-mobile-search-popup/);
     assert.match(header, /left-3 right-3 top-\[calc\(100%\+0\.5rem\)\]/);
-    assert.match(header, /onClick=\{closeMobileSearch\}/);
+    assert.match(header, /onClick=\{\(\) => closeMobileSearch\(\)\}/);
     assert.match(header, /searchClosing \? "animate-search-pop-out pointer-events-none" : "animate-search-pop-in"/);
     assert.match(header, /<SearchBar autoFocus tone="solid" \/>/);
     // Sticky elements and actual anchor targets clear the pinned header
