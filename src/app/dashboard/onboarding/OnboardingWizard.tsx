@@ -30,6 +30,8 @@ interface Props {
   stripeReturn?: boolean;
   listingCount: number;
   latestListing: { id: string; title: string; status: string } | null;
+  /** A buyer can get at least one delivery option (flat rate, pickup, or calculated rates). */
+  deliveryReady: boolean;
 }
 
 const TOTAL_STEPS = 5;
@@ -51,6 +53,7 @@ export default function OnboardingWizard({
   chargesEnabled,
   stripeReturn = false,
   listingCount,
+  deliveryReady,
   latestListing,
 }: Props) {
   const router = useRouter();
@@ -674,12 +677,14 @@ export default function OnboardingWizard({
           <div className="card-section p-8 text-center">
             <div className="flex justify-center mb-4 text-neutral-600"><Store size={48} /></div>
             <h2 className="text-2xl font-semibold font-display mb-2">
-              {canComplete ? "Your shop is ready!" : "Finish your shop setup"}
+              {canComplete && deliveryReady ? "Your shop is ready!" : "Finish your shop setup"}
             </h2>
             <p className="text-neutral-600 mb-6">
-              {canComplete
+              {canComplete && deliveryReady
                 ? "Here's a summary of what you set up:"
-                : "Complete the remaining items below before opening your dashboard."}
+                : canComplete
+                  ? "One more thing: add a way to get pieces to buyers so they can check out."
+                  : "Complete the remaining items below before opening your dashboard."}
             </p>
 
             <div className="text-left rounded-lg border border-neutral-200 divide-y divide-neutral-100 mb-8 overflow-hidden">
@@ -727,6 +732,19 @@ export default function OnboardingWizard({
                 >
                   {stripeReady ? "View" : "Finish"}
                 </button>
+              </div>
+              <div className="flex items-center gap-3 px-4 py-3">
+                <span className={deliveryReady ? "text-green-600 font-medium" : "text-neutral-300 font-medium"}>
+                  {deliveryReady ? "✓" : "○"}
+                </span>
+                <span className="text-sm flex-1">
+                  {deliveryReady
+                    ? "Delivery options set"
+                    : "Delivery options: buyers can't check out until you add a flat rate, local pickup, or your ship-from address and package size"}
+                </span>
+                <Link href="/dashboard/seller?section=shipping" className="btn btn-secondary btn-sm shrink-0">
+                  {deliveryReady ? "View" : "Set up"}
+                </Link>
               </div>
               <div className="flex items-center gap-3 px-4 py-3">
                 <span

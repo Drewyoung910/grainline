@@ -38,6 +38,10 @@ export default function ImageRecropButton({
   ariaLabel,
 }: Props) {
   const [sourceFile, setSourceFile] = React.useState<File | null>(null);
+  // Profile images keep no stored original. Remember the full source this
+  // button loaded, keyed to the crop it produced, so adjusting the same image
+  // again in this visit starts from the full frame, not the last crop.
+  const rememberedSourceRef = React.useRef<{ croppedUrl: string; file: File } | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const { startUpload, isUploading, progress } = useR2Upload({
@@ -53,6 +57,11 @@ export default function ImageRecropButton({
       // (including zooming out) instead of only cropping within an already-
       // cropped image. Falls back to imageUrl for legacy data with no
       // originalImageUrl.
+      const remembered = rememberedSourceRef.current;
+      if (!originalImageUrl && remembered && remembered.croppedUrl === imageUrl) {
+        setSourceFile(remembered.file);
+        return;
+      }
       const source = originalImageUrl ?? imageUrl;
       setSourceFile(await fileFromUrl(source, filename));
     } catch (err) {
@@ -72,6 +81,7 @@ export default function ImageRecropButton({
     if (!url) {
       throw new Error("Upload failed. Please try again.");
     }
+    if (sourceFile) rememberedSourceRef.current = { croppedUrl: url, file: sourceFile };
     setSourceFile(null);
     setError(null);
     onCropped(url, files);

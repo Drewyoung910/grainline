@@ -6,7 +6,7 @@ import { mirrorStripeChargesEnabled } from "@/lib/stripeWebhookMirror";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { safeRateLimit, stripeConnectRatelimit } from "@/lib/ratelimit";
 import type { Metadata } from "next";
-import { sellerOwnerOnboardingState } from "@/lib/sellerOwnerPrivateAccess";
+import { sellerOwnerOnboardingState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
 
 export const metadata: Metadata = {
   title: "Set Up Your Shop",
@@ -21,7 +21,26 @@ export default async function OnboardingPage({
   const { seller } = await ensureSeller();
   const params = await searchParams;
 
-  const sp = await sellerOwnerOnboardingState(seller.id, seller.userId);
+  const [sp, shopSettings] = await Promise.all([
+    sellerOwnerOnboardingState(seller.id, seller.userId),
+    sellerOwnerShopSettingsState(seller.id, seller.userId),
+  ]);
+  // Mirrors the shipping quote: a flat rate or pickup always gives buyers an
+  // option; calculated rates need a full ship-from address and a default
+  // package. Listings may carry their own package size, but a missing shop
+  // default is the common way a new shop ends up with no option at checkout.
+  const deliveryReady = Boolean(
+    shopSettings && (
+      shopSettings.shippingFlatRateCents != null
+      || shopSettings.allowLocalPickup
+      || (
+        shopSettings.shipFromLine1 && shopSettings.shipFromCity && shopSettings.shipFromState
+        && shopSettings.shipFromPostal && shopSettings.shipFromCountry
+        && shopSettings.defaultPkgWeightGrams && shopSettings.defaultPkgLengthCm
+        && shopSettings.defaultPkgWidthCm && shopSettings.defaultPkgHeightCm
+      )
+    ),
+  );
 
   if (!sp || sp.onboardingComplete) {
     redirect("/dashboard");
@@ -76,6 +95,7 @@ export default async function OnboardingPage({
       stripeReturn={params.stripe_return != null}
       listingCount={sp._count.listings}
       latestListing={sp.listings[0] ?? null}
+      deliveryReady={deliveryReady}
     />
   );
 }

@@ -16,6 +16,10 @@ async function renderOnboarding({ allowed, localChargesEnabled = false }) {
         _count: { listings: 0 },
         listings: [],
       }),
+      sellerOwnerShopSettingsState: async () => ({
+        shippingFlatRateCents: null,
+        allowLocalPickup: true,
+      }),
     },
     "@/lib/stripe": {
       stripe: { accounts: { retrieve: async () => { stripeCalls += 1; return { charges_enabled: true }; } } },
@@ -38,6 +42,8 @@ async function renderOnboarding({ allowed, localChargesEnabled = false }) {
 test("onboarding asks Stripe when within the limit", async () => {
   const { stripeCalls, rateLimitKeys, props } = await renderOnboarding({ allowed: true });
   assert.equal(stripeCalls, 1);
+  // Local pickup alone gives buyers a delivery option.
+  assert.equal(props.deliveryReady, true);
   assert.deepEqual(rateLimitKeys, ["onboarding:user-1"]);
   assert.equal(props.chargesEnabled, true);
 });
