@@ -984,7 +984,9 @@ export async function sendGuildMasterWarningEmail(opts: {
 }) {
   const { seller, failedCriteria } = opts;
   const name = seller.displayName || "there";
-  const dashUrl = `${APP_URL}/dashboard/verification`;
+  // The warning asks makers to check their metrics; Verification doesn't show
+  // them for an active Guild Master, Analytics does.
+  const dashUrl = `${APP_URL}/dashboard/analytics#guild-metrics`;
 
   const failedList = failedCriteria
     .map((c) => `<li style="margin-bottom:4px;">${esc(c)}</li>`)

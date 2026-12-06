@@ -916,8 +916,8 @@ export default function AnalyticsPage() {
         ) : null}
       </section>
 
-      {/* ── Section E: Guild Metrics ── */}
-      <section>
+      {/* ── Section E: Guild Metrics ── (Guild warnings link here) */}
+      <section id="guild-metrics" className="scroll-mt-[calc(var(--site-header-offset)+1rem)]">
         <h2 className="font-display text-xl font-semibold mb-4">Guild Metrics</h2>
         {loading ? (
           <Skeleton className="h-40 w-full" />

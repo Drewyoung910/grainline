@@ -1,3 +1,4 @@
+import Link from "next/link";
 // src/app/dashboard/verification/page.tsx
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
@@ -605,6 +606,9 @@ export default async function VerificationPage() {
                     </strong>{" "}
                     to maintain your badge. If metrics remain below standard at the next monthly review your Guild Master status will be revoked (Guild Member remains active).
                   </p>
+                  <Link href="/dashboard/analytics#guild-metrics" className="inline-block pt-1 text-xs font-semibold text-amber-900 underline">
+                    See which metrics are below the bar
+                  </Link>
                 </div>
               )}
 

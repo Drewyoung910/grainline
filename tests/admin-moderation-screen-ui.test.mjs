@@ -79,9 +79,12 @@ test("admin Users list hides Unban and Email for deleted accounts", () => {
   assert.match(page, /const deleted = isDeletedStaffDirectoryAccount\(accountState\)/);
   assert.match(
     page,
-    /\{deleted \? \(\s*<span className="text-xs text-neutral-500">No actions<\/span>\s*\) : \(\s*<>[\s\S]*<BanUserButton[\s\S]*Email\s*<\/Link>\s*<\/>\s*\)\}/,
+    /\{deleted \? \(\s*<span className="text-xs text-neutral-500">No actions<\/span>\s*\) : \(\s*<>[\s\S]*<BanUserButton[\s\S]*Email\s*<\/Link>\s*\)\}\s*<\/>\s*\)\}/,
   );
   assert.match(page, /\{deleted \? \(\s*<div>\s*<span className="text-xs text-neutral-700 font-medium">Deleted<\/span>/);
+  // The email route refuses banned recipients, so banned rows say so instead
+  // of opening a composer.
+  assert.match(page, /\{u\.banned \? \([\s\S]*No email while banned/);
 });
 
 test("review queue explains an approve or reject that the server skipped", () => {
