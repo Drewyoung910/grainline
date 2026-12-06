@@ -12,6 +12,7 @@ import {
   clearRecentSearches,
   loadRecentSearches,
   rememberRecentSearch,
+  type RecentSearch,
 } from "@/lib/recentSearches";
 import {
   humanizeSearchTag,
@@ -44,7 +45,7 @@ type SuggestionsResponse = {
 };
 type SuggestionSection = "Pieces" | "Suggestions" | "Makers" | "Tags" | "Recently added";
 type SearchOption =
-  | { kind: "recent"; key: string; section: "Recent"; label: string }
+  | { kind: "recent"; key: string; section: "Recent"; label: string; href: string | null }
   | { kind: "clearRecent"; key: string; section: "Recent"; label: string }
   | { kind: "smart"; key: string; section: "Search"; label: string; smart: SmartSearch }
   | { kind: "tag"; key: string; section: "Recommended searches"; label: string }
@@ -350,7 +351,7 @@ export default function SearchBar({
   const [activeIndex, setActiveIndex] = React.useState(-1);
   const [popularTags, setPopularTags] = React.useState<string[]>([]);
   const [popularLoaded, setPopularLoaded] = React.useState(false);
-  const [recentSearches, setRecentSearches] = React.useState<string[]>([]);
+  const [recentSearches, setRecentSearches] = React.useState<RecentSearch[]>([]);
   const [recentPieces, setRecentPieces] = React.useState<SearchSuggestionItem[]>([]);
   const popularLoadedRef = React.useRef(false);
   const popularLoadingRef = React.useRef(false);
@@ -619,11 +620,12 @@ export default function SearchBar({
     if (query.length === 0) {
       const recents: SearchOption[] = recentSearches.length > 0
         ? [
-            ...recentSearches.map((term) => ({
+            ...recentSearches.map((recent) => ({
               kind: "recent" as const,
-              key: `recent:${term}`,
+              key: `recent:${recent.term}`,
               section: "Recent" as const,
-              label: term,
+              label: recent.term,
+              href: recent.href,
             })),
             {
               kind: "clearRecent" as const,
@@ -768,10 +770,11 @@ export default function SearchBar({
 
   function submitSearch(term: string) {
     const normalized = normalizeSearchQuery(term);
-    if (normalized) rememberRecentSearch(normalized);
     const smart = parseSmartSearch(normalized);
+    const href = smart?.explicitFilter ? smart.enterHref : browseSearchUrl(term);
+    if (normalized) rememberRecentSearch(normalized, href);
     closeDropdown();
-    router.push(smart?.explicitFilter ? smart.enterHref : browseSearchUrl(term));
+    router.push(href);
   }
 
   function handleClear() {
@@ -798,13 +801,14 @@ export default function SearchBar({
   function pickPlain(s: string) {
     setValue(s);
     const normalized = normalizeSearchQuery(s);
-    if (normalized) rememberRecentSearch(normalized);
+    const href = browseSearchUrl(s);
+    if (normalized) rememberRecentSearch(normalized, href);
     closeDropdown();
-    router.push(browseSearchUrl(s));
+    router.push(href);
   }
 
   function chooseSmart(smart: SmartSearch) {
-    if (query) rememberRecentSearch(query);
+    if (query) rememberRecentSearch(query, smart.href);
     closeDropdown();
     router.push(smart.href);
   }
@@ -826,7 +830,16 @@ export default function SearchBar({
         return;
       case "recent":
         setValue(option.label);
-        submitSearch(option.label);
+        // Go where that search went the first time (plain, or the smart
+        // filters that were chosen). Older entries have no destination and
+        // run the term as Enter would.
+        if (option.href) {
+          rememberRecentSearch(option.label, option.href);
+          closeDropdown();
+          router.push(option.href);
+        } else {
+          submitSearch(option.label);
+        }
         return;
       case "tag":
       case "query":
