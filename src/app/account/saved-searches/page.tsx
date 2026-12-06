@@ -6,11 +6,9 @@ import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import { deleteOwnerSavedSearch, listOwnerSavedSearches } from "@/lib/savedSearchOwnerAccess";
-import { formatCurrencyCents, formatCurrencyMinorUnitAmount } from "@/lib/money";
 import { safeRateLimit, savedSearchRatelimit } from "@/lib/ratelimit";
-import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
-import { CATEGORY_LABELS } from "@/lib/categories";
+import { savedSearchHref, savedSearchLabel } from "@/lib/savedSearchPresentation";
 import InlineActionButton from "@/components/InlineActionButton";
 
 export const metadata: Metadata = {
@@ -36,51 +34,6 @@ async function deleteSavedSearch(
   return { ok: true };
 }
 
-type SavedSearchRow = Awaited<ReturnType<typeof listOwnerSavedSearches>>[number];
-
-function savedSearchHref(search: SavedSearchRow) {
-  const params = new URLSearchParams();
-  const availability = normalizeListingAvailability(
-    search.listingType,
-    search.shipsWithinDays,
-  );
-  if (search.query) params.set("q", search.query);
-  if (search.category) params.set("category", search.category);
-  if (availability.listingType) params.set("type", availability.listingType);
-  if (availability.shipsWithinDays != null) params.set("ships", String(availability.shipsWithinDays));
-  if (search.minRating != null) params.set("rating", String(search.minRating));
-  if (search.lat != null && search.lng != null && search.radiusMiles != null) {
-    params.set("lat", String(search.lat));
-    params.set("lng", String(search.lng));
-    params.set("radius", String(search.radiusMiles));
-  }
-  if (search.sort) params.set("sort", search.sort);
-  if (search.minPrice != null) params.set("min", formatCurrencyMinorUnitAmount(search.minPrice));
-  if (search.maxPrice != null) params.set("max", formatCurrencyMinorUnitAmount(search.maxPrice));
-  for (const tag of search.tags) params.append("tag", tag);
-  return `/browse?${params.toString()}`;
-}
-
-function savedSearchLabel(search: SavedSearchRow) {
-  const parts: string[] = [];
-  const availability = normalizeListingAvailability(
-    search.listingType,
-    search.shipsWithinDays,
-  );
-  if (search.query) parts.push(`"${search.query}"`);
-  // Same names Browse uses ("Home & Office", not "Tools").
-  if (search.category) {
-    parts.push(CATEGORY_LABELS[search.category as keyof typeof CATEGORY_LABELS] ?? search.category);
-  }
-  if (availability.listingType) parts.push(availability.listingType === "IN_STOCK" ? "In stock" : "Made to order");
-  if (availability.shipsWithinDays != null) parts.push(`ships within ${availability.shipsWithinDays} days`);
-  if (search.minRating != null) parts.push(`${search.minRating}+ stars`);
-  if (search.minPrice != null) parts.push(`${formatCurrencyCents(search.minPrice)}+`);
-  if (search.maxPrice != null) parts.push(`up to ${formatCurrencyCents(search.maxPrice)}`);
-  if (search.lat != null && search.lng != null && search.radiusMiles != null) parts.push(`within ${search.radiusMiles} mi`);
-  if (search.tags.length > 0) parts.push(search.tags.map((tag) => `#${tag}`).join(" "));
-  return parts.length > 0 ? parts.join(" · ") : "All listings";
-}
 
 export default async function AccountSavedSearchesPage() {
   const me = await ensureUserForPage("/account/saved-searches");
