@@ -1728,6 +1728,9 @@ function CartPage() {
     const secrets: ClientSecretEntry[] = [];
     const openedSessionIds: string[] = [];
     const checkoutGroupId = newCheckoutGroupId();
+    // Set when the server says these pieces are held by a checkout the cart
+    // did not know about (its first lookup missed it).
+    let missedHeldCheckout = false;
     try {
       for (const g of groups) {
         const rate = selectedRates[g.sellerId];
@@ -1763,6 +1766,7 @@ function CartPage() {
             setStep("review");
             router.replace("/cart", { scroll: false });
           }
+          if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;
           throw new Error(data?.error || `Checkout failed for ${g.sellerName}`);
         }
         const clientSecret =
@@ -1821,6 +1825,9 @@ function CartPage() {
         clearCompletedCheckoutSessions();
       }
       setError(message);
+      // Look the held checkout up again so its Continue and Cancel controls
+      // appear; starting a new checkout cannot reach it.
+      if (missedHeldCheckout) void findHeldCheckout(new AbortController().signal);
     } finally {
       setCreatingSession(false);
     }
