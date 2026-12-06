@@ -109,6 +109,9 @@ export default function MessageInboxControls({
           </button>
           <label htmlFor={`message-search-${compact ? "rail" : "inbox"}`} className="sr-only">Search messages</label>
           <input
+            // The full inbox field is uncontrolled. Re-key it on the committed
+            // search so Clear (or a new search) also clears a half-typed edit.
+            key={controlled ? undefined : `q:${query}`}
             id={`message-search-${compact ? "rail" : "inbox"}`}
             name="q"
             {...(controlled

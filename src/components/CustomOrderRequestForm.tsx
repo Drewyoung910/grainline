@@ -55,6 +55,7 @@ export default function CustomOrderRequestForm({
   const budgetId = React.useId();
   const timelineId = React.useId();
   const pendingStatusId = React.useId();
+  const dirtyRef = React.useRef(false);
   const errorId = React.useId();
   const successHeadingId = React.useId();
 
@@ -103,6 +104,7 @@ export default function CustomOrderRequestForm({
       }
       const data = await res.json();
       setConversationId((data as { conversationId?: string }).conversationId ?? null);
+      dirtyRef.current = false;
       setSuccess(true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to send request");
@@ -114,6 +116,11 @@ export default function CustomOrderRequestForm({
 
   function handleClose() {
     if (submittingRef.current || submitting) return;
+    // Escape, the backdrop, X and Cancel all land here. A typed but unsent
+    // request is easy to lose by accident, so ask first (as the Commission
+    // dialog does). Nothing is left to lose after a successful send.
+    if (!success && dirtyRef.current && !window.confirm("Discard this request? What you typed won't be saved.")) return;
+    dirtyRef.current = false;
     setOpen(false);
     setSuccess(false);
     setConversationId(null);
@@ -214,6 +221,8 @@ export default function CustomOrderRequestForm({
             ) : (
               <form
                 onSubmit={handleSubmit}
+                onInput={() => { dirtyRef.current = true; }}
+                onChange={() => { dirtyRef.current = true; }}
                 aria-busy={submitting}
                 aria-describedby={error ? errorId : undefined}
                 className="flex min-h-0 flex-1 flex-col"
