@@ -229,22 +229,32 @@ export default async function AdminCaseDetailPage({
         </Section>
       </div>
 
-      {/* Seller deadline */}
+      {/* Seller deadline. It only applies while the Case is OPEN: the seller's
+          first reply moves it on, and after that a past date isn't overdue. */}
       <Section title="Seller Response Deadline">
-        <p
-          className={`text-sm ${
-            deadline.overdue ? "font-medium text-red-700" : "text-neutral-700"
-          }`}
-        >
-          {caseRecord.sellerRespondBy ? (
-            <>
-              <LocalDate date={caseRecord.sellerRespondBy} />
-              {deadline.suffix}
-            </>
-          ) : (
-            "—"
-          )}
-        </p>
+        {caseRecord.status === "OPEN" ? (
+          <p
+            className={`text-sm ${
+              deadline.overdue ? "font-medium text-red-700" : "text-neutral-700"
+            }`}
+          >
+            {caseRecord.sellerRespondBy ? (
+              <>
+                <LocalDate date={caseRecord.sellerRespondBy} />
+                {deadline.suffix}
+              </>
+            ) : (
+              "—"
+            )}
+          </p>
+        ) : (
+          <p className="text-sm text-neutral-500">
+            No longer applies: the Case has moved past waiting for the seller.
+            {caseRecord.sellerRespondBy ? (
+              <> The original deadline was <LocalDate date={caseRecord.sellerRespondBy} />.</>
+            ) : null}
+          </p>
+        )}
       </Section>
 
       {/* Message thread */}

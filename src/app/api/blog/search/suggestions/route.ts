@@ -14,7 +14,7 @@ import {
 import { normalizeDisplayNameForLookup } from "@/lib/sanitize";
 import { getPopularBlogTags } from "@/lib/popularBlogTags";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
-import { sellerPublicNameSuggestions } from "@/lib/sellerProfilePublicAccess";
+import { sellerPublicBlogAuthor, sellerPublicNameSuggestions } from "@/lib/sellerProfilePublicAccess";
 import { sellerNameSuggestionInputSupported } from "@/lib/searchSuggestionResults";
 
 export type BlogSuggestion = {
@@ -121,7 +121,15 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  for (const r of authorRows) {
+  // The name lookup matches any visible maker, but the author page only opens
+  // for makers with a published story. Offer only those, so the link works.
+  const authorsWithStories = (
+    await Promise.all(
+      authorRows.map(async (r) => ((await sellerPublicBlogAuthor(r.id).catch(() => null)) ? r : null)),
+    )
+  ).filter((r): r is (typeof authorRows)[number] => r !== null);
+
+  for (const r of authorsWithStories) {
     const key = `author:${r.displayName.toLowerCase()}`;
     if (!seen.has(key)) {
       seen.add(key);
