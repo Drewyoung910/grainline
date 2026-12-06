@@ -190,8 +190,8 @@ export default async function AccountSettingsPage({
           />
           <Row
             type="COMMISSION_INTEREST"
-            label="Commission interest"
-            description="When a maker expresses interest in your commission request"
+            label="Commission activity"
+            description="When a maker shows interest in your request, and when a request you joined or posted is fulfilled, closed or expires"
           />
           <Row
             type="BACK_IN_STOCK"
