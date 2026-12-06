@@ -38,12 +38,17 @@ export default function AccountPage() {
   );
 }
 
+// How many recent orders the progress card searches for one still on its way.
+const ACTIVE_ORDER_LOOKBACK = 50;
+
 async function AccountPageContent() {
   const me = await ensureUserForPage("/account");
 
   const [recentOrderPage, savedItems, savedSearches, followCount, sellerProfile] = await Promise.all([
-    // Most recent 5 orders as a buyer
-    readBuyerOrderSummaryPage({ actorUserId: me.id, limit: 5 }),
+    // Recent orders as a buyer. The list shows five, but the progress card
+    // looks further back so an older order still on its way is not hidden
+    // behind newer delivered ones.
+    readBuyerOrderSummaryPage({ actorUserId: me.id, limit: ACTIVE_ORDER_LOOKBACK }),
 
     // Most recent 6 saved (favorited) listings
     sellerOwnerSavedListingPage(me.id, 6, 0),
@@ -56,10 +61,11 @@ async function AccountPageContent() {
     // Seller profile stats (if they're a seller)
     sellerOwnerAccountSummary(me.id),
   ]);
-  const recentOrders = recentOrderPage.rows;
+  const lookbackOrders = recentOrderPage.rows;
+  const recentOrders = lookbackOrders.slice(0, 5);
 
   // The newest order still on its way gets the progress line at the top.
-  const onItsWay = activeOrder(recentOrders, (order) =>
+  const onItsWay = activeOrder(lookbackOrders, (order) =>
     suppressActiveFulfillmentForPaymentState(
       orderPaymentPresentationState({
         paid: order.paidAt != null,
