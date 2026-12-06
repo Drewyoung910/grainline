@@ -199,7 +199,7 @@ describe("seller operational route hardening", () => {
     assert.match(analytics, /const sellerId = sellerProfile\.sellerProfileId/);
     assert.match(analytics, /accountAccessErrorResponse\(err\)/);
     assert.match(analytics, /const profileViewAggPromise = prisma\.sellerProfileViewDaily\.aggregate\(\{/);
-    assert.match(analytics, /where: \{ sellerProfileId: sellerId, date: analyticsDateRange \}/);
+    assert.match(analytics, /where: \{ sellerProfileId: sellerId, date: dailyRowDateRange \}/);
     assert.match(analytics, /const profileVisits =\s*range === "alltime" \? sellerPrivate\.profileViews : profileViewAgg\._sum\.views \?\? 0/s);
 
     const sellerProfileView = source("src/app/api/seller/[id]/view/route.ts");
@@ -237,7 +237,10 @@ describe("seller operational route hardening", () => {
     assert.match(analytics, /case "last365":[\s\S]*?setUTCDate\(s\.getUTCDate\(\) - 364\)/);
     assert.match(analytics, /const endExclusive = range === "yesterday"/);
     assert.match(analytics, /const dateEndFilter = endExclusive \? \{ lt: endDate \} : \{ lte: endDate \}/);
-    assert.match(analytics, /const analyticsDateRange = \{ gte: startDate, \.\.\.dateEndFilter \}/);
+    // Daily rows are stored at UTC midnight, so their lower bound is the
+    // start of the range's first day (All time starts mid-day).
+    assert.match(analytics, /const dailyRowDateRange = \{ gte: dailyRowStart, \.\.\.dateEndFilter \}/);
+    assert.match(analytics, /Date\.UTC\(startDate\.getUTCFullYear\(\), startDate\.getUTCMonth\(\), startDate\.getUTCDate\(\)\)/);
     assert.match(analytics, /listingOwnerRatingBuckets\(me\.id, \{/);
     assert.match(analytics, /startDate,\s*endDate,\s*endExclusive,/s);
     const listingAuthority = source("src/lib/listingOwnerAccess.ts");
