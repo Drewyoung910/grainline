@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useClerk, useReverification } from "@clerk/nextjs";
 import { isReverificationCancelledError } from "@clerk/nextjs/errors";
 import { useToast } from "@/components/Toast";
+import { signInPathForCurrentPage } from "@/lib/signInHere";
 import { clearSignedOutLocalAccountState } from "@/lib/localAccountState";
 
 type Blocker = {
@@ -22,6 +23,7 @@ type AccountDeletionResult =
       error: string;
       clerkSessionDeleted?: boolean;
       blockers?: Blocker[];
+      signedOut?: boolean;
     }
   | {
       ok: false;
@@ -54,6 +56,10 @@ async function requestAccountDeletion(confirmText: string): Promise<AccountDelet
       clerk_error: data.clerk_error,
       error: "Account verification required.",
     };
+  }
+  if (res.status === 401 && !data.clerkSessionDeleted) {
+    // The session ended before the request; nothing was deleted.
+    return { ok: false, error: "Please sign in again.", signedOut: true };
   }
   if (!res.ok) {
     return {
@@ -101,6 +107,10 @@ export function AccountDeletionButton() {
         if (data.clerkSessionDeleted) {
           toast(data.error ?? "Account deletion needs manual support follow-up.", "error");
           await finishDeletedAccount("/account/deleted?status=support");
+          return;
+        }
+        if ("signedOut" in data && data.signedOut) {
+          window.location.assign(signInPathForCurrentPage());
           return;
         }
         toast(data.error ?? "Account deletion failed.", "error");

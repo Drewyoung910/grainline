@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import RollingNumber from "@/components/RollingNumber";
+import { signInPathForCurrentPage } from "@/lib/signInHere";
 
 type Props = {
   sellerProfileId: string;
@@ -65,7 +66,7 @@ export default function FollowButton({
       if (res.status === 401) {
         setFollowing(previousFollowing);
         setCount(previousCount);
-        router.push(`/sign-in?redirect_url=${encodeURIComponent(window.location.pathname)}`);
+        router.push(signInPathForCurrentPage());
         return;
       }
       if (res.ok) {

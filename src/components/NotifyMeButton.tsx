@@ -31,6 +31,11 @@ export default function NotifyMeButton({
     try {
       const method = subscribed ? "DELETE" : "POST";
       const res = await fetch(`/api/listings/${listingId}/notify`, { method });
+      if (res.status === 401) {
+        // Signed out since the page loaded: sign in and come back here.
+        router.push(`/sign-in?redirect_url=${encodeURIComponent(publicListingPath(listingId, listingTitle))}`);
+        return;
+      }
       if (res.ok) {
         const data = await res.json().catch(() => null);
         const nextSubscribed = stockNotificationSubscribedFromResponse(data, !subscribed);

@@ -4,6 +4,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
+import { signInPathForCurrentPage } from "@/lib/signInHere";
 import RollingNumber from "@/components/RollingNumber";
 
 // The reviews stream in after the browser has already looked for a #reviews
@@ -42,15 +43,18 @@ export function HelpfulButton({
   async function toggle() {
     if (loading) return;
     if (!signedIn) {
-      if (typeof window !== "undefined" && window.location) {
-        router.push(`/sign-in?redirect_url=${encodeURIComponent(window.location.pathname + window.location.hash)}`);
-      }
+      router.push(signInPathForCurrentPage());
       return;
     }
     if (!canVote) return;
     setLoading(true);
     try {
       const res = await fetch(`/api/reviews/${reviewId}/vote`, { method: "POST" });
+      if (res.status === 401) {
+        // Signed out since the page loaded.
+        router.push(signInPathForCurrentPage());
+        return;
+      }
       const j = await res.json();
       if (res.ok) {
         setCount(j.helpfulCount);

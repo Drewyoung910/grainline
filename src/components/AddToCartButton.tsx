@@ -102,6 +102,11 @@ export default function AddToCartButton({
           selectedVariantOptionIds,
         }),
       });
+      if (res.status === 401) {
+        // Signed out since the page loaded: sign in and come back to this piece.
+        router.push(signInPathForRedirect(listingPath));
+        return;
+      }
       const text = await res.text();
       let data: { error?: string; raw?: string } = {};
       try {

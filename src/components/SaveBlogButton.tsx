@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
+import { signInPathForCurrentPage } from "@/lib/signInHere";
 
 type Props = {
   slug: string;
@@ -44,7 +45,7 @@ export default function SaveBlogButton({ slug, initialSaved }: Props) {
       const res = await fetch(`/api/blog/${slug}/save`, { method });
       if (res.status === 401) {
         setSaved(!next);
-        router.push(`/sign-in?redirect_url=${encodeURIComponent(window.location.pathname)}`);
+        router.push(signInPathForCurrentPage());
         return;
       }
       if (res.ok) {
