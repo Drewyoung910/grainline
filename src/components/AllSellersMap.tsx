@@ -5,7 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 
 import * as maplibregl from "@/lib/maplibreClient";
 import { publicSellerPath } from "@/lib/publicPaths";
 import MapFallback from "@/components/MapFallback";
-import { maplibreSupported } from "@/lib/mapSupport";
+import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { createMapPinElement } from "@/lib/mapPinElement";
 import MakerMapCard, { type MakerMapCardCache } from "@/components/MakerMapCard";
 import { formatCityState } from "@/lib/locationDisplay";
@@ -113,6 +113,8 @@ export default function AllSellersMap({
     }
 
     paintGrainlineMapColors(map);
+
+    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
     map.addControl(new maplibregl.NavigationControl(), "top-right");
     const releaseWheelGuard = embedded ? guardEmbeddedMapWheel(map) : undefined;
 

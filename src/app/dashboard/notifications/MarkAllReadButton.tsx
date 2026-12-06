@@ -2,12 +2,14 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { useUser } from "@clerk/nextjs";
 import { broadcastNotificationSync } from "@/components/NotificationBell";
 
 // Marks everything read, then tells the header bell (in this tab and others)
 // so its count clears at once instead of waiting for the next poll.
 export default function MarkAllReadButton({ action }: { action: () => Promise<void> }) {
   const router = useRouter();
+  const { user } = useUser();
   const [pending, startTransition] = React.useTransition();
   return (
     <button
@@ -15,9 +17,10 @@ export default function MarkAllReadButton({ action }: { action: () => Promise<vo
       aria-busy={pending || undefined}
       onClick={() => {
         if (pending) return;
+        const accountId = user?.id ?? null;
         startTransition(async () => {
           await action();
-          broadcastNotificationSync({ type: "all-read", sourceId: "notifications-page" });
+          broadcastNotificationSync({ type: "all-read", sourceId: "notifications-page", accountId });
           router.refresh();
         });
       }}

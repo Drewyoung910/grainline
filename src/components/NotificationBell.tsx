@@ -36,9 +36,12 @@ const NOTIFICATION_CHANNEL = "grainline:notifications";
 const MAX_NOTIFICATION_ITEMS = 20;
 const MAX_UNREAD_COUNT = 999;
 
+// accountId is the signed-in account that made the change. A request can
+// finish after the browser has switched accounts; its message must not touch
+// the new account's bell.
 export type NotificationSyncMessage =
-  | { type: "all-read"; sourceId: string }
-  | { type: "read"; id: string; sourceId: string };
+  | { type: "all-read"; sourceId: string; accountId: string | null }
+  | { type: "read"; id: string; sourceId: string; accountId: string | null };
 
 export function broadcastNotificationSync(message: NotificationSyncMessage) {
   if (typeof window === "undefined" || !("BroadcastChannel" in window)) return;
@@ -158,6 +161,8 @@ export default function NotificationBell({
 }) {
   const { isLoaded, isSignedIn, user } = useUser();
   const activeUserId = isSignedIn ? user?.id ?? null : null;
+  const activeUserIdRef = React.useRef(activeUserId);
+  React.useEffect(() => { activeUserIdRef.current = activeUserId; }, [activeUserId]);
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [closing, setClosing] = React.useState(false);
@@ -285,6 +290,7 @@ export default function NotificationBell({
       // well as other tabs. The clicking bell already updated optimistically;
       // ignore its own broadcast so one unread row cannot decrement twice.
       if (!message || message.sourceId === syncSourceId) return;
+      if (message.accountId && message.accountId !== activeUserIdRef.current) return;
       if (message.type === "all-read") {
         setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
         setUnreadCount(0);
@@ -436,6 +442,7 @@ export default function NotificationBell({
   }, [badgePathname]);
 
   const markAllRead = async () => {
+    const requestAccountId = activeUserId;
     const previousNotifications = notifications;
     const previousUnreadCount = unreadCount;
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
@@ -443,7 +450,7 @@ export default function NotificationBell({
     try {
       const res = await fetch("/api/notifications/read-all", { method: "POST" });
       if (!res.ok) throw new Error("Failed to mark notifications read");
-      broadcastNotificationSync({ type: "all-read", sourceId: syncSourceId });
+      broadcastNotificationSync({ type: "all-read", sourceId: syncSourceId, accountId: requestAccountId });
     } catch {
       setNotifications(previousNotifications);
       setUnreadCount(previousUnreadCount);
@@ -451,6 +458,7 @@ export default function NotificationBell({
   };
 
   const markRead = (n: NotificationItem) => {
+    const requestAccountId = activeUserId;
     const path = safeNotificationPath(n.link);
     if (!n.read) {
       setNotifications((prev) =>
@@ -463,7 +471,7 @@ export default function NotificationBell({
       void fetch(`/api/notifications/${n.id}/read`, { method: "POST" })
         .then((res) => {
           if (!res.ok) throw new Error("Failed to mark notification read");
-          broadcastNotificationSync({ type: "read", id: n.id, sourceId: syncSourceId });
+          broadcastNotificationSync({ type: "read", id: n.id, sourceId: syncSourceId, accountId: requestAccountId });
         })
         .catch(() => {
           setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: false } : x)));

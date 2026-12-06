@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useMemo } from "react";
 import * as maplibregl from "@/lib/maplibreClient";
 import SellerLocationSearch from "@/components/SellerLocationSearch";
 import MapFallback from "@/components/MapFallback";
-import { maplibreSupported } from "@/lib/mapSupport";
+import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { sellerLocationPoint } from "@/lib/sellerShopSettingsInput";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
 
@@ -83,6 +83,8 @@ export default function LocationPicker({
     }
 
     paintGrainlineMapColors(map);
+
+    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
     mapRef.current = map;
     // A new map has no radius circle yet; let the circle effect draw it.
     setMapVersion((version) => version + 1);

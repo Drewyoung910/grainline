@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as maplibregl from "@/lib/maplibreClient";
 import { publicSellerPath } from "@/lib/publicPaths";
 import MapFallback from "@/components/MapFallback";
-import { maplibreSupported } from "@/lib/mapSupport";
+import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { createMapPinElement } from "@/lib/mapPinElement";
 import MakerMapCard, { type MakerMapCardCache } from "@/components/MakerMapCard";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
@@ -57,6 +57,8 @@ export default function SellersMap({ sellers }: { sellers: SellerPin[] }) {
     }
 
     paintGrainlineMapColors(map);
+
+    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
 
     map.addControl(new maplibregl.NavigationControl(), "top-right");
 

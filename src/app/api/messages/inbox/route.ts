@@ -52,12 +52,15 @@ export async function GET(request: Request) {
     }),
     countActorUnreadMessages(me.id),
   ]);
-  const tabConversations = tab === "unread"
-    ? conversations.filter((conversation) => conversation.unreadCount > 0)
+  // Drop the look-ahead row before filtering, as the full inbox does: the next
+  // page starts after conversation 50, so filtering the 51st in here would
+  // show it on both pages and make the two views disagree.
+  const pageConversations = conversations.slice(0, RAIL_CONVERSATIONS);
+  const visibleConversations = tab === "unread"
+    ? pageConversations.filter((conversation) => conversation.unreadCount > 0)
     : tab === "sent"
-      ? conversations.filter((conversation) => conversation.latestMessage?.senderId === me.id)
-      : conversations;
-  const visibleConversations = tabConversations.slice(0, RAIL_CONVERSATIONS);
+      ? pageConversations.filter((conversation) => conversation.latestMessage?.senderId === me.id)
+      : pageConversations;
 
   const summaryConversations = archived || query || cursor
     ? await listActorConversationInbox(me.id, {

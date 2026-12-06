@@ -3,7 +3,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "@/lib/maplibreClient";
 import MapFallback from "@/components/MapFallback";
-import { maplibreSupported } from "@/lib/mapSupport";
+import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { createMapPinElement } from "@/lib/mapPinElement";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
 
@@ -43,6 +43,8 @@ export default function MaplibreMap({
     }
 
     paintGrainlineMapColors(map);
+
+    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
     new maplibregl.Marker({ element: createMapPinElement(), anchor: "bottom" })
       .setLngLat([lng, lat])
       .addTo(map);

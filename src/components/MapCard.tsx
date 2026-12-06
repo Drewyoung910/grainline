@@ -4,7 +4,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "@/lib/maplibreClient";
 import MapFallback from "@/components/MapFallback";
-import { maplibreSupported } from "@/lib/mapSupport";
+import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { createMapPinElement, MAP_PIN_HEIGHT } from "@/lib/mapPinElement";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
 import { guardEmbeddedMapWheel } from "@/lib/mapWheelGuard";
@@ -63,6 +63,8 @@ export default function MapCard({
     }
 
     paintGrainlineMapColors(map);
+
+    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
 
     map.addControl(new maplibregl.NavigationControl(), "top-right");
     const releaseWheelGuard = guardEmbeddedMapWheel(map);
