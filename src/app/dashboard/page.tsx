@@ -17,7 +17,8 @@ import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { publicSellerShopPath } from "@/lib/publicPaths";
 import { sellerFacingOrderBuyerLabel } from "@/lib/sellerFacingUser";
-import { sellerOwnerPrivateState, sellerOwnerProfileEditorState } from "@/lib/sellerOwnerPrivateAccess";
+import { sellerOwnerPrivateState, sellerOwnerProfileEditorState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
+import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerDashboardState } from "@/lib/sellerProfileOwnerAccess";
 import { readWorkshopListingAttention, readWorkshopOrderQueue } from "@/lib/workshopData";
 import { orderRefundedAway, workshopAttentionRows, workshopShopStatus, type WorkshopAttentionRow } from "@/lib/workshopQueue";
@@ -67,13 +68,14 @@ async function DashboardPageContent({
   const onboardingComplete = sellerPrivate?.onboardingComplete ?? false;
   const forceSetupBanner = params.setup === "required";
 
-  const [dashboardSeller, listingAttention, orderQueue, unreadMessages, shopEditorState, openCases] = await Promise.all([
+  const [dashboardSeller, listingAttention, orderQueue, unreadMessages, shopEditorState, openCases, deliverySettings] = await Promise.all([
     sellerOwnerDashboardState(me.id),
     readOptional("listing_attention", () => readWorkshopListingAttention(me.id)),
     readOptional("order_queue", () => readWorkshopOrderQueue(me.id)),
     readOptional("unread_messages", () => countActorUnreadMessages(me.id)),
     readOptional("shop_editor_state", () => sellerOwnerProfileEditorState(seller.id, seller.userId)),
     readOptional("open_cases", () => getCaseSellerActiveCount(seller.id)),
+    readOptional("delivery_settings", () => sellerOwnerShopSettingsState(seller.id, seller.userId)),
   ]);
   if (!dashboardSeller || dashboardSeller.sellerProfileId !== seller.id) {
     throw new Error("Seller dashboard authority returned an unexpected owner");
@@ -81,6 +83,7 @@ async function DashboardPageContent({
   const vacationMode = dashboardSeller.vacationMode;
   const vacationReturnDate = dashboardSeller.vacationReturnDate;
   const chargesEnabled = dashboardSeller.chargesEnabled;
+  const deliveryReady = deliverySettings ? sellerDeliveryReady(deliverySettings) : null;
 
   const attentionRows = workshopAttentionRows({
     ordersToShip: orderQueue?.awaiting.length ?? 0,
@@ -96,15 +99,17 @@ async function DashboardPageContent({
     chargesEnabled,
     liveListingCount: listingAttention?.liveListingCount ?? null,
     unpublishedCount: listingAttention?.unpublishedCount ?? null,
+    deliveryReady,
   });
   // Never claim there's nothing to do when part of the answer failed to load.
-  const attentionIncomplete = !orderQueue || !listingAttention || unreadMessages === null || openCases === null;
+  const attentionIncomplete = !orderQueue || !listingAttention || unreadMessages === null || openCases === null || deliveryReady === null;
 
   const shopStatus = workshopShopStatus({
     vacationMode,
     chargesEnabled,
     acceptingNewOrders: shopEditorState?.acceptingNewOrders ?? null,
     liveListingCount: listingAttention?.liveListingCount ?? null,
+    deliveryReady,
   });
 
   return (
