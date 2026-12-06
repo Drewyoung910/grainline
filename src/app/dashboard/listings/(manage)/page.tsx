@@ -1,5 +1,6 @@
 // src/app/dashboard/listings/page.tsx
 import Link from "next/link";
+import { listingEditBlockReason } from "@/lib/listingEditState";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
@@ -199,7 +200,10 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
 
                   <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
                   <div className="flex flex-wrap gap-2">
-                    {l.status !== "PENDING_REVIEW" && (
+                    {/* Only offer Edit when the editor will open: it refuses sold,
+                        in-review listings. (Staff-removed ones still show it: this row has no
+                        rejection reason to tell them apart.) */}
+                    {listingEditBlockReason({ status: l.status, isPrivate: l.isPrivate, rejectionReason: null }) === null && (
                       <Link href={`/dashboard/listings/${l.id}/edit`} className={DASHBOARD_ACTION_CLASS}>
                         Edit
                       </Link>
@@ -269,8 +273,11 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                       </InlineActionButton>
                     )}
                   </div>
-                  {/* A sold piece has no stock to manage, as on the inventory page. */}
-                  {l.listingType === "IN_STOCK" && l.status !== "SOLD" && (
+                  {/* A sold piece usually has no stock to manage. The exception is a
+                      public in-stock piece marked sold at zero: Mark available asks
+                      for stock first, so this is the only way back. Restocking
+                      keeps it Sold until the maker marks it available. */}
+                  {l.listingType === "IN_STOCK" && (l.status !== "SOLD" || (!l.isPrivate && (l.stockQuantity ?? 0) === 0)) && (
                     <InventoryQuantityControl listing={{ id: l.id, stockQuantity: l.stockQuantity }} actorScope={userId} />
                   )}
                   </div>
