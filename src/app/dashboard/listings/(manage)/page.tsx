@@ -1,6 +1,7 @@
 // src/app/dashboard/listings/page.tsx
 import Link from "next/link";
 import { listingEditBlockReason } from "@/lib/listingEditState";
+import { soldListingNeedsRestockControl } from "@/lib/listingActionState";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
@@ -277,7 +278,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                       public in-stock piece marked sold at zero: Mark available asks
                       for stock first, so this is the only way back. Restocking
                       keeps it Sold until the maker marks it available. */}
-                  {l.listingType === "IN_STOCK" && (l.status !== "SOLD" || (!l.isPrivate && (l.stockQuantity ?? 0) === 0)) && (
+                  {l.listingType === "IN_STOCK" && (l.status !== "SOLD" || soldListingNeedsRestockControl(l)) && (
                     <InventoryQuantityControl listing={{ id: l.id, stockQuantity: l.stockQuantity }} actorScope={userId} />
                   )}
                   </div>

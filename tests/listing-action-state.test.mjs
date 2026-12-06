@@ -157,3 +157,16 @@ describe("listing shop action state", () => {
     assert.doesNotMatch(dashboard, /!l\.isPrivate/);
   });
 });
+
+describe("sold zero-stock restock control", async () => {
+  const { soldListingNeedsRestockControl } = await import("../src/lib/listingActionState.ts");
+  it("offers restocking only for a public in-stock piece sold at zero", () => {
+    const base = { status: "SOLD", listingType: "IN_STOCK", isPrivate: false, stockQuantity: 0 };
+    assert.equal(soldListingNeedsRestockControl(base), true);
+    assert.equal(soldListingNeedsRestockControl({ ...base, stockQuantity: null }), true);
+    assert.equal(soldListingNeedsRestockControl({ ...base, stockQuantity: 2 }), false);
+    assert.equal(soldListingNeedsRestockControl({ ...base, isPrivate: true }), false);
+    assert.equal(soldListingNeedsRestockControl({ ...base, listingType: "MADE_TO_ORDER" }), false);
+    assert.equal(soldListingNeedsRestockControl({ ...base, status: "SOLD_OUT" }), false);
+  });
+});
