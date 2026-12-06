@@ -25,6 +25,25 @@ export default function ListingGallery({
   const [activeIndex, setActiveIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
+  // Fresh props can remove or reorder photos while this gallery stays mounted
+  // (the maker edits the listing). Keep the selected photo if it's still
+  // there, otherwise fall back to a valid one, so the frame never goes blank.
+  const photosKey = photos.map((photo) => photo.url).join("\n");
+  const [seenPhotos, setSeenPhotos] = useState<{ key: string; urls: readonly string[] }>(() => ({
+    key: photosKey,
+    urls: photos.map((photo) => photo.url),
+  }));
+  if (seenPhotos.key !== photosKey) {
+    const urls = photos.map((photo) => photo.url);
+    const follow = (index: number) => {
+      const found = urls.indexOf(seenPhotos.urls[index] ?? "");
+      return found >= 0 ? found : Math.max(0, Math.min(index, urls.length - 1));
+    };
+    setSeenPhotos({ key: photosKey, urls });
+    setActiveIndex(follow(activeIndex));
+    setLightboxIndex(follow(lightboxIndex));
+    if (urls.length === 0) setLightboxOpen(false);
+  }
   // Show the already-decoded page image while the full lightbox source loads.
   // Its aspect ratio reserves the final geometry so the image never jumps.
   const [lightboxPreview, setLightboxPreview] = useState<{ url: string; src: string; ratio: number } | null>(null);

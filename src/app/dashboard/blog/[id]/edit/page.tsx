@@ -75,8 +75,21 @@ export default async function EditBlogPostPage({
 
     const isStaffUser = author.role === "EMPLOYEE" || author.role === "ADMIN";
 
-    const title = truncateText(sanitizeText(String(formData.get("title") ?? "").trim()), 200);
-    const body = truncateText(sanitizeText(String(formData.get("body") ?? "").trim()), BLOG_BODY_MAX_CHARS);
+    // Refuse rather than silently cut: a cut body loses the article's ending
+    // with no warning, and the form keeps the draft on an error.
+    const fullTitle = sanitizeText(String(formData.get("title") ?? "").trim());
+    const fullBody = sanitizeText(String(formData.get("body") ?? "").trim());
+    if (Array.from(fullTitle).length > 200) {
+      return { ok: false, error: "The title is over 200 characters. Shorten it and save again." };
+    }
+    if (Array.from(fullBody).length > BLOG_BODY_MAX_CHARS) {
+      return {
+        ok: false,
+        error: `The post is over ${BLOG_BODY_MAX_CHARS.toLocaleString("en-US")} characters. Shorten it or split it into two posts, then save again.`,
+      };
+    }
+    const title = truncateText(fullTitle, 200);
+    const body = truncateText(fullBody, BLOG_BODY_MAX_CHARS);
     const materialDisclosure =
       truncateText(sanitizeText(String(formData.get("materialDisclosure") ?? "").trim()), 500) || null;
     const excerpt = truncateText(sanitizeText(String(formData.get("excerpt") ?? "").trim()), 200) || null;

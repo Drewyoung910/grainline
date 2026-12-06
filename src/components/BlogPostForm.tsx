@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import UploadButton from "@/components/R2UploadButton";
-import { BLOG_TYPE_LABELS, generateSlug } from "@/lib/blog";
+import { BLOG_BODY_MAX_CHARS, BLOG_TYPE_LABELS, generateSlug } from "@/lib/blog";
 import MarkdownToolbar from "./MarkdownToolbar";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import { emitToast } from "@/components/Toast";
@@ -66,6 +66,7 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
           required
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          maxLength={200}
           className={inputClass}
           placeholder="Enter post title"
         />
@@ -147,6 +148,13 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
           ariaLabel="Post body"
           placeholder="Write your post..."
         />
+        <p
+          aria-live="polite"
+          className={`text-xs ${Array.from(body ?? "").length > BLOG_BODY_MAX_CHARS ? "font-medium text-red-700" : "text-neutral-500"}`}
+        >
+          {Array.from(body ?? "").length.toLocaleString("en-US")} / {BLOG_BODY_MAX_CHARS.toLocaleString("en-US")} characters
+          {Array.from(body ?? "").length > BLOG_BODY_MAX_CHARS ? " (too long to save; shorten it or split it into two posts)" : ""}
+        </p>
         <p className="text-xs text-neutral-500">
           Use the toolbar to format text. Bold, headings, and lists appear as you type.{" "}
           <a href="https://www.markdownguide.org/cheat-sheet/" target="_blank" rel="noopener noreferrer" className="underline">
