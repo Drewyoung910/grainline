@@ -30,7 +30,10 @@ function normalizeSafeLink(raw: string): string | null {
   const candidate = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
   try {
     const url = new URL(candidate);
-    if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:") {
+    // Published posts only keep https and mailto links (blogMarkdown.ts), so
+    // an http link would save but lose its destination. Upgrade it instead.
+    if (url.protocol === "http:") url.protocol = "https:";
+    if (url.protocol === "https:" || url.protocol === "mailto:") {
       return url.toString();
     }
   } catch (error) {
@@ -217,7 +220,7 @@ export default function MarkdownToolbar({
               event.preventDefault();
               const safeUrl = normalizeSafeLink(linkUrl);
               if (!safeUrl) {
-                toast("Enter a valid http, https, mailto, or internal URL.", "error");
+                toast("Enter a valid web address, email (mailto:), or internal link.", "error");
                 return;
               }
               // With the cursor inside an existing link (and nothing

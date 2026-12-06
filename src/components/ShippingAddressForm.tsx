@@ -26,6 +26,9 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   const [postalCode, setPostalCode] = useState(initialAddress?.postalCode ?? "");
   const [phone, setPhone] = useState(initialAddress?.phone ?? "");
   const [saveAddress, setSaveAddress] = useState(true);
+  // A failed read is not the same as "no saved address". Say so, offer a
+  // retry, and don't default to overwriting an address we couldn't see.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(isSignedIn && !initialAddress);
@@ -38,12 +41,19 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     return () => { mountedRef.current = false; };
   }, []);
 
-  const loadSavedAddress = useCallback(async (signal: AbortSignal) => {
+  const loadSavedAddress = useCallback(async (signal: AbortSignal): Promise<boolean> => {
     try {
       const res = await fetch("/api/account/shipping-address", { cache: "no-store", signal });
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (!signal.aborted) {
+          setLoadFailed(true);
+          setSaveAddress(false);
+        }
+        return false;
+      }
       const data = await res.json();
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
+      setLoadFailed(false);
       if (data.name) setName(data.name);
       if (data.line1) setLine1(data.line1);
       if (data.line2) setLine2(data.line2);
@@ -51,9 +61,14 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
       if (data.state) setState(data.state);
       if (data.postalCode) setPostalCode(data.postalCode);
       if (data.phone) setPhone(data.phone);
+      return true;
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return;
-      // silent — form starts empty
+      if (error instanceof DOMException && error.name === "AbortError") return false;
+      if (!signal.aborted) {
+        setLoadFailed(true);
+        setSaveAddress(false);
+      }
+      return false;
     } finally {
       if (!signal.aborted) setLoading(false);
     }
@@ -135,6 +150,25 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
 
   return (
     <form noValidate onSubmit={handleSubmit} className="space-y-4">
+      {loadFailed && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span>We couldn&apos;t load your saved address. Enter one below or try again.</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setLoadFailed(false);
+              setLoading(true);
+              void loadSavedAddress(new AbortController().signal).then((loaded) => {
+                // A successful retry restores the usual default.
+                if (loaded && mountedRef.current) setSaveAddress(true);
+              });
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      )}
       {/* Full name */}
       <div>
         <label htmlFor="sa-name" className="block text-sm font-medium text-neutral-700 mb-1">Full name</label>
