@@ -8,6 +8,9 @@ import { publicListingPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { clampTooltipCenter } from "./chartLayout";
+// Guild values round down, as on Verification, so a failing metric never
+// reads as its threshold.
+import { floorMetric } from "@/lib/metricsState";
 import SegmentedControl from "@/components/SegmentedControl";
 import PillSelect from "@/components/PillSelect";
 
@@ -929,18 +932,18 @@ export default function AnalyticsPage() {
                   label: "Average Rating",
                   value:
                     data.guildMetrics.reviewCount > 0
-                      ? `${data.guildMetrics.averageRating.toFixed(1)} ★ (${data.guildMetrics.reviewCount} review${data.guildMetrics.reviewCount === 1 ? "" : "s"})`
+                      ? `${floorMetric(data.guildMetrics.averageRating).toFixed(1)} ★ (${data.guildMetrics.reviewCount} review${data.guildMetrics.reviewCount === 1 ? "" : "s"})`
                       : "No reviews yet",
                   className: "",
                 },
                 {
                   label: "On-Time Shipping",
-                  value: pct(data.guildMetrics.onTimeShippingRate * 100),
+                  value: pct(floorMetric(data.guildMetrics.onTimeShippingRate * 100)),
                   className: colorRate(data.guildMetrics.onTimeShippingRate, 0.95, 0.8),
                 },
                 {
                   label: "Response Rate",
-                  value: pct(data.guildMetrics.responseRate * 100),
+                  value: pct(floorMetric(data.guildMetrics.responseRate * 100)),
                   className: colorRate(data.guildMetrics.responseRate, 0.9, 0.7),
                 },
                 {

@@ -53,6 +53,7 @@ async function getAnalytics(range, { topListings = [], archivedIds = [], viewGro
       meetsGuildMasterRequirements: () => ({ allMet: false }),
     },
     "@/lib/money": { formatCurrencyCents: (cents) => String(cents) },
+    "@/lib/metricsState": { floorMetric: (value, decimals = 1) => Math.floor(value * 10 ** decimals + 1e-9) / 10 ** decimals },
   });
   const response = await route.GET(new Request(`https://example.test/?range=${range}`));
   assert.equal(response.status, 200, JSON.stringify(response.body));
@@ -108,4 +109,22 @@ test("the views chart sums views per day in the database, not one row per listin
   });
   const totals = chartData.reduce((sum, bucket) => [sum[0] + bucket.views, sum[1] + bucket.clicks], [0, 0]);
   assert.deepEqual(totals, [7, 3]);
+});
+
+test("Guild failure explanations round down, so a failing metric never reads as its threshold", async () => {
+  const { floorMetric } = await import("../src/lib/metricsState.ts");
+  // 4.49 stars, 189/199 on time and 269/299 answered all fail; ordinary
+  // rounding would print 4.5, 95.0% and 90.0%.
+  assert.equal(floorMetric(4.49).toFixed(1), "4.4");
+  assert.equal(floorMetric((189 / 199) * 100).toFixed(1), "94.9");
+  assert.equal(floorMetric((269 / 299) * 100).toFixed(1), "89.9");
+  const { readFileSync } = await import("node:fs");
+  const route = readFileSync("src/app/api/seller/analytics/route.ts", "utf8");
+  const page = readFileSync("src/app/dashboard/analytics/page.tsx", "utf8");
+  assert.match(route, /currently \$\{floorMetric\(metrics\.averageRating\)\.toFixed\(1\)\}/);
+  assert.match(route, /floorMetric\(metrics\.onTimeShippingRate \* 100\)/);
+  assert.match(route, /floorMetric\(metrics\.responseRate \* 100\)/);
+  assert.match(page, /floorMetric\(data\.guildMetrics\.averageRating\)/);
+  assert.match(page, /pct\(floorMetric\(data\.guildMetrics\.onTimeShippingRate \* 100\)\)/);
+  assert.match(page, /pct\(floorMetric\(data\.guildMetrics\.responseRate \* 100\)\)/);
 });
