@@ -7,9 +7,13 @@ import { AlertTriangle } from "@/components/icons";
 export default function AdminError({
   error,
   reset,
+  retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
+  // Next 16.4 passes retry(): it re-fetches from the server before
+  // re-rendering. reset() alone shows the same failed result again.
+  retry?: () => void;
 }) {
   useEffect(() => {
     console.error(error);
@@ -57,7 +61,7 @@ export default function AdminError({
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-2">
-        <button type="button" onClick={reset} className="btn btn-primary btn-sm">
+        <button type="button" onClick={() => (retry ? retry() : reset())} className="btn btn-primary btn-sm">
           Try again
         </button>
         <Link href="/admin/flagged" className="btn btn-secondary btn-sm">
