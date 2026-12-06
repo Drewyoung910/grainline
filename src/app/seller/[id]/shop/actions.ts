@@ -258,8 +258,13 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
     listing.seller.userId,
     listing.sellerId,
   );
-  if (!sellerReview?.chargesEnabled || sellerReview.vacationMode) {
+  // Two different fixes, so two messages: reconnecting a bank that is
+  // already connected would not end vacation mode.
+  if (!sellerReview?.chargesEnabled) {
     return { error: "Connect your bank account in Shop Settings to publish." };
+  }
+  if (sellerReview.vacationMode) {
+    return { error: "Your shop is on vacation. Turn off vacation mode in Shop Settings to publish." };
   }
 
   try {
