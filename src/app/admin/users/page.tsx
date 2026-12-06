@@ -67,7 +67,7 @@ export default async function AdminUsersPage({
 
       {/* Standalone email form when ?email= param is present */}
       {email && (
-        <div className="border border-blue-200 rounded-lg p-4 bg-blue-50">
+        <div className="card-section p-4">
           {emailTarget ? (
             <AdminEmailForm
               // A new recipient starts a fresh draft; without the key Next
@@ -209,12 +209,18 @@ export default async function AdminUsersPage({
                             userName={u.name ?? u.email}
                           />
                         )}
-                        <Link
-                          href={`/admin/users?email=${encodeURIComponent(u.email)}`}
-                          className="text-xs font-medium text-[#2C1F1A] hover:underline"
-                        >
-                          Email
-                        </Link>
+                        {u.banned ? (
+                          // The email route refuses banned recipients, so don't
+                          // offer a composer that can't send.
+                          <span className="block text-xs text-neutral-500">No email while banned</span>
+                        ) : (
+                          <Link
+                            href={`/admin/users?email=${encodeURIComponent(u.email)}`}
+                            className="text-xs font-medium text-[#2C1F1A] hover:underline"
+                          >
+                            Email
+                          </Link>
+                        )}
                       </>
                     )}
                   </td>

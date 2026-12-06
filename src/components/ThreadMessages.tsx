@@ -671,7 +671,7 @@ export default function ThreadMessages({
                       )}
                       {canCreateCustomListing && (
                         <Link
-                          href={`/dashboard/listings/custom?conversationId=${convoId}&buyerId=${m.recipientId}`}
+                          href={`/dashboard/listings/custom?conversationId=${convoId}&buyerId=${m.recipientId}&requestId=${encodeURIComponent(m.id)}`}
                           className="btn btn-sm btn-primary"
                         >
                           Create custom listing
@@ -713,7 +713,7 @@ export default function ThreadMessages({
                   {canCreateCustomListing && (
                     <div className="pt-1">
                       <Link
-                        href={`/dashboard/listings/custom?conversationId=${convoId}&buyerId=${m.senderId}`}
+                        href={`/dashboard/listings/custom?conversationId=${convoId}&buyerId=${m.senderId}&requestId=${encodeURIComponent(m.id)}`}
                         className="btn btn-sm btn-primary"
                       >
                         Create custom listing

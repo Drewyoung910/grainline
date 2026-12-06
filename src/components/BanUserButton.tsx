@@ -12,7 +12,15 @@ export function BanUserButton({
   isBanned: boolean;
   userName: string;
 }) {
-  const [banned, setBanned] = useState(isBanned);
+  // The page's fresh server status wins. Our own result only bridges the
+  // moment between a successful request and the refresh that confirms it.
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [seenIsBanned, setSeenIsBanned] = useState(isBanned);
+  if (seenIsBanned !== isBanned) {
+    setSeenIsBanned(isBanned);
+    setPending(null);
+  }
+  const banned = pending ?? isBanned;
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -37,7 +45,7 @@ export function BanUserButton({
         // An unban can succeed while the shop stays offline. Staff must see that.
         const data = await res.json().catch(() => null) as { warning?: string } | null;
         if (data?.warning) toast(data.warning, "info");
-        setBanned(!banned);
+        setPending(!banned);
         setOpen(false);
         setReason("");
         router.refresh();
