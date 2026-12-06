@@ -234,7 +234,8 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
 
   function pickTopic(tag: string) {
     dismissDropdown();
-    router.push(`/blog?bq=${encodeURIComponent(tag)}&sort=relevant`);
+    // Same path as a typed search, so a chosen story type is kept.
+    navigate(tag);
   }
 
   function chooseOption(option: BlogSearchOption) {
