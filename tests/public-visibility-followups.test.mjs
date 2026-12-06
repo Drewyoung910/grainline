@@ -73,7 +73,11 @@ describe("public visibility follow-ups", () => {
     assert.match(reviewsSection, /const visibleReviewWhere: Prisma\.ReviewWhereInput = \{[\s\S]*listingId,[\s\S]*reviewerAccountActive: true,[\s\S]*\.\.\.blockedReviewerFilter,[\s\S]*\};/);
     // One grouped query yields the count, average and star breakdown.
     assert.match(reviewsSection, /prisma\.review\.groupBy\(\{\s*by: \["ratingX2"\],\s*where: visibleReviewWhere,/);
-    assert.match(reviewsSection, /prisma\.review\.findMany\(\{\s*where: \{\s*\.\.\.visibleReviewWhere,/);
+    // The paged list and its count share one filter built from the same
+    // visible-review predicate.
+    assert.match(reviewsSection, /const othersWhere: Prisma\.ReviewWhereInput = \{\s*\.\.\.visibleReviewWhere,/);
+    assert.match(reviewsSection, /prisma\.review\.count\(\{ where: othersWhere \}\)/);
+    assert.match(reviewsSection, /prisma\.review\.findMany\(\{\s*where: othersWhere,/);
   });
 
   it("keeps public listing-card queries on bounded projections", () => {

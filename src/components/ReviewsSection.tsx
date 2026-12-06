@@ -159,6 +159,7 @@ export default async function ReviewsSection({
   sellerAvatarUrl,
   viewerIsSeller,
   initialSort = "top",
+  initialPage = 1,
   edit = false, // ?redit=1 toggles edit UI
   blockedUserIds,
   staffPreview = false,
@@ -171,6 +172,9 @@ export default async function ReviewsSection({
   viewerIsSeller: boolean;
   staffPreview?: boolean;
   initialSort?: "top" | "new" | "rating" | "photos";
+  // ?rpage=N. Reviews past the first page stay reachable, so the maker can
+  // still find and answer an older review.
+  initialPage?: number;
   edit?: boolean;
   blockedUserIds?: string[];
 }) {
@@ -250,13 +254,19 @@ export default async function ReviewsSection({
     );
   }
 
-  // Other visible reviews, bounded and ordered in the database.
+  // Other visible reviews, a bounded page at a time, ordered in the
+  // database. Count first so an out-of-range page is clamped before the read.
+  const othersWhere: Prisma.ReviewWhereInput = {
+    ...visibleReviewWhere,
+    ...(mine ? { id: { not: mine.id } } : {}),
+  };
+  const othersCount = await prisma.review.count({ where: othersWhere });
+  const reviewPageCount = Math.max(1, Math.ceil(othersCount / LISTING_REVIEW_DISPLAY_LIMIT));
+  const reviewPage = Math.min(Math.max(1, Math.floor(initialPage) || 1), reviewPageCount);
   const others = await prisma.review.findMany({
-    where: {
-      ...visibleReviewWhere,
-      ...(mine ? { id: { not: mine.id } } : {}),
-    },
+    where: othersWhere,
     orderBy: reviewOrderByForSort(sort),
+    skip: (reviewPage - 1) * LISTING_REVIEW_DISPLAY_LIMIT,
     take: LISTING_REVIEW_DISPLAY_LIMIT,
     include: {
       photos: { orderBy: { sortOrder: "asc" } },
@@ -282,8 +292,11 @@ export default async function ReviewsSection({
   const sortHref = (k: "top" | "new" | "rating" | "photos", keepEdit = false) =>
     `${basePath}?rsort=${k}${keepEdit && edit ? `&redit=1` : ""}${previewQuery}#reviews`;
 
-  const editOnHref = `${basePath}?rsort=${sort}&redit=1${previewQuery}#reviews`;
-  const editOffHref = `${basePath}?rsort=${sort}${previewQuery}#reviews`;
+  const pageQuery = reviewPage > 1 ? `&rpage=${reviewPage}` : "";
+  const editOnHref = `${basePath}?rsort=${sort}${pageQuery}&redit=1${previewQuery}#reviews`;
+  const editOffHref = `${basePath}?rsort=${sort}${pageQuery}${previewQuery}#reviews`;
+  const reviewPageHref = (page: number) =>
+    `${basePath}?rsort=${sort}${page > 1 ? `&rpage=${page}` : ""}${edit ? "&redit=1" : ""}${previewQuery}#reviews`;
 
   // Compute edit lock (same rule as API: seller reply or >90d)
   const locked =
@@ -588,6 +601,28 @@ export default async function ReviewsSection({
                 );
               })}
             </ul>
+          )}
+
+          {reviewPageCount > 1 && (
+            <nav aria-label="Review pages" className="flex items-center justify-between gap-3 pt-2 text-sm">
+              {reviewPage > 1 ? (
+                <Link href={reviewPageHref(reviewPage - 1)} className="btn btn-secondary btn-sm" scroll={false}>
+                  Previous
+                </Link>
+              ) : (
+                <span />
+              )}
+              <span className="text-neutral-500">
+                Page {reviewPage} of {reviewPageCount}
+              </span>
+              {reviewPage < reviewPageCount ? (
+                <Link href={reviewPageHref(reviewPage + 1)} className="btn btn-secondary btn-sm" scroll={false}>
+                  Next
+                </Link>
+              ) : (
+                <span />
+              )}
+            </nav>
           )}
         </div>
       </div>
