@@ -73,7 +73,15 @@ export async function setStatus(
     }),
   );
 
-  await syncGuildMemberListingThreshold(listing.sellerId);
+  // The status change has committed; a Guild follow-up failure is logged,
+  // not reported as a failed change (same handling as Delete below).
+  await syncGuildMemberListingThreshold(listing.sellerId).catch((error) => {
+    logServerError(error, {
+      source: "seller_listing_status_guild_threshold",
+      level: "warning",
+      extra: { listingId, sellerId: listing.sellerId },
+    });
+  });
 
   revalidatePath("/dashboard");
   revalidatePath("/dashboard/listings");

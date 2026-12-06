@@ -134,8 +134,17 @@ function queueFollowerFanoutForActiveListing(listing: {
   });
 }
 
+// Runs after the listing change has committed. A failure here must not turn
+// a successful hide, sale or publish into an error (or, for publish, into
+// the AI-error hold using the listing's old version); log it like Delete does.
 async function syncThreshold(sellerId: string) {
-  await syncGuildMemberListingThreshold(sellerId);
+  await syncGuildMemberListingThreshold(sellerId).catch((error) => {
+    logServerError(error, {
+      source: "seller_listing_status_guild_threshold",
+      level: "warning",
+      extra: { sellerId },
+    });
+  });
 }
 
 export async function hideListingAction(listingId: string) {
