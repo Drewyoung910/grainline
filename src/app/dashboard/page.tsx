@@ -102,7 +102,7 @@ async function DashboardPageContent({
     deliveryReady,
   });
   // Never claim there's nothing to do when part of the answer failed to load.
-  const attentionIncomplete = !orderQueue || !listingAttention || unreadMessages === null || openCases === null || deliveryReady === null;
+  const attentionIncomplete = !orderQueue || !listingAttention || unreadMessages === null || openCases === null || deliveryReady === null || shopEditorState === null;
 
   const shopStatus = workshopShopStatus({
     vacationMode,
@@ -155,7 +155,7 @@ async function DashboardPageContent({
         <div className="min-w-0">
           <h1 className="font-display page-title">Workshop</h1>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-neutral-500">
-            <span className={`rounded-full px-2.5 py-0.5 text-[12.5px] font-medium ${shopStatus.open ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-900"}`}>{shopStatus.label}</span>
+            <span className={`rounded-full px-2.5 py-0.5 text-[12.5px] font-medium ${shopStatus.open ? "bg-green-100 text-green-800" : shopStatus.unknown ? "bg-[#EFEAE0] text-neutral-700" : "bg-amber-100 text-amber-900"}`}>{shopStatus.label}</span>
             <span className="min-w-0 truncate">{seller.displayName}</span>
           </p>
         </div>

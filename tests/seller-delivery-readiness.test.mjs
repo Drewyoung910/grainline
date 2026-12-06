@@ -49,5 +49,6 @@ test("the Workshop flags a missing delivery option but not an unknown one", () =
   assert.ok(!workshopAttentionRows({ ...base, deliveryReady: null }).some((row) => row.key === "delivery"));
   const status = { vacationMode: false, chargesEnabled: true, acceptingNewOrders: true, liveListingCount: 2 };
   assert.deepEqual(workshopShopStatus({ ...status, deliveryReady: false }), { label: "No delivery option", open: false });
-  assert.deepEqual(workshopShopStatus({ ...status, deliveryReady: null }), { label: "Shop open", open: true });
+  // A failed read is neither open nor closed.
+  assert.deepEqual(workshopShopStatus({ ...status, deliveryReady: null }), { label: "Status unavailable", open: false, unknown: true });
 });
