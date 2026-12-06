@@ -140,8 +140,25 @@ export default async function CheckoutSuccessPage({
   const sessionMetadata = (s.metadata ?? {}) as Record<string, string | undefined>;
   if (!sessionMetadata.buyerId || sessionMetadata.buyerId !== me.id) redirect("/cart");
 
+  // A cart checkout with several makers reads the whole group; a single
+  // checkout reads its one session.
+  const readRequestedReceipts = () =>
+    sessionIds.length > 1
+      ? readBuyerCheckoutReceipts(me.id, sessionIds)
+      : readBuyerCheckoutReceipts(me.id, [sessionId]);
+  let requestedOrders = await readRequestedReceipts();
+  if (requestedOrders.length === 0) {
+    // The webhook is the only order writer. The success page
+    // waits briefly before one bounded retry after Stripe verifies
+    // this paid session belongs to the signed-in buyer. The retry reads the
+    // same group, so a late webhook still shows every maker's receipt and
+    // the right count of orders still being recorded.
+    await delay(250);
+    requestedOrders = await readRequestedReceipts();
+  }
+
   if (sessionIds.length > 1) {
-    const orders = await readBuyerCheckoutReceipts(me.id, sessionIds);
+    const orders = requestedOrders;
 
     if (orders.length > 0) {
       const currencies = [...new Set(orders.map((order) => order.currency || DEFAULT_CURRENCY))];
@@ -215,47 +232,14 @@ export default async function CheckoutSuccessPage({
         </main>
       );
     }
+
+    return <PaymentProcessing orderCount={sessionIds.length + truncatedCount} />;
   }
 
-  let order = (await readBuyerCheckoutReceipts(me.id, [sessionId]))[0] ?? null;
+  const order = requestedOrders[0] ?? null;
 
   if (!order) {
-    // The webhook is the only order writer. The success page
-    // waits briefly before one bounded retry after Stripe verifies
-    // this paid session belongs to the signed-in buyer.
-    await delay(250);
-    order = (await readBuyerCheckoutReceipts(me.id, [sessionId]))[0] ?? null;
-  }
-
-  if (!order) {
-    return (
-      <main className="mx-auto max-w-3xl p-8 space-y-6">
-        <CartCountRefresh />
-        <header className="space-y-1">
-          <h1 className="font-display text-2xl font-semibold">
-            Payment successful!
-          </h1>
-          <p className="text-neutral-600 text-sm">
-            Your order is being processed and will appear
-            in your orders momentarily.
-          </p>
-        </header>
-        <div className="flex gap-3">
-          <Link
-            href="/dashboard/orders"
-            className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
-          >
-            View my orders
-          </Link>
-          <Link
-            href="/browse"
-            className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
-          >
-            Keep shopping
-          </Link>
-        </div>
-      </main>
-    );
+    return <PaymentProcessing orderCount={1} />;
   }
 
   const currency = order.currency || DEFAULT_CURRENCY;
@@ -287,6 +271,39 @@ export default async function CheckoutSuccessPage({
       <div className="flex gap-3">
         <Link href="/dashboard/orders" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">View my orders</Link>
         <Link href="/browse" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">Keep shopping</Link>
+      </div>
+    </main>
+  );
+}
+
+// Shown when payment went through but the order is not recorded yet.
+function PaymentProcessing({ orderCount }: { orderCount: number }) {
+  return (
+    <main className="mx-auto max-w-3xl p-8 space-y-6">
+      <CartCountRefresh />
+      <header className="space-y-1">
+        <h1 className="font-display text-2xl font-semibold">
+          Payment successful!
+        </h1>
+        <p className="text-neutral-600 text-sm">
+          {orderCount > 1
+            ? `Your ${orderCount} orders are being processed and will appear in your orders momentarily.`
+            : "Your order is being processed and will appear in your orders momentarily."}
+        </p>
+      </header>
+      <div className="flex gap-3">
+        <Link
+          href="/dashboard/orders"
+          className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
+        >
+          View my orders
+        </Link>
+        <Link
+          href="/browse"
+          className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
+        >
+          Keep shopping
+        </Link>
       </div>
     </main>
   );
