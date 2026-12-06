@@ -590,7 +590,7 @@ export default async function ListingPage({
           />
 
           {/* Custom order */}
-          {!isOwnListing && !reservedForOther && listing.seller.acceptsCustomOrders && (
+          {!isOwnListing && !reservedForOther && listing.seller.acceptsCustomOrders && !listing.seller.vacationMode && listing.seller.acceptingNewOrders !== false && (
             <div className="border-t border-stone-200/60 pt-4 space-y-2">
               <p className="text-sm text-neutral-600">
                 Want it in a different size, wood or finish? Ask the maker, or{" "}

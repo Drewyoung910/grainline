@@ -44,6 +44,7 @@ import { userBlockPairIsBlocked } from "@/lib/blockAccess";
 import {
   sellerActorConversationContextListing,
   sellerParticipantConversationListingTarget,
+  sellerPublicProfile,
 } from "@/lib/sellerProfilePublicAccess";
 import { messageRouteId } from "@/lib/messageInputState";
 import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
@@ -140,7 +141,19 @@ export default async function ThreadPage({
     ? `${convo.userA.name || "User"} ↔ ${convo.userB.name || "User"}`
     : otherSellerProfile?.displayName || other?.name || "User";
 
-  const showCustomOrderButton = !!(isParticipant && otherSellerProfile?.acceptsCustomOrders && !otherUnavailableReason);
+  // The request route also refuses makers on vacation or not taking new
+  // orders. The participant card doesn't carry those, so read the public
+  // profile, and only when the button would otherwise show.
+  const customOrderCandidate = !!(isParticipant && otherSellerProfile?.acceptsCustomOrders && !otherUnavailableReason);
+  const otherPublicProfile = customOrderCandidate && otherSellerProfile
+    ? await sellerPublicProfile(me.id, otherSellerProfile.sellerProfileId).catch(() => null)
+    : null;
+  const showCustomOrderButton = !!(
+    customOrderCandidate
+    && otherPublicProfile
+    && !otherPublicProfile.vacationMode
+    && otherPublicProfile.acceptingNewOrders !== false
+  );
 
   // Avatar priority: custom seller avatar first, Clerk imageUrl fallback
   const otherAvatarUrl = otherSellerProfile?.avatarImageUrl ?? other?.imageUrl ?? null;
