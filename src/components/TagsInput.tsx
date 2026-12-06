@@ -31,6 +31,10 @@ export default function TagsInput({
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Enter while a Japanese or Chinese keyboard is composing confirms the
+    // word; it is not a request to add the tag yet. Safari reports keyCode
+    // 229 for that keystroke.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" || e.key === ",") {
       e.preventDefault();
       if (value) addTag(value);
