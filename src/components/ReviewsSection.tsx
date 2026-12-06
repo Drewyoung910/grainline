@@ -275,11 +275,15 @@ export default async function ReviewsSection({
   }
 
   // Link builders (always target listing path + #reviews)
+  // Staff reviewing a hidden or held listing arrive with ?preview=admin; keep
+  // it on these links or the next page no longer uses the staff read and 404s.
+  // The server still re-checks role, account and PIN on every request.
+  const previewQuery = staffPreview ? "&preview=admin" : "";
   const sortHref = (k: "top" | "new" | "rating" | "photos", keepEdit = false) =>
-    `${basePath}?rsort=${k}${keepEdit && edit ? `&redit=1` : ""}#reviews`;
+    `${basePath}?rsort=${k}${keepEdit && edit ? `&redit=1` : ""}${previewQuery}#reviews`;
 
-  const editOnHref = `${basePath}?rsort=${sort}&redit=1#reviews`;
-  const editOffHref = `${basePath}?rsort=${sort}#reviews`;
+  const editOnHref = `${basePath}?rsort=${sort}&redit=1${previewQuery}#reviews`;
+  const editOffHref = `${basePath}?rsort=${sort}${previewQuery}#reviews`;
 
   // Compute edit lock (same rule as API: seller reply or >90d)
   const locked =
