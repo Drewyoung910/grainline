@@ -2326,9 +2326,22 @@ function CartPage() {
               {rollingBackCheckout ? "Returning..." : "← Back to shipping"}
             </button>
           ) : (
-            <p className="text-sm text-neutral-500">
-              Finish the remaining payments to complete checkout.
-            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-neutral-500">
+              <p>Finish the remaining payments to complete checkout.</p>
+              {/* Each maker's payment expires about 31 minutes after checkout
+                  opened, so a later one can lapse while earlier ones are paid.
+                  This re-reads them: paid ones stay paid, expired ones drop out,
+                  and if nothing is left it goes to the receipt. */}
+              <button
+                type="button"
+                onClick={() => void resumeOpenCartCheckout(new AbortController().signal)}
+                aria-busy={resumingCheckout || undefined}
+                disabled={resumingCheckout}
+                className="btn btn-secondary btn-sm"
+              >
+                {resumingCheckout ? "Checking…" : "Check payment status"}
+              </button>
+            </div>
           )}
         </>
       )}
