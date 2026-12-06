@@ -63,10 +63,12 @@ export default function OnboardingWizard({
   const [checkingStripe, setCheckingStripe] = useState(stripeReturn && hasStripeAccount && !chargesEnabled);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Track what was completed during the session (for summary on step 5)
+  // Summary marks on step 5. Profile and Shop are marked by what was saved
+  // (the same rule on reload as straight after saving), so skipping a step
+  // leaves it open instead of showing a check that disappears on refresh.
   const [completed, setCompleted] = useState({
-    step1: !!(bio || tagline || avatarImageUrl),
-    step2: !!(city && state),
+    step1: profileStepFilled(bio, tagline, avatarImageUrl),
+    step2: shopStepFilled(city, state),
     step3: chargesEnabled,
     step4: listingCount > 0,
   });
@@ -138,7 +140,14 @@ export default function OnboardingWizard({
       } catch {
         // Draft cleanup is best effort.
       }
-      setCompleted((c) => ({ ...c, step1: true }));
+      setCompleted((c) => ({
+        ...c,
+        step1: profileStepFilled(
+          formText(formData, "bio"),
+          formText(formData, "tagline"),
+          formText(formData, "avatarImageUrl"),
+        ),
+      }));
       setStep(2);
     } finally {
       setLoading(false);
@@ -169,7 +178,10 @@ export default function OnboardingWizard({
         setActionError(result.error);
         return;
       }
-      setCompleted((c) => ({ ...c, step2: true }));
+      setCompleted((c) => ({
+        ...c,
+        step2: shopStepFilled(formText(formData, "city"), formText(formData, "state")),
+      }));
       setStep(3);
     } finally {
       setLoading(false);
@@ -825,4 +837,17 @@ export default function OnboardingWizard({
       </div>
     </div>
   );
+}
+
+function formText(formData: FormData, name: string): string {
+  const value = formData.get(name);
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function profileStepFilled(bio: string | null, tagline: string | null, avatarImageUrl: string | null): boolean {
+  return Boolean(bio?.trim() || tagline?.trim() || avatarImageUrl?.trim());
+}
+
+function shopStepFilled(city: string | null, state: string | null): boolean {
+  return Boolean(city?.trim() && state?.trim());
 }
