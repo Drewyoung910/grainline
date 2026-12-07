@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { stripe } from "@/lib/stripe";
 import LocalDate from "@/components/LocalDate";
 import CartCountRefresh from "./CartCountRefresh";
+import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import { checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
 import { publicListingPath } from "@/lib/publicPaths";
@@ -280,15 +281,15 @@ export default async function CheckoutSuccessPage({
 function PaymentProcessing({ orderCount }: { orderCount: number }) {
   return (
     <main className="mx-auto max-w-3xl p-8 space-y-6">
-      <CartCountRefresh />
+      <ProcessingRefresh />
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-semibold">
           Payment successful!
         </h1>
         <p className="text-neutral-600 text-sm">
           {orderCount > 1
-            ? `Your ${orderCount} orders are being processed and will appear in your orders momentarily.`
-            : "Your order is being processed and will appear in your orders momentarily."}
+            ? `Your ${orderCount} orders are being processed. This page will show them once they're recorded.`
+            : "Your order is being processed. This page will show it once it's recorded."}
         </p>
       </header>
       <div className="flex gap-3">
