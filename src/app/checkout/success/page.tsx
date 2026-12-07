@@ -123,7 +123,7 @@ export default async function CheckoutSuccessPage({
 }) {
   const { sessionId, sessionIds: rawSessionIds } = checkoutSuccessParams(await searchParams);
   if (!sessionId) redirect("/cart");
-  const { sessionIds, truncatedCount } = checkoutSuccessSessionIds({
+  const { sessionIds: requestedSessionIds, truncatedCount } = checkoutSuccessSessionIds({
     sessionId,
     sessionIds: rawSessionIds,
   });
@@ -140,6 +140,30 @@ export default async function CheckoutSuccessPage({
   if (s.payment_status !== "paid") redirect("/cart");
   const sessionMetadata = (s.metadata ?? {}) as Record<string, string | undefined>;
   if (!sessionMetadata.buyerId || sessionMetadata.buyerId !== me.id) redirect("/cart");
+
+  // The other session IDs come from the address, so keep only the ones
+  // Stripe says belong to this same checkout: one buyer, one checkout group.
+  // Without this, a hand-built link could group unrelated past orders into
+  // one "N orders paid" total.
+  const primaryGroupId = sessionMetadata.checkoutGroupId ?? null;
+  const sessionIds = requestedSessionIds.length > 1 && primaryGroupId
+    ? [
+        sessionId,
+        ...(await Promise.all(
+          requestedSessionIds
+            .filter((id) => id !== sessionId)
+            .map(async (id) => {
+              try {
+                const other = await stripe.checkout.sessions.retrieve(id);
+                const metadata = (other.metadata ?? {}) as Record<string, string | undefined>;
+                return metadata.buyerId === me.id && metadata.checkoutGroupId === primaryGroupId ? id : null;
+              } catch {
+                return null;
+              }
+            }),
+        )).filter((id): id is string => id !== null),
+      ]
+    : [sessionId];
 
   // A cart checkout with several makers reads the whole group; a single
   // checkout reads its one session.
