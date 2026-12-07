@@ -761,7 +761,7 @@ async function reinstateGuildMember(_prevState: unknown, formData: FormData): Pr
   return { ok: true };
 }
 
-async function featureMaker(sellerProfileId: string) {
+async function featureMaker(sellerProfileId: string): Promise<{ applied: boolean }> {
   "use server";
   const me = await requireAdminOnly();
   const result = await applySellerStaffFeatureTransition(getOrderStaffReadClient(), {
@@ -769,14 +769,15 @@ async function featureMaker(sellerProfileId: string) {
     sellerProfileId,
     operation: "FEATURE",
   });
-  if (!result?.applied) return;
+  if (!result?.applied) return { applied: false };
 
   revalidatePath("/admin/verification");
   revalidatePath("/");
   revalidateTag("home-featured-maker", "max");
+  return { applied: true };
 }
 
-async function unfeatureMaker(sellerProfileId: string) {
+async function unfeatureMaker(sellerProfileId: string): Promise<{ applied: boolean }> {
   "use server";
   const me = await requireAdminOnly();
   const result = await applySellerStaffFeatureTransition(getOrderStaffReadClient(), {
@@ -784,11 +785,12 @@ async function unfeatureMaker(sellerProfileId: string) {
     sellerProfileId,
     operation: "UNFEATURE",
   });
-  if (!result?.applied) return;
+  if (!result?.applied) return { applied: false };
 
   revalidatePath("/admin/verification");
   revalidatePath("/");
   revalidateTag("home-featured-maker", "max");
+  return { applied: true };
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────
