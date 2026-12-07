@@ -553,7 +553,7 @@ export default async function SellerSettingsPage({
                 name="defaultPkgLengthIn"
                 type="number"
                 inputMode="decimal"
-                step="0.1"
+                step="any"
                 min="0"
                 max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
                 placeholder="Length (in)"
@@ -573,7 +573,7 @@ export default async function SellerSettingsPage({
                 name="defaultPkgWidthIn"
                 type="number"
                 inputMode="decimal"
-                step="0.1"
+                step="any"
                 min="0"
                 max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
                 placeholder="Width (in)"
@@ -593,7 +593,7 @@ export default async function SellerSettingsPage({
                 name="defaultPkgHeightIn"
                 type="number"
                 inputMode="decimal"
-                step="0.1"
+                step="any"
                 min="0"
                 max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
                 placeholder="Height (in)"
@@ -613,7 +613,7 @@ export default async function SellerSettingsPage({
                 name="defaultPkgWeightLb"
                 type="number"
                 inputMode="decimal"
-                step="0.1"
+                step="any"
                 min="0"
                 max={MAX_DEFAULT_PACKAGE_WEIGHT_LB}
                 placeholder="Weight (lb)"

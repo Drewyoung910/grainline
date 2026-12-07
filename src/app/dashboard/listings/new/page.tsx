@@ -572,11 +572,11 @@ export default async function NewListingPage({
             <span className="text-neutral-500 ml-1 font-normal">optional</span>
           </legend>
           <div className="grid grid-cols-3 gap-3">
-            <input name="productLengthIn" type="number" inputMode="decimal" step="0.1" min="0"
+            <input name="productLengthIn" type="number" inputMode="decimal" step="any" min="0"
               aria-label="Product length in inches" placeholder="Length" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-            <input name="productWidthIn" type="number" inputMode="decimal" step="0.1" min="0"
+            <input name="productWidthIn" type="number" inputMode="decimal" step="any" min="0"
               aria-label="Product width in inches" placeholder="Width" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-            <input name="productHeightIn" type="number" inputMode="decimal" step="0.1" min="0"
+            <input name="productHeightIn" type="number" inputMode="decimal" step="any" min="0"
               aria-label="Product height in inches" placeholder="Height" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
           </div>
           <p className="text-xs text-neutral-500 mt-1">The actual product size, not the shipping package.</p>
