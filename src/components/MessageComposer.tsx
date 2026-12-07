@@ -36,6 +36,29 @@ export default function MessageComposer({
     return () => form.removeEventListener("submit", onSubmit);
   }, []);
 
+  // Grow with the text up to 160px. Measured after every value change,
+  // including the ones a send makes, and whenever the field's width changes
+  // (rotation, a resized pane), since the same text then wraps differently.
+  const fitHeight = React.useCallback(() => {
+    const field = taRef.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = Math.min(field.scrollHeight, 160) + "px";
+  }, []);
+  React.useLayoutEffect(fitHeight, [value, fitHeight]);
+  React.useEffect(() => {
+    const field = taRef.current;
+    if (!field || typeof ResizeObserver === "undefined") return;
+    let width = field.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (field.clientWidth === width) return;
+      width = field.clientWidth;
+      fitHeight();
+    });
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, [fitHeight]);
+
   // Clear after successful submit (make sure ActionForm dispatches `actionform:ok`)
   React.useEffect(() => {
     const onOk = (event: Event) => {
@@ -53,10 +76,7 @@ export default function MessageComposer({
         return;
       }
       setValue("");
-      if (taRef.current) {
-        taRef.current.value = "";
-        taRef.current.style.height = "auto";
-      }
+      if (taRef.current) taRef.current.value = "";
     };
     document.addEventListener("actionform:ok", onOk);
     return () => document.removeEventListener("actionform:ok", onOk);
@@ -94,8 +114,6 @@ export default function MessageComposer({
           value={value}
           onChange={(e) => {
             setValue(e.target.value);
-            e.target.style.height = "auto";
-            e.target.style.height = Math.min(e.target.scrollHeight, 160) + "px";
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
