@@ -192,6 +192,24 @@ export default function NotificationBell({
       requestRef.current += 1;
     };
   }, []);
+  // The header shows a different bell above and below the desktop
+  // breakpoint; close this one's list when the layout swaps so it can't stay
+  // open, hidden, and come back stale.
+  React.useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      // Don't hand focus to a bell the new layout hides.
+      restoreFocusRef.current = false;
+      setOpen(false);
+      setClosing(false);
+    };
+    desktop.addEventListener("change", onChange);
+    return () => desktop.removeEventListener("change", onChange);
+  }, []);
   const [notifications, setNotifications] = React.useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = React.useState(initialUnreadCount);
   const [loaded, setLoaded] = React.useState(false);

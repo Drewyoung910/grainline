@@ -198,6 +198,24 @@ export default function Header() {
     setDrawerClosing(false);
     setDrawerOpen(true);
   }, [clearDrawerCloseTimer]);
+  // The menu and mobile search belong to the phone header. When the window
+  // crosses the desktop breakpoint they are hidden by CSS but would stay
+  // open (an invisible full-screen layer, or a stale popup on the way back),
+  // so close them at once as the layout swaps.
+  React.useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => {
+      clearDrawerCloseTimer();
+      clearMobileSearchCloseTimer();
+      restoreMenuFocusRef.current = false;
+      setDrawerClosing(false);
+      setDrawerOpen(false);
+      setSearchClosing(false);
+      setSearchOpen(false);
+    };
+    desktop.addEventListener("change", onChange);
+    return () => desktop.removeEventListener("change", onChange);
+  }, [clearDrawerCloseTimer, clearMobileSearchCloseTimer]);
   const mobileSearchTriggerRef = React.useRef<HTMLButtonElement>(null);
   const closeMobileSearch = React.useCallback((returnFocus = false) => {
     if (!searchOpen) return;
