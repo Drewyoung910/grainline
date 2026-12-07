@@ -25,6 +25,8 @@ function currentUrl() {
  * history entry. Back first lands on the original entry of the same page,
  * where the guard can ask: leaving goes back for real, staying puts the copy
  * back. Call `armHistoryGuard()` whenever the form may have become dirty.
+ * Note the guard entry sits above the page's own entry: a form that later
+ * navigates with replace() overwrites it instead of stacking on top.
  */
 export function useUnsavedChangesGuard({
   enabled = true,
@@ -63,6 +65,25 @@ export function useUnsavedChangesGuard({
     const state = (window.history.state ?? {}) as HistoryState;
     window.history.pushState({ ...state, [GUARD_KEY]: true }, "", window.location.href);
     guardedUrlRef.current = currentUrl();
+  }, []);
+
+  // For a form that closes without leaving the page (a dialog): step off the
+  // guard entry so the next Back isn't spent on a duplicate of this page.
+  // Returns false when there was no guard entry to remove.
+  const disarmHistoryGuard = useCallback(() => {
+    if (guardedUrlRef.current === null) return false;
+    guardedUrlRef.current = null;
+    if (!isGuardEntry(window.history.state)) return false;
+    window.history.back();
+    return true;
+  }, []);
+
+  // Stop guarding without moving history. True when the current entry is the
+  // guard's duplicate, which the caller should then replace() as it leaves.
+  const releaseHistoryGuard = useCallback(() => {
+    if (guardedUrlRef.current === null) return false;
+    guardedUrlRef.current = null;
+    return isGuardEntry(window.history.state);
   }, []);
 
   useEffect(() => {
@@ -133,5 +154,5 @@ export function useUnsavedChangesGuard({
     };
   }, [enabled, ignoreLinksInside, armHistoryGuard]);
 
-  return { armHistoryGuard };
+  return { armHistoryGuard, disarmHistoryGuard, releaseHistoryGuard };
 }
