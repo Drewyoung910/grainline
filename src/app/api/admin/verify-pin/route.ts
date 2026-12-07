@@ -195,7 +195,8 @@ export async function POST(req: Request) {
       route: "/api/admin/verify-pin",
       reason: "invalid admin pin",
     });
-    return privateJson({}, { status: HTTP_STATUS.UNAUTHORIZED });
+    // The code tells the gate this is a wrong PIN, not an ended session.
+    return privateJson({ code: "INCORRECT_PIN" }, { status: HTTP_STATUS.UNAUTHORIZED });
   }
 
   // Set httpOnly cookie so admin APIs can verify PIN server-side

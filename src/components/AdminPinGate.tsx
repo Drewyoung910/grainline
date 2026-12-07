@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import { signInPathForCurrentPage } from "@/lib/signInHere";
 import { useUser } from "@clerk/nextjs";
 
 // The lockout hint is kept per staff account: another person signing in on
@@ -122,6 +123,17 @@ export default function AdminPinGate({
         const data = (await res.json().catch(() => null)) as { error?: string } | null;
         setError(data?.error || "Admin PIN is not configured.");
       } else {
+        const data = (await res.json().catch(() => null)) as { code?: string } | null;
+        if (res.status === 401 && data?.code !== "INCORRECT_PIN") {
+          // The session ended: no PIN can work, so don't spend an attempt.
+          window.location.assign(signInPathForCurrentPage());
+          return;
+        }
+        if (res.status === 403) {
+          setError("This account no longer has Admin access.");
+          setPin("");
+          return;
+        }
         setAttempts((a) => a + 1);
         setError("Incorrect PIN");
         setPin("");
