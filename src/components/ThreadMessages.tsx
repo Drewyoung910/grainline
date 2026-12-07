@@ -341,7 +341,14 @@ export default function ThreadMessages({
     };
   }, []);
 
+  // Earlier history belongs to the conversation that asked for it; switching
+  // threads cancels it so it can't land in the new one.
+  const earlierAbortRef = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => earlierAbortRef.current?.abort(), []);
   React.useEffect(() => {
+    earlierAbortRef.current?.abort();
+    earlierAbortRef.current = null;
+    setLoadingEarlier(false);
     setMsgs(initial || []);
     lastCursorRef.current = cursorForMessage(initial?.[initial.length - 1]);
     setHasMoreBefore(initialHasMoreBefore);
@@ -353,32 +360,49 @@ export default function ThreadMessages({
     const cursor = cursorForMessage(msgs[0]);
     if (!cursor) return;
 
+    earlierAbortRef.current?.abort();
+    const controller = new AbortController();
+    earlierAbortRef.current = controller;
     setLoadingEarlier(true);
     setEarlierFailed(false);
-    const box = boxRef.current;
-    const previousHeight = box?.scrollHeight ?? 0;
     try {
       const url = new URL(`/api/messages/${convoId}/list`, window.location.origin);
       appendCursorParams(url, cursor, "before");
-      const response = await fetch(url.toString(), { cache: "no-store" });
+      const response = await fetch(url.toString(), { cache: "no-store", signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (!response.ok) {
         setEarlierFailed(true);
         return;
       }
       const data = await response.json();
+      if (controller.signal.aborted) return;
       const earlier: Msg[] = Array.isArray(data?.messages) ? data.messages : [];
       setHasMoreBefore(data?.hasMoreBefore === true);
       if (earlier.length) {
+        // Keep the message at the top of the view where it is. Measuring the
+        // whole list's growth would also count a live message that arrived at
+        // the bottom meanwhile, and push the reader down by its height.
+        const box = boxRef.current;
+        const anchor = box?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(msgs[0].id)}"]`) ?? null;
+        const anchorOffset = anchor && box ? anchor.getBoundingClientRect().top - box.getBoundingClientRect().top : null;
         setMsgs((current) => mergeThreadMessages(current, earlier));
         requestAnimationFrame(() => {
           const currentBox = boxRef.current;
-          if (currentBox) currentBox.scrollTop += currentBox.scrollHeight - previousHeight;
+          if (!currentBox || anchorOffset === null) return;
+          const sameAnchor = currentBox.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(msgs[0].id)}"]`);
+          if (!sameAnchor) return;
+          const nowOffset = sameAnchor.getBoundingClientRect().top - currentBox.getBoundingClientRect().top;
+          currentBox.scrollTop += nowOffset - anchorOffset;
         });
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
       setEarlierFailed(true);
     } finally {
-      setLoadingEarlier(false);
+      if (earlierAbortRef.current === controller) {
+        earlierAbortRef.current = null;
+        setLoadingEarlier(false);
+      }
     }
   };
 
@@ -634,7 +658,8 @@ export default function ThreadMessages({
               <React.Fragment key={m.id}>
               {dayDivider}
               <li
-                aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
+                data-message-id={m.id}
+aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
                 className={`min-w-0 max-w-[min(90%,30rem)] pb-2 ${alignRight ? "ml-auto" : ""}`}
               >
                 <ReviewAuthorLabel presentation={reviewPresentation} />
@@ -696,7 +721,8 @@ export default function ThreadMessages({
               <React.Fragment key={m.id}>
               {dayDivider}
               <li
-                aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
+                data-message-id={m.id}
+aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
                 className={`min-w-0 max-w-[min(90%,30rem)] pb-2 ${alignRight ? "ml-auto" : ""}`}
               >
                 <ReviewAuthorLabel presentation={reviewPresentation} />
@@ -736,7 +762,8 @@ export default function ThreadMessages({
               <React.Fragment key={m.id}>
               {dayDivider}
               <li
-                aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
+                data-message-id={m.id}
+aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
                 className={`min-w-0 max-w-[min(90%,30rem)] pb-2 ${alignRight ? "ml-auto" : ""}`}
               >
                 <ReviewAuthorLabel presentation={reviewPresentation} />
@@ -850,7 +877,8 @@ export default function ThreadMessages({
             <React.Fragment key={m.id}>
             {dayDivider}
             <li
-              aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
+              data-message-id={m.id}
+aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
               className={`flex items-end gap-2 ${isLastInRun ? "pb-2" : ""} ${alignRight ? "justify-end" : "justify-start"} ${
                 new Date(m.createdAt).getTime() > openedAt
                   ? alignRight ? "message-new origin-bottom-right" : "message-new origin-bottom-left"
