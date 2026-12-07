@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Check, ChevronDown } from "@/components/icons";
 import { browseSortLabel, visibleBrowseSortOptions } from "@/lib/browseSortOptions";
+import { useBreakpointChange } from "@/hooks/useBreakpointChange";
 
 // Desktop browse sort: a pill that springs open a small card of orders, the
 // chosen one ticked. Phones keep the sort sheet in MobileFilterBar.
@@ -25,6 +26,15 @@ export default function SortMenu() {
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const closeTimerRef = React.useRef<number | null>(null);
   const menuId = React.useId();
+  // Sort lives in the sidebar from md up and in the filter bar below it.
+  useBreakpointChange("(min-width: 768px)", () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setClosing(false);
+    setOpen(false);
+  });
 
   const close = React.useCallback((returnFocus = false) => {
     if (closeTimerRef.current !== null) return;

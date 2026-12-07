@@ -13,6 +13,7 @@ import SegmentedControl from "@/components/SegmentedControl";
 import { ChevronDown } from "@/components/icons";
 import { cleanBrowsePriceInput } from "@/lib/browsePriceInput";
 import { isPlainClick } from "@/lib/photoMotion";
+import { useBreakpointChange } from "@/hooks/useBreakpointChange";
 import {
   listingAvailabilityAfterShipsChange,
   normalizeListingAvailability,
@@ -252,6 +253,16 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     navigateWith({ min: pendingMin, max: pendingMax });
   };
   const hasLocation = Boolean(lat && lng);
+
+  // The category list belongs to the desktop sidebar (md and up).
+  useBreakpointChange("(min-width: 768px)", () => {
+    if (categoryCloseTimerRef.current !== null) {
+      window.clearTimeout(categoryCloseTimerRef.current);
+      categoryCloseTimerRef.current = null;
+    }
+    setCategoryClosing(false);
+    setCategoryOpen(false);
+  });
 
   const closeCategoryMenu = React.useCallback((returnFocus = false) => {
     if (!categoryOpen || categoryCloseTimerRef.current !== null) return;
