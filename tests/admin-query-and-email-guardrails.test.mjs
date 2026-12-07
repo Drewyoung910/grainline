@@ -82,7 +82,11 @@ describe("admin query and email guardrails", () => {
     assert.match(support, /contextLabel=\{`Support request #\$\{request\.id\}`\}/);
     assert.match(support, /lockRecipient/);
     assert.match(support, /canViewUsers=\{staff\.role === "ADMIN"\}/);
-    assert.match(support, /canSendThroughGrainline=\{staff\.role === "ADMIN"\}/);
+    // Grainline only sends to an active registered account; offer it only there.
+    assert.match(support, /canSendThroughGrainline=\{canSendTo\(request\)\}/);
+    assert.match(support, /staff\.role === "ADMIN" && sendableEmails\.has\(/);
+    assert.match(support, /userStaffEmailRecipient\(getOrderStaffReadClient\(\), \{ actorId: staff\.id, email \}\)/);
+    assert.match(support, /Replies aren't saved to this request/);
     assert.match(support, /href=\{`\/admin\/orders\/\$\{request\.orderId\}`\}/);
     assert.match(support, /publicListingPath\(request\.listingId\)[\s\S]*?\?preview=admin/);
     assert.match(emailForm, /allowServerSend = true/);
