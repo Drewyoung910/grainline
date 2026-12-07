@@ -10,6 +10,7 @@ import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { ChevronRight } from "@/components/icons";
+import { emitToast } from "@/components/Toast";
 
 const EmbeddedCheckoutPanel = dynamic(() => import("./EmbeddedCheckoutPanel"), {
   ssr: false,
@@ -44,20 +45,28 @@ function sessionIdFromClientSecret(secret: string) {
   return secret.includes("_secret_") ? secret.split("_secret_")[0] : "";
 }
 
-async function rollbackCheckoutSessions(sessionIds: string[]) {
+// Resolves true only when the server confirms the checkout was cancelled.
+// Otherwise the Stripe expiration webhook still releases it within 30 minutes.
+async function rollbackCheckoutSessions(sessionIds: string[]): Promise<boolean> {
   const uniqueSessionIds = [...new Set(sessionIds.filter(Boolean))];
-  if (uniqueSessionIds.length === 0) return;
+  if (uniqueSessionIds.length === 0) return true;
   try {
-    await fetch("/api/cart/checkout/rollback", {
+    const response = await fetch("/api/cart/checkout/rollback", {
       method: "POST",
       keepalive: true,
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ sessionIds: uniqueSessionIds }),
     });
+    if (!response.ok) return false;
+    const data = (await response.json().catch(() => null)) as { ok?: unknown } | null;
+    return data?.ok === true;
   } catch {
-    // Best effort; the Stripe expiration webhook is still a fallback.
+    return false;
   }
 }
+
+const ROLLBACK_FAILED_MESSAGE =
+  "We couldn't cancel your earlier checkout yet. Buy now will reopen it until it ends, within 30 minutes.";
 
 export default function BuyNowCheckoutModal({
   listingId,
@@ -136,7 +145,9 @@ export default function BuyNowCheckoutModal({
 
       const currentSessionId = sessionIdRef.current;
       if (rollback && !completedRef.current && currentSessionId) {
-        void rollbackCheckoutSessions([currentSessionId]);
+        void rollbackCheckoutSessions([currentSessionId]).then((cancelled) => {
+          if (!cancelled) emitToast(ROLLBACK_FAILED_MESSAGE, "error");
+        });
       }
       sessionIdRef.current = null;
 
@@ -643,7 +654,7 @@ export default function BuyNowCheckoutModal({
                 <p role="status" className="mb-3 rounded-xl bg-[#F7F5F0] px-3 py-2.5 text-sm text-neutral-700 ring-1 ring-stone-200/70">
                   You already started checking out this piece. This is that
                   checkout, with the options you chose then. To change them,
-                  close this and let it expire, or finish it here.
+                  close this: that cancels it, and you can choose again.
                 </p>
               )}
               <EmbeddedCheckoutPanel
