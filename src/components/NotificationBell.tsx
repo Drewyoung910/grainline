@@ -290,7 +290,9 @@ export default function NotificationBell({
       // well as other tabs. The clicking bell already updated optimistically;
       // ignore its own broadcast so one unread row cannot decrement twice.
       if (!message || message.sourceId === syncSourceId) return;
-      if (message.accountId && message.accountId !== activeUserIdRef.current) return;
+      // A message with no account (sent before the sender knew who was signed
+      // in) can't be matched to this bell's account, so it is ignored.
+      if (!message.accountId || message.accountId !== activeUserIdRef.current) return;
       if (message.type === "all-read") {
         setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
         setUnreadCount(0);

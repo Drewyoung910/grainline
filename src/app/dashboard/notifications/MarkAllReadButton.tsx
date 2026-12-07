@@ -9,14 +9,17 @@ import { broadcastNotificationSync } from "@/components/NotificationBell";
 // so its count clears at once instead of waiting for the next poll.
 export default function MarkAllReadButton({ action }: { action: () => Promise<void> }) {
   const router = useRouter();
-  const { user } = useUser();
+  const { user, isLoaded } = useUser();
   const [pending, startTransition] = React.useTransition();
   return (
     <button
       type="button"
       aria-busy={pending || undefined}
+      // Wait for the account to load, so the "all read" message other tabs
+      // receive names the account it applies to.
+      disabled={!isLoaded}
       onClick={() => {
-        if (pending) return;
+        if (pending || !isLoaded) return;
         const accountId = user?.id ?? null;
         startTransition(async () => {
           await action();
