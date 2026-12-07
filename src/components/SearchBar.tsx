@@ -163,6 +163,8 @@ const SUGGESTION_DEBOUNCE_MS = 150;
 type SearchRecommendations = Readonly<{
   tags: string[];
   pieces: SearchSuggestionItem[];
+  /** Both requests succeeded. Otherwise the next opening asks again. */
+  complete: boolean;
 }>;
 
 // The desktop header search is mounted even at phone widths, so let it warm
@@ -202,13 +204,14 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
       const recommendations = {
         tags: tags.status === "fulfilled" ? tags.value : [],
         pieces: pieces.status === "fulfilled" ? pieces.value : [],
+        complete: tags.status === "fulfilled" && pieces.status === "fulfilled",
       } satisfies SearchRecommendations;
       if (generation !== searchRecommendationGeneration) {
-        return { tags: [], pieces: [] };
+        return { tags: [], pieces: [], complete: false };
       }
       // Keep only a fully successful answer; after a failed request the next
       // opening of search asks again instead of showing a lasting empty set.
-      if (tags.status === "fulfilled" && pieces.status === "fulfilled") {
+      if (recommendations.complete) {
         searchRecommendationCache = recommendations;
       }
       return recommendations;
@@ -426,14 +429,18 @@ export default function SearchBar({
     const loadId = popularLoadIdRef.current + 1;
     popularLoadIdRef.current = loadId;
     popularLoadingRef.current = true;
+    let complete = false;
     try {
       const recommendations = await loadSharedSearchRecommendations();
       if (loadId !== popularLoadIdRef.current) return;
       setPopularTags(recommendations.tags);
       setRecentPieces(recommendations.pieces);
+      complete = recommendations.complete;
     } finally {
       if (loadId !== popularLoadIdRef.current) return;
-      popularLoadedRef.current = true;
+      // Show what arrived either way, but after a failure let the next focus
+      // or opening ask again instead of keeping the empty half for good.
+      popularLoadedRef.current = complete;
       popularLoadingRef.current = false;
       setPopularLoaded(true);
     }
