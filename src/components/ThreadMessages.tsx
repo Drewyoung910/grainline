@@ -345,6 +345,16 @@ export default function ThreadMessages({
   // threads cancels it so it can't land in the new one.
   const earlierAbortRef = React.useRef<AbortController | null>(null);
   React.useEffect(() => () => earlierAbortRef.current?.abort(), []);
+  const pendingAnchorRef = React.useRef<{ id: string; offset: number } | null>(null);
+  React.useLayoutEffect(() => {
+    const pending = pendingAnchorRef.current;
+    const box = boxRef.current;
+    if (!pending || !box) return;
+    const anchor = box.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(pending.id)}"]`);
+    if (!anchor) return;
+    pendingAnchorRef.current = null;
+    box.scrollTop += anchor.getBoundingClientRect().top - box.getBoundingClientRect().top - pending.offset;
+  }, [msgs]);
   React.useEffect(() => {
     earlierAbortRef.current?.abort();
     earlierAbortRef.current = null;
@@ -381,19 +391,18 @@ export default function ThreadMessages({
       if (earlier.length) {
         // Keep the message at the top of the view where it is. Measuring the
         // whole list's growth would also count a live message that arrived at
-        // the bottom meanwhile, and push the reader down by its height.
+        // the bottom meanwhile, and push the reader down by its height. The
+        // correction runs after the rows commit (layout effect below).
         const box = boxRef.current;
-        const anchor = box?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(msgs[0].id)}"]`) ?? null;
-        const anchorOffset = anchor && box ? anchor.getBoundingClientRect().top - box.getBoundingClientRect().top : null;
+        const anchorId = msgs[0].id;
+        const anchor = box?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(anchorId)}"]`) ?? null;
+        if (anchor && box) {
+          pendingAnchorRef.current = {
+            id: anchorId,
+            offset: anchor.getBoundingClientRect().top - box.getBoundingClientRect().top,
+          };
+        }
         setMsgs((current) => mergeThreadMessages(current, earlier));
-        requestAnimationFrame(() => {
-          const currentBox = boxRef.current;
-          if (!currentBox || anchorOffset === null) return;
-          const sameAnchor = currentBox.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(msgs[0].id)}"]`);
-          if (!sameAnchor) return;
-          const nowOffset = sameAnchor.getBoundingClientRect().top - currentBox.getBoundingClientRect().top;
-          currentBox.scrollTop += nowOffset - anchorOffset;
-        });
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
