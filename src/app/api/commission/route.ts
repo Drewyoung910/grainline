@@ -207,29 +207,7 @@ export async function POST(req: NextRequest) {
     reqIsNational = false;
   }
 
-  // Spend the daily quota only once the request is known to be acceptable, so
-  // rejected attempts cannot lock a buyer out for a day. Check it before the
-  // shared network image limit, so a user over quota cannot use that up.
-  const { success: rlOk, reset } = await safeRateLimit(commissionCreateRatelimit, userId);
-  if (!rlOk) return privateResponse(rateLimitResponse(reset, "You can post up to 5 commission requests per day."));
-  if ((referenceImageUrls?.length ?? 0) > 0) {
-    const { success: imageIpOk, reset: imageIpReset } = await safeRateLimit(
-      commissionReferenceImageIpRatelimit,
-      getIP(req),
-    );
-    if (!imageIpOk) {
-      return privateResponse(rateLimitResponse(imageIpReset, "Too many commission requests with reference images from this network."));
-    }
-  }
-
-  const images = await filterVerifiedFirstPartyMediaUrlsForUser({
-    urls: referenceImageUrls ?? [],
-    max: 3,
-    clerkUserId: userId,
-    accountUserId: me.id,
-    allowedEndpoints: ["messageImage"],
-  });
-
+  // Every text check runs before the daily quota is spent below.
   const cleanedTitle = truncateText(sanitizeText(title.trim()), 150);
   const cleanedDescription = truncateText(sanitizeRichText(description.trim()), 5000);
   const cleanedTimeline = timeline
@@ -253,6 +231,29 @@ export async function POST(req: NextRequest) {
       { status: HTTP_STATUS.BAD_REQUEST },
     );
   }
+
+  // Spend the daily quota only once the request is known to be acceptable, so
+  // rejected attempts cannot lock a buyer out for a day. Check it before the
+  // shared network image limit, so a user over quota cannot use that up.
+  const { success: rlOk, reset } = await safeRateLimit(commissionCreateRatelimit, userId);
+  if (!rlOk) return privateResponse(rateLimitResponse(reset, "You can post up to 5 commission requests per day."));
+  if ((referenceImageUrls?.length ?? 0) > 0) {
+    const { success: imageIpOk, reset: imageIpReset } = await safeRateLimit(
+      commissionReferenceImageIpRatelimit,
+      getIP(req),
+    );
+    if (!imageIpOk) {
+      return privateResponse(rateLimitResponse(imageIpReset, "Too many commission requests with reference images from this network."));
+    }
+  }
+
+  const images = await filterVerifiedFirstPartyMediaUrlsForUser({
+    urls: referenceImageUrls ?? [],
+    max: 3,
+    clerkUserId: userId,
+    accountUserId: me.id,
+    allowedEndpoints: ["messageImage"],
+  });
 
   const request = await createOwnerCommissionRequest(me.id, {
     title: cleanedTitle,

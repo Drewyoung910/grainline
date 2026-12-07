@@ -43,8 +43,10 @@ export default function CommissionRequestForm({
   const categoryId = `${fieldPrefix}-category`;
   const timelineId = `${fieldPrefix}-timeline`;
 
-  const titleLongEnough = title.trim().length >= COMMISSION_TITLE_MIN_LENGTH;
-  const descriptionLongEnough = description.trim().length >= COMMISSION_DESCRIPTION_MIN_LENGTH;
+  // Count characters the way the server does (code points), so an emoji
+  // counts once and Post never enables for text the server would refuse.
+  const titleLongEnough = Array.from(title.trim()).length >= COMMISSION_TITLE_MIN_LENGTH;
+  const descriptionLongEnough = Array.from(description.trim()).length >= COMMISSION_DESCRIPTION_MIN_LENGTH;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
