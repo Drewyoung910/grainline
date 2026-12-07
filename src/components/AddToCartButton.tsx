@@ -51,8 +51,13 @@ export default function AddToCartButton({
   const router = useRouter();
   // The toast shows straight away: under the header on phones, at the
   // bottom edge from 640px.
-  const showAddedToast = () => {
-    toast("Added to your cart", "success", { action: { label: "View cart", onClick: () => router.push("/cart") } });
+  // Names the options that were sent: the buyer can change the selection
+  // while a signed-in add is still on its way.
+  const showAddedToast = (variantLabels: string[]) => {
+    const message = variantLabels.length > 0
+      ? `Added to your cart: ${variantLabels.join(", ")}`
+      : "Added to your cart";
+    toast(message, "success", { action: { label: "View cart", onClick: () => router.push("/cart") } });
   };
   const { toast } = useToast();
   const listingPath = publicListingPath(listingId, listingTitle);
@@ -61,6 +66,7 @@ export default function AddToCartButton({
     if (loadingRef.current) return;
     // The listing panel flags the missing option next to the options.
     if (!variantSelectionComplete) return;
+    const submittedLabels = anonymousSnapshot?.variantLabels ?? [];
     if (!signedIn) {
       if (!anonymousSnapshot) {
         router.push(signInPathForRedirect(listingPath));
@@ -85,7 +91,7 @@ export default function AddToCartButton({
         router.push("/cart");
       } else {
         confirmAdded();
-        showAddedToast();
+        showAddedToast(submittedLabels);
       }
       return;
     }
@@ -120,7 +126,7 @@ export default function AddToCartButton({
         router.push("/cart");
       } else {
         confirmAdded();
-        showAddedToast();
+        showAddedToast(submittedLabels);
       }
     } catch (e) {
       toast((e as Error).message, "error");
