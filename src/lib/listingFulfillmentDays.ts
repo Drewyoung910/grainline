@@ -33,6 +33,12 @@ export function listingProcessingWindowError(
   minimumDays: number | null,
   maximumDays: number | null,
 ) {
+  // A paid order's ship-by deadline comes from the maximum. A minimum alone
+  // would leave the order with the default deadline, which can fall before
+  // the minimum itself, so it needs a maximum too.
+  if (minimumDays !== null && maximumDays === null) {
+    return "Add a maximum processing time as well, so each order gets a ship-by date that fits.";
+  }
   return minimumDays !== null && maximumDays !== null && minimumDays > maximumDays
     ? "Processing time minimum cannot exceed the maximum."
     : null;
