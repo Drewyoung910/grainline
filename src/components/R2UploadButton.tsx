@@ -145,9 +145,16 @@ export default function R2UploadButton({
   React.useEffect(() => {
     const root = busyRootRef.current;
     const id = busyIdRef.current;
+    // Remember the form now. An upload that fills the last slot unmounts this
+    // button, and an event sent from a removed node can't reach the form, so
+    // the "done" signal goes to the form itself.
+    const form = root?.closest("form") ?? null;
     root?.dispatchEvent(new CustomEvent("grainline:upload-busy", { bubbles: true, detail: { id, busy: uploadBusy } }));
     return () => {
-      if (uploadBusy) root?.dispatchEvent(new CustomEvent("grainline:upload-busy", { bubbles: true, detail: { id, busy: false } }));
+      if (!uploadBusy) return;
+      const done = new CustomEvent("grainline:upload-busy", { bubbles: true, detail: { id, busy: false } });
+      if (form) form.dispatchEvent(done);
+      else root?.dispatchEvent(done);
     };
   }, [uploadBusy]);
 
