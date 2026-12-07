@@ -1,5 +1,6 @@
 // src/app/messages/[id]/page.tsx
 import { auth } from "@clerk/nextjs/server";
+import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -59,7 +60,7 @@ export default async function ThreadPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ listing?: string; returnTo?: string }>;
 }) {
-  const [{ id }, { listing: requestedListingParam }] = await Promise.all([params, searchParams]);
+  const [{ id }, { listing: requestedListingParam, returnTo: requestedReturnTo }] = await Promise.all([params, searchParams]);
 
   const { userId, sessionId } = await auth();
   if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
@@ -606,11 +607,18 @@ export default async function ThreadPage({
             <MessageComposer
               successEventFormId={messageComposerFormId}
               contextListing={composerContextListing}
-              clearContextHref={`/messages/${convo.id}`}
+              // Drop only the listing: keep the way back to the inbox view.
+              clearContextHref={clearListingContextHref(convo.id, requestedReturnTo)}
             />
           </ActionForm>
         ) : null}
       </div>
     </main>
   );
+}
+
+function clearListingContextHref(conversationId: string, returnTo: string | undefined) {
+  const inbox = messageInboxReturnPath(returnTo);
+  if (inbox === "/messages") return `/messages/${conversationId}`;
+  return `/messages/${conversationId}?${new URLSearchParams({ returnTo: inbox })}`;
 }

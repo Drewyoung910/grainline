@@ -33,6 +33,18 @@ export default function ShopListingActions({ listingId, status }: Props) {
     setTimeout(() => setToast(null), 3000);
   }
 
+  // A rejected request (offline, a dropped connection) may or may not have
+  // reached us, so say the change is unconfirmed rather than nothing at all.
+  function runAction(work: () => Promise<void>) {
+    startTransition(async () => {
+      try {
+        await work();
+      } catch {
+        showToast("We couldn't confirm that change. Reload the page to see the listing's current state.");
+      }
+    });
+  }
+
   return (
     <div className="mt-1 flex flex-wrap gap-2 px-0.5">
       {toast && (
@@ -72,7 +84,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
+            runAction(async () => {
               const result = await hideListingAction(listingId);
               showToast(result.ok ? "Hidden." : (result.error ?? "Could not hide this listing."));
             })
@@ -88,7 +100,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
+            runAction(async () => {
               const result = await unhideListingAction(listingId);
               if (result && "error" in result) {
                 showToast(result.error);
@@ -112,7 +124,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
+            runAction(async () => {
               const result = await markSoldAction(listingId);
               showToast(result?.ok ? "Marked as sold." : (result?.error ?? "Could not mark this listing sold."));
             })
@@ -128,7 +140,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
+            runAction(async () => {
               const result = await markAvailableAction(listingId);
               if (result && "error" in result) {
                 showToast(result.error);
@@ -181,7 +193,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
           disabled={isPending}
           onClick={() => {
             if (!window.confirm("Withdraw this listing from review and move it back to drafts?")) return;
-            startTransition(async () => {
+            runAction(async () => {
               const result = await withdrawListingReviewAction(listingId);
               showToast(result.ok ? "Moved back to drafts." : (result.error ?? "Could not withdraw this listing."));
             });
@@ -211,7 +223,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
             disabled={isPending}
             onClick={() => {
               if (!window.confirm("Delete this listing? This action is permanent. Saved listings and back-in-stock subscriptions will be removed. Listings required for order, review, or conversation history will be retained only as an archived record.")) return;
-              startTransition(async () => {
+              runAction(async () => {
                 const result = await deleteListingAction(listingId);
                 showToast(
                   result.ok
