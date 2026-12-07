@@ -136,6 +136,9 @@ export default function OnboardingWizard({
         return;
       }
       try {
+        // The uploader keeps its unsaved draft under this shop's key; clear it
+        // once saved so a later visit can't restore an image removed since.
+        window.sessionStorage.removeItem(`grainline:onboarding:avatarImageUrl:${sellerId}`);
         window.sessionStorage.removeItem("grainline:onboarding:avatarImageUrl");
       } catch {
         // Draft cleanup is best effort.
@@ -752,7 +755,7 @@ export default function OnboardingWizard({
                 <span className="text-sm flex-1">
                   {deliveryReady
                     ? "Delivery options set"
-                    : "Delivery options: buyers can't check out until you add a flat rate, local pickup, or your ship-from address and package size"}
+                    : "Delivery options: buyers can't check out until you add a flat rate, local pickup, or your ship-from address"}
                 </span>
                 <Link href="/dashboard/seller?section=shipping" className="btn btn-secondary btn-sm shrink-0">
                   {deliveryReady ? "View" : "Set up"}

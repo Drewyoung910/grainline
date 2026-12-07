@@ -32,8 +32,10 @@ test("a flat rate (including free) or local pickup is enough on its own", () => 
   assert.equal(sellerDeliveryReady({ ...none, allowLocalPickup: true }), true);
 });
 
-test("calculated rates need both the ship-from address and a package size", () => {
-  assert.equal(sellerDeliveryReady({ ...none, ...fullAddress }), false);
+test("calculated rates need a full ship-from address; the package can come from each listing", () => {
+  // Checkout quotes use a listing's own packaged size when the shop has no
+  // default, so the default package alone doesn't decide readiness.
+  assert.equal(sellerDeliveryReady({ ...none, ...fullAddress }), true);
   assert.equal(sellerDeliveryReady({ ...none, ...fullPackage }), false);
   assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, ...fullPackage, shipFromPostal: null }), false);
   assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, ...fullPackage }), true);

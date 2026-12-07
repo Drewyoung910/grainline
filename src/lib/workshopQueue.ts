@@ -195,7 +195,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       key: "delivery",
       icon: "alert",
       title: "Add a way to deliver",
-      detail: "Buyers can't check out until you set a flat rate, local pickup, or your ship-from address and package size",
+      detail: "Buyers can't check out until you set a flat rate, local pickup, or your ship-from address",
       href: "/dashboard/seller?section=shipping",
     });
   }
