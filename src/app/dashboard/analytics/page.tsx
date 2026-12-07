@@ -176,6 +176,9 @@ function LineChartSection({
   const svgRef = useRef<SVGSVGElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
+  // A touch only inspects the chart on a tap or a sideways drag; an up or
+  // down swipe is left to the page so it scrolls (touch-action: pan-y).
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const selectedIndexRef = useRef<number | null>(null);
   const pinnedIndexRef = useRef<number | null>(null);
 
@@ -445,7 +448,7 @@ function LineChartSection({
               height={CH + 28}
               fill="transparent"
               className="outline-none focus:outline-none focus-visible:stroke-[#2C1F1A]/40 focus-visible:stroke-[1.5] [stroke-dasharray:4_4]"
-              style={{ cursor: "crosshair", touchAction: "none" }}
+              style={{ cursor: "crosshair", touchAction: "pan-y" }}
               role="slider"
               tabIndex={0}
               aria-orientation="horizontal"
@@ -463,11 +466,23 @@ function LineChartSection({
               // still focuses it for keyboard inspection.
               onMouseDown={(event) => event.preventDefault()}
               onPointerDown={(event) => {
+                if (event.pointerType === "touch") {
+                  touchStartRef.current = { x: event.clientX, y: event.clientY };
+                  return;
+                }
                 draggingRef.current = true;
                 event.currentTarget.setPointerCapture(event.pointerId);
                 updatePointerSelection(event);
               }}
               onPointerMove={(event) => {
+                const touchStart = touchStartRef.current;
+                if (event.pointerType === "touch" && touchStart && !draggingRef.current) {
+                  const dx = Math.abs(event.clientX - touchStart.x);
+                  const dy = Math.abs(event.clientY - touchStart.y);
+                  if (dx < 8 || dx <= dy) return;
+                  draggingRef.current = true;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                }
                 if (
                   draggingRef.current ||
                   (event.pointerType === "mouse" && pinnedIndexRef.current === null)
@@ -476,6 +491,11 @@ function LineChartSection({
                 }
               }}
               onPointerUp={(event) => {
+                // A tap (no drag) selects the point under the finger.
+                if (event.pointerType === "touch" && !draggingRef.current && touchStartRef.current) {
+                  updatePointerSelection(event);
+                }
+                touchStartRef.current = null;
                 draggingRef.current = false;
                 if (event.pointerType === "mouse") {
                   // Desktop is hover-driven: clicking must not strand a
@@ -490,8 +510,11 @@ function LineChartSection({
                 }
               }}
               onPointerCancel={(event) => {
+                // The page took the touch to scroll: nothing was selected.
+                const wasDragging = draggingRef.current;
+                touchStartRef.current = null;
                 draggingRef.current = false;
-                pinCurrentPoint();
+                if (wasDragging) pinCurrentPoint();
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                   event.currentTarget.releasePointerCapture(event.pointerId);
                 }
