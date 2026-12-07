@@ -9,6 +9,7 @@ import { userStaffAdminLabels } from "@/lib/userStaffAccess";
 import {
   adminAuditLogStaffCount,
   adminAuditLogStaffPage,
+  adminAuditLogStaffUndoSource,
 } from "@/lib/adminAuditLogAccess";
 import type { Metadata } from "next";
 import { ChevronRight } from "@/components/icons";
@@ -89,6 +90,26 @@ export default async function AdminAuditPage({
   const adminLabelById = new Map(adminLabels.map((label) => [label.id, label]));
 
   const now = Date.now();
+  // A ban undo can finish in the database but fail to reach the sign-in
+  // provider. Offer Retry only where the latest sync attempt actually failed;
+  // the list row doesn't carry that, so read it for the few candidates here.
+  const retryCandidates = logs.filter((log) =>
+    log.action === "BAN_USER" &&
+    log.undone &&
+    log.adminId !== staff.id &&
+    (now - new Date(log.createdAt).getTime()) / 3600000 <= 24,
+  );
+  const failedSyncIds = new Set(
+    (
+      await Promise.all(
+        retryCandidates.map((log) =>
+          adminAuditLogStaffUndoSource(staffClient, { actorId: staff.id, logId: log.id }).catch(() => null),
+        ),
+      )
+    )
+      .filter((source) => source?.latestUndoSyncAction === "UNDO_BAN_USER_CLERK_SYNC_FAILED")
+      .map((source) => source!.id),
+  );
 
   return (
     <div className="space-y-6">
@@ -165,10 +186,7 @@ export default async function AdminAuditPage({
                 !log.undone &&
                 !ownAction &&
                 hoursAgo <= 24;
-              // A ban undo can finish in the database but fail to reach the
-              // sign-in provider; the server can retry that last step.
-              const retrySync =
-                log.action === "BAN_USER" && log.undone && !ownAction && hoursAgo <= 24;
+              const retrySync = failedSyncIds.has(log.id);
 
               return (
                 <tr key={log.id} className={log.undone ? "opacity-50" : "hover:bg-neutral-50"}>
