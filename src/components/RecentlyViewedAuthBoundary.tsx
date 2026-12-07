@@ -6,10 +6,13 @@ import {
   RECENTLY_VIEWED_USER_STORAGE_KEY,
   recentlyViewedAuthTransition,
 } from "@/lib/recentlyViewed";
-import { clearSignedOutLocalAccountState } from "@/lib/localAccountState";
+import { clearSignedOutLocalAccountState, documentAccountTransition } from "@/lib/localAccountState";
 
 export default function RecentlyViewedAuthBoundary() {
   const { isLoaded, isSignedIn, user } = useUser();
+  // The last account signed in during this page's life. Kept through a
+  // signed-out gap, so A, then signed out, then B still counts as a switch.
+  const documentUserIdRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     if (!isLoaded) return;
@@ -28,6 +31,15 @@ export default function RecentlyViewedAuthBoundary() {
     } catch {
       if (!currentUserId) clearSignedOutLocalAccountState();
     }
+
+    // A different account in the same page (Clerk's account switcher, or a
+    // switch in another tab): reload. Everything on screen was rendered and
+    // fetched for the previous account: private pages, open threads and
+    // streams, drafts, and requests still in flight that would land as the
+    // new account. A fresh load starts the new account from nothing.
+    const next = documentAccountTransition(documentUserIdRef.current, currentUserId);
+    documentUserIdRef.current = next.documentAccount;
+    if (next.reload) window.location.reload();
   }, [isLoaded, isSignedIn, user?.id]);
 
   return null;

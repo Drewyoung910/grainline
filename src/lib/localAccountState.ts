@@ -23,3 +23,20 @@ export function clearSignedOutLocalAccountState({
     window.dispatchEvent(new Event(LOCAL_ACCOUNT_STATE_CLEARED_EVENT));
   }
 }
+
+/**
+ * Whether the page must reload because a different account is now signed in.
+ * `documentAccount` is the last account signed in during this page's life, kept
+ * through a signed-out gap; a fresh page starts with null, so a first sign-in
+ * never reloads.
+ */
+export function documentAccountTransition(
+  documentAccount: string | null,
+  currentAccount: string | null,
+): { reload: boolean; documentAccount: string | null } {
+  if (!currentAccount) return { reload: false, documentAccount };
+  return {
+    reload: Boolean(documentAccount) && documentAccount !== currentAccount,
+    documentAccount: currentAccount,
+  };
+}
