@@ -80,7 +80,8 @@ function GuildPopup({
   const [isPositioned, setIsPositioned] = useState(false);
 
   useEffect(() => {
-    if (anchorRef.current) {
+    function place() {
+      if (!anchorRef.current) return;
       const rect = anchorRef.current.getBoundingClientRect();
       const scrollY = window.scrollY;
       const scrollX = window.scrollX;
@@ -91,6 +92,19 @@ function GuildPopup({
       setPosition({ top: rect.bottom + scrollY + 8, left });
       setIsPositioned(true);
     }
+    place();
+    // Page coordinates follow ordinary page scrolling on their own. A resize,
+    // or scrolling a row the badge sits in, moves the badge without moving
+    // the page, so measure again then.
+    function onNestedScroll(event: Event) {
+      if (event.target !== document) place();
+    }
+    window.addEventListener("resize", place);
+    document.addEventListener("scroll", onNestedScroll, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      document.removeEventListener("scroll", onNestedScroll, true);
+    };
   }, [anchorRef]);
 
   useEffect(() => {

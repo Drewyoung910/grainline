@@ -75,8 +75,16 @@ export default function FoundingMakerBadge({ number, showLabel = false, size = 2
   useEffect(() => {
     if (!open) return;
     const onResize = () => recomputeCoords();
+    // A row the badge sits in can scroll without the page moving.
+    const onNestedScroll = (event: Event) => {
+      if (event.target !== document) recomputeCoords();
+    };
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    document.addEventListener("scroll", onNestedScroll, true);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("scroll", onNestedScroll, true);
+    };
   }, [open]);
 
   return (
