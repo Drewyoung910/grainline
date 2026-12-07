@@ -300,7 +300,7 @@ export default function CommissionRequestForm({
           ) : (
             <p className="text-xs text-neutral-500 mt-1">
               Local requests require a saved location in your seller profile.{" "}
-              <Link href="/dashboard/seller" className="font-medium text-neutral-700 underline underline-offset-2">
+              <Link href="/dashboard/seller?section=shipping" className="font-medium text-neutral-700 underline underline-offset-2">
                 Add one in Shop settings
               </Link>
               .
