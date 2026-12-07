@@ -75,10 +75,16 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     closeDropdown();
   }, [closeDropdown]);
 
-  // Sync on navigation
+  // Sync on navigation. Back, Forward or a link also closes the list and
+  // drops a pending answer, so old suggestions can't sit over the new page.
+  const searchKey = searchParams.toString();
+  const lastSearchKeyRef = React.useRef(searchKey);
   React.useEffect(() => {
     setValue(searchParams.get("bq") ?? "");
-  }, [searchParams]);
+    if (lastSearchKeyRef.current === searchKey) return;
+    lastSearchKeyRef.current = searchKey;
+    dismissDropdown();
+  }, [searchParams, searchKey, dismissDropdown]);
 
   async function loadPopularTags() {
     if (popularLoaded) return;

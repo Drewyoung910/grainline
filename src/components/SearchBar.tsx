@@ -420,9 +420,26 @@ export default function SearchBar({
   // Only the marketplace browse route owns the global search query. Other
   // pages also use `q` for local filters (for example the messages inbox),
   // and those route-local values must never populate the header search.
+  // A route change the search didn't make itself (Back, Forward, a link)
+  // closes the panel and drops its pending answer and old rows, so they
+  // can't reappear over the new page. Clearing the box changes the URL too,
+  // and keeps the panel open; it marks its own navigation.
+  const ownNavigationRef = React.useRef<string | null>(null);
+  const routeKey = `${pathname}?${searchParams.toString()}`;
+  const lastRouteKeyRef = React.useRef(routeKey);
   React.useEffect(() => {
     setValue(pathname === "/browse" ? (searchParams.get("q") ?? "") : "");
-  }, [pathname, searchParams]);
+    if (lastRouteKeyRef.current === routeKey) return;
+    lastRouteKeyRef.current = routeKey;
+    if (ownNavigationRef.current === routeKey) {
+      ownNavigationRef.current = null;
+      return;
+    }
+    ownNavigationRef.current = null;
+    setResolvedQuery(null);
+    setActiveIndex(-1);
+    closeDropdown();
+  }, [pathname, searchParams, routeKey, closeDropdown]);
 
   const loadPopularTags = React.useCallback(async () => {
     if (popularLoadedRef.current || popularLoadingRef.current) return;
@@ -801,6 +818,7 @@ export default function SearchBar({
       params.delete("q");
       params.delete("page");
       const query = params.toString();
+      ownNavigationRef.current = `/browse?${query}`;
       router.push(query ? `/browse?${query}` : "/browse");
     }
   }
