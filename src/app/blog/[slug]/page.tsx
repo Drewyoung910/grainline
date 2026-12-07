@@ -10,6 +10,7 @@ import { BLOG_TYPE_LABELS, BLOG_TYPE_COLORS } from "@/lib/blog";
 import NewsletterSignup from "@/components/NewsletterSignup";
 import BlogCommentForm from "@/components/BlogCommentForm";
 import BlogReplyToggle from "@/components/BlogReplyToggle";
+import BlogCommentTarget from "@/components/BlogCommentTarget";
 import BlogCopyLinkButton from "@/components/BlogCopyLinkButton";
 import SaveBlogButton from "@/components/SaveBlogButton";
 import FollowButton from "@/components/FollowButton";
@@ -33,6 +34,38 @@ import { extractBlogVideoEmbed } from "@/lib/blogVideo";
 import { formatCurrencyCents } from "@/lib/money";
 import { sellerPublicFollowState } from "@/lib/sellerFollowAccess";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
+
+// Fields a rendered comment needs, for adding a linked reply that fell past
+// the per-thread reply cap.
+const BLOG_COMMENT_CARD_SELECT = {
+  id: true,
+  body: true,
+  createdAt: true,
+  authorId: true,
+  authorName: true,
+  authorImageUrl: true,
+  authorSellerAvatarUrl: true,
+} as const;
+
+function pickBlogCommentCard(comment: {
+  id: string;
+  body: string;
+  createdAt: Date;
+  authorId: string;
+  authorName: string | null;
+  authorImageUrl: string | null;
+  authorSellerAvatarUrl: string | null;
+}) {
+  return {
+    id: comment.id,
+    body: comment.body,
+    createdAt: comment.createdAt,
+    authorId: comment.authorId,
+    authorName: comment.authorName,
+    authorImageUrl: comment.authorImageUrl,
+    authorSellerAvatarUrl: comment.authorSellerAvatarUrl,
+  };
+}
 
 function visibleBlogCommentWhere(blockedUserIds: string[]) {
   return {
@@ -81,12 +114,17 @@ export default async function BlogPostPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams?: Promise<{ comments?: string }>;
+  searchParams?: Promise<{ comments?: string; comment?: string }>;
 }) {
   const { slug } = await params;
+  const query = await searchParams;
   // Comments load a hundred at a time; "Show more comments" asks for more
   // pages so newer comments never fall out of reach.
-  const commentPages = parseBoundedPositiveIntParam((await searchParams)?.comments, 1, 20);
+  let commentPages = parseBoundedPositiveIntParam(query?.comments, 1, 20);
+  // ?comment=<id> (added by BlogCommentTarget when a #comment link points at a
+  // comment that isn't loaded) loads far enough to show that comment.
+  const targetCommentId =
+    typeof query?.comment === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(query.comment) ? query.comment : null;
   const { userId } = await auth();
   let meId: string | null = null;
   let blockedUserIdSet = new Set<string>();
@@ -104,6 +142,41 @@ export default async function BlogPostPage({
 
   const blockedUserIds = [...blockedUserIdSet];
   const commentVisibilityWhere = visibleBlogCommentWhere(blockedUserIds);
+  const targetComment = targetCommentId
+    ? await prisma.blogComment.findFirst({
+        where: { ...commentVisibilityWhere, id: targetCommentId, post: { slug } },
+        select: {
+          ...BLOG_COMMENT_CARD_SELECT,
+          parentId: true,
+          parent: {
+            select: {
+              ...BLOG_COMMENT_CARD_SELECT,
+              parentId: true,
+              parent: { select: { ...BLOG_COMMENT_CARD_SELECT, parentId: true } },
+            },
+          },
+        },
+      })
+    : null;
+  // Top-level comment the target sits under (itself when it is top level).
+  const targetRoot = targetComment
+    ? targetComment.parent?.parent ?? targetComment.parent ?? targetComment
+    : null;
+  if (targetRoot) {
+    const earlierTopLevel = await prisma.blogComment.count({
+      where: {
+        ...commentVisibilityWhere,
+        parentId: null,
+        post: { slug },
+        OR: [
+          { createdAt: { lt: targetRoot.createdAt } },
+          { createdAt: targetRoot.createdAt, id: { lt: targetRoot.id } },
+        ],
+      },
+    });
+    commentPages = Math.max(commentPages, Math.min(20, Math.floor(earlierTopLevel / TOP_LEVEL_BLOG_COMMENT_LIMIT) + 1));
+  }
+
   const viewerBlogPostWhere = (extra: Prisma.BlogPostWhereInput = {}) => {
     const blockFilters: Prisma.BlogPostWhereInput[] = [];
     if (blockedUserIds.length > 0) blockFilters.push({ authorId: { notIn: blockedUserIds } });
@@ -165,6 +238,29 @@ export default async function BlogPostPage({
   const commentShownLimit = TOP_LEVEL_BLOG_COMMENT_LIMIT * commentPages;
   const hasMoreComments = post.comments.length > commentShownLimit;
   const visibleComments = post.comments.slice(0, commentShownLimit);
+  // Replies are capped per comment; a linked reply past the cap is added to
+  // its thread so the link still lands on it.
+  if (targetComment && targetComment.parentId) {
+    const root = visibleComments.find((c) => c.id === targetRoot?.id);
+    if (root) {
+      if (!targetComment.parent?.parentId) {
+        if (!root.replies.some((r) => r.id === targetComment.id)) {
+          root.replies.push({ ...pickBlogCommentCard(targetComment), replies: [] });
+        }
+      } else if (targetComment.parent) {
+        const parentId = targetComment.parent.id;
+        let middle = root.replies.find((r) => r.id === parentId);
+        if (!middle) {
+          const added: (typeof root.replies)[number] = { ...pickBlogCommentCard(targetComment.parent), replies: [] };
+          root.replies.push(added);
+          middle = added;
+        }
+        if (!middle.replies.some((r) => r.id === targetComment.id)) {
+          middle.replies.push(pickBlogCommentCard(targetComment));
+        }
+      }
+    }
+  }
 
   let isSaved = false;
   if (meId) {
@@ -480,6 +576,7 @@ export default async function BlogPostPage({
 
       {/* Comments */}
       <section id="comments" className="mb-10 scroll-mt-24">
+        <BlogCommentTarget />
         <h2 className="font-display text-2xl font-semibold mb-1">
           {visibleComments.length}{hasMoreComments ? "+" : ""} comment{visibleComments.length !== 1 || hasMoreComments ? "s" : ""}
         </h2>
