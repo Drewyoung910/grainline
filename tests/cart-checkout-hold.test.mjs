@@ -6,6 +6,14 @@ import ts from "typescript";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
+// The cart page's checkout functions also read the route-lifetime and
+// status-check refs; give each extracted function current defaults.
+function withCheckoutRefs(scope) {
+  scope.resumeGenerationRef ??= { current: 0 };
+  scope.routeActiveRef ??= { current: true };
+  return scope;
+}
+
 const openEntry = {
   sellerId: "seller",
   sellerName: "Maker",
@@ -419,7 +427,7 @@ test("mixed cart resume preserves open, processing, and paid sessions without ex
     router: { replace: (url) => calls.push(["replace", url]) },
     fetch: async () => ({ status: 200, ok: true, json: async () => payload }),
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const resume = new Function(
     ...names,
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
@@ -535,7 +543,7 @@ test("a stale checkout resume clears its held controls and explains how to resta
       }),
     }),
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const resume = new Function(
     ...names,
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
@@ -599,7 +607,7 @@ test("an open checkout without delivery details becomes cleanup-only", async () 
       }),
     }),
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const resume = new Function(
     ...names,
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
@@ -658,7 +666,7 @@ test("a complete-but-unpaid checkout becomes a non-cancellable processing hold",
       }),
     }),
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const resume = new Function(
     ...names,
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
@@ -711,7 +719,7 @@ test("malformed resume entries never reach the payment panel", async () => {
       }),
     }),
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const resume = new Function(
     ...names,
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
@@ -771,7 +779,7 @@ test("rollback result parsing separates payable, retryable, completed, and termi
       }),
     }),
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const rollback = new Function(
     ...names,
     `${compile(cartPageFunction("rollbackCheckoutSessions"))}; return rollbackCheckoutSessions;`,
@@ -822,7 +830,7 @@ test("rollback chunks carts with more sessions than the bounded server request",
       };
     },
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const rollback = new Function(
     ...names,
     `${compile(cartPageFunction("rollbackCheckoutSessions"))}; return rollbackCheckoutSessions;`,
@@ -872,7 +880,7 @@ test("rollback chunk aggregation preserves mixed outcomes when another batch is 
       };
     },
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const rollback = new Function(
     ...names,
     `${compile(cartPageFunction("rollbackCheckoutSessions"))}; return rollbackCheckoutSessions;`,
@@ -901,7 +909,7 @@ function runFailedRollbackRecovery(rollback, attemptedSecrets) {
     router: { replace: (url) => calls.push(["replace", url]) },
     replaceWithCompletedCheckout: (ids) => calls.push(["receipt", ids]),
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const recover = new Function(
     ...names,
     `${compile(cartPageFunction("applyFailedRollbackRecovery"))}; return applyFailedRollbackRecovery;`,
@@ -1134,7 +1142,7 @@ test("a mixed rollback after partial checkout creation preserves only live payme
       return "payment";
     },
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const proceed = new Function(
     ...names,
     `${compile(cartPageFunction("handleProceedToPayment"))}; return handleProceedToPayment;`,
@@ -1194,7 +1202,7 @@ test("Back from payment removes released sessions and keeps the failed live chec
     setStep: (value) => calls.push(["step", value]),
     router: { replace: (url) => calls.push(["replace", url]) },
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const back = new Function(
     ...names,
     `${compile(cartPageFunction("handleReturnToShippingFromPayment"))}; return handleReturnToShippingFromPayment;`,
@@ -1258,7 +1266,7 @@ test("cleanup completion preserves every previously completed session on the rec
     load: async () => calls.push(["load"]),
     notifyCartUpdated: () => calls.push(["notify"]),
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const cancel = new Function(
     ...names,
     `${compile(cartPageFunction("cancelHeldCheckout"))}; return cancelHeldCheckout;`,
@@ -1306,7 +1314,7 @@ test("a Cancel race keeps complete-but-unpaid checkout processing and non-cancel
     load: async () => calls.push(["load"]),
     notifyCartUpdated: () => calls.push(["notify"]),
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const cancel = new Function(
     ...names,
     `${compile(cartPageFunction("cancelHeldCheckout"))}; return cancelHeldCheckout;`,
@@ -1358,7 +1366,7 @@ test("changing a held line releases the hold before the server judges the change
     setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const setQuantity = new Function(
     ...names,
     `${compile(cartPageFunction("setQuantity"))}; return setQuantity;`,
@@ -1402,7 +1410,7 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
     setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const setQuantity = new Function(
     ...names,
     `${compile(cartPageFunction("setQuantity"))}; return setQuantity;`,
@@ -1452,7 +1460,7 @@ test("a finished checkout replaces the payment step, so Back can leave the recei
       }),
     }),
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const resume = new Function(
     ...names,
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
@@ -1499,7 +1507,7 @@ test("accepting new prices ends a checkout built on the old ones, before the upd
     setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const refresh = new Function(
     ...names,
     `${compile(cartPageFunction("refreshChangedPrices"))}; return refreshChangedPrices;`,
@@ -1548,7 +1556,7 @@ test("a price-refresh race cannot mutate a cart while payment is processing", as
     setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const refresh = new Function(
     ...names,
     `${compile(cartPageFunction("refreshChangedPrices"))}; return refreshChangedPrices;`,
@@ -1598,7 +1606,7 @@ test("a failed hold release keeps the hold visible and does not mutate the cart"
     setCurrentPaymentIndex() {},
     clearCompletedCheckoutSessions() {},
   };
-  const names = Object.keys(scope);
+  const names = Object.keys(withCheckoutRefs(scope));
   const setQuantity = new Function(
     ...names,
     `${compile(cartPageFunction("setQuantity"))}; return setQuantity;`,
@@ -1614,4 +1622,47 @@ test("a failed hold release keeps the hold visible and does not mutate the cart"
     calls.some(([kind]) => kind === "setHeld"),
     false,
   );
+});
+
+test("a payment finished during a status check makes that check's answer stale", async () => {
+  const calls = [];
+  const scope = {
+    setResumingCheckout() {},
+    setError() {},
+    setNeedsSignIn() {},
+    setShippingAddress() {},
+    setClientSecrets: (value) => calls.push(["secrets", value]),
+    setCurrentPaymentIndex: (value) => calls.push(["index", value]),
+    setCompletedSessionIds: (value) => calls.push(["completed", [...value]]),
+    clearCompletedCheckoutSessions() {},
+    setStep: (value) => calls.push(["step", value]),
+    setHeldCheckout: (value) => calls.push(["held", value]),
+    replaceWithCompletedCheckout: (value) => calls.push(["receipt", value]),
+    router: { replace: (url) => calls.push(["replace", url]) },
+    resumeGenerationRef: { current: 0 },
+  };
+  scope.fetch = async () => {
+    // Session 2 completes in the page while the request is out.
+    scope.resumeGenerationRef.current += 1;
+    return {
+      status: 200,
+      ok: true,
+      json: async () => ({
+        clientSecrets: [
+          { sellerId: "s2", sellerName: "Two", secret: "cs_2_secret_x", sessionId: "cs_2" },
+          { sellerId: "s3", sellerName: "Three", secret: "cs_3_secret_x", sessionId: "cs_3" },
+        ],
+        completedSessionIds: ["cs_1"],
+        processingSessions: [],
+        shippingAddress: { name: "A" },
+      }),
+    };
+  };
+  const names = Object.keys(withCheckoutRefs(scope));
+  const resume = new Function(
+    ...names,
+    `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
+  )(...names.map((name) => scope[name]));
+  assert.equal(await resume(new AbortController().signal), "aborted");
+  assert.deepEqual(calls, []);
 });

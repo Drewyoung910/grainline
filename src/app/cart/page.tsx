@@ -521,6 +521,26 @@ function CartPage() {
   // the address or rates, so a checkout still being prepared for the old
   // details is cancelled instead of opening payment.
   const checkoutAttemptRef = React.useRef(0);
+  // Checkout requests outlive a click. Leaving the cart aborts them and voids
+  // a session-creation attempt, so a late answer can't install payment
+  // sessions or navigate after the buyer has gone elsewhere.
+  const routeAbortRef = React.useRef<AbortController | null>(null);
+  const routeActiveRef = React.useRef(false);
+  React.useEffect(() => {
+    const controller = new AbortController();
+    routeAbortRef.current = controller;
+    routeActiveRef.current = true;
+    return () => {
+      routeActiveRef.current = false;
+      controller.abort();
+      checkoutAttemptRef.current += 1;
+      resumeGenerationRef.current += 1;
+    };
+  }, []);
+  const routeSignal = () => routeAbortRef.current?.signal ?? new AbortController().signal;
+  // Each status check is numbered; a payment finished on this page meanwhile
+  // makes an older answer stale, so it can't reopen a session just paid.
+  const resumeGenerationRef = React.useRef(0);
   const [rollingBackCheckout, setRollingBackCheckout] = React.useState(false);
   const [resumingCheckout, setResumingCheckout] = React.useState(false);
   const clientSecretsRef = React.useRef<ClientSecretEntry[]>([]);
@@ -560,6 +580,7 @@ function CartPage() {
   const markCheckoutSessionCompleted = React.useCallback(
     (sessionId: string | undefined) => {
       if (!sessionId) return;
+      resumeGenerationRef.current += 1;
       setCompletedSessionIds((prev) => {
         const next = new Set(prev);
         next.add(sessionId);
@@ -673,6 +694,7 @@ function CartPage() {
   async function resumeOpenCartCheckout(
     signal: AbortSignal,
   ): Promise<ResumeCheckoutResult> {
+    const generation = ++resumeGenerationRef.current;
     setResumingCheckout(true);
     setError(null);
     try {
@@ -680,11 +702,13 @@ function CartPage() {
         cache: "no-store",
         signal,
       });
+      if (generation !== resumeGenerationRef.current) return "aborted";
       if (res.status === 401) {
         setNeedsSignIn(true);
         return "failed";
       }
       const data = await res.json();
+      if (generation !== resumeGenerationRef.current) return "aborted";
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
       const resumedSecrets: ClientSecretEntry[] = Array.isArray(
         data.clientSecrets,
@@ -833,7 +857,7 @@ function CartPage() {
   }
 
   async function continueHeldCheckout() {
-    const outcome = await resumeOpenCartCheckout(new AbortController().signal);
+    const outcome = await resumeOpenCartCheckout(routeSignal());
     if (outcome === "resumed" || outcome === "absent") {
       setHeldCheckout(null);
     }
@@ -847,6 +871,8 @@ function CartPage() {
       const rollback = await rollbackCheckoutSessions([
         ...heldCheckout.sessionIds,
       ]);
+      // The buyer left while this was cancelling: don't navigate them back.
+      if (!routeActiveRef.current) return;
       const finishedSessionIds = [
         ...new Set([...completedSessionIds, ...rollback.completedSessionIds]),
       ];
@@ -1746,6 +1772,9 @@ function CartPage() {
     let missedHeldCheckout = false;
     try {
       for (const g of groups) {
+        // Left the cart or went back: stop opening sessions; the check below
+        // rolls back the ones already opened.
+        if (attempt !== checkoutAttemptRef.current) break;
         const rate = selectedRates[g.sellerId];
         if (!rate)
           throw new Error(`No shipping rate selected for ${g.sellerName}`);
@@ -1840,7 +1869,7 @@ function CartPage() {
       setError(message);
       // Look the held checkout up again so its Continue and Cancel controls
       // appear; starting a new checkout cannot reach it.
-      if (missedHeldCheckout) void findHeldCheckout(new AbortController().signal);
+      if (missedHeldCheckout) void findHeldCheckout(routeSignal());
     } finally {
       setCreatingSession(false);
     }
@@ -2355,7 +2384,7 @@ function CartPage() {
                   and if nothing is left it goes to the receipt. */}
               <button
                 type="button"
-                onClick={() => void resumeOpenCartCheckout(new AbortController().signal)}
+                onClick={() => void resumeOpenCartCheckout(routeSignal())}
                 aria-busy={resumingCheckout || undefined}
                 disabled={resumingCheckout}
                 className="btn btn-secondary btn-sm"
