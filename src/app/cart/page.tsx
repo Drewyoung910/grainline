@@ -275,20 +275,28 @@ async function mergeAnonymousCartIntoAccount(
         }),
       });
       const data = await res.json().catch(() => ({}));
-      return { res, error: typeof data?.error === "string" ? data.error : undefined };
+      return {
+        res,
+        error: typeof data?.error === "string" ? data.error : undefined,
+        addable: typeof data?.addable === "number" ? data.addable : null,
+        inCart: typeof data?.inCart === "number" ? data.inCart : 0,
+      };
     };
     const first = await add(item.quantity);
     if (first.res.ok) return { ok: true };
-    // "Only 1 available": keep the piece at the quantity that is in stock
-    // rather than dropping the whole line.
-    const available = first.res.status === 400 ? /Only (\d+) available/.exec(first.error ?? "") : null;
-    const availableQuantity = available ? Number(available[1]) : 0;
-    if (availableQuantity > 0 && availableQuantity < item.quantity) {
-      const retry = await add(availableQuantity);
-      if (retry.res.ok) return { ok: true };
-      // Still too many (the account cart already holds some): keep the
-      // saved line so the shopper can adjust it, instead of deleting it.
-      return { ok: false, status: 409, error: retry.error ?? first.error };
+    // Short on stock: keep the piece at the quantity that still fits rather
+    // than dropping the whole line. The add route counts what the account
+    // cart already holds, so `addable` is the remainder, not total stock.
+    if (first.res.status === 400 && first.addable !== null) {
+      // The account cart already holds every piece available: merged.
+      if (first.addable === 0 && first.inCart > 0) return { ok: true };
+      if (first.addable > 0 && first.addable < item.quantity) {
+        const retry = await add(first.addable);
+        if (retry.res.ok) return { ok: true };
+        // Stock moved again between the two requests. Report it once; a
+        // retryable status would repeat this on every cart load.
+        return { ok: false, status: retry.res.status, error: retry.error ?? first.error };
+      }
     }
     return { ok: false, status: first.res.status, error: first.error };
   });
