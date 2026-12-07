@@ -14,8 +14,8 @@ import UserAvatarMenu from "@/components/UserAvatarMenu";
 import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, CustomWork, BookOpen } from "@/components/icons";
 import { anonymousCartCount } from "@/lib/anonymousCart";
 import { subscribeCartUpdated } from "@/lib/cartEvents";
-import { clearSignedOutLocalAccountState } from "@/lib/localAccountState";
 import { avatarInitial } from "@/lib/avatarInitials";
+import { signOutWithRetry } from "@/lib/signOutWithRetry";
 
 export default function Header() {
   const pathname = usePathname();
@@ -295,12 +295,7 @@ export default function Header() {
 
   const handleSignOut = React.useCallback(async () => {
     closeDrawer();
-    try {
-      await signOut({ redirectUrl: "/" });
-      clearSignedOutLocalAccountState();
-    } catch (error) {
-      console.warn("[header] sign out failed", error);
-    }
+    await signOutWithRetry(signOut, "header");
   }, [signOut, closeDrawer]);
 
   // Close drawer and search on navigation (instant — new page context).

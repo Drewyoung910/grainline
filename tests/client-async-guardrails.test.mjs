@@ -105,9 +105,14 @@ describe("client async guardrails", () => {
     const avatarMenu = source("src/components/UserAvatarMenu.tsx");
     const securityButton = source("src/components/SignInSecurityButton.tsx");
 
+    // Both menus share one helper: local state clears only after a confirmed
+    // sign-out, and a failure is reported with a retry.
+    const signOutHelper = source("src/lib/signOutWithRetry.ts");
     for (const text of [header, avatarMenu]) {
-      assert.match(text, /await signOut\(\{ redirectUrl: "\/" \}\);[\s\S]*?clearSignedOutLocalAccountState\(\)/);
+      assert.match(text, /await signOutWithRetry\(signOut, "/);
     }
+    assert.match(signOutHelper, /await signOut\(\{ redirectUrl: "\/" \}\);\s*clearSignedOutLocalAccountState\(\)/);
+    assert.match(signOutHelper, /catch \(error\) \{[\s\S]*?emitToast\([\s\S]*?label: "Try again"/);
     assert.match(securityButton, /handleOpenUserProfile/);
     assert.match(securityButton, /try \{[\s\S]*?openUserProfile/);
     assert.match(securityButton, /catch \(error\) \{[\s\S]*?console\.warn/);
