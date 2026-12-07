@@ -26,9 +26,13 @@ export default function Header() {
   // The query string arrives through SearchParamsListener so the header can
   // render in the first HTML flush (see that component).
   const [searchQuery, setSearchQuery] = React.useState("");
-  // Sign in returns to the page it was opened from.
-  const signInHref = pathname && !pathname.startsWith("/sign-") && pathname !== "/"
-    ? `/sign-in?redirect_url=${encodeURIComponent(pathname)}`
+  // Only the marketplace search term decides whether a search was submitted;
+  // other Browse filters stay in the URL when the search box is cleared.
+  const searchTerm = new URLSearchParams(searchQuery).get("q") ?? "";
+  // Sign in returns to the page it was opened from, filters and page number
+  // included.
+  const signInHref = pathname && !pathname.startsWith("/sign-") && (pathname !== "/" || searchQuery)
+    ? `/sign-in?redirect_url=${encodeURIComponent(searchQuery ? `${pathname}?${searchQuery}` : pathname)}`
     : "/sign-in";
   // The homepage opens clear over the photo, then settles into frosted paper
   // as soon as the visitor starts scrolling. A tiny two-way buffer avoids
@@ -293,11 +297,11 @@ export default function Header() {
     clearDrawerCloseTimer();
     setDrawerOpen(false);
     setDrawerClosing(false);
-    if (!pageChanged && !searchQuery) return;
+    if (!pageChanged && !searchTerm) return;
     clearMobileSearchCloseTimer();
     setSearchOpen(false);
     setSearchClosing(false);
-  }, [pathname, searchQuery, clearDrawerCloseTimer, clearMobileSearchCloseTimer]);
+  }, [pathname, searchQuery, searchTerm, clearDrawerCloseTimer, clearMobileSearchCloseTimer]);
 
   // Escape closes both drawer and search
   React.useEffect(() => {
