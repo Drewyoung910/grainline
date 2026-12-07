@@ -47,9 +47,17 @@ export default function BroadcastComposer({
   const [historyTotal, setHistoryTotal] = React.useState(0);
   const [historyPage, setHistoryPage] = React.useState(1);
   const [loadingOlder, setLoadingOlder] = React.useState(false);
+  // Pages are offsets into newest-first history. A send adds a row at the
+  // top and reloads page 1; an older page requested before that would then
+  // skip a row, so each reload cancels it.
+  const historyGenerationRef = React.useRef(0);
+  const olderAbortRef = React.useRef<AbortController | null>(null);
 
   React.useEffect(() => {
     const controller = new AbortController();
+    historyGenerationRef.current += 1;
+    olderAbortRef.current?.abort();
+    setLoadingOlder(false);
     setLoadingHistory(true);
     setHistoryPage(1);
     fetch("/api/seller/broadcast", { signal: controller.signal })
@@ -77,12 +85,16 @@ export default function BroadcastComposer({
   // History loads ten at a time; "Show older" appends the next page.
   async function loadOlder() {
     if (loadingOlder) return;
+    const generation = historyGenerationRef.current;
+    const controller = new AbortController();
+    olderAbortRef.current = controller;
     setLoadingOlder(true);
     try {
       const next = historyPage + 1;
-      const res = await fetch(`/api/seller/broadcast?page=${next}`);
+      const res = await fetch(`/api/seller/broadcast?page=${next}`, { signal: controller.signal });
       if (!res.ok) throw new Error("Older updates request failed");
       const data: { broadcasts?: Broadcast[]; total?: number } = await res.json();
+      if (generation !== historyGenerationRef.current) return;
       setBroadcasts((current) => {
         const seen = new Set((current ?? []).map((b) => b.id));
         return [...(current ?? []), ...(data.broadcasts ?? []).filter((b) => !seen.has(b.id))];
@@ -90,9 +102,9 @@ export default function BroadcastComposer({
       if (typeof data.total === "number") setHistoryTotal(data.total);
       setHistoryPage(next);
     } catch {
-      setError("Older updates could not be loaded. Try again.");
+      if (generation === historyGenerationRef.current) setError("Older updates could not be loaded. Try again.");
     } finally {
-      setLoadingOlder(false);
+      if (generation === historyGenerationRef.current) setLoadingOlder(false);
     }
   }
 
