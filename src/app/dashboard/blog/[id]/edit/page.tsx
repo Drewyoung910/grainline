@@ -145,9 +145,23 @@ export default async function EditBlogPostPage({
     const isFirstPublish = transitioningToPublished && existing.publishedAt === null;
     let publishedAt: Date | null | undefined = undefined;
     if (transitioningToPublished) {
-      const { safeRateLimit, blogCreateRatelimit } = await import("@/lib/ratelimit");
-      const { success: rlOk } = await safeRateLimit(blogCreateRatelimit, author.id);
-      if (!rlOk) return { ok: false, error: "You can publish up to 3 blog posts per day." };
+      // The 3-a-day publishing allowance is charged on a post's first
+      // publication only (a new draft doesn't charge it). Putting an
+      // already-published post back up is a status change, budgeted like
+      // Archive and Unarchive.
+      const { safeRateLimit, blogCreateRatelimit, blogStatusRatelimit } = await import("@/lib/ratelimit");
+      const { success: rlOk } = await safeRateLimit(
+        isFirstPublish ? blogCreateRatelimit : blogStatusRatelimit,
+        author.id,
+      );
+      if (!rlOk) {
+        return {
+          ok: false,
+          error: isFirstPublish
+            ? "You can publish up to 3 blog posts per day."
+            : "Too many status changes. Try again in a few minutes.",
+        };
+      }
       if (isFirstPublish) {
         publishedAt = new Date();
       }

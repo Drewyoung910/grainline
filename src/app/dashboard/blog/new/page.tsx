@@ -46,10 +46,25 @@ export default async function NewBlogPostPage() {
 
     const isStaffUser = author.role === "EMPLOYEE" || author.role === "ADMIN";
 
-    // Rate limit: 3 blog posts per day
-    const { safeRateLimit, blogCreateRatelimit } = await import("@/lib/ratelimit");
-    const { success: rlOk } = await safeRateLimit(blogCreateRatelimit, author.id);
-    if (!rlOk) return { ok: false, error: "You can publish up to 3 blog posts per day." };
+    const status = parseCreateBlogStatus(formData.get("status"));
+    if (!status) return { ok: false, error: "That blog status is not available." };
+
+    // Publishing is limited to 3 posts a day and is charged once, when a post
+    // is first published: here for a post published straight away, or on
+    // the draft's first publish from Edit. Drafts have their own budget.
+    const { safeRateLimit, blogCreateRatelimit, blogDraftRatelimit } = await import("@/lib/ratelimit");
+    const { success: rlOk } = await safeRateLimit(
+      status === "PUBLISHED" ? blogCreateRatelimit : blogDraftRatelimit,
+      author.id,
+    );
+    if (!rlOk) {
+      return {
+        ok: false,
+        error: status === "PUBLISHED"
+          ? "You can publish up to 3 blog posts per day."
+          : "You've started a lot of drafts today. Try again tomorrow.",
+      };
+    }
 
     // Refuse rather than silently cut: a cut body loses the article's ending
     // with no warning, and the form keeps the draft on an error.
@@ -82,8 +97,6 @@ export default async function NewBlogPostPage() {
       };
     }
     const type = (formData.get("type") as BlogPostType) ?? "STANDARD";
-    const status = parseCreateBlogStatus(formData.get("status"));
-    if (!status) return { ok: false, error: "That blog status is not available." };
     const tagsRaw = String(formData.get("tags") ?? "").trim();
     const tags = tagsRaw ? normalizeTags(tagsRaw.split(",")) : [];
     const featuredListingIds = formData.getAll("featuredListingIds").map(String).filter(Boolean);
