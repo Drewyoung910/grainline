@@ -444,6 +444,10 @@ function CartPage() {
   // their new values instead of the whole page flashing.
   const [hasLoadedCart, setHasLoadedCart] = React.useState(false);
   // Rows fade out briefly before a removal is sent.
+  // Accepting updated prices posts one line at a time; while it runs, the
+  // other cart controls (and a second click) wait.
+  const [acceptingPrices, setAcceptingPrices] = React.useState(false);
+  const acceptingPricesRef = React.useRef(false);
   const [removingIds, setRemovingIds] = React.useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -1271,8 +1275,11 @@ function CartPage() {
     const changedItems = items.filter(
       (item) => item.priceChanged && !item.variantUnavailable,
     );
-    if (changedItems.length === 0) return;
+    if (changedItems.length === 0 || acceptingPricesRef.current) return;
+    acceptingPricesRef.current = true;
+    setAcceptingPrices(true);
     setError(null);
+    let acceptedAny = false;
     try {
       // The open checkout has the old price, and it holds the stock this is judged against.
       if (heldCheckout) {
@@ -1312,9 +1319,10 @@ function CartPage() {
             quantity: item.quantity,
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
         if (!res.ok)
           throw new Error(data?.error || "Failed to refresh cart prices");
+        acceptedAny = true;
       }
       await load();
       notifyCartUpdated();
@@ -1325,6 +1333,12 @@ function CartPage() {
       clearCompletedCheckoutSessions();
     } catch (e) {
       setError((e as Error).message);
+      // Each line saves on its own, so some may already be accepted: reload
+      // so the cart shows which, and a retry starts from the rest.
+      if (acceptedAny) await load().catch(() => {});
+    } finally {
+      acceptingPricesRef.current = false;
+      setAcceptingPrices(false);
     }
   }
 
@@ -1335,6 +1349,7 @@ function CartPage() {
   // and Remove controls wait, so two updates (and their reloads) cannot race.
   const cartBusy =
     loading ||
+    acceptingPrices ||
     removingIds.size > 0 ||
     pendingQuantities.size > 0 ||
     stepDrafts.size > 0;
@@ -2077,7 +2092,7 @@ function CartPage() {
                 disabled={cartBusy}
                 className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
               >
-                Accept updated prices
+                {acceptingPrices ? "Updating prices…" : "Accept updated prices"}
               </button>
             </div>
           )}

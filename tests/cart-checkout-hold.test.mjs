@@ -11,6 +11,8 @@ import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 function withCheckoutRefs(scope) {
   scope.resumeGenerationRef ??= { current: 0 };
   scope.routeActiveRef ??= { current: true };
+  scope.acceptingPricesRef ??= { current: false };
+  scope.setAcceptingPrices ??= () => {};
   return scope;
 }
 
@@ -1665,4 +1667,50 @@ test("a payment finished during a status check makes that check's answer stale",
   )(...names.map((name) => scope[name]));
   assert.equal(await resume(new AbortController().signal), "aborted");
   assert.deepEqual(calls, []);
+});
+
+test("accepting updated prices runs once at a time and reloads after a partial failure", async () => {
+  const calls = [];
+  let releaseFirst;
+  const firstUpdate = new Promise((resolve) => { releaseFirst = resolve; });
+  let updates = 0;
+  const scope = {
+    items: [
+      { id: "a", quantity: 1, priceChanged: true, variantUnavailable: false },
+      { id: "b", quantity: 1, priceChanged: true, variantUnavailable: false },
+    ],
+    heldCheckout: null,
+    completedSessionIds: new Set(),
+    setError: (value) => calls.push(["error", value]),
+    setHeldCheckout() {},
+    rollbackCheckoutSessions: async () => ({ ok: true, openSessionIds: [], retrySessionIds: [], completedSessionIds: [], processingSessionIds: [] }),
+    replaceWithCompletedCheckout() {},
+    fetch: async () => {
+      updates += 1;
+      if (updates === 1) {
+        await firstUpdate;
+        return { ok: true, json: async () => ({}) };
+      }
+      return { ok: false, json: async () => ({ error: "That item's price changed again." }) };
+    },
+    load: async () => { calls.push(["load"]); },
+    notifyCartUpdated() {},
+    clearCartSessionStorage() {},
+    setSelectedRates() {},
+    setClientSecrets() {},
+    setCurrentPaymentIndex() {},
+    clearCompletedCheckoutSessions() {},
+  };
+  const names = Object.keys(withCheckoutRefs(scope));
+  const refresh = new Function(
+    ...names,
+    `${compile(cartPageFunction("refreshChangedPrices"))}; return refreshChangedPrices;`,
+  )(...names.map((name) => scope[name]));
+  const first = refresh();
+  await refresh();
+  releaseFirst();
+  await first;
+  assert.equal(updates, 2, "a second click while accepting does not start another pass");
+  assert.deepEqual(calls.filter(([kind]) => kind !== "error"), [["load"]], "line a was accepted, so the cart reloads");
+  assert.equal(scope.acceptingPricesRef.current, false);
 });
