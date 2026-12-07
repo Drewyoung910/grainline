@@ -32,8 +32,20 @@ function createHookRuntime() {
     return hooks[index];
   };
 
+  // Runs immediately when its dependencies change; enough for components
+  // that only mirror values into refs from an effect.
+  const useEffect = (create, dependencies) => {
+    const index = cursor++;
+    const previous = hooks[index];
+    const changed = !previous || !dependencies
+      || dependencies.length !== previous.length
+      || dependencies.some((value, i) => !Object.is(value, previous[i]));
+    hooks[index] = dependencies ?? [];
+    if (changed) create();
+  };
+
   return {
-    react: { useRef, useState },
+    react: { useEffect, useRef, useState },
     beginRender(nextRender) {
       cursor = 0;
       rerender = nextRender;
@@ -129,6 +141,7 @@ test("buyer receipt confirmation unlocks after an API failure so the buyer can r
 function imageRecropFixture({ fileFromUrl, isUploading = false, progress = 0 }) {
   const runtime = createHookRuntime();
   let tree;
+  let imageUrl = "https://example.test/image.jpg";
   const Component = compileComponent("src/components/ImageRecropButton.tsx", {
     react: runtime.react,
     "react/jsx-runtime": jsxRuntime,
@@ -142,7 +155,7 @@ function imageRecropFixture({ fileFromUrl, isUploading = false, progress = 0 }) 
   const render = () => {
     runtime.beginRender(render);
     tree = Component({
-      imageUrl: "https://example.test/image.jpg",
+      imageUrl,
       endpoint: "galleryImage",
       cropAspect: 1.5,
       filename: "gallery-2.jpg",
@@ -154,8 +167,24 @@ function imageRecropFixture({ fileFromUrl, isUploading = false, progress = 0 }) 
   render();
   return {
     get button() { return tree.props.children[0]; },
+    get modal() { return tree.props.children[2] || null; },
+    replaceImage(url) {
+      imageUrl = url;
+      render();
+    },
   };
 }
+
+test("an image replaced while its crop source loads never opens the obsolete crop", async () => {
+  let resolveFile;
+  const fixture = imageRecropFixture({ fileFromUrl: () => new Promise((resolve) => { resolveFile = resolve; }) });
+  const open = fixture.button.props.onClick();
+  fixture.replaceImage("https://example.test/newer.jpg");
+  assert.equal(fixture.button.props["aria-label"], "Adjust gallery image 2", "the newer image is not busy");
+  resolveFile({ name: "old" });
+  await open;
+  assert.equal(fixture.modal, null);
+});
 
 test("image recrop accessible names retain image context and expose busy progress", async () => {
   const uploading = imageRecropFixture({

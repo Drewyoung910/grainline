@@ -37,12 +37,23 @@ export default function ImageRecropButton({
   label = "Adjust crop",
   ariaLabel,
 }: Props) {
-  const [sourceFile, setSourceFile] = React.useState<File | null>(null);
+  // Which image the open crop (or the load for it) belongs to. If the field
+  // gets a different image meanwhile (another upload finished), that crop
+  // is obsolete: it closes, and a late result never replaces the new image.
+  const sourceKey = `${originalImageUrl ?? ""}\n${imageUrl}`;
+  const latestSourceKeyRef = React.useRef(sourceKey);
+  React.useEffect(() => {
+    latestSourceKeyRef.current = sourceKey;
+  }, [sourceKey]);
+  const [crop, setCrop] = React.useState<{ key: string; file: File } | null>(null);
+  const sourceFile = crop && crop.key === sourceKey ? crop.file : null;
+  const setSourceFile = (file: File | null) => setCrop(file ? { key: sourceKey, file } : null);
   // Profile images keep no stored original. Remember the full source this
   // button loaded, keyed to the crop it produced, so adjusting the same image
   // again in this visit starts from the full frame, not the last crop.
   const rememberedSourceRef = React.useRef<{ croppedUrl: string; file: File } | null>(null);
-  const [loading, setLoading] = React.useState(false);
+  const [loadingKey, setLoadingKey] = React.useState<string | null>(null);
+  const loading = loadingKey === sourceKey;
   const [error, setError] = React.useState<string | null>(null);
   const { startUpload, isUploading, progress } = useR2Upload({
     endpoint,
@@ -50,8 +61,9 @@ export default function ImageRecropButton({
   });
 
   async function openCrop() {
+    const key = sourceKey;
     setError(null);
-    setLoading(true);
+    setLoadingKey(key);
     try {
       // Prefer the preserved pre-crop original so the user can re-frame
       // (including zooming out) instead of only cropping within an already-
@@ -59,15 +71,18 @@ export default function ImageRecropButton({
       // originalImageUrl.
       const remembered = rememberedSourceRef.current;
       if (!originalImageUrl && remembered && remembered.croppedUrl === imageUrl) {
-        setSourceFile(remembered.file);
+        setCrop({ key, file: remembered.file });
         return;
       }
       const source = originalImageUrl ?? imageUrl;
-      setSourceFile(await fileFromUrl(source, filename));
+      const file = await fileFromUrl(source, filename);
+      if (latestSourceKeyRef.current !== key) return;
+      setCrop({ key, file });
     } catch (err) {
+      if (latestSourceKeyRef.current !== key) return;
       setError(err instanceof Error ? err.message : "Could not load this image for cropping.");
     } finally {
-      setLoading(false);
+      setLoadingKey((current) => (current === key ? null : current));
     }
   }
 
@@ -76,12 +91,20 @@ export default function ImageRecropButton({
       type: blob.type || "image/jpeg",
       lastModified: Date.now(),
     });
+    const key = sourceKey;
+    const source = sourceFile;
     const files = await startUpload([file]);
     const url = uploadedFileUrl(files[0]);
     if (!url) {
       throw new Error("Upload failed. Please try again.");
     }
-    if (sourceFile) rememberedSourceRef.current = { croppedUrl: url, file: sourceFile };
+    if (latestSourceKeyRef.current !== key) {
+      // Another image replaced this one while the crop uploaded.
+      setCrop(null);
+      setError("This image was replaced while you were cropping, so the crop wasn't used.");
+      return;
+    }
+    if (source) rememberedSourceRef.current = { croppedUrl: url, file: source };
     setSourceFile(null);
     setError(null);
     onCropped(url, files);
