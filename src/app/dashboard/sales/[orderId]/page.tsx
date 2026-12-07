@@ -258,7 +258,9 @@ export default async function SellerOrderDetailPage({
         trackingNumber={order.trackingNumber}
         trackingCarrier={order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
-        processingTimeMinDays={processingMins.length > 0 ? Math.min(...processingMins) : null}
+        // The whole order is ready only when its slowest piece is, so the
+        // earliest day is the largest minimum, not the smallest.
+        processingTimeMinDays={processingMins.length > 0 ? Math.max(...processingMins) : null}
         processingTimeMaxDays={processingMaxes.length > 0 ? Math.max(...processingMaxes) : null}
         refundAmountCents={
           paymentState === "PARTIALLY_REFUNDED" || paymentState === "FULLY_REFUNDED"
