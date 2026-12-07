@@ -108,7 +108,10 @@ describe("User signed-unsubscribe authorities", () => {
     assert.match(access, /\$\{suppressionKeys\}::text\[\]/);
     assert.match(access, /rows\.length !== 1/);
     assert.match(access, /Number\.isSafeInteger\(outcome\.updatedCount\)/);
-    assert.match(unsubscribe, /userSignedUnsubscribeTokenSuperseded\(prisma, \{/);
+    assert.match(unsubscribe, /client: UnsubscribeReadClient = prisma/);
+    assert.match(unsubscribe, /userSignedUnsubscribeTokenSuperseded\(client, \{/);
+    // Rechecked inside the unsubscribe transaction, after its locks.
+    assert.match(unsubscribe, /unsubscribeTokenSuperseded\(normalized, options\.issuedAt, tx\)/);
     assert.match(unsubscribe, /disableUserSignedUnsubscribeEmailPreferences\(\s*tx,\s*emails/);
     assert.doesNotMatch(unsubscribe, /(?:prisma|tx)\.user\./);
     assert.doesNotMatch(unsubscribe, /FROM "User"/);

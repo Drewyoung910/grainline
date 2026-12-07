@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { unsubscribeEmail, unsubscribeTokenSuperseded, verifyUnsubscribeToken } from "@/lib/unsubscribe";
+import {
+  StaleUnsubscribeTokenError,
+  unsubscribeEmail,
+  unsubscribeTokenSuperseded,
+  verifyUnsubscribeToken,
+} from "@/lib/unsubscribe";
 import {
   getIP,
   rateLimitResponse,
@@ -169,19 +174,21 @@ async function validateUnsubscribeRequest(req: NextRequest, mode: "json" | "html
       hasIssuedAt: true,
       tokenLength: token.length,
     });
-    if (mode === "html") {
-      return {
-        response: htmlDocument(
-          "This link is out of date",
-          `<p style="font-size:15px;line-height:1.6;color:#55514a;margin:0;">You changed your email choices after this message was sent, so this link no longer applies. You can turn emails off in <a href="/account/settings" style="color:#1c1c1a;">your settings</a>.</p>`,
-          HTTP_STATUS.BAD_REQUEST,
-        ),
-      };
-    }
-    return { response: privateJson({ ok: false, error: "Invalid unsubscribe link" }, { status: HTTP_STATUS.BAD_REQUEST }) };
+    return { response: supersededLinkResponse(mode) };
   }
 
   return { email, token, issuedAt };
+}
+
+function supersededLinkResponse(mode: "html" | "json") {
+  if (mode === "html") {
+    return htmlDocument(
+      "This link is out of date",
+      `<p style="font-size:15px;line-height:1.6;color:#55514a;margin:0;">You changed your email choices after this message was sent, so this link no longer applies. You can turn emails off in <a href="/account/settings" style="color:#1c1c1a;">your settings</a>.</p>`,
+      HTTP_STATUS.BAD_REQUEST,
+    );
+  }
+  return privateJson({ ok: false, error: "Invalid unsubscribe link" }, { status: HTTP_STATUS.BAD_REQUEST });
 }
 
 async function handlePost(req: NextRequest) {
@@ -217,7 +224,7 @@ async function handlePost(req: NextRequest) {
   }
   if ("response" in validated) return validated.response;
 
-  const { email } = validated;
+  const { email, issuedAt } = validated;
   const emailRateKey = hashEmailForTelemetry(email) ?? email;
   const emailRate = await safeRateLimit(unsubscribeEmailRatelimit, emailRateKey);
   if (!emailRate.success) {
@@ -232,12 +239,14 @@ async function handlePost(req: NextRequest) {
   }
 
   try {
-    const result = await unsubscribeEmail(email);
+    const result = await unsubscribeEmail(email, { issuedAt });
     if (!result.ok) {
       if (mode === "html") return htmlResponse("Invalid email address", "We could not process that email address.", HTTP_STATUS.BAD_REQUEST);
       return privateJson({ ok: false, error: "Invalid email address" }, { status: HTTP_STATUS.BAD_REQUEST });
     }
   } catch (error) {
+    // A newer opt-in committed while this request waited: nothing changed.
+    if (error instanceof StaleUnsubscribeTokenError) return supersededLinkResponse(mode);
     logServerError(error, {
       source: "unsubscribe_email",
       level: "warning",
