@@ -50,6 +50,8 @@ import { readBuyerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { canOfferBuyerReceiptConfirmation } from "@/lib/orderReceiptOfferState";
 import ListBackLink from "@/components/ListBackLink";
 import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
+import ReviewComposer from "@/components/ReviewComposer";
+import { lockReviewEligibleOrderItem } from "@/lib/orderEligibilityAuthority";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -146,6 +148,39 @@ export default async function BuyerOrderDetailPage({
     !!order.buyerDataPurgedAt && !order.shipToLine1 && !order.shipToLine2;
 
   const status = order.fulfillmentStatus ?? "PENDING";
+
+  // A piece whose public page is gone (hidden, private, archived) can still
+  // be reviewed by its buyer: the review write rules only need the purchase.
+  // Offer the review here, where the buyer can still reach it.
+  const REVIEW_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
+  const reviewSince = new Date(Date.now() - REVIEW_WINDOW_MS);
+  const historicalReviews = status === "DELIVERED" || status === "PICKED_UP"
+    ? (
+        await Promise.all(
+          [...new Map(
+            historicalItems
+              .filter((it) => !it.listingLinkAvailable)
+              .map((it) => [it.listingId, it] as const),
+          ).values()].map(async (it) => {
+            const mine = await prisma.review.findFirst({
+              where: { listingId: it.listingId, reviewerId: me.id },
+              include: { photos: { orderBy: { sortOrder: "asc" } } },
+            });
+            const canCreate = !mine && Boolean(
+              await lockReviewEligibleOrderItem({ actorUserId: me.id, listingId: it.listingId, since: reviewSince }),
+            );
+            if (!mine && !canCreate) return null;
+            return {
+              listingId: it.listingId,
+              title: it.snapshot.title,
+              mine,
+              canCreate,
+              locked: !!mine?.sellerReply || (mine ? Date.now() - new Date(mine.createdAt).getTime() > REVIEW_WINDOW_MS : false),
+            };
+          }),
+        )
+      ).filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    : [];
   const method = order.fulfillmentMethod ?? (hasAddress ? "SHIPPING" : "PICKUP");
   const processingMins = historicalItems
     .map((item) => historicalProcessingTimeDays(item.snapshot).min)
@@ -539,6 +574,53 @@ export default async function BuyerOrderDetailPage({
           ) : null}
         </section>
       ) : null}
+
+      {historicalReviews.length > 0 && (
+        <section id="reviews" className="card-section space-y-4 px-4 py-4 text-sm">
+          <div>
+            <h2 className="font-medium text-neutral-800">Review your purchase</h2>
+            <p className="mt-0.5 text-neutral-600">
+              The maker isn&apos;t showing this piece in their shop right now. You can still review it here.
+            </p>
+          </div>
+          {historicalReviews.map((entry) => (
+            <div key={entry.listingId} className="space-y-2 border-t border-neutral-100 pt-3 first:border-t-0 first:pt-0">
+              <div className="font-medium text-neutral-800">{entry.title}</div>
+              {entry.mine ? (
+                entry.locked ? (
+                  <p className="text-neutral-600">
+                    Your review is posted.{" "}
+                    {entry.mine.sellerReply ? "The maker has replied, so it can't be changed." : "The 90-day window to change it has ended."}
+                  </p>
+                ) : (
+                  <details>
+                    <summary className="cursor-pointer text-neutral-700 underline-offset-4 hover:underline">
+                      Edit your review
+                    </summary>
+                    <div className="mt-3">
+                      <ReviewComposer
+                        listingId={entry.listingId}
+                        canReview
+                        hasReview
+                        isEditing
+                        existing={{
+                          id: entry.mine.id,
+                          ratingX2: entry.mine.ratingX2,
+                          comment: entry.mine.comment ?? "",
+                          photos: entry.mine.photos.map((p) => ({ id: p.id, url: p.url })),
+                          locked: entry.locked,
+                        }}
+                      />
+                    </div>
+                  </details>
+                )
+              ) : (
+                <ReviewComposer listingId={entry.listingId} canReview={entry.canCreate} hasReview={false} />
+              )}
+            </div>
+          ))}
+        </section>
+      )}
 
       {canOfferReceiptConfirmation && (
         <section className="card-section bg-white px-4 py-3 text-sm">
