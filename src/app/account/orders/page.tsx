@@ -1,5 +1,6 @@
 // src/app/account/orders/page.tsx
 import Link from "next/link";
+import { RememberListUrl } from "@/components/ListBackLink";
 import { redirect } from "next/navigation";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import LocalDate from "@/components/LocalDate";
@@ -107,6 +108,7 @@ export default async function AccountOrdersPage({
 
   return (
     <main className="max-w-7xl mx-auto p-6 md:p-8">
+      <RememberListUrl listPath="/account/orders" />
       <WorkspacePageHeader title="Orders" description="Everything you've bought on Grainline." />
 
       {orders.length === 0 ? (

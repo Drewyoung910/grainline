@@ -1,5 +1,6 @@
 // src/app/dashboard/sales/page.tsx
 import Link from "next/link";
+import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -168,6 +169,7 @@ async function SalesContent({
 
   return (
     <main className="mx-auto max-w-7xl p-8 space-y-6">
+      <RememberListUrl listPath="/dashboard/sales" />
       <WorkspacePageHeader title="Orders" description="Orders containing your listings." />
 
       {total === 0 ? (

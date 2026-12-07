@@ -1,5 +1,6 @@
 // src/app/dashboard/orders/page.tsx
 import Link from "next/link";
+import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -58,6 +59,8 @@ async function OrdersContent() {
 
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
+      {/* The order page's "Back to orders" link shares the account list's key. */}
+      <RememberListUrl listPath="/account/orders" />
       <WorkspacePageHeader
         title="Orders"
         description="Everything you've bought on Grainline."

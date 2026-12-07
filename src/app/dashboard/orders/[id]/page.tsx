@@ -53,6 +53,9 @@ import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
 import ReviewComposer from "@/components/ReviewComposer";
 import { lockReviewEligibleOrderItem } from "@/lib/orderEligibilityAuthority";
 
+// Both buyer order lists remember themselves under the account list's key.
+const BUYER_ORDER_LISTS = ["/dashboard/orders"] as const;
+
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
@@ -291,9 +294,9 @@ export default async function BuyerOrderDetailPage({
     order.estimatedDeliveryDate != null && order.estimatedDeliveryDate >= now;
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
-      <Link href="/account/orders" className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
+      <ListBackLink href="/account/orders" alsoFrom={BUYER_ORDER_LISTS} className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
         <ArrowLeft size={14} /> Back to Orders
-      </Link>
+      </ListBackLink>
       <header className="space-y-1">
         <h1 className="font-display page-title">
           Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
@@ -784,7 +787,7 @@ export default async function BuyerOrderDetailPage({
       ) : null}
 
       <div className="flex gap-3">
-        <ListBackLink href="/account/orders" className="btn btn-secondary btn-sm">
+        <ListBackLink href="/account/orders" alsoFrom={BUYER_ORDER_LISTS} className="btn btn-secondary btn-sm">
           Back to orders
         </ListBackLink>
         {messageHref ? (
