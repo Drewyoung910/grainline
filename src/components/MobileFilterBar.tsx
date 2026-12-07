@@ -88,19 +88,6 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     );
   }
 
-  function tagToggleHref(tag: string) {
-    const p = new URLSearchParams(searchParams.toString());
-    const current = p.getAll("tag");
-    p.delete("tag");
-    p.delete("page");
-    if (current.includes(tag)) {
-      current.filter((t) => t !== tag).forEach((t) => p.append("tag", t));
-    } else {
-      [...current, tag].forEach((t) => p.append("tag", t));
-    }
-    return `/browse?${p.toString()}`;
-  }
-
   function sortHref(sort: string) {
     const p = new URLSearchParams(searchParams.toString());
     p.set("sort", sort);
@@ -504,9 +491,9 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     </div>
   );
 
-  const tagsSection = popularTags.length > 0 && (
+  const tagsSection = (popularTags.length > 0 || draftTags.length > 0) && (
     <div className="mt-5 pt-4 border-t border-neutral-100">
-      <div className="font-medium mb-2 text-sm">Popular tags</div>
+      <div className="font-medium mb-2 text-sm">{popularTags.length > 0 ? "Popular tags" : "Tags"}</div>
       <div className="flex flex-wrap gap-1.5">
         {popularTags.map((t) => {
           const active = draftTags.includes(t);
@@ -531,16 +518,22 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
         })}
       </div>
 
-      {selectedTags.length > 0 && (
+      {/* Chosen tags outside the popular list (from a tag link or search).
+          Removing one edits the draft like every other filter here, so it
+          waits for Apply instead of leaving the sheet and losing the rest. */}
+      {draftTags.some((t) => !popularTags.includes(t)) && (
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {selectedTags.map((t) => (
-            <Link
+          {draftTags.filter((t) => !popularTags.includes(t)).map((t) => (
+            <button
               key={t}
-              href={tagToggleHref(t)}
+              type="button"
+              aria-label={`Remove tag ${t.replace(/[-_]+/g, " ")}`}
+              onPointerUp={(event) => event.currentTarget.blur()}
+              onClick={() => setDraftTags((current) => current.filter((tag) => tag !== t))}
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 py-1 text-xs bg-[#2C1F1A] text-white"
             >
-              {t.replace(/[-_]+/g, " ")} <span className="opacity-70">✕</span>
-            </Link>
+              {t.replace(/[-_]+/g, " ")} <span aria-hidden="true" className="opacity-70">✕</span>
+            </button>
           ))}
         </div>
       )}
