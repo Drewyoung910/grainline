@@ -19,6 +19,7 @@ import {
 } from "@/lib/guildApplicationState";
 import { normalizePublicHttpsUrl } from "@/lib/urlValidation";
 import { formatCurrencyCents } from "@/lib/money";
+import { logServerError } from "@/lib/serverErrorLogger";
 import type { Metadata } from "next";
 import { getCaseSellerVerificationEligibility } from "@/lib/caseSellerAggregateAuthority";
 import { getSellerVerificationOrderSales } from "@/lib/orderEligibilityAuthority";
@@ -138,12 +139,16 @@ export default async function VerificationPage() {
   // ── Guild Master metrics (only fetch when section B is visible) ───────────
   let masterMetrics = null;
   let masterCriteria = null;
+  // A failed read is not the same as unmet requirements: say so, rather
+  // than showing the plain list as if this maker simply can't apply yet.
+  let masterMetricsFailed = false;
   if (showSectionB && !isMasterActive) {
     try {
       masterMetrics = await getFreshSellerMetrics(seller.id);
       masterCriteria = meetsGuildMasterRequirements(masterMetrics);
-    } catch {
-      // metrics unavailable — don't block rendering
+    } catch (error) {
+      masterMetricsFailed = true;
+      logServerError(error, { source: "guild_master_metrics_read", extra: { sellerProfileId: seller.id } });
     }
   }
 
@@ -561,6 +566,15 @@ export default async function VerificationPage() {
           )}
           {!isMasterActive && !masterMetrics && (
             <div className="rounded-xl border border-indigo-100 bg-indigo-50 px-5 py-4 text-sm space-y-2">
+              {masterMetricsFailed && (
+                <p role="alert" className="text-indigo-900">
+                  We couldn&apos;t load your current numbers, so we can&apos;t tell yet whether you can apply.{" "}
+                  {/* A full reload: the numbers are read on the server. */}
+                  <a href="/dashboard/verification" className="font-medium underline underline-offset-4">
+                    Try again
+                  </a>
+                </p>
+              )}
               <p className="font-medium text-indigo-900">Requirements</p>
               <ul className="text-indigo-800 space-y-1 text-xs list-disc list-inside">
                 <li>4.5+ star average rating</li>
