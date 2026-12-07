@@ -71,15 +71,23 @@ export default function VacationModeForm({
     setError(null);
     setSaved(false);
     startTransition(async () => {
-      const res = await fetch("/api/seller/vacation", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          vacationMode: enabled,
-          vacationReturnDate: returnDate || null,
-          vacationMessage: message.trim() || null,
-        }),
-      });
+      let res: Response;
+      try {
+        res = await fetch("/api/seller/vacation", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            vacationMode: enabled,
+            vacationReturnDate: returnDate || null,
+            vacationMessage: message.trim() || null,
+          }),
+        });
+      } catch {
+        // The request may or may not have reached us. Keep the draft and
+        // point to the page's saved state before another attempt.
+        setError("We couldn't confirm your vacation settings were saved. Check your connection, then reload this page to see what's saved.");
+        return;
+      }
       if (res.ok) {
         setSaved(true);
         router.refresh();
