@@ -142,7 +142,7 @@ export default async function AboutPage() {
 const PRINCIPLES = [
   {
     title: "The maker comes first",
-    body: "Every piece shows who made it, where their workshop is and how they work. You can message them before you buy, or ask for something made to order.",
+    body: "Every piece shows who made it, and makers can share where their workshop is and how they work. You can message them before you buy, and many take custom orders.",
   },
   {
     title: "Handmade is the rule",
