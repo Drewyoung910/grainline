@@ -102,7 +102,10 @@ export default async function AccountSettingsPage({
           {emailBlocked && (
             <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
               We can&apos;t reach {me.email}. A past email bounced or was marked as spam, so order, case and refund
-              emails are not arriving. Contact <a className="underline" href="mailto:support@thegrainline.com">support@thegrainline.com</a> to fix this.
+              emails are not arriving. To get them again, change your email under{" "}
+              <Link className="underline" href="/account/settings?section=security">Sign-in &amp; security</Link>.
+              If you think this is a mistake, write to{" "}
+              <a className="underline" href="mailto:support@thegrainline.com">support@thegrainline.com</a> and we&apos;ll look into it.
             </p>
           )}
 
