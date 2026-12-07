@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { emitToast } from "@/components/Toast";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 
 export function SubmitButton({
   children,
@@ -98,37 +99,13 @@ export default function ActionForm({
   const editedSinceSubmitRef = useRef(false);
   const dirtyRef = useRef(false);
 
-  useEffect(() => {
-    if (!warnOnUnsavedChanges) return;
-    const message = "You have unsaved changes. Leave without saving?";
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!dirtyRef.current) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    // In-app navigation never fires beforeunload, so ask on link clicks too.
-    const onClick = (event: MouseEvent) => {
-      if (!dirtyRef.current || event.defaultPrevented || event.button !== 0) return;
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-      if (!anchor || anchor.target === "_blank" || formRef.current?.contains(anchor)) return;
-      const url = new URL(anchor.href, window.location.href);
-      if (url.origin !== window.location.origin) return;
-      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
-      if (!window.confirm(message)) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      } else {
-        dirtyRef.current = false;
-      }
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    document.addEventListener("click", onClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
-      document.removeEventListener("click", onClick, true);
-    };
-  }, [warnOnUnsavedChanges]);
+  const { armHistoryGuard } = useUnsavedChangesGuard({
+    enabled: warnOnUnsavedChanges,
+    isDirty: () => dirtyRef.current,
+    message: "You have unsaved changes. Leave without saving?",
+    ignoreLinksInside: formRef,
+    onDiscard: () => { dirtyRef.current = false; },
+  });
 
   useEffect(() => {
     if (state?.ok) {
@@ -201,8 +178,8 @@ export default function ActionForm({
         id={id}
         onSubmitCapture={handleSubmitCapture}
         onKeyDown={handleKeyDown}
-        onInput={() => { dirtyRef.current = true; editedSinceSubmitRef.current = true; }}
-        onChange={() => { dirtyRef.current = true; editedSinceSubmitRef.current = true; }}
+        onInput={() => { dirtyRef.current = true; editedSinceSubmitRef.current = true; armHistoryGuard(); }}
+        onChange={() => { dirtyRef.current = true; editedSinceSubmitRef.current = true; armHistoryGuard(); }}
       >
         {children}
         {uploadWaitMessage && (

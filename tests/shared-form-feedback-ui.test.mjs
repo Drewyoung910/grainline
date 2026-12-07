@@ -24,6 +24,7 @@ function loadTsx(path) {
     if (specifier === "react-dom") return require("react-dom");
     if (specifier === "@/components/icons") return loadTsx("src/components/icons/index.tsx");
     if (specifier === "@/components/Toast") return { emitToast: () => {} };
+    if (specifier === "@/hooks/useUnsavedChangesGuard") return loadTsx("src/hooks/useUnsavedChangesGuard.ts");
     if (specifier === "next/link") {
       return { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) };
     }
@@ -103,4 +104,17 @@ test("shared action links stay neutral instead of amber", () => {
   const expandable = readFileSync("src/components/ExpandableText.tsx", "utf8");
   assert.doesNotMatch(expandable, /text-amber-700/);
   assert.match(expandable, /aria-expanded=\{expanded\}/);
+});
+
+test("unsaved-change guard covers browser Back through one shared hook", () => {
+  const hook = readFileSync("src/hooks/useUnsavedChangesGuard.ts", "utf8");
+  const actionForm = readFileSync("src/components/ActionForm.tsx", "utf8");
+  const commissionPage = readFileSync("src/app/commission/new/CommissionRequestPageForm.tsx", "utf8");
+  assert.match(hook, /window\.addEventListener\("popstate", onPopState\)/);
+  assert.match(hook, /window\.history\.pushState\(\{ \.\.\.state, \[GUARD_KEY\]: true \}/);
+  assert.match(hook, /window\.addEventListener\("beforeunload", onBeforeUnload\)/);
+  assert.match(actionForm, /useUnsavedChangesGuard\(\{\s*enabled: warnOnUnsavedChanges/);
+  assert.match(actionForm, /armHistoryGuard\(\); \}\}/);
+  assert.match(commissionPage, /useUnsavedChangesGuard\(\{/);
+  assert.doesNotMatch(actionForm + commissionPage, /addEventListener\("beforeunload"/);
 });
