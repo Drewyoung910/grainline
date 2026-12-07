@@ -1,5 +1,6 @@
 // src/app/browse/page.tsx
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
@@ -217,6 +218,17 @@ async function BrowseContent({
     && (sortRaw !== "relevant" || Boolean(q))
     ? sortRaw as ListingPublicCatalogSort
     : defaultSort;
+  if (sortRaw && sortRaw !== sort) {
+    // The sort menus, the mobile sheet and Save search all read the address,
+    // so an unsupported sort is dropped from it rather than shown as nothing.
+    const canonical = new URLSearchParams();
+    for (const [key, value] of Object.entries(rawParams)) {
+      if (key === "sort" || value == null) continue;
+      for (const item of Array.isArray(value) ? value : [value]) canonical.append(key, item);
+    }
+    const qs = canonical.toString();
+    redirect(`/browse${qs ? `?${qs}` : ""}`);
+  }
   const view = sp.view === "list" ? "list" : "grid";
 
   const rawTag = rawParams.tag;
