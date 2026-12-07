@@ -283,7 +283,11 @@ describe("client async guardrails", () => {
     assert.match(bell, /const activeUserId = isSignedIn \? user\?\.id \?\? null : null/);
     assert.match(bell, /abortRef\.current\?\.abort\(\)/);
     assert.match(bell, /setNotifications\(\[\]\)/);
-    assert.match(bell, /setUnreadCount\(activeUserId \? initialUnreadCountRef\.current : 0\)/);
+    // The server-rendered count is used only for the first account; a switched
+    // account starts at 0, and late failures don't restore the old account.
+    assert.match(bell, /if \(activeUserId && initialCountAccountRef\.current === undefined\)/);
+    assert.match(bell, /setUnreadCount\(resetCount\)/);
+    assert.match(bell, /if \(activeUserIdRef\.current !== requestAccountId\) return;\s*setNotifications\(previousNotifications\)/);
     assert.match(bell, /dropdownRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
     assert.match(bell, /triggerRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
 

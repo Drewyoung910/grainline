@@ -170,6 +170,9 @@ export default function NotificationBell({
   // then unmount, so the dropdown never vanishes in a single frame.
   const closeTimerRef = React.useRef<number | null>(null);
   const initialUnreadCountRef = React.useRef(initialUnreadCount);
+  // The server-rendered count belongs to the first account this bell shows.
+  // After a switch, start from 0 until that account's own read arrives.
+  const initialCountAccountRef = React.useRef<string | null | undefined>(undefined);
   const closeDropdown = React.useCallback(() => {
     if (!open) return;
     setClosing((alreadyClosing) => {
@@ -247,8 +250,14 @@ export default function NotificationBell({
     setOpen(false);
     setClosing(false);
     setNotifications([]);
-    setUnreadCount(activeUserId ? initialUnreadCountRef.current : 0);
+    let resetCount = 0;
+    if (activeUserId && initialCountAccountRef.current === undefined) {
+      initialCountAccountRef.current = activeUserId;
+      resetCount = initialUnreadCountRef.current;
+    }
+    setUnreadCount(resetCount);
     setLoaded(false);
+    setLoadFailed(false);
   }, [activeUserId]);
 
   React.useEffect(() => {
@@ -454,6 +463,8 @@ export default function NotificationBell({
       if (!res.ok) throw new Error("Failed to mark notifications read");
       broadcastNotificationSync({ type: "all-read", sourceId: syncSourceId, accountId: requestAccountId });
     } catch {
+      // Another account may be signed in by now; don't restore this one's rows.
+      if (activeUserIdRef.current !== requestAccountId) return;
       setNotifications(previousNotifications);
       setUnreadCount(previousUnreadCount);
     }
@@ -476,6 +487,7 @@ export default function NotificationBell({
           broadcastNotificationSync({ type: "read", id: n.id, sourceId: syncSourceId, accountId: requestAccountId });
         })
         .catch(() => {
+          if (activeUserIdRef.current !== requestAccountId) return;
           setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: false } : x)));
           setUnreadCount((c) => c + 1);
         });
