@@ -63,6 +63,19 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     setMounted(true);
   }, []);
 
+  // A location request answers whenever the visitor allows it. Navigating
+  // (Back, Forward, another filter) voids it, so a late answer can't replace
+  // the location now in the URL with coordinates from before.
+  const geoRequestRef = React.useRef(0);
+  const geoSearchKey = searchParams.toString();
+  React.useEffect(() => {
+    geoRequestRef.current += 1;
+    setLocating(false);
+    return () => {
+      geoRequestRef.current += 1;
+    };
+  }, [geoSearchKey]);
+
   function detectLocation() {
     setGeoError(null);
     if (!navigator.geolocation) {
@@ -70,13 +83,16 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       return;
     }
     setLocating(true);
+    const geoRequest = ++geoRequestRef.current;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (geoRequest !== geoRequestRef.current) return;
         setGeoLat(pos.coords.latitude.toFixed(5));
         setGeoLng(pos.coords.longitude.toFixed(5));
         setLocating(false);
       },
       (error) => {
+        if (geoRequest !== geoRequestRef.current) return;
         setLocating(false);
         setGeoError(
           error.code === error.PERMISSION_DENIED
