@@ -300,6 +300,10 @@ export default function BuyNowCheckoutModal({
   }, [isOpen, isSignedIn, listingId, router]);
 
   useEffect(() => {
+    // Set on every mount: React can run cleanup then mount again (Strict Mode,
+    // a reused tree), and a ref left false makes every later answer look stale,
+    // stranding the dialog on "Checking for an open checkout...".
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       createSessionRequestRef.current += 1;

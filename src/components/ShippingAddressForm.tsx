@@ -41,7 +41,10 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     return () => { mountedRef.current = false; };
   }, []);
 
-  const loadSavedAddress = useCallback(async (signal: AbortSignal): Promise<boolean> => {
+  // `replace` (the Try again button) copies the saved address over every
+  // field, blank ones included, so a retry never mixes it with a draft typed
+  // while the first read was failing.
+  const loadSavedAddress = useCallback(async (signal: AbortSignal, replace = false): Promise<boolean> => {
     try {
       const res = await fetch("/api/account/shipping-address", { cache: "no-store", signal });
       if (!res.ok) {
@@ -54,13 +57,21 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
       const data = await res.json();
       if (signal.aborted) return false;
       setLoadFailed(false);
-      if (data.name) setName(data.name);
-      if (data.line1) setLine1(data.line1);
-      if (data.line2) setLine2(data.line2);
-      if (data.city) setCity(data.city);
-      if (data.state) setState(data.state);
-      if (data.postalCode) setPostalCode(data.postalCode);
-      if (data.phone) setPhone(data.phone);
+      const fields: Array<[unknown, (value: string) => void]> = [
+        [data.name, setName],
+        [data.line1, setLine1],
+        [data.line2, setLine2],
+        [data.city, setCity],
+        [data.state, setState],
+        [data.postalCode, setPostalCode],
+        [data.phone, setPhone],
+      ];
+      // With no saved address there is nothing to replace the draft with.
+      const hasSaved = fields.some(([value]) => typeof value === "string" && value);
+      for (const [value, set] of fields) {
+        if (typeof value === "string" && value) set(value);
+        else if (replace && hasSaved) set("");
+      }
       return true;
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return false;
@@ -159,7 +170,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
             onClick={() => {
               setLoadFailed(false);
               setLoading(true);
-              void loadSavedAddress(new AbortController().signal).then((loaded) => {
+              void loadSavedAddress(new AbortController().signal, true).then((loaded) => {
                 // A successful retry restores the usual default.
                 if (loaded && mountedRef.current) setSaveAddress(true);
               });

@@ -68,7 +68,7 @@ describe("client async guardrails", () => {
     assert.match(recentlyViewed, /controller\.abort\(\)/);
     assert.match(recentlyViewed, /error instanceof DOMException && error\.name === "AbortError"/);
 
-    assert.match(shippingAddressForm, /loadSavedAddress = useCallback\(async \(signal: AbortSignal\)/);
+    assert.match(shippingAddressForm, /loadSavedAddress = useCallback\(async \(signal: AbortSignal, replace = false\)/);
     assert.match(shippingAddressForm, /cache: "no-store", signal/);
     assert.match(shippingAddressForm, /return \(\) => controller\.abort\(\)/);
     assert.match(shippingAddressForm, /if \(!signal\.aborted\) setLoading\(false\)/);
