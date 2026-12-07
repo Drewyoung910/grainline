@@ -16,6 +16,7 @@ import { publicCommissionInterestCounts } from "@/lib/commissionInterestCount";
 import {
   actorCommissionInterestRequestIds,
   ownerCommissionRequestPage,
+  ownerCommissionRequestExport,
   publicCommissionRequestCount,
   publicCommissionRequestPage,
 } from "@/lib/commissionRequestAccess";
@@ -128,7 +129,11 @@ async function CommissionPageContent({
       ownerCommissionRequestPage(meId, 1000),
     ]);
     interestedSet = interested;
-    ownRequestIds = new Set(own.map((request) => request.id));
+    // The page holds the newest 1,000. A full page may not be all of them
+    // (over 200 days of posting at the daily limit), so read the complete
+    // list then; an older open request is still this maker's own.
+    const allOwn = own.length >= 1000 ? await ownerCommissionRequestExport(meId) : own;
+    ownRequestIds = new Set(allOwn.map((request) => request.id));
   }
 
   function buildHref(overrides: Record<string, string>) {
