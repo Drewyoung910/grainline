@@ -157,13 +157,10 @@ export default function OnboardingWizard({
     }
   }
 
-  async function handleStep1Skip(e: React.MouseEvent<HTMLButtonElement>) {
-    const form = e.currentTarget.form;
-    if (!form) {
-      await advance(2);
-      return;
-    }
-    await saveStep1Form(form);
+  // Skip moves on without saving: half-finished edits on this step stay
+  // unsaved, and its checkmark reflects only what was saved before.
+  async function handleStep1Skip() {
+    await advance(2);
   }
 
   async function handleStep2Submit(e: React.FormEvent<HTMLFormElement>) {
@@ -191,13 +188,8 @@ export default function OnboardingWizard({
     }
   }
 
-  async function handleStep2Skip(e: React.MouseEvent<HTMLButtonElement>) {
-    const form = e.currentTarget.form;
-    if (!form) {
-      await advance(3);
-      return;
-    }
-    await saveStep2Form(form);
+  async function handleStep2Skip() {
+    await advance(3);
   }
 
   async function handleConnectStripe() {
