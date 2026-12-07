@@ -514,7 +514,16 @@ function LineChartSection({
                 const wasDragging = draggingRef.current;
                 touchStartRef.current = null;
                 draggingRef.current = false;
-                if (wasDragging) pinCurrentPoint();
+                if (event.pointerType === "mouse") {
+                  // Desktop stays hover-driven: a cancelled drag clears like
+                  // a release, so no tooltip is stranded once the pointer goes.
+                  pinnedIndexRef.current = null;
+                  selectedIndexRef.current = null;
+                  setActiveIdx(null);
+                  setTooltip(null);
+                } else if (wasDragging) {
+                  pinCurrentPoint();
+                }
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                   event.currentTarget.releasePointerCapture(event.pointerId);
                 }
@@ -648,6 +657,8 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [setupRequired, setSetupRequired] = useState<SetupRequiredState | null>(null);
+  // Bumped by Try again: choosing the selected range again sends nothing.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     // Only the latest range may update the page: a slower earlier request is
@@ -675,13 +686,13 @@ export default function AnalyticsPage() {
         setData(d);
         setLoading(false);
       })
-      .catch((e) => {
+      .catch(() => {
         if (controller.signal.aborted) return;
-        setError((e as Error).message);
+        setError("Couldn't load your analytics. Check your connection and try again.");
         setLoading(false);
       });
     return () => controller.abort();
-  }, [range]);
+  }, [range, attempt]);
 
   return (
     <main className="max-w-7xl mx-auto p-4 md:p-8 space-y-10">
@@ -700,7 +711,17 @@ export default function AnalyticsPage() {
       </header>
 
       {error && (
-        <div className="border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setAttempt((value) => value + 1)}
+            disabled={loading}
+            className="btn btn-secondary btn-sm"
+          >
+            Try again
+          </button>
+        </div>
       )}
 
       {setupRequired && (
