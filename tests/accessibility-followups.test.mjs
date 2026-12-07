@@ -152,7 +152,7 @@ describe("accessibility follow-ups", () => {
     const filters = source("src/components/FilterSidebar.tsx");
     const mobileFilters = source("src/components/MobileFilterBar.tsx");
 
-    assert.match(shippingRates, /<fieldset className="space-y-2">/);
+    assert.match(shippingRates, /<fieldset className="space-y-2" disabled=\{disabled\}/);
     assert.match(shippingRates, /<legend className="text-sm font-medium text-neutral-500">Shipping from/);
     assert.match(filters, /<fieldset>/);
     // The legend names the availability radiogroup, so it is not named twice.

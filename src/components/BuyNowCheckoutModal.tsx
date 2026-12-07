@@ -525,6 +525,7 @@ export default function BuyNowCheckoutModal({
                 address={shippingAddress}
                 selectedRate={selectedRate}
                 onSelect={handleRateSelected}
+                disabled={creatingSession}
                 quoteBodyExtra={{
                   mode: "single",
                   listingId,

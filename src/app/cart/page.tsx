@@ -2163,6 +2163,7 @@ function CartPage() {
                   sellerDisplayName={g.sellerName}
                   address={shippingAddress}
                   selectedRate={selectedRates[g.sellerId] ?? null}
+                  disabled={creatingSession}
                   onSelect={(rate) =>
                     setSelectedRates((prev) => {
                       const next = { ...prev };

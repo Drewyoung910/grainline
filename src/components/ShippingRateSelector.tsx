@@ -29,6 +29,9 @@ type Props = {
   // For Buy Now: { mode: "single", listingId: "xxx", quantity: 2 }
   // Omit for cart (default cart behavior preserved).
   quoteBodyExtra?: Record<string, string | number | string[]>;
+  /** Locks the choice while checkout is being prepared with it. A scheduled
+   * re-quote waits until then, so it can't swap the rate under the session. */
+  disabled?: boolean;
 };
 
 function toSelectedRate(r: QuoteRate): SelectedShippingRate {
@@ -53,6 +56,7 @@ export default function ShippingRateSelector({
   onSelect,
   selectedRate,
   quoteBodyExtra,
+  disabled = false,
 }: Props) {
   const [rates, setRates] = useState<SelectedShippingRate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,6 +71,16 @@ export default function ShippingRateSelector({
   useEffect(() => {
     selectedRateRef.current = selectedRate;
   }, [selectedRate]);
+
+  const disabledRef = useRef(disabled);
+  const refreshDueRef = useRef(false);
+  useEffect(() => {
+    disabledRef.current = disabled;
+    if (!disabled && refreshDueRef.current) {
+      refreshDueRef.current = false;
+      setRequestRevision((revision) => revision + 1);
+    }
+  }, [disabled]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -135,10 +149,10 @@ export default function ShippingRateSelector({
           1_000,
           (earliestExpiry - Math.floor(Date.now() / 1000) - 60) * 1_000,
         );
-        refreshTimer = setTimeout(
-          () => setRequestRevision((revision) => revision + 1),
-          refreshDelayMs,
-        );
+        refreshTimer = setTimeout(() => {
+          if (disabledRef.current) refreshDueRef.current = true;
+          else setRequestRevision((revision) => revision + 1);
+        }, refreshDelayMs);
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
         if ((e as Error).message) setErrorMessage((e as Error).message);
@@ -192,7 +206,7 @@ export default function ShippingRateSelector({
   }
 
   return (
-    <fieldset className="space-y-2">
+    <fieldset className="space-y-2" disabled={disabled} aria-busy={disabled || undefined}>
       <legend className="text-sm font-medium text-neutral-500">Shipping from {sellerDisplayName}</legend>
       {warningMessage && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -204,7 +218,7 @@ export default function ShippingRateSelector({
         return (
           <label
             key={rate.objectId}
-            className={`flex items-center justify-between p-3 rounded-md border cursor-pointer transition-colors ${
+            className={`flex items-center justify-between p-3 rounded-md border transition-colors ${disabled ? "cursor-default opacity-70" : "cursor-pointer"} ${
               isSelected
                 ? "bg-amber-50 border-amber-200"
                 : "bg-white border-neutral-200 hover:border-neutral-300"
