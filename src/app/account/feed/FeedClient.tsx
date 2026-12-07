@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import type { FeedItem } from "@/app/api/account/feed/route";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import FavoriteButton from "@/components/FavoriteButton";
@@ -11,6 +12,10 @@ import { FeedSkeleton } from "@/components/RouteSkeletons";
 import { ChevronRight } from "@/components/icons";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
+// Pages fetched past the first while looking for a linked shop update. The
+// feed covers 90 days, so this only stops a very busy feed early.
+const MAX_TARGET_SEARCH_PAGES = 10;
+
 export default function FeedClient() {
   const [items, setItems] = useState<FeedItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -18,19 +23,23 @@ export default function FeedClient() {
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // A shop-update notification links here with ?broadcast=<id>; find that
-  // update once it has loaded and bring it into view.
-  const [targetBroadcastId, setTargetBroadcastId] = useState<string | null>(null);
-  const [targetHandled, setTargetHandled] = useState(false);
-  useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("broadcast");
-    if (id) setTargetBroadcastId(id);
-  }, []);
-  useEffect(() => {
-    // After the first page has loaded, the note below can say whether the
-    // update was found.
-    if (!initialLoading && targetBroadcastId) setTargetHandled(true);
-  }, [initialLoading, targetBroadcastId]);
+  // A shop-update notification links here with ?broadcast=<id>. Read it from
+  // the router so a new link (or Back to the plain feed) moves the target, keep
+  // loading pages until that update appears or the feed runs out, and bring it
+  // into view once.
+  const searchParams = useSearchParams();
+  const targetBroadcastId = searchParams.get("broadcast") || null;
+  const [scrolledTargetId, setScrolledTargetId] = useState<string | null>(null);
+  const [targetPagesSearched, setTargetPagesSearched] = useState(0);
+  const [searchedTargetId, setSearchedTargetId] = useState(targetBroadcastId);
+  if (searchedTargetId !== targetBroadcastId) {
+    setSearchedTargetId(targetBroadcastId);
+    setTargetPagesSearched(0);
+    setScrolledTargetId(null);
+  }
+  const targetFound = !!targetBroadcastId &&
+    items.some((item) => item.kind === "broadcast" && item.id === targetBroadcastId);
+  const targetSearchExhausted = !hasMore || targetPagesSearched >= MAX_TARGET_SEARCH_PAGES;
   const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(false);
@@ -97,6 +106,13 @@ export default function FeedClient() {
     return () => observer.disconnect();
   }, [loading, hasMore, loadMore, error]);
 
+  // The linked update may be older than the loaded pages: keep going.
+  useEffect(() => {
+    if (!targetBroadcastId || targetFound || initialLoading || loading || error || targetSearchExhausted) return;
+    setTargetPagesSearched((n) => n + 1);
+    loadMore();
+  }, [targetBroadcastId, targetFound, initialLoading, loading, error, targetSearchExhausted, loadMore]);
+
   if (initialLoading) {
     return <FeedSkeleton />;
   }
@@ -151,9 +167,16 @@ export default function FeedClient() {
         </div>
       )}
 
-      {targetBroadcastId && targetHandled && !items.some((item) => item.kind === "broadcast" && item.id === targetBroadcastId) && (
+      {targetBroadcastId && !targetFound && !error && !targetSearchExhausted && (
         <p role="status" className="mb-4 rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700">
-          That shop update isn&apos;t in your recent feed any more. It&apos;s still on the maker&apos;s shop page.
+          Finding that shop update...
+        </p>
+      )}
+      {targetBroadcastId && !targetFound && !loading && targetSearchExhausted && (
+        <p role="status" className="mb-4 rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700">
+          {hasMore
+            ? "That shop update isn't among the latest posts in your feed. Scroll on to look further back."
+            : "That shop update isn't in your feed. It may be more than 90 days old or no longer available."}
         </p>
       )}
 
@@ -163,9 +186,9 @@ export default function FeedClient() {
           return (
             <div
               key={`${item.kind}-${item.id ?? item.slug ?? idx}`}
-              ref={isTarget && !targetHandled ? (element) => {
+              ref={isTarget && scrolledTargetId !== targetBroadcastId ? (element) => {
                 if (!element) return;
-                setTargetHandled(true);
+                setScrolledTargetId(targetBroadcastId);
                 window.requestAnimationFrame(() => element.scrollIntoView({ block: "center" }));
               } : undefined}
               className={isTarget ? "rounded-xl ring-2 ring-[#2C1F1A]/30 ring-offset-4 ring-offset-[#F7F5F0]" : undefined}
