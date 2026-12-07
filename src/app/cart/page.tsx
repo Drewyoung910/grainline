@@ -160,6 +160,7 @@ type CartItem = {
   priceChanged?: boolean;
   variantUnavailable?: boolean;
   stockExceeded?: boolean;
+  sharedStock?: { available: number; inCart: number } | null;
   variantLabels?: string[];
   // Used to put a removed line back exactly as it was (Undo).
   selectedVariantOptionIds?: string[];
@@ -1531,9 +1532,11 @@ function CartPage() {
                       </div>
                     ) : (
                       <div className="text-xs text-red-600 mt-0.5">
-                        {i.listing.maxQuantity && i.listing.maxQuantity > 0
-                          ? `Only ${i.listing.maxQuantity} currently available`
-                          : "This item is currently out of stock"}
+                        {i.sharedStock
+                          ? `Only ${i.sharedStock.available} available across your options of this piece (${i.sharedStock.inCart} in your cart)`
+                          : i.listing.maxQuantity && i.listing.maxQuantity > 0
+                            ? `Only ${i.listing.maxQuantity} currently available`
+                            : "This item is currently out of stock"}
                       </div>
                     ))}
 
@@ -1564,7 +1567,9 @@ function CartPage() {
                             Qty {i.quantity}
                             {i.listing.listingType === "MADE_TO_ORDER"
                               ? " · Made to order"
-                              : " · only one available"}
+                              : i.sharedStock
+                                ? ""
+                                : " · only one available"}
                           </span>
                         );
                       }
