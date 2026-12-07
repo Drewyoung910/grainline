@@ -175,7 +175,7 @@ export default async function ListingPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ rsort?: string; rpage?: string; redit?: string; preview?: string; saved?: string }>;
+  searchParams: Promise<{ rsort?: string; rpage?: string; redit?: string; preview?: string; saved?: string; buy_now?: string; variant_options?: string }>;
 }) {
   const { id } = await params;
   const listingId = extractRouteId(id);
@@ -256,7 +256,19 @@ export default async function ListingPage({
     : null;
 
   if (!isPreview && !editingMine && id !== routeSegmentWithSlug(listing.id, listing.title, "listing")) {
-    permanentRedirect(publicListingPath(listing.id, listing.title));
+    // Keep a shopper's own state across an old title in the address: the
+    // Buy now return after sign-in and its chosen options, and review sort
+    // and page. Nothing else (no preview flags) is carried over.
+    const kept = new URLSearchParams();
+    if (sp.buy_now === "1") kept.set("buy_now", "1");
+    const optionIds = typeof sp.variant_options === "string"
+      ? sp.variant_options.split(",").filter((part) => /^[A-Za-z0-9_-]{1,64}$/.test(part)).slice(0, 10)
+      : [];
+    if (optionIds.length > 0) kept.set("variant_options", optionIds.join(","));
+    if (sortKey !== "top") kept.set("rsort", sortKey);
+    if (reviewPage > 1) kept.set("rpage", String(reviewPage));
+    const keptQuery = kept.toString();
+    permanentRedirect(`${publicListingPath(listing.id, listing.title)}${keptQuery ? `?${keptQuery}` : ""}`);
   }
 
   const isOutOfStock =
