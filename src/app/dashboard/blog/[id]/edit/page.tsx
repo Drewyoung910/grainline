@@ -222,6 +222,7 @@ export default async function EditBlogPostPage({
       <BlogPostForm
         action={updateBlogPost}
         isStaff={isStaff}
+        allowArchive
         listings={seller ? [...seller.listings] : []}
         submitLabel="Save changes"
         defaultValues={{

@@ -24,6 +24,9 @@ type Props = {
   isStaff: boolean;
   listings: Listing[];
   submitLabel?: string;
+  // Archived only applies to a post that exists; creating one accepts Draft
+  // or Published.
+  allowArchive?: boolean;
   defaultValues?: {
     title?: string;
     type?: BlogPostType;
@@ -41,7 +44,7 @@ type Props = {
   };
 };
 
-export default function BlogPostForm({ action, isStaff, listings, submitLabel = "Save", defaultValues = {} }: Props) {
+export default function BlogPostForm({ action, isStaff, listings, submitLabel = "Save", allowArchive = false, defaultValues = {} }: Props) {
   const [title, setTitle] = React.useState(defaultValues.title ?? "");
   const [coverImageUrl, setCoverImageUrl] = React.useState(defaultValues.coverImageUrl ?? "");
   const [body, setBody] = React.useState(defaultValues.body ?? "");
@@ -257,7 +260,7 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
         >
           <option value="DRAFT">Draft</option>
           <option value="PUBLISHED">Published</option>
-          <option value="ARCHIVED">Archived</option>
+          {allowArchive && <option value="ARCHIVED">Archived</option>}
         </select>
       </div>
 
