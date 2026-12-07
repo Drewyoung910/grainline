@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useClerk, useReverification } from "@clerk/nextjs";
+import { useClerk, useReverification, useUser } from "@clerk/nextjs";
 import { isReverificationCancelledError } from "@clerk/nextjs/errors";
 import { useToast } from "@/components/Toast";
 import { signInPathForCurrentPage } from "@/lib/signInHere";
@@ -75,7 +75,13 @@ async function requestAccountDeletion(confirmText: string): Promise<AccountDelet
 export function AccountDeletionButton() {
   const { signOut } = useClerk();
   const { toast } = useToast();
-  const [confirmText, setConfirmText] = useState("");
+  // The typed confirmation belongs to the account that typed it: if another
+  // account becomes active on this page, it starts empty again.
+  const { user } = useUser();
+  const activeUserId = user?.id ?? null;
+  const [typed, setTyped] = useState<{ userId: string | null; text: string }>({ userId: activeUserId, text: "" });
+  const confirmText = typed.userId === activeUserId ? typed.text : "";
+  const setConfirmText = (text: string) => setTyped({ userId: activeUserId, text });
   const [pending, setPending] = useState(false);
   const [blockers, setBlockers] = useState<Blocker[]>([]);
   const deleteAccountWithReverification = useReverification(requestAccountDeletion);
