@@ -1,6 +1,7 @@
 "use client";
 
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
+import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
 
 type Step = {
   label: string;
@@ -142,10 +143,18 @@ function buildSteps(props: Props): Step[] {
       !!shippedAt;
     const deliveredCompleted = fulfillmentStatus === "DELIVERED" || !!deliveredAt;
 
+    // Once delivered, the checkout-time estimate is no longer news; before
+    // that, an estimate the shipment already went past is labelled as the
+    // original one rather than a current forecast.
+    const shippedDetail = !estimatedDeliveryDate || deliveredCompleted
+      ? null
+      : deliveryEstimatePassed(estimatedDeliveryDate, shippedAt)
+        ? `Original estimate: ${fmtDateOnly(estimatedDeliveryDate)}`
+        : `Estimated delivery: ${fmtDateOnly(estimatedDeliveryDate)}`;
     const shippedStep: Step = {
       label: "Shipped",
       date: shippedAt,
-      detail: estimatedDeliveryDate ? `Estimated delivery: ${fmtDateOnly(estimatedDeliveryDate)}` : null,
+      detail: shippedDetail,
       completed: shippedCompleted,
       current: !shippedCompleted && fulfillmentStatus === "PENDING",
     };

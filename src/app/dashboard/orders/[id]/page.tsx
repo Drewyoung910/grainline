@@ -49,6 +49,7 @@ import {
 import { readBuyerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { canOfferBuyerReceiptConfirmation } from "@/lib/orderReceiptOfferState";
 import ListBackLink from "@/components/ListBackLink";
+import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -518,10 +519,17 @@ export default async function BuyerOrderDetailPage({
             <div className="mt-2 font-medium text-green-700">Delivered</div>
           ) : order.estimatedDeliveryDate ? (
             status === "SHIPPED" ? (
-              <div className="mt-2 text-blue-700">
-                <span className="font-medium">In transit.</span> Estimated delivery:{" "}
-                <LocalDate date={order.estimatedDeliveryDate} />
-              </div>
+              deliveryEstimatePassed(order.estimatedDeliveryDate, new Date()) ? (
+                <div className="mt-2 text-blue-700">
+                  <span className="font-medium">In transit.</span> The original estimate (
+                  <LocalDate date={order.estimatedDeliveryDate} dateOnly />) has passed.
+                </div>
+              ) : (
+                <div className="mt-2 text-blue-700">
+                  <span className="font-medium">In transit.</span> Estimated delivery:{" "}
+                  <LocalDate date={order.estimatedDeliveryDate} />
+                </div>
+              )
             ) : (
               <div className="mt-2 text-neutral-600">
                 <span className="font-medium">Estimated delivery:</span>{" "}

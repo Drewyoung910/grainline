@@ -5,6 +5,7 @@ import ts from "typescript";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as money from "../src/lib/money.ts";
+import * as deliveryEstimate from "../src/lib/deliveryEstimate.ts";
 import * as paymentPresentation from "../src/lib/orderPaymentPresentation.ts";
 import { orderTotalCents } from "../src/lib/orderTotals.ts";
 
@@ -299,8 +300,9 @@ describe("order timeline processing window wording (#1257)", () => {
   const timelineModule = { exports: {} };
   new Function("require", "module", "exports", "React", compiled)(
     (specifier) => {
-      assert.equal(specifier, "@/lib/money");
-      return money;
+      const modules = { "@/lib/money": money, "@/lib/deliveryEstimate": deliveryEstimate };
+      assert.ok(Object.hasOwn(modules, specifier), specifier);
+      return modules[specifier];
     },
     timelineModule,
     timelineModule.exports,
@@ -323,5 +325,34 @@ describe("order timeline processing window wording (#1257)", () => {
 
   it("keeps shipping wording for shipped orders", () => {
     assert.match(render("SHIPPING"), /Ships in 3-5 days/);
+  });
+
+  // The checkout-time estimate stays as history but never reads as a current
+  // forecast once the shipment went past it or the order was delivered.
+  const shipped = (extra) => renderToStaticMarkup(React.createElement(OrderTimeline, {
+    placedAt: new Date("2026-10-01T12:00:00Z"),
+    fulfillmentMethod: "SHIPPING",
+    estimatedDeliveryDate: new Date("2026-11-10T12:00:00Z"),
+    ...extra,
+  }));
+
+  it("labels an estimate a late shipment went past as the original one", () => {
+    const html = shipped({ fulfillmentStatus: "SHIPPED", shippedAt: new Date("2026-11-20T12:00:00Z") });
+    assert.match(html, /Original estimate: Nov 10, 2026/);
+    assert.doesNotMatch(html, /Estimated delivery/);
+  });
+
+  it("keeps a still-ahead estimate as the estimate", () => {
+    const html = shipped({ fulfillmentStatus: "SHIPPED", shippedAt: new Date("2026-11-05T12:00:00Z") });
+    assert.match(html, /Estimated delivery: Nov 10, 2026/);
+  });
+
+  it("drops the estimate once delivered", () => {
+    const html = shipped({
+      fulfillmentStatus: "DELIVERED",
+      shippedAt: new Date("2026-11-05T12:00:00Z"),
+      deliveredAt: new Date("2026-11-08T12:00:00Z"),
+    });
+    assert.doesNotMatch(html, /Estimated delivery|Original estimate/);
   });
 });
