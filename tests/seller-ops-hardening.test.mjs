@@ -171,8 +171,8 @@ describe("seller operational route hardening", () => {
     const faqAccess = source("src/lib/sellerFaqAccess.ts");
     const addFaq = profile.slice(profile.indexOf("async function addFaq"), profile.indexOf("async function deleteFaq"));
     const toggleFeatured = profile.slice(
-      profile.indexOf("async function toggleFeaturedListing"),
-      profile.indexOf("// ──────────────────────────────────────────────────────────────────────────────", profile.indexOf("async function toggleFeaturedListing")),
+      profile.indexOf("async function setFeaturedListing"),
+      profile.indexOf("// ──────────────────────────────────────────────────────────────────────────────", profile.indexOf("async function setFeaturedListing")),
     );
 
     assert.match(profile, /const SELLER_FAQ_LIMIT = 20/);
@@ -183,7 +183,10 @@ describe("seller operational route hardening", () => {
     assert.match(faqAccess, /grainline_seller_faq_owner_create\(/);
     assert.match(profile, /fullSeller\.faqs\.length >= SELLER_FAQ_LIMIT/);
 
-    assert.match(toggleFeatured, /toggleSellerOwnerFeaturedListing\(seller\.userId, \{/);
+    assert.match(toggleFeatured, /const input = \{ sellerProfileId: seller\.id, listingId \};/);
+    assert.match(toggleFeatured, /toggleSellerOwnerFeaturedListing\(seller\.userId, input\)/);
+    // A doubled or stale click asks for a state, so it can't undo itself.
+    assert.match(toggleFeatured, /result\.applied && result\.featured !== featured/);
     assert.doesNotMatch(toggleFeatured, /tx\.listing\.count/);
     assert.doesNotMatch(toggleFeatured, /sellerOwnerFeaturedListingIds/);
     assert.doesNotMatch(toggleFeatured, /updateSellerOwnerFeaturedListingIds/);
@@ -408,8 +411,8 @@ describe("seller operational route hardening", () => {
     assert.match(profile.slice(profile.indexOf("async function removeSellerAvatar")), /clearSellerOwnerAvatar\(tx, \{/);
     assert.doesNotMatch(profile.slice(profile.indexOf("async function removeSellerAvatar")), /prisma\.user\.findUnique/);
     assert.ok(
-      profile.indexOf("safeRateLimit(sellerProfileRatelimit, userId)", profile.indexOf("async function toggleFeaturedListing")) <
-        profile.indexOf("const { seller } = await ensureSeller()", profile.indexOf("async function toggleFeaturedListing")),
+      profile.indexOf("safeRateLimit(sellerProfileRatelimit, userId)", profile.indexOf("async function setFeaturedListing")) <
+        profile.indexOf("const { seller } = await ensureSeller()", profile.indexOf("async function setFeaturedListing")),
       "featured-listing toggle should rate-limit before seller lookup",
     );
 

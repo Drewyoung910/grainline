@@ -15,7 +15,7 @@ import { ListingStatus } from "@prisma/client";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 import CharCounter from "@/components/CharCounter";
-import ConfirmButton from "@/components/ConfirmButton";
+import InlineActionButton from "@/components/InlineActionButton";
 import RemoveAvatarButton from "./RemoveAvatarButton";
 import { normalizeDisplayNameForLookup, sanitizeText, sanitizeRichText, sanitizeUserName, truncateText } from "@/lib/sanitize";
 import { containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
@@ -319,26 +319,29 @@ async function addFaq(_prevState: unknown, formData: FormData): Promise<{ ok: bo
   return { ok: true };
 }
 
-async function deleteFaq(faqId: string) {
+type ProfileRowActionState = { ok: boolean; error?: string };
+
+async function deleteFaq(faqId: string): Promise<ProfileRowActionState> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to delete this FAQ." };
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return;
+  if (!success) return { ok: false, error: "Too many profile updates. Please wait a moment and try again." };
   const { me, seller } = await ensureSeller();
 
   await removeOwnerSellerFaq(me.id, faqId);
 
   revalidatePath("/dashboard/profile");
   revalidatePath(`/seller/${seller.id}`);
+  return { ok: true };
 }
 
-async function removeSellerAvatar() {
+async function removeSellerAvatar(): Promise<ProfileRowActionState> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to remove your photo." };
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return;
+  if (!success) return { ok: false, error: "Too many profile updates. Please wait a moment and try again." };
   const { seller } = await ensureSeller();
   await withDbUserContext(seller.userId, async (tx) => {
     await clearSellerOwnerAvatar(tx, {
@@ -354,25 +357,40 @@ async function removeSellerAvatar() {
   revalidatePath(`/seller/${seller.id}`);
   revalidateFeaturedMakerCaches();
   revalidatePath("/");
+  return { ok: true };
 }
 
-async function toggleFeaturedListing(listingId: string) {
+// The button asks for a state (featured or not), not a flip, so a doubled
+// click or a page that's out of date can't undo itself.
+async function setFeaturedListing(listingId: string, featured: boolean): Promise<ProfileRowActionState> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to change featured listings." };
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return;
+  if (!success) return { ok: false, error: "Too many profile updates. Please wait a moment and try again." };
   const { seller } = await ensureSeller();
 
-  await toggleSellerOwnerFeaturedListing(seller.userId, {
-    sellerProfileId: seller.id,
-    listingId,
-  });
+  const input = { sellerProfileId: seller.id, listingId };
+  let result = await toggleSellerOwnerFeaturedListing(seller.userId, input);
+  // The database operation flips the current state. If it was already what
+  // was asked for, that flip undid it: flip it back.
+  if (result.applied && result.featured !== featured) {
+    result = await toggleSellerOwnerFeaturedListing(seller.userId, input);
+  }
 
   revalidatePath("/dashboard/profile");
   revalidatePath(`/seller/${seller.id}`);
   revalidateFeaturedMakerCaches();
   revalidatePath("/");
+  if (!result.applied || result.featured !== featured) {
+    return {
+      ok: false,
+      error: featured
+        ? `You can feature up to ${SELLER_FEATURED_LISTING_LIMIT} listings.`
+        : "Couldn't unfeature this listing. Reload the page and try again.",
+    };
+  }
+  return { ok: true };
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -782,11 +800,14 @@ export default async function ProfilePage({
                   <p className="font-medium text-sm">{faq.question}</p>
                   <p className="text-sm text-neutral-600 mt-1 whitespace-pre-line break-words">{faq.answer}</p>
                 </div>
-                <form action={deleteFaq.bind(null, faq.id)}>
-                  <ConfirmButton confirm="Delete this FAQ?" className="btn btn-danger btn-sm shrink-0">
-                    Delete
-                  </ConfirmButton>
-                </form>
+                <InlineActionButton
+                  action={deleteFaq.bind(null, faq.id)}
+                  confirm="Delete this FAQ?"
+                  pendingLabel="Deleting…"
+                  className="btn btn-danger btn-sm shrink-0"
+                >
+                  Delete
+                </InlineActionButton>
               </li>
             ))}
           </ul>
@@ -869,15 +890,16 @@ export default async function ProfilePage({
                   )}
                   <div className="p-3">
                     <p className="text-xs font-medium truncate">{listing.title}</p>
-                    <form action={toggleFeaturedListing.bind(null, listing.id)} className="mt-2">
-                      <button
-                        type="submit"
+                    <div className="mt-2">
+                      <InlineActionButton
+                        action={setFeaturedListing.bind(null, listing.id, !isFeatured)}
+                        pendingLabel={isFeatured ? "Unfeaturing…" : "Featuring…"}
                         className={`btn btn-sm ${isFeatured ? "btn-warning" : "btn-secondary"}`}
                         disabled={!isFeatured && featured.size >= SELLER_FEATURED_LISTING_LIMIT}
                       >
                         {isFeatured ? "Unfeature" : "Feature"}
-                      </button>
-                    </form>
+                      </InlineActionButton>
+                    </div>
                   </div>
                 </li>
               );
