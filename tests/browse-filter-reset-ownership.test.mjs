@@ -178,6 +178,27 @@ test("desktop Reset also retires filters that were requested but not yet committ
   assert.deepEqual(Object.fromEntries(params(f.navigations.at(-1)[0])), { q: "desk", tag: "oak" });
 });
 
+test("desktop tag highlights describe the reset intent before its URL commits", t => {
+  const f = fixture(t, { query: "tag=walnut" });
+  assert.equal(f.all().find(node => node.props?.["data-filter-tag"] === "walnut").props["aria-current"], "true");
+  f.click("Reset filters");
+  assert.equal(f.all().find(node => node.props?.["data-filter-tag"] === "walnut").props["aria-current"], undefined);
+});
+
+test("desktop tag highlights follow rapid toggles along with the requested query", t => {
+  const f = fixture(t, { query: "tag=walnut" }); f.click("oak");
+  assert.equal(f.all().find(node => node.props?.["data-filter-tag"] === "oak").props["aria-current"], "true");
+  f.click("oak");
+  assert.equal(f.all().find(node => node.props?.["data-filter-tag"] === "oak").props["aria-current"], undefined);
+  assert.deepEqual(params(f.navigations.at(-1)[0]).getAll("tag"), ["walnut"]);
+});
+
+test("a committed URL becomes the source of truth for tag highlights again", t => {
+  const f = fixture(t, { query: "tag=walnut" }); f.click("oak"); f.route("tag=cherry");
+  const active = f.all().filter(node => node.props?.["data-filter-tag"] && node.props["aria-current"] === "true");
+  assert.deepEqual(active.map(node => node.props["data-filter-tag"]), ["cherry"]);
+});
+
 test("desktop Reset cancels a pending geolocation success before its URL navigation commits", t => {
   const f = fixture(t); f.click("Use my location"); f.click("Reset filters"); f.succeed();
   assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), false);

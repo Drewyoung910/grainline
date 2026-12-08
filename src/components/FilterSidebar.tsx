@@ -82,11 +82,14 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   const [pendingCategory, setPendingCategory] = React.useState(currentCategory);
   const [pendingShips, setPendingShips] = React.useState(currentShips);
   const [pendingRating, setPendingRating] = React.useState(currentRating);
+  const selectedTagKey = selectedTags.join("\u0000");
+  const [pendingTags, setPendingTags] = React.useState(selectedTags);
   React.useEffect(() => {
     setPendingCategory(currentCategory);
     setPendingShips(currentShips);
     setPendingRating(currentRating);
-  }, [currentCategory, currentRating, currentShips, searchKey]);
+    setPendingTags(selectedTagKey ? selectedTagKey.split("\u0000") : []);
+  }, [currentCategory, currentRating, currentShips, searchKey, selectedTagKey]);
 
   const [geo, setGeo] = React.useState<{ lat: string; lng: string } | null>(null);
   const [locating, setLocating] = React.useState(false);
@@ -186,6 +189,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     if (!tag) return;
     const href = tagToggleHref(tag, pendingParamsRef.current);
     pendingParamsRef.current = href.split("?")[1] ?? "";
+    setPendingTags(new URLSearchParams(pendingParamsRef.current).getAll("tag"));
     go(href);
   }
 
@@ -578,8 +582,8 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
           <fieldset>
             <legend className={legendClass}>Popular tags</legend>
             <div className="flex flex-wrap gap-2">
-              {Array.from(new Set([...selectedTags, ...popularTags])).map((tag) => {
-                const active = selectedTags.includes(tag);
+              {Array.from(new Set([...selectedTags, ...pendingTags, ...popularTags])).map((tag) => {
+                const active = pendingTags.includes(tag);
                 return (
                   <Link
                     key={tag}
@@ -610,6 +614,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
             setPendingCategory("");
             setPendingShips("");
             setPendingRating("");
+            setPendingTags([]);
             minEditedRef.current = false;
             maxEditedRef.current = false;
             geoRequestRef.current += 1;

@@ -699,6 +699,8 @@ accepted parent heads remain unchanged; this is not another PR/CI chain.
 - Desktop Reset now clears its pending query before its Link navigation commits.
   A quick rating or tag choice cannot restore the category/tags/rating removed
   by Reset. Reset also retires pending location callbacks and local validation.
+  Tag highlights now follow that pending choice, including rapid toggles and
+  Reset, rather than advertising the old committed selection until navigation.
 - Modified or previously prevented Reset clicks leave this page's draft,
   location request and scroll position alone on both desktop and mobile, keeping
   native new-tab/window intent. The existing Link destinations are retained.
@@ -706,11 +708,11 @@ accepted parent heads remain unchanged; this is not another PR/CI chain.
   its modifier guard, matching the repository's source guardrail without
   changing the behavior accepted in the prior section.
 
-The final focused integration batch passes **166/166 checks across ten related
-files**, including 21 new actual-component filter controls. On unchanged
-deployed/current-main filter sources those 21 controls produce **16 expected
-failures and five positive passes**. Failures overlap three correction classes;
-they are not 16 separate bugs. Initial fixture controls did not account for
+The final focused integration batch passes **169/169 checks across ten related
+files**, including 24 new actual-component filter controls. On unchanged
+deployed/current-main filter sources those 24 controls produce **18 expected
+failures and six positive passes**. Failures overlap four correction classes;
+they are not 18 separate bugs. Initial fixture controls did not account for
 the Filters count badge or string-valued `aria-hidden`; their label lookup was
 corrected before the final negative proof. The earlier fixture-failure output
 is retained and is not application failure evidence. TypeScript, changed-file
@@ -718,10 +720,10 @@ ESLint and diff checks pass. No full test/build/database chain ran.
 
 Ignored transcripts:
 
-- `.local-proofs/discovery-reset-final.tap`, SHA-256
-  `ece3ef66a0ed4873311e80e34c197536f0e0b6defb611de32488e17f9e1f4b13`.
-- `.local-proofs/browse-filter-reset-negative.tap`, SHA-256
-  `75ced1c091c6b83cbecb2a5da168e70767e7f31ce479fdcaa052313b0cae262d`.
+- `.local-proofs/discovery-reset-final-169.tap`, SHA-256
+  `672ca5d2a9cfc10053b7afccee4b70e2eafc60dc9791c47f97d3885b9de8530b`.
+- `.local-proofs/browse-filter-reset-negative-final.tap`, SHA-256
+  `a88c50d8c4c935aeecf381900a6c3c2f749612b14acb200ff3fac9b1071dedf8`.
 
 These are controlled handler/effect/Link/form/geolocation ports, not a browser
 navigation or location-permission claim. The broader P39 mixed chip/sidebar
