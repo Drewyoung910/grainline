@@ -606,3 +606,37 @@ failure. Those results cannot accept a later correction head. Required and
 auxiliary exact-head acceptance, source release, physical iPhone Safari checks,
 private attachment design and the protected message-email database release are
 not marked complete by these local results.
+
+## Segmented-control gesture follow-through — separate candidate, not live
+
+The accepted PR805 head stays unchanged. Follow-up branch
+`codex/segmented-gesture-followthrough-20261208` corrects four bounded interaction
+classes in the existing shared control, without a new navigation/state framework:
+
+- A drag back to the current URL now supersedes a different pending choice;
+  returning to an already-requested option does not dispatch it twice. Gesture
+  cancellation restores the prior requested choice, unless fresh props or the
+  existing navigation reset key have superseded it.
+- Only the owning pointer can finish/cancel a gesture. Unexpected track capture
+  loss cancels its preview; child-to-track capture transfer does not.
+- Alt/Ctrl/Meta arrow shortcuts retain their browser/OS behavior rather than
+  being intercepted as radio selection.
+- Native end audit caught focus staying on the pressed, now-unselected option
+  after dragging. Release now places the sequential keyboard start after the
+  chosen option and blurs it without scrolling or a pointer focus halo.
+
+Final focused batch: **97/97 tests across seven related files pass**, with
+TypeScript, changed-file lint and diff checks passing. The 19 new controls have
+12 deliberate failures on the unchanged PR805 component and seven positive
+countercontrols; the three modified-key failures also reproduce on unchanged
+deployed source. Counts overlap earlier batches and are not additive coverage.
+
+An actual Next16.4.6/React local browser fixture verifies native capture transfer,
+pending-choice reversal, duplicate suppression and Tab handoff. The new alias
+initially failed only in that fixture; a direct source import resolved it and
+the original alias configuration was restored. No application build failure is
+claimed. Router/Link calls in unit tests and the fixture's delayed parent are
+explicit ports, not live App Router navigation or physical Safari acceptance.
+No real account, request, payment, message or provider action was performed.
+This follow-up still requires its own release acceptance; it is not part of
+PR805's already-green exact-head checks and has not been merged or deployed.

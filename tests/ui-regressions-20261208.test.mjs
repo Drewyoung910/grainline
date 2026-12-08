@@ -40,7 +40,7 @@ function controlFixture(t, links = false) {
   const tree = Control({ options, value: "week", label: "Period", onChange: (value) => changes.push(value) });
   const controls = nodes(tree).filter((node) => node.props?.role === "radio" || node.props?.href);
   controls.forEach((node, index) => node.props.ref({
-    getBoundingClientRect: () => ({ left: index * 100, width: 100 }), focus() {},
+    getBoundingClientRect: () => ({ left: index * 100, width: 100 }), focus() {}, blur() {},
   }));
   let captured = false;
   const target = { setPointerCapture() { captured = true; }, hasPointerCapture: () => captured, releasePointerCapture() { captured = false; } };
@@ -72,7 +72,7 @@ test("segmented controls leave vertical scrolling and cancelled gestures uncommi
   assert.equal(f.captured(), false);
   f.tree.props.onPointerDown(f.event(25));
   f.tree.props.onPointerMove(f.event(145));
-  f.tree.props.onPointerCancel();
+  f.tree.props.onPointerCancel(f.event(145));
   f.tree.props.onPointerUp(f.event(145));
   assert.deepEqual(f.changes, []);
 });
