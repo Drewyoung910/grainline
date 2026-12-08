@@ -88,6 +88,7 @@ export default function ShippingRateSelector({
     // While checkout is being prepared with the chosen rate, a quote that
     // arrives late must not swap that choice; look again once unlocked.
     const selectFromQuote = (rate: SelectedShippingRate | null) => {
+      if (ac.signal.aborted) return;
       if (disabledRef.current) {
         refreshDueRef.current = true;
         return;
@@ -115,6 +116,7 @@ export default function ShippingRateSelector({
             toCountry: "US",
           }),
         });
+        if (ac.signal.aborted) return;
         if (!res.ok) {
           throw new Error(await readApiErrorMessage(
             res,
@@ -122,6 +124,7 @@ export default function ShippingRateSelector({
           ));
         }
         const data = await res.json();
+        if (ac.signal.aborted) return;
         const quoteRates: QuoteRate[] = data.rates ?? [];
         if (quoteRates.length === 0) {
           if (typeof data.error === "string") setErrorMessage(data.error);
@@ -163,7 +166,7 @@ export default function ShippingRateSelector({
           else setRequestRevision((revision) => revision + 1);
         }, refreshDelayMs);
       } catch (e) {
-        if ((e as Error).name === "AbortError") return;
+        if (ac.signal.aborted || (e as Error).name === "AbortError") return;
         if ((e as Error).message) setErrorMessage((e as Error).message);
         selectFromQuote(null);
         setError(true);

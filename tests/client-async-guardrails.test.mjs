@@ -135,10 +135,10 @@ describe("client async guardrails", () => {
     assert.match(modal, /requestId !== createSessionRequestRef\.current/);
     assert.match(modal, /completedRef\.current = true/);
     assert.match(modal, /if \(!completedRef\.current && currentSessionId\)/);
-    assert.match(modal, /const handleAddressConfirmed = useCallback\(\s*\(address: ShippingAddress\) => \{[\s\S]*?resetCheckoutState\(\{ rollback: true \}\);[\s\S]*?setShippingAddress\(address\);[\s\S]*?setStep\("shipping"\);/);
-    assert.match(modal, /const handleReturnToAddress = useCallback\(\(\) => \{[\s\S]*?resetCheckoutState\(\{ rollback: true \}\);[\s\S]*?setStep\("address"\);/);
-    assert.match(modal, /const handleRateSelected = useCallback\(\s*\(rate: SelectedShippingRate \| null\) => \{[\s\S]*?resetCheckoutState\(\{ rollback: true \}\);[\s\S]*?setSelectedRate\(rate\);/);
-    assert.match(modal, /const handleGiftNoteChange = useCallback\(\s*\(note: string, wrapping: boolean\) => \{[\s\S]*?createSessionRequestRef\.current \+= 1;[\s\S]*?setCreatingSession\(false\);/);
+    assert.match(modal, /const handleAddressConfirmed = useCallback\(\s*\(address: ShippingAddress\) => \{\s*if \(creatingSessionRef\.current\) return;[\s\S]*?resetCheckoutState\(\{ rollback: true \}\);[\s\S]*?setShippingAddress\(address\);[\s\S]*?setStep\("shipping"\);/);
+    assert.match(modal, /const handleReturnToAddress = useCallback\(\(\) => \{\s*if \(creatingSessionRef\.current\) return;[\s\S]*?resetCheckoutState\(\{ rollback: true \}\);[\s\S]*?setStep\("address"\);/);
+    assert.match(modal, /const handleRateSelected = useCallback\(\s*\(rate: SelectedShippingRate \| null\) => \{\s*if \(creatingSessionRef\.current\) return;[\s\S]*?resetCheckoutState\(\{ rollback: true \}\);[\s\S]*?setSelectedRate\(rate\);/);
+    assert.match(modal, /const handleGiftNoteChange = useCallback\(\s*\(note: string, wrapping: boolean\) => \{\s*if \(creatingSessionRef\.current\) return;[\s\S]*?createSessionRequestRef\.current \+= 1;[\s\S]*?setCreatingSession\(false\);/);
     assert.match(modal, /onConfirm=\{handleAddressConfirmed\}/);
     assert.match(modal, /onSelect=\{handleRateSelected\}/);
     assert.match(modal, /onChange=\{handleGiftNoteChange\}/);

@@ -145,6 +145,10 @@ the original PR #804 implementation inventory as closure of those reports.
   gate; server/publishable test keys are unchanged and live health/header checks
   pass. Live-money launch and an actual test purchase are not claimed. Test-mode
   orders still have application database/inventory/email effects. See the queue.
+  The subsequent client correction candidate prevents duplicate creation,
+  close/reopen cleanup races and stale quote/error navigation; its 157-test
+  local batch passes. It still requires exact-head CI and deployment, not a
+  live-payment claim.
 - Private message attachments: require conversation-bound private storage,
   download authority and deletion/retention acceptance; never restore public-file
   upload as a shortcut.

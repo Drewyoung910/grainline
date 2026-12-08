@@ -355,3 +355,58 @@ Do not repeat this inventory as unfinished work or run a blanket five-migration
 deploy. The next boundary is a scoped protected database release with separate
 explicit authority; the disabled general Production workflow is not a usable
 repair path. Friendly UI failure does not restore message delivery.
+
+## R04 — Checkout client race corrections (candidate, not live)
+
+Code-path review found defects independent of the former launch-disabled gate.
+Before this pass the three affected checkout UI files were byte-identical to
+accepted/deployed source `08bab89f7075d98d45a2690ce1cc317d43fa7eb3`.
+
+- Cart and Buy Now could dispatch two creation requests before the disabled
+  state rendered. The server's existing ready-lock replay can return the same
+  Session to identical Buy Now requests, while the client treats the earlier
+  request as stale and cancels it. Both entry points now synchronously admit
+  one creation at a time. The existing server locks, stock checks, replay,
+  quote signing and rollback authority are unchanged.
+- A pending Buy Now creation retains its busy state until its response/cleanup
+  settles, including across close/reopen. Address, shipping and gift edits
+  cannot invalidate it behind a supposedly locked payment preparation. Resume
+  waits for cleanup rather than installing the Session the old response will
+  cancel; an existing payable/processing Session does not trigger another lookup.
+  Confirmed recovery clears an earlier error; an absent Session does not claim
+  recovery. Explicit close and late-session rollback remain available.
+- Late cart errors could clear local checkout state or navigate back after
+  departure, including during price refresh and partial-creation rollback.
+  Generation checks now cover those await boundaries and held-checkout lookup.
+  Necessary cancellation still completes without applying stale UI recovery.
+- An old address's quote could replace the current selection or clear it on a
+  late error. The actual error helper deliberately catches an aborted error
+  body, so checking only the thrown error's name was insufficient. The selector
+  now checks its own abort signal before applying results/errors/selections or
+  scheduling a stale refresh timer. Existing signed-rate expiry/disabled locks
+  remain intact.
+
+Verification: **157/157 application tests across 12 files pass**, including
+**17 checkout-client controls**. Eleven regression controls intentionally fail
+on the unchanged deployed-source negative control; six additional controls cover
+retry/unlock, late cancellation, ordinary resume and confirmed recovery. Tests
+execute actual handlers/effects with explicit no-network ports. No test Session,
+purchase, stock reservation, real address, provider call or database mutation was
+created. These local controls do not replace full migrated PostgreSQL17 and
+exact-head application/auxiliary CI acceptance before release.
+
+TypeScript and diff checks pass. Changed-file lint has zero errors and the one
+preexisting cart mount-loader dependency warning; it was not suppressed or
+expanded into a separate refactor. Generated proof artifacts:
+
+- `.local-proofs/checkout-client-final.tap`, SHA-256
+  `05f0660c9763afb4be03cc3ed49a6ddcaaeb4815aa6d43a5f9e2c4ee72444eee`:
+  corrected candidate, 157 pass / 0 fail.
+- `.local-proofs/checkout-client-deployed-negative.tap`, SHA-256
+  `1ed0d592d463dd7a579734396c3d4f2e2d929c63f18f4b930df2810c690ca86f`:
+  deliberately unchanged deployed-source target, 0 pass / 11 expected failures.
+
+The first reporter write was denied by the local checkout's filesystem sandbox;
+the scoped generated-output run succeeded. This was a verification-environment
+write failure, not an application defect. No dependency install, local historical
+database-chain rerun, CI trigger-only commit or Production operation was needed.
