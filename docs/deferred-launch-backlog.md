@@ -182,6 +182,12 @@ the original PR #804 implementation inventory as closure of those reports.
   and actual-action negatives are in the queue. Failed/ambiguous post writes can
   still consume admission; exact committed-post accounting, live Redis/DB and
   final release acceptance remain separate, not silently treated as solved.
+  The next missing-photo correction gives photo-less detail/card surfaces a
+  truthful shared empty state and preserves dimensions/favorite placement,
+  replacing stretched favicon media. Its62-check batch and bounded native
+  artificial-data acceptance are in the queue. P33's exact late crop-read/Alt
+  overlap was independently accepted as already fixed on main; no overlay
+  rewrite was added and broader/native-focus acceptance is not implied.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

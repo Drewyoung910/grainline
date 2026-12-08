@@ -1233,3 +1233,54 @@ exact committed-post counting or automatic quota refunds/replays. Existing
 Edit first-publication behavior is untouched. Native form, Redis rolling-window/
 distributed-concurrency and actual database write/policy acceptance are not
 claimed. No full chain, provider/account mutation, merge or deployment.
+
+## Photo-less listings and existing crop-dialog guard
+
+P20 item12 is candidate-corrected. Photo-less detail galleries now retain the
+same responsive frame as ordinary photos, with a neutral **Photo unavailable**
+state and an anchored favorite control (or no favorite on owner views). It is
+not a fake gallery-opening button. Listing cards no longer request or stretch
+the favicon as a product photo: a real secondary photo is used if available,
+otherwise the same small shared placeholder is shown. Existing optimizer → raw
+image → secondary recovery, ordinary hover requests and failure/source-reset
+behavior stay intact. The card media wrapper accepts optional fallback content,
+matching the existing MediaImage pattern; unrelated callers are unchanged.
+No new image asset/dependency, listing eligibility, API or persistence change.
+
+End batch: **62/62 across eight preflighted files**, about0.48seconds; TypeScript,
+scoped lint and diff checks pass. Actual components/effects/handlers execute
+with explicit React/DOM-like/image/motion ports. Exact-main08bab89 source was
+exported into ignored `.local-proofs/main-photo-media-08bab89.GIr6ou` rather than
+mislabeling the805 checkout as identical: ListingGallery differs there in
+unrelated keyboard/focus corrections. Main controls show **7 expected assertion
+failures / 2 positive passes in9 cases**. The candidate-only pure placeholder
+check is not counted as a main control. One missing-photo class, not seven bugs.
+
+Bounded actual local Next acceptance with artificial data: desktop and390px
+mobile, honest empty state, secondary-only cards, empty → photo → viewer open/
+close → empty. Mobile frame measured342×427.5px, favorite within its bounds,
+no page overflow; desktop used the bounded shared frame. No favicon image or
+captured browser error/warning. These are component-fixture/browser checks,
+not authenticated/live CDN or physical Safari acceptance. Temporary viewport
+was reset and owned tab/server closed; disk guard passed at8.9GiB beforehand.
+
+P33 item2's **specific deferred crop-read behind an Alt editor is already fixed
+on main**, not another patch to make. The actual EditPhotoGrid Alt handler plus
+actual ImageRecropButton read/guard execute together: late source completion
+does not mount crop, gives existing feedback, and deliberate retry after closing
+Alt works. Main contains repair `2ce7abe54bae684e6c2552296da1b952a53c09b6`.
+This supersedes earlier generic P33-open notes for that exact sequence only;
+it does not claim universal competing-overlay or native focus acceptance.
+
+Evidence SHA-256:
+
+- `.local-proofs/listing-empty-photo-main-negative.tap`:
+  `28c4a78cff03a605e274f75e6934311fe2519060c9acd3a5898311221a748eeb`.
+- `.local-proofs/listing-empty-photo-final.tap`:
+  `3ef1e893b21a676879e7084e373372abf41818c47489a43d3ab351e1b68a4020`.
+- `.local-proofs/listing-empty-photo-native.jpg` (artificial local fixture):
+  `9e702de68658e59517573f577030b6174f888240982e012449b224fbd5e9292d`.
+
+One real candidate correction and one old-status correction; earlier totals
+overlap. Same draft807 final-head gates remain. No broad suite/build/PG/CI,
+real upload/favorite/account/payment/email action, merge or deployment.
