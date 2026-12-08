@@ -3058,6 +3058,36 @@ first pass's rough edges. Behavior future agents must preserve:
     boundary, and the root layout renders `<Header />` without a Suspense
     wrapper. Guarded by `tests/search-ui-regressions.test.mjs`.
 
+## UI Correction Pass (2026-12-07)
+
+Behavior from the ui-polish branch and Codex's P52 correction packet that
+future agents must preserve:
+
+- **Unsaved-change guard** (`useUnsavedChangesGuard`): after a declined Back
+  it steps *forward* onto the existing guard entry; do not re-push a new
+  one (browsers may skip script-added entries on a later toolbar Back).
+  `ActionForm` no longer exempts links inside its own form.
+- **Programmatic draft edits**: widgets that change a form without a native
+  input event (photo/gallery/cover buttons, listing type, rich-text toolbar)
+  call `notifyFormDraftChange()` from `src/lib/formDraftChange.ts`. A failed
+  `ActionForm` save restores the latest edited draft, not the older
+  submitted snapshot, when the person kept editing while it was pending.
+- **No nested forms** inside `ActionForm` (the rich-text link editor is a
+  `role="group"` with button handlers).
+- **Linked blog comments** (`?comment=`): every ancestor must pass the same
+  visibility filter as the discussion before it is reinserted.
+- **Checkout success groups** only sessions Stripe confirms share the
+  primary session's buyer and `checkoutGroupId`; a session Stripe can't be
+  asked about stays in. Partial receipts keep `ProcessingRefresh` mounted.
+- **Server actions report outcomes**: Mark all read, featured listings, FAQ
+  delete, avatar removal and Feature Maker return `{ ok | applied }`; never
+  broadcast or toast success on a refused, write-free path. Set featured
+  makes at most one toggle (never a corrective second commit).
+- **Inventory** reads watcher counts in batches of 100 (the authority's
+  bound); do not raise that bound to fit a caller.
+- **Inbox and thread dates** count whole calendar days in the zone
+  (`src/lib/inboxTime.ts`), and inbox stamps re-render at local midnight.
+
 ## Pending Tasks
 
 ### Code Change Safety Rules
