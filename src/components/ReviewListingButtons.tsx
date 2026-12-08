@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
@@ -15,6 +15,7 @@ export function ReviewListingButtons({
   const [loading, setLoading] = useState<"approve" | "reject" | null>(null);
   const [showRejectReason, setShowRejectReason] = useState(false);
   const [reason, setReason] = useState("");
+  const reasonPanelId = useId();
 
   async function handle(action: "approve" | "reject", rejectReason?: string) {
     const trimmedReason = rejectReason?.trim() ?? null;
@@ -69,7 +70,10 @@ export function ReviewListingButtons({
           {loading === "approve" ? "..." : "Approve"}
         </button>
         <button
+          type="button"
           onClick={() => setShowRejectReason((value) => !value)}
+          aria-expanded={showRejectReason}
+          aria-controls={showRejectReason ? reasonPanelId : undefined}
           disabled={loading !== null}
           className="btn btn-danger btn-sm"
         >
@@ -79,6 +83,7 @@ export function ReviewListingButtons({
 
       {showRejectReason && (
         <form
+          id={reasonPanelId}
           className="space-y-2 rounded border border-red-200 bg-red-50 p-2"
           onSubmit={(event) => {
             event.preventDefault();

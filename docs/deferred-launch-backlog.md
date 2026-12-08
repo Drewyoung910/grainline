@@ -245,6 +245,12 @@ the original PR #804 implementation inventory as closure of those reports.
   records91 passing focused checks and exact-main controls. No API/authority,
   visual or synchronization framework change; native/RSC/cross-account and
   concurrent successful-write ordering are not certified. Draft gates remain.
+  N144's Helpful state now exposes the existing authoritative selection and
+  pending status. N145's four persistent description/Reject/Ban/Undo triggers
+  expose expanded state and stable instance-controlled targets without visual
+  or action changes. The queue records117 passing focused checks and exact-main
+  negatives. Remaining replacement-editor/partial-refund disclosures, focus
+  recovery, row-specific names and native AT acceptance are not closed.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

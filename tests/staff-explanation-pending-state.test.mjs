@@ -30,7 +30,7 @@ function fixture(t, config) {
   globalThis.fetch = (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject }));
   t.after(() => { globalThis.fetch = previousFetch; });
   const Component = loadWithStubs(resolve(root, config.path), {
-    react: { useState(initial) {
+    react: { useId: () => "staff-explanation-panel", useState(initial) {
       const index = cursor++;
       if (!(index in slots)) slots[index] = initial;
       return [slots[index], value => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];

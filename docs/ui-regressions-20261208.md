@@ -1752,3 +1752,50 @@ No visual change, new dependency/schema, full-chain rerun, merge/deploy,
 Production SQL/RLS, provider/credential, real account/message/email/payment
 operation. Draft807's own exact-head CI, parent reconciliation and existing
 manual/operational gates remain outstanding. Earlier totals overlap.
+
+## Helpful selection and persistent inline-disclosure semantics
+
+N144's Helpful selected-state gap is candidate-corrected with aria-pressed bound
+to the existing authoritative voted state and aria-busy bound to pending work.
+Count rendering, visual treatment, eligibility, sign-in, request and refusal
+behavior remain unchanged. N92's broader row-specific accessible-name work is
+not closed by exposing pressed state.
+
+N145 is advanced for four persistent triggers: mobile listing description,
+listing-review Reject, Ban/Unban and audit Undo. Each reports expanded state and
+uses an instance-stable useId for its controlled paragraph/form. Conditional
+forms supply aria-controls only while present, avoiding dangling references;
+the description's paragraph remains controlled through both render keys.
+Disclosure triggers explicitly use type=button. Existing layout, truncation,
+animations, reason validation, request bodies and action handling are unchanged.
+No disclosure framework or role/dialog conversion. The partial-refund and three
+replacement-editor surfaces, their focus handoffs, and other cancel/success
+focus recovery remain separately open; this does not close all of N145.
+
+Final **117/117 across seven preflighted files**, about0.46seconds; TypeScript,
+scoped ESLint and diff checks pass. Seventeen added actual-component controls
+use explicit React commits, unique-useId, HTTP, router and sign-in ports.
+Exact-main five-file export
+`.local-proofs/main-review-disclosure-08bab89.grVlBW` gives **eleven expected
+assertion failures /six positive passes**. The negatives cover selected/busy
+state and disclosure identity/state, not eleven independent root findings.
+Positives preserve short descriptions, refusal/network handling, eligibility,
+and staff rationale/draft/cancel behavior without a staff write. The prior
+staff-explanation fixture now supplies an explicit useId port; its existing
+pending/refusal assertions remain unchanged. N144 is advanced and four of
+N145's eight triggers are corrected, not a whole-audit closure.
+
+Evidence SHA-256:
+
+- `.local-proofs/listing-review-disclosure-main-negative.tap`:
+  `563d56468c9dd3c988c62550f25e46a4407642fdd8f127533fc3f9f7da06cb83`.
+- `.local-proofs/listing-review-disclosure-final.tap`:
+  `bf2f554545dd918d601472ced1356a5e975fa14656625188f3db4d69263fdc97`.
+
+No new native browser/assistive-technology, hydration, database-policy, actual
+review vote, staff moderation/ban/undo, live account or provider acceptance.
+No styling, server action, authority, dependency/schema, full-chain rerun,
+merge/deploy or Production SQL/RLS change. Draft807's own exact-head CI, parent
+reconciliation and manual gates remain open; earlier totals overlap. P31's
+refusal and P40's rail-query leads were source-screened as already corrected,
+not reimplemented, recounted or newly certified by this pass.
