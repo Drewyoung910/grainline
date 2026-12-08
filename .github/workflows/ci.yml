@@ -132,6 +132,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
+      - name: Isolate private message attachments from historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv prisma/migrations/20261208010000_prepare_private_message_attachments \
+            "$RUNNER_TEMP/private-message-attachments"
       - name: Prove pending-order Case eligibility correction source package
         run: node --test tests/pending-order-case-eligibility-postgres.test.mjs
       - name: Prove direct-message durable email source package
@@ -7360,6 +7366,12 @@ jobs:
           mv "$holding/migration" "prisma/migrations/$migration"
           rmdir "$holding"
           echo "USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore private message attachments after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/private-message-attachments" \
+            prisma/migrations/20261208010000_prepare_private_message_attachments
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |

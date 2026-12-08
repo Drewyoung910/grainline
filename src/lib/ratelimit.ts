@@ -106,6 +106,14 @@ export const messageListRatelimit = new Ratelimit({
   prefix: "rl:message_list",
 });
 
+// Image loads must not consume the thread polling/history budget.
+export const messageAttachmentReadRatelimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(120, "10 m"),
+  analytics: true,
+  prefix: "rl:message_attachment_read",
+});
+
 // Follow/unfollow — prevent follow spam
 export const followRatelimit = new Ratelimit({
   redis,

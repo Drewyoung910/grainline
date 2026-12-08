@@ -54,6 +54,8 @@ import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
 import { ChevronRight } from "@/components/icons";
 import { avatarInitials } from "@/lib/avatarInitials";
 import { getBlockedAccountsFor } from "@/lib/blocks";
+import { parsePendingPrivateMessageAttachments } from "@/lib/privateMessageAttachmentInput";
+import { privateMessageAttachmentsEnabled, verifyPrivateMessageUpload, sendPrivateMessageAttachment } from "@/lib/privateMessageAttachments";
 
 export default async function ThreadPage({
   params,
@@ -201,15 +203,14 @@ export default async function ThreadPage({
     if (submittedContextListingId.length > 191) {
       return { ok: false, error: "The listing context is invalid." };
     }
-    const submittedAttachments = String(formData.get("attachments") ?? "").trim();
-    if (submittedAttachments && submittedAttachments !== "[]") {
-      return { ok: false, error: "Private message attachments are temporarily unavailable." };
-    }
+    const attachments = parsePendingPrivateMessageAttachments(String(formData.get("attachments") ?? ""));
+    if (!attachments || (attachments.length > 0 && !privateMessageAttachmentsEnabled()))
+      return { ok: false, error: "These attachments are unavailable. Remove them and try again." };
     if (isLegacyPublicAttachmentMessageBody(body)) {
       return { ok: false, error: "Private message attachments are temporarily unavailable." };
     }
-    if (!body) {
-      return { ok: false, error: "Write a message." };
+    if (!body && attachments.length === 0) {
+      return { ok: false, error: "Write a message or attach an image." };
     }
 
     // Profanity check (log-only)
@@ -247,6 +248,18 @@ export default async function ThreadPage({
       return { ok: false, error: "blocked" };
     }
 
+    const verifiedUploads: Array<{ id: string; name: string | null }> = [];
+    try {
+      for (const attachment of attachments) {
+        const uploadId = await verifyPrivateMessageUpload(me.id, userId, id, attachment.key);
+        if (!uploadId) return { ok: false, error: "An image expired or was already sent. Remove it and attach it again." };
+        verifiedUploads.push({ id: uploadId, name: attachment.name });
+      }
+    } catch {
+      logServerError(new Error("Private message images could not be verified"), { source: "private_message_attachment_verification" });
+      return { ok: false, error: "Images could not be verified. Your message was not sent. Please try again." };
+    }
+
     let senderEmailName = me.name ?? "Someone";
     try {
       const senderShop = await sellerOwnerCore(me.id);
@@ -269,7 +282,7 @@ export default async function ThreadPage({
     };
     try {
       committed = await prisma.$transaction(async (tx) => {
-        const createdText = await sendActorOrdinaryMessage(
+        const createdText = body ? await sendActorOrdinaryMessage(
           me.id,
           id,
           {
@@ -278,12 +291,19 @@ export default async function ThreadPage({
             contextListingId: submittedContextListingId || null,
           },
           tx,
-        );
-        if (createdText.recipientId !== recipientId) {
+        ) : null;
+        if (createdText && createdText.recipientId !== recipientId) {
           throw new TypeError(
             "ordinary-message write RPC changed the validated recipient",
           );
         }
+        let notificationMessageId = createdText?.messageId ?? null;
+        for (const upload of verifiedUploads) {
+          const sent = await sendPrivateMessageAttachment(tx, me.id, id, upload.id, upload.name, submittedContextListingId || null);
+          if (sent.recipientId !== recipientId) throw new TypeError("Private attachment recipient changed");
+          notificationMessageId ??= sent.messageId;
+        }
+        if (!notificationMessageId) throw new TypeError("No message was persisted");
         const recipientUser = await userEmailDeliveryRecipient(tx, {
           userId: recipientId,
           preferenceKey: "EMAIL_NEW_MESSAGE",
@@ -298,7 +318,7 @@ export default async function ThreadPage({
           });
           emailOutbox = await enqueueActorConversationMessageEmail(
             me.id,
-            createdText.messageId,
+            notificationMessageId,
             {
               recipientEmail: renderedEmail.to,
               subject: renderedEmail.subject,
@@ -309,7 +329,7 @@ export default async function ThreadPage({
         }
         return {
           recipientId,
-          notificationMessageId: createdText.messageId,
+          notificationMessageId,
           emailOutbox,
         };
       }, { isolationLevel: "ReadCommitted" });
@@ -342,7 +362,7 @@ export default async function ThreadPage({
       type: "NEW_MESSAGE",
       // Same name as the email: the sender's shop name when they have one.
       title: `${senderEmailName} sent you a message`,
-      body,
+      body: body || "Sent an attachment",
       link: `/messages/${id}`,
       relatedUserId: me.id,
       sourceType: NOTIFICATION_SOURCE_TYPES.MESSAGE,
@@ -603,6 +623,8 @@ export default async function ThreadPage({
             className="w-full min-w-0 max-w-full shrink-0"
           >
             <MessageComposer
+              conversationId={convo.id}
+              attachmentsEnabled={privateMessageAttachmentsEnabled()}
               successEventFormId={messageComposerFormId}
               contextListing={composerContextListing}
               // Drop only the listing: keep the way back to the inbox view.

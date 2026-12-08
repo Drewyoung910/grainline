@@ -39,6 +39,9 @@ const r2ApiOrigin = process.env.CLOUDFLARE_R2_ACCOUNT_ID
   ? `https://${process.env.CLOUDFLARE_R2_ACCOUNT_ID}.r2.cloudflarestorage.com`
   : "";
 const cloudflareTurnstileOrigin = "https://challenges.cloudflare.com";
+// Private images redirect to a short-lived signed path on this exact account,
+// not the public CDN. Keep that image destination disabled with the feature.
+const privateMessageImageOrigin = process.env.MESSAGE_PRIVATE_ATTACHMENTS_ENABLED === "true" ? r2ApiOrigin : "";
 
 const securityHeaders = [
   { key: "X-DNS-Prefetch-Control", value: "on" },
@@ -61,7 +64,7 @@ const securityHeaders = [
       "style-src 'self' 'unsafe-inline' https://clerk.thegrainline.com",
       "font-src 'self' data:",
       // Image sources are limited to first-party assets, R2/CDN media, Clerk avatars, Stripe, and map tiles.
-      `img-src 'self' data: blob: ${r2PublicOrigins} https://utfs.io https://ufs.sh https://*.ufs.sh https://img.clerk.com https://images.clerk.dev https://*.clerk.com https://*.clerk.accounts.dev https://q.stripe.com https://*.tile.openstreetmap.org https://tiles.openfreemap.org`,
+      `img-src 'self' data: blob: ${r2PublicOrigins} ${privateMessageImageOrigin} https://utfs.io https://ufs.sh https://*.ufs.sh https://img.clerk.com https://images.clerk.dev https://*.clerk.com https://*.clerk.accounts.dev https://q.stripe.com https://*.tile.openstreetmap.org https://tiles.openfreemap.org`,
       // All XHR/fetch/WebSocket targets: Clerk, Stripe, R2, Sentry, Upstash, OpenStreetMap, Maplibre tiles
       `connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://clerk.com https://clerk.thegrainline.com https://accounts.thegrainline.com https://api.stripe.com https://hooks.stripe.com https://checkout.stripe.com ${cloudflareTurnstileOrigin} ${r2PublicOrigins} ${r2ApiOrigin} https://*.sentry.io https://*.ingest.sentry.io https://major-toad-67912.upstash.io https://nominatim.openstreetmap.org https://*.tile.openstreetmap.org https://tiles.openfreemap.org wss://*.clerk.accounts.dev wss://*.clerk.com wss://clerk.thegrainline.com`,
       // Stripe payment iframe + Clerk account modal iframe + YouTube/Vimeo embeds on blog posts

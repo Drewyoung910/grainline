@@ -18,6 +18,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { formatCommissionBudgetRange } from "@/lib/commissionBudget";
 import { isTrustedMediaUrl } from "@/lib/urlValidation";
+import { parsePrivateMessageAttachment, type PrivateMessageAttachmentMetadata } from "@/lib/privateMessageAttachmentInput";
 import {
   staffThreadMessagePresentation,
   type StaffThreadMessagePresentation,
@@ -34,6 +35,7 @@ type Msg = {
   contextListing?: { id: string; title: string } | null;
   createdAt: string | Date;
   readAt?: string | Date | null;
+  attachment?: PrivateMessageAttachmentMetadata;
 };
 
 type OtherUser = {
@@ -799,6 +801,8 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
           }
 
           // ── Standard message rendering ──────────────────────────────────
+          const privateImage = parsePrivateMessageAttachment(m.attachment, m.id);
+          const privateImageUrl = privateImage ? `/api/messages/${encodeURIComponent(convoId)}/attachments/${encodeURIComponent(privateImage.id)}` : null;
           const file = parseFileMessageBody(body);
           const fileUrlTrusted = file ? isTrustedMediaUrl(file.url) : false;
 
@@ -811,7 +815,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
             : isTrustedPdfUrl(body);
 
           // Attachment bubbles are always light for readability
-          const isAttachment = file || isImage || isPdf;
+          const isAttachment = privateImage || file || isImage || isPdf;
           const bubbleClass = isAttachment
             ? "bg-white text-neutral-900 ring-1 ring-stone-200/80"
             : mine
@@ -820,7 +824,14 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
 
           let bubble: React.ReactNode;
 
-          if (file) {
+          if (privateImage && privateImageUrl) {
+            bubble = <a href={privateImageUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+              aria-label={`Open ${privateImage.originalName ?? "private image attachment"} in a new tab`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={privateImageUrl} alt={privateImage.originalName ?? "Image attachment"} loading="lazy" referrerPolicy="no-referrer"
+                className="max-h-80 max-w-[260px] rounded-lg object-cover" />
+            </a>;
+          } else if (file) {
             if (isImage) {
               bubble = (
                 <a

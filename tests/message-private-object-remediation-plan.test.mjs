@@ -29,10 +29,10 @@ describe("ordinary Message private-object remediation plan", () => {
     assert.match(plan, /Account export/);
     assert.match(plan, /Account deletion/);
     assert.match(plan, /reported-thread staff/);
-    assert.doesNotMatch(composer, /messageAny|name="attachments"|Attach files/);
+    assert.doesNotMatch(composer, /messageAny|UploadButton|Attach files/);
     assert.match(imageUpload, /publicUploadEndpointIsDisabled/);
     assert.match(presign, /publicUploadEndpointIsDisabled/);
-    assert.match(threadPage, /submittedAttachments[\s\S]*Private message attachments are temporarily unavailable/);
+    assert.match(threadPage, /parsePendingPrivateMessageAttachments[\s\S]*Private message attachments are temporarily unavailable/);
     assert.doesNotMatch(threadPage, /kind: "file"/);
     // Existing historic attachment messages remain readable while new public
     // writes are disabled; deleting legacy bytes is a separate provider action.

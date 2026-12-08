@@ -1279,6 +1279,7 @@ describe("database grant inventory guardrails", () => {
       "scripts/audit-runtime-db-grants.mjs",
     ).includes('"UserClerkLifecycleSync"');
     assert.deepEqual(RUNTIME_PRIVATE_TABLES, [
+      "MessageAttachment",
       "CaseResolutionClaim",
       "CaseStripeDisputeApplication",
       "CaseSellerRefundApplication",
@@ -1298,6 +1299,7 @@ describe("database grant inventory guardrails", () => {
       ...(userClerkLifecycleAudited ? ["UserClerkLifecycleSync"] : []),
     ]);
     assert.deepEqual(POLICYLESS_SERVICE_RLS_TABLES, [
+      "MessageAttachment",
       "CaseResolutionClaim",
       "CaseStripeDisputeApplication",
       "CaseSellerRefundApplication",
@@ -1853,6 +1855,7 @@ describe("database grant inventory guardrails", () => {
     assert.deepEqual(
       policylessServiceRlsTableNames(directUploadActivationInventory),
       [
+        "MessageAttachment",
         "CaseResolutionClaim",
         "CaseStripeDisputeApplication",
         "CaseSellerRefundApplication",
@@ -1872,6 +1875,7 @@ describe("database grant inventory guardrails", () => {
     assert.deepEqual(
       policylessServiceRlsTableNames(caseActivationInventory),
       [
+        "MessageAttachment",
         "CaseResolutionClaim",
         "CaseStripeDisputeApplication",
         "CaseSellerRefundApplication",
@@ -4441,6 +4445,13 @@ describe("database grant inventory guardrails", () => {
 
   it("derives the current runtime grant surface from schema and migrations", () => {
     const inventory = deriveGrantInventory();
+    const privateMessageAttachmentsPrepared = existsSync(
+      "prisma/migrations/20261208010000_prepare_private_message_attachments/migration.sql",
+    );
+    const privateMessageAttachmentFunctions = [
+      "grainline_message_attachment_send", "grainline_message_attachment_metadata",
+      "grainline_message_attachment_read", "grainline_message_attachment_release", "grainline_message_attachment_redact",
+    ];
     const supportRequestRlsEnabled =
       typeof supportRequestRlsActivationExpected === "function"
       && supportRequestRlsActivationExpected(inventory);
@@ -4898,7 +4909,8 @@ describe("database grant inventory guardrails", () => {
       inventory.tables.length,
       (disputeRecoveryMigrationPresent ? 70 : 69)
         + (orderSellerPayoutSchemaPresent ? 2 : 0)
-        + (userClerkLifecycleSchemaPresent ? 1 : 0),
+        + (userClerkLifecycleSchemaPresent ? 1 : 0)
+        + Number(privateMessageAttachmentsPrepared),
     );
     assert.equal(
       inventory.enums.length,
@@ -4906,6 +4918,7 @@ describe("database grant inventory guardrails", () => {
         + (orderSellerPayoutSchemaPresent ? 2 : 0),
     );
     assert.deepEqual(inventory.functions, [...new Set([
+      ...(privateMessageAttachmentsPrepared ? privateMessageAttachmentFunctions : []),
       ...(accountDeletionClaimFencePrepared
         ? accountDeletionClaimFenceFunctionNames
         : []),
@@ -5160,6 +5173,7 @@ describe("database grant inventory guardrails", () => {
     assert.equal(
       inventory.publicRevokes.length,
       157 // historical-prefix baseline before the currently staged successors
+        + (privateMessageAttachmentsPrepared ? 2 : 0) // child plus grouped function PUBLIC revokes
         + (orderItemQuoteRuntimeLockMigrationPresent ? 1 : 0)
         + (serviceReferenceLeastPrivilegeMigrationPresent ? 1 : 0)
         + (emailServiceLeastPrivilegePrepared
@@ -5754,6 +5768,7 @@ describe("database grant inventory guardrails", () => {
           : []),
         ...(makerVerificationActivationPresent ? ["MakerVerification"] : []),
         "Message",
+        ...(privateMessageAttachmentsPrepared ? ["MessageAttachment"] : []),
         "Notification",
         ...(coreOrderRlsActivationExpected(inventory) ? ["Order"] : []),
         ...(disputeRecoveryMigrationPresent ? ["OrderDisputeRecovery"] : []),
@@ -5836,6 +5851,7 @@ describe("database grant inventory guardrails", () => {
           : []),
         ...(makerVerificationActivationPresent ? ["MakerVerification"] : []),
         "Message",
+        ...(privateMessageAttachmentsPrepared ? ["MessageAttachment"] : []),
         "Notification",
         ...(coreOrderRlsForceExpected(inventory) ? ["Order"] : []),
         ...(disputeRecoveryMigrationPresent ? ["OrderDisputeRecovery"] : []),

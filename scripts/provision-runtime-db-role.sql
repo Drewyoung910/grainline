@@ -4877,6 +4877,30 @@ SELECT format(
    );
 \gexec
 
+-- Private ordinary-message attachments are absent on historical prefixes.
+-- They never acquire direct table authority; only the three bounded operations
+-- are callable. Trigger/lifecycle internals stay owner-only.
+SELECT format('REVOKE ALL ON TABLE public."MessageAttachment" FROM %I', :'runtime_role')
+WHERE to_regclass('public."MessageAttachment"') IS NOT NULL;
+\gexec
+WITH private_message_authority(signature, callable) AS (
+  VALUES
+    ('public."grainline_message_attachment_send"(text,text,text,text,text)', true),
+    ('public."grainline_message_attachment_metadata"(text,text,text[])', true),
+    ('public."grainline_message_attachment_read"(text,text,text)', true),
+    ('public."grainline_message_attachment_release"()', false),
+    ('public."grainline_message_attachment_redact"()', false)
+)
+SELECT format('REVOKE ALL ON FUNCTION %s FROM PUBLIC; REVOKE ALL ON FUNCTION %s FROM %I;%s',
+  signature, signature, :'runtime_role',
+  CASE WHEN callable THEN format(' GRANT EXECUTE ON FUNCTION %s TO %I', signature, :'runtime_role') ELSE '' END)
+FROM private_message_authority WHERE to_regprocedure(signature) IS NOT NULL;
+\gexec
+SELECT format('GRANT EXECUTE ON FUNCTION public.grainline_direct_upload_record_private_message(text,text,text,text,integer) TO %I', :'runtime_role')
+WHERE to_regclass('public."MessageAttachment"') IS NOT NULL
+  AND to_regprocedure('public.grainline_message_attachment_send(text,text,text,text,text)') IS NOT NULL;
+\gexec
+
 -- Emergency rollback durably restores direct indexed writes. Re-grant this
 -- shared helper only for the exact rollback ledger posture, after the generic
 -- Conversation/Message convergence above has restored its owner-only default.

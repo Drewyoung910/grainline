@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useFormStatus } from "react-dom";
 import { SubmitButton } from "@/components/ActionForm";
+import PrivateMessageAttachments, { type ComposerPrivateImage } from "@/components/PrivateMessageAttachments";
 
 // Matches the server action's message length limit.
 const MESSAGE_MAX_LENGTH = 2000;
@@ -13,19 +14,25 @@ export default function MessageComposer({
   successEventFormId,
   contextListing,
   clearContextHref,
+  conversationId,
+  attachmentsEnabled = false,
 }: {
   placeholder?: string;
   successEventFormId?: string;
   contextListing?: { id: string; title: string } | null;
   clearContextHref?: string;
+  conversationId?: string;
+  attachmentsEnabled?: boolean;
 }) {
   const [value, setValue] = React.useState("");
+  const [images, setImages] = React.useState<ComposerPrivateImage[]>([]);
+  const [uploading, setUploading] = React.useState(false);
   const taRef = React.useRef<HTMLTextAreaElement | null>(null);
   // The text that was actually sent. After a successful send only that text is
   // cleared, so anything typed while it was sending stays in the box.
   const submittedRef = React.useRef<string | null>(null);
   const { pending } = useFormStatus();
-  const canSend = value.trim().length > 0 && value.length <= MESSAGE_MAX_LENGTH;
+  const canSend = (value.trim().length > 0 || images.length > 0) && value.length <= MESSAGE_MAX_LENGTH && !uploading;
   const nearLimit = value.length > MESSAGE_MAX_LENGTH - 200;
 
   React.useEffect(() => {
@@ -68,6 +75,7 @@ export default function MessageComposer({
       }
       const sent = submittedRef.current;
       submittedRef.current = null;
+      setImages([]);
       const current = taRef.current?.value ?? "";
       if (sent !== null && current !== sent) {
         // Keep what was typed after sending, minus the part that went out.
@@ -91,6 +99,9 @@ export default function MessageComposer({
   );
   return (
     <div className="w-full min-w-0 max-w-full shrink-0 overflow-x-clip border-t border-dashed border-stone-200/70 bg-[#F7F5F0] px-3 pt-3 [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-4">
+      {attachmentsEnabled && conversationId && <PrivateMessageAttachments conversationId={conversationId}
+        images={images} onChange={setImages} disabled={pending} onUploading={setUploading} />}
+      <input type="hidden" name="attachments" value={JSON.stringify(images.map(({ key, name }) => ({ key, name })))} />
       {contextListing ? (
         <div className="mb-2 flex items-center gap-2 rounded-xl bg-[#F7F5F0] px-3 py-2 text-xs text-neutral-700 ring-1 ring-stone-200/70">
           <span className="min-w-0 flex-1 truncate">

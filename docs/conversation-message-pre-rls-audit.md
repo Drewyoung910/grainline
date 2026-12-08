@@ -353,3 +353,61 @@ is necessary but not sufficient.
 
 This audit pattern is required for each later sensitive group, with scope
 adapted to that group's actors and provider/background workflows.
+
+## 2026-12-08 private-attachment implementation boundary (CM-A20)
+
+This current-source supplement supersedes the historical uploader and CM-A21
+status above; it does not close CM-A20. Main `02e4ad878` rejects new public
+message uploads and public URL submissions. DirectUpload and its reference
+ledger now use FORCE, fixed record/claim/release operations and zero direct
+runtime authority. Their accepted functions are reused, not redesigned here.
+The private replacement was missing, so a preparation branch was started.
+This audit is backfilled at the next non-Production boundary before further
+implementation/proof, as required by the domain audit gate.
+
+Intended workflow: active participant uploads a processed image, then sends
+one Message per file in the existing transaction. The Message contains fixed
+copy, not a storage URL. Both participants can read; unrelated users cannot.
+Non-party staff additionally need an exact unresolved thread report and the
+existing session-bound PIN. Removing/redacting the Message releases its
+private lifecycle reference for cleanup. Existing public files remain readable
+but are not copied, rewritten or retired by this change.
+
+| Operation / principal | Required authority and result |
+|---|---|
+| Participant upload | Positive same-origin request, active actor, current participant/recipient/block checks, rate/size/signature limits, metadata-stripped JPEG/PNG/WebP in non-public bucket; record lifecycle before PUT so ambiguous writes remain reclaimable |
+| Participant send | Existing sorted-user/block/Conversation/Listing lock protocol, exact owned verified private source and exclusive reference, atomic Message/child/claim; reject reused, cleanup-leased, foreign or wrong-thread upload |
+| Participant history, stream, export | Bounded metadata projection through the same actor-bound history path; no key or public/signed URL in Message body, stream or export |
+| Participant image read | Exact Conversation plus attachment id, repeat current authorization, private/no-store 60-second signed image redirect |
+| Non-party staff | Current unresolved report plus API PIN; report resolution removes future signed-read access |
+| Account deletion / parent deletion | Real existing redactor/cascade removes child, releases reference and schedules private-byte cleanup; retained Message remains redacted |
+| Runtime/staff/deletion role / PUBLIC | No direct child-table or column authority; only three bounded runtime operations; trigger helpers owner-only |
+| Existing cleanup worker | Existing private-object lease/complete protocol only; no new worker scheduling or provider changes |
+
+Findings and decision:
+
+- **FIX_BEFORE_ACTIVATION:** prove actual PostgreSQL 17 full-schema behavior,
+  claim races, participant/staff denial, direct grants, atomic rollback and
+  account-deletion cleanup. Source assertions alone are insufficient.
+- **FIX_BEFORE_ACTIVATION:** prove upload/send/read/composer failure paths,
+  export redaction and public-route denial; retain drafts after rejected sends.
+- **FIX_BEFORE_ACTIVATION:** accept non-public bucket/provider credentials and
+  authenticated end-to-end private send/read/cleanup before enabling the gate.
+  No such provider proof has been performed in this pass.
+- **FIX_BEFORE_ACTIVATION:** schema-first protected release and exact compatible
+  application CI/build. `MESSAGE_PRIVATE_ATTACHMENTS_ENABLED` stays unset;
+  preparation does not authorize a migration or provider mutation.
+- **DEFERRED_PRODUCT_WORK:** new PDFs need malware scanning/quarantine and a
+  separate design; the picker explicitly explains image-only support. Inputs
+  are limited to 4 MiB to fit the deployed multipart request ceiling; stored
+  re-encoded bytes retain the existing 8 MiB bound. No direct-upload subsystem
+  is added just to support larger files.
+- **DEFERRED_PRODUCT_WORK:** legacy public-object migration/retirement retains
+  the separately reviewed aggregate inspection, backup and provider-specific
+  closure criteria in `message-private-object-remediation-plan.md`.
+
+**Go for isolated preparation and disposable proof only; no-go for Production
+schema/application enablement or a byte-confidentiality completion claim.**
+The zero-direct child posture is simpler than introducing another policy family.
+Bounded history batches (201), lazy image reads, six images per send and existing
+cleanup TTL remain the scale contract; measure before adding a manifest service.

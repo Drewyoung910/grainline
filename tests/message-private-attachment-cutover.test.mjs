@@ -27,10 +27,12 @@ test("both legacy public ordinary-message upload families are disabled", () => {
 test("ordinary-message UI and persistence refuse new public attachment writes", () => {
   const composer = source("src/components/MessageComposer.tsx");
   const threadPage = source("src/app/messages/[id]/page.tsx");
-  const rejection = threadPage.indexOf("if (submittedAttachments && submittedAttachments !== \"[]\")");
+  const rejection = threadPage.indexOf("if (!attachments || (attachments.length > 0 && !privateMessageAttachmentsEnabled()))");
   const conversationRead = threadPage.indexOf("const c = await getActorConversation(me.id, id)");
 
-  assert.doesNotMatch(composer, /messageAny|UploadButton|name="attachments"|Attach files/);
+  assert.doesNotMatch(composer, /messageAny|UploadButton|Attach files/);
+  assert.match(composer, /attachmentsEnabled && conversationId && <PrivateMessageAttachments/);
+  assert.match(threadPage, /parsePendingPrivateMessageAttachments/);
   assert.ok(rejection >= 0 && rejection < conversationRead);
   assert.match(threadPage, /Private message attachments are temporarily unavailable/);
   assert.match(threadPage, /isLegacyPublicAttachmentMessageBody\(body\)/);

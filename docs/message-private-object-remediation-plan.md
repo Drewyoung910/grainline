@@ -11,6 +11,67 @@ Case compatibility branch only to reuse reviewed private-bucket and
 storage-class primitives. It remains a separate pull request, migration,
 legacy-data decision, provider proof and production release.
 
+## Current implementation checkpoint — 2026-12-08
+
+The design below is historical; its original public uploader and CM-A21
+status are not current. Main `02e4ad878` rejects new public message uploads and
+URL submissions, but lacked the private replacement. DirectUpload's separate
+FORCE/fixed-lifecycle rollout is accepted; no activation is bundled here.
+The current domain/principal matrix and explicit preparation-only go/no-go are
+in the dated supplement to `conversation-message-pre-rls-audit.md`.
+
+Isolated branch `codex/private-message-attachments-20261208` adds a policyless
+ENABLE/FORCE child with zero direct grants, three bounded send/metadata/read
+functions, the two owner-only cleanup/redaction triggers, and the exact
+previously withheld private-message recorder grant. Upload, composer, history,
+stream, export and deletion reuse the existing authorities/lifecycle. Metadata
+is projected through an allowlist; no durable key/URL is added to Message rows.
+The existing atomic optional-email operation also admits a fixed private file
+only when its matching claimed lifecycle link exists, so image-only sends do
+not silently lose email intent. Normal ordinary text eligibility is unchanged.
+
+Input images are limited to4MiB for the deployed multipart ceiling, re-encoded
+without metadata and capped at8MiB in storage; six per send. PDFs remain
+explicitly unsupported, not silently sent through the public bucket. Separate
+image-read limiting avoids spending the thread polling/history budget. CSP
+permits only the exact R2 account image origin, and only with the feature gate.
+`MESSAGE_PRIVATE_ATTACHMENTS_ENABLED` remains unset/false; no live enablement,
+provider write or credential setting has occurred.
+
+Verification so far: all468 source migrations applied on disposable PostgreSQL
+17; the exact467-main prefix refused the missing private-send API (42883).
+Independent LOGIN sessions as grainline_app_runtime passed12 behavior groups:
+atomic source-derived claim, participant reads, foreign/wrong-thread denial,
+bounded key-free metadata, current reported-staff visibility, direct table and
+internal-function denial, replay/foreign-source rollback, concurrent single
+claim, image-only atomic email/rollback, both real block/send lock winner orders,
+both real cleanup-lease/private-claim winner orders, invalid image/inactive-recipient
+denial and real claim-bound account-deletion release. The repository's global
+grant-audit API returned zero issues in a read-only transaction against that
+same guarded loopback database. A forbidden child SELECT grant was detected and
+rolled back, then the clean global audit passed. Final role convergence passed.
+Prisma validation, typecheck and focused lint pass. The cohesive61 focused
+message/parser/route/picker/CSP checks and68 grant/catalog checks pass. The raw
+local all-repository batch was stopped after reproducing historical verifier
+failures on unchanged main: those guards require CI's staged source isolation.
+They were not weakened. The new migration follows that existing CI hold/restore
+pattern; the untouched full source copy still includes it for PostgreSQL proof.
+This is not a claim that every exact-head release check/build is green.
+
+Release remains no-go until full applicable checks/build, non-public bucket/credential evidence and
+authenticated private upload/send/read/export/deletion smoke are accepted.
+First complete the separately authorized message-email repair: PR#808's narrow
+inspector is pinned to467 sources and its original function body. Do not merge
+this468th migration first or treat that one-off repair workflow as an attachment
+release workflow. The later private catalog must explicitly supersede/retire
+that inspector contract through its own reviewed protected release. No
+Production migration execution is authorized by this checkpoint.
+
+The task-owned local app server and PostgreSQL container/VM were stopped after
+verification. Only synthetic test data was discarded; source/proof scenarios
+remain in the isolated checkout. Legacy public-object classification,
+copy/retirement and the physical-device/provider gates below remain open.
+
 ## What is and is not broken
 
 Conversation/Message RLS correctly limits database rows. It does not mediate a

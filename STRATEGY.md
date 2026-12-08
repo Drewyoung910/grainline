@@ -2041,6 +2041,16 @@ silently bundle its cross-product authority into Message or Case. Complete
 that separate rollout before production promotion of either private-object
 path.
 
+2026-12-08 implementation decision: restore ordinary private images by reusing
+the accepted DirectUpload record/reference/release protocol and Message writer
+locks, not a second upload lifecycle or generic child-table write API. The new
+one-to-one child starts zero-direct/FORCE. A disabled-by-default compatible gate
+separates preparation from schema/provider acceptance. Use 4 MiB multipart inputs
+(8 MiB processed storage), six images, no unscanned PDFs, bounded history metadata
+and existing private cleanup. This is isolated preparation, not a live repair;
+the current authority matrix, findings and no-go criteria are in the 2026-12-08
+supplement to `docs/conversation-message-pre-rls-audit.md`.
+
 The CM-A21 execution contract lives in `docs/direct-upload-rls-audit.md`.
 Public media needs a normalized multi-reference ledger because seller-owned
 images may validly appear in more than one Listing/Profile/Blog/Broadcast

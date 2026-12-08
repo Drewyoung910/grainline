@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import pg from "pg";
+import { provePrivateMessageAttachments } from "../tools/database-full-chain/scenarios/private-message-attachments.mjs";
 
 import {
   assertDisposablePostgresTarget,
@@ -1235,6 +1236,7 @@ test(
         seller: fixture,
         repositoryRoot,
       });
+      await provePrivateMessageAttachments({ connectionString: proofDatabaseUrl, database: adapter });
       await proveSellerProfileBlockFollowCleanup({
         database: adapter,
         seller: fixture,

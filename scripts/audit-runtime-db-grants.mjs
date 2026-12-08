@@ -483,6 +483,7 @@ export const ORDER_SELLER_EMAIL_PROJECTION_RETIRED_RUNTIME_FUNCTION_NAMES =
     "grainline_order_seller_recent_sales",
   ]);
 export const RUNTIME_PRIVATE_TABLES = Object.freeze([
+  "MessageAttachment",
   "CaseResolutionClaim",
   "CaseStripeDisputeApplication",
   "CaseSellerRefundApplication",
@@ -499,6 +500,7 @@ export const RUNTIME_PRIVATE_TABLES = Object.freeze([
   "UserClerkLifecycleSync",
 ]);
 export const POLICYLESS_SERVICE_RLS_TABLES = Object.freeze([
+  "MessageAttachment",
   "CaseResolutionClaim",
   "CaseStripeDisputeApplication",
   "CaseSellerRefundApplication",
@@ -903,6 +905,8 @@ export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   ...CHECKOUT_STOCK_RESERVATION_PRIVATE_FUNCTION_NAMES,
   ...DIRECT_UPLOAD_PRIVATE_FUNCTION_NAMES,
   ...CONVERSATION_MESSAGE_PRIVATE_FUNCTION_NAMES,
+  "grainline_message_attachment_release",
+  "grainline_message_attachment_redact",
   ...NOTIFICATION_PRIVATE_RPC_FUNCTIONS,
   ...ORDER_REFUND_RECORD_PRIVATE_FUNCTION_NAMES,
   ...ORDER_REFUND_RECONCILIATION_PRIVATE_FUNCTION_NAMES,
@@ -2131,7 +2135,11 @@ export function runtimePrivateFunctionNames(inventory) {
     ...RUNTIME_PRIVATE_FUNCTIONS,
     ...(directUploadActivated
       ? DIRECT_UPLOAD_ACTIVATION_FUNCTIONS
-        .filter((entry) => !entry.runtimeExecute)
+        .filter((entry) => !entry.runtimeExecute && !(
+          entry.name === "grainline_direct_upload_record_private_message"
+          && (inventory?.functions ?? []).includes("grainline_message_attachment_send")
+          && (inventory?.tables ?? []).includes("MessageAttachment")
+        ))
         .map((entry) => entry.name)
       : []),
     ...(reservationSourceCutoverApplied
@@ -3618,6 +3626,9 @@ export function deriveGrantInventory(rootDir = ROOT_DIR) {
       'CREATE TABLE public."UserClerkLifecycleSync"',
     );
   const tables = sortedUnique(schemaTables.filter(
+    (tableName) => tableName !== "MessageAttachment"
+      || migrationSql.includes('CREATE TABLE public."MessageAttachment"'),
+  ).filter(
     (tableName) => tableName !== "OrderRefundReconciliation"
       || refundReconciliationMigrationPresent,
   ).filter(
