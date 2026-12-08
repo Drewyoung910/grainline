@@ -20,7 +20,15 @@ type Props = {
   className?: string;
 };
 
-export default function MapCard({
+// A map that failed shows its fallback in place of the map element. New
+// coordinates start a fresh card (key), so it can try again with an
+// attached element instead of staying on the fallback.
+export default function MapCard(props: Props) {
+  const key = [props.displayLat, props.displayLng, props.radiusMeters ?? "", props.showPinWithRadius ? 1 : 0, props.label ?? ""].join("|");
+  return <MapCardView key={key} {...props} />;
+}
+
+function MapCardView({
   displayLat: lat,
   displayLng: lng,
   label,
@@ -64,15 +72,28 @@ export default function MapCard({
 
     paintGrainlineMapColors(map);
 
-    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
-
     map.addControl(new maplibregl.NavigationControl(), "top-right");
     const releaseWheelGuard = guardEmbeddedMapWheel(map);
+    let collapseCredit: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      clearTimeout(collapseCredit);
+      releaseWheelGuard();
+      map.remove();
+    };
+
+    // The style couldn't load: release the map now (its element is about to
+    // be replaced by the fallback, so the effect's cleanup won't run).
+    watchInitialMapStyleFailure(map, () => {
+      dispose();
+      setMapUnavailable(true);
+    });
 
     // On a phone MapLibre opens the map credit as a wide pill over the
     // bottom of the map until the first drag. OSM's attribution guideline
     // lets it collapse after five seconds; the "i" button still opens it.
-    let collapseCredit: ReturnType<typeof setTimeout> | undefined;
     map.once("load", () => {
       collapseCredit = setTimeout(() => {
         map.getContainer().querySelector(".maplibregl-compact-show")?.classList.remove("maplibregl-compact-show");
@@ -127,11 +148,7 @@ export default function MapCard({
       }
     });
 
-    return () => {
-      clearTimeout(collapseCredit);
-      releaseWheelGuard();
-      map.remove();
-    };
+    return dispose;
   }, [lat, lng, privacyRadiusMeters, hasPrivacyRadius, showPinWithRadius, label]);
 
   const resolvedClassName = className ?? "h-48 w-full rounded-xl border border-neutral-200 overflow-hidden";
