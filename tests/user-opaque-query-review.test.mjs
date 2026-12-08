@@ -59,16 +59,22 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // visibleBlogCommentWhere factory: the linked comment, its top-level
   // position, and a visibility check on each comment above it.
   assert.equal(report.opaqueShapes.length, 82);
-  assert.equal(reviewedFactories.length, 65);
-  assert.equal(reviewedResidual.length, 17);
+  // Author pagination shares its exact public predicate/cutoff across metadata
+  // count and page slice. Only the author-page frontier changes: two copies of
+  // publicBlogPostWhere({ sellerProfileId: author.id }) become one cached
+  // publicBlogPostWhere({ sellerProfileId }) plus its returned `where` use.
+  // The actual author-page behavior proof pins shared object identity and all
+  // published/account-active/seller-orderable restrictions. No User access.
+  assert.equal(reviewedFactories.length, 64);
+  assert.equal(reviewedResidual.length, 18);
   assert.equal(report.opaqueFactoryShapes.length, 11);
   assert.deepEqual(digest(reviewedFactories), {
     unique: 50,
-    sha256: "10da0574c8136a049c65786b03425fde80f448b17692632cf413b891859b65a7",
+    sha256: "8a1c491baa9ce3dd1a04d5e93eff84bbbad9af991c451b3ba59c951cad3a340a",
   });
   assert.deepEqual(digest(reviewedResidual), {
-    unique: 12,
-    sha256: "8f01f1ef708c8b2d40e5cab6f7985d29155df5e1812e8512d993507f2e89bc28",
+    unique: 13,
+    sha256: "040a729744118ccff4403e0b377fd351199cd9a0e80a1a6cc1d277bd4281087e",
   });
   assert.deepEqual(digest(report.opaqueFactoryShapes), {
     unique: 11,

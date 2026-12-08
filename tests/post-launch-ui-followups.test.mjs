@@ -544,9 +544,12 @@ describe("post-launch UI follow-ups", () => {
     const messageComposer = source("src/components/MessageComposer.tsx");
     const docs = source("CLAUDE.md");
 
-    assert.match(globals, /single sitewide field-focus treatment/);
+    const textFocus = /:where\(input, textarea, select, \[contenteditable="true"\]\):not\([^\n]+\):focus-visible\s*\{([^}]+)\}/.exec(globals)?.[1];
+    assert.ok(textFocus, "text entry retains its shared focus rule");
+    assert.match(textFocus, /outline: none;/);
+    assert.match(textFocus, /box-shadow: none;/);
     assert.match(globals, /border-color: #a8a29e;/);
-    assert.match(globals, /box-shadow: 0 0 0 3px rgb\(44 31 26 \/ 0\.08\)/);
+    assert.match(globals, /outline: 2px solid #78716c;/, "keyboard focus remains visible without espresso frames");
     assert.match(blogComment, /rounded-md border border-neutral-200 bg-white/);
     assert.doesNotMatch(blogComment, /focus:border|focus:ring/);
     // The composer is a pill: the field is borderless and the pill shows

@@ -1907,3 +1907,31 @@ reviewed806 changes into807 against main, requiring one final-head CI chain
 rather than two serial chains. No trigger commit, force push or gate bypass.
 Message delivery, private attachments, physical Safari and durable email retry
 remain unresolved; correcting feedback or focus must not represent them fixed.
+
+## P105 — Reconcile the three exact-head CI guardrails
+
+Run48135952099 at658b0a25c failed three assertions in the SellerProfile source
+package stage: the obsolete3px focus-halo contract and two query-frontier
+snapshots. PG17 and all four auxiliary workflows passed. No blind rerun.
+
+Before changing snapshots, compared both User and SellerProfile AST inventories
+against the clean accepted805 checkout. The ONLY distinct expression changes
+are in `src/app/blog/author/[slug]/page.tsx`: two existing author-id public
+predicate uses became one memoized seller-id predicate plus its returned
+`where` use. Direct access, relation access, raw SQL and target opaque accesses
+remain zero. Total opaque shapes82 and typed factory definitions11 stay fixed;
+User factory/residual counts become64/18 and SellerProfile non-target counts
+72/10. Strict updated hashes pin the exact whole frontier; no new factory,
+schema, policy, grant or runtime behavior is admitted by this reconciliation.
+The existing executed author-page proof requires count and slice to share the
+same predicate object; strengthened it to pin seller orderability and the
+published-date cutoff as well as published/account-active state. Block denial,
+request caching and paging controls remain. The focus guard now pins no halo,
+stone border and visible neutral keyboard cues rather than obsolete copy/CSS.
+Updated this isolated checkout's canonical design/focus notes to match Drew's
+explicit request; protected dirty-main CLAUDE.md is untouched.
+
+Focused104/104 across seven files, changed-test lint and diff checks pass.
+The scripts file is excluded by normal lint configuration; its actual verifier
+executes in the focused batch. This is focused source/behavior proof, not a
+replacement for the next exact-head staged CI chain/build or live DB proof.

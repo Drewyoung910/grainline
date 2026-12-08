@@ -87,6 +87,11 @@ test("author pagination: a normal second page shares its public count with metad
   assert.equal(f.reads[0].where, f.counts[0].where, "count and slice retain the same visibility cutoff");
   assert.equal(f.counts[0].where.AND[0].status, "PUBLISHED");
   assert.equal(f.counts[0].where.AND[0].authorAccountActive, true);
+  assert.deepEqual(f.counts[0].where.AND[0].OR, [
+    { sellerProfileId: null }, { authorSellerPubliclyOrderable: true },
+  ]);
+  assert.equal(f.counts[0].where.AND[0].publishedAt.not, null);
+  assert.ok(f.counts[0].where.AND[0].publishedAt.lte instanceof Date);
   assert.equal(metadata.alternates.canonical, `https://thegrainline.com${canonical}?page=2`);
   assert.ok(nodes(tree).some(node => node.type === "nav" && text(node).includes("Page 2 of 2")));
 });
