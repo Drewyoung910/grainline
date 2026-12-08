@@ -188,6 +188,11 @@ the original PR #804 implementation inventory as closure of those reports.
   artificial-data acceptance are in the queue. P33's exact late crop-read/Alt
   overlap was independently accepted as already fixed on main; no overlay
   rewrite was added and broader/native-focus acceptance is not implied.
+  The subsequent Analytics follow-through corrects keyboard/touch/mouse
+  ownership and small-sales axis-label rounding (P32 items1–2). Its54-check
+  batch and local native keyboard/label acceptance are recorded in the queue.
+  Queries, financial calculations, tick positions and touch pinning are
+  unchanged; physical touch/hover and this draft's release gates remain distinct.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

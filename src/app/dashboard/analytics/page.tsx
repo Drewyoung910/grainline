@@ -152,6 +152,13 @@ const METRIC_COLORS: Record<ChartMetric, string> = {
   views: "#0D9488",
 };
 
+const revenueAxisFormat = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: DEFAULT_CURRENCY,
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+});
+
 function LineChartSection({
   chartData,
   metric: requestedMetric,
@@ -182,11 +189,13 @@ function LineChartSection({
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const selectedIndexRef = useRef<number | null>(null);
   const pinnedIndexRef = useRef<number | null>(null);
+  const keyboardInspectingRef = useRef(false);
 
   useEffect(() => {
     draggingRef.current = false;
     selectedIndexRef.current = null;
     pinnedIndexRef.current = null;
+    keyboardInspectingRef.current = false;
     setActiveIdx(null);
     setTooltip(null);
   }, [metric]);
@@ -328,7 +337,8 @@ function LineChartSection({
           ? points.length - 1
           : Math.max(0, Math.min(points.length - 1, current + direction));
     showPoint(next);
-    pinnedIndexRef.current = next;
+    keyboardInspectingRef.current = true;
+    pinnedIndexRef.current = null;
   }
 
   return (
@@ -390,7 +400,7 @@ function LineChartSection({
                   fill="#9ca3af"
                 >
                   {metric === "revenue"
-                    ? `$${Math.round(tick / 100).toLocaleString("en-US")}`
+                    ? revenueAxisFormat.format(tick / 100)
                     : tick.toLocaleString("en-US")}
                 </text>
               </g>
@@ -467,6 +477,7 @@ function LineChartSection({
               // still focuses it for keyboard inspection.
               onMouseDown={(event) => event.preventDefault()}
               onPointerDown={(event) => {
+                keyboardInspectingRef.current = false;
                 if (event.pointerType === "touch") {
                   touchStartRef.current = { x: event.clientX, y: event.clientY };
                   return;
@@ -476,6 +487,10 @@ function LineChartSection({
                 updatePointerSelection(event);
               }}
               onPointerMove={(event) => {
+                if (event.pointerType === "mouse") {
+                  keyboardInspectingRef.current = false;
+                  pinnedIndexRef.current = null;
+                }
                 const touchStart = touchStartRef.current;
                 if (event.pointerType === "touch" && touchStart && !draggingRef.current) {
                   const dx = Math.abs(event.clientX - touchStart.x);
@@ -530,16 +545,18 @@ function LineChartSection({
                 }
               }}
               onPointerLeave={() => {
-                if (!draggingRef.current && pinnedIndexRef.current === null) {
+                if (!draggingRef.current && pinnedIndexRef.current === null && !keyboardInspectingRef.current) {
                   selectedIndexRef.current = null;
                   setActiveIdx(null);
                   setTooltip(null);
                 }
               }}
               onFocus={() => {
+                keyboardInspectingRef.current = pinnedIndexRef.current === null;
                 if (selectedIndexRef.current === null) showPoint(pinnedIndexRef.current ?? 0);
               }}
               onBlur={() => {
+                keyboardInspectingRef.current = false;
                 if (pinnedIndexRef.current === null) {
                   selectedIndexRef.current = null;
                   setActiveIdx(null);
@@ -547,6 +564,7 @@ function LineChartSection({
                 }
               }}
               onKeyDown={(event) => {
+                if (event.altKey || event.ctrlKey || event.metaKey) return;
                 if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
                   event.preventDefault();
                   moveKeyboardSelection(-1);

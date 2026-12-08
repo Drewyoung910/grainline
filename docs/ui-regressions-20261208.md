@@ -1284,3 +1284,52 @@ Evidence SHA-256:
 One real candidate correction and one old-status correction; earlier totals
 overlap. Same draft807 final-head gates remain. No broad suite/build/PG/CI,
 real upload/favorite/account/payment/email action, merge or deployment.
+
+## Analytics mixed-input recovery and cent-aware sales labels
+
+P32 items1–2 are candidate-corrected. Keyboard inspection is distinct from a
+touch-pinned point: leaving with the keyboard clears the tooltip, a real mouse
+move resumes hover even after touch/keyboard use, and a keyboard point remains
+inspectable while focus stays on the chart. Touch tap/sideways-drag pinning and
+vertical-scroll cancellation remain intact. Alt/Ctrl/Meta navigation shortcuts
+are not intercepted. Metric changes, bounds, ordinary mouse release/cancel and
+the existing pointer-focus prevention remain unchanged. One local boolean ref,
+not a new input framework or chart redesign.
+
+Sales-axis labels now format the existing USD cent ticks with up to two decimal
+places instead of rounding all ticks to whole dollars. A one-dollar series
+shows $0 / $0.25 / $0.5 / $0.75 / $1 / $1.25 at its six distinct heights. Whole-
+dollar/count labels remain compact; exact tooltip, tick positions, chart values,
+API queries and all payment/revenue calculations are unchanged.
+
+Actual chart from the full page module executes with explicit hook/commit/SVG
+geometry/pointer-capture/resize ports and the actual money/layout helpers. Final
+**54/54 across six preflighted files**, about0.68seconds; TypeScript, scoped lint
+and diff checks pass. An exact-main08bab89 archive of the three executed source
+files supplies **14 expected assertion failures / 9 positives in23 controls**.
+This is two recorded chart classes and their edge controls, not14 new bugs.
+The old source-only test name falsely promised persistent desktop pinning; its
+name/guard now describe touch pinning and keyboard/hover separation accurately.
+
+Actual local Next page with artificial analytics/recent-sales GET responses
+confirms keyboard Home/Right selects Day2/$0.25, Tab removes the tooltip and
+restores the slider instruction, cent labels fit, and Orders switching retains
+normal integer labels. Browser warnings/errors empty. No account, real order
+read or financial/provider action. Pure mouse-hover and touch handoffs are
+handler proof, not native-device acceptance. The installed use-client and Route
+Handlers guides were read; disk guard passed at7.7GiB before reusing local dev.
+Owned proof tab/server closed. No broad suite/build/PG/CI or new dependency.
+
+Evidence SHA-256:
+
+- `.local-proofs/analytics-chart-input-main-negative.tap`:
+  `ee5c4b3f95cd307c66137b2d77ac13f31a9eb7702a8bb6289b5c23df10d301a3`.
+- `.local-proofs/analytics-chart-input-final.tap`:
+  `d2d0d2680d88c4f2914e7bf9664e5fce7d3a250337e99b06ba5b0893012cf3b5`.
+- `.local-proofs/analytics-chart-input-native.jpg` (artificial local data):
+  `7ed21417604de56fba3b95aa6aac48321ec60363356c8312074bbb3bf43d6a4e`.
+
+Two candidate corrections, no additional stale closures; earlier totals overlap.
+Same draft807 requires its own final-head release gates. Physical Safari,
+authenticated/live-data acceptance and broader site findings remain separate.
+Protected checkouts untouched; no merge, deployment or Production mutation.
