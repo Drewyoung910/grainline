@@ -1505,3 +1505,48 @@ Evidence SHA-256:
 Two candidate corrections, no new stale closures; totals overlap. Same draft807
 release/manual boundaries remain; protected checkouts unchanged. No full-chain
 rerun, merge, deployment, account/provider or Production operation.
+
+## Order-estimate and purchased-label date display
+
+P49's remaining N72 estimate contradiction is candidate-corrected in both order
+detail callers. Reuse the existing UTC-day helper and each parent's captured
+`now` once for the display decision, also preserving the shipped-after-estimate
+history control. Pass that boolean to OrderTimeline rather than asking the
+client to decide against a different clock. Expired estimates are Original
+estimate, including unshipped orders; future/today estimates remain forecasts.
+Delivered progress omits the estimate, and the seller's retained delivered
+estimate is explicitly historical. No new forecast, date storage, timer,
+shipping service, Case-window or fulfillment/payment-authority change.
+
+P49's purchased-label N90 instance now reuses LocalDate. Visible output stops
+at minutes; the ISO time attribute retains its original precision. The shared
+server/initial Chicago and viewer-zone behavior, download/tracking destinations,
+terminal refusal and purchase/rate-selection lifecycle are unchanged. This does
+not close the broader raw timeline formatter/zone or overnight-page residuals.
+
+Final **102/102 across eight preflighted files**, about0.85seconds; TypeScript,
+scoped ESLint and diff checks pass. The24 new controls execute both actual order
+pages, the actual timeline and label component with explicit identity/read/
+no-case ports and actual pure display helpers. Exact-main08bab89 five-file
+export `.local-proofs/main-order-dates-08bab89.WxG55Q` reproduces **10 expected
+assertion failures /14 positive passes**, not10 independent bugs. Controls cover
+late/future/today/midnight/delivered/pending/missing/pickup and purchased/server/
+viewer/invalid/absent dates, retained links and unchanged order payloads.
+
+Fixture corrections before final evidence: supplied the synthetic snapshot's
+missing MADE_TO_ORDER type, passed milliseconds to the mock-clock API, and
+checked seconds in visible text rather than the deliberately precise ISO
+attribute. Already-correct midnight paths remain positive controls, not failures
+for a missing new prop. No browser hydration/native/device or real DB/provider
+claim; no purchase, download, email or account action was activated.
+
+Evidence SHA-256:
+
+- `.local-proofs/order-estimate-date-main-negative.tap`:
+  `ea191d6604e09e1c16046782446b941d6ff450d9cd1a5d74320a18ef22d51876`.
+- `.local-proofs/order-estimate-date-final.tap`:
+  `dae2d5c35856e5a604c413bbc37a471851ec0c7cf21556c20d96b23bc69b5924`.
+
+Two recorded presentation classes advanced, not whole-site/date certification;
+earlier totals overlap. Same draft807 release/manual boundaries remain. No new
+dependency/schema/framework, full-chain rerun, merge, deploy or Production action.

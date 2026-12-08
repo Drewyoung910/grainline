@@ -50,6 +50,7 @@ import { readSellerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { sellerOwnerPrivateState } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import ListBackLink from "@/components/ListBackLink";
+import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -169,6 +170,9 @@ export default async function SellerOrderDetailPage({
     throw new TypeError("Case message preflight denied a visible seller case");
   }
   const now = new Date();
+  // Display only: use the same captured UTC-day decision in both estimate views.
+  const estimateHasPassed = deliveryEstimatePassed(order.estimatedDeliveryDate, now)
+    || deliveryEstimatePassed(order.estimatedDeliveryDate, order.shippedAt);
   const sellerRefundState = order.sellerRefundState;
   const sellerRefundIssued = sellerRefundState === "RECORDED";
   const refundCents =
@@ -258,6 +262,7 @@ export default async function SellerOrderDetailPage({
         trackingNumber={order.trackingNumber}
         trackingCarrier={order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
+        estimateHasPassed={estimateHasPassed}
         // The whole order is ready only when its slowest piece is, so the
         // earliest day is the largest minimum, not the smallest.
         processingTimeMinDays={processingMins.length > 0 ? Math.max(...processingMins) : null}
@@ -658,7 +663,9 @@ export default async function SellerOrderDetailPage({
           })()}
           {order.estimatedDeliveryDate && (
             <div className="mt-1 text-xs text-neutral-500">
-              Estimated delivery to buyer:{" "}
+              {estimateHasPassed || status === "DELIVERED" || order.deliveredAt
+                ? "Original estimate:"
+                : "Estimated delivery to buyer:"}{" "}
               <LocalDate date={order.estimatedDeliveryDate} />
             </div>
           )}

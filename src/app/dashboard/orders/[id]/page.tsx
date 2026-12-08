@@ -213,8 +213,12 @@ export default async function BuyerOrderDetailPage({
     || activeCase?.resolution === "REFUND_PARTIAL";
   const hasRefund = sellerRefundIssued || hasCaseRefund || !!externalRefund;
 
-  // Case eligibility
   const now = new Date();
+  // Display only: preserve the UTC calendar-day policy, independently of Case
+  // eligibility, and share this decision with the timeline during hydration.
+  const estimateHasPassed = deliveryEstimatePassed(order.estimatedDeliveryDate, now)
+    || deliveryEstimatePassed(order.estimatedDeliveryDate, order.shippedAt);
+  // Case eligibility
   const terminalStatuses = ["DELIVERED", "PICKED_UP"];
   const isTerminal = terminalStatuses.includes(status);
   const caseWindowClosedAt = caseWindowClosesAt(order);
@@ -341,6 +345,7 @@ export default async function BuyerOrderDetailPage({
         trackingNumber={order.trackingNumber}
         trackingCarrier={order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
+        estimateHasPassed={estimateHasPassed}
         // The whole order is ready only when its slowest piece is, so the
         // earliest day is the largest minimum, not the smallest.
         processingTimeMinDays={processingMins.length > 0 ? Math.max(...processingMins) : null}
@@ -557,7 +562,7 @@ export default async function BuyerOrderDetailPage({
             <div className="mt-2 font-medium text-green-700">Delivered</div>
           ) : order.estimatedDeliveryDate ? (
             status === "SHIPPED" ? (
-              deliveryEstimatePassed(order.estimatedDeliveryDate, new Date()) ? (
+              estimateHasPassed ? (
                 <div className="mt-2 text-blue-700">
                   <span className="font-medium">In transit.</span> The original estimate (
                   <LocalDate date={order.estimatedDeliveryDate} dateOnly />) has passed.
@@ -570,7 +575,7 @@ export default async function BuyerOrderDetailPage({
               )
             ) : (
               <div className="mt-2 text-neutral-600">
-                <span className="font-medium">Estimated delivery:</span>{" "}
+                <span className="font-medium">{estimateHasPassed ? "Original estimate:" : "Estimated delivery:"}</span>{" "}
                 <LocalDate date={order.estimatedDeliveryDate} />
               </div>
             )

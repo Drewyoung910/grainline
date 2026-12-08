@@ -214,6 +214,12 @@ the original PR #804 implementation inventory as closure of those reports.
   and native PillSelect keyboard/quick-Tab acceptance are in the queue. Reuses
   the breakpoint helper and existing exit animation; Avatar physical resize,
   provider/account/device acceptance and the draft's release gates stay separate.
+  The next P49 presentation pass aligns buyer/seller detail and timeline estimate
+  wording using one captured-day decision per parent, and reuses LocalDate for
+  purchased-label minute precision. Its102-check batch and exact-main controls
+  are in the queue. Stored dates, Case windows, shipment/label/payment authority
+  and provider actions are unchanged. Broader raw timeline formatting, overnight
+  refresh, native/device acceptance and draft release gates remain separate.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;
