@@ -297,8 +297,10 @@ the original PR #804 implementation inventory as closure of those reports.
   in the reviewed local candidate and covered by behavior controls. Release still
   requires exact-head CI and application deployment. Unblock intentionally does
   not promise to restore removed follows/alerts or expired checkout sessions.
-- Safari native browser chrome: verify on an actual iPhone after deployment;
-  desktop responsive emulation is not acceptance for the browser's glass surface.
+- Safari native browser chrome: the lower browser surround/overscroll should
+  match the body color, not become transparent; preserve the previously glassy
+  top appearance (user clarification2026-12-08). Verify on an actual iPhone after
+  deployment; desktop responsive emulation is not acceptance for browser chrome.
 - Broader Admin shop links/data: use a bounded authorized projection for missing
   shop IDs in Users/case queues. Verification, orders, flagged orders and listing
   review links use existing IDs in the correction candidate. Establish purpose,

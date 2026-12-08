@@ -200,7 +200,7 @@ export function AdminEmailForm({
                 setToEmail(event.target.value);
                 clearFeedback();
               }}
-              className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-neutral-500 focus:ring-2 focus:ring-neutral-200"
+              className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition-colors"
             />
           )}
         </div>
@@ -219,7 +219,7 @@ export function AdminEmailForm({
             setSubject(event.target.value);
             clearFeedback();
           }}
-          className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-neutral-500 focus:ring-2 focus:ring-neutral-200"
+          className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition-colors"
         />
       </div>
       <div className="space-y-1">
@@ -236,7 +236,7 @@ export function AdminEmailForm({
             clearFeedback();
           }}
           aria-describedby={statusId}
-          className="w-full resize-y rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm leading-6 outline-none transition focus:border-neutral-500 focus:ring-2 focus:ring-neutral-200"
+          className="w-full resize-y rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm leading-6 outline-none transition-colors"
         />
       </div>
       <div className="flex flex-wrap items-center gap-2">

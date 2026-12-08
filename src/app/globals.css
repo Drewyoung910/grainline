@@ -428,26 +428,20 @@ input, textarea, select {
   font-size: max(16px, 1em);
 }
 
-/* Default focus indicator — placed in @layer base so per-component focus
-   classes (focus-visible:outline-none, focus-visible:ring-*, etc.) win.
-   When an input lives inside a rounded pill/round container, opt the input
-   out of its own outline and put the focus ring on the container via
-   `focus-within:` so the visible ring follows the container's border-radius. */
+/* Keep keyboard position visible without drawing an espresso frame around
+   programmatically focused dialogs, galleries or section destinations.
+   Components with dark backgrounds may supply a contrasting keyboard cue. */
 @layer base {
-  /* Keyboard focus for links, buttons, and toggle-style inputs. Pointer
-     clicks on these don't match :focus-visible, so no ring on ordinary taps. */
-  :where(a, button, summary, [tabindex], [contenteditable="true"]):focus-visible,
+  :where(a, button, summary, [tabindex]:not([tabindex="-1"])):focus-visible,
   :where(input[type="checkbox"], input[type="radio"], input[type="range"], input[type="file"]):focus-visible {
-    outline: 2px solid #2C1F1A;
+    outline: 2px solid #78716c;
     outline-offset: 2px;
   }
-  /* Text-entry fields ALWAYS match :focus-visible when focused, so this is
-     the single sitewide field-focus treatment: a quiet stone border + soft
-     warm halo. No dark keyline. Do not re-add per-field focus
-     rings in components — delete them and let this rule own it. */
-  :where(input, textarea, select):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus-visible {
+  /* Text entry matches :focus-visible even after a pointer click. Use the
+     existing one-pixel border, not a second frame or a growing halo. */
+  :where(input, textarea, select, [contenteditable="true"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus-visible {
     outline: none;
-    box-shadow: 0 0 0 3px rgb(44 31 26 / 0.08);
+    box-shadow: none;
   }
 }
 /* The quiet stone field-focus border lives in the utilities layer: a base-layer
@@ -458,6 +452,12 @@ input, textarea, select {
 @layer utilities {
   :where(input, textarea, select):where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])):focus-visible {
     border-color: #a8a29e; /* stone-400: visible without a dark outline */
+  }
+  @media (forced-colors: active) {
+    :where(input, textarea, select, [contenteditable="true"]):focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
   }
 }
 

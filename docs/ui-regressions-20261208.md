@@ -43,7 +43,7 @@ was performed.
 - [ ] R29 Thread three-dot menu animates in and its trigger stays active while open.
 - [ ] R30 Archive/block feedback supports useful toast/undo where the operation permits it.
 - [ ] R31 Restore visible message file attachment option without weakening upload authority.
-- [ ] R32 Safari bottom browser chrome remains visually transparent; investigate actual message canvas/footer, not composer.
+- [ ] R32 Safari bottom browser surround should match the body color; preserve the previously glassy top appearance. Investigate the actual canvas/footer/browser-theme behavior, not composer transparency. (User clarification 2026-12-08.)
 - [ ] R33 Home overscroll matches intended body/header rather than dark canvas.
 - [ ] R34 Composer focus/press styling is coherent and has appropriate subtle depth.
 - [ ] R35 Admin verification/shop-name occurrences link to the relevant shop profile.
@@ -1854,3 +1854,56 @@ SQL/RLS operation. Focus already lost through disabling/removing a row and
 remaining partial-refund/row-name/disclosure work are not silently closed.
 Same draft807 own exact-head CI, parent reconciliation and manual gates remain;
 earlier totals overlap, not additive unique coverage or whole-site closure.
+
+## P104 — Focus appearance, actual shop composition and authorized merge
+
+The screenshots show the deployed pre-correction layout. The existing candidate
+already puts the banner and SectionTabs outside the max-width listing column.
+The added actual-server-page composition test now verifies that boundary through
+the exported page/Suspense entry and root wrapper, using artificial auth/data
+ports. Its deployed-baseline control fails one layout assertion and passes one
+root-wrapper control; it is not a source-text-only assertion.
+
+Shared keyboard focus is neutral stone rather than espresso, and generic
+negative-tabindex destinations no longer receive the global interactive outline.
+Actual maker-card programmatic focus remains intact without a frame. Text entry
+uses its quiet border instead of the additional halo. Remove conflicting local
+field rings in admin email, listing review, tag and rich-text controls; preserve
+all handlers, labels, pending locks and request bodies. Forced-colors text entry
+retains a system-color outline. No blanket keyboard-focus suppression.
+
+The focused batch passes73/73, TypeScript and scoped lint pass. Full lint has
+zero errors and the existing cart `load` dependency warning. Actual local Next
+renders the real server shop tree with artificial reads and real SectionTabs:
+bar bounds are0..1920,0..960,0..390, with matching document widths and no
+horizontal overflow. Maker dialog keeps active focus with outline:none; focused
+admin email input has a1px stone border and no shadow. Keyboard About retains a
+2px neutral cue. These are not physical iPhone Safari or live-account acceptance.
+Two local fixture import/JSON-LD port omissions were repaired before acceptance;
+they were not application defects. Screenshots retained in
+`/private/tmp/grainline-p104-proof.n02Yu9/` pending durable evidence copy.
+
+The formal security-diff tool rejected this valid linked checkout with
+`Review changes requires a non-bare Git worktree with a resolvable HEAD`.
+No scan/report was created and no no-vulnerability certificate is claimed.
+Manual sensitive-path diff review confirms no migration/schema, RLS/grant,
+credential/provider configuration, webhook, or checkout/payment-server changes.
+Reviewed changed client checkout admission/obsolete-result guards, message
+archive/block/custom-order actions, existing message/outbox atomic failure,
+actor-scoped analytics range, staff links/forms, and Blog validation/quota
+changes against unchanged authority boundaries. This is a bounded regression
+review, not a re-audit of every historical protection.
+
+One raw local `npm test` invocation reached the historical migration-leaf staging
+guard and failed because that invocation lacks CI's staged migration inventory.
+Stopped that owned invocation instead of editing a security test or repeatedly
+rerunning it. Full-chain acceptance must come from the repository's normal
+staged PostgreSQL16/17 CI, lint and build on the exact release head.
+
+The user explicitly authorized merging the correction stack, not a Production
+deployment/migration. PR805 passed all exact-head full-chain/auxiliary gates and
+merged ascec7a090233906a6c0155c6c87ca609c056b10af. Consolidate the remaining
+reviewed806 changes into807 against main, requiring one final-head CI chain
+rather than two serial chains. No trigger commit, force push or gate bypass.
+Message delivery, private attachments, physical Safari and durable email retry
+remain unresolved; correcting feedback or focus must not represent them fixed.

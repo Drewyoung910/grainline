@@ -120,7 +120,7 @@ export default function MarkdownToolbar({
     }`;
 
   return (
-    <div className="overflow-hidden rounded-md border border-neutral-200 bg-white focus-within:ring-2 focus-within:ring-neutral-300">
+    <div className="overflow-hidden rounded-md border border-neutral-200 bg-white focus-within:border-stone-400 transition-colors">
       {/* Hidden input for formData submission — always contains markdown */}
       {name && <input type="hidden" name={name} value={value} />}
 

@@ -100,7 +100,7 @@ export function ReviewListingButtons({
             onChange={(event) => setReason(event.target.value)}
             maxLength={500}
             rows={3}
-            className="w-full rounded border border-red-200 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-red-200"
+            className="w-full rounded border border-red-200 bg-white px-2 py-1 text-sm outline-none transition-colors"
           />
           <div className="flex gap-2">
             <button
