@@ -66,6 +66,140 @@ function creationFixture(kind, response, ports = {}) {
 
 const readySession = () => ({ ok: true, json: async () => ({ clientSecret: "cs_fixture_secret_fixture", sessionId: "cs_fixture" }) });
 
+function cartLoadFixture(response, ports = {}) {
+  const calls = [];
+  const record = (name) => (...args) => calls.push([name, ...args]);
+  const scope = {
+    loadRequestRef: { current: 0 }, routeActiveRef: { current: true },
+    setLoading: record("loading"), setError: record("error"), setCartLoadFailed: record("failed"),
+    setNeedsSignIn: record("signIn"), setNewCheckoutEnabled: record("enabled"),
+    setCheckoutDisabledMessage: record("disabledMessage"), setItems: record("items"),
+    setHasLoadedCart: record("loaded"), applyCheckoutAvailability: record("availability"),
+    readAnonymousCartItems: () => [], cartItemsFromAnonymous: (items) => items,
+    fetch: async (...args) => { calls.push(["fetch", ...args]); return response(); },
+    mergeAnonymousCartIntoAccount: async () => { throw new Error("Unexpected saved-cart restore"); },
+    notifyCartUpdated: record("notify"), ...ports,
+  };
+  return { calls, scope, load: bindSourceFunction("src/app/cart/page.tsx", "load", scope) };
+}
+
+test("an older cart body cannot replace checkout availability after the latest load wins", async () => {
+  const body = deferred();
+  let responses = 0;
+  const current = { items: [{ id: "current-line" }], checkoutAvailability: { newCheckoutEnabled: true } };
+  const old = { items: [{ id: "old-line" }], checkoutAvailability: { newCheckoutEnabled: false } };
+  const f = cartLoadFixture(() => ++responses === 1
+    ? { ok: true, json: () => body.promise }
+    : { ok: true, json: async () => current });
+  const first = f.load();
+  await flush();
+  await f.load();
+  const beforeLateBody = structuredClone(f.calls);
+  body.resolve(old);
+  await first;
+  assert.deepEqual(f.calls, beforeLateBody, "the obsolete body must perform no UI writes");
+  assert.deepEqual(f.calls.filter(([name]) => name === "availability"), [["availability", current]]);
+});
+
+test("an invalidated cart body cannot start restoring the guest snapshot it captured earlier", async () => {
+  const body = deferred();
+  const f = cartLoadFixture(() => ({ ok: true, json: () => body.promise }), {
+    readAnonymousCartItems: () => [{ id: "saved-before-invalidation" }],
+    mergeAnonymousCartIntoAccount: async () => { f.calls.push(["merge"]); return {}; },
+  });
+  const first = f.load();
+  await flush();
+  f.scope.loadRequestRef.current += 1;
+  const beforeLateBody = structuredClone(f.calls);
+  body.resolve({ items: [], checkoutAvailability: { newCheckoutEnabled: true } });
+  await first;
+  assert.deepEqual(f.calls, beforeLateBody);
+});
+
+test("a saved-cart restore may settle and notify, but its obsolete result cannot overwrite the current page", async () => {
+  const restored = deferred();
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ({ items: [] }) }), {
+    readAnonymousCartItems: () => [{ id: "saved-line" }],
+    mergeAnonymousCartIntoAccount: () => restored.promise,
+  });
+  const first = f.load();
+  await flush();
+  f.scope.loadRequestRef.current += 1;
+  const beforeRestoreSettles = f.calls.length;
+  restored.resolve({ mergedCount: 1, rejectedCount: 1, retryableFailure: true, errors: ["Old restore problem"] });
+  await first;
+  assert.deepEqual(f.calls.slice(beforeRestoreSettles), [["notify"]], "committed changes still notify counts without stale errors, refreshes or busy-state writes");
+});
+
+test("a cart response arriving after departure cannot write state or start a guest restore", async () => {
+  const response = deferred();
+  const f = cartLoadFixture(() => response.promise, { readAnonymousCartItems: () => [{ id: "saved-line" }] });
+  const first = f.load();
+  await flush();
+  f.scope.routeActiveRef.current = false;
+  const beforeDeparture = structuredClone(f.calls);
+  response.resolve({ ok: true, json: async () => ({ items: [] }) });
+  await first;
+  assert.deepEqual(f.calls, beforeDeparture);
+});
+
+test("an unmounted cart ignores a queued reload altogether", async () => {
+  const f = cartLoadFixture(() => { throw new Error("Unexpected request after departure"); });
+  f.scope.routeActiveRef.current = false;
+  await f.load();
+  assert.deepEqual(f.calls, []);
+});
+
+test("cart lifetime cleanup invalidates an old load even if effects immediately set up again", async () => {
+  const response = deferred();
+  const f = cartLoadFixture(() => response.promise);
+  const tree = ts.createSourceFile("cart.tsx", readFileSync(source("src/app/cart/page.tsx"), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let effect;
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(tree) === "React.useEffect"
+      && node.arguments[0]?.getText(tree).includes("routeAbortRef.current = controller")) {
+      effect = node.arguments[0].getText(tree);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  assert.ok(effect);
+  const scope = {
+    routeAbortRef: { current: null }, routeActiveRef: f.scope.routeActiveRef,
+    loadRequestRef: f.scope.loadRequestRef,
+    checkoutAttemptRef: { current: 0 }, resumeGenerationRef: { current: 0 },
+  };
+  const compiled = ts.transpileModule(`const effect = ${effect};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const setup = new Function(...Object.keys(scope), `${compiled}; return effect;`)(...Object.values(scope));
+  const cleanup = setup();
+  const first = f.load();
+  await flush();
+  const oldController = scope.routeAbortRef.current;
+  cleanup();
+  const stop = setup();
+  assert.equal(oldController.signal.aborted, true);
+  assert.equal(f.scope.routeActiveRef.current, true);
+  const beforeLateResponse = structuredClone(f.calls);
+  response.resolve({ ok: true, json: async () => ({ items: [] }) });
+  await first;
+  assert.deepEqual(f.calls, beforeLateResponse);
+  stop();
+});
+
+test("the current saved-cart restore still reports retryable errors and reads the confirmed account cart", async () => {
+  let responses = 0;
+  const restored = { items: [{ id: "restored-line" }], checkoutAvailability: { newCheckoutEnabled: true } };
+  const f = cartLoadFixture(() => ({ ok: true, json: async () => ++responses === 1 ? { items: [] } : restored }), {
+    readAnonymousCartItems: () => [{ id: "saved-line" }],
+    mergeAnonymousCartIntoAccount: async () => ({ mergedCount: 1, rejectedCount: 0, retryableFailure: true, errors: ["Some pieces need another try"] }),
+  });
+  await f.load();
+  assert.equal(f.calls.filter(([name]) => name === "fetch").length, 2);
+  assert.deepEqual(f.calls.filter(([name]) => name === "items"), [["items", restored.items]]);
+  assert.equal(f.calls.some(([name, message]) => name === "error" && message === "Some pieces need another try"), true);
+  assert.deepEqual(f.calls.slice(-2), [["loading", false], ["loaded", true]]);
+});
+
 for (const kind of ["single", "cart"]) {
   test(`${kind} checkout creation dispatches once for two immediate clicks`, async () => {
     const pending = deferred();

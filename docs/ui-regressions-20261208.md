@@ -427,3 +427,44 @@ negative controls still fail the child for a different SQLSTATE or two successfu
 Undo requests. No SQL, migration, lock barrier, timeout or privilege changed.
 Fresh exact-head PostgreSQL17 acceptance remains required; the failed gate was
 not waived or declared green on the strength of mocked unit checks.
+
+## R04 — Cart reload await-boundary follow-through (candidate, not live)
+
+Code-first review at `9db32fd7a6e0955e6f69bb24d5678c88b940e044` reproduced
+another reachable stale-response path in the cart loader. Its generation check
+ran after fetch, but not after response-body parsing or saved-cart restoration.
+An older parsed response could replace the newest checkout-availability state
+or start restoring a guest snapshot after that load was invalidated. A completed
+old restore could overwrite current feedback and issue an unnecessary refresh.
+Departure also left queued reloads eligible to run.
+
+The existing loader now checks its generation and route lifetime at those
+boundaries. Route cleanup invalidates the generation, including effect
+cleanup/setup replay; queued loads do nothing after departure. An already-sent
+restore still settles and notifies cart counts for committed changes, without
+applying obsolete feedback, launching its next read or changing loading state.
+The guest-add endpoint, merge/stock policy, server authority and payment behavior
+are unchanged. This does **not** solve the separately recorded lost-acknowledgment
+guest-restoration idempotency issue (audit ledger P25 item 2).
+
+Verification: **168/168 tests across 13 related files pass**, including seven
+new actual-loader/effect controls. Six regressions fail on the unchanged deployed
+source and pass on this correction; the seventh preserves ordinary restore,
+retryable feedback and refreshed account-cart display. These totals overlap
+earlier batches and are not additive. TypeScript and diff checks pass. Changed
+lint has zero errors and the same preexisting mount-loader dependency warning.
+No browser work, real cart write, payment, message, migration, provider operation
+or local historical database-chain run was used.
+
+Ignored generated artifacts:
+
+- `.local-proofs/checkout-loader-final.tap`: 168 pass / 0 fail, SHA-256
+  `72b41f8de8faea2a617a90308fb0c3eeadf3948dabeeee03da96520200ef6612`.
+- `.local-proofs/checkout-loader-deployed-negative.tap`: 0 pass / 6 deliberate
+  failures on the deployed-source target, SHA-256
+  `85a36801f2fad939f21fc746fd98398309d465ed9c2beb324d8219b7e402bed7`.
+
+At this pass's start, head `9db32fd7a` had successful PostgreSQL17 parity and
+all four auxiliary workflows; its PostgreSQL16/application gate was still
+running. Those results are not exact-head acceptance for this additional source
+change. The correction remains unmerged/undeployed pending its own acceptance.

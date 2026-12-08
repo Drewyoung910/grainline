@@ -149,6 +149,16 @@ the original PR #804 implementation inventory as closure of those reports.
   close/reopen cleanup races and stale quote/error navigation; its 157-test
   local batch passes. It still requires exact-head CI and deployment, not a
   live-payment claim.
+  The subsequent cart-loader await-boundary follow-up passes 168 related checks;
+  it suppresses obsolete body/restore/departure writes without changing server
+  money or stock authority. This is also a candidate, not a live closure.
+- Guest-cart restoration ambiguity: the previously verified lost-acknowledgment
+  increment replay remains distinct from these UI fences (site audit P25 item 2).
+  Close it with a reviewed actor-bound restoration receipt or explicit desired
+  quantity/reconciliation contract, preserving stock, variant and cart-size
+  checks, and prove committed-but-unacknowledged retries plus overlapping loads.
+  Do not represent a serialized row lock or the new stale-response guards as
+  making incremental HTTP restoration retries idempotent.
 - Private message attachments: require conversation-bound private storage,
   download authority and deletion/retention acceptance; never restore public-file
   upload as a shortcut.

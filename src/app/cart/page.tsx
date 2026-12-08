@@ -538,6 +538,7 @@ function CartPage() {
     return () => {
       routeActiveRef.current = false;
       controller.abort();
+      loadRequestRef.current += 1;
       checkoutAttemptRef.current += 1;
       resumeGenerationRef.current += 1;
     };
@@ -1046,11 +1047,13 @@ function CartPage() {
   }
 
   async function load() {
+    if (!routeActiveRef.current) return;
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
     const requestId = loadRequestRef.current + 1;
     loadRequestRef.current = requestId;
-    const isStale = () => requestId !== loadRequestRef.current;
+    const isStale = () =>
+      !routeActiveRef.current || requestId !== loadRequestRef.current;
     setLoading(true);
     setError(null);
     setCartLoadFailed(false);
@@ -1069,6 +1072,7 @@ function CartPage() {
       // signed-in layout over a signed-out cart.
       setNeedsSignIn(false);
       const data = await res.json().catch(() => ({}));
+      if (isStale()) return;
       if (!res.ok) {
         throw new Error(data?.error || "Failed to load cart");
       }
@@ -1076,6 +1080,12 @@ function CartPage() {
 
       if (anonymousItems.length > 0) {
         const mergeResult = await mergeAnonymousCartIntoAccount(anonymousItems);
+        // A restore already sent may have committed even after this load
+        // became obsolete. Notify counts, but don't overwrite the new page.
+        if (mergeResult.mergedCount > 0 || mergeResult.rejectedCount > 0) {
+          notifyCartUpdated();
+        }
+        if (isStale()) return;
         if (mergeResult.retryableFailure) {
           setError(
             mergeResult.errors[0] ??
@@ -1084,10 +1094,6 @@ function CartPage() {
         } else if (mergeResult.rejectedCount > 0) {
           setError(mergeResult.errors.join(" "));
         }
-        if (mergeResult.mergedCount > 0 || mergeResult.rejectedCount > 0) {
-          notifyCartUpdated();
-        }
-
         const refreshed = await fetch("/api/cart", { cache: "no-store" });
         if (!refreshed.ok) {
           const data = await refreshed.json().catch(() => ({}));
