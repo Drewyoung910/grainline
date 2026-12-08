@@ -7,7 +7,7 @@ import LocalDate from "@/components/LocalDate";
 import CartCountRefresh from "./CartCountRefresh";
 import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
-import { checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
+import { CHECKOUT_SUCCESS_SESSION_LIMIT, checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents as calculateOrderTotalCents } from "@/lib/orderTotals";
@@ -128,7 +128,13 @@ export default async function CheckoutSuccessPage({
     sessionIds: rawSessionIds,
   });
 
-  const me = await ensureUserForPage(`/checkout/success?session_id=${encodeURIComponent(sessionId)}`);
+  // Signing in comes back to the whole group, not just the primary session.
+  const others = requestedSessionIds.filter((id) => id !== sessionId);
+  const me = await ensureUserForPage(
+    `/checkout/success?session_id=${encodeURIComponent(sessionId)}${
+      others.length > 0 ? `&session_ids=${encodeURIComponent(others.join(","))}` : ""
+    }`,
+  );
 
   let s: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>;
   try {
@@ -146,21 +152,22 @@ export default async function CheckoutSuccessPage({
   // Without this, a hand-built link could group unrelated past orders into
   // one "N orders paid" total.
   const primaryGroupId = sessionMetadata.checkoutGroupId ?? null;
-  const sessionIds = requestedSessionIds.length > 1 && primaryGroupId
+  // A session Stripe can't be asked about right now stays in: only a session
+  // confirmed to belong elsewhere is dropped. The receipt read below still
+  // returns only this buyer's own paid orders.
+  const sessionIds = others.length > 0 && primaryGroupId
     ? [
         sessionId,
         ...(await Promise.all(
-          requestedSessionIds
-            .filter((id) => id !== sessionId)
-            .map(async (id) => {
-              try {
-                const other = await stripe.checkout.sessions.retrieve(id);
-                const metadata = (other.metadata ?? {}) as Record<string, string | undefined>;
-                return metadata.buyerId === me.id && metadata.checkoutGroupId === primaryGroupId ? id : null;
-              } catch {
-                return null;
-              }
-            }),
+          others.slice(0, CHECKOUT_SUCCESS_SESSION_LIMIT - 1).map(async (id) => {
+            try {
+              const other = await stripe.checkout.sessions.retrieve(id);
+              const metadata = (other.metadata ?? {}) as Record<string, string | undefined>;
+              return metadata.buyerId === me.id && metadata.checkoutGroupId === primaryGroupId ? id : null;
+            } catch {
+              return id;
+            }
+          }),
         )).filter((id): id is string => id !== null),
       ]
     : [sessionId];
@@ -207,7 +214,10 @@ export default async function CheckoutSuccessPage({
 
           {pendingCount > 0 && (
             <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              {pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being processed and will appear in your orders momentarily.
+              {/* Keeps looking while the rest are recorded. */}
+              <ProcessingRefresh />
+              {pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being processed and will appear here shortly.{" "}
+              <Link href="/dashboard/orders" className="underline underline-offset-4">See your orders</Link>
             </div>
           )}
           {truncatedCount > 0 && (
