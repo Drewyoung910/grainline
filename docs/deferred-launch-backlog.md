@@ -152,6 +152,11 @@ the original PR #804 implementation inventory as closure of those reports.
   The subsequent cart-loader await-boundary follow-up passes 168 related checks;
   it suppresses obsolete body/restore/departure writes without changing server
   money or stock authority. This is also a candidate, not a live closure.
+  The later cohesive Workshop/address UI-state batch passes 198 related checks:
+  stale analytics ranges cannot win, pending forms serialize/lock edits, and
+  shop updates require the existing broadcast receipt before clearing a draft.
+  This still requires exact-head CI and deployment; it does not close durable
+  broadcast fanout, private attachments or the message database release gate.
 - Guest-cart restoration ambiguity: the previously verified lost-acknowledgment
   increment replay remains distinct from these UI fences (site audit P25 item 2).
   Close it with a reviewed actor-bound restoration receipt or explicit desired

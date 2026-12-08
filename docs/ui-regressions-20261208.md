@@ -498,3 +498,55 @@ diagnosed one failure), SHA-256
 `e929d6e2a1652c42046d524b1b3bc41b004020ae6c6e1882b6bcedcb305d50c3`;
 `.local-proofs/report-rate-guard-final.tap` (29 pass / 0 fail), SHA-256
 `04ad0884afd9d49c0db291ea83c16c500ebeb704ed41a9969b8d100963a70533`.
+
+## Workshop/address pending-state follow-through — candidate, not live
+
+Code-first review from `e79ee876942c7e055f2a23724b0f9d54dbc7a877` confirmed
+remaining basic interaction gaps in three existing components:
+
+- Workshop stats could apply an old range's parsed body after cancellation, or
+  hide current results when an obsolete setup response arrived. The existing
+  abort controller is now checked after fetch and body parsing. Range changes
+  expose loading state while retaining the prior totals for a stable transition.
+  The actual API whitelist and date function already accept rolling 90 days;
+  no analytics SQL or authority change was required.
+- Address saving admitted two submits before the pending render and left its
+  editable address/save choice available while the older address was being
+  persisted. A synchronous in-flight ref now admits one save; a native disabled
+  fieldset prevents newer edits being discarded when checkout advances. Back is
+  outside that fieldset, and late completion after leaving still cannot advance
+  checkout. Refusal keeps the address editable and permits a deliberate retry.
+- Shop updates had the same pending edit-loss class already recorded in audit
+  P13. The composer now locks its message/audience during submission, serializes
+  immediate submits, and clears the draft only after the existing API returns
+  a nonempty `broadcastId`. Unconfirmed responses retain the draft and ask the
+  maker to check the shop before sending again. The contract is **not** an
+  invented `ok:true`: the unchanged POST returns `broadcastId`/`recipientCount`.
+  The visible message label is now associated using an instance-specific ID.
+
+Both forms construct their JSON from controlled state before sending; disabled
+native fields do not drop their submitted values. These are small client-state
+corrections, not new draft/mutation machinery, changed weekly broadcast policy,
+proof of duplicate payments or a repair for the separately recorded durable
+broadcast-fanout gap. Message attachments, message-email Production release and
+uncertain guest-cart increment replay retain their existing boundaries.
+
+Final batched verification: **198/198 checks across 14 related files pass**,
+including 13 new actual-component lifecycle controls. Nine controls reproduce
+on unchanged deployed source and pass after the correction; four preserve
+ordinary analytics failure/retry, zero-recipient posting, address validation and
+save-refusal recovery. TypeScript, changed-source/test lint and diff checks pass.
+No browser fixture, real address save, broadcast, notification, email, checkout,
+provider mutation, database operation or local historical full-chain run.
+
+Ignored proof artifacts:
+
+- `.local-proofs/pending-ui-final.tap`: 198 pass / 0 fail, SHA-256
+  `4044be1ab299c46e21c1c8ca6b3b192106b28421000e292e8ac2270bb7c95ad7`.
+- `.local-proofs/pending-ui-deployed-negative.tap`: 4 positive controls pass /
+  9 expected regression failures, SHA-256
+  `76f27266aeb4f32a4d496e6fc11be55eaaa9c79f78cf7e7e38875ce9cf175930`.
+
+These overlapping batches are not additive coverage totals. Exact-head required
+and auxiliary CI must accept the new source before release. No merge or
+application deployment is claimed by this local acceptance.

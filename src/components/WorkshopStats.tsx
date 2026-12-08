@@ -55,12 +55,14 @@ export default function WorkshopStats() {
 
   React.useEffect(() => {
     const controller = new AbortController();
+    setState("loading");
     (async () => {
       try {
         const res = await fetch(`/api/seller/analytics?range=${range}`, {
           cache: "no-store",
           signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
         // Shops still in setup have nothing to report yet.
         if (res.status === 409 || res.status === 404) {
           setState("hidden");
@@ -68,6 +70,7 @@ export default function WorkshopStats() {
         }
         if (!res.ok) throw new Error(`Analytics failed (${res.status})`);
         const parsed = parseStats(await res.json());
+        if (controller.signal.aborted) return;
         if (!parsed) throw new Error("Analytics response was not usable");
         setStats(parsed);
         setState("ready");

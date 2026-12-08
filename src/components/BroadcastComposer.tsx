@@ -35,8 +35,10 @@ export default function BroadcastComposer({
   // so show this notice instead of letting the maker write a message first.
   disabledReason?: string | null;
 }) {
+  const messageId = React.useId();
   const [message, setMessage] = React.useState("");
   const [sending, setSending] = React.useState(false);
+  const sendingRef = React.useRef(false);
   const [sent, setSent] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [sentNotice, setSentNotice] = React.useState<string | null>(null);
@@ -110,7 +112,8 @@ export default function BroadcastComposer({
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
-    if (!message.trim() || sending) return;
+    if (!message.trim() || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     setError(null);
     setSentNotice(null);
@@ -125,13 +128,18 @@ export default function BroadcastComposer({
         setError(broadcastErrorMessage(data));
         return;
       }
-      const data = await res.json().catch(() => null) as { recipientCount?: unknown } | null;
+      const data = await res.json().catch(() => null) as { broadcastId?: unknown; recipientCount?: unknown } | null;
+      if (typeof data?.broadcastId !== "string" || !data.broadcastId.trim()) {
+        setError("We couldn't confirm that update. Check your shop page before sending again.");
+        return;
+      }
       setMessage("");
       setSentNotice(broadcastSentMessage(data));
       setSent((v) => !v); // toggle to trigger useEffect reload
     } catch {
       setError("Couldn't send that. Please try again.");
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }
@@ -142,12 +150,14 @@ export default function BroadcastComposer({
         <p className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700">{disabledReason}</p>
       ) : (
         <form onSubmit={handleSend} className="space-y-3">
+          <fieldset disabled={sending} className="min-w-0 space-y-3">
           <div>
-            <label className="block text-sm font-medium mb-1">
+            <label htmlFor={messageId} className="block text-sm font-medium mb-1">
               Message to your followers
               <span className="ml-2 text-neutral-500 font-normal">({followerCount} follower{followerCount !== 1 ? "s" : ""})</span>
             </label>
             <textarea
+              id={messageId}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               maxLength={500}
@@ -187,6 +197,7 @@ export default function BroadcastComposer({
             This only chooses who gets a notification. Every update also appears
             publicly on your shop page.
           </p>
+          </fieldset>
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           <div className="flex flex-wrap items-center gap-3">
             <button
