@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { calendarDaysBetween } from "@/lib/inboxTime";
+import { useMessageDay } from "@/components/MessageTime";
 import Link from "next/link";
 import { MessageCircle, CustomWork } from "@/components/icons";
 import { avatarInitials } from "@/lib/avatarInitials";
@@ -72,12 +73,6 @@ function formatDayLabel(value: string | Date, timeZone: string | undefined): str
   return date.toLocaleDateString("en-US", sameYear
     ? { weekday: "short", month: "short", day: "numeric", timeZone }
     : { month: "short", day: "numeric", year: "numeric", timeZone });
-}
-
-const subscribeNoop = () => () => {};
-// False while hydrating (server markup), true afterwards.
-function useHydrated() {
-  return React.useSyncExternalStore(subscribeNoop, () => true, () => false);
 }
 
 function compareMessages(left: Msg, right: Msg) {
@@ -600,7 +595,7 @@ export default function ThreadMessages({
   }, [msgs]);
 
   const otherAvatar = otherUser?.avatarImageUrl ?? otherUser?.imageUrl ?? null;
-  const hydrated = useHydrated();
+  const hydrated = useMessageDay() !== "";
   const timeZone = hydrated ? undefined : SERVER_TIME_ZONE;
 
   return (

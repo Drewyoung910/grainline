@@ -1550,3 +1550,47 @@ Evidence SHA-256:
 Two recorded presentation classes advanced, not whole-site/date certification;
 earlier totals overlap. Same draft807 release/manual boundaries remain. No new
 dependency/schema/framework, full-chain rerun, merge, deploy or Production action.
+
+## Quiet thread date dividers reuse the inbox clock
+
+P26 item3's remaining overnight-label residual is candidate-corrected. Expose
+the existing MessageTime day subscription as a hook and consume it in the
+thread instead of its hydration-only no-op subscription. Inbox stamps and
+thread dividers now share one existing timer; the final subscriber still
+clears it. No second clock subsystem or interval, scheduling-policy change,
+new date formatter, message read, live-stream or composer redesign.
+
+The thread's calendar-day/DST calculation is already correct on main08bab89;
+retain it unchanged and accept its controls rather than claiming another fix.
+Server/initial Chicago grouping and viewer-zone formatting are retained, as are
+message instants, ordering, minute-level bubble times and reader scroll state.
+
+Final **101/101 across eight preflighted files**, about0.80seconds; TypeScript,
+scoped ESLint and diff checks pass. Eleven new controls execute actual thread,
+MessageTime, shared subscription/scheduler and calendar source with explicit
+React-commit/DOM-scroll/document/stream/clock ports. Exact-main three-file export
+`.local-proofs/main-thread-day-08bab89.dcmfeT` gives **8 expected assertion
+failures /3 positive passes**: one recorded lifecycle residual, not8 new bugs.
+Live and read-only quiet threads update on normal,23-hour and25-hour days;
+multiple consumers share one clock and either removal order preserves the
+remaining subscriber, then clears the timer on final unmount. No new read,
+stream reconnect or scroll was issued by the day update in these controls.
+
+The first fixture import followed avatarInitials' extensionless sanitize import
+under plain Node; replace only that decorative avatar dependency with an
+explicit test port. No application import/dependency/config change for the
+fixture. The existing Commission card SSR test now names the actual shared
+date-hook dependency instead of allowing an unspecified no-op stub.
+
+Evidence SHA-256:
+
+- `.local-proofs/thread-day-clock-main-negative.tap`:
+  `aadc18306489ed2fb9b253937b3833c398133eddb93289fe93cfe50c1f76ae75`.
+- `.local-proofs/thread-day-clock-final.tap`:
+  `d8ed8cdd0dfa92a9fc09fc87105c4bee4322d93d126d5af187ccf05882e5063b`.
+
+Not native hydration, a real overnight/suspended browser, OS-zone-change or
+physical Safari acceptance. The existing one-second midnight grace is unchanged.
+No live account, message/read receipt, provider, attachment, payment or email
+operation; message-outbox release remains separate. Draft807 only, totals
+overlap, no broad chain/merge/deploy/Production action or whole-site closure.

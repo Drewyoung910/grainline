@@ -220,6 +220,11 @@ the original PR #804 implementation inventory as closure of those reports.
   are in the queue. Stored dates, Case windows, shipment/label/payment authority
   and provider actions are unchanged. Broader raw timeline formatting, overnight
   refresh, native/device acceptance and draft release gates remain separate.
+  P26's quiet thread divider now consumes the existing inbox midnight clock;
+  no duplicate timer or formatter. Main's calendar-day repair is retained,
+  not patched again. The101-check batch and exact-main controls are recorded
+  in the queue. This is controlled lifecycle acceptance, not physical overnight/
+  suspended-browser proof, message delivery or an operational release.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;
