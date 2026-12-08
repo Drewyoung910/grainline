@@ -152,6 +152,11 @@ the original PR #804 implementation inventory as closure of those reports.
   including cached/early thumbnail failure. A 133-check batch plus bounded native
   Next acceptance passes. Actual comment policy, competing overlays and final
   release/device gates are not claimed by that fixture.
+  Its saved-search follow-through retires responses on navigation/unmount,
+  including A → B → A races and abandoned 401 redirects. Eighteen actual-source
+  controls and real local Next acceptance support the fix in an 88-check batch;
+  no saved-search API/database/payload or automatic-write-retry change. This is
+  not closure of P21's separate price/decimal-filter normalization contract.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

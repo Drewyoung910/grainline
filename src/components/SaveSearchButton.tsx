@@ -11,21 +11,28 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
   const searchKey = searchParams.toString();
   const [state, setState] = React.useState<"idle" | "saving" | "saved">("idle");
   const activeSearchKey = React.useRef(searchKey);
+  const activeRequest = React.useRef<object | null>(null);
   const { toast } = useToast();
 
   React.useEffect(() => {
     activeSearchKey.current = searchKey;
     setState("idle");
-  }, [searchKey]);
+    // Retire feedback, not the POST: the old search may already be saved.
+    // Query text alone cannot identify a request after Back/Forward to it.
+    return () => { activeRequest.current = null; };
+  }, [searchKey, signedIn]);
 
   async function save() {
-    if (state !== "idle") return;
+    if (state !== "idle" || activeRequest.current) return;
     if (!signedIn) {
       window.location.href = signInPathForRedirect(window.location.pathname + window.location.search);
       return;
     }
     setState("saving");
     const savedSearchKey = searchKey;
+    const request = {};
+    activeRequest.current = request;
+    const isCurrent = () => activeRequest.current === request && activeSearchKey.current === savedSearchKey;
     try {
       const q = searchParams.get("q") || undefined;
       const category = searchParams.get("category") || undefined;
@@ -68,6 +75,7 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
           tags,
         }),
       });
+      if (!isCurrent()) return;
       if (res.status === 401) {
         // Signed out since the page loaded: sign in and return to this search.
         window.location.href = signInPathForRedirect(window.location.pathname + window.location.search);
@@ -81,15 +89,17 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
         } catch {
           // keep generic message
         }
-        if (activeSearchKey.current === savedSearchKey) {
+        if (isCurrent()) {
+          activeRequest.current = null;
           toast(message, "error");
           setState("idle");
         }
         return;
       }
-      if (activeSearchKey.current === savedSearchKey) setState("saved");
+      if (isCurrent()) setState("saved");
     } catch {
-      if (activeSearchKey.current === savedSearchKey) {
+      if (isCurrent()) {
+        activeRequest.current = null;
         setState("idle");
         toast("Network error. Please try again.", "error");
       }

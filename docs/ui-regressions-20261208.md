@@ -966,3 +966,50 @@ Ignored proofs:
 Same draft PR807; exact-head required/auxiliary CI and deployment remain
 separate. This is not completion of comment policy, all overlay interactions,
 physical Safari, private attachments or the protected message database release.
+
+## Saved-search response ownership — candidate follow-through
+
+The query-string guard already ignored ordinary old-search success/errors, but
+did not distinguish an earlier request after navigating A → B → A. That response
+could mark a newer save complete or replace its pending state with an old error.
+The 401 branch also redirected even after leaving the search or unmounting.
+
+`SaveSearchButton` now identifies the active request independently of query
+text and retires its UI effects on query/auth-state change or unmount. The guard
+covers redirects, decoded error bodies, failures and success. Current refusal
+and network failures still permit explicit retry; current 401 still returns to
+the same search after sign-in. Payload, saved-search authority and database/API
+contracts are unchanged. No POST abort, automatic replay or rollback claim.
+
+Final current-main negative at `08bab89f...`: **10 expected failures / 8 positive
+passes in 18 actual-component controls**. Final affected batch: **88/88 checks
+across five files**, plus TypeScript, changed-file ESLint and diff checks. These
+overlap earlier totals. An initial positive fixture incorrectly expected a
+ships-within value for MADE_TO_ORDER; it was corrected to the existing IN_STOCK
+contract, with a separate MADE_TO_ORDER omission control. Application payload
+semantics were not changed to satisfy the fixture.
+
+Real local Next16.4.6/React reproduced the older main response displaying Saved
+while the newer request remained pending. The candidate stayed Saving until its
+own response, and an abandoned 401 left the current query in place. HTTP answers
+are artificial, with no account/row creation or live auth service. This proves
+the bounded same-route interaction, not real saved-search persistence or all
+Browse behavior. Owned tab17 and server stopped; port8788 clear, no user-tab or
+viewport changes. Disk guard passed8.9GiB; no config/dependency/full-chain change.
+
+Ignored evidence SHA-256:
+
+- `.local-proofs/saved-search-main-final-negative.tap`:
+  `b658311a4d48f123adc99d0b2738d792225b96caad1a41d80a550e18f54e0e8f`.
+- `.local-proofs/saved-search-final.tap`:
+  `2050fce77e8ba9af6368e00af8e25a7c7c581058804eaa9329da6fcf14a2276b`.
+- `.local-proofs/saved-search-native.json`:
+  `d2e91da80d88fd31b306d2d153935e1bad565d4b57b351fb9a91e249d8453e86`.
+- `/private/tmp/grainline-saved-search-ownership-20261208.jpg`:
+  `ebb026ae59af895b852bf53a9727016e56a6e4796dd05faf418fe12fb9bbc9e5`.
+
+One response-ownership class corrected as candidate, not ten independent bugs.
+Historical sort normalization is already corrected by Browse's canonical
+redirect; no redundant sort fix. P21's separate price/decimal-filter contract,
+physical Safari, message release/private attachments and real checkout remain
+outside this patch. Same draft807 and its own final-head release gates; not live.
