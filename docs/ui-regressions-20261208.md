@@ -550,3 +550,59 @@ Ignored proof artifacts:
 These overlapping batches are not additive coverage totals. Exact-head required
 and auxiliary CI must accept the new source before release. No merge or
 application deployment is claimed by this local acceptance.
+
+## Dialog pending-state end audit — candidate, not live
+
+The code-first integration review found the same previously recorded pending
+edit-loss class in custom requests and reports: their buttons prevented a second
+send, but their fields remained editable while an older submission was in flight.
+Its success then removed those unsent edits. Both actual-component controls fail
+on the unchanged deployed source and on the pre-correction candidate.
+
+Custom requests now lock their four inputs in a native disabled fieldset while
+sending; reports lock their reason/details and existing pending actions in the
+same way. Failed responses unlock and retain the draft. Request FormData is
+captured synchronously before the pending render, so description, dimensions,
+budget and timeline still reach the existing endpoint. The control executes the
+real money-input parser rather than silently stubbing the optional budget away.
+Existing duplicate-submit guards, confirmed receipts, bounded conversation
+navigation, report retry guidance, modal close protection and success behavior
+remain covered. No endpoint, SQL, authority, provider state or visual redesign.
+
+The final keyboard audit caught an adjacent shared-focus defect: controls
+disabled by a parent fieldset still passed the focus trap's own-attribute query.
+Its existing visibility filter now also excludes native `:disabled` matches.
+Pending dialogs focus an available action or their container; Tab/Shift-Tab no
+longer attempt to focus an inherited-disabled field. Four actual-hook controls
+cover those cases and the unchanged ordinary enabled-control cycle. This also
+supports the pending address form inside the existing checkout dialog.
+
+Final focused batch: **164/164 checks across 16 test files pass**,
+including six new component/hook controls; TypeScript, changed-file lint and
+diff checks pass. This overlaps earlier batches, not 164 additional unique
+behaviors. The two form controls and three pending-focus controls fail on the
+unchanged deployed source; its ordinary focus-cycle control passes. The expanded
+batch initially caught one stale guard that counted all `disabled={submitting}`
+occurrences, now including the new fieldset. The guard now counts the actual
+close buttons, still requiring both X and Cancel to be disabled, rather than
+weakening that property. An initial TAP-output attempt was denied by the
+filesystem sandbox before tests ran; the authorized isolated-artifact retry
+completed normally. No real custom request, report, message or account write.
+
+Ignored artifacts:
+
+- `.local-proofs/dialog-pending-final.tap`: 164 pass / 0 fail, SHA-256
+  `8510101e26e9d5fb57458b5c8ea799499bdf0e71aa369878496a9d38e66fff76`.
+- `.local-proofs/dialog-pending-deployed-negative.tap`: 0 pass / 2 expected
+  failures, SHA-256
+  `095b08677ffdf88766c6c452da535017301ddb18e8374d51ca33f319fc6bcbda`.
+- `.local-proofs/dialog-focus-deployed-negative.tap`: 1 positive pass /
+  3 expected failures, SHA-256
+  `708c0bbbf481c7410cba161b3690c2d9d4cba1bbc1240cb2b391e9a6d7b3a630`.
+
+At this review's start, `bf08c2671` had green PostgreSQL17 parity and all four
+auxiliaries; PostgreSQL16/application remained running without an actionable
+failure. Those results cannot accept a later correction head. Required and
+auxiliary exact-head acceptance, source release, physical iPhone Safari checks,
+private attachment design and the protected message-email database release are
+not marked complete by these local results.

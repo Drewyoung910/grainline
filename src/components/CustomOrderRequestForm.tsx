@@ -239,6 +239,7 @@ export default function CustomOrderRequestForm({
                 className="flex min-h-0 flex-1 flex-col"
               >
                 <div className="scrollbar-hidden min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-4 pt-3">
+                  <fieldset disabled={submitting} className="min-w-0 space-y-4">
                   {listingTitle && (
                     <div className="flex items-center gap-2 rounded-xl bg-[#F7F5F0] px-3 py-2.5 text-[13px] text-neutral-700 ring-1 ring-stone-200/70">
                       <CustomWork size={15} className="shrink-0 text-[#2C1F1A]" />
@@ -324,6 +325,7 @@ export default function CustomOrderRequestForm({
                     </div>
                   </div>
 
+                  </fieldset>
                   {submitting && (
                     <p id={pendingStatusId} role="status" aria-live="polite" className="sr-only">
                       Sending your custom order request. This dialog will remain open until it finishes.

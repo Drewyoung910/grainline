@@ -102,6 +102,7 @@ export function installScrollGuards() {
 
 function visibleFocusableElements(root: HTMLElement) {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (el.matches(":disabled")) return false;
     const style = window.getComputedStyle(el);
     return style.visibility !== "hidden" && style.display !== "none";
   });

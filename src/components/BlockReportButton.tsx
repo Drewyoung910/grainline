@@ -314,7 +314,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
                 Thanks. Our team will review it.
               </div>
             ) : (
-              <div className="space-y-2.5 p-2.5">
+              <fieldset disabled={status === "loading"} className="min-w-0 space-y-2.5 p-2.5">
                 <label htmlFor="report-reason" className="block text-sm font-medium text-neutral-800">Why are you reporting?</label>
                 <div className="relative">
                   <select
@@ -360,7 +360,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
                     {status === "loading" ? "Sending…" : "Send report"}
                   </button>
                 </div>
-              </div>
+              </fieldset>
             )}
           </div>
         </>,

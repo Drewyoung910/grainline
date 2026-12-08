@@ -5,12 +5,24 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { messageInboxReturnPath } from "../src/lib/messageInboxNavigation.ts";
 import { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH, hasUsefulCustomOrderDescription } from "../src/lib/customOrderRequestInput.ts";
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
+import { parseMoneyInputToCents } from "../src/lib/money.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_FEEDBACK_BASELINE_ROOT || process.cwd(), file);
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
 const nodes = (tree) => !tree || typeof tree !== "object" ? [] : Array.isArray(tree)
   ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)];
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+// Native fieldsets disable their descendant controls as well as submit buttons.
+function enabledFields(tree, inherited = false) {
+  if (!tree || typeof tree !== "object") return [];
+  if (Array.isArray(tree)) return tree.flatMap((node) => enabledFields(node, inherited));
+  const disabled = inherited || tree.props?.disabled === true;
+  return [
+    ...(["input", "textarea", "select"].includes(tree.type) && !disabled ? [tree] : []),
+    ...enabledFields(tree.props?.children, tree.type === "fieldset" ? disabled : inherited),
+  ];
+}
 
 function hooks() {
   const slots = [];
@@ -197,6 +209,28 @@ test("unconfirmed report responses preserve the draft rather than thanking the u
   assert.match(nodes(tree).find((node) => node.props?.role === "alert").props.children, /Couldn't confirm/);
 });
 
+test("a pending report locks its submitted fields and restores them unchanged after refusal", async (t) => {
+  let resolve;
+  const pending = new Promise((done) => { resolve = done; });
+  const f = blockFixture(t, () => pending);
+  nodes(f.render()).find((node) => node.props?.children === "Report Fixture maker").props.onClick();
+  nodes(f.render()).find((node) => node.type === "select").props.onChange({ target: { value: "OTHER" } });
+  nodes(f.render()).find((node) => node.type === "textarea").props.onChange({ target: { value: "Fixture report details" } });
+  const sending = nodes(f.render()).find((node) => node.props?.children === "Send report").props.onClick();
+  const activeFields = enabledFields(f.render()).length;
+  const submitted = JSON.parse(f.requests[0].body);
+  resolve({ ok: false, json: async () => ({ error: "Fixture refusal" }) });
+  await sending;
+  const tree = f.render();
+  assert.equal(activeFields, 0, "success must not discard report edits made during sending");
+  assert.deepEqual(submitted, { reason: "OTHER", details: "Fixture report details" });
+  assert.equal(enabledFields(tree).length, 2);
+  assert.equal(nodes(tree).find((node) => node.type === "select").props.value, "OTHER");
+  assert.equal(nodes(tree).find((node) => node.type === "textarea").props.value, "Fixture report details");
+  assert.equal(nodes(tree).some((node) => node.props?.role === "status"), false);
+  assert.deepEqual(f.toasts, []);
+});
+
 for (const operation of ["block", "report"]) {
   test(`${operation} shows retry-aware text from an actual 429 response without announcing success`, async (t) => {
     const f = blockFixture(t, () => new Response("Too many requests", {
@@ -223,7 +257,7 @@ function customRequestFixture(t, response, inboxReturnPath) {
   t.after(() => Object.assign(globalThis, originals));
   globalThis.window = { confirm: () => true };
   globalThis.document = { body: {} };
-  const fields = { description: "A small white oak table for the hallway", timeline: "no_rush" };
+  const fields = { description: "A small white oak table for the hallway", dimensions: "24 by 12 inches", budget: "250", timeline: "no_rush" };
   globalThis.FormData = class { get(name) { return fields[name] ?? ""; } };
   const requests = [];
   globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(); };
@@ -233,6 +267,7 @@ function customRequestFixture(t, response, inboxReturnPath) {
     react: h.react, "react/jsx-runtime": jsx, "react-dom": { createPortal: (tree) => tree },
     "@/lib/dialogFocus": { useDialogFocus() {}, useBodyScrollLock() {} },
     "@/lib/customOrderRequestInput": { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH, hasUsefulCustomOrderDescription },
+    "@/lib/money": { parseMoneyInputToCents },
     "@/lib/messageInboxNavigation": { messageInboxReturnPath },
     "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href) }) },
   }).default;
@@ -260,6 +295,30 @@ test("custom requests reject duplicate submits before the pending render and ret
   await Promise.all([first, second]);
   assert.equal(nodes(f.render()).find((node) => node.type === "textarea").props.value, f.description);
   assert.match(nodes(f.render()).find((node) => node.props?.role === "alert").props.children, /Temporarily unavailable/);
+  assert.deepEqual(f.navigations, []);
+});
+
+test("a pending custom request locks fields without dropping its submitted form values", async (t) => {
+  let resolve;
+  const pending = new Promise((done) => { resolve = done; });
+  const f = customRequestFixture(t, () => pending);
+  const sending = f.submit();
+  const tree = f.render();
+  const activeFields = enabledFields(tree).length;
+  const submitted = JSON.parse(f.requests[0].body);
+  const pendingStatus = nodes(tree).find((node) => node.props?.role === "status");
+  resolve({ ok: false, json: async () => ({ error: "Fixture refusal" }) });
+  await sending;
+  const restored = f.render();
+  assert.equal(activeFields, 0, "success must not discard custom-request edits made during sending");
+  assert.deepEqual(submitted, {
+    sellerUserId: "fixture-maker", description: f.description,
+    dimensions: "24 by 12 inches", budget: "250", timeline: "no_rush",
+  });
+  assert.match(pendingStatus.props.children, /Sending your custom order request/);
+  assert.equal(enabledFields(restored).length, 4);
+  assert.equal(nodes(restored).find((node) => node.type === "textarea").props.value, f.description);
+  assert.equal(nodes(restored).some((node) => node.props?.children === "Request sent"), false);
   assert.deepEqual(f.navigations, []);
 });
 
