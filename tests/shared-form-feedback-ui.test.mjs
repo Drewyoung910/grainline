@@ -25,6 +25,7 @@ function loadTsx(path) {
     if (specifier === "@/components/icons") return loadTsx("src/components/icons/index.tsx");
     if (specifier === "@/components/Toast") return { emitToast: () => {} };
     if (specifier === "@/hooks/useUnsavedChangesGuard") return loadTsx("src/hooks/useUnsavedChangesGuard.ts");
+    if (specifier === "@/lib/formDraftChange") return loadTsx("src/lib/formDraftChange.ts");
     if (specifier === "next/link") {
       return { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) };
     }
@@ -114,7 +115,14 @@ test("unsaved-change guard covers browser Back through one shared hook", () => {
   assert.match(hook, /window\.history\.pushState\(\{ \.\.\.state, \[GUARD_KEY\]: true \}/);
   assert.match(hook, /window\.addEventListener\("beforeunload", onBeforeUnload\)/);
   assert.match(actionForm, /useUnsavedChangesGuard\(\{\s*enabled: warnOnUnsavedChanges/);
-  assert.match(actionForm, /armHistoryGuard\(\); \}\}/);
+  assert.match(actionForm, /function markEdited\(\) \{[\s\S]*armHistoryGuard\(\);/);
+  assert.match(actionForm, /onInput=\{markEdited\}/);
+  // Button and toolbar edits arrive as a custom event and count too.
+  assert.match(actionForm, /addEventListener\(FORM_DRAFT_CHANGE_EVENT, markEdited\)/);
+  // Links inside the form ask before leaving like any other link.
+  assert.doesNotMatch(actionForm, /ignoreLinksInside/);
+  // Staying after Back steps forward onto the existing guard entry.
+  assert.match(hook, /window\.history\.forward\(\)/);
   assert.match(commissionPage, /useUnsavedChangesGuard\(\{/);
   assert.doesNotMatch(actionForm + commissionPage, /addEventListener\("beforeunload"/);
 });

@@ -24,7 +24,8 @@ function currentUrl() {
  * cancelled. So once the form is dirty the guard pushes a copy of the current
  * history entry. Back first lands on the original entry of the same page,
  * where the guard can ask: leaving goes back for real, staying puts the copy
- * back. Call `armHistoryGuard()` whenever the form may have become dirty.
+ * back (by stepping forward onto the guard entry again). Call
+ * `armHistoryGuard()` whenever the form may have become dirty.
  * Note the guard entry sits above the page's own entry: a form that later
  * navigates with replace() overwrites it instead of stacking on top.
  */
@@ -135,7 +136,12 @@ export function useUnsavedChangesGuard({
       if (guardedUrl === null || currentUrl() !== guardedUrl) return;
       guardedUrlRef.current = null;
       if (isDirtyRef.current() && !window.confirm(messageRef.current)) {
-        armHistoryGuard();
+        // Stay: step forward onto the guard entry that is still there,
+        // rather than pushing another. Browsers may skip script-added entries
+        // nobody interacted with on a later toolbar Back, so a fresh copy
+        // could let the next Back leave without asking.
+        guardedUrlRef.current = guardedUrl;
+        window.history.forward();
         return;
       }
       if (isDirtyRef.current()) discard();

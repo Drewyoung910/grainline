@@ -142,6 +142,10 @@ export default function VariantEditor({
                       placeholder="e.g. Size, Wood Type, Finish"
                       maxLength={50}
                       required={nameMissing}
+                      // required alone accepts a name of only spaces, which
+                      // the save then drops: ask for a visible character.
+                      pattern={nameMissing ? ".*\\S.*" : undefined}
+                      title={nameMissing ? "Name this group, or remove it." : undefined}
                       aria-invalid={nameMissing || undefined}
                       aria-describedby={nameMissing ? `variant-group-${gi}-name-error` : undefined}
                       className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"

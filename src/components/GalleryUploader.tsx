@@ -2,6 +2,7 @@
 "use client";
 
 import * as React from "react";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import ImageRecropButton from "@/components/ImageRecropButton";
 import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
@@ -39,9 +40,22 @@ export default function GalleryUploader({
   useDialogFocus(altEditorOpen, altDialogRef, closeAltEditor);
   useBodyScrollLock(altEditorOpen);
 
+  // Gallery changes come from buttons and drags, not form fields, so tell
+  // the form a draft changed (it warns before leaving and keeps the edit if
+  // a save fails).
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const editUrls: typeof setUrls = (update) => {
+    setUrls(update);
+    notifyFormDraftChange(rootRef.current);
+  };
+  const editAltTexts: typeof setAltTexts = (update) => {
+    setAltTexts(update);
+    notifyFormDraftChange(rootRef.current);
+  };
+
   function updateUrlsAndAlts(nextUrls: string[], nextAlts: string[]) {
-    setUrls(nextUrls);
-    setAltTexts(nextUrls.map((_, index) => nextAlts[index] ?? ""));
+    editUrls(nextUrls);
+    editAltTexts(nextUrls.map((_, index) => nextAlts[index] ?? ""));
   }
 
   function removePhoto(index: number) {
@@ -76,12 +90,12 @@ export default function GalleryUploader({
 
   function saveAltText() {
     if (altEditingIndex == null) return;
-    setAltTexts((prev) => prev.map((value, index) => (index === altEditingIndex ? altDraft.slice(0, 240) : value)));
+    editAltTexts((prev) => prev.map((value, index) => (index === altEditingIndex ? altDraft.slice(0, 240) : value)));
     closeAltEditor();
   }
 
   return (
-    <div className="space-y-3">
+    <div ref={rootRef} className="space-y-3">
       {/* Hidden inputs for form submission */}
       <input type="hidden" name="galleryImageUrlsTouched" value="1" />
       {urls.map((url, i) => (
@@ -123,7 +137,7 @@ export default function GalleryUploader({
                     filename={`gallery-${i + 1}.jpg`}
                     label="Adjust"
                     ariaLabel={`Adjust gallery image ${i + 1}`}
-                    onCropped={(newUrl) => setUrls((prev) => prev.map((value, index) => index === i ? newUrl : value))}
+                    onCropped={(newUrl) => editUrls((prev) => prev.map((value, index) => index === i ? newUrl : value))}
                     className="rounded-md bg-white/95 px-2 py-1 text-[11px] font-medium text-neutral-900 shadow-sm ring-1 ring-neutral-200 hover:bg-white disabled:opacity-50"
                   />
                   <button
@@ -185,8 +199,8 @@ export default function GalleryUploader({
           content={{ button: ({ ready }) => (ready ? "Upload photos" : "Preparing…") }}
           onClientUploadComplete={(files) => {
             const newUrls = uploadedFileUrls(files);
-            setUrls((prev) => [...prev, ...newUrls].slice(0, maxImages));
-            setAltTexts((prev) => [...prev, ...newUrls.map(() => "")].slice(0, maxImages));
+            editUrls((prev) => [...prev, ...newUrls].slice(0, maxImages));
+            editAltTexts((prev) => [...prev, ...newUrls.map(() => "")].slice(0, maxImages));
           }}
           onUploadError={(e) => emitToast(e.message, "error")}
         />

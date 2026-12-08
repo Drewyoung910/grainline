@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import UploadButton from "@/components/R2UploadButton";
 import { BLOG_BODY_MAX_CHARS, BLOG_TYPE_LABELS, generateSlug } from "@/lib/blog";
 import MarkdownToolbar from "./MarkdownToolbar";
@@ -47,6 +48,7 @@ type Props = {
 export default function BlogPostForm({ action, isStaff, listings, submitLabel = "Save", allowArchive = false, defaultValues = {} }: Props) {
   const [title, setTitle] = React.useState(defaultValues.title ?? "");
   const [coverImageUrl, setCoverImageUrl] = React.useState(defaultValues.coverImageUrl ?? "");
+  const coverFieldRef = React.useRef<HTMLInputElement>(null);
   const [body, setBody] = React.useState(defaultValues.body ?? "");
   const [materialDisclosure, setMaterialDisclosure] = React.useState(defaultValues.materialDisclosure ?? "");
   const [excerpt, setExcerpt] = React.useState(defaultValues.excerpt ?? "");
@@ -94,14 +96,18 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
       {/* Cover image */}
       <div className="space-y-1">
         <p className="block text-sm font-medium">Cover image</p>
-        <input type="hidden" name="coverImageUrl" value={coverImageUrl} />
+        <input ref={coverFieldRef} type="hidden" name="coverImageUrl" value={coverImageUrl} />
         {coverImageUrl ? (
           <div className="relative inline-block">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={coverImageUrl} alt="Cover" className="h-40 w-64 rounded-md border border-neutral-200 object-cover" />
             <button
               type="button"
-              onClick={() => setCoverImageUrl("")}
+              onClick={(event) => {
+                // A button, not a field: tell the form its draft changed.
+                notifyFormDraftChange(event.currentTarget);
+                setCoverImageUrl("");
+              }}
               className="absolute right-1 top-1 flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs hover:bg-red-50"
               aria-label="Remove cover image"
             >
@@ -120,7 +126,10 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
             content={{ button: ({ ready }) => ready ? "Upload cover image" : "Preparing…" }}
             onClientUploadComplete={(files) => {
               const url = uploadedFileUrl(files[0]);
-              if (url) setCoverImageUrl(url);
+              if (url) {
+                setCoverImageUrl(url);
+                notifyFormDraftChange(coverFieldRef.current);
+              }
             }}
             onUploadError={(err) => emitToast(err?.message || "Cover upload failed.", "error")}
           />

@@ -153,6 +153,7 @@ describe("listing type card labels (#1250)", () => {
       "@/lib/categories": loadModule("src/lib/categories.ts"),
       "@/lib/stockMutationState": loadModule("src/lib/stockMutationState.ts"),
       "@/lib/listingFulfillmentDays": loadModule("src/lib/listingFulfillmentDays.ts"),
+      "@/lib/formDraftChange": loadModule("src/lib/formDraftChange.ts"),
     };
     const ListingTypeFields = loadModule("src/components/ListingTypeFields.tsx", fieldModules);
     const Section = loadModule("src/components/ListingTypeVariantSection.tsx", {

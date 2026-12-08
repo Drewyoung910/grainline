@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TipTapLink from "@tiptap/extension-link";
@@ -71,6 +72,8 @@ export default function MarkdownToolbar({
       const storage = editor.storage as { markdown?: { getMarkdown: () => string } };
       const md = storage.markdown?.getMarkdown() ?? "";
       onChange(md);
+      // Toolbar formatting fires no input event; tell the form it changed.
+      notifyFormDraftChange(editor.view.dom);
     },
     editorProps: {
       attributes: {
@@ -83,6 +86,20 @@ export default function MarkdownToolbar({
       },
     },
   });
+
+  function applyLink() {
+    if (!editor) return;
+    const safeUrl = normalizeSafeLink(linkUrl);
+    if (!safeUrl) {
+      toast("Enter a valid web address, email (mailto:), or internal link.", "error");
+      return;
+    }
+    // With the cursor inside an existing link (and nothing selected), widen
+    // to the whole link so Apply changes it.
+    editor.chain().focus().extendMarkRange("link").setLink({ href: safeUrl }).run();
+    setShowLinkInput(false);
+    setLinkUrl("");
+  }
 
   // Force re-render on every editor transaction so isActive() reflects current state
   const [, setTick] = useState(0);
@@ -214,22 +231,9 @@ export default function MarkdownToolbar({
           Link
         </button>
         {showLinkInput && (
-          <form
-            className="flex items-center gap-1"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const safeUrl = normalizeSafeLink(linkUrl);
-              if (!safeUrl) {
-                toast("Enter a valid web address, email (mailto:), or internal link.", "error");
-                return;
-              }
-              // With the cursor inside an existing link (and nothing
-              // selected), widen to the whole link so Apply changes it.
-              editor.chain().focus().extendMarkRange("link").setLink({ href: safeUrl }).run();
-              setShowLinkInput(false);
-              setLinkUrl("");
-            }}
-          >
+          // Not a <form>: this sits inside the post's own form, and a nested
+          // form's submit can reach the outer one instead of applying the link.
+          <div className="flex items-center gap-1" role="group" aria-label="Link">
             <label className="sr-only" htmlFor="markdown-link-url">
               Link URL
             </label>
@@ -237,11 +241,18 @@ export default function MarkdownToolbar({
               id="markdown-link-url"
               value={linkUrl}
               onChange={(event) => setLinkUrl(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                // Enter applies the link; it must not submit the post.
+                event.preventDefault();
+                if (linkUrl.trim()) applyLink();
+              }}
               placeholder="https://example.com"
               className="h-8 w-44 rounded-md border border-neutral-300 bg-white px-2 text-sm"
             />
             <button
-              type="submit"
+              type="button"
+              onClick={applyLink}
               className="h-8 rounded-md bg-[#2C1F1A] px-2 text-xs text-white hover:bg-[#3A2A24] disabled:opacity-50"
               disabled={!linkUrl.trim()}
             >
@@ -270,7 +281,7 @@ export default function MarkdownToolbar({
             >
               Cancel
             </button>
-          </form>
+          </div>
         )}
         <button
           type="button"

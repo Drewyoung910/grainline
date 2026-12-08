@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import ImageRecropButton from "@/components/ImageRecropButton";
 import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
@@ -61,6 +62,19 @@ export default function EditPhotoGrid({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [photosKey]);
 
+  // Photo changes come from buttons and drags, not form fields, so tell the
+  // form a draft changed (it warns before leaving and keeps the edit if a
+  // save fails).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const editPhotos: typeof setPhotos = (update) => {
+    setPhotos(update);
+    notifyFormDraftChange(rootRef.current);
+  };
+  const editAltTexts: typeof setAltTexts = (update) => {
+    setAltTexts(update);
+    notifyFormDraftChange(rootRef.current);
+  };
+
   function handleDragStart(e: React.DragEvent, idx: number) {
     dragItem.current = idx;
     e.dataTransfer.effectAllowed = "move";
@@ -85,28 +99,28 @@ export default function EditPhotoGrid({
     const newPhotos = [...photos];
     const [dragged] = newPhotos.splice(from, 1);
     newPhotos.splice(to, 0, dragged);
-    setPhotos(newPhotos);
+    editPhotos(newPhotos);
   }
 
   function movePhoto(from: number, to: number) {
     const newPhotos = [...photos];
     const [moved] = newPhotos.splice(from, 1);
     newPhotos.splice(to, 0, moved);
-    setPhotos(newPhotos);
+    editPhotos(newPhotos);
   }
 
   function handleDelete(idx: number) {
-    setPhotos((prev) => prev.filter((_, i) => i !== idx));
+    editPhotos((prev) => prev.filter((_, i) => i !== idx));
   }
 
   function handleReplace(idx: number, url: string) {
     const photo = photos[idx];
     if (!photo) return;
-    setPhotos((prev) => prev.map((p, i) => i === idx ? { ...p, url, originalUrl: p.originalUrl ?? p.url } : p));
+    editPhotos((prev) => prev.map((p, i) => i === idx ? { ...p, url, originalUrl: p.originalUrl ?? p.url } : p));
   }
 
   return (
-    <div className="space-y-4">
+    <div ref={rootRef} className="space-y-4">
       <input
         type="hidden"
         name="photoManifestJson"
@@ -140,7 +154,7 @@ export default function EditPhotoGrid({
               emitToast("Upload finished, but no usable photo URLs were returned.", "error");
               return;
             }
-            setPhotos((prev) => {
+            editPhotos((prev) => {
               const openSlots = Math.max(0, maxPhotos - prev.length);
               const nextUrls = urls.slice(0, openSlots);
               if (nextUrls.length < urls.length) {
@@ -301,7 +315,7 @@ export default function EditPhotoGrid({
               aria-label={`Alt text for photo ${altModalIdx + 1}`}
               value={altTexts[photos[altModalIdx].id] ?? ""}
               onChange={(e) =>
-                setAltTexts((prev) => ({
+                editAltTexts((prev) => ({
                   ...prev,
                   [photos[altModalIdx].id]: e.target.value,
                 }))

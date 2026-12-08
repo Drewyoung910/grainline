@@ -4,6 +4,7 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { emitToast } from "@/components/Toast";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { FORM_DRAFT_CHANGE_EVENT } from "@/lib/formDraftChange";
 
 export function SubmitButton({
   children,
@@ -97,14 +98,37 @@ export default function ActionForm({
   // Edits made after the last submit. A failed save must not overwrite them
   // with the older submitted values.
   const editedSinceSubmitRef = useRef(false);
+  // The draft as it stood after the latest edit. A failed save resets the
+  // form's plain fields, so this (not the older submitted values) is what
+  // comes back when the person kept editing while it was saving.
+  const latestDraftRef = useRef<Array<[string, FormDataEntryValue]> | null>(null);
   const dirtyRef = useRef(false);
 
+  // Links inside the form leave the page too, so they ask like any other.
   const { armHistoryGuard } = useUnsavedChangesGuard({
     enabled: warnOnUnsavedChanges,
     isDirty: () => dirtyRef.current,
     message: "You have unsaved changes. Leave without saving?",
-    ignoreLinksInside: formRef,
     onDiscard: () => { dirtyRef.current = false; },
+  });
+
+  function markEdited() {
+    dirtyRef.current = true;
+    editedSinceSubmitRef.current = true;
+    armHistoryGuard();
+    if (!preserveOnError) return;
+    // After the change commits (a button's React update lands after its
+    // event), record the draft.
+    window.setTimeout(() => {
+      if (formRef.current) latestDraftRef.current = Array.from(new FormData(formRef.current).entries());
+    }, 0);
+  }
+
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form) return;
+    form.addEventListener(FORM_DRAFT_CHANGE_EVENT, markEdited);
+    return () => form.removeEventListener(FORM_DRAFT_CHANGE_EVENT, markEdited);
   });
 
   useEffect(() => {
@@ -140,11 +164,14 @@ export default function ActionForm({
 
   useEffect(() => {
     if (!preserveOnError || !state?.error || !lastSubmissionRef.current || !formRef.current) return;
-    if (editedSinceSubmitRef.current) return;
+    // The latest draft when it was edited during the save, else what was sent.
+    const values = editedSinceSubmitRef.current && latestDraftRef.current
+      ? latestDraftRef.current
+      : lastSubmissionRef.current;
     const formId = formRef.current.id || id || null;
-    restoreFormValues(formRef.current, lastSubmissionRef.current);
+    restoreFormValues(formRef.current, values);
     document.dispatchEvent(new CustomEvent("actionform:error", {
-      detail: { formId, values: Object.fromEntries(lastSubmissionRef.current) },
+      detail: { formId, values: Object.fromEntries(values) },
     }));
   }, [id, preserveOnError, state]);
 
@@ -158,6 +185,7 @@ export default function ActionForm({
     editedSinceSubmitRef.current = false;
     if (!preserveOnError) return;
     lastSubmissionRef.current = Array.from(new FormData(event.currentTarget).entries());
+    latestDraftRef.current = lastSubmissionRef.current;
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLFormElement>) {
@@ -178,8 +206,8 @@ export default function ActionForm({
         id={id}
         onSubmitCapture={handleSubmitCapture}
         onKeyDown={handleKeyDown}
-        onInput={() => { dirtyRef.current = true; editedSinceSubmitRef.current = true; armHistoryGuard(); }}
-        onChange={() => { dirtyRef.current = true; editedSinceSubmitRef.current = true; armHistoryGuard(); }}
+        onInput={markEdited}
+        onChange={markEdited}
       >
         {children}
         {uploadWaitMessage && (
