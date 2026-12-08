@@ -1414,3 +1414,50 @@ Evidence SHA-256:
 Two candidate corrections, no extra stale closures; earlier totals overlap.
 Same draft807 release boundaries remain. No dependency, schema/authority change,
 full-chain rerun, browser/account write, merge, deployment or Production operation.
+
+## Shop section addresses and honest offline recovery destination
+
+P19 item9 / P46's fragment-history residual is candidate-corrected. Ordinary
+Shop/About/Policies activation records its encoded section fragment with the
+installed Next-supported native `pushState`, retaining pathname/query and
+avoiding duplicate entries for the same fragment. Existing smooth/reduced-motion
+scroll, focus handoff, modified/new-tab gestures, scroll-spy/glide settlement and
+underline/fade behavior remain. Manual reading does not write history. Two lines
+of navigation logic, no new router/hook or navigation framework.
+
+P44's offline action mismatch is also candidate-corrected: the existing root
+destination is now honestly labeled Go home instead of Try again. No retry,
+service-worker/cache/privacy or middleware behavior was added. N49's separate
+offline-install/access gate remains unresolved, not closed by a copy correction.
+
+Final **50/50 across four preflighted files**, about0.54seconds; TypeScript,
+scoped ESLint and diff checks pass. Actual tab hooks/click/scroll/settle handlers
+run with explicit DOM/clock/history ports, plus real SSR of OfflinePage. Exact-
+main08bab89 two-file archive
+`.local-proofs/main-shop-sections-08bab89.i74L0G` supplies **8 expected assertion
+failures /9 positive passes across17 controls**. Two recorded defects and their
+controls, not eight new bugs. Existing WorkshopStats range loading was already
+corrected in805; no duplicate patch or new closure of its retained-value labeling
+residual was made. Installed Next router/hash/native-history guidance was read.
+
+Actual local Next fixture with artificial shop sections verified primary and
+keyboard activation, retained query, About/Policies Back/Forward destinations
+and reading positions, direct reload to About, focus handoff and active underline
+after hydration. Native Back returned About focus; this is not a universal
+history-focus guarantee. Final browser warnings/errors empty. Ignored fixture
+needed explicit geometry because Tailwind does not scan its ignored arbitrary
+classes; app CSS was not changed. No accounts/full seller data or physical phone
+Safari. Disk guard passed at7.8GiB; owned tab/server closed, viewport unchanged.
+
+Evidence SHA-256:
+
+- `.local-proofs/shop-section-navigation-main-negative.tap`:
+  `7dfb34493f34a44dfb26b624c38b11835fe9d85b3ff7644e896f7d71503f0a8f`.
+- `.local-proofs/shop-section-navigation-final.tap`:
+  `5b0c7dd91b960bba2a37fc884839b5e231502cd0dcfdf7039c2d792867fdcae8`.
+- `.local-proofs/shop-section-navigation-native.jpg` (local artificial fixture):
+  `4121dfdbc38bfa22b3b6f7ab19fbddd449ee6702aaaf308acd34834eb886e24a`.
+
+Two candidate corrections, zero new stale closures; earlier totals overlap.
+Same draft807 release/device boundaries remain. Protected checkouts unchanged;
+no dependency, full-chain rerun, merge, deploy or Production/account operation.

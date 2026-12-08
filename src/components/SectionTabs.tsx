@@ -123,9 +123,11 @@ export default function SectionTabs({
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     spyPausedUntilRef.current = Date.now() + (reduceMotion ? 0 : 900);
     setActiveId(id);
+    const hash = `#${encodeURIComponent(id)}`;
+    if (window.location.hash !== hash) window.history.pushState(null, "", hash);
     target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
-    // Move keyboard and screen-reader position into the section too. (The
-    // URL hash is left alone: updating it re-syncs Next's router state.)
+    // Move keyboard and screen-reader position into the section too. Native
+    // history records the fragment without a second navigation/scroll.
     target.focus({ preventScroll: true });
   };
 
