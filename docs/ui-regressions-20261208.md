@@ -640,3 +640,50 @@ explicit ports, not live App Router navigation or physical Safari acceptance.
 No real account, request, payment, message or provider action was performed.
 This follow-up still requires its own release acceptance; it is not part of
 PR805's already-green exact-head checks and has not been merged or deployed.
+
+## Blog search request follow-through — separate candidate, not live
+
+Branch `codex/search-suggestion-followthrough-20261208` starts at PR806's
+unchanged head `048edcb13ccea17fd533cec19c93fd80dd3c5528`. PR805 and PR806 are
+not edited by this pass. This closes the source-level Blog stale-selection
+residual from the site audit P27 item 2; it does not add another item to the
+original 38-report accounting.
+
+- Rendered suggestions belong to the current normalized query. Typing a new
+  query removes the old selectable rows before its debounce; a same-page URL
+  change retires the old result as well. Pointer selection and ArrowDown/Enter
+  cannot choose the previous query's story.
+- Clear cancels queued and in-flight suggestions before navigation commits.
+  Refocusing an interrupted query retries it; a completed matching query is
+  reused. ArrowUp/Down can reverse the dropdown's closing animation instead of
+  letting its old close timer discard that explicit reopening.
+- Non-success responses are not accepted as results. Popular-topic failures
+  retain the local fallback and remain retryable; repeated focus coalesces an
+  outstanding topics request.
+- Modified navigation keys retain native browser/text-selection behavior. Plain
+  keyboard/pointer selection, IME handling and blog-type-preserving topic
+  navigation remain covered. No styling redesign or new search/state framework.
+
+Final batch: **101/101 tests across six related files pass**, including 23
+actual-component handler/effect controls. Against the unchanged deployed-source
+Blog component, those 23 controls produce **16 expected failures and seven
+positive passes**. These are overlapping scenarios in four bounded interaction
+classes, not 16 independent bugs. TypeScript, changed-file ESLint and diff checks
+pass. TypeScript initially encountered this reused checkout's obsolete generated
+dev-route validator, referring to the old dashboard listing path. That cache was
+preserved at `.local-proofs/blog-search/stale-next-dev-types`, and installed
+Next16.4.6 `next typegen` regenerated current route types without a build or an
+application-source workaround. No source configuration changed.
+
+Retained ignored transcripts in this checkout:
+
+- `.local-proofs/blog-search-final.tap`, SHA-256
+  `e97816356d443793f568f2dbcffa3823308b81686350e58e58cdce1e2fc39607`.
+- `.local-proofs/blog-search-negative.tap`, SHA-256
+  `b6020863029a489b6052fa87d13d2abfdcea0afdd340e273d5222df24733f05d`.
+
+The tests execute the actual component with controlled React hooks, timers,
+fetch responses and router ports, not live App Router/browser E2E or private
+account acceptance. No full test/build/CI chain, account, message, payment,
+provider, database migration or Production deployment was run. This follow-up
+needs its own exact-head release acceptance; parent CI is not inherited.
