@@ -1,25 +1,38 @@
 // src/components/CoverLightbox.tsx
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { usePhotoViewerMotion } from "@/lib/usePhotoViewerMotion";
 
-export default function CoverLightbox({
-  src,
-  alt,
-  className,
-}: {
+type Props = {
   src: string;
   alt: string;
   className?: string;
-}) {
+};
+
+// A replacement photo starts a fresh viewer instead of inheriting the old
+// URL's failure/open state and in-flight image callbacks.
+export default function CoverLightbox(props: Props) {
+  return <CoverLightboxView key={props.src} {...props} />;
+}
+
+function CoverLightboxView({ src, alt, className }: Props) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   const photoRef = useRef<HTMLImageElement>(null);
+  const coverImageRef = useRef<HTMLImageElement>(null);
   const coverRef = useRef<HTMLButtonElement>(null);
+  // A server-rendered image can fail before React attaches onError.
+  useEffect(() => {
+    const image = coverImageRef.current;
+    if (image?.complete && image.naturalWidth === 0) {
+      setFailed(true);
+      setOpen(false);
+    }
+  }, []);
   const { closeViewer } = usePhotoViewerMotion({
     open,
     photoRef,
@@ -54,7 +67,7 @@ export default function CoverLightbox({
         aria-label="Expand image"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt={alt} className={className} onError={handleFailed} />
+        <img ref={coverImageRef} src={src} alt={alt} className={className} onError={handleFailed} />
       </button>
 
       {open && (

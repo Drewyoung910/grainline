@@ -147,6 +147,11 @@ the original PR #804 implementation inventory as closure of those reports.
   cache writes and supplies the existing P21 item 9 surfaces with failure-aware
   media/initials. Its 185-check focused batch and current-main negative are in
   the queue; these are candidate corrections, not fresh served-CDN acceptance.
+  Its later P50/cover follow-through makes same-article comment notifications
+  request their bounded target and resets failed/open covers on URL replacement,
+  including cached/early thumbnail failure. A 133-check batch plus bounded native
+  Next acceptance passes. Actual comment policy, competing overlays and final
+  release/device gates are not claimed by that fixture.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

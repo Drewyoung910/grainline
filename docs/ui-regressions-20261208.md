@@ -910,3 +910,59 @@ only map-card focus/action styling in these touched discovery files, not the
 request/media mechanisms reproduced here. This remains draft PR807, not live.
 Own final-head release checks, physical Safari, message database-release
 authority, private attachments and actual checkout lifecycle remain separate.
+
+## Comment destinations and cover replacement — candidate follow-through
+
+The existing P50 same-article comment-notification residual is corrected at the
+shared destination boundary. `safeNotificationPath` retains its same-origin /
+scheme/backslash refusals and, only for a single-article Blog route plus a valid
+`#comment-<id>`, supplies the existing bounded `comment` query. Other parameters
+and the fragment remain. Both the Bell and notifications page already consume
+this helper, so stored hash-only notifications also recover without rewriting
+rows, intercepting global history or fetching every comment. Ordinary/invalid
+anchors and unrelated routes keep their behavior.
+
+The notification authority derives canonical links from source evidence; the
+old application `link` argument is not the governing stored destination. No
+producer, service function, sealed SQL, target visibility rule or read receipt
+was changed. The existing Blog query still decides what is permitted/reachable.
+
+The existing cover failure/replacement class is corrected by keying the inner
+viewer to its source URL. Replacing a photo retires its failed/open state and
+callbacks; same-source metadata updates preserve an open viewer. A native end
+check found a complete zero-width thumbnail still exposed as Expand. The source
+had no post-hydration cached/early-failure check; that check now retires the bad
+cover without mistaking an unfinished image for failure. The precise failed
+resource/event timing was not independently instrumented. No new viewer system,
+animation or global overlay ownership policy was introduced.
+
+Final current-main negative: **8 expected failures / 5 positive passes in 13
+controls**. The actual Bell handler executes with an already-read notification
+and no receipt write. The actual cover handlers and keyed lifecycle run with
+explicit React/motion/scroll-lock ports. These are two existing failure classes,
+not eight new findings. Final affected batch: **133/133 checks across ten files**;
+TypeScript, changed-file lint and diff checks pass. Overlapping earlier totals
+are not additive coverage. No full test/build/database/CI chain was rerun.
+
+Actual local Next16.4.6/React acceptance reproduced the legacy hash-only address
+with the artificial target absent, then the corrected query+fragment loaded
+that target. Final-source cover acceptance showed a settled failed placeholder,
+then a loaded replacement (natural width 480), then an open viewer retiring on
+another source replacement. The query responder is artificial, not the real
+comment-authority/visibility query; no live account or notification was used.
+Owned tab16 and server were explicitly closed/stopped, port8788 is clear and no
+viewport override or user-tab change was made. Native observation record is
+`.local-proofs/discovery-navigation-native.json` (manual, not automated E2E).
+
+Ignored proofs:
+
+- `.local-proofs/discovery-navigation-main-final-negative.tap`, SHA-256
+  `324094ec643ec1ef46e9d0102c6f38dc18e82b12a4ab2184e2a06c2b739efec6`.
+- `.local-proofs/discovery-navigation-final-complete.tap`, SHA-256
+  `234149ff06e3a17ef1088a3bcbd20f46d991ac1bf1eca92ffa2a68683feb27c0`.
+- `.local-proofs/discovery-navigation-native.jpg`, SHA-256
+  `a474a6f1973b66a66e52c5ab938bb26712632e17cbf8f59f46dd32768a1bbed5`.
+
+Same draft PR807; exact-head required/auxiliary CI and deployment remain
+separate. This is not completion of comment policy, all overlay interactions,
+physical Safari, private attachments or the protected message database release.
