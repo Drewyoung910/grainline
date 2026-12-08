@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { usePhotoViewerMotion } from "@/lib/usePhotoViewerMotion";
+import { useToast } from "@/components/Toast";
 
 type Props = {
   src: string;
@@ -21,6 +22,7 @@ function CoverLightboxView({ src, alt, className }: Props) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const { toast } = useToast();
 
   const photoRef = useRef<HTMLImageElement>(null);
   const coverImageRef = useRef<HTMLImageElement>(null);
@@ -43,10 +45,14 @@ function CoverLightboxView({ src, alt, className }: Props) {
   useDialogFocus(open, dialogRef, closeViewer);
   useBodyScrollLock(open);
 
-  // Closing as well, so a failed photo can't leave the page scroll-locked.
+  // Only the inline image owns the page-cover fallback.
   const handleFailed = () => {
     setFailed(true);
     setOpen(false);
+  };
+  const handleExpandedFailed = () => {
+    setOpen(false);
+    toast("Couldn’t open this image. Please try again.", "error");
   };
 
   if (failed) {
@@ -89,7 +95,7 @@ function CoverLightboxView({ src, alt, className }: Props) {
           </button>
           <div onClick={(e) => e.stopPropagation()} className="max-w-5xl max-h-[90dvh] mx-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img ref={photoRef} src={src} alt={alt} className="max-w-full max-h-[90dvh] object-contain" onError={handleFailed} />
+            <img ref={photoRef} src={src} alt={alt} className="max-w-full max-h-[90dvh] object-contain" onError={handleExpandedFailed} />
           </div>
         </div>
       )}

@@ -1103,3 +1103,45 @@ was not part of those executed totals. The TAP passing counts were accurate;
 the file counts above and PR description are corrected. The current batch
 preflights all eleven paths. No old full chain was rerun for that bookkeeping.
 Same draft807 and its own release gates; not live or full-site audit closure.
+
+## Public Blog cover and author-page recovery
+
+P20 item11's remaining surface distinction is corrected: failure of an expanded
+cover closes/releases that viewer and uses the existing error toast, but does
+not remove its working inline cover. Expand remains available for deliberate
+retry. Inline failure still owns the existing fallback and unlock behavior;
+P84's keyed URL replacement/cached-failure corrections are retained. Its old
+test explicitly preserved the destructive expanded-failure behavior; that
+expectation is now corrected, not counted as prior closure of this residual.
+No new viewer state machine, retry loop, motion or global overlay policy.
+
+P20 item13's author-pagination mismatch is corrected. Metadata and content use
+one request-memoized public count/visibility context; count and slice retain the
+same visibility cutoff. Titles, share URLs and canonical metadata identify the
+actual last page. Out-of-range requests temporarily redirect before reading a
+misleading slice, since the author's page count may grow. A stale author slug
+and out-of-range page resolve in one hop. Ordinary renamed slugs retain their
+permanent redirect; blocked page viewers still stop before count or redirects.
+Zero-public-post authors retain page not-found and get non-indexable metadata.
+Eligibility, viewer/block rules, selected fields and deterministic ordering are
+unchanged. No database schema, author authority or saved-post mutation.
+
+Final selected current-main controls: **6 expected failures / 6 positive passes
+in 12 cases**. Final batch: **147/147 across eleven preflighted files**, about
+0.59seconds; TypeScript, scoped ESLint and diff checks pass. Actual component
+state/handlers and async metadata/page execute with explicit React/memoization,
+auth/DB/projection, toast, focus/motion/lock and redirect ports. This is not
+native browser focus/scroll restoration, actual React server-cache integration,
+database-policy or live CDN acceptance. Earlier totals overlap.
+
+Evidence SHA-256:
+
+- `.local-proofs/blog-recovery-main-final-negative.tap`:
+  `4af0e06776d8e447525a8e0861230f74b65d96f905e061fe460a1c12db6b3810`.
+- `.local-proofs/blog-recovery-final.tap`:
+  `e71cf5a6c338b6106aaf909ba28e998af9fd91bdbe439eb51a63ff0deb056e92`.
+
+Two existing classes corrected as candidates, not six new bugs. Competing
+overlays, physical Safari, protected message release/private attachments and
+real checkout remain separate. No broad suite/build/CI/PG run, new dependency,
+browser/account/provider mutation, merge or deployment.

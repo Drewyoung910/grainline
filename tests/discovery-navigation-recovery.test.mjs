@@ -65,6 +65,7 @@ test("the actual Bell click handler requests an unloaded same-article comment be
 function coverFixture(initial = "https://images.example/first.jpg", imageStatus = null) {
   let frame = { slots: [], active: true }, cursor = 0, dirty = false, tree, key, locks = 0;
   const effects = [];
+  const toasts = [];
   let props = { src: initial, alt: "Workshop", className: "w-full h-64" };
   const same = (a, b) => a && b && a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
   const hooks = {
@@ -90,6 +91,7 @@ function coverFixture(initial = "https://images.example/first.jpg", imageStatus 
   const retire = () => { frame.active = false; for (const slot of frame.slots) slot?.cleanup?.(); };
   const Cover = loadWithStubs(source("src/components/CoverLightbox.tsx"), {
     react: hooks, "react/jsx-runtime": jsx,
+    "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
     "@/lib/dialogFocus": { useDialogFocus() {}, useBodyScrollLock(open) {
       hooks.useEffect(() => { if (!open) return; locks += 1; return () => { locks -= 1; }; }, [open]);
     } },
@@ -116,7 +118,7 @@ function coverFixture(initial = "https://images.example/first.jpg", imageStatus 
   }
   render();
   return {
-    render, tree: () => tree, close: retire, locks: () => locks,
+    render, tree: () => tree, close: retire, locks: () => locks, toasts,
     change(src, alt = props.alt) { props = { ...props, src, alt }; render(); },
     image: () => nodes(tree).find(node => node.type === "img"),
     open() { nodes(tree).find(node => node.props?.["aria-label"] === "Expand image").props.onClick(); render(); },
@@ -144,10 +146,20 @@ test("same-source metadata updates preserve an open viewer and ordinary close st
   nodes(f.tree()).find(node => node.props?.["aria-label"] === "Close").props.onClick(); f.render();
   assert.equal(f.dialog(), undefined); assert.equal(f.locks(), 0);
 });
-test("cover failures still close the viewer and use its existing fallback", t => {
+test("inline cover failures still close the viewer and use its existing fallback", t => {
+  const f = coverFixture(); t.after(f.close); f.open();
+  f.image().props.onError(); f.render();
+  assert.equal(f.dialog(), undefined); assert.equal(f.locks(), 0); assert.match(f.tree().props.className, /bg-gradient/u);
+});
+test("expanded failure preserves the working cover, releases the viewer and permits an ordinary retry", t => {
   const f = coverFixture(); t.after(f.close); f.open();
   nodes(f.dialog()).find(node => node.type === "img").props.onError(); f.render();
-  assert.equal(f.dialog(), undefined); assert.equal(f.locks(), 0); assert.match(f.tree().props.className, /bg-gradient/u);
+  assert.equal(f.dialog(), undefined); assert.equal(f.locks(), 0);
+  assert.equal(f.image()?.props.src, "https://images.example/first.jpg");
+  assert.deepEqual(f.toasts, [["Couldn’t open this image. Please try again.", "error"]]);
+  f.open(); assert.ok(f.dialog()); assert.equal(f.locks(), 1); assert.equal(f.toasts.length, 1);
+  nodes(f.tree()).find(node => node.props?.["aria-label"] === "Close").props.onClick(); f.render();
+  assert.equal(f.locks(), 0);
 });
 test("a cover that failed before hydration becomes its fallback and still accepts a replacement", t => {
   const f = coverFixture("https://images.example/cached-error.jpg", { complete: true, naturalWidth: 0 });

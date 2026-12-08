@@ -165,6 +165,11 @@ the original PR #804 implementation inventory as closure of those reports.
   exact and unsupported saved criteria get explicit feedback, not rounding or a
   schema expansion. This candidate capability boundary is not live release,
   database persistence, physical Safari or full-site acceptance.
+  The subsequent P20 cover/author-page follow-through preserves a working inline
+  cover when only expansion fails and aligns author metadata/redirects with the
+  real page count. Its 147-check batch is recorded in the queue. Existing public
+  eligibility/block rules are unchanged; native viewer/focus, real server-cache
+  integration and this draft's own final-head release gates remain distinct.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;
