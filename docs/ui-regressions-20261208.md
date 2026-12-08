@@ -855,3 +855,58 @@ Ignored evidence:
 Same draft PR807; exact-head CI and application release remain separate.
 No map-data projection, privacy/consent authority, credential, dependency,
 provider state, live account action, database change, merge or deployment.
+
+## Maker-card read ownership and discovery media — candidate follow-through
+
+The map-card error cache is not permanently stuck: reopening after a failed
+read already retries, and a completed successful read is reused. Those positive
+controls remain accepted. A different current-main race was reproduced: close
+an unfinished card, reopen the same pin and complete its newer read, then settle
+the retired request. An old failure deleted the new cache entry; an old success
+replaced it. Waiting on JSON after headers did not prevent that late write.
+The selected card itself already suppressed its stale state update; the shared
+cache was the missing boundary, not an always-wrong rendered card.
+
+The existing effect now aborts its read on cleanup and checks that signal before
+any cache/state mutation. Controlled reads deliberately ignore transport abort
+to prove the guard, including delayed bodies. Replies must match the requested
+maker ID. There is no new request registry, cache, retry loop or data service;
+ordinary success reuse, failed-read reopening and Workshop alternatives remain.
+
+The earlier site audit P21 item 9 discovery-media gap is also corrected at its
+named surfaces: map cover/avatar, metro maker cover/avatar, Similar Makers avatar
+and homepage featured-maker avatars. The adjacent homepage author avatar uses
+the same recovery. Reuse `MediaImage`, with one optional `fallbackContent` prop
+for existing avatar initials; its omitted-prop behavior is unchanged. Preserve
+current geometry/colors and existing HTTPS filtering in map cards. No separate
+avatar framework, media storage change, upload path or account data collection.
+
+Actual components/pages run with artificial public projection, fetch, React
+commit and image-event ports. The actual `MediaImage` error handler renders its
+fallback and resets on a changed URL. This proves handler/composition behavior,
+not a real CDN outage, pixel layout or full signed-in browser coverage.
+The final current-main negative produces **12 expected failures and three
+positive passes across 15 controls**. Counterexamples overlap request ownership,
+response identity and the existing media-recovery class; they are not 12 new
+independent bugs. The optional-content control is a new helper capability, not
+an allegation that older callers lost their initials without a failed image.
+
+The final affected/adjacent batch passes **185/185 checks across 12 files**;
+TypeScript, changed-file ESLint and diff checks pass. Earlier overlapping totals
+are not additive coverage. A page-fixture author-presentation port was aligned
+to its actual `{name,imageUrl}` contract before the final full negative; no
+application data contract was changed to accommodate the fixture. No broad
+test/build/PostgreSQL chain or CI rerun was needed.
+
+Ignored proofs:
+
+- `.local-proofs/maker-discovery-main-final-negative.tap`, SHA-256
+  `1478f744e0c3251207fdd5d52235910a6a882a95f88d5aee229b598c125e6f2a`.
+- `.local-proofs/maker-discovery-final.tap`, SHA-256
+  `e560a5fff507c3a1b8d9b82abe5300ee581ef22173ff82d7b9489e1f93a6db70`.
+
+The main-target comparison still uses `08bab89...`; the preceding draft changed
+only map-card focus/action styling in these touched discovery files, not the
+request/media mechanisms reproduced here. This remains draft PR807, not live.
+Own final-head release checks, physical Safari, message database-release
+authority, private attachments and actual checkout lifecycle remain separate.

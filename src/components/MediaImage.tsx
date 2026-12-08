@@ -6,6 +6,7 @@ type Props = Omit<React.ImgHTMLAttributes<HTMLImageElement>, "src"> & {
   src?: string | null;
   fallbackSrc?: string | null;
   fallbackClassName?: string;
+  fallbackContent?: React.ReactNode;
   ref?: React.Ref<HTMLImageElement | null>;
 };
 
@@ -15,6 +16,7 @@ export default function MediaImage({
   alt,
   className,
   fallbackClassName,
+  fallbackContent,
   onError,
   ref,
   ...props
@@ -52,7 +54,9 @@ export default function MediaImage({
       <div
         aria-hidden="true"
         className={fallbackClassName ?? className}
-      />
+      >
+        {fallbackContent}
+      </div>
     );
   }
 

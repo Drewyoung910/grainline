@@ -143,6 +143,10 @@ the original PR #804 implementation inventory as closure of those reports.
   lifecycle, truthful fallback copy and deliberate Retry, with 23 actual-source
   controls in a 250-check focused batch. Live style-provider/GPU/device behavior
   and this draft's own final-head release acceptance remain distinct.
+  The subsequent maker-card/discovery-media follow-through retires closed-card
+  cache writes and supplies the existing P21 item 9 surfaces with failure-aware
+  media/initials. Its 185-check focused batch and current-main negative are in
+  the queue; these are candidate corrections, not fresh served-CDN acceptance.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

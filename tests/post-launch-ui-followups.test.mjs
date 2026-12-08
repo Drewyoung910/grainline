@@ -661,7 +661,7 @@ describe("post-launch UI follow-ups", () => {
     assert.match(makerCard, /tabIndex=\{-1\}/);
     assert.match(makerCard, /safeHttpsUrl\(loaded\?\.photoUrl\)/);
     assert.match(makerCard, /safeHttpsUrl\(loaded\?\.avatarUrl\)/);
-    assert.match(makerCard, /fetch\(`\/api\/seller\/\$\{encodeURIComponent\(sellerId\)\}\/map-card`\)/);
+    assert.match(makerCard, /fetch\(`\/api\/seller\/\$\{encodeURIComponent\(sellerId\)\}\/map-card`, \{ signal: controller\.signal \}\)/);
     assert.match(makerCard, /aria-label="Close maker details"/);
     assert.match(makerCard, /bg-\[#F7F5F0\]/);
     assert.match(makerCard, /border-\[#F7F5F0\]/);
