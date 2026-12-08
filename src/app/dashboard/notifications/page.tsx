@@ -78,17 +78,20 @@ function typeIcon(type: NotificationType) {
   }
 }
 
-async function markAllRead() {
+// Says whether the write ran (it can touch zero rows when another tab already
+// read them; that still counts), so the button broadcasts only real changes.
+async function markAllRead(): Promise<{ ok: boolean; error?: string }> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to mark notifications read." };
   const { success } = await safeRateLimit(markReadRatelimit, userId);
-  if (!success) return;
+  if (!success) return { ok: false, error: "Too many requests. Try again in a moment." };
   const me = await userClerkGate(prisma, userId);
-  if (!me) return;
-  if (me.banned || me.deletedAt) return;
+  if (!me) return { ok: false, error: "This account can't update notifications." };
+  if (me.banned || me.deletedAt) return { ok: false, error: "This account can't update notifications." };
   await markOwnerNotificationsRead(me.id);
   revalidatePath("/dashboard/notifications");
+  return { ok: true };
 }
 
 export default async function NotificationsPage({
