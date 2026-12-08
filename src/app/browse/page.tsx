@@ -30,6 +30,7 @@ import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import { normalizeDisplayNameForLookup } from "@/lib/sanitize";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
+import { browsePriceRangeError } from "@/lib/browsePriceInput";
 import {
   firstSearchParams,
   normalizeSearchQueryParameter,
@@ -262,12 +263,12 @@ async function BrowseContent({
 
   const minCents = parseMoneyInputToCents(min);
   const maxCents = parseMoneyInputToCents(max);
-  const boundedMinCents = minCents !== null && minCents >= 0
-    ? Math.min(minCents, 50_000_000)
-    : undefined;
-  const boundedMaxCents = maxCents !== null && maxCents >= 0
-    ? Math.min(maxCents, 50_000_000)
-    : undefined;
+  const priceError = browsePriceRangeError(min, max)
+    ?? ((min !== "" && minCents === null) || (max !== "" && maxCents === null)
+      ? "Use plain price amounts like 1250 or 49.99, then apply your price filters."
+      : null);
+  const boundedMinCents = minCents ?? undefined;
+  const boundedMaxCents = maxCents ?? undefined;
 
   // Partial tag matches use cached popular tags instead of per-request unnest.
   let partialTagMatches: string[] = [];
@@ -308,7 +309,7 @@ async function BrowseContent({
   };
 
 
-  const invalidPriceRange = hasInvalidPublicCatalogPriceRange(
+  const invalidPriceRange = Boolean(priceError) || hasInvalidPublicCatalogPriceRange(
     boundedMinCents,
     boundedMaxCents,
   );
@@ -405,7 +406,9 @@ async function BrowseContent({
   const appliedMaxLabel = boundedMaxCents !== undefined
     ? formatCurrencyCents(boundedMaxCents, DEFAULT_CURRENCY)
     : null;
-  const priceChipLabel = appliedMinLabel && appliedMaxLabel
+  const priceChipLabel = priceError
+    ? "Price needs adjustment"
+    : appliedMinLabel && appliedMaxLabel
     ? `${appliedMinLabel}–${appliedMaxLabel}`
     : appliedMinLabel
       ? `${appliedMinLabel} and up`
@@ -486,10 +489,10 @@ async function BrowseContent({
           <div className="flex-1 min-w-0 space-y-8">
             <div className="space-y-2">
               <h1 className="font-display text-2xl font-semibold">
-                {q ? `No pieces found for "${q}"` : "No pieces found"}
+                {priceError ? "Adjust your price filters" : q ? `No pieces found for "${q}"` : "No pieces found"}
               </h1>
-              <p className="text-neutral-500 text-sm">
-                Try broadening your search or browse all makers.
+              <p role={priceError ? "alert" : undefined} className="text-neutral-500 text-sm">
+                {priceError ?? "Try broadening your search or browse all makers."}
               </p>
             </div>
 

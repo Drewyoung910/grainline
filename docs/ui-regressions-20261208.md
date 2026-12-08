@@ -983,7 +983,7 @@ contracts are unchanged. No POST abort, automatic replay or rollback claim.
 
 Final current-main negative at `08bab89f...`: **10 expected failures / 8 positive
 passes in 18 actual-component controls**. Final affected batch: **88/88 checks
-across five files**, plus TypeScript, changed-file ESLint and diff checks. These
+across four files**, plus TypeScript, changed-file ESLint and diff checks. These
 overlap earlier totals. An initial positive fixture incorrectly expected a
 ships-within value for MADE_TO_ORDER; it was corrected to the existing IN_STOCK
 contract, with a separate MADE_TO_ORDER omission control. Application payload
@@ -1037,7 +1037,7 @@ auth recovery, retry and request ownership are unchanged. Server validation is
 still authoritative; this is not a new security boundary.
 
 Final current-main controls: **18 expected assertion failures and 3 positive
-passes in 21 cases**. Final affected batch: **146/146 checks across seven files**,
+passes in 21 cases**. Final affected batch: **146/146 checks across six files**,
 about1.78seconds; TypeScript, changed-file ESLint and diff checks pass. Actual
 component/handler/effect and serializer execution uses explicit React, Next,
 form-data and HTTP ports. Not native-browser or saved-row persistence evidence.
@@ -1062,3 +1062,44 @@ unsupported values rather than rewriting their meaning. Full domain closure
 requires the visible URL, applied query and saved representation to agree under
 an explicit canonicalization/preservation policy; no schema/migration was added
 just for this UI correction. Same draft807, not deployed or full audit closure.
+
+## Linked price state — server follow-through
+
+The preceding direct-URL price-clamp residual is corrected in the actual Browse
+server component. Prices outside the existing shared domain, reversed ranges,
+invalid syntax and values the URL price parser cannot read no longer execute a
+clamped or broadened filtered query. They retain the original address/fields,
+show **Adjust your price filters** with the specific explanation, and offer a
+removable **Price needs adjustment** chip. Existing desktop/mobile controls,
+other active filters and clearly labeled featured fallback remain available.
+No redirect, URL rewrite or new error-layout system.
+
+Supported prices run and display their exact cents, including zero, open-ended
+bounds and $100,000. Valid decimal rating/radius criteria remain exact; this
+patch does not round or weaken the catalog authority to fit saved Int fields.
+Saving unsupported decimal criteria retains P86's explicit compatibility error.
+Supporting decimal saved searches would require a separate schema contract, not
+a hidden conversion. P21 item4's misleading price execution and generic save
+failure are candidate-corrected under this explicit capability boundary.
+
+Actual-page current-main controls: **7 expected assertion failures / 6 positive
+passes in 13 cases**. The affected final batch passes **183/183 across 11 verified
+files**, about2.21seconds; TypeScript, scoped ESLint and diff checks pass. Actual
+async server content, parser, range validation and rendered branches execute
+with explicit auth/catalog/projection/JSX ports. No database, real saved-row,
+native-browser or device acceptance is inferred. Public catalog authority and
+viewer identity are unchanged; no monetary mutation or schema migration.
+
+Evidence SHA-256:
+
+- `.local-proofs/browse-linked-price-main-negative.tap`:
+  `d753356973705839bdeaea45dd0868377b2fe43ac377fe8d1e6207751d16fa7f`.
+- `.local-proofs/browse-linked-price-final.tap`:
+  `2e1169be80c34e359d734894140de0c201d1fa47050da0c123d631b81d79034f`.
+
+Record correction: P85's 88-check batch covered four files, not five, and P86's
+146-check batch covered six, not seven. A nonexistent extra literal test path
+was not part of those executed totals. The TAP passing counts were accurate;
+the file counts above and PR description are corrected. The current batch
+preflights all eleven paths. No old full chain was rerun for that bookkeeping.
+Same draft807 and its own release gates; not live or full-site audit closure.

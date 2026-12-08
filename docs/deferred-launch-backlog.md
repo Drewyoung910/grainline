@@ -155,14 +155,16 @@ the original PR #804 implementation inventory as closure of those reports.
   Its saved-search follow-through retires responses on navigation/unmount,
   including A → B → A races and abandoned 401 redirects. Eighteen actual-source
   controls and real local Next acceptance support the fix in an 88-check batch;
-  no saved-search API/database/payload or automatic-write-retry change. This is
-  not closure of P21's separate price/decimal-filter normalization contract.
+  no saved-search API/database/payload or automatic-write-retry change.
   P21 item4 now has a scoped submission correction: desktop/mobile price bounds
   and ordering plus explicit saved-search compatibility feedback, verified by a
-  146-check focused batch. Arbitrary legacy Browse URLs still retain the server's
-  price clamp/decimal semantics. Closure requires visible URL, executed criteria
-  and saved representation to agree without silently changing the user's filter;
-  client validation alone is not full-domain or database-release acceptance.
+  146-check focused batch. The later server follow-through closes misleading
+  linked-price execution: invalid prices retain their address/fields and render
+  an adjustment state without a clamped/broadened query. Its actual-page controls
+  and 183-check batch are in the queue. Valid decimal catalog criteria remain
+  exact and unsupported saved criteria get explicit feedback, not rounding or a
+  schema expansion. This candidate capability boundary is not live release,
+  database persistence, physical Safari or full-site acceptance.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;
