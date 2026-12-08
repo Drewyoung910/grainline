@@ -109,7 +109,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
           value={qty}
           disabled={saving || pendingAttempt || !journalReady || contentPending}
           onChange={(e) => { setQty(e.target.value); setSaved(false); setError(null); }}
-          className="w-20 rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm text-right shadow-sm outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-200 disabled:bg-neutral-50 disabled:text-neutral-500"
+          className="w-20 rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm text-right shadow-sm outline-none transition-colors disabled:bg-neutral-50 disabled:text-neutral-500"
           aria-label="Stock quantity"
         />
         <button

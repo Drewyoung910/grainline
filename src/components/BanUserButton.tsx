@@ -97,10 +97,10 @@ export function BanUserButton({
             onChange={(event) => setReason(event.target.value)}
             maxLength={500}
             rows={3}
-            className={`w-full rounded border bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 ${
+            className={`w-full rounded border bg-white px-2 py-1 text-sm focus:outline-none ${
               banned
-                ? "border-green-200 focus:ring-green-200"
-                : "border-red-200 focus:ring-red-200"
+                ? "border-green-200"
+                : "border-red-200"
             }`}
           />
           <div className="flex gap-2">

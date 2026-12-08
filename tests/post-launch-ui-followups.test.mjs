@@ -538,7 +538,7 @@ describe("post-launch UI follow-ups", () => {
     );
   });
 
-  it("keeps blog comment fields on the global field-focus contract", () => {
+  it("keeps text entry on the global field-focus contract without local halos", () => {
     const globals = source("src/app/globals.css");
     const blogComment = source("src/components/BlogCommentForm.tsx");
     const messageComposer = source("src/components/MessageComposer.tsx");
@@ -552,6 +552,14 @@ describe("post-launch UI follow-ups", () => {
     assert.match(globals, /outline: 2px solid #78716c;/, "keyboard focus remains visible without espresso frames");
     assert.match(blogComment, /rounded-md border border-neutral-200 bg-white/);
     assert.doesNotMatch(blogComment, /focus:border|focus:ring/);
+    for (const path of [
+      "src/components/SellerNotesForm.tsx",
+      "src/components/InventoryQuantityControl.tsx",
+      "src/components/BanUserButton.tsx",
+      "src/app/admin/users/page.tsx",
+    ]) {
+      assert.doesNotMatch(source(path), /focus(?:-visible)?:ring/, `${path} inherits the shared quiet field border`);
+    }
     // The composer is a pill: the field is borderless and the pill shows
     // focus, like the search bars.
     assert.match(messageComposer, /focus-within:border-\[#2C1F1A\]\/28/);

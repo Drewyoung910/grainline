@@ -1964,3 +1964,26 @@ lint and diff checks pass. This includes every test directly naming this route
 and the strict User/SellerProfile query-frontier guards. Application code is
 unchanged. Evidence: `.local-proofs/p106-author-focused.tap` and
 `.local-proofs/pr807-ci-48138494485-failed.log`.
+
+## P107 — Finish the local text-field override sweep
+
+The final CSS-class sweep found four remaining text-entry halo overrides outside
+the initially reviewed field set: seller notes, inventory quantity, staff ban
+reason and admin user search. Remove only their local ring/border-focus utilities
+so they use the existing quiet global focus border. Preserve validation/context
+colors, labels, values, disabled states, request admission and all handlers.
+Checkbox/radio cues, contrast-specific lightbox controls, subtle surface borders
+and linked-feed destination highlighting are not the erroneous container frame
+and are not blanket-deleted.
+
+Extend the existing shared-focus guard to these four controls. The in-flight
+241a2af88 CI is deliberately canceled as superseded rather than spending its
+remaining full-chain time on a head that will not be merged. Require the next
+exact head's normal selected-tier and auxiliary gates; no bypass or trigger-only
+commit. No database, policy, authority, provider or payment behavior change.
+
+The grouped batch passes276/276 across18 files, including all nine shared-CSS
+consumers and relevant staff, inventory and deletion/privacy guards. Scoped lint
+and diff checks pass. Actual field changes are limited to className utilities;
+no new focus/blur handlers or state transitions. Evidence:
+`.local-proofs/p107-field-focus.tap`.
