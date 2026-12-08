@@ -63,10 +63,28 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     }, 140);
   }, []);
 
-  // Sync on navigation
+  // Closing on purpose (Escape, outside click) also cancels a request that is
+  // still on its way, so its answer can't reopen the list afterwards.
+  const dismissDropdown = React.useCallback(() => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    suggestionsAbortRef.current?.abort();
+    suggestionsRequestRef.current += 1;
+    closeDropdown();
+  }, [closeDropdown]);
+
+  // Sync on navigation. Back, Forward or a link also closes the list and
+  // drops a pending answer, so old suggestions can't sit over the new page.
+  const searchKey = searchParams.toString();
+  const lastSearchKeyRef = React.useRef(searchKey);
   React.useEffect(() => {
     setValue(searchParams.get("bq") ?? "");
-  }, [searchParams]);
+    if (lastSearchKeyRef.current === searchKey) return;
+    lastSearchKeyRef.current = searchKey;
+    dismissDropdown();
+  }, [searchParams, searchKey, dismissDropdown]);
 
   async function loadPopularTags() {
     if (popularLoaded) return;
@@ -84,12 +102,12 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   React.useEffect(() => {
     function onMouseDown(e: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        closeDropdown();
+        dismissDropdown();
       }
     }
     document.addEventListener("mousedown", onMouseDown);
     return () => document.removeEventListener("mousedown", onMouseDown);
-  }, [closeDropdown]);
+  }, [dismissDropdown]);
 
   React.useEffect(() => {
     return () => {
@@ -103,6 +121,9 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     const v = e.target.value.slice(0, MAX_BLOG_SEARCH_QUERY_LENGTH);
     const q = normalizeBlogSearchQuery(v);
     setValue(v);
+    // The visible results belong to the previous text until the new answer
+    // arrives; drop the keyboard highlight so Enter searches what's typed.
+    setActiveIndex(-1);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     suggestionsAbortRef.current?.abort();
     if (q.length < 2) {
@@ -170,6 +191,12 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   const activeOptionId = activeIndex >= 0 && options[activeIndex]
     ? `${blogSearchListboxId}-${activeIndex}`
     : undefined;
+  // Arrow keys can move the highlight past the edge of the list; keep the
+  // highlighted result in view so Enter never picks one that can't be seen.
+  React.useEffect(() => {
+    if (!activeOptionId) return;
+    document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" });
+  }, [activeOptionId]);
 
   React.useEffect(() => {
     setActiveIndex((index) => {
@@ -190,12 +217,12 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    closeDropdown();
+    dismissDropdown();
     navigate(value.trim());
   }
 
   function pick(s: BlogSuggestion) {
-    closeDropdown();
+    dismissDropdown();
     if (s.type === "post" && s.slug) {
       router.push(blogPostPath(s.slug));
     } else if (s.type === "tag" && s.tag) {
@@ -212,8 +239,9 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   }
 
   function pickTopic(tag: string) {
-    closeDropdown();
-    router.push(`/blog?bq=${encodeURIComponent(tag)}&sort=relevant`);
+    dismissDropdown();
+    // Same path as a typed search, so a chosen story type is kept.
+    navigate(tag);
   }
 
   function chooseOption(option: BlogSearchOption) {
@@ -227,7 +255,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
-      closeDropdown();
+      dismissDropdown();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       if (!open) {
@@ -255,7 +283,14 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   }
 
   return (
-    <div ref={containerRef} className="relative w-full">
+    <div
+      ref={containerRef}
+      className="relative w-full"
+      // Tabbing away closes the list, as the header search does.
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dismissDropdown();
+      }}
+    >
       <form onSubmit={handleSubmit} role="search" aria-label="Search the blog">
         <label htmlFor={`${blogSearchListboxId}-input`} className="sr-only">
           Search blog posts

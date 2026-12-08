@@ -18,6 +18,7 @@ import {
 } from "@/lib/userReportAccess";
 import { listingStaffReferenceTargets } from "@/lib/listingStaffAccess";
 import { ChevronRight } from "@/components/icons";
+import { truncateText } from "@/lib/sanitize";
 
 export const metadata: Metadata = { title: "Reports — Admin" };
 const REPORT_PAGE_SIZE = 25;
@@ -65,12 +66,13 @@ export default async function AdminReportsPage({
   const staffClient = getOrderStaffReadClient();
 
   const cursor = parseReportCursor(await searchParams);
-  const [openCount, reports, topReporters] = await Promise.all([
+  const [openCount, reportPageRows, topReporters] = await Promise.all([
     userReportStaffOpenCount(staffClient, staff.id),
+    // One extra row says whether a next page really exists.
     userReportStaffOpenPage(staffClient, {
       actorUserId: staff.id,
       cursor,
-      limit: REPORT_PAGE_SIZE,
+      limit: REPORT_PAGE_SIZE + 1,
     }),
     userReportStaffTopReporters(staffClient, {
       actorUserId: staff.id,
@@ -78,6 +80,8 @@ export default async function AdminReportsPage({
       limit: 5,
     }),
   ]);
+  const hasNextReportPage = reportPageRows.length > REPORT_PAGE_SIZE;
+  const reports = reportPageRows.slice(0, REPORT_PAGE_SIZE);
   const reportUsers = await userStaffAdminLabels(staffClient, {
     actorId: staff.id,
     userIds: reports.flatMap((report) => [report.reporterId, report.reportedId]),
@@ -101,6 +105,9 @@ export default async function AdminReportsPage({
   const reviewListingMap = new Map<string, { id: string; title: string }>();
   const reviewListingIdMap = new Map<string, string>();
   const blogCommentSlugMap = new Map<string, string>();
+  // The reported comment's own text, so staff can judge it even after the
+  // author archives the post and its public page stops opening.
+  const blogCommentContextMap = new Map<string, { body: string; postPublic: boolean }>();
   const listingPathMap = new Map<string, string>();
   const removableListingIds = new Set<string>();
   const listingReviewedAtMap = new Map<string, string>();
@@ -150,10 +157,15 @@ export default async function AdminReportsPage({
   if (blogCommentTargetIds.length > 0) {
     const comments = await prisma.blogComment.findMany({
       where: { id: { in: blogCommentTargetIds } },
-      select: { id: true, post: { select: { slug: true } } },
+      select: { id: true, body: true, post: { select: { slug: true, status: true, publishedAt: true } } },
     });
+    const now = new Date();
     for (const bc of comments) {
-      blogCommentSlugMap.set(bc.id, bc.post.slug);
+      const postPublic = bc.post.status === "PUBLISHED"
+        && bc.post.publishedAt !== null
+        && bc.post.publishedAt <= now;
+      if (postPublic) blogCommentSlugMap.set(bc.id, bc.post.slug);
+      blogCommentContextMap.set(bc.id, { body: truncateText(bc.body, 600), postPublic });
     }
   }
 
@@ -227,7 +239,7 @@ export default async function AdminReportsPage({
                         listings still open; targets known to be gone render as text. */}
                     {r.targetType === "LISTING" && (
                       listingPathMap.has(r.targetId) ? (
-                        <Link href={`${listingPathMap.get(r.targetId)}?preview=admin`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                        <Link href={`${listingPathMap.get(r.targetId)}?preview=admin`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                           View listing
                           <ChevronRight size={14} className="shrink-0" />
                         </Link>
@@ -247,7 +259,7 @@ export default async function AdminReportsPage({
                       reportUserById.get(r.reportedId)?.deletedAt ? (
                         <span className="text-xs text-neutral-500">Seller account deleted</span>
                       ) : sellerPathMap.has(r.targetId) ? (
-                        <Link href={sellerPathMap.get(r.targetId)!} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                        <Link href={sellerPathMap.get(r.targetId)!} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                           View seller
                           <ChevronRight size={14} className="shrink-0" />
                         </Link>
@@ -256,25 +268,35 @@ export default async function AdminReportsPage({
                       )
                     )}
                     {r.targetType === "MESSAGE_THREAD" && (
-                      <Link href={`/messages/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                      <Link href={`/messages/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                         View thread
                         <ChevronRight size={14} className="shrink-0" />
                       </Link>
                     )}
                     {r.targetType === "BLOG_POST" && (
-                      <Link href={`/blog/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                      <Link href={`/blog/${r.targetId}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                         View post
                         <ChevronRight size={14} className="shrink-0" />
                       </Link>
                     )}
                     {r.targetType === "REVIEW" && reviewListingMap.has(r.targetId) && (
-                      <Link href={`${publicListingPath(reviewListingMap.get(r.targetId)!.id, reviewListingMap.get(r.targetId)!.title)}?preview=admin#reviews`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                      <Link href={`${publicListingPath(reviewListingMap.get(r.targetId)!.id, reviewListingMap.get(r.targetId)!.title)}?preview=admin#reviews`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                         View review
                         <ChevronRight size={14} className="shrink-0" />
                       </Link>
                     )}
+                    {r.targetType === "BLOG_COMMENT" && blogCommentContextMap.has(r.targetId) && (
+                      <div className="w-full space-y-1">
+                        <p className="whitespace-pre-wrap break-words rounded-xl bg-[#F7F5F0] px-3 py-2 text-sm text-neutral-800">
+                          {blogCommentContextMap.get(r.targetId)!.body}
+                        </p>
+                        {!blogCommentContextMap.get(r.targetId)!.postPublic && (
+                          <p className="text-xs text-neutral-500">The post is no longer public, so it has no link to open.</p>
+                        )}
+                      </div>
+                    )}
                     {r.targetType === "BLOG_COMMENT" && blogCommentSlugMap.has(r.targetId) && (
-                      <Link href={`/blog/${blogCommentSlugMap.get(r.targetId)}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs text-blue-600 hover:underline">
+                      <Link href={`/blog/${blogCommentSlugMap.get(r.targetId)}`} target="_blank" rel="noopener noreferrer" className="group inline-flex items-center gap-1 text-xs font-medium text-[#2C1F1A] hover:underline">
                         View blog post
                         <ChevronRight size={14} className="shrink-0" />
                       </Link>
@@ -287,10 +309,12 @@ export default async function AdminReportsPage({
           </div>
         ))}
         {reports.length === 0 && (
-          <div className="card-section p-8 text-sm text-neutral-500">No open reports.</div>
+          <div className="card-section p-8 text-sm text-neutral-500">
+            {cursor ? "No more open reports past this point." : "No open reports."}
+          </div>
         )}
       </div>
-      {(cursor || reports.length === REPORT_PAGE_SIZE) && (
+      {(cursor || hasNextReportPage) && (
         <nav className="mt-6 flex flex-wrap items-center justify-end gap-2" aria-label="Report pagination">
           {cursor && (
             <Link
@@ -300,7 +324,7 @@ export default async function AdminReportsPage({
               ← Back to first
             </Link>
           )}
-          {reports.length === REPORT_PAGE_SIZE && (() => {
+          {hasNextReportPage && (() => {
             const last = reports.at(-1)!;
             const href = new URLSearchParams({
               afterCreatedAt: last.createdAt.toISOString(),

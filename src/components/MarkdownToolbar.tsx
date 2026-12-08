@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TipTapLink from "@tiptap/extension-link";
@@ -30,7 +31,10 @@ function normalizeSafeLink(raw: string): string | null {
   const candidate = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
   try {
     const url = new URL(candidate);
-    if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:") {
+    // Published posts only keep https and mailto links (blogMarkdown.ts), so
+    // an http link would save but lose its destination. Upgrade it instead.
+    if (url.protocol === "http:") url.protocol = "https:";
+    if (url.protocol === "https:" || url.protocol === "mailto:") {
       return url.toString();
     }
   } catch (error) {
@@ -68,18 +72,34 @@ export default function MarkdownToolbar({
       const storage = editor.storage as { markdown?: { getMarkdown: () => string } };
       const md = storage.markdown?.getMarkdown() ?? "";
       onChange(md);
+      // Toolbar formatting fires no input event; tell the form it changed.
+      notifyFormDraftChange(editor.view.dom);
     },
     editorProps: {
       attributes: {
         class:
           "prose prose-neutral max-w-none prose-headings:font-semibold " +
-          "prose-a:text-amber-700 prose-img:rounded-xl " +
+          "prose-a:text-[#2C1F1A] prose-a:underline-offset-4 prose-img:rounded-xl " +
           "p-4 min-h-[300px] focus:outline-none",
         "data-placeholder": placeholder ?? "Write your post...",
         "aria-label": ariaLabel,
       },
     },
   });
+
+  function applyLink() {
+    if (!editor) return;
+    const safeUrl = normalizeSafeLink(linkUrl);
+    if (!safeUrl) {
+      toast("Enter a valid web address, email (mailto:), or internal link.", "error");
+      return;
+    }
+    // With the cursor inside an existing link (and nothing selected), widen
+    // to the whole link so Apply changes it.
+    editor.chain().focus().extendMarkRange("link").setLink({ href: safeUrl }).run();
+    setShowLinkInput(false);
+    setLinkUrl("");
+  }
 
   // Force re-render on every editor transaction so isActive() reflects current state
   const [, setTick] = useState(0);
@@ -211,20 +231,9 @@ export default function MarkdownToolbar({
           Link
         </button>
         {showLinkInput && (
-          <form
-            className="flex items-center gap-1"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const safeUrl = normalizeSafeLink(linkUrl);
-              if (!safeUrl) {
-                toast("Enter a valid http, https, mailto, or internal URL.", "error");
-                return;
-              }
-              editor.chain().focus().setLink({ href: safeUrl }).run();
-              setShowLinkInput(false);
-              setLinkUrl("");
-            }}
-          >
+          // Not a <form>: this sits inside the post's own form, and a nested
+          // form's submit can reach the outer one instead of applying the link.
+          <div className="flex items-center gap-1" role="group" aria-label="Link">
             <label className="sr-only" htmlFor="markdown-link-url">
               Link URL
             </label>
@@ -232,11 +241,18 @@ export default function MarkdownToolbar({
               id="markdown-link-url"
               value={linkUrl}
               onChange={(event) => setLinkUrl(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                // Enter applies the link; it must not submit the post.
+                event.preventDefault();
+                if (linkUrl.trim()) applyLink();
+              }}
               placeholder="https://example.com"
               className="h-8 w-44 rounded-md border border-neutral-300 bg-white px-2 text-sm"
             />
             <button
-              type="submit"
+              type="button"
+              onClick={applyLink}
               className="h-8 rounded-md bg-[#2C1F1A] px-2 text-xs text-white hover:bg-[#3A2A24] disabled:opacity-50"
               disabled={!linkUrl.trim()}
             >
@@ -247,7 +263,7 @@ export default function MarkdownToolbar({
                 type="button"
                 className="h-8 rounded-md border border-neutral-300 px-2 text-xs text-neutral-700 hover:bg-neutral-100"
                 onClick={() => {
-                  editor.chain().focus().unsetLink().run();
+                  editor.chain().focus().extendMarkRange("link").unsetLink().run();
                   setShowLinkInput(false);
                   setLinkUrl("");
                 }}
@@ -265,7 +281,7 @@ export default function MarkdownToolbar({
             >
               Cancel
             </button>
-          </form>
+          </div>
         )}
         <button
           type="button"

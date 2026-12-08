@@ -70,7 +70,9 @@ describe("onboarding-incomplete dashboard access", () => {
 
     const shopActions = source("src/app/seller/[id]/shop/actions.ts");
     assert.match(shopActions, /sellerOwnerListingPublishReview\(/);
-    assert.match(shopActions, /if \(!sellerReview\?\.chargesEnabled \|\| sellerReview\.vacationMode\)/);
+    // Both gates still block publishing, each with its own explanation.
+    assert.match(shopActions, /if \(!sellerReview\?\.chargesEnabled\) \{\s*return \{ error: "Connect your bank account/);
+    assert.match(shopActions, /if \(sellerReview\.vacationMode\) \{\s*return \{ error: "Your shop is on vacation/);
     assert.doesNotMatch(shopActions, /prisma\.sellerProfile\./);
 
     const singleCheckout = source("src/app/api/cart/checkout/single/route.ts");

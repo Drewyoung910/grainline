@@ -1,7 +1,8 @@
 // src/components/CaseReplyBox.tsx
 "use client";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { CASE_MESSAGE_BODY_MAX_CODE_POINTS } from "@/lib/caseMessageBody";
 import { shrinkLargeImageForRouteUpload } from "@/hooks/useR2Upload";
 import {
   UPLOAD_MAX_COUNTS,
@@ -30,6 +31,9 @@ export default function CaseReplyBox({
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [body, setBody] = useState("");
+  const replyId = useId();
+  const replyLength = Array.from(body).length;
+  const replyTooLong = replyLength > CASE_MESSAGE_BODY_MAX_CODE_POINTS;
   const [evidence, setEvidence] = useState<PendingEvidence[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -138,14 +142,27 @@ export default function CaseReplyBox({
 
   return (
     <form onSubmit={submit} className="space-y-2">
+      <label htmlFor={replyId} className="block text-sm font-medium text-neutral-700">
+        Reply
+      </label>
       <textarea
+        id={replyId}
         value={body}
         onChange={(e) => setBody(e.target.value)}
         rows={3}
         placeholder="Write a reply…"
-        className="w-full rounded border px-3 py-2 text-sm"
+        aria-describedby={`${replyId}-count`}
+        aria-invalid={replyTooLong || undefined}
+        className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm"
         disabled={loading || isUploading}
       />
+      <p
+        id={`${replyId}-count`}
+        aria-live="polite"
+        className={`text-right text-xs ${replyTooLong ? "text-red-600" : "text-neutral-500"}`}
+      >
+        {replyLength.toLocaleString()}/{CASE_MESSAGE_BODY_MAX_CODE_POINTS.toLocaleString()}
+      </p>
       {attachmentsEnabled && (
         <div className="space-y-2">
           <label className="block text-xs font-medium text-neutral-700">
@@ -166,7 +183,7 @@ export default function CaseReplyBox({
               onChange={(event) => {
                 void uploadEvidence(Array.from(event.target.files ?? []));
               }}
-              className="mt-1 block w-full text-xs text-neutral-600 file:mr-3 file:rounded-md file:border file:border-neutral-200 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-neutral-700"
+              className="mt-1 block w-full text-xs text-neutral-600 file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-[#EFEAE0] file:px-3.5 file:py-1.5 file:text-xs file:font-medium file:text-neutral-800 hover:file:bg-[#E3DCCB] disabled:file:cursor-not-allowed disabled:file:opacity-50"
             />
           </label>
           {evidence.length > 0 && (
@@ -211,7 +228,7 @@ export default function CaseReplyBox({
       {error && <p className="text-sm text-red-600">{error}</p>}
       <button
         type="submit"
-        disabled={loading || isUploading || hasUploadError || !body.trim()}
+        disabled={loading || isUploading || hasUploadError || !body.trim() || replyTooLong}
         className="btn btn-primary btn-sm"
       >
         {loading ? "Sending…" : isUploading ? "Uploading…" : "Send reply"}

@@ -27,10 +27,11 @@ test("every SellerProfile source consumer has a bounded authority contract", () 
   // Commission preparation removes fifteen reviewed app-side factory calls.
   // AdminAuditLog preparation removes its deletion selector and retry payload
   // construction from the app-side opaque frontier.
-  assert.equal(result.reviewedOpaqueShapes, 79);
+  // Linked blog comments add three non-target visibleBlogCommentWhere reads.
+  assert.equal(result.reviewedOpaqueShapes, 82);
   assert.equal(result.reviewedOpaqueFactoryShapes, 11);
   assert.equal(result.opaqueTargetPredicates, 0);
-  assert.equal(result.opaqueNonTargetFactoryCalls, 70);
+  assert.equal(result.opaqueNonTargetFactoryCalls, 73);
   assert.equal(result.opaqueNonTargetResiduals, 9);
   assert.deepEqual(result.contractCounts, {
     PUBLIC_PROFILE: 0,

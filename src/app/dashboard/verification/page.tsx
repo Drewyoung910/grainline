@@ -1,3 +1,4 @@
+import Link from "next/link";
 // src/app/dashboard/verification/page.tsx
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
@@ -18,6 +19,7 @@ import {
 } from "@/lib/guildApplicationState";
 import { normalizePublicHttpsUrl } from "@/lib/urlValidation";
 import { formatCurrencyCents } from "@/lib/money";
+import { logServerError } from "@/lib/serverErrorLogger";
 import type { Metadata } from "next";
 import { getCaseSellerVerificationEligibility } from "@/lib/caseSellerAggregateAuthority";
 import { getSellerVerificationOrderSales } from "@/lib/orderEligibilityAuthority";
@@ -30,6 +32,8 @@ import {
   applyOwnerGuildMemberVerification,
 } from "@/lib/makerVerificationAccess";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
+import ActionForm from "@/components/ActionForm";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -135,12 +139,16 @@ export default async function VerificationPage() {
   // ── Guild Master metrics (only fetch when section B is visible) ───────────
   let masterMetrics = null;
   let masterCriteria = null;
+  // A failed read is not the same as unmet requirements: say so, rather
+  // than showing the plain list as if this maker simply can't apply yet.
+  let masterMetricsFailed = false;
   if (showSectionB && !isMasterActive) {
     try {
       masterMetrics = await getFreshSellerMetrics(seller.id);
       masterCriteria = meetsGuildMasterRequirements(masterMetrics);
-    } catch {
-      // metrics unavailable — don't block rendering
+    } catch (error) {
+      masterMetricsFailed = true;
+      logServerError(error, { source: "guild_master_metrics_read", extra: { sellerProfileId: seller.id } });
     }
   }
 
@@ -174,20 +182,24 @@ export default async function VerificationPage() {
   const allCriteriaMet = criteriaListingsMet && criteriaSalesMet && criteriaAgeMet && criteriaCasesMet;
 
   // ── Server actions ─────────────────────────────────────────────────────────
-  async function applyForGuildMember(formData: FormData) {
+  async function applyForGuildMember(_prevState: unknown, formData: FormData): Promise<{ ok: boolean; error?: string }> {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect("/sign-in?redirect_url=/dashboard/verification");
     const { success } = await safeRateLimit(verificationApplyRatelimit, userId);
-    if (!success) return;
+    if (!success) return { ok: false, error: "Too many applications right now. Try again in a little while." };
     const { me: actor, seller: s } = await ensureSeller();
     const craftDescription = truncateText(sanitizeText(String(formData.get("craftDescription") ?? "")), 500);
     const yearsExperience = parseInt(String(formData.get("yearsExperience") ?? "0"), 10);
     const portfolioRaw = String(formData.get("portfolioUrl") ?? "").trim();
     const portfolioUrl = portfolioRaw ? normalizePublicHttpsUrl(portfolioRaw) : null;
     const confirmHandmade = formData.get("confirmHandmade") === "on";
-    if (!craftDescription || !Number.isFinite(yearsExperience) || yearsExperience < 0 || yearsExperience > 100 || !confirmHandmade) return;
-    if (portfolioRaw && !portfolioUrl) return;
+    if (!craftDescription) return { ok: false, error: "Tell us about your craft." };
+    if (!Number.isFinite(yearsExperience) || yearsExperience < 0 || yearsExperience > 100) {
+      return { ok: false, error: "Enter your years of experience as a number from 0 to 100." };
+    }
+    if (!confirmHandmade) return { ok: false, error: "Confirm that your pieces are handmade to apply." };
+    if (portfolioRaw && !portfolioUrl) return { ok: false, error: "Use a full https:// link for your portfolio (for example https://instagram.com/yourshop)." };
 
     const current = await sellerOwnerGuildApplicationState(s.id, s.userId);
     if (
@@ -220,19 +232,20 @@ export default async function VerificationPage() {
     redirect("/dashboard/verification");
   }
 
-  async function applyForGuildMaster(formData: FormData) {
+  async function applyForGuildMaster(_prevState: unknown, formData: FormData): Promise<{ ok: boolean; error?: string }> {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect("/sign-in?redirect_url=/dashboard/verification");
     const { success } = await safeRateLimit(verificationApplyRatelimit, userId);
-    if (!success) return;
+    if (!success) return { ok: false, error: "Too many applications right now. Try again in a little while." };
     const { seller: s } = await ensureSeller();
     const craftBusiness = truncateText(sanitizeText(String(formData.get("craftBusiness") ?? "")), 500);
     const portfolioRaw = String(formData.get("portfolioUrl") ?? "").trim();
     const portfolioUrl = portfolioRaw ? normalizePublicHttpsUrl(portfolioRaw) : null;
     const confirmStandards = formData.get("confirmStandards") === "on";
-    if (!craftBusiness || !confirmStandards) return;
-    if (portfolioRaw && !portfolioUrl) return;
+    if (!craftBusiness) return { ok: false, error: "Tell us about your craft business." };
+    if (!confirmStandards) return { ok: false, error: "Confirm the Guild Master standards to apply." };
+    if (portfolioRaw && !portfolioUrl) return { ok: false, error: "Use a full https:// link for your portfolio (for example https://instagram.com/yourshop)." };
 
     const current = await sellerOwnerGuildApplicationState(s.id, s.userId);
     if (
@@ -261,12 +274,10 @@ export default async function VerificationPage() {
 
   return (
     <main className="mx-auto max-w-2xl space-y-10 px-4 py-8 sm:px-8">
-      <div>
-        <h1 className="font-display page-title">Guild Verification Program</h1>
-        <p className="text-neutral-600 mt-1 text-sm">
-          Guild badges appear on your profile and listings to signal trust and performance to buyers.
-        </p>
-      </div>
+      <WorkspacePageHeader
+        title="Guild verification"
+        description="Guild badges appear on your profile and listings to signal trust and performance to buyers."
+      />
 
       {/* ── Section A: Guild Member ── */}
       <section className="space-y-4">
@@ -282,7 +293,7 @@ export default async function VerificationPage() {
           <div className="rounded-xl border border-green-200 bg-green-50 px-6 py-4">
             <div className="flex items-center gap-2 text-green-800 font-semibold">
               <span>✓</span>
-              <span>Active — Guild Member</span>
+              <span>Active Guild Member</span>
             </div>
             {fullSeller.guildMemberApprovedAt && (
               <p className="text-green-700 text-xs mt-1">
@@ -319,15 +330,17 @@ export default async function VerificationPage() {
               </div>
             )}
 
-            {isMemberRejected && verification?.reviewNotes && (
+            {/* A maker who held the badge had it revoked; one who never held
+                it had an application turned down. */}
+            {isMemberRejected && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-                <span className="font-medium">Your Guild badge was revoked.</span>{" "}
-                {verification.reviewNotes} You can re-apply when you meet all requirements.
-              </div>
-            )}
-            {isMemberRejected && !verification?.reviewNotes && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-                Your Guild badge was revoked. You can re-apply when you meet all requirements.
+                <span className="font-medium">
+                  {fullSeller.guildMemberApprovedAt
+                    ? "Your Guild badge was revoked."
+                    : "Your Guild application wasn't approved."}
+                </span>{" "}
+                {verification?.reviewNotes ? `${verification.reviewNotes} ` : ""}
+                You can re-apply when you meet all requirements.
               </div>
             )}
             {isMemberRejected && memberApplicationBlockReason && (
@@ -377,7 +390,7 @@ export default async function VerificationPage() {
                 <li className="flex items-center gap-2">
                   <span className={profileComplete ? "text-green-600" : "text-amber-500"}>{profileComplete ? "✓" : "○"}</span>
                   <span className="text-neutral-600 text-xs">
-                    Profile complete (bio, photo, shop policy) —{" "}
+                    Profile complete (bio, photo, shop policy):{" "}
                     <span className="italic">recommended before applying</span>
                   </span>
                 </li>
@@ -391,7 +404,7 @@ export default async function VerificationPage() {
             </div>
 
             {allCriteriaMet && !memberApplicationBlockReason && (
-              <form action={applyForGuildMember} className="space-y-5 card-section p-6">
+              <ActionForm action={applyForGuildMember} preserveOnError className="space-y-5 card-section p-6">
                 <div className="space-y-1.5">
                   <label htmlFor="craftDescription" className="block text-sm font-medium">
                     About your craft <span className="text-red-500">*</span>
@@ -403,7 +416,7 @@ export default async function VerificationPage() {
                     maxLength={500}
                     rows={4}
                     defaultValue={verification?.craftDescription ?? ""}
-                    placeholder="Describe your woodworking practice — what you make, your techniques, and what makes your work special."
+                    placeholder="Describe your woodworking practice: what you make, your techniques, and what makes your work special."
                     className={inputClass}
                   />
                   <p className="text-xs text-neutral-500">Max 500 characters</p>
@@ -438,6 +451,8 @@ export default async function VerificationPage() {
                     id="portfolioUrl"
                     name="portfolioUrl"
                     type="url"
+                    pattern="https://.*"
+                    title="Use a full https:// link"
                     defaultValue={verification?.portfolioUrl ?? ""}
                     placeholder="https://instagram.com/yourhandle"
                     className={inputClass}
@@ -458,7 +473,7 @@ export default async function VerificationPage() {
                 >
                   Apply for Guild Member Badge
                 </button>
-              </form>
+              </ActionForm>
             )}
           </>
         )}
@@ -472,7 +487,7 @@ export default async function VerificationPage() {
             <GuildBadge level="GUILD_MASTER" showLabel={true} size={28} />
           </div>
           <p className="text-sm text-neutral-600">
-            Our highest tier — awarded for sustained performance, ratings, and responsiveness.
+            Our highest tier, awarded for sustained performance, ratings, and responsiveness.
           </p>
 
           {/* Requirements + live metrics */}
@@ -551,6 +566,15 @@ export default async function VerificationPage() {
           )}
           {!isMasterActive && !masterMetrics && (
             <div className="rounded-xl border border-indigo-100 bg-indigo-50 px-5 py-4 text-sm space-y-2">
+              {masterMetricsFailed && (
+                <p role="alert" className="text-indigo-900">
+                  We couldn&apos;t load your current numbers, so we can&apos;t tell yet whether you can apply.{" "}
+                  {/* A full reload: the numbers are read on the server. */}
+                  <a href="/dashboard/verification" className="font-medium underline underline-offset-4">
+                    Try again
+                  </a>
+                </p>
+              )}
               <p className="font-medium text-indigo-900">Requirements</p>
               <ul className="text-indigo-800 space-y-1 text-xs list-disc list-inside">
                 <li>4.5+ star average rating</li>
@@ -569,7 +593,7 @@ export default async function VerificationPage() {
               <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-6 py-4">
                 <div className="flex items-center gap-2 text-indigo-800 font-semibold">
                   <span>◆</span>
-                  <span>Active — Guild Master</span>
+                  <span>Active Guild Master</span>
                 </div>
                 {fullSeller.guildMasterApprovedAt && (
                   <p className="text-indigo-700 text-xs mt-1">
@@ -596,6 +620,9 @@ export default async function VerificationPage() {
                     </strong>{" "}
                     to maintain your badge. If metrics remain below standard at the next monthly review your Guild Master status will be revoked (Guild Member remains active).
                   </p>
+                  <Link href="/dashboard/analytics#guild-metrics" className="inline-block pt-1 text-xs font-semibold text-amber-900 underline">
+                    See which metrics are below the bar
+                  </Link>
                 </div>
               )}
 
@@ -613,7 +640,7 @@ export default async function VerificationPage() {
                     </span>
                   </p>
                 ) : (
-                  <p>Metrics have not yet been checked — first check runs on the 1st of next month.</p>
+                  <p>Metrics haven&apos;t been checked yet. The first check runs on the 1st of next month.</p>
                 )}
                 <p>Next scheduled check: <span className="text-neutral-700 font-medium">1st of next month</span></p>
               </div>
@@ -669,7 +696,7 @@ export default async function VerificationPage() {
               {masterCriteria && !masterCriteria.allMet && null /* form hidden until requirements met */}
 
               {masterCriteria?.allMet === true && !masterApplicationBlockReason && (
-              <form action={applyForGuildMaster} className="space-y-5 card-section p-6">
+              <ActionForm action={applyForGuildMaster} preserveOnError className="space-y-5 card-section p-6">
                 <div className="space-y-1.5">
                   <label htmlFor="craftBusiness" className="block text-sm font-medium">
                     Describe your craft business <span className="text-red-500">*</span>
@@ -680,7 +707,7 @@ export default async function VerificationPage() {
                     required
                     maxLength={500}
                     rows={4}
-                    placeholder="Tell us about your business — volume, consistency, how you maintain quality at scale."
+                    placeholder="Tell us about your business: volume, consistency, how you maintain quality at scale."
                     className={inputClass}
                   />
                 </div>
@@ -693,6 +720,8 @@ export default async function VerificationPage() {
                     id="gmPortfolioUrl"
                     name="portfolioUrl"
                     type="url"
+                    pattern="https://.*"
+                    title="Use a full https:// link"
                     defaultValue={verification?.portfolioUrl ?? ""}
                     placeholder="https://instagram.com/yourhandle"
                     className={inputClass}
@@ -713,7 +742,7 @@ export default async function VerificationPage() {
                 >
                   Apply for Guild Master Badge
                 </button>
-              </form>
+              </ActionForm>
               )}
             </>
           )}

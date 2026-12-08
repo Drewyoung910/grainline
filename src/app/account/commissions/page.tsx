@@ -14,6 +14,7 @@ import {
 import { formatCommissionBudgetRange } from "@/lib/commissionBudget";
 import type { CommissionStatus } from "@prisma/client";
 import { ownerCommissionRequestPage } from "@/lib/commissionRequestAccess";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { title: "My Commission Requests", robots: { index: false, follow: false } };
 
@@ -33,6 +34,8 @@ const STATUS_COLORS: Record<CommissionStatus, string> = {
   EXPIRED: "bg-neutral-50 text-neutral-500 border-neutral-200",
 };
 
+const COMMISSION_HISTORY_LIMIT = 100;
+
 export default async function MyCommissionsPage() {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/account/commissions");
@@ -40,7 +43,11 @@ export default async function MyCommissionsPage() {
   const me = await userIdByClerkId(prisma, userId);
   if (!me) redirect("/sign-in");
 
-  const requestRows = await ownerCommissionRequestPage(me.id, 30);
+  // Fetch one extra row so the page can say when older requests are hidden.
+  const fetchedRows = await ownerCommissionRequestPage(me.id, COMMISSION_HISTORY_LIMIT + 1);
+  const historyTruncated = fetchedRows.length > COMMISSION_HISTORY_LIMIT;
+  const requestRows = fetchedRows.slice(0, COMMISSION_HISTORY_LIMIT);
+  const now = new Date();
   const interestSummaries: ReadonlyMap<string, OwnerCommissionInterestSummary> = requestRows.length > 0
     ? await ownerCommissionInterestSummaries(me.id, requestRows.map(({ id }) => id), 3)
     : new Map<string, OwnerCommissionInterestSummary>();
@@ -54,18 +61,15 @@ export default async function MyCommissionsPage() {
 
   return (
     <main className="mx-auto max-w-3xl px-4 pb-16 pt-8 sm:px-6">
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display page-title text-neutral-900">My Commission Requests</h1>
-          <p className="mt-1 text-sm text-neutral-500">Track custom project requests and interested makers.</p>
-        </div>
-        <Link
-          href="/commission/new"
-          className="btn btn-sm btn-primary w-fit"
-        >
-          Post a Request
-        </Link>
-      </div>
+      <WorkspacePageHeader
+        title="Commission requests"
+        description="Custom pieces you've asked for and the makers who are interested."
+        actions={
+          <Link href="/commission/new" className="btn btn-sm btn-primary">
+            Post a request
+          </Link>
+        }
+      />
 
       {requests.length === 0 ? (
         <div className="card-section p-12 text-center">
@@ -79,14 +83,20 @@ export default async function MyCommissionsPage() {
         </div>
       ) : (
         <div className="space-y-4">
-          {requests.map((r) => (
+          {requests.map((r) => {
+            // An open request past its expiry date is closed to makers (the
+            // detail page says so) even before the nightly job marks it.
+            const shownStatus: CommissionStatus = r.status === "OPEN" && r.expiresAt && new Date(r.expiresAt) <= now
+              ? "EXPIRED"
+              : r.status;
+            return (
             <article key={r.id} className="card-section p-4 transition-shadow hover:shadow-md">
               <div className="mb-2 flex items-start justify-between gap-3">
                 <Link href={`/commission/${r.id}`} className="min-w-0 flex-1 text-base font-semibold text-neutral-900 hover:underline">
                   {r.title}
                 </Link>
-                <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_COLORS[r.status]}`}>
-                  {STATUS_LABELS[r.status]}
+                <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_COLORS[shownStatus]}`}>
+                  {STATUS_LABELS[shownStatus]}
                 </span>
               </div>
 
@@ -136,8 +146,14 @@ export default async function MyCommissionsPage() {
                 </div>
               )}
             </article>
-          ))}
+            );
+          })}
         </div>
+      )}
+      {historyTruncated && (
+        <p className="mt-6 text-center text-sm text-neutral-500">
+          Showing your {COMMISSION_HISTORY_LIMIT} most recent requests.
+        </p>
       )}
     </main>
   );

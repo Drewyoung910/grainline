@@ -20,7 +20,7 @@ test("homepage and first-open search keep discovery surfaces populated", async (
     source("src/app/page.tsx"),
     source("src/components/SearchBar.tsx"),
   ]);
-  assert.match(home, /HOME_LISTING_ROW_SIZE\s*=\s*8/);
+  assert.match(home, /HOME_LISTING_ROW_SIZE\s*=\s*12/);
   assert.match(home, /otherFresh\.length\s*>=\s*HOME_LISTING_ROW_SIZE/);
   assert.match(search, /showRecommendationSkeleton/);
   assert.match(search, /Loading search suggestions/);
@@ -47,7 +47,7 @@ test("message threads reserve a viewport-height composer and omit timestamp seco
   ]);
   assert.match(page, /100dvh-var\(--site-header-offset\)/);
   assert.match(loading, /100dvh-var\(--site-header-offset\)/);
-  assert.match(messages, /timeStyle:\s*"short"/);
+  assert.match(messages, /hour: "numeric", minute: "2-digit"/);
   assert.doesNotMatch(messages, /toLocaleString\("en-US"\)/);
   assert.doesNotMatch(rail, />Open inbox</);
 });
@@ -76,9 +76,9 @@ test("high-friction visual controls use intentional icons and interactions", asy
     source("src/components/BlockReportButton.tsx"),
     source("src/app/dashboard/analytics/page.tsx"),
   ]);
-  assert.match(header, /<Hammer/);
-  assert.doesNotMatch(header, /<Wrench/);
-  assert.match(favorite, /backdrop-blur-xl/);
+  assert.match(header, /<CustomWork/);
+  assert.doesNotMatch(header, /<Wrench|<Hammer/);
+  assert.match(favorite, /favorite-glass/);
   assert.match(map, /matchMedia\("\(pointer: coarse\)"\)/);
   assert.match(menu, /<MoreHorizontal/);
   assert.match(analytics, /event\.pointerType === "mouse"/);
@@ -98,8 +98,9 @@ test("location browse pages keep useful controls and a path beyond the first pag
   }
   assert.match(city, /href=\{withSort\(`\/browse\/\$\{m\.slug\}`\)\}/);
   assert.match(category, /includeCategoryCounts:\s*true/);
-  assert.match(sortSelect, /appearance-none/);
-  assert.match(sortSelect, /router\.push\(/);
+  // The sort is the shared pill menu, so its chevron sits inside the pill.
+  assert.match(sortSelect, /<PillSelect/);
+  assert.match(sortSelect, /hrefFor=/);
 });
 
 test("account security, mobile fades, and embedded maps share the intended interaction paths", async () => {
@@ -140,7 +141,7 @@ test("workspace and account utilities remain practical on narrow screens", async
   assert.match(profile, /fixed inset-x-0 bottom-0/);
   assert.match(profile, /5rem\+env\(safe-area-inset-bottom\)/);
   assert.match(reviews, /flex flex-wrap items-center gap-x-2 gap-y-1/);
-  assert.match(reviews, /aria-label=\{`Open review photo \$\{index \+ 1\}`\}/);
+  assert.match(reviews, /<ImageLightbox[^\n]*itemLabel="review photo"/);
 });
 
 test("public editorial pages keep buyer-facing copy and a shared expressive header", async () => {

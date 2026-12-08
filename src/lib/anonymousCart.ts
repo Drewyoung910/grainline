@@ -159,7 +159,7 @@ export function clearAnonymousCart(storage: CartStorage | null = getBrowserStora
 export function addAnonymousCartItem(
   input: AnonymousCartItemInput,
   storage: CartStorage | null = getBrowserStorage(),
-): { ok: boolean; items: AnonymousCartItem[]; item: AnonymousCartItem | null } {
+): { ok: boolean; items: AnonymousCartItem[]; item: AnonymousCartItem | null; capped?: boolean; unchanged?: boolean } {
   const snapshot = sanitizeSnapshot(input.snapshot);
   if (!snapshot || !input.listingId.trim()) {
     const items = readAnonymousCartItems(storage);
@@ -171,9 +171,17 @@ export function addAnonymousCartItem(
   const items = readAnonymousCartItems(storage);
   const existing = items.find((item) => item.lineKey === lineKey);
   const quantityToAdd = normalizeQuantity(input.quantity ?? 1);
-  const nextQuantity = snapshot.listingType === "MADE_TO_ORDER"
+  const wantedQuantity = snapshot.listingType === "MADE_TO_ORDER"
     ? 1
     : Math.min(MAX_CART_QUANTITY, (existing?.quantity ?? 0) + quantityToAdd);
+  // Never hold more than the stock the listing showed; the account cart
+  // would refuse the whole line on sign-in.
+  const stockLimit = snapshot.maxQuantity != null && snapshot.maxQuantity > 0 ? snapshot.maxQuantity : null;
+  const nextQuantity = stockLimit != null ? Math.min(wantedQuantity, stockLimit) : wantedQuantity;
+  const capped = nextQuantity < wantedQuantity;
+  if (capped && existing && existing.quantity >= nextQuantity) {
+    return { ok: true, items, item: existing, capped: true, unchanged: true };
+  }
 
   const nextItem: AnonymousCartItem = {
     lineKey,
@@ -183,11 +191,16 @@ export function addAnonymousCartItem(
     addedAt: existing?.addedAt ?? Date.now(),
     snapshot,
   };
+  // A full cart refuses the new line instead of reporting success and
+  // quietly dropping it.
+  if (!existing && items.length >= MAX_ANONYMOUS_CART_LINES) {
+    return { ok: false, items, item: null };
+  }
   const nextItems = existing
     ? items.map((item) => (item.lineKey === lineKey ? nextItem : item))
-    : [...items, nextItem].slice(0, MAX_ANONYMOUS_CART_LINES);
+    : [...items, nextItem];
   const ok = writeAnonymousCartItems(nextItems, storage);
-  return { ok, items: ok ? nextItems : items, item: ok ? nextItem : null };
+  return { ok, items: ok ? nextItems : items, item: ok ? nextItem : null, capped };
 }
 
 export function updateAnonymousCartItem(

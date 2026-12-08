@@ -21,6 +21,7 @@ import {
 } from "@/lib/sellerGuildPrivateAccess";
 import { revalidateFeaturedMakerCaches } from "@/lib/searchCache";
 import { runCronCursorPages } from "@/lib/cronBatchState";
+import { syncGuildMemberListingThreshold } from "@/lib/guildListingThreshold";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 
 export const runtime = "nodejs";
@@ -90,6 +91,18 @@ type GuildMemberSeller = SellerGuildMemberCronRow;
 async function checkGuildMemberSeller(
   seller: GuildMemberSeller,
 ): Promise<number> {
+  // Listing changes record when a Guild Member drops below five live
+  // listings, but that follow-up only logs a failure. Re-sync it here first,
+  // so a missed update still starts the 30-day grace period. The sync keeps
+  // an existing start date, so this never resets a running grace period.
+  try {
+    await syncGuildMemberListingThreshold(seller.id);
+  } catch (error) {
+    Sentry.captureException(error, {
+      level: "warning",
+      tags: { source: "cron_guild_member_threshold_resync", sellerId: seller.id },
+    });
+  }
   const revocation = await applySellerGuildMemberRevocation(seller.id);
   if (
     !revocation?.applied

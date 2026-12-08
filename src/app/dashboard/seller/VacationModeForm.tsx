@@ -71,15 +71,23 @@ export default function VacationModeForm({
     setError(null);
     setSaved(false);
     startTransition(async () => {
-      const res = await fetch("/api/seller/vacation", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          vacationMode: enabled,
-          vacationReturnDate: returnDate || null,
-          vacationMessage: message.trim() || null,
-        }),
-      });
+      let res: Response;
+      try {
+        res = await fetch("/api/seller/vacation", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            vacationMode: enabled,
+            vacationReturnDate: returnDate || null,
+            vacationMessage: message.trim() || null,
+          }),
+        });
+      } catch {
+        // The request may or may not have reached us. Keep the draft and
+        // point to the page's saved state before another attempt.
+        setError("We couldn't confirm your vacation settings were saved. Check your connection, then reload this page to see what's saved.");
+        return;
+      }
       if (res.ok) {
         setSaved(true);
         router.refresh();
@@ -113,13 +121,15 @@ export default function VacationModeForm({
           </p>
         </div>
         {/* Toggle switch — neutral-900 when on, neutral-200 when off */}
-        <label className="relative inline-flex items-center cursor-pointer shrink-0">
+        <label className="relative inline-flex items-center cursor-pointer shrink-0 has-disabled:cursor-wait has-disabled:opacity-60">
           <span className="sr-only">Vacation mode</span>
           <input
             type="checkbox"
             className="sr-only peer"
             checked={enabled || pendingEnable}
             onChange={handleToggleChange}
+            // Locked while saving, so the switch always shows what was sent.
+            disabled={isPending}
           />
           <div className="w-11 h-6 bg-neutral-200 rounded-full peer peer-checked:bg-[#2C1F1A] transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-transform peer-checked:after:translate-x-full" />
         </label>
@@ -166,6 +176,7 @@ export default function VacationModeForm({
               value={returnDate}
               min={todayInputValue}
               onChange={(e) => setReturnDate(e.target.value)}
+              disabled={isPending}
               className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
             />
             {returnDateFormatted && (
@@ -180,6 +191,7 @@ export default function VacationModeForm({
               id={vacationMessageId}
               value={message}
               onChange={(e) => setMessage(truncateText(e.target.value, 200))}
+              disabled={isPending}
               rows={3}
               maxLength={200}
               aria-describedby={vacationMessageCounterId}

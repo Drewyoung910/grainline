@@ -47,3 +47,12 @@ export function acknowledgeInventoryStockAttempt(storage: Storage, key: string, 
   storage.removeItem(key);
   return result.stockQuantity;
 }
+// Another view (tab, or the Listings page after Inventory) can acknowledge and
+// clear the shared journal while this view still shows Retry for the attempt
+// it recovered. Put that same attempt back so the retry keeps its mutation id:
+// the server then returns the saved result instead of applying the change
+// again. Leaves any newer attempt in place.
+export function restoreRecoveredInventoryStockAttempt(storage: Storage, key: string, attempt: InventoryStockAttempt) {
+  if (readInventoryStockAttempt(storage, key)) return;
+  storage.setItem(key, JSON.stringify(attempt));
+}

@@ -25,7 +25,7 @@ export default function WorkspaceShell({
       <div className="contents lg:block lg:min-w-0">
         {kind === "workshop" ? workshopSidebar : accountSidebar}
       </div>
-      <div className="min-w-0 [&>main]:mx-0 [&>main]:px-0 [&>main]:pb-12 [&>main]:pt-6 lg:[&>main]:pt-8">
+      <div className="min-w-0 [&>main]:mx-0 [&>main]:w-full [&>main]:max-w-[1080px]! [&>main]:px-0 [&>main]:pb-12 [&>main]:pt-6 lg:[&>main]:pt-8">
         {children}
       </div>
     </div>

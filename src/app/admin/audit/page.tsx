@@ -9,6 +9,7 @@ import { userStaffAdminLabels } from "@/lib/userStaffAccess";
 import {
   adminAuditLogStaffCount,
   adminAuditLogStaffPage,
+  adminAuditLogStaffUndoSource,
 } from "@/lib/adminAuditLogAccess";
 import type { Metadata } from "next";
 import { ChevronRight } from "@/components/icons";
@@ -29,6 +30,24 @@ const ACTION_COLORS: Record<string, string> = {
   APPROVE_BLOG_COMMENT: "bg-green-100 text-green-800",
   DELETE_BLOG_COMMENT: "bg-red-100 text-red-800",
 };
+
+const AUDIT_FILTER_ACTIONS = [...new Set([
+  ...Object.keys(ACTION_COLORS),
+  "SEND_EMAIL",
+  "DELETE_REVIEW",
+  "UPDATE_SUPPORT_REQUEST",
+  "RESOLVE_CASE",
+  "RESOLVE_REPORT",
+  "REMOVE_LISTING",
+  "BAN_USER",
+  "UNBAN_USER",
+  "BAN_USER_CLERK_SYNC_FAILED",
+  "UNDO_BAN_USER_CLERK_SYNC_FAILED",
+  "ADMIN_PIN_VERIFY_FAIL",
+  "ADMIN_PIN_RATE_LIMIT",
+  "APPROVE_GUILD_MEMBER_BLOCKED",
+  "APPROVE_GUILD_MASTER_BLOCKED",
+])].sort();
 
 export default async function AdminAuditPage({
   searchParams,
@@ -71,6 +90,26 @@ export default async function AdminAuditPage({
   const adminLabelById = new Map(adminLabels.map((label) => [label.id, label]));
 
   const now = Date.now();
+  // A ban undo can finish in the database but fail to reach the sign-in
+  // provider. Offer Retry only where the latest sync attempt actually failed;
+  // the list row doesn't carry that, so read it for the few candidates here.
+  const retryCandidates = logs.filter((log) =>
+    log.action === "BAN_USER" &&
+    log.undone &&
+    log.adminId !== staff.id &&
+    (now - new Date(log.createdAt).getTime()) / 3600000 <= 24,
+  );
+  const failedSyncIds = new Set(
+    (
+      await Promise.all(
+        retryCandidates.map((log) =>
+          adminAuditLogStaffUndoSource(staffClient, { actorId: staff.id, logId: log.id }).catch(() => null),
+        ),
+      )
+    )
+      .filter((source) => source?.latestUndoSyncAction === "UNDO_BAN_USER_CLERK_SYNC_FAILED")
+      .map((source) => source!.id),
+  );
 
   return (
     <div className="space-y-6">
@@ -84,19 +123,24 @@ export default async function AdminAuditPage({
           <label htmlFor="action" className="block text-xs font-medium text-neutral-500 mb-1">
             Action
           </label>
-          <select
+          {/* Any action name can be typed; the list suggests the common ones,
+              including those with no color of their own. */}
+          <input
             id="action"
             name="action"
+            list="audit-action-options"
             defaultValue={actionFilter}
-            className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm"
-          >
-            <option value="">All actions</option>
-            {Object.keys(ACTION_COLORS).sort().map((action) => (
+            placeholder="All actions"
+            autoComplete="off"
+            className="w-64 rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm"
+          />
+          <datalist id="audit-action-options">
+            {AUDIT_FILTER_ACTIONS.map((action) => (
               <option key={action} value={action}>
                 {action.replace(/_/g, " ")}
               </option>
             ))}
-          </select>
+          </datalist>
         </div>
         <button
           type="submit"
@@ -136,10 +180,13 @@ export default async function AdminAuditPage({
               const adminLabel = adminLabelById.get(log.adminId);
               const hoursAgo = (now - new Date(log.createdAt).getTime()) / 3600000;
               const undoable = isUndoableAdminAction(log.action);
+              const ownAction = log.adminId === staff.id;
               const canUndo =
                 undoable &&
                 !log.undone &&
+                !ownAction &&
                 hoursAgo <= 24;
+              const retrySync = failedSyncIds.has(log.id);
 
               return (
                 <tr key={log.id} className={log.undone ? "opacity-50" : "hover:bg-neutral-50"}>
@@ -183,7 +230,12 @@ export default async function AdminAuditPage({
                   </td>
                   <td className="px-4 py-3">
                     {undoable ? (
-                      <UndoActionButton logId={log.id} canUndo={canUndo} />
+                      <UndoActionButton
+                        logId={log.id}
+                        canUndo={canUndo}
+                        retrySync={retrySync}
+                        blockedReason={ownAction && !log.undone ? "Another admin must undo" : undefined}
+                      />
                     ) : (
                       <span className="text-xs text-neutral-500">Not undoable</span>
                     )}

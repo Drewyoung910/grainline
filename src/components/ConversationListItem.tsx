@@ -1,7 +1,7 @@
 import Link from "next/link";
 import MediaImage from "@/components/MediaImage";
 import MessageTime from "@/components/MessageTime";
-import { avatarInitial } from "@/lib/avatarInitials";
+import { avatarInitials } from "@/lib/avatarInitials";
 
 export default function ConversationListItem({
   id,
@@ -36,14 +36,14 @@ export default function ConversationListItem({
       <Link
         href={threadHref}
         aria-current={current ? "page" : undefined}
-        className={`flex min-w-0 items-center gap-2.5 rounded-xl px-3 py-3 transition-[background-color,box-shadow] duration-150 ${
+        className={`flex min-w-0 items-center gap-3 rounded-xl px-3 py-3 transition-[background-color,box-shadow] duration-150 ${
           current
-            ? "bg-white shadow-[0_4px_14px_-12px_rgba(44,31,26,0.65)]"
-            : "hover:bg-[#E3DCCB]/75"
+            ? "bg-white shadow-[0_6px_18px_-14px_rgba(44,31,26,0.6)] ring-1 ring-stone-200/80"
+            : "hover:bg-[#F1ECE3]"
         }`}
       >
-        <span className="relative flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white text-sm font-medium text-neutral-700">
-          {avatarInitial(title)}
+        <span className="relative flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFEAE0] text-xs font-semibold text-neutral-700">
+          {avatarInitials(title, "?")}
           {avatarUrl && (
             <MediaImage
               src={avatarUrl}
@@ -73,7 +73,7 @@ export default function ConversationListItem({
               {snippet}
             </span>
             {archived && (
-              <span className="shrink-0 rounded-full bg-white/75 px-2 py-0.5 text-[10px] font-medium text-neutral-600">
+              <span className="shrink-0 rounded-full bg-[#EFEAE0] px-2 py-0.5 text-[10px] font-medium text-neutral-600">
                 Archived
               </span>
             )}
@@ -87,7 +87,7 @@ export default function ConversationListItem({
         </span>
 
         {contextThumb && (
-          <span className="relative size-10 shrink-0 overflow-hidden rounded-lg bg-white ring-1 ring-[#2C1F1A]/8">
+          <span className="relative size-10 shrink-0 overflow-hidden rounded-lg bg-[#EFEAE0]">
             <MediaImage
               src={contextThumb}
               alt=""

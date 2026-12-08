@@ -2,7 +2,11 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useFormStatus } from "react-dom";
 import { SubmitButton } from "@/components/ActionForm";
+
+// Matches the server action's message length limit.
+const MESSAGE_MAX_LENGTH = 2000;
 
 export default function MessageComposer({
   placeholder = "Write a message…",
@@ -17,7 +21,43 @@ export default function MessageComposer({
 }) {
   const [value, setValue] = React.useState("");
   const taRef = React.useRef<HTMLTextAreaElement | null>(null);
-  const canSend = value.trim().length > 0;
+  // The text that was actually sent. After a successful send only that text is
+  // cleared, so anything typed while it was sending stays in the box.
+  const submittedRef = React.useRef<string | null>(null);
+  const { pending } = useFormStatus();
+  const canSend = value.trim().length > 0 && value.length <= MESSAGE_MAX_LENGTH;
+  const nearLimit = value.length > MESSAGE_MAX_LENGTH - 200;
+
+  React.useEffect(() => {
+    const form = taRef.current?.form;
+    if (!form) return;
+    const onSubmit = () => { submittedRef.current = taRef.current?.value ?? null; };
+    form.addEventListener("submit", onSubmit);
+    return () => form.removeEventListener("submit", onSubmit);
+  }, []);
+
+  // Grow with the text up to 160px. Measured after every value change,
+  // including the ones a send makes, and whenever the field's width changes
+  // (rotation, a resized pane), since the same text then wraps differently.
+  const fitHeight = React.useCallback(() => {
+    const field = taRef.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = Math.min(field.scrollHeight, 160) + "px";
+  }, []);
+  React.useLayoutEffect(fitHeight, [value, fitHeight]);
+  React.useEffect(() => {
+    const field = taRef.current;
+    if (!field || typeof ResizeObserver === "undefined") return;
+    let width = field.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (field.clientWidth === width) return;
+      width = field.clientWidth;
+      fitHeight();
+    });
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, [fitHeight]);
 
   // Clear after successful submit (make sure ActionForm dispatches `actionform:ok`)
   React.useEffect(() => {
@@ -26,77 +66,91 @@ export default function MessageComposer({
         const formId = event instanceof CustomEvent ? event.detail?.formId : null;
         if (formId !== successEventFormId) return;
       }
-      setValue("");
-      if (taRef.current) {
-        taRef.current.value = "";
-        taRef.current.style.height = "auto";
+      const sent = submittedRef.current;
+      submittedRef.current = null;
+      const current = taRef.current?.value ?? "";
+      if (sent !== null && current !== sent) {
+        // Keep what was typed after sending, minus the part that went out.
+        const rest = current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, "") : current;
+        setValue(rest);
+        return;
       }
+      setValue("");
+      if (taRef.current) taRef.current.value = "";
     };
     document.addEventListener("actionform:ok", onOk);
     return () => document.removeEventListener("actionform:ok", onOk);
   }, [successEventFormId]);
 
+  // One pinned bar at the foot of the thread: a soft rounded field with the
+  // send button inside it. The thread pane above owns all scrolling.
+  const sendIcon = (
+    <svg className="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 19V5M6 11l6-6 6 6" />
+    </svg>
+  );
   return (
-    <div className="sticky bottom-0 w-full min-w-0 max-w-full overflow-x-clip border-t border-neutral-200 bg-[#EFEAE0] px-3 pt-3 [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-2px_8px_-4px_rgba(0,0,0,0.05)] sm:bottom-6 sm:mt-3 sm:rounded-2xl sm:border sm:border-stone-200/70 sm:px-4 sm:shadow-md">
+    <div className="w-full min-w-0 max-w-full shrink-0 overflow-x-clip border-t border-stone-200/70 bg-white px-3 pt-3 [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-4">
       {contextListing ? (
-        <div className="mb-2 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        <div className="mb-2 flex items-center gap-2 rounded-xl bg-[#F7F5F0] px-3 py-2 text-xs text-neutral-700 ring-1 ring-stone-200/70">
           <span className="min-w-0 flex-1 truncate">
-            Regarding <span className="font-medium">{contextListing.title}</span>
+            About <span className="font-medium text-neutral-900">{contextListing.title}</span>
           </span>
           {clearContextHref ? (
-            <Link href={clearContextHref} className="shrink-0 font-medium underline">
+            <Link href={clearContextHref} className="shrink-0 font-medium text-neutral-700 underline-offset-4 hover:text-neutral-950 hover:underline">
               Remove
             </Link>
           ) : null}
         </div>
       ) : null}
-      <div className="flex w-full min-w-0 items-end gap-2">
+      <div className="flex w-full min-w-0 items-end gap-2 rounded-[1.4rem] bg-[#F7F5F0] py-1.5 pl-4 pr-1.5 ring-1 ring-stone-200 transition-shadow focus-within:ring-stone-400">
         <textarea
           ref={taRef}
           name="body"
           aria-label="Message"
+          aria-describedby={nearLimit ? "message-length" : undefined}
+          maxLength={MESSAGE_MAX_LENGTH}
           rows={1}
           value={value}
           onChange={(e) => {
             setValue(e.target.value);
-            e.target.style.height = "auto";
-            e.target.style.height = Math.min(e.target.scrollHeight, 160) + "px";
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (canSend) e.currentTarget.form?.requestSubmit();
+              if (canSend && !pending) e.currentTarget.form?.requestSubmit();
             }
           }}
           placeholder={placeholder}
-          className="min-w-0 flex-1 resize-none rounded-2xl border-2 border-stone-300 bg-[#F7F5F0] px-4 py-2.5 text-sm max-h-40 overflow-y-auto transition-colors"
+          className="message-composer-field max-h-40 min-w-0 flex-1 resize-none self-center overflow-y-auto border-0 bg-transparent py-1.5 text-[15px] leading-6 focus-visible:shadow-none focus-visible:outline-none"
         />
 
         {canSend ? (
           <SubmitButton
-            pendingLabel="Sending…"
-            className="rounded-full bg-[#2C1F1A] hover:bg-[#3A2A24] px-4 sm:px-5 py-2 text-white text-sm font-medium disabled:opacity-50 min-h-[40px] min-w-[40px] flex items-center justify-center transition-colors"
+            pendingLabel={<span className="opacity-60">{sendIcon}</span>}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#2C1F1A] text-[#FBF8F3] transition-[background-color,scale] hover:bg-[#3A2A24] disabled:opacity-60 motion-safe:active:scale-95"
+            aria-label="Send message"
           >
-            <span className="hidden sm:inline">Send</span>
-            <svg className="sm:hidden h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-            </svg>
+            {sendIcon}
           </SubmitButton>
         ) : (
           <button
             type="button"
             disabled
-            className="cursor-not-allowed rounded-full bg-[#2C1F1A]/40 px-4 sm:px-5 py-2 text-white text-sm font-medium min-h-[40px] min-w-[40px] flex items-center justify-center"
+            aria-label="Send message"
+            className="flex h-9 w-9 shrink-0 cursor-not-allowed items-center justify-center rounded-full bg-[#2C1F1A]/25 text-white"
           >
-            <span className="hidden sm:inline">Send</span>
-            <svg className="sm:hidden h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-            </svg>
+            {sendIcon}
           </button>
         )}
       </div>
 
+      {nearLimit ? (
+        <p id="message-length" aria-live="polite" className="mt-1.5 px-2 text-right text-xs tabular-nums text-neutral-500">
+          {value.length.toLocaleString("en-US")} / {MESSAGE_MAX_LENGTH.toLocaleString("en-US")}
+        </p>
+      ) : null}
       <input
         type="hidden"
         name="contextListingId"

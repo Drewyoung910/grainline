@@ -50,6 +50,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   const [geoError, setGeoError] = React.useState<string | null>(null);
   const [priceError, setPriceError] = React.useState<string | null>(null);
   const [categoryOpen, setCategoryOpen] = React.useState(false);
+  const categoryTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [mounted, setMounted] = React.useState(false);
   const filterSheetRef = React.useRef<HTMLDivElement>(null);
   const sortSheetRef = React.useRef<HTMLDivElement>(null);
@@ -62,6 +63,26 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     setMounted(true);
   }, []);
 
+  // A location request answers whenever the visitor allows it. Navigating
+  // (Back, Forward, another filter) voids it, so a late answer can't replace
+  // the location now in the URL with coordinates from before.
+  const geoRequestRef = React.useRef(0);
+  const geoSearchKey = searchParams.toString();
+  React.useEffect(() => {
+    geoRequestRef.current += 1;
+    setLocating(false);
+    return () => {
+      geoRequestRef.current += 1;
+    };
+  }, [geoSearchKey]);
+  // Closing the sheet discards its draft, so a late answer must not fill the
+  // next one.
+  React.useEffect(() => {
+    if (mobileOpen) return;
+    geoRequestRef.current += 1;
+    setLocating(false);
+  }, [mobileOpen]);
+
   function detectLocation() {
     setGeoError(null);
     if (!navigator.geolocation) {
@@ -69,13 +90,16 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       return;
     }
     setLocating(true);
+    const geoRequest = ++geoRequestRef.current;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (geoRequest !== geoRequestRef.current) return;
         setGeoLat(pos.coords.latitude.toFixed(5));
         setGeoLng(pos.coords.longitude.toFixed(5));
         setLocating(false);
       },
       (error) => {
+        if (geoRequest !== geoRequestRef.current) return;
         setLocating(false);
         setGeoError(
           error.code === error.PERMISSION_DENIED
@@ -87,25 +111,25 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     );
   }
 
-  function tagToggleHref(tag: string) {
-    const p = new URLSearchParams(searchParams.toString());
-    const current = p.getAll("tag");
-    p.delete("tag");
-    p.delete("page");
-    if (current.includes(tag)) {
-      current.filter((t) => t !== tag).forEach((t) => p.append("tag", t));
-    } else {
-      [...current, tag].forEach((t) => p.append("tag", t));
-    }
-    return `/browse?${p.toString()}`;
-  }
-
   function sortHref(sort: string) {
     const p = new URLSearchParams(searchParams.toString());
     p.set("sort", sort);
     p.delete("page");
     return `/browse?${p.toString()}`;
   }
+
+  // The sheets only exist below md. Rotating or resizing past it closes them so
+  // an invisible sheet can never keep the page scroll-locked.
+  React.useEffect(() => {
+    const media = window.matchMedia("(min-width: 768px)");
+    const onChange = () => {
+      if (!media.matches) return;
+      setMobileOpen(false);
+      setSortOpen(false);
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
 
   // Re-sync geo state and close sheets when URL changes (e.g. after Apply or sort click)
   React.useEffect(() => {
@@ -129,13 +153,18 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   const currentRating = searchParams.get("rating") ?? "";
   const currentMin = searchParams.get("min") ?? "";
   const currentMax = searchParams.get("max") ?? "";
-  const currentSort = searchParams.get("sort") ?? (q ? "relevant" : "newest");
+  // Without a search the server sorts "relevant" as newest, so show that.
+  const requestedSort = searchParams.get("sort") ?? (q ? "relevant" : "newest");
+  const currentSort = requestedSort === "relevant" && !q ? "newest" : requestedSort;
   const currentRadius = searchParams.get("radius") ?? "";
   const [draftCategory, setDraftCategory] = React.useState(currentCategory);
   const [draftType, setDraftType] = React.useState(currentType);
   const [draftShips, setDraftShips] = React.useState(currentShips);
   const [draftRating, setDraftRating] = React.useState(currentRating);
   const [draftRadius, setDraftRadius] = React.useState(currentRadius);
+  // Tags wait for Apply like every other filter in the sheet.
+  const [draftTags, setDraftTags] = React.useState<string[]>(selectedTags);
+  const selectedTagKey = selectedTags.join("\u0000");
 
   React.useEffect(() => {
     setDraftCategory(currentCategory);
@@ -143,7 +172,8 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     setDraftShips(currentShips);
     setDraftRating(currentRating);
     setDraftRadius(currentRadius);
-  }, [currentCategory, currentRadius, currentRating, currentShips, currentType]);
+    setDraftTags(selectedTagKey ? selectedTagKey.split("\u0000") : []);
+  }, [currentCategory, currentRadius, currentRating, currentShips, currentType, selectedTagKey]);
   const hasAppliedPrice = Boolean(
     (currentMin && cleanBrowsePriceInput(currentMin) !== null)
     || (currentMax && cleanBrowsePriceInput(currentMax) !== null),
@@ -170,6 +200,10 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     setDraftShips(currentShips);
     setDraftRating(currentRating);
     setDraftRadius(currentRadius);
+    setDraftTags(selectedTags);
+    // Closing the sheet discards unapplied changes, including a cleared location.
+    setGeoLat(searchParams.get("lat") ?? "");
+    setGeoLng(searchParams.get("lng") ?? "");
     setCategoryOpen(false);
     setMobileOpen(true);
   }
@@ -230,7 +264,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       {geoLat && geoLng && draftRadius && <input type="hidden" name="radius" value={draftRadius} />}
       <input type="hidden" name="sort" value={currentSort} />
       {/* Selected tags preserved as hidden inputs */}
-      {selectedTags.map((t) => (
+      {draftTags.map((t) => (
         <input key={t} type="hidden" name="tag" value={t} />
       ))}
 
@@ -239,6 +273,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
         <span id={`${baseId}-mobile-category-label`} className={filterLegendClass}>Category</span>
         <input type="hidden" name="category" value={draftCategory} />
         <button
+          ref={categoryTriggerRef}
           type="button"
           aria-labelledby={`${baseId}-mobile-category-label`}
           aria-expanded={categoryOpen}
@@ -273,6 +308,8 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
                   onClick={() => {
                     setDraftCategory(value);
                     setCategoryOpen(false);
+                    // The option list closes; keep focus on its button.
+                    categoryTriggerRef.current?.focus({ preventScroll: true });
                   }}
                   className={`flex min-h-11 w-full items-center justify-between rounded-md px-3.5 text-left text-[15px] transition-[background-color,box-shadow,color] ${
                     selected
@@ -477,16 +514,21 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     </div>
   );
 
-  const tagsSection = popularTags.length > 0 && (
+  const tagsSection = (popularTags.length > 0 || draftTags.length > 0) && (
     <div className="mt-5 pt-4 border-t border-neutral-100">
-      <div className="font-medium mb-2 text-sm">Popular tags</div>
+      <div className="font-medium mb-2 text-sm">{popularTags.length > 0 ? "Popular tags" : "Tags"}</div>
       <div className="flex flex-wrap gap-1.5">
         {popularTags.map((t) => {
-          const active = selectedTags.includes(t);
+          const active = draftTags.includes(t);
           return (
-            <Link
+            <button
               key={t}
-              href={tagToggleHref(t)}
+              type="button"
+              aria-pressed={active}
+              onPointerUp={(event) => event.currentTarget.blur()}
+              onClick={() => setDraftTags((current) => (
+                current.includes(t) ? current.filter((tag) => tag !== t) : [...current, t].slice(0, 10)
+              ))}
               className={`inline-flex min-h-[44px] items-center rounded-full px-3 py-1 text-xs transition-colors ${
                 active
                   ? "bg-[#2C1F1A] text-white"
@@ -494,21 +536,27 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
               }`}
             >
               {t.replace(/[-_]+/g, " ")}
-            </Link>
+            </button>
           );
         })}
       </div>
 
-      {selectedTags.length > 0 && (
+      {/* Chosen tags outside the popular list (from a tag link or search).
+          Removing one edits the draft like every other filter here, so it
+          waits for Apply instead of leaving the sheet and losing the rest. */}
+      {draftTags.some((t) => !popularTags.includes(t)) && (
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {selectedTags.map((t) => (
-            <Link
+          {draftTags.filter((t) => !popularTags.includes(t)).map((t) => (
+            <button
               key={t}
-              href={tagToggleHref(t)}
+              type="button"
+              aria-label={`Remove tag ${t.replace(/[-_]+/g, " ")}`}
+              onPointerUp={(event) => event.currentTarget.blur()}
+              onClick={() => setDraftTags((current) => current.filter((tag) => tag !== t))}
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 py-1 text-xs bg-[#2C1F1A] text-white"
             >
-              {t.replace(/[-_]+/g, " ")} <span className="opacity-70">✕</span>
-            </Link>
+              {t.replace(/[-_]+/g, " ")} <span aria-hidden="true" className="opacity-70">✕</span>
+            </button>
           ))}
         </div>
       )}

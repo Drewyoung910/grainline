@@ -35,7 +35,7 @@ describe("listing visibility", () => {
     const pageStart = page.indexOf("export default async function ListingPage");
     const metadata = page.slice(metadataStart, pageStart);
 
-    assert.match(metadata, /if \(!isPublicListingDetail\(listing\)\) \{[\s\S]*Private listing — Grainline/);
+    assert.match(metadata, /if \(!isPublicListingDetail\(listing\)\) \{[\s\S]*Private listing \| Grainline/);
     assert.match(metadata, /robots: \{ index: false, follow: false \}/);
     assert.doesNotMatch(metadata, /if \(!isPublicListingDetail\(listing\)\) \{\s*notFound\(\)/);
     assert.match(page.slice(pageStart), /canViewListingDetail\(listing, \{/);

@@ -16,6 +16,7 @@ import {
   searchRatelimit,
 } from "@/lib/ratelimit";
 import { sanitizeText, sanitizeRichText, truncateText } from "@/lib/sanitize";
+import { COMMISSION_DESCRIPTION_MIN_LENGTH, COMMISSION_TITLE_MIN_LENGTH } from "@/lib/customOrderRequestInput";
 import { containsProfanity, containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { publicCommissionInterestCounts } from "@/lib/commissionInterestCount";
@@ -206,6 +207,31 @@ export async function POST(req: NextRequest) {
     reqIsNational = false;
   }
 
+  // Every text check runs before the daily quota is spent below.
+  const cleanedTitle = truncateText(sanitizeText(title.trim()), 150);
+  const cleanedDescription = truncateText(sanitizeRichText(description.trim()), 5000);
+  const cleanedTimeline = timeline
+    ? truncateText(sanitizeText(timeline.trim()), 200) || null
+    : null;
+  if (!cleanedTitle || !cleanedDescription) {
+    return privateJson(
+      { error: "Title and description must include visible text." },
+      { status: HTTP_STATUS.BAD_REQUEST },
+    );
+  }
+  if (Array.from(cleanedTitle).length < COMMISSION_TITLE_MIN_LENGTH) {
+    return privateJson(
+      { error: `Give your request a title of at least ${COMMISSION_TITLE_MIN_LENGTH} characters.` },
+      { status: HTTP_STATUS.BAD_REQUEST },
+    );
+  }
+  if (Array.from(cleanedDescription).length < COMMISSION_DESCRIPTION_MIN_LENGTH) {
+    return privateJson(
+      { error: `Please add at least ${COMMISSION_DESCRIPTION_MIN_LENGTH} characters of description so makers have enough detail to respond.` },
+      { status: HTTP_STATUS.BAD_REQUEST },
+    );
+  }
+
   // Spend the daily quota only once the request is known to be acceptable, so
   // rejected attempts cannot lock a buyer out for a day. Check it before the
   // shared network image limit, so a user over quota cannot use that up.
@@ -228,18 +254,6 @@ export async function POST(req: NextRequest) {
     accountUserId: me.id,
     allowedEndpoints: ["messageImage"],
   });
-
-  const cleanedTitle = truncateText(sanitizeText(title.trim()), 150);
-  const cleanedDescription = truncateText(sanitizeRichText(description.trim()), 5000);
-  const cleanedTimeline = timeline
-    ? truncateText(sanitizeText(timeline.trim()), 200) || null
-    : null;
-  if (!cleanedTitle || !cleanedDescription) {
-    return privateJson(
-      { error: "Title and description must include visible text." },
-      { status: HTTP_STATUS.BAD_REQUEST },
-    );
-  }
 
   const request = await createOwnerCommissionRequest(me.id, {
     title: cleanedTitle,

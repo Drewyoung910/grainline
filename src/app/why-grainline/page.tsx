@@ -28,7 +28,7 @@ export default async function WhyGrainlinePage() {
     <main className="min-h-[100svh]">
       {/* Hero */}
       <section className="max-w-4xl mx-auto px-4 sm:px-6 pt-16 sm:pt-20 pb-12 text-center">
-        <p className="text-xs uppercase tracking-wider text-amber-700 mb-4 font-semibold">
+        <p className="text-[11px] uppercase tracking-[0.18em] text-[#2C1F1A]/70 mb-4 font-semibold">
           Why Grainline
         </p>
         <h1 className="text-4xl sm:text-5xl lg:text-6xl font-display font-bold text-neutral-900 mb-6 leading-tight">
@@ -81,28 +81,28 @@ export default async function WhyGrainlinePage() {
             </ul>
           </div>
           <div className="card-section p-6 bg-amber-50/40">
-            <p className="text-xs uppercase tracking-wider text-amber-700 font-semibold mb-3">
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[#2C1F1A]/70 font-semibold mb-3">
               What handmade means on Grainline
             </p>
             <ul className="space-y-3 text-sm text-neutral-800">
               <li className="flex items-start gap-2">
-                <CheckCircle size={16} className="text-amber-700 mt-0.5 flex-none" />
+                <CheckCircle size={16} className="text-[#2C1F1A] mt-0.5 flex-none" />
                 <span>Handmade woodworking is the rule for every listing</span>
               </li>
               <li className="flex items-start gap-2">
-                <CheckCircle size={16} className="text-amber-700 mt-0.5 flex-none" />
+                <CheckCircle size={16} className="text-[#2C1F1A] mt-0.5 flex-none" />
                 <span>Every seller connects Stripe before accepting payments</span>
               </li>
               <li className="flex items-start gap-2">
-                <CheckCircle size={16} className="text-amber-700 mt-0.5 flex-none" />
+                <CheckCircle size={16} className="text-[#2C1F1A] mt-0.5 flex-none" />
                 <span>Every listing reviewed before it goes live</span>
               </li>
               <li className="flex items-start gap-2">
-                <CheckCircle size={16} className="text-amber-700 mt-0.5 flex-none" />
+                <CheckCircle size={16} className="text-[#2C1F1A] mt-0.5 flex-none" />
                 <span>Drop-shipping, resellers, and imports are banned and removed</span>
               </li>
               <li className="flex items-start gap-2">
-                <CheckCircle size={16} className="text-amber-700 mt-0.5 flex-none" />
+                <CheckCircle size={16} className="text-[#2C1F1A] mt-0.5 flex-none" />
                 <span>Maker profiles, workshop stories, and reviewed listings</span>
               </li>
             </ul>
@@ -124,7 +124,7 @@ export default async function WhyGrainlinePage() {
 
           <div className="grid sm:grid-cols-2 gap-8">
             <div>
-              <Shield size={28} className="text-amber-700 mb-3" />
+              <Shield size={28} className="text-[#2C1F1A] mb-3" />
               <h3 className="font-display font-semibold text-lg text-neutral-900 mb-2">
                 Payment account setup
               </h3>
@@ -134,7 +134,7 @@ export default async function WhyGrainlinePage() {
               </p>
             </div>
             <div>
-              <Eye size={28} className="text-amber-700 mb-3" />
+              <Eye size={28} className="text-[#2C1F1A] mb-3" />
               <h3 className="font-display font-semibold text-lg text-neutral-900 mb-2">
                 AI moderation on every listing
               </h3>
@@ -144,7 +144,7 @@ export default async function WhyGrainlinePage() {
               </p>
             </div>
             <div>
-              <Hammer size={28} className="text-amber-700 mb-3" />
+              <Hammer size={28} className="text-[#2C1F1A] mb-3" />
               <h3 className="font-display font-semibold text-lg text-neutral-900 mb-2">
                 Guild badges, earned not paid
               </h3>
@@ -155,7 +155,7 @@ export default async function WhyGrainlinePage() {
               </p>
             </div>
             <div>
-              <MessageCircle size={28} className="text-amber-700 mb-3" />
+              <MessageCircle size={28} className="text-[#2C1F1A] mb-3" />
               <h3 className="font-display font-semibold text-lg text-neutral-900 mb-2">
                 A real dispute system
               </h3>
@@ -203,7 +203,7 @@ export default async function WhyGrainlinePage() {
               </svg>
             </div>
             <h3 className="font-display font-semibold text-lg text-neutral-900 mb-1">Founding Maker</h3>
-            <p className="text-xs uppercase tracking-wider text-amber-700 font-semibold mb-3">First 250 sellers</p>
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[#2C1F1A]/70 font-semibold mb-3">First 250 sellers</p>
             <p className="text-sm text-neutral-600 leading-relaxed">
               Recognition for the first 250 makers who posted an active listing on Grainline. There&apos;s only
               one set of 250. The badge is permanent and its number is never reassigned.
@@ -217,7 +217,7 @@ export default async function WhyGrainlinePage() {
               <GuildBadge level="GUILD_MEMBER" size={48} />
             </div>
             <h3 className="font-display font-semibold text-lg text-neutral-900 mb-1">Guild Member</h3>
-            <p className="text-xs uppercase tracking-wider text-amber-700 font-semibold mb-3">Established makers</p>
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[#2C1F1A]/70 font-semibold mb-3">Established makers</p>
             <p className="text-sm text-neutral-600 leading-relaxed">
               5+ active listings, $250+ in completed sales, an account in good standing, and a manual review by
               Grainline staff. A solid, working-shop signal.
@@ -228,7 +228,7 @@ export default async function WhyGrainlinePage() {
               <GuildBadge level="GUILD_MASTER" size={48} />
             </div>
             <h3 className="font-display font-semibold text-lg text-neutral-900 mb-1">Guild Master</h3>
-            <p className="text-xs uppercase tracking-wider text-amber-700 font-semibold mb-3">Top tier, monthly checked</p>
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[#2C1F1A]/70 font-semibold mb-3">Top tier, monthly checked</p>
             <p className="text-sm text-neutral-600 leading-relaxed">
               4.5+ star rating, 25+ reviews, 95%+ on-time shipping, 90%+ response rate, no open disputes, 180+
               day account age, $1,000+ in sales. Re-evaluated every month.
@@ -240,7 +240,7 @@ export default async function WhyGrainlinePage() {
       {/* Marketplace reach */}
       <section className="bg-[#EFEAE0]/40 py-16">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center">
-          <p className="text-xs uppercase tracking-wider text-amber-700 mb-3 font-semibold">
+          <p className="text-[11px] uppercase tracking-[0.16em] text-[#2C1F1A]/70 mb-3 font-semibold">
             Made for people who care how a thing came to be.
           </p>
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
@@ -296,7 +296,7 @@ export default async function WhyGrainlinePage() {
         <div className="card-section p-6 sm:p-8 bg-white">
           <ol className="space-y-5">
             <li className="flex gap-4">
-              <span className="flex-none w-8 h-8 rounded-full bg-amber-100 text-amber-800 font-semibold flex items-center justify-center text-sm">
+              <span className="flex-none w-8 h-8 rounded-full bg-[#2C1F1A] text-[#FBF8F3] font-semibold flex items-center justify-center text-sm">
                 1
               </span>
               <div>
@@ -307,7 +307,7 @@ export default async function WhyGrainlinePage() {
               </div>
             </li>
             <li className="flex gap-4">
-              <span className="flex-none w-8 h-8 rounded-full bg-amber-100 text-amber-800 font-semibold flex items-center justify-center text-sm">
+              <span className="flex-none w-8 h-8 rounded-full bg-[#2C1F1A] text-[#FBF8F3] font-semibold flex items-center justify-center text-sm">
                 2
               </span>
               <div>
@@ -319,7 +319,7 @@ export default async function WhyGrainlinePage() {
               </div>
             </li>
             <li className="flex gap-4">
-              <span className="flex-none w-8 h-8 rounded-full bg-amber-100 text-amber-800 font-semibold flex items-center justify-center text-sm">
+              <span className="flex-none w-8 h-8 rounded-full bg-[#2C1F1A] text-[#FBF8F3] font-semibold flex items-center justify-center text-sm">
                 3
               </span>
               <div>
@@ -330,7 +330,7 @@ export default async function WhyGrainlinePage() {
               </div>
             </li>
             <li className="flex gap-4">
-              <span className="flex-none w-8 h-8 rounded-full bg-amber-100 text-amber-800 font-semibold flex items-center justify-center text-sm">
+              <span className="flex-none w-8 h-8 rounded-full bg-[#2C1F1A] text-[#FBF8F3] font-semibold flex items-center justify-center text-sm">
                 4
               </span>
               <div>

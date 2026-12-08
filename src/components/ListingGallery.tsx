@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useLayoutEffect, useRef, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import Image from "next/image";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
 import { createPortal } from "react-dom";
 import { isPageZoomed, useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { ChevronLeft, ChevronRight } from "@/components/icons";
@@ -24,23 +25,43 @@ export default function ListingGallery({
   const [activeIndex, setActiveIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
+  // Fresh props can remove or reorder photos while this gallery stays mounted
+  // (the maker edits the listing). Keep the selected photo if it's still
+  // there, otherwise fall back to a valid one, so the frame never goes blank.
+  const photosKey = photos.map((photo) => photo.url).join("\n");
+  const [seenPhotos, setSeenPhotos] = useState<{ key: string; urls: readonly string[] }>(() => ({
+    key: photosKey,
+    urls: photos.map((photo) => photo.url),
+  }));
+  if (seenPhotos.key !== photosKey) {
+    const urls = photos.map((photo) => photo.url);
+    const follow = (index: number) => {
+      const found = urls.indexOf(seenPhotos.urls[index] ?? "");
+      return found >= 0 ? found : Math.max(0, Math.min(index, urls.length - 1));
+    };
+    setSeenPhotos({ key: photosKey, urls });
+    setActiveIndex(follow(activeIndex));
+    setLightboxIndex(follow(lightboxIndex));
+    if (urls.length === 0) setLightboxOpen(false);
+  }
   // Show the already-decoded page image while the full lightbox source loads.
   // Its aspect ratio reserves the final geometry so the image never jumps.
   const [lightboxPreview, setLightboxPreview] = useState<{ url: string; src: string; ratio: number } | null>(null);
   const [optimizerFailures, setOptimizerFailures] = useState<ReadonlySet<string>>(() => new Set());
   // Width over height of the decoded image. Desktop centers an exact-ratio
   // photo box inside the bounded gallery frame instead of a cream letterbox.
-  const [activeRatio, setActiveRatio] = useState<number | null>(null);
+  const [photoRatios, setPhotoRatios] = useState<Readonly<Record<string, number>>>({});
+  // Photos rendered as stacked layers. The first, its neighbours and every
+  // photo the visitor has opened stay mounted, so switching never reloads.
+  const [mountedIndexes, setMountedIndexes] = useState<ReadonlySet<number>>(
+    () => new Set(neighbourIndexes(0, photos.length)),
+  );
   const dialogRef = useRef<HTMLDivElement>(null);
   const mainPhotoRef = useRef<HTMLDivElement>(null);
   const photoSurfaceRef = useRef<HTMLDivElement>(null);
   const thumbnailListRef = useRef<HTMLDivElement>(null);
   const thumbnailRefs = useRef(new Map<number, HTMLButtonElement>());
   const [thumbnailIndicator, setThumbnailIndicator] = useState<{ left: number; width: number } | null>(null);
-  // Set when the viewer moves to another photo, so only that photo's load gets
-  // the short cross-fade (never the first photo shown).
-  const mainSwapRef = useRef(false);
-  const lightboxSwapRef = useRef(false);
   // Lightbox swipe
   const touchStartX = useRef<number>(0);
   const touchStartY = useRef<number>(0);
@@ -83,14 +104,8 @@ export default function ListingGallery({
   useEffect(() => {
     if (!lightboxOpen) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === "ArrowRight") {
-        lightboxSwapRef.current = true;
-        setLightboxIndex((i) => (i + 1) % photos.length);
-      }
-      if (e.key === "ArrowLeft") {
-        lightboxSwapRef.current = true;
-        setLightboxIndex((i) => (i - 1 + photos.length) % photos.length);
-      }
+      if (e.key === "ArrowRight") setLightboxIndex((i) => (i + 1) % photos.length);
+      if (e.key === "ArrowLeft") setLightboxIndex((i) => (i - 1 + photos.length) % photos.length);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -120,6 +135,28 @@ export default function ListingGallery({
     return () => observer.disconnect();
   }, [activeIndex, photos.length]);
 
+  // Keep the shown photo and its neighbours mounted on the page.
+  const shownIndex = lightboxOpen ? lightboxIndex : activeIndex;
+  useEffect(() => {
+    setMountedIndexes((current) => {
+      const wanted = neighbourIndexes(shownIndex, photos.length);
+      if (wanted.every((i) => current.has(i))) return current;
+      return new Set([...current, ...wanted]);
+    });
+  }, [shownIndex, photos.length]);
+
+  // Warm the full-size neighbours so lightbox arrows show the next photo at once.
+  useEffect(() => {
+    if (!lightboxOpen || typeof window === "undefined") return;
+    for (const i of neighbourIndexes(lightboxIndex, photos.length)) {
+      const url = photos[i]?.url;
+      if (!url) continue;
+      const warm = new window.Image();
+      warm.decoding = "async";
+      warm.src = url;
+    }
+  }, [lightboxOpen, lightboxIndex, photos]);
+
   useEffect(() => {
     if (photos.length <= 1) return;
     const cleanup = attachHorizontalTouchLock(
@@ -147,12 +184,11 @@ export default function ListingGallery({
   // Behind the viewer the page follows along, so the photo it shrinks back into
   // has already loaded instead of swapping in afterwards.
   const mainIndex = lightboxOpen ? lightboxIndex : activeIndex;
-  const activeUrl = photos[mainIndex]?.url ?? "";
+  const activeRatio = photoRatios[photos[mainIndex]?.id ?? ""] ?? null;
   const showPreview = lightboxPreview !== null && lightboxPreview.url === photos[lightboxIndex]?.url;
 
   function openLightbox(i: number) {
-    lightboxSwapRef.current = false;
-    const shown = photoSurfaceRef.current?.querySelector("img");
+    const shown = photoSurfaceRef.current?.querySelector<HTMLImageElement>('img[data-active-photo="true"]');
     setLightboxPreview(
       shown?.complete && shown.naturalWidth > 0
         ? { url: photos[i].url, src: shown.currentSrc, ratio: shown.naturalWidth / shown.naturalHeight }
@@ -164,27 +200,22 @@ export default function ListingGallery({
 
   function showPhoto(i: number) {
     if (i === activeIndex) return;
-    mainSwapRef.current = true;
     setActiveIndex(i);
   }
 
   function showPreviousPhoto() {
-    mainSwapRef.current = true;
     setActiveIndex((i) => (i - 1 + photos.length) % photos.length);
   }
 
   function showNextPhoto() {
-    mainSwapRef.current = true;
     setActiveIndex((i) => (i + 1) % photos.length);
   }
 
   function showPreviousLightboxPhoto() {
-    lightboxSwapRef.current = true;
     setLightboxIndex((i) => (i - 1 + photos.length) % photos.length);
   }
 
   function showNextLightboxPhoto() {
-    lightboxSwapRef.current = true;
     setLightboxIndex((i) => (i + 1) % photos.length);
   }
 
@@ -199,7 +230,9 @@ export default function ListingGallery({
     if (e.touches.length > 0 || isPageZoomed()) return;
     touchEndX.current = e.changedTouches[0].clientX;
     const diff = touchStartX.current - touchEndX.current;
-    if (Math.abs(diff) > 50) {
+    const verticalDiff = touchStartY.current - e.changedTouches[0].clientY;
+    // A mostly vertical drag is a scroll, not a swipe to the next photo.
+    if (Math.abs(diff) > 50 && Math.abs(diff) > Math.abs(verticalDiff) * 1.5) {
       if (diff > 0) showNextLightboxPhoto();
       else showPreviousLightboxPhoto();
     }
@@ -216,7 +249,9 @@ export default function ListingGallery({
     mainHorizontalLocked.current = false;
     if (e.touches.length > 0 || isPageZoomed()) return;
     const diff = mainTouchStartX.current - e.changedTouches[0].clientX;
-    if (Math.abs(diff) >= 50) {
+    const verticalDiff = mainTouchStartY.current - e.changedTouches[0].clientY;
+    // A mostly vertical drag is the page scrolling, not a swipe.
+    if (Math.abs(diff) >= 50 && Math.abs(diff) > Math.abs(verticalDiff) * 1.5) {
       mainSwiped.current = true;
       if (diff > 0) showNextPhoto();
       else showPreviousPhoto();
@@ -254,29 +289,38 @@ export default function ListingGallery({
             "--photo-width": `${activeRatio * 100}cqh`,
           } as CSSProperties) : undefined}
         >
-          <Image
-            src={activeUrl}
-            alt={photos[mainIndex]?.altText ?? title}
-            unoptimized={!isFirstPartyMediaUrl(activeUrl) || optimizerFailures.has(activeUrl)}
-            fill
-            sizes="(max-width: 1023px) 100vw, 50vw"
-            preload={mainIndex === 0}
-            data-fly-to-cart-source=""
-            className="h-full w-full object-cover lg:object-contain"
-            onLoad={(e) => {
-              const { naturalWidth, naturalHeight } = e.currentTarget;
-              if (naturalWidth > 0 && naturalHeight > 0) {
-                setActiveRatio(naturalWidth / naturalHeight);
-              }
-              if (!mainSwapRef.current) return;
-              mainSwapRef.current = false;
-              playPhotoSwap(e.currentTarget);
-            }}
-            onError={() => {
-              if (!isFirstPartyMediaUrl(activeUrl) || optimizerFailures.has(activeUrl)) return;
-              setOptimizerFailures((current) => new Set(current).add(activeUrl));
-            }}
-          />
+          {photos.map((photo, i) => {
+            if (!mountedIndexes.has(i) && i !== mainIndex) return null;
+            const isActive = i === mainIndex;
+            const unoptimized = !isFirstPartyMediaUrl(photo.url) || optimizerFailures.has(photo.url);
+            return (
+              <Image
+                key={photo.id}
+                src={photo.url}
+                alt={isActive ? photo.altText ?? title : ""}
+                aria-hidden={isActive ? undefined : true}
+                unoptimized={unoptimized}
+                fill
+                sizes="(max-width: 1023px) 100vw, 50vw"
+                preload={i === 0}
+                loading={i === 0 ? undefined : "eager"}
+                data-active-photo={isActive ? "true" : "false"}
+                data-fly-to-cart-source={isActive ? "" : undefined}
+                className={`h-full w-full object-cover lg:object-contain ${isActive ? "opacity-100" : "opacity-0"}`}
+                onLoad={(e) => {
+                  const { naturalWidth, naturalHeight } = e.currentTarget;
+                  if (naturalWidth > 0 && naturalHeight > 0) {
+                    const ratio = naturalWidth / naturalHeight;
+                    setPhotoRatios((current) => (current[photo.id] === ratio ? current : { ...current, [photo.id]: ratio }));
+                  }
+                }}
+                onError={() => {
+                  if (unoptimized) return;
+                  setOptimizerFailures((current) => new Set(current).add(photo.url));
+                }}
+              />
+            );
+          })}
 
           {/* Keep every overlay attached to the visible photo, not the wider
               desktop gallery frame. */}
@@ -351,7 +395,7 @@ export default function ListingGallery({
 
       {/* Thumbnails */}
       {photos.length > 1 && (
-        <div ref={thumbnailListRef} className="scrollbar-hidden relative mt-2 flex gap-2 overflow-x-auto pb-1">
+        <ScrollFadeRow scrollRef={thumbnailListRef as MutableRefObject<HTMLDivElement | null>} directChildren className="relative mt-2 flex gap-2 overflow-x-auto pb-1">
           {thumbnailIndicator && (
             <span
               aria-hidden="true"
@@ -377,7 +421,7 @@ export default function ListingGallery({
             >
               <Image
                 src={p.url}
-                alt={p.altText ?? `${title} — photo ${i + 1}`}
+                alt={p.altText ?? `${title}, photo ${i + 1}`}
                 unoptimized={!isFirstPartyMediaUrl(p.url) || optimizerFailures.has(p.url)}
                 fill
                 sizes="64px"
@@ -389,7 +433,7 @@ export default function ListingGallery({
               />
             </button>
           ))}
-        </div>
+        </ScrollFadeRow>
       )}
 
       {/* Lightbox. On body, so the sticky gallery column cannot trap it
@@ -444,16 +488,11 @@ export default function ListingGallery({
             <img
               ref={lightboxPhotoRef}
               src={showPreview ? lightboxPreview.src : photos[lightboxIndex]?.url}
-              alt={photos[lightboxIndex]?.altText ?? `${title} — photo ${lightboxIndex + 1}`}
+              alt={photos[lightboxIndex]?.altText ?? `${title}, photo ${lightboxIndex + 1}`}
               className="max-w-full max-h-[85dvh] object-contain"
               style={showPreview
                 ? { width: `min(56rem, 100vw - 2rem, 85dvh * ${lightboxPreview.ratio})`, aspectRatio: lightboxPreview.ratio }
                 : undefined}
-              onLoad={(e) => {
-                if (!lightboxSwapRef.current) return;
-                lightboxSwapRef.current = false;
-                playPhotoSwap(e.currentTarget);
-              }}
             />
             {photos.length > 1 && (
               <p className="text-center text-white text-sm mt-2 opacity-60">
@@ -468,18 +507,10 @@ export default function ListingGallery({
   );
 }
 
-// Settle the shown photo without changing opacity. Starting a post-load fade
-// at partial opacity made every arrow click and swipe flash pale.
-function playPhotoSwap(img: HTMLImageElement) {
-  if (typeof img.animate !== "function") return;
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  img.animate(
-    [
-      { transform: "scale(1.01)" },
-      { transform: "scale(1)" },
-    ],
-    { duration: 220, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" },
-  );
+// The shown photo plus the one either side of it.
+function neighbourIndexes(index: number, count: number): number[] {
+  if (count <= 0) return [];
+  return [...new Set([index, (index + 1) % count, (index - 1 + count) % count])];
 }
 
 function attachHorizontalTouchLock(

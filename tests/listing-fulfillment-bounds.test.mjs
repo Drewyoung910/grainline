@@ -38,6 +38,9 @@ test("listing fulfillment day parsing accepts only blank or bounded whole days",
 
 test("processing windows reject an inverted range", () => {
   assert.equal(listingProcessingWindowError(null, null), null);
+  // A minimum alone would get the 3-day default deadline at payment.
+  assert.match(listingProcessingWindowError(60, null) ?? "", /Add a maximum processing time/);
+  assert.equal(listingProcessingWindowError(null, 10), null);
   assert.equal(listingProcessingWindowError(1, 365), null);
   assert.match(listingProcessingWindowError(8, 7), /minimum cannot exceed/u);
 });

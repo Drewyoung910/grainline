@@ -69,7 +69,9 @@ export default function BlogCommentForm({
         placeholder={placeholder ?? "Share your thoughts…"}
         aria-invalid={status === "error"}
         aria-describedby={status === "error" ? errorId : undefined}
-        className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm resize-none"
+        // Locked while posting, so the posted text is the text that's cleared.
+        readOnly={status === "loading"}
+        className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm resize-none read-only:opacity-70"
       />
       {status === "error" && (
         <p id={errorId} role="alert" className="text-sm text-red-600">{errorMessage}</p>
@@ -86,7 +88,8 @@ export default function BlogCommentForm({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-md border border-neutral-200 px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
+            disabled={status === "loading"}
+            className="rounded-md border border-neutral-200 px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
           >
             Cancel
           </button>

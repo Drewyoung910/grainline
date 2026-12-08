@@ -53,8 +53,11 @@ test("browse and saved-search boundaries cannot preserve contradictory availabil
   assert.match(mobile, /listingAvailabilityAfterShipsChange/u);
   assert.match(saveButton, /type: availability\.listingType/u);
   assert.match(savedRoute, /listingType: availability\.listingType/u);
-  assert.equal((savedPage.match(/normalizeListingAvailability\(/gu) ?? []).length, 2);
-  assert.equal((accountOverview.match(/normalizeListingAvailability\(/gu) ?? []).length, 2);
+  // Both lists use the shared link/label builders, which normalize twice.
+  const savedPresentation = source("src/lib/savedSearchPresentation.ts");
+  assert.equal((savedPresentation.match(/normalizeListingAvailability\(/gu) ?? []).length, 2);
+  assert.match(savedPage, /from "@\/lib\/savedSearchPresentation"/u);
+  assert.match(accountOverview, /from "@\/lib\/savedSearchPresentation"/u);
 });
 
 test("local commission scope is capability-bound without making the homepage personalized", () => {

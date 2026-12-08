@@ -54,7 +54,9 @@ describe("notification page read receipts", () => {
     assert.match(link, /fetch\(`\/api\/notifications\/\$\{id\}\/read`/);
     assert.match(link, /keepalive: true/);
     assert.match(link, /if \(!response\.ok\) return/);
-    assert.match(link, /broadcastNotificationRead\(id, sourceId\)/);
+    // The bells drop unscoped messages, so the receipt names its account.
+    assert.match(link, /broadcastNotificationRead\(id, sourceId, accountId\)/);
+    assert.match(link, /postMessage\(\{ type: "read", id, sourceId, accountId \}\)/);
     assert.match(link, /onClick=\{\(\) => \{\s*if \(!read\) void markRead\(\);/);
     assert.doesNotMatch(link, /preventDefault|router\.push/u);
   });

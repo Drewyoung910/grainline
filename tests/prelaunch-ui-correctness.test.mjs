@@ -22,7 +22,8 @@ describe("pre-launch UI correctness guardrails", () => {
 
     assert.match(
       composer,
-      /if \(canSend\) e\.currentTarget\.form\?\.requestSubmit\(\);/,
+      // Also blocked while a send is pending, so Enter can't submit twice.
+      /if \(canSend && !pending\) e\.currentTarget\.form\?\.requestSubmit\(\);/,
     );
   });
 

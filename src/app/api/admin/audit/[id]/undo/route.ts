@@ -66,6 +66,9 @@ export async function POST(
       'Listing changed before undo could be applied',
       'This person deleted their account and it is waiting for cleanup, so it cannot be unbanned.',
       'Clerk could not be reached, so nothing was changed. Try again.',
+      'Database undo succeeded, but Clerk could not be unbanned. Retry the undo or contact support.',
+      'Database undo already succeeded, but Clerk still could not be unbanned. Retry the undo or contact support.',
+      'Cannot retry Clerk unban because the account is currently banned',
     ])
     const safeMessage = safeMessages.has(message) || message.endsWith('cannot be undone')
       ? message

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { COMMISSION_DESCRIPTION_MIN_LENGTH, COMMISSION_TITLE_MIN_LENGTH } from "@/lib/customOrderRequestInput";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORY_LABELS, CATEGORY_VALUES } from "@/lib/categories";
@@ -42,9 +43,14 @@ export default function CommissionRequestForm({
   const categoryId = `${fieldPrefix}-category`;
   const timelineId = `${fieldPrefix}-timeline`;
 
+  // Count characters the way the server does (code points), so an emoji
+  // counts once and Post never enables for text the server would refuse.
+  const titleLongEnough = Array.from(title.trim()).length >= COMMISSION_TITLE_MIN_LENGTH;
+  const descriptionLongEnough = Array.from(description.trim()).length >= COMMISSION_DESCRIPTION_MIN_LENGTH;
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!title.trim() || !description.trim() || uploading) return;
+    if (!titleLongEnough || !descriptionLongEnough || uploading) return;
     // Tell the parent synchronously. Waiting for an effect leaves a small
     // window where the dialog can close while this irreversible request has
     // already started.
@@ -113,7 +119,9 @@ export default function CommissionRequestForm({
             className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
             required
           />
-          <p id={`${titleId}-count`} aria-live="polite" className="text-xs text-neutral-500 mt-1">{title.length}/100</p>
+          <p id={`${titleId}-count`} aria-live="polite" className="text-xs text-neutral-500 mt-1">
+            {title.trim() && !titleLongEnough ? `At least ${COMMISSION_TITLE_MIN_LENGTH} characters · ` : ""}{title.length}/100
+          </p>
         </div>
 
         {/* Description */}
@@ -133,7 +141,9 @@ export default function CommissionRequestForm({
             className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm resize-y"
             required
           />
-          <p id={`${descriptionId}-count`} aria-live="polite" className="text-xs text-neutral-500 mt-1">{description.length}/1000</p>
+          <p id={`${descriptionId}-count`} aria-live="polite" className="text-xs text-neutral-500 mt-1">
+            {!descriptionLongEnough ? `At least ${COMMISSION_DESCRIPTION_MIN_LENGTH} characters so makers have enough to go on · ` : ""}{description.length}/1000
+          </p>
         </div>
 
         {/* Category */}
@@ -146,7 +156,7 @@ export default function CommissionRequestForm({
             onChange={(e) => setCategory(e.target.value)}
             className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
           >
-            <option value="">— Any category —</option>
+            <option value="">Any category</option>
             {CATEGORY_VALUES.map((cat) => (
               <option key={cat} value={cat}>{CATEGORY_LABELS[cat]}</option>
             ))}
@@ -292,7 +302,7 @@ export default function CommissionRequestForm({
           ) : (
             <p className="text-xs text-neutral-500 mt-1">
               Local requests require a saved location in your seller profile.{" "}
-              <Link href="/dashboard/seller" className="font-medium text-neutral-700 underline underline-offset-2">
+              <Link href="/dashboard/seller?section=shipping" className="font-medium text-neutral-700 underline underline-offset-2">
                 Add one in Shop settings
               </Link>
               .
@@ -310,7 +320,7 @@ export default function CommissionRequestForm({
         <div className="pt-2 flex gap-3">
           <button
             type="submit"
-            disabled={submitting || uploading || !title.trim() || !description.trim()}
+            disabled={submitting || uploading || !titleLongEnough || !descriptionLongEnough}
             className="btn btn-primary"
           >
             {submitting ? "Posting…" : uploading ? "Waiting for photos…" : "Post Request"}

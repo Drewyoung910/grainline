@@ -52,7 +52,7 @@ export default function SellerHandbookPage() {
         </ul>
       </nav>
 
-      <div className="prose prose-neutral max-w-none prose-headings:font-semibold prose-h2:font-display prose-h2:text-2xl prose-h2:mt-12 prose-h2:mb-4 prose-h3:text-lg prose-h3:mt-8 prose-h3:mb-3 prose-p:leading-relaxed prose-code:before:content-none prose-code:after:content-none prose-a:text-amber-700 prose-a:no-underline hover:prose-a:underline">
+      <div className="prose prose-neutral max-w-none prose-headings:font-semibold prose-h2:font-display prose-h2:text-2xl prose-h2:mt-12 prose-h2:mb-4 prose-h3:text-lg prose-h3:mt-8 prose-h3:mb-3 prose-p:leading-relaxed prose-code:before:content-none prose-code:after:content-none prose-a:font-medium prose-a:text-[#2C1F1A] prose-a:underline prose-a:decoration-[#2C1F1A]/30 prose-a:underline-offset-4 hover:prose-a:decoration-[#2C1F1A]">
 
         <section id="getting-started">
           <h2>1. Getting started</h2>
@@ -430,7 +430,7 @@ export default function SellerHandbookPage() {
             <li><strong>Instagram + Pinterest</strong>: post your hero shots with the listing link. Your followers
               become Grainline traffic.</li>
             <li><strong>Shop updates</strong>: send a broadcast to your followers when you list a new piece. Open{" "}
-              <Link href="/dashboard/seller">Shop Updates in Shop Settings</Link>.</li>
+              <Link href="/dashboard/seller?section=updates">Shop Updates in Shop Settings</Link>.</li>
             <li><strong>Local craft fairs</strong>: bring 1-page handouts with your shop QR code.</li>
           </ul>
 

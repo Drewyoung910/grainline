@@ -6,7 +6,8 @@ import { mirrorStripeChargesEnabled } from "@/lib/stripeWebhookMirror";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { safeRateLimit, stripeConnectRatelimit } from "@/lib/ratelimit";
 import type { Metadata } from "next";
-import { sellerOwnerOnboardingState } from "@/lib/sellerOwnerPrivateAccess";
+import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
+import { sellerOwnerOnboardingState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
 
 export const metadata: Metadata = {
   title: "Set Up Your Shop",
@@ -21,7 +22,11 @@ export default async function OnboardingPage({
   const { seller } = await ensureSeller();
   const params = await searchParams;
 
-  const sp = await sellerOwnerOnboardingState(seller.id, seller.userId);
+  const [sp, shopSettings] = await Promise.all([
+    sellerOwnerOnboardingState(seller.id, seller.userId),
+    sellerOwnerShopSettingsState(seller.id, seller.userId),
+  ]);
+  const deliveryReady = shopSettings ? sellerDeliveryReady(shopSettings) : false;
 
   if (!sp || sp.onboardingComplete) {
     redirect("/dashboard");
@@ -59,6 +64,7 @@ export default async function OnboardingPage({
 
   return (
     <OnboardingWizard
+      sellerId={seller.id}
       initialStep={sp.onboardingStep}
       displayName={sp.displayName}
       bio={sp.bio}
@@ -75,6 +81,7 @@ export default async function OnboardingPage({
       stripeReturn={params.stripe_return != null}
       listingCount={sp._count.listings}
       latestListing={sp.listings[0] ?? null}
+      deliveryReady={deliveryReady}
     />
   );
 }

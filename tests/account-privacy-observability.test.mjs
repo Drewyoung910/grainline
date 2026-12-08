@@ -288,7 +288,7 @@ describe("account and privacy route observability guardrails", () => {
 
     assert.match(
       unsubscribeRoute,
-      /import \{ unsubscribeEmail, unsubscribeTokenSuperseded, verifyUnsubscribeToken \}/,
+      /import \{\s*StaleUnsubscribeTokenError,\s*unsubscribeEmail,\s*unsubscribeTokenSuperseded,\s*verifyUnsubscribeToken,\s*\}/,
     );
     assert.match(
       validateRequest,
@@ -311,7 +311,10 @@ describe("account and privacy route observability guardrails", () => {
       /export async function unsubscribeTokenSuperseded/,
     );
     assert.match(unsubscribe, /emailSuppressionAddressKeys\(normalized\)/);
-    assert.match(unsubscribe, /userSignedUnsubscribeTokenSuperseded\(prisma, \{/);
+    // The same checks run before the request and again inside the
+    // unsubscribe transaction, so they take the client to read with.
+    assert.match(unsubscribe, /client: UnsubscribeReadClient = prisma/);
+    assert.match(unsubscribe, /userSignedUnsubscribeTokenSuperseded\(client, \{/);
     assert.match(unsubscribe, /suppressionKeys: emails/);
     assert.match(unsubscribe, /issuedAt: new Date\(issuedAt\)/);
     assert.match(unsubscribeAccess, /grainline_user_unsubscribe_token_superseded/);
@@ -324,7 +327,7 @@ describe("account and privacy route observability guardrails", () => {
     assert.match(unsubscribe, /if \(newerCurrentEmailClaim\.superseded\) return true/);
     assert.doesNotMatch(unsubscribe, /FROM "User"/);
     assert.doesNotMatch(unsubscribe, /emailPreferenceOptInAt/);
-    assert.match(unsubscribe, /newsletterTokenSuperseded\(prisma, \{/);
+    assert.match(unsubscribe, /newsletterTokenSuperseded\(client, \{/);
     assert.doesNotMatch(unsubscribe, /FROM "NewsletterSubscriber"/);
   });
 

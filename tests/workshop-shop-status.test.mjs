@@ -24,8 +24,11 @@ test("the setup wizard alone does not close the shop", () => {
   assert.deepEqual(workshopShopStatus({ ...open, onboardingComplete: false }), { label: "Shop open", open: true });
 });
 
-test("a failed read does not change the pill", () => {
-  assert.equal(workshopShopStatus({ ...open, acceptingNewOrders: null, liveListingCount: null }).label, "Shop open");
+test("a failed read does not close the pill", () => {
+  // Neither "closed" nor "open": the status is shown as unavailable.
+  const status = workshopShopStatus({ ...open, acceptingNewOrders: null, liveListingCount: null });
+  assert.equal(status.label, "Status unavailable");
+  assert.equal(status.unknown, true);
 });
 
 test("the pill counts only public active listings, so drafts alone do not open the shop", async () => {
@@ -53,4 +56,14 @@ test("the pill counts only public active listings, so drafts alone do not open t
   assert.equal(attention.listingCount, 4);
   assert.equal(attention.liveListingCount, 0);
   assert.equal(workshopShopStatus({ ...open, liveListingCount: attention.liveListingCount }).label, "No live listings");
+});
+
+test("a failed settings read never shows the shop as open", () => {
+  // The dashboard passes null when the shop-settings read fails; a paused
+  // shop must not be labelled open because its setting could not be read.
+  for (const unknown of [{ acceptingNewOrders: null }, { liveListingCount: null }, { deliveryReady: null }]) {
+    assert.deepEqual(workshopShopStatus({ ...open, ...unknown }), { label: "Status unavailable", open: false, unknown: true });
+  }
+  // A known closing reason still wins over another unknown input.
+  assert.equal(workshopShopStatus({ ...open, acceptingNewOrders: null, vacationMode: true }).label, "On vacation");
 });

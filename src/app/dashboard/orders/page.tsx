@@ -1,5 +1,6 @@
 // src/app/dashboard/orders/page.tsx
 import Link from "next/link";
+import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -22,6 +23,7 @@ import {
   readBuyerOrderSummaryPage,
 } from "@/lib/orderParticipantReadAuthority";
 import { ChevronRight } from "@/components/icons";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -57,24 +59,21 @@ async function OrdersContent() {
 
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display page-title">My orders</h1>
-          <p className="text-sm text-neutral-600">
-            View purchases you’ve made on Grainline.
-          </p>
-        </div>
-        <Link
-          href="/browse"
-          className="btn btn-secondary btn-sm w-full shrink-0 justify-center text-center sm:w-auto"
-        >
-          Continue shopping
-        </Link>
-      </header>
+      {/* The order page's "Back to orders" link shares the account list's key. */}
+      <RememberListUrl listPath="/account/orders" />
+      <WorkspacePageHeader
+        title="Orders"
+        description="Everything you've bought on Grainline."
+        actions={
+          <Link href="/browse" className="btn btn-secondary btn-sm">
+            Continue shopping
+          </Link>
+        }
+      />
 
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">
-          No orders yet — find something you love in the browse page.
+          No orders yet. Find something you love on the browse page.
         </div>
       ) : (
         <>

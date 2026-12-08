@@ -2,7 +2,9 @@
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import FeedClient from "./FeedClient";
+import { FeedSkeleton } from "@/components/RouteSkeletons";
 
 export const metadata: Metadata = {
   title: "Your Feed",
@@ -15,7 +17,9 @@ export default async function FeedPage() {
 
   return (
     <main>
-      <FeedClient />
+      <Suspense fallback={<FeedSkeleton />}>
+        <FeedClient />
+      </Suspense>
     </main>
   );
 }

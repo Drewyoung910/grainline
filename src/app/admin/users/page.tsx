@@ -61,15 +61,18 @@ export default async function AdminUsersPage({
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Users</h1>
+        <h1 className="font-display text-2xl font-semibold">Users</h1>
         <span className="text-sm text-neutral-500">{total} total</span>
       </div>
 
       {/* Standalone email form when ?email= param is present */}
       {email && (
-        <div className="border border-blue-200 rounded-lg p-4 bg-blue-50">
+        <div className="card-section p-4">
           {emailTarget ? (
             <AdminEmailForm
+              // A new recipient starts a fresh draft; without the key Next
+              // keeps the old subject and body across ?email= changes.
+              key={emailTarget.id}
               userId={emailTarget.id}
               userName={emailTarget.name ?? emailTarget.email}
               defaultOpen
@@ -206,12 +209,18 @@ export default async function AdminUsersPage({
                             userName={u.name ?? u.email}
                           />
                         )}
-                        <Link
-                          href={`/admin/users?email=${encodeURIComponent(u.email)}`}
-                          className="text-xs text-blue-600 hover:underline"
-                        >
-                          Email
-                        </Link>
+                        {u.banned ? (
+                          // The email route refuses banned recipients, so don't
+                          // offer a composer that can't send.
+                          <span className="block text-xs text-neutral-500">No email while banned</span>
+                        ) : (
+                          <Link
+                            href={`/admin/users?email=${encodeURIComponent(u.email)}`}
+                            className="text-xs font-medium text-[#2C1F1A] hover:underline"
+                          >
+                            Email
+                          </Link>
+                        )}
                       </>
                     )}
                   </td>

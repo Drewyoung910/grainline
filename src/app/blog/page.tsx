@@ -66,7 +66,9 @@ async function BlogIndexPageContent({
 }: BlogIndexPageProps) {
   const sp = firstSearchParams(await searchParams);
   const q = normalizeSearchQueryParameter(sp.bq, BLOG_SEARCH_QUERY_MAX_CHARS);
-  const typeFilter = sp.type ?? "";
+  // Unknown values would match no tab and be carried into every later link,
+  // so they're dropped here, before querying, rendering or building links.
+  const typeFilter = sp.type && (Object.values(BlogPostType) as string[]).includes(sp.type) ? sp.type : "";
   const tagsFilter = sp.tags
     ? sp.tags
         .split(",")
@@ -75,7 +77,9 @@ async function BlogIndexPageContent({
         .slice(0, BLOG_TAG_FILTER_MAX_COUNT)
     : [];
   const authorFilter = normalizeSearchQueryParameter(sp.author, BLOG_AUTHOR_FILTER_MAX_CHARS);
-  const sort = sp.sort ?? (q ? "relevant" : "newest");
+  const sort = sp.sort === "newest" || sp.sort === "alpha" || (sp.sort === "relevant" && q)
+    ? sp.sort
+    : (q ? "relevant" : "newest");
   const page = parseBoundedPositiveIntParam(sp.page, 1, 1000);
   const pageSize = 12;
 
@@ -202,6 +206,9 @@ async function BlogIndexPageContent({
             OR: [
               { title: { contains: q, mode: "insensitive" } },
               { excerpt: { contains: q, mode: "insensitive" } },
+              // "Most relevant" searches post bodies too; Newest and A–Z
+              // must match the same stories, only in a different order.
+              { body: { contains: q, mode: "insensitive" } },
               { tags: { hasSome: [q.toLowerCase()] } },
             ],
           }
@@ -348,7 +355,7 @@ async function BlogIndexPageContent({
               {humanizeSearchTag(tag)}
               <Link
                 href={buildHref({ tags: tagsFilter.filter((t) => t !== tag).join(","), page: "" })}
-                className="hover:text-amber-900 ml-0.5"
+                className="ml-0.5 hover:text-neutral-950"
                 aria-label={`Remove tag ${tag}`}
               >
                 ×

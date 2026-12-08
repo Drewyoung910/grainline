@@ -192,7 +192,7 @@ function PortfolioUrlReviewLink({ url }: { url: string }) {
 
   return (
     <span className="inline-flex flex-col gap-1">
-      <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline break-all hover:text-blue-800">
+      <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="text-[#2C1F1A] underline break-all hover:text-[#3A2A24]">
         {safeUrl}
       </a>
       <span className="text-xs text-neutral-500">Seller-provided external URL.</span>
@@ -761,7 +761,7 @@ async function reinstateGuildMember(_prevState: unknown, formData: FormData): Pr
   return { ok: true };
 }
 
-async function featureMaker(sellerProfileId: string) {
+async function featureMaker(sellerProfileId: string): Promise<{ applied: boolean }> {
   "use server";
   const me = await requireAdminOnly();
   const result = await applySellerStaffFeatureTransition(getOrderStaffReadClient(), {
@@ -769,14 +769,15 @@ async function featureMaker(sellerProfileId: string) {
     sellerProfileId,
     operation: "FEATURE",
   });
-  if (!result?.applied) return;
+  if (!result?.applied) return { applied: false };
 
   revalidatePath("/admin/verification");
   revalidatePath("/");
   revalidateTag("home-featured-maker", "max");
+  return { applied: true };
 }
 
-async function unfeatureMaker(sellerProfileId: string) {
+async function unfeatureMaker(sellerProfileId: string): Promise<{ applied: boolean }> {
   "use server";
   const me = await requireAdminOnly();
   const result = await applySellerStaffFeatureTransition(getOrderStaffReadClient(), {
@@ -784,11 +785,12 @@ async function unfeatureMaker(sellerProfileId: string) {
     sellerProfileId,
     operation: "UNFEATURE",
   });
-  if (!result?.applied) return;
+  if (!result?.applied) return { applied: false };
 
   revalidatePath("/admin/verification");
   revalidatePath("/");
   revalidateTag("home-featured-maker", "max");
+  return { applied: true };
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────
@@ -896,7 +898,7 @@ export default async function AdminVerificationPage({
   return (
     <div className="space-y-10">
       <div>
-        <h1 className="text-2xl font-bold">Guild Verification</h1>
+        <h1 className="font-display text-2xl font-semibold">Guild Verification</h1>
       </div>
 
       <section className="card-section p-5 bg-[#EFEAE0]">
@@ -1212,12 +1214,14 @@ export default async function AdminVerificationPage({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <FeatureMakerButton
-                    sellerProfileId={s.id}
-                    isFeatured={s.featuredUntil != null && s.featuredUntil > new Date()}
-                    featureAction={featureMaker}
-                    unfeatureAction={unfeatureMaker}
-                  />
+                  {staff.role === "ADMIN" && (
+                    <FeatureMakerButton
+                      sellerProfileId={s.id}
+                      isFeatured={s.featuredUntil != null && s.featuredUntil > new Date()}
+                      featureAction={featureMaker}
+                      unfeatureAction={unfeatureMaker}
+                    />
+                  )}
                   <ActionForm action={revokeMember}>
                     <input type="hidden" name="sellerProfileId" value={s.id} />
                     <SubmitButton
@@ -1259,12 +1263,14 @@ export default async function AdminVerificationPage({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <FeatureMakerButton
-                    sellerProfileId={s.id}
-                    isFeatured={s.featuredUntil != null && s.featuredUntil > new Date()}
-                    featureAction={featureMaker}
-                    unfeatureAction={unfeatureMaker}
-                  />
+                  {staff.role === "ADMIN" && (
+                    <FeatureMakerButton
+                      sellerProfileId={s.id}
+                      isFeatured={s.featuredUntil != null && s.featuredUntil > new Date()}
+                      featureAction={featureMaker}
+                      unfeatureAction={unfeatureMaker}
+                    />
+                  )}
                   <ActionForm action={revokeMaster}>
                     <input type="hidden" name="sellerProfileId" value={s.id} />
                     <SubmitButton
@@ -1304,15 +1310,19 @@ export default async function AdminVerificationPage({
                     </div>
                   )}
                 </div>
-                <ActionForm action={reinstateGuildMember}>
-                  <input type="hidden" name="sellerProfileId" value={s.id} />
-                  <SubmitButton
-                    pendingLabel="Reinstating..."
-                    className="btn btn-success btn-sm disabled:cursor-not-allowed"
-                  >
-                    Reinstate
-                  </SubmitButton>
-                </ActionForm>
+                {staff.role === "ADMIN" ? (
+                  <ActionForm action={reinstateGuildMember}>
+                    <input type="hidden" name="sellerProfileId" value={s.id} />
+                    <SubmitButton
+                      pendingLabel="Reinstating..."
+                      className="btn btn-success btn-sm disabled:cursor-not-allowed"
+                    >
+                      Reinstate
+                    </SubmitButton>
+                  </ActionForm>
+                ) : (
+                  <span className="text-xs text-neutral-500">An admin can reinstate</span>
+                )}
               </div>
             ))}
           </div>

@@ -1,5 +1,6 @@
 // src/app/dashboard/notifications/page.tsx
 import { auth } from "@clerk/nextjs/server";
+import MarkAllReadButton from "./MarkAllReadButton";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
@@ -21,7 +22,7 @@ import {
   Package,
   MessageCircle,
   Heart,
-  Wrench,
+  CustomWork,
   AlertTriangle,
   CheckCircle,
   XCircle,
@@ -32,6 +33,7 @@ import {
 import type { NotificationType } from "@prisma/client";
 import LocalDate from "@/components/LocalDate";
 import NotificationPageLink from "@/components/NotificationPageLink";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 const PAGE_SIZE = 20;
 
@@ -48,7 +50,7 @@ function typeIcon(type: NotificationType) {
       return { Icon: Heart, color: "text-red-500" };
     case "CUSTOM_ORDER_REQUEST":
     case "CUSTOM_ORDER_LINK":
-      return { Icon: Wrench, color: "text-amber-600" };
+      return { Icon: CustomWork, color: "text-amber-700" };
     case "CASE_OPENED":
     case "CASE_RESOLVED":
     case "REFUND_ISSUED":
@@ -76,17 +78,20 @@ function typeIcon(type: NotificationType) {
   }
 }
 
-async function markAllRead() {
+// Says whether the write ran (it can touch zero rows when another tab already
+// read them; that still counts), so the button broadcasts only real changes.
+async function markAllRead(): Promise<{ ok: boolean; error?: string }> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to mark notifications read." };
   const { success } = await safeRateLimit(markReadRatelimit, userId);
-  if (!success) return;
+  if (!success) return { ok: false, error: "Too many requests. Try again in a moment." };
   const me = await userClerkGate(prisma, userId);
-  if (!me) return;
-  if (me.banned || me.deletedAt) return;
+  if (!me) return { ok: false, error: "This account can't update notifications." };
+  if (me.banned || me.deletedAt) return { ok: false, error: "This account can't update notifications." };
   await markOwnerNotificationsRead(me.id);
   revalidatePath("/dashboard/notifications");
+  return { ok: true };
 }
 
 export default async function NotificationsPage({
@@ -110,25 +115,15 @@ export default async function NotificationsPage({
 
   return (
     <main className="max-w-2xl mx-auto p-8">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="font-display page-title">Notifications</h1>
-          {unreadCount > 0 && (
-            <p className="text-sm text-neutral-500 mt-0.5">{unreadCount} unread</p>
-          )}
-        </div>
-        {unreadCount > 0 && (
-          <form action={markAllRead}>
-            <button className="text-sm font-medium text-neutral-800 underline-offset-4 hover:underline">
-              Mark all as read
-            </button>
-          </form>
-        )}
-      </div>
+      <WorkspacePageHeader
+        title="Notifications"
+        description={unreadCount > 0 ? `${unreadCount} unread` : "You're all caught up."}
+        actions={unreadCount > 0 ? <MarkAllReadButton action={markAllRead} /> : undefined}
+      />
 
       {notifications.length === 0 ? (
         <div className="card-section p-10 text-center text-neutral-500 text-sm">
-          No notifications yet — check back after your first sale or message.
+          No notifications yet. Check back after your first sale or message.
         </div>
       ) : (
         <ul className="divide-y divide-neutral-100 card-section overflow-hidden">

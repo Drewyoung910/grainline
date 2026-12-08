@@ -13,7 +13,7 @@ describe("listing image delivery", () => {
     assert.match(gallery, /const \[optimizerFailures, setOptimizerFailures\]/u);
     assert.match(
       gallery,
-      /unoptimized=\{!isFirstPartyMediaUrl\(activeUrl\) \|\| optimizerFailures\.has\(activeUrl\)\}/u,
+      /const unoptimized = !isFirstPartyMediaUrl\(photo\.url\) \|\| optimizerFailures\.has\(photo\.url\);/u,
     );
     assert.match(
       gallery,
@@ -21,14 +21,14 @@ describe("listing image delivery", () => {
     );
     assert.match(
       gallery,
-      /setOptimizerFailures\(\(current\) => new Set\(current\)\.add\(activeUrl\)\)/u,
+      /setOptimizerFailures\(\(current\) => new Set\(current\)\.add\(photo\.url\)\)/u,
     );
     assert.match(
       gallery,
       /setOptimizerFailures\(\(current\) => new Set\(current\)\.add\(p\.url\)\)/u,
     );
     assert.match(gallery, /sizes="\(max-width: 1023px\) 100vw, 50vw"/u);
-    assert.match(gallery, /preload=\{mainIndex === 0\}/u);
+    assert.match(gallery, /preload=\{i === 0\}/u);
     assert.match(gallery, /sizes="64px"/u);
     assert.doesNotMatch(
       gallery,

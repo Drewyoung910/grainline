@@ -81,3 +81,19 @@ export function publishListingBlockReason(listing: ListingActionState) {
   }
   return null;
 }
+
+// A public in-stock piece marked Sold at zero stock has no other way back:
+// Mark available asks for stock, so Listings shows the quantity control for it.
+// Restocking keeps it Sold. A private custom piece is a completed one-off sale
+// and is not offered this.
+export function soldListingNeedsRestockControl(listing: {
+  status: string;
+  listingType: string;
+  isPrivate: boolean;
+  stockQuantity: number | null;
+}): boolean {
+  return listing.status === "SOLD"
+    && listing.listingType === "IN_STOCK"
+    && listing.isPrivate === false
+    && (listing.stockQuantity ?? 0) === 0;
+}

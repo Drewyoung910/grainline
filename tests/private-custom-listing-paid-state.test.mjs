@@ -63,7 +63,7 @@ describe("private custom listing paid state", () => {
     );
     assert.match(listingPage, /const isActive = listing\.status === "ACTIVE"/u);
     assert.match(listingPage, /const canBuy =[\s\S]*?isActive &&/u);
-    assert.match(messages, />\s*View Custom Piece\s*</u);
+    assert.match(messages, />\s*View custom piece\s*</u);
     assert.doesNotMatch(messages, />\s*Purchase This Piece\s*</u);
   });
 });

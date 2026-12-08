@@ -18,6 +18,7 @@ const {
 } = await import("../src/lib/cartSessionStorage.ts");
 const {
   clearSignedOutLocalAccountState,
+  documentAccountTransition,
 } = await import("../src/lib/localAccountState.ts");
 
 function memoryStorage() {
@@ -131,5 +132,28 @@ describe("local account state cleanup", () => {
     assert.deepEqual(readCartSessionJson(CART_ADDRESS_KEY, null, storage), { line1: "1 Main" });
     assert.deepEqual(readCartSessionJson(CART_RATES_KEY, null, storage), { seller_1: { objectId: "rate_1" } });
     assert.equal(storage.getItem(CART_CHECKOUTS_KEY), null);
+  });
+});
+
+describe("in-page account switch", () => {
+  it("reloads only when a different account signs in during the same page", () => {
+    // Fresh page: first sign-in never reloads.
+    let state = documentAccountTransition(null, "user_a");
+    assert.deepEqual(state, { reload: false, documentAccount: "user_a" });
+    // Same account re-reported: no reload.
+    state = documentAccountTransition(state.documentAccount, "user_a");
+    assert.equal(state.reload, false);
+    // Signed out: no reload, but the previous account is remembered.
+    state = documentAccountTransition(state.documentAccount, null);
+    assert.deepEqual(state, { reload: false, documentAccount: "user_a" });
+    // A different account in the same page, even after a signed-out gap.
+    state = documentAccountTransition(state.documentAccount, "user_b");
+    assert.deepEqual(state, { reload: true, documentAccount: "user_b" });
+  });
+
+  it("the auth boundary reloads the page on a switch", () => {
+    const boundary = readFileSync(new URL("../src/components/RecentlyViewedAuthBoundary.tsx", import.meta.url), "utf8");
+    assert.match(boundary, /documentAccountTransition\(documentUserIdRef\.current, currentUserId\)/);
+    assert.match(boundary, /if \(next\.reload\) window\.location\.reload\(\)/);
   });
 });

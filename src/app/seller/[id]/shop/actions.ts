@@ -134,8 +134,17 @@ function queueFollowerFanoutForActiveListing(listing: {
   });
 }
 
+// Runs after the listing change has committed. A failure here must not turn
+// a successful hide, sale or publish into an error (or, for publish, into
+// the AI-error hold using the listing's old version); log it like Delete does.
 async function syncThreshold(sellerId: string) {
-  await syncGuildMemberListingThreshold(sellerId);
+  await syncGuildMemberListingThreshold(sellerId).catch((error) => {
+    logServerError(error, {
+      source: "seller_listing_status_guild_threshold",
+      level: "warning",
+      extra: { sellerId },
+    });
+  });
 }
 
 export async function hideListingAction(listingId: string) {
@@ -258,8 +267,13 @@ export async function publishListingAction(listingId: string): Promise<PublishLi
     listing.seller.userId,
     listing.sellerId,
   );
-  if (!sellerReview?.chargesEnabled || sellerReview.vacationMode) {
+  // Two different fixes, so two messages: reconnecting a bank that is
+  // already connected would not end vacation mode.
+  if (!sellerReview?.chargesEnabled) {
     return { error: "Connect your bank account in Shop Settings to publish." };
+  }
+  if (sellerReview.vacationMode) {
+    return { error: "Your shop is on vacation. Turn off vacation mode in Shop Settings to publish." };
   }
 
   try {

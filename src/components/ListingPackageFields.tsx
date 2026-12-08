@@ -30,7 +30,7 @@ export default function ListingPackageFields({
             name="pkgLengthIn"
             type="number"
             inputMode="decimal"
-            step="0.1"
+            step="any"
             min={MIN_LISTING_PACKAGE_VALUE}
             max={MAX_LISTING_PACKAGE_DIMENSION_IN}
             defaultValue={initialValues.lengthIn ?? ""}
@@ -44,7 +44,7 @@ export default function ListingPackageFields({
             name="pkgWidthIn"
             type="number"
             inputMode="decimal"
-            step="0.1"
+            step="any"
             min={MIN_LISTING_PACKAGE_VALUE}
             max={MAX_LISTING_PACKAGE_DIMENSION_IN}
             defaultValue={initialValues.widthIn ?? ""}
@@ -58,7 +58,7 @@ export default function ListingPackageFields({
             name="pkgHeightIn"
             type="number"
             inputMode="decimal"
-            step="0.1"
+            step="any"
             min={MIN_LISTING_PACKAGE_VALUE}
             max={MAX_LISTING_PACKAGE_DIMENSION_IN}
             defaultValue={initialValues.heightIn ?? ""}
@@ -72,7 +72,7 @@ export default function ListingPackageFields({
             name="pkgWeightLb"
             type="number"
             inputMode="decimal"
-            step="0.1"
+            step="any"
             min={MIN_LISTING_PACKAGE_VALUE}
             max={MAX_LISTING_PACKAGE_WEIGHT_LB}
             defaultValue={initialValues.weightLb ?? ""}

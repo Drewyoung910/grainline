@@ -120,7 +120,7 @@ describe("custom-order and staff-thread audit follow-ups", () => {
     assert.match(customRequestFunction, /transaction_isolation'\) <> 'read committed'/);
 
     assert.match(threadPage, /userClerkGate\(prisma, userId\)/);
-    assert.match(threadPage, /if \(me\.banned \|\| me\.deletedAt\) return \{ ok: false \};/);
+    assert.match(threadPage, /if \(me\.banned \|\| me\.deletedAt\) return \{ ok: false(?:, error: \"[^\"]+\")? \};/);
   });
 
   it("rejects empty thread messages before writes and keeps email recovery durable", () => {

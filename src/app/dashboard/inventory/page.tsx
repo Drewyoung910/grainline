@@ -16,15 +16,21 @@ export default async function InventoryPage() {
 
   const { me } = await ensureSeller();
 
+  // Sold pieces are filtered out below, so read well past them: with a cap
+  // of 100, a long sold history could crowd out every piece still in stock.
   const listingRows = await listingOwnerSummaryRows(me.id, {
     listingType: ListingType.IN_STOCK,
     includeArchived: false,
-    take: 100,
+    take: 1000,
   });
-  const stockNotificationCounts = await sellerStockNotificationCounts(
-    me.id,
-    listingRows.map((listing) => listing.id),
-  );
+  // The watcher count reads at most 100 listings per call; Sold pieces
+  // aren't shown here, so count only the rest, in batches.
+  const countedIds = listingRows.filter((listing) => listing.status !== "SOLD").map((listing) => listing.id);
+  const stockNotificationCounts = new Map<string, number>();
+  for (let start = 0; start < countedIds.length; start += 100) {
+    const batch = await sellerStockNotificationCounts(me.id, countedIds.slice(start, start + 100));
+    for (const [id, count] of batch) stockNotificationCounts.set(id, count);
+  }
   const listings = listingRows.map((listing) => ({
     ...listing,
     _count: {

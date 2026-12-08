@@ -10,6 +10,7 @@ import FavoriteButton from "@/components/FavoriteButton";
 import DynamicMapCard from "@/components/DynamicMapCard";
 import type { Metadata } from "next";
 import ReviewsSection from "@/components/ReviewsSection";
+import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { getBlockedUserIdsFor } from "@/lib/blocks";
 import ListingPurchasePanel from "@/components/ListingPurchasePanel";
 import ListingViewTracker from "@/components/ListingViewTracker";
@@ -26,7 +27,7 @@ import { safeJsonLd } from "@/lib/json-ld";
 import ListingGallery from "@/components/ListingGallery";
 import DescriptionExpander from "@/components/DescriptionExpander";
 import BlockReportButton from "@/components/BlockReportButton";
-import { Wrench } from "@/components/icons";
+import { CustomWork } from "@/components/icons";
 import { DeleteListingButton } from "@/components/admin/DeleteListingButton";
 import { STAFF_REMOVAL_REJECTION_REASON } from "@/lib/listingActionState";
 import { canViewListingDetail, isPublicListingDetail } from "@/lib/listingVisibility";
@@ -88,14 +89,14 @@ export async function generateMetadata(
   const listingCore = await getListingForDetailPage(null, listingId);
   if (!listingCore) {
     return {
-      title: { absolute: "Private listing — Grainline" },
+      title: { absolute: "Private listing | Grainline" },
       robots: { index: false, follow: false },
     };
   }
   const seller = await getListingSellerForDetailPage(null, listingId);
   if (!seller) {
     return {
-      title: { absolute: "Private listing — Grainline" },
+      title: { absolute: "Private listing | Grainline" },
       robots: { index: false, follow: false },
     };
   }
@@ -107,7 +108,7 @@ export async function generateMetadata(
     // response generic so an unauthorized request learns no private title,
     // seller, price, image, or canonical URL; the page still returns 404.
     return {
-      title: { absolute: "Private listing — Grainline" },
+      title: { absolute: "Private listing | Grainline" },
       robots: { index: false, follow: false },
     };
   }
@@ -122,7 +123,7 @@ export async function generateMetadata(
   const currency = (listing.currency || DEFAULT_CURRENCY).toUpperCase();
 
   return {
-    title: { absolute: `${title} — Grainline` },
+    title: { absolute: `${title} | Grainline` },
     description: desc,
     openGraph: {
       title,
@@ -174,13 +175,14 @@ export default async function ListingPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ rsort?: string; redit?: string; preview?: string; saved?: string }>;
+  searchParams: Promise<{ rsort?: string; rpage?: string; redit?: string; preview?: string; saved?: string; buy_now?: string; variant_options?: string }>;
 }) {
   const { id } = await params;
   const listingId = extractRouteId(id);
 
   const sp = await searchParams;
-  const sortKey = (sp.rsort as "top" | "new" | "rating" | "photos") ?? "top";
+  const sortKey = (["top", "new", "rating", "photos"] as const).find((key) => key === sp.rsort) ?? "top";
+  const reviewPage = parseBoundedPositiveIntParam(sp.rpage, 1, 1000);
   const editingMine = sp.redit === "1";
 
   const { userId, sessionId } = await auth();
@@ -254,7 +256,19 @@ export default async function ListingPage({
     : null;
 
   if (!isPreview && !editingMine && id !== routeSegmentWithSlug(listing.id, listing.title, "listing")) {
-    permanentRedirect(publicListingPath(listing.id, listing.title));
+    // Keep a shopper's own state across an old title in the address: the
+    // Buy now return after sign-in and its chosen options, and review sort
+    // and page. Nothing else (no preview flags) is carried over.
+    const kept = new URLSearchParams();
+    if (sp.buy_now === "1") kept.set("buy_now", "1");
+    const optionIds = typeof sp.variant_options === "string"
+      ? sp.variant_options.split(",").filter((part) => /^[A-Za-z0-9_-]{1,64}$/.test(part)).slice(0, 10)
+      : [];
+    if (optionIds.length > 0) kept.set("variant_options", optionIds.join(","));
+    if (sortKey !== "top") kept.set("rsort", sortKey);
+    if (reviewPage > 1) kept.set("rpage", String(reviewPage));
+    const keptQuery = kept.toString();
+    permanentRedirect(`${publicListingPath(listing.id, listing.title)}${keptQuery ? `?${keptQuery}` : ""}`);
   }
 
   const isOutOfStock =
@@ -475,8 +489,8 @@ export default async function ListingPage({
     {isPreview && (
       <div className="bg-amber-50 border-b border-amber-200 px-4 py-3 text-sm text-amber-800 text-center">
         {listing.status === "PENDING_REVIEW"
-          ? "Under review — your listing will go live once our team approves it. This is the buyer-facing preview."
-          : "Preview mode — this is how your listing appears to buyers. It is not yet published."}
+          ? "Under review. Your listing goes live once our team approves it. This is how buyers will see it."
+          : "Preview: this is how your listing appears to buyers. It isn't published yet."}
         {listing.status === "PENDING_REVIEW" && listing.rejectionReason && (
           <p className="mt-1">Why it was held: {listing.rejectionReason}</p>
         )}
@@ -531,7 +545,7 @@ export default async function ListingPage({
           <ListingGallery
             photos={listing.photos}
             title={listing.title}
-            saveControl={<FavoriteButton listingId={listingId} initialSaved={isFavorited} />}
+            saveControl={isOwnListing ? null : <FavoriteButton listingId={listingId} initialSaved={isFavorited} />}
           />
         </div>
 
@@ -590,7 +604,7 @@ export default async function ListingPage({
           />
 
           {/* Custom order */}
-          {!isOwnListing && !reservedForOther && listing.seller.acceptsCustomOrders && (
+          {!isOwnListing && !reservedForOther && listing.seller.acceptsCustomOrders && !listing.seller.vacationMode && listing.seller.acceptingNewOrders !== false && (
             <div className="border-t border-stone-200/60 pt-4 space-y-2">
               <p className="text-sm text-neutral-600">
                 Want it in a different size, wood or finish? Ask the maker, or{" "}
@@ -603,8 +617,11 @@ export default async function ListingPage({
                 <CustomOrderRequestForm
                   sellerUserId={sellerUserId!}
                   sellerName={sellerName}
-                  listingId={listingId}
-                  listingTitle={listing.title}
+                  // The request can only point at a piece that's on sale and
+                  // public; for a sold-out or private piece it is sent
+                  // without that link instead of being refused.
+                  listingId={listing.status === "ACTIVE" && !listing.isPrivate ? listingId : undefined}
+                  listingTitle={listing.status === "ACTIVE" && !listing.isPrivate ? listing.title : undefined}
                   triggerLabel="Request Something Similar"
                   triggerClassName="btn btn-sm btn-secondary"
                 />
@@ -614,7 +631,7 @@ export default async function ListingPage({
                   rel="nofollow"
                   className="btn btn-sm btn-secondary"
                 >
-                  <Wrench size={15} />
+                  <CustomWork size={15} />
                   Request Something Similar
                 </Link>
               )}
@@ -877,6 +894,7 @@ export default async function ListingPage({
         sellerAvatarUrl={sellerAvatar}
         viewerIsSeller={viewerIsSeller}
         initialSort={sortKey}
+        initialPage={reviewPage}
         edit={editingMine}
         blockedUserIds={blockedUserIds.size > 0 ? [...blockedUserIds] : undefined}
         staffPreview={staffPreview}
@@ -909,7 +927,7 @@ export default async function ListingPage({
                       <div className="w-full h-full bg-neutral-200" />
                     )}
                   </Link>
-                  <FavoriteButton listingId={ml.id} initialSaved={moreFromSavedIds.has(ml.id)} />
+                  {!isOwnListing && <FavoriteButton listingId={ml.id} initialSaved={moreFromSavedIds.has(ml.id)} />}
                 </div>
                 <Link href={publicListingPath(ml.id, ml.title)} className="block">
                   <p className="mt-2 text-sm font-medium text-neutral-900 line-clamp-1">{ml.title}</p>

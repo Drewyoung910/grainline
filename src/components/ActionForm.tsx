@@ -1,8 +1,10 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { emitToast } from "@/components/Toast";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { FORM_DRAFT_CHANGE_EVENT, namesEditedSinceSubmit } from "@/lib/formDraftChange";
 
 export function SubmitButton({
   children,
@@ -13,15 +15,17 @@ export function SubmitButton({
   title,
   value,
   "aria-describedby": ariaDescribedBy,
+  "aria-label": ariaLabel,
 }: {
   children: React.ReactNode;
   className?: string;
   disabled?: boolean;
   name?: string;
-  pendingLabel?: string;
+  pendingLabel?: React.ReactNode;
   title?: string;
   value?: string;
   "aria-describedby"?: string;
+  "aria-label"?: string;
 }) {
   const { pending, data } = useFormStatus();
   // Every submit button stays disabled while the form is pending, but only
@@ -39,6 +43,8 @@ export function SubmitButton({
       disabled={isDisabled}
       title={title}
       aria-describedby={ariaDescribedBy}
+      aria-label={ariaLabel}
+      aria-busy={showPending || undefined}
       className={className}
     >
       {showPending ? pendingLabel : children}
@@ -53,6 +59,8 @@ export default function ActionForm({
   id,
   preventEnterSubmit = false,
   preserveOnError = false,
+  warnOnUnsavedChanges = false,
+  errorAsToast = false,
 }: {
   action: (prevState: unknown, formData: FormData) => Promise<{ ok: boolean; error?: string }>;
   children: React.ReactNode;
@@ -60,14 +68,83 @@ export default function ActionForm({
   id?: string;
   preventEnterSubmit?: boolean;
   preserveOnError?: boolean;
+  /** Ask before leaving the page while the form has unsaved edits. */
+  warnOnUnsavedChanges?: boolean;
+  /** Show errors as a toast, for one-button forms in tight spots (a
+   * header icon) where an error box would break the layout. */
+  errorAsToast?: boolean;
 }) {
   const [state, formAction] = useActionState(action, { ok: false });
   const formRef = useRef<HTMLFormElement>(null);
+  // Photo uploads inside this form report when they start and finish; Save
+  // waits for them, or it would send the image that was there before.
+  const busyUploadsRef = useRef(new Set<string>());
+  const [uploadWaitMessage, setUploadWaitMessage] = useState<string | null>(null);
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form) return;
+    const onBusy = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; busy?: boolean }>).detail;
+      if (!detail?.id) return;
+      if (detail.busy) busyUploadsRef.current.add(detail.id);
+      else busyUploadsRef.current.delete(detail.id);
+      if (busyUploadsRef.current.size === 0) setUploadWaitMessage(null);
+    };
+    form.addEventListener("grainline:upload-busy", onBusy);
+    return () => form.removeEventListener("grainline:upload-busy", onBusy);
+  }, []);
   const errorRef = useRef<HTMLDivElement>(null);
   const lastSubmissionRef = useRef<Array<[string, FormDataEntryValue]> | null>(null);
+  // Edits made after the last submit. A completed save must not overwrite them
+  // with the older submitted values.
+  const editedSinceSubmitRef = useRef(false);
+  // The draft as it stood after the latest edit. React resets the
+  // form's plain fields, so this (not the older submitted values) is what
+  // comes back when the person kept editing while it was saving.
+  const latestDraftRef = useRef<Array<[string, FormDataEntryValue]> | null>(null);
+  const dirtyRef = useRef(false);
+
+  // Links inside the form leave the page too, so they ask like any other.
+  const { armHistoryGuard } = useUnsavedChangesGuard({
+    enabled: warnOnUnsavedChanges,
+    isDirty: () => dirtyRef.current,
+    message: "You have unsaved changes. Leave without saving?",
+    onDiscard: () => { dirtyRef.current = false; },
+  });
+
+  function markEdited() {
+    dirtyRef.current = true;
+    editedSinceSubmitRef.current = true;
+    armHistoryGuard();
+    if (!preserveOnError) return;
+    // After the change commits (a button's React update lands after its
+    // event), record the draft.
+    window.setTimeout(() => {
+      if (formRef.current) latestDraftRef.current = Array.from(new FormData(formRef.current).entries());
+    }, 0);
+  }
+
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form) return;
+    form.addEventListener(FORM_DRAFT_CHANGE_EVENT, markEdited);
+    return () => form.removeEventListener(FORM_DRAFT_CHANGE_EVENT, markEdited);
+  });
 
   useEffect(() => {
     if (state?.ok) {
+      if (!editedSinceSubmitRef.current) dirtyRef.current = false;
+      // A save resets the form's plain fields to their saved values. Bring
+      // back what the person typed while it was saving, but only fields they
+      // changed after submitting, and never hidden fields: those can carry
+      // fresh values from the server that a stale copy must not replace.
+      if (editedSinceSubmitRef.current && latestDraftRef.current && lastSubmissionRef.current && formRef.current) {
+        const changedNames = namesEditedSinceSubmit(lastSubmissionRef.current, latestDraftRef.current);
+        if (changedNames.size > 0) {
+          restoreFormValues(formRef.current, latestDraftRef.current, (field) =>
+            changedNames.has(field.name) && !(field instanceof HTMLInputElement && field.type === "hidden"));
+        }
+      }
       const formId = formRef.current?.id || id || null;
       document.dispatchEvent(new CustomEvent("actionform:ok", {
         detail: { formId },
@@ -83,6 +160,10 @@ export default function ActionForm({
   // submit button dropped focus to the page, without stealing focus from a
   // field the user is still typing in.
   useEffect(() => {
+    if (errorAsToast && state?.error) emitToast(state.error, "error");
+  }, [errorAsToast, state]);
+
+  useEffect(() => {
     const errorElement = errorRef.current;
     if (!state?.error || !errorElement) return;
     errorElement.scrollIntoView({ block: "nearest" });
@@ -94,16 +175,28 @@ export default function ActionForm({
 
   useEffect(() => {
     if (!preserveOnError || !state?.error || !lastSubmissionRef.current || !formRef.current) return;
+    // The latest draft when it was edited during the save, else what was sent.
+    const values = editedSinceSubmitRef.current && latestDraftRef.current
+      ? latestDraftRef.current
+      : lastSubmissionRef.current;
     const formId = formRef.current.id || id || null;
-    restoreFormValues(formRef.current, lastSubmissionRef.current);
+    restoreFormValues(formRef.current, values);
     document.dispatchEvent(new CustomEvent("actionform:error", {
-      detail: { formId, values: Object.fromEntries(lastSubmissionRef.current) },
+      detail: { formId, values: Object.fromEntries(values) },
     }));
   }, [id, preserveOnError, state]);
 
   function handleSubmitCapture(event: React.FormEvent<HTMLFormElement>) {
+    if (busyUploadsRef.current.size > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      setUploadWaitMessage("A photo is still uploading. Save again once it finishes.");
+      return;
+    }
+    editedSinceSubmitRef.current = false;
     if (!preserveOnError) return;
     lastSubmissionRef.current = Array.from(new FormData(event.currentTarget).entries());
+    latestDraftRef.current = lastSubmissionRef.current;
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLFormElement>) {
@@ -124,9 +217,14 @@ export default function ActionForm({
         id={id}
         onSubmitCapture={handleSubmitCapture}
         onKeyDown={handleKeyDown}
+        onInput={markEdited}
+        onChange={markEdited}
       >
         {children}
-        {state?.error && (
+        {uploadWaitMessage && (
+          <p role="status" className="text-sm text-amber-800">{uploadWaitMessage}</p>
+        )}
+        {state?.error && !errorAsToast && (
           <div
             ref={errorRef}
             role="alert"
@@ -141,7 +239,11 @@ export default function ActionForm({
   );
 }
 
-function restoreFormValues(form: HTMLFormElement, entries: Array<[string, FormDataEntryValue]>) {
+function restoreFormValues(
+  form: HTMLFormElement,
+  entries: Array<[string, FormDataEntryValue]>,
+  include: (field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) => boolean = () => true,
+) {
   const valuesByName = new Map<string, FormDataEntryValue[]>();
   for (const [name, value] of entries) {
     const values = valuesByName.get(name) ?? [];
@@ -155,6 +257,7 @@ function restoreFormValues(form: HTMLFormElement, entries: Array<[string, FormDa
   // Repeated names, such as the gallery's hidden fields, restore by position.
   const positionByName = new Map<string, number>();
   fields.forEach((field) => {
+    if (!include(field)) return;
     const values = valuesByName.get(field.name);
     if (field instanceof HTMLInputElement && (field.type === "checkbox" || field.type === "radio")) {
       field.checked = values?.some((value) => String(value) === (field.value || "on")) ?? false;

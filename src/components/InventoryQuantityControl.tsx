@@ -2,7 +2,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useFormStatus } from "react-dom";
-import { acknowledgeInventoryStockAttempt, prepareInventoryStockAttempt, readInventoryStockAttempt } from "@/lib/inventoryStockAttempt";
+import { acknowledgeInventoryStockAttempt, prepareInventoryStockAttempt, readInventoryStockAttempt, restoreRecoveredInventoryStockAttempt, type InventoryStockAttempt } from "@/lib/inventoryStockAttempt";
 
 export default function InventoryQuantityControl({ listing, actorScope }: {
   listing: { id: string; stockQuantity: number | null }; actorScope: string;
@@ -17,6 +17,9 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
   const expectedQuantityRef = React.useRef(listing.stockQuantity ?? 0);
   const [pendingAttempt, setPendingAttempt] = React.useState(false);
   const [journalReady, setJournalReady] = React.useState(false);
+  // The pending attempt this view recovered from the journal, kept so a retry
+  // reuses its mutation id even after another view clears the journal.
+  const recoveredAttemptRef = React.useRef<InventoryStockAttempt | null>(null);
   const journalKey = `grainline-stock:${actorScope}:${listing.id}`;
 
   React.useEffect(() => {
@@ -25,6 +28,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
       setPendingAttempt(Boolean(pending));
       setJournalReady(true);
       if (pending) {
+        recoveredAttemptRef.current = pending;
         expectedQuantityRef.current = pending.expectedQuantity;
         setQty(String(pending.quantity));
         setError("A stock save is pending. Retry it before entering another adjustment.");
@@ -51,6 +55,10 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
     setError(null);
     setSaved(false);
     try {
+      const recovered = recoveredAttemptRef.current;
+      if (recovered && recovered.quantity === quantity) {
+        restoreRecoveredInventoryStockAttempt(sessionStorage, journalKey, recovered);
+      }
       const attempt = prepareInventoryStockAttempt(sessionStorage, journalKey, quantity, expectedQuantityRef.current);
       setPendingAttempt(true);
       const res = await fetch(`/api/listings/${listing.id}/stock/adjustments`, {
@@ -64,6 +72,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
           // Only an engine-serialized, absent-receipt rejection permits a new
           // attempt. A timeout, generic error or mismatched result never does.
           const currentQuantity = acknowledgeInventoryStockAttempt(sessionStorage, journalKey, attempt.mutationId, data);
+          recoveredAttemptRef.current = null;
           setPendingAttempt(false);
           expectedQuantityRef.current = currentQuantity;
           setQty(String(currentQuantity));
@@ -73,6 +82,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
       }
       const data: unknown = await res.json().catch(() => null);
       const committedQuantity = acknowledgeInventoryStockAttempt(sessionStorage, journalKey, attempt.mutationId, data);
+      recoveredAttemptRef.current = null;
       setPendingAttempt(false);
       expectedQuantityRef.current = committedQuantity;
       setQty(String(committedQuantity));

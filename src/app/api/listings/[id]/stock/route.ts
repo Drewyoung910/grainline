@@ -206,7 +206,7 @@ export async function PATCH(
         userId: me.id,
         type: "LOW_STOCK",
         title: `${updated.title} is running low`,
-        body: `Only ${updated.stockQuantity} left in stock — consider restocking soon`,
+        body: `Only ${updated.stockQuantity} left in stock. Consider restocking soon.`,
         link: lowStockLink,
         sourceType: NOTIFICATION_SOURCE_TYPES.MANUAL_LOW_STOCK,
         sourceId: lowStockAuthoritySourceId,

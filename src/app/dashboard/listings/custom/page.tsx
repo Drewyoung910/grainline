@@ -1,6 +1,7 @@
 // src/app/dashboard/listings/custom/page.tsx
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { ensureSeller } from "@/lib/ensureSeller";
@@ -8,7 +9,7 @@ import { verifyFirstPartyMediaUrlPairsForUser } from "@/lib/uploadPersistenceVer
 import { sanitizeRichText, sanitizeText, truncateText } from "@/lib/sanitize";
 import { sendCustomOrderReadyLink } from "@/lib/customOrderReadyLink";
 import { sellerFacingUserLabel } from "@/lib/sellerFacingUser";
-import ActionForm from "@/components/ActionForm";
+import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import PhotoManager from "@/components/PhotoManager";
 import ListingTypeFields from "@/components/ListingTypeFields";
 import ListingPackageFields from "@/components/ListingPackageFields";
@@ -16,11 +17,12 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 import { Palette } from "@/components/icons";
-import { ListingStatus, type ListingType } from "@prisma/client";
+import { ListingStatus, type Category, type ListingType } from "@prisma/client";
+import { CATEGORY_VALUES } from "@/lib/categories";
 import type { AIReviewResult } from "@/lib/ai-review";
 import { publicListingPath } from "@/lib/publicPaths";
-import { parseJsonArrayField, parseJsonObjectField } from "@/lib/formJson";
-import { parseMoneyInputToCents } from "@/lib/money";
+import { parseJsonArrayField } from "@/lib/formJson";
+import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
 import { listingCreateRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { backfillEmptyAltTexts } from "@/lib/photoAltTextBackfill";
@@ -28,8 +30,14 @@ import { MAX_MANUAL_STOCK_QUANTITY } from "@/lib/stockMutationState";
 import {
   findLatestActorCustomOrderRequest,
   getActorConversation,
+  listLatestActorMessages,
   startActorConversation,
 } from "@/lib/conversationMessageAuthority";
+import {
+  parseCommissionInterestMessageBody,
+  parseCustomOrderRequestMessageBody,
+} from "@/lib/messageBodies";
+import { formatCommissionBudgetRange } from "@/lib/commissionBudget";
 import { listingProcessingWindowError, parseListingFulfillmentDays } from "@/lib/listingFulfillmentDays";
 import { parseListingPackageInput } from "@/lib/listingPackageInput";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
@@ -56,6 +64,7 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
   const { me, seller } = await ensureSeller();
 
   const conversationId = String(formData.get("conversationId") ?? "").trim();
+  const sourceRequestId = truncateText(String(formData.get("requestId") ?? "").trim(), 64);
   const reservedForUserId = String(formData.get("reservedForUserId") ?? "").trim();
 
   if (!conversationId || !reservedForUserId) {
@@ -176,6 +185,9 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
   // Listing type
   const listingTypeRaw = String(formData.get("listingType") ?? "MADE_TO_ORDER");
   const listingType: ListingType = listingTypeRaw === "IN_STOCK" ? "IN_STOCK" : "MADE_TO_ORDER";
+  // The form offers a category; keep what the maker picked.
+  const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
+  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
   const stockQuantityRaw = parseInt(String(formData.get("stockQuantity") ?? ""), 10);
   const stockQuantity =
     listingType === "IN_STOCK" && Number.isFinite(stockQuantityRaw) && stockQuantityRaw > 0
@@ -225,7 +237,7 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
       packagedWidthCm,
       packagedHeightCm,
       packagedWeightGrams,
-      category: null,
+      category,
       listingType,
       stockQuantity,
       shipsWithinDays,
@@ -341,6 +353,7 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
     redirect(
       `/dashboard/listings/custom?conversationId=${encodeURIComponent(conversationId)}`
       + `&buyerId=${encodeURIComponent(reservedForUserId)}`
+      + (sourceRequestId ? `&requestId=${encodeURIComponent(sourceRequestId)}` : "")
       + "&readyLink=unavailable",
     );
   }
@@ -355,6 +368,7 @@ export default async function CustomListingPage({
   searchParams: Promise<{
     conversationId?: string;
     buyerId?: string;
+    requestId?: string;
     readyLink?: string;
   }>;
 }) {
@@ -362,7 +376,7 @@ export default async function CustomListingPage({
   if (!userId) redirect("/sign-in?redirect_url=/dashboard");
 
   const { me } = await ensureSeller();
-  const { conversationId, buyerId, readyLink } = await searchParams;
+  const { conversationId, buyerId, requestId, readyLink } = await searchParams;
 
   if (!conversationId || !buyerId) redirect("/messages");
 
@@ -378,26 +392,63 @@ export default async function CustomListingPage({
     redirect("/dashboard");
   }
 
-  // Find the most recent custom_order_request message from the buyer
-  const requestMsg = await findLatestActorCustomOrderRequest(
-    me.id,
-    conversationId,
-    buyerId,
-  );
-
-  let requestData: {
-    description?: string;
+  // Show the request whose card was clicked. Cards pass their message id; the
+  // thread's latest messages come from the participant-checked list, so an id
+  // from another conversation can't be loaded here. Without an id (or if the
+  // card is too far back), fall back to the buyer's latest request and say so.
+  type RequestContext = {
+    kind: "custom" | "commission";
+    description?: string | null;
     dimensions?: string | null;
-    budget?: number | null;
+    budget?: string | null;
     timelineLabel?: string | null;
     listingTitle?: string | null;
-  } | null = null;
-  if (requestMsg) {
-    const requestResult = parseJsonObjectField(requestMsg.body);
-    if (requestResult.ok) {
-      requestData = requestResult.value;
+    commissionId?: string;
+  };
+  let requestData: RequestContext | null = null;
+  let requestFallback = false;
+  if (requestId) {
+    const recent = await listLatestActorMessages(me.id, convo, 200);
+    const clicked = recent.find((message) => message.id === requestId);
+    if (clicked?.kind === "custom_order_request" && clicked.senderId === buyerId) {
+      const req = parseCustomOrderRequestMessageBody(clicked.body);
+      requestData = {
+        kind: "custom",
+        description: req.description,
+        dimensions: req.dimensions,
+        budget: req.budget != null ? formatCurrencyCents(Math.round(Number(req.budget) * 100), DEFAULT_CURRENCY) : null,
+        timelineLabel: req.timelineLabel,
+        listingTitle: req.listingTitle,
+      };
+    } else if (clicked?.kind === "commission_interest_card" && clicked.senderId === me.id) {
+      const card = parseCommissionInterestMessageBody(clicked.body);
+      requestData = {
+        kind: "commission",
+        description: card.commissionTitle ?? null,
+        budget: formatCommissionBudgetRange(card.budgetMinCents, card.budgetMaxCents) || null,
+        timelineLabel: card.timeline ?? null,
+        commissionId: card.commissionId,
+      };
     } else {
-      console.warn("[custom-listing] invalid custom request message body:", requestResult.error);
+      requestFallback = true;
+    }
+  }
+  if (!requestData && (!requestId || requestFallback)) {
+    const requestMsg = await findLatestActorCustomOrderRequest(
+      me.id,
+      conversationId,
+      buyerId,
+    );
+    if (requestMsg) {
+      const req = parseCustomOrderRequestMessageBody(requestMsg.body);
+      requestData = {
+        kind: "custom",
+        description: req.description,
+        dimensions: req.dimensions,
+        budget: req.budget != null ? formatCurrencyCents(Math.round(Number(req.budget) * 100), DEFAULT_CURRENCY) : null,
+        timelineLabel: req.timelineLabel,
+        listingTitle: req.listingTitle,
+      };
     }
   }
 
@@ -425,37 +476,54 @@ export default async function CustomListingPage({
         </div>
       )}
 
-      {/* Buyer's request context */}
+      {/* The request this listing answers */}
+      {requestFallback && (
+        <p className="mb-3 text-sm text-neutral-600">
+          That request is too far back in the conversation to load here, so this shows the
+          buyer&apos;s latest request instead. Check the thread for the details you agreed on.
+        </p>
+      )}
       {requestData && (
-        <div className="mb-6 space-y-2 rounded-md border border-amber-200 bg-amber-50 p-4">
-          <div className="text-sm font-semibold text-amber-800 flex items-center gap-1.5"><Palette size={14} /> Buyer&apos;s Request</div>
-          <p className="text-sm text-amber-900">{requestData.description}</p>
+        <div className="mb-6 space-y-2 rounded-2xl bg-[#EFEAE0] p-4">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
+            <Palette size={14} />
+            {requestData.kind === "commission" ? "Commission request" : "Buyer\u2019s request"}
+          </div>
+          {requestData.description && (
+            <p className="whitespace-pre-wrap text-sm text-neutral-800">{requestData.description}</p>
+          )}
           {requestData.dimensions && (
-            <p className="text-xs text-amber-700">
-              <span className="font-medium">Dimensions:</span> {requestData.dimensions}
+            <p className="text-xs text-neutral-600">
+              <span className="font-medium">Size:</span> {requestData.dimensions}
             </p>
           )}
           {requestData.budget && (
-            <p className="text-xs text-amber-700">
-              <span className="font-medium">Budget:</span> ${requestData.budget}
+            <p className="text-xs text-neutral-600">
+              <span className="font-medium">Budget:</span> {requestData.budget}
             </p>
           )}
           {requestData.timelineLabel && (
-            <p className="text-xs text-amber-700">
+            <p className="text-xs text-neutral-600">
               <span className="font-medium">Timeline:</span> {requestData.timelineLabel}
             </p>
           )}
           {requestData.listingTitle && (
-            <p className="text-xs text-amber-700">
+            <p className="text-xs text-neutral-600">
               <span className="font-medium">Inspired by:</span> {requestData.listingTitle}
             </p>
+          )}
+          {requestData.commissionId && (
+            <Link href={`/commission/${requestData.commissionId}`} className="inline-block text-xs font-medium text-[#2C1F1A] underline">
+              View the full request
+            </Link>
           )}
         </div>
       )}
 
-      <ActionForm action={createCustomListing} className="space-y-4" preventEnterSubmit preserveOnError>
+      <ActionForm action={createCustomListing} className="space-y-4" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
         {/* Hidden fields */}
         <input type="hidden" name="conversationId" value={conversationId} />
+        {requestId && <input type="hidden" name="requestId" value={requestId} />}
         <input type="hidden" name="reservedForUserId" value={buyerId} />
 
         <div>
@@ -507,12 +575,9 @@ export default async function CustomListingPage({
 
         <ListingPackageFields />
 
-        <button
-          type="submit"
-          className="btn btn-primary"
-        >
+        <SubmitButton className="btn btn-primary" pendingLabel="Creating…">
           Create Custom Listing &amp; Notify Buyer
-        </button>
+        </SubmitButton>
       </ActionForm>
     </main>
   );

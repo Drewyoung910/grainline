@@ -64,16 +64,19 @@ describe("motion stability guardrails", () => {
 
   it("never fades a newly selected gallery photo to partial opacity", () => {
     const gallery = source("src/components/ListingGallery.tsx");
-    const swap = gallery.slice(gallery.indexOf("function playPhotoSwap"));
-    assert.match(swap, /transform: "scale\(1\.01\)"/);
-    assert.doesNotMatch(swap, /opacity:/);
+    // Photos are stacked, preloaded layers: changing photo shows the already
+    // decoded layer at full opacity, with no swap animation or fade.
+    assert.doesNotMatch(gallery, /function playPhotoSwap/);
+    assert.match(gallery, /isActive \? "opacity-100" : "opacity-0"/);
   });
 
   it("reserves the desktop auth slot and makes the homepage map cooperative", () => {
     const header = source("src/components/Header.tsx");
     const map = source("src/components/AllSellersMap.tsx");
     const mapSection = source("src/components/MakersMapSection.tsx");
-    assert.match(header, /inline-flex w-\[84px\] shrink-0 justify-end/);
+    // The slot holds Sign in's width for signed-out visitors, and only the
+    // avatar's width otherwise, so the nav doesn't sit off to the left.
+    assert.match(header, /inline-flex shrink-0 justify-end \$\{isLoaded && !isSignedIn \? "w-\[84px\] pl-1" : "w-10"\}/);
     assert.match(header, /fallback=\{[\s\S]*isLoaded \? \(/);
     assert.match(map, /cooperativeGestures: embedded/);
     assert.match(mapSection, /<AllSellersMap embedded/);
@@ -233,7 +236,10 @@ describe("motion stability guardrails", () => {
     assert.match(filters, /resetKey=\{searchKey\}/);
     assert.match(segmented, /setPendingValue\(null\);[\s\S]*\[resetKey\]/);
     assert.match(segmented, /if \(next === activeValue\) return/);
-    assert.doesNotMatch(chip, /setTimeout|filter-chip-out|useRouter/);
+    // Removal navigates at once (no exit-animation delay), and quick
+    // removals build on each other instead of restoring an earlier chip.
+    assert.doesNotMatch(chip, /setTimeout|filter-chip-out/);
+    assert.match(chip, /pendingKeys/);
     assert.match(saved, /activeSearchKey\.current = searchKey/);
     assert.match(saved, /activeSearchKey\.current === savedSearchKey/);
   });
@@ -251,11 +257,12 @@ describe("motion stability guardrails", () => {
     assert.doesNotMatch(categoryRow, /flex-wrap/);
   });
 
-  it("lets wheel-mouse visitors reach hidden cards without visible scrollbars", () => {
+  it("leaves vertical wheel scrolling to the page over horizontal rows", () => {
     const row = source("src/components/ScrollFadeRow.tsx");
-    assert.match(row, /onWheel=\{handleWheel\}/);
-    assert.match(row, /el\.scrollLeft \+= event\.deltaY/);
-    assert.match(row, /if \(!canMove\) return/);
+    // Turning the wheel over a row used to scroll the row sideways and stop
+    // the page; rows now move only with sideways gestures, Shift+wheel or touch.
+    assert.doesNotMatch(row, /onWheel=/);
+    assert.doesNotMatch(row, /scrollLeft \+= event\.deltaY/);
     assert.match(row, /scrollbar-hidden/);
     assert.doesNotMatch(row, /Scroll forward|card-row-scroll/);
   });
@@ -285,7 +292,7 @@ describe("motion stability guardrails", () => {
     assert.match(reviews, /lg:grid-cols-\[17rem_minmax\(0,1fr\)\]/);
     assert.match(reviews, /aria-label="Rating breakdown"/);
     assert.match(reviews, /rating-bar-fill/);
-    assert.match(reviews, /My review/);
+    assert.match(reviews, /Your review/);
     assert.match(reviews, /<ImageLightbox[\s\S]*?images=\{mine\.photos/);
     assert.match(reviews, /<ImageLightbox[\s\S]*?images=\{r\.photos/);
     assert.match(reviews, /reply=\{mine\.sellerReply\}/);
@@ -351,10 +358,10 @@ describe("motion stability guardrails", () => {
 
   it("falls back to original listing images when optimization fails", () => {
     const gallery = source("src/components/ListingGallery.tsx");
-    assert.match(gallery, /optimizerFailures\.has\(activeUrl\)/);
+    assert.match(gallery, /optimizerFailures\.has\(photo\.url\)/);
     assert.match(
       gallery,
-      /setOptimizerFailures\(\(current\) => new Set\(current\)\.add\(activeUrl\)\)/,
+      /setOptimizerFailures\(\(current\) => new Set\(current\)\.add\(photo\.url\)\)/,
     );
     assert.match(gallery, /optimizerFailures\.has\(p\.url\)/);
   });

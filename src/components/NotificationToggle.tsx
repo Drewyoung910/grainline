@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useToast } from "@/components/Toast";
+import { signInPathForCurrentPage } from "@/lib/signInHere";
 import type { NotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
 
 export function NotificationToggle({
@@ -26,6 +27,12 @@ export function NotificationToggle({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type, enabled: newValue }),
       });
+      if (res.status === 401) {
+        // Signed out since the page loaded; nothing was saved.
+        setEnabled(!newValue);
+        window.location.assign(signInPathForCurrentPage());
+        return;
+      }
       if (!res.ok) {
         let message = "Couldn’t save notification preference.";
         try {

@@ -46,12 +46,22 @@ export const runtime = "nodejs";
 
 class CartAddError extends Error {
   status: number;
+  /** For a stock refusal: how many more fit, and how many the cart already holds. */
+  stock?: { addable: number; inCart: number };
 
-  constructor(message: string, status = HTTP_STATUS.BAD_REQUEST) {
+  constructor(message: string, status = HTTP_STATUS.BAD_REQUEST, stock?: { addable: number; inCart: number }) {
     super(message);
     this.name = "CartAddError";
     this.status = status;
+    this.stock = stock;
   }
+}
+
+function cartAddErrorResponse(err: CartAddError) {
+  return privateJson(
+    { error: err.message, ...(err.stock ? { addable: err.stock.addable, inCart: err.stock.inCart } : {}) },
+    { status: err.status },
+  );
 }
 
 // Prisma codes that indicate a transient DB-side problem (connection pool
@@ -186,11 +196,20 @@ export async function POST(req: Request) {
         }
         if (listingForCart.listingType === "IN_STOCK" && projectedItemQuantity > (listingForCart.stockQuantity ?? 0)) {
           const available = listingForCart.stockQuantity ?? 0;
-          throw new CartAddError(
-            available > 0
-              ? `Only ${available} available.`
-              : "This piece is held in a checkout right now. It may come back if that checkout doesn't finish.",
-          );
+          const inCart = existingCartItem?.quantity ?? 0;
+          // Name what the cart already holds, or "Only 3 available" reads as
+          // wrong to someone adding 1 with 3 in the cart.
+          const message = available <= 0
+            ? "This piece is held in a checkout right now. It may come back if that checkout doesn't finish."
+            : inCart >= available
+              ? `Your cart already has all ${available} available.`
+              : inCart > 0
+                ? `Only ${available} available, and ${inCart} ${inCart === 1 ? "is" : "are"} already in your cart.`
+                : `Only ${available} available.`;
+          throw new CartAddError(message, HTTP_STATUS.BAD_REQUEST, {
+            addable: Math.max(0, available - inCart),
+            inCart,
+          });
         }
         const projectedDistinctItems = cartStats._count.id + (existingCartItem ? 0 : 1);
         if (projectedDistinctItems > MAX_CART_DISTINCT_ITEMS) {
@@ -265,7 +284,7 @@ export async function POST(req: Request) {
       item = await addOrIncrement();
     } catch (err) {
       if (err instanceof CartAddError) {
-        return privateJson({ error: err.message }, { status: err.status });
+        return cartAddErrorResponse(err);
       }
       if (isTransientPrismaError(err)) {
         Sentry.captureMessage("Cart add: transient Prisma error, retrying once", {
@@ -277,7 +296,7 @@ export async function POST(req: Request) {
           item = await addOrIncrement();
         } catch (retryErr) {
           if (retryErr instanceof CartAddError) {
-            return privateJson({ error: retryErr.message }, { status: retryErr.status });
+            return cartAddErrorResponse(retryErr);
           }
           throw retryErr;
         }

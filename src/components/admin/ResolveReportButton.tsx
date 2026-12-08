@@ -53,7 +53,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
 
   if (open) {
     return (
-      <div className="w-full max-w-sm space-y-2 rounded-md border border-neutral-200 bg-white p-3 shadow-sm">
+      <div className="w-full max-w-sm space-y-2 rounded-2xl bg-white p-3 popover-shadow">
         <label className="block text-xs font-medium text-neutral-700" htmlFor={`resolve-report-${reportId}`}>
           Resolution explanation shown to both people
         </label>
@@ -63,7 +63,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
           onChange={(event) => setParticipantRationale(event.target.value)}
           rows={3}
           maxLength={500}
-          className="w-full rounded-md border border-neutral-200 bg-[#F7F5F0] px-3 py-2 text-sm text-neutral-900 outline-none focus:border-neutral-400 focus:ring-2 focus:ring-neutral-200"
+          className="w-full rounded-md border border-neutral-200 bg-[#F7F5F0] px-3 py-2 text-sm text-neutral-900"
           placeholder="Explain what was reviewed and why the report can close."
         />
         <p className="text-xs text-neutral-500">Included in both participants’ account exports.</p>
@@ -76,7 +76,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
           onChange={(event) => setInternalNote(event.target.value)}
           rows={3}
           maxLength={1000}
-          className="w-full rounded-md border border-neutral-200 bg-[#F7F5F0] px-3 py-2 text-sm text-neutral-900 outline-none focus:border-neutral-400 focus:ring-2 focus:ring-neutral-200"
+          className="w-full rounded-md border border-neutral-200 bg-[#F7F5F0] px-3 py-2 text-sm text-neutral-900"
           placeholder="Add internal context that must not appear in participant exports."
         />
         <div className="flex items-center justify-end gap-2">
@@ -88,7 +88,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
               setInternalNote("");
             }}
             disabled={loading}
-            className="rounded-md border border-neutral-200 px-3 py-1.5 text-xs text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
+            className="btn btn-secondary btn-sm"
           >
             Cancel
           </button>
@@ -110,7 +110,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
       type="button"
       onClick={() => setOpen(true)}
       disabled={loading}
-      className="shrink-0 rounded-md border border-neutral-200 px-3 py-1.5 text-xs text-neutral-600 hover:bg-neutral-50 disabled:opacity-50"
+      className="btn btn-secondary btn-sm shrink-0"
     >
       Resolve
     </button>

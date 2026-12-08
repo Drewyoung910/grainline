@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   emailSuppressionAddressKeys,
@@ -26,9 +27,21 @@ export {
 const EMAIL_PREFS_TO_DISABLE = VALID_EMAIL_PREFERENCE_KEYS.filter(
   isOptionalEmailPreferenceKey,
 );
+type UnsubscribeReadClient = Pick<Prisma.TransactionClient, "$queryRaw">;
+
+// Thrown inside the unsubscribe transaction when a newer opt-in committed
+// after the link was checked; the whole unsubscribe rolls back.
+export class StaleUnsubscribeTokenError extends Error {
+  constructor() {
+    super("Unsubscribe link superseded by a newer email choice");
+    this.name = "StaleUnsubscribeTokenError";
+  }
+}
+
 export async function unsubscribeTokenSuperseded(
   email: string,
   issuedAtValue: string | number | null,
+  client: UnsubscribeReadClient = prisma,
 ): Promise<boolean> {
   const normalized = normalizeUnsubscribeEmail(email);
   const issuedAt =
@@ -39,12 +52,12 @@ export async function unsubscribeTokenSuperseded(
   const suppressionEmailKeys = emailSuppressionAddressKeys(normalized);
   const emails =
     suppressionEmailKeys.length > 0 ? suppressionEmailKeys : [normalized];
-  if (await userSignedUnsubscribeTokenSuperseded(prisma, {
+  if (await userSignedUnsubscribeTokenSuperseded(client, {
     suppressionKeys: emails,
     issuedAt: new Date(issuedAt),
   })) return true;
 
-  const [newerCurrentEmailClaim] = await prisma.$queryRaw<{ superseded: boolean }[]>`
+  const [newerCurrentEmailClaim] = await client.$queryRaw<{ superseded: boolean }[]>`
     SELECT public.grainline_user_email_address_newer_current_claim(
       ${suppressionEmailKeys}::text[],
       ${new Date(issuedAt)}::timestamp
@@ -53,7 +66,7 @@ export async function unsubscribeTokenSuperseded(
   if (typeof newerCurrentEmailClaim?.superseded !== "boolean") return true;
   if (newerCurrentEmailClaim.superseded) return true;
 
-  return newsletterTokenSuperseded(prisma, {
+  return newsletterTokenSuperseded(client, {
     email: normalized,
     issuedAt: new Date(issuedAt),
   });
@@ -61,6 +74,7 @@ export async function unsubscribeTokenSuperseded(
 
 export async function unsubscribeEmail(
   email: string,
+  options: { issuedAt?: string | number | null } = {},
 ): Promise<{ ok: boolean; userUpdated: boolean; newsletterUpdated: number }> {
   const normalized = normalizeUnsubscribeEmail(email);
   if (!normalized)
@@ -84,6 +98,17 @@ export async function unsubscribeEmail(
       email: normalized,
       disabledPreferences: EMAIL_PREFS_TO_DISABLE,
     });
+
+    // The link was checked before this transaction. An opt-in that committed
+    // in between is visible now; one still waiting is queued behind the
+    // locks taken above and lands after this commit. Refuse a stale link
+    // here so it cannot overwrite the newer choice.
+    if (
+      options.issuedAt !== undefined
+      && (await unsubscribeTokenSuperseded(normalized, options.issuedAt, tx))
+    ) {
+      throw new StaleUnsubscribeTokenError();
+    }
   });
 
   return { ok: true, userUpdated, newsletterUpdated };

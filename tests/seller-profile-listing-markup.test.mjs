@@ -24,7 +24,7 @@ describe("seller profile and commission UI markup guardrails", () => {
     assert.equal(trackerOpenings.length, 2);
     assert.match(
       sellerPage,
-      /<ul\b[^>]*>\s*\{fallbackFeatured\.slice\(0, 3\)\.map\(\(listing\) => \(\s*<ClickTracker\b/,
+      /<ul\b[^>]*>\s*\{fallbackFeatured\.slice\(0, 6\)\.map\(\(listing\) => \(\s*<ClickTracker\b/,
     );
     assert.match(
       sellerPage,

@@ -1,7 +1,9 @@
 "use client";
+import ScrollFadeRow from "@/components/ScrollFadeRow";
 import * as React from "react";
 import Link from "next/link";
 import { getRecentlyViewed, setRecentlyViewed } from "@/lib/recentlyViewed";
+import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import { useToast } from "@/components/Toast";
 import { publicListingPath } from "@/lib/publicPaths";
 import { formatCurrencyCents } from "@/lib/money";
@@ -43,6 +45,9 @@ export default function RecentlyViewed() {
       })
       .then((data) => {
         if (!active || controller.signal.aborted) return;
+        // Account cleanup may have cleared the history while this was
+        // loading; don't write the old list back.
+        if (getRecentlyViewed().length === 0) return;
         const nextListings = (data.listings ?? []).slice(0, 6);
         setRecentlyViewed(Array.isArray(data.ids) ? data.ids : nextListings.map((listing: RecentListing) => listing.id));
         setListings(nextListings);
@@ -55,9 +60,18 @@ export default function RecentlyViewed() {
         if (active && !controller.signal.aborted) setLoading(false);
       });
 
+    const onCleared = () => {
+      active = false;
+      controller.abort();
+      setListings([]);
+      setLoading(false);
+    };
+    window.addEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
+
     return () => {
       active = false;
       controller.abort();
+      window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
     };
   }, [toast]);
 
@@ -80,7 +94,8 @@ export default function RecentlyViewed() {
           ))}
         </div>
       ) : (
-        <ul className="scrollbar-hidden flex gap-4 overflow-x-auto pb-0">
+        <ScrollFadeRow className="overflow-x-auto">
+        <ul className="flex gap-4 pb-0">
           {listings.map((l) => (
             <li key={l.id} className="relative shrink-0 w-48">
               <div className="photo-save-surface group/photo relative overflow-hidden rounded-xl bg-neutral-100">
@@ -111,6 +126,7 @@ export default function RecentlyViewed() {
             </li>
           ))}
         </ul>
+        </ScrollFadeRow>
       )}
     </section>
   );

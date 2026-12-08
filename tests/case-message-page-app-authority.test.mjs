@@ -57,9 +57,9 @@ describe("Case-message page application authority", () => {
   });
 
   it("accepts a stored message bounded by code points and database bytes", () => {
-    const body = sanitizeRichText(`${"😀".repeat(900)}${"&".repeat(800)}`);
-    assert.equal(codePointLength(body), 4900);
-    assert.equal(new TextEncoder().encode(body).byteLength, 7600);
+    const body = sanitizeRichText(`${"😀".repeat(2500)}${"&".repeat(200)}`);
+    assert.equal(codePointLength(body), 2700);
+    assert.equal(new TextEncoder().encode(body).byteLength, 10200);
     assert.ok(body.length > 5000, "the fixture must exceed the old UTF-16 limit");
     assert.equal(validateCaseMessagePageRows([message({ body })])[0].body, body);
   });

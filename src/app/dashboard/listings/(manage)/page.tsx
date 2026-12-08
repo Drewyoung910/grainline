@@ -1,5 +1,7 @@
 // src/app/dashboard/listings/page.tsx
 import Link from "next/link";
+import { listingEditBlockReason } from "@/lib/listingEditState";
+import { soldListingNeedsRestockControl } from "@/lib/listingActionState";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
@@ -27,7 +29,8 @@ import {
   WORKSHOP_LISTING_FILTERS,
   workshopListingFilterCounts,
 } from "@/lib/workshopQueue";
-import { deleteListing, setStatus, withdrawListingReview } from "./actions";
+import { deleteListing, setStatus, withdrawListingReview } from "../actions";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -96,20 +99,20 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
 
   return (
     <main className="mx-auto max-w-5xl space-y-5">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="font-display page-title">Listings</h1>
-          <p className="mt-2 text-neutral-500">Your pieces, their stock and their status.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link href={publicSellerShopPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
-            View My Shop
-          </Link>
-          <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm">
-            New listing
-          </Link>
-        </div>
-      </header>
+      <WorkspacePageHeader
+        title="Listings"
+        description="Your pieces, their stock and their status."
+        actions={
+          <>
+            <Link href={publicSellerShopPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
+              View shop
+            </Link>
+            <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm">
+              New listing
+            </Link>
+          </>
+        }
+      />
 
       {filterCounts.all > 0 && (
         <ScrollFadeRow className="-mx-4 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
@@ -145,7 +148,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
       {listings.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">
           {filterCounts.all === 0 ? (
-            <>Your workshop is empty — list your first piece and start selling.</>
+            <>Your workshop is empty. List your first piece and start selling.</>
           ) : (
             <>Nothing here right now. <Link href="/dashboard/listings" className="underline underline-offset-2">See all listings</Link></>
           )}
@@ -198,7 +201,10 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
 
                   <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
                   <div className="flex flex-wrap gap-2">
-                    {l.status !== "PENDING_REVIEW" && (
+                    {/* Only offer Edit when the editor will open: it refuses sold,
+                        in-review listings. (Staff-removed ones still show it: this row has no
+                        rejection reason to tell them apart.) */}
+                    {listingEditBlockReason({ status: l.status, isPrivate: l.isPrivate, rejectionReason: null }) === null && (
                       <Link href={`/dashboard/listings/${l.id}/edit`} className={DASHBOARD_ACTION_CLASS}>
                         Edit
                       </Link>
@@ -268,8 +274,11 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                       </InlineActionButton>
                     )}
                   </div>
-                  {/* A sold piece has no stock to manage, as on the inventory page. */}
-                  {l.listingType === "IN_STOCK" && l.status !== "SOLD" && (
+                  {/* A sold piece usually has no stock to manage. The exception is a
+                      public in-stock piece marked sold at zero: Mark available asks
+                      for stock first, so this is the only way back. Restocking
+                      keeps it Sold until the maker marks it available. */}
+                  {l.listingType === "IN_STOCK" && (l.status !== "SOLD" || soldListingNeedsRestockControl(l)) && (
                     <InventoryQuantityControl listing={{ id: l.id, stockQuantity: l.stockQuantity }} actorScope={userId} />
                   )}
                   </div>

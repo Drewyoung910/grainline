@@ -541,12 +541,15 @@ export async function POST(req: Request) {
       }
       // A preparing lock has no session behind it: Stripe's answer was lost, so
       // there is nothing to finish. It clears when the lock expires.
+      // CHECKOUT_HELD tells the cart a payable checkout exists, so it can
+      // look it up and offer Continue or Cancel instead of only this message.
       return privateJson(
-        {
-          error: existingCheckoutLock.state === "preparing"
-            ? CHECKOUT_NOT_STARTED_MESSAGE
-            : "These pieces are held by a checkout you already started. Finish it, or try again in about 30 minutes.",
-        },
+        existingCheckoutLock.state === "preparing"
+          ? { error: CHECKOUT_NOT_STARTED_MESSAGE }
+          : {
+              error: "These pieces are held by a checkout you already started. Finish it, or try again in about 30 minutes.",
+              code: "CHECKOUT_HELD",
+            },
         { status: HTTP_STATUS.CONFLICT },
       );
     }

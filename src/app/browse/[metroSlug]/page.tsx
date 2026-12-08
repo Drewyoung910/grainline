@@ -258,7 +258,7 @@ async function BrowseMetroContent({
           ))}
           </ScrollFadeRow>
         ) : <span />}
-        <LocationBrowseSortSelect basePath={`/browse/${metroSlug}`} currentSort={sort} />
+        <LocationBrowseSortSelect basePath={`/browse/${metroSlug}`} currentSort={sort} filtersHref={`/browse?lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`} />
       </div>
 
       <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-4 sm:gap-y-8 mb-10">
@@ -296,7 +296,7 @@ async function BrowseMetroContent({
       {listingCount > 24 && (
         <div className="text-center mb-10">
           <Link href={`/browse?lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`} className="text-sm text-neutral-500 hover:underline">
-            Showing 24 of {listingCount} pieces — use filters on the main browse page for more
+            Showing 24 of {listingCount} pieces. See everything within 50 miles of {metro.name} in Browse.
           </Link>
         </div>
       )}

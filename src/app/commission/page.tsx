@@ -15,6 +15,8 @@ import { ChevronRight, MapPin } from "@/components/icons";
 import { publicCommissionInterestCounts } from "@/lib/commissionInterestCount";
 import {
   actorCommissionInterestRequestIds,
+  ownerCommissionRequestPage,
+  ownerCommissionRequestExport,
   publicCommissionRequestCount,
   publicCommissionRequestPage,
 } from "@/lib/commissionRequestAccess";
@@ -25,7 +27,7 @@ import { CommissionRoomSkeleton } from "@/components/RouteSkeletons";
 import { commissionDistanceBucket } from "@/lib/locationPrivacy";
 
 export const metadata: Metadata = {
-  title: "Custom Woodworking Commissions — Find a Maker",
+  title: "Custom Woodworking Commissions: Find a Maker",
   description: "Post a custom woodworking commission request and get matched with skilled local and national makers. Describe your vision, set your budget, and let makers come to you.",
   alternates: { canonical: "https://thegrainline.com/commission" },
 };
@@ -115,11 +117,23 @@ async function CommissionPageContent({
 
   // Load interest set for this seller
   let interestedSet = new Set<string>();
+  // The board's rows don't say who posted them; a maker's own requests must
+  // not offer "Express interest" (the server refuses it).
+  let ownRequestIds = new Set<string>();
   if (meId && sellerProfileId && requests.length > 0) {
-    interestedSet = await actorCommissionInterestRequestIds(
-      meId,
-      requests.map((request) => request.id),
-    );
+    const [interested, own] = await Promise.all([
+      actorCommissionInterestRequestIds(
+        meId,
+        requests.map((request) => request.id),
+      ),
+      ownerCommissionRequestPage(meId, 1000),
+    ]);
+    interestedSet = interested;
+    // The page holds the newest 1,000. A full page may not be all of them
+    // (over 200 days of posting at the daily limit), so read the complete
+    // list then; an older open request is still this maker's own.
+    const allOwn = own.length >= 1000 ? await ownerCommissionRequestExport(meId) : own;
+    ownRequestIds = new Set(allOwn.map((request) => request.id));
   }
 
   function buildHref(overrides: Record<string, string>) {
@@ -301,8 +315,10 @@ async function CommissionPageContent({
                       <span className="whitespace-nowrap">{r.interestedCount} interested</span>
                     </span>
 
-                    {/* Interest button — only for sellers, not buyer */}
-                    {sellerProfileId && (
+                    {/* Interest button: makers only, never on their own request */}
+                    {ownRequestIds.has(r.id) ? (
+                      <span className="text-xs font-medium text-neutral-500">Your request</span>
+                    ) : sellerProfileId && (
                       <CommissionInterestButton
                         requestId={r.id}
                         initialInterested={interestedSet.has(r.id)}

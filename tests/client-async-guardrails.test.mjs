@@ -68,7 +68,7 @@ describe("client async guardrails", () => {
     assert.match(recentlyViewed, /controller\.abort\(\)/);
     assert.match(recentlyViewed, /error instanceof DOMException && error\.name === "AbortError"/);
 
-    assert.match(shippingAddressForm, /loadSavedAddress = useCallback\(async \(signal: AbortSignal\)/);
+    assert.match(shippingAddressForm, /loadSavedAddress = useCallback\(async \(signal: AbortSignal, replace = false\)/);
     assert.match(shippingAddressForm, /cache: "no-store", signal/);
     assert.match(shippingAddressForm, /return \(\) => controller\.abort\(\)/);
     assert.match(shippingAddressForm, /if \(!signal\.aborted\) setLoading\(false\)/);
@@ -105,9 +105,14 @@ describe("client async guardrails", () => {
     const avatarMenu = source("src/components/UserAvatarMenu.tsx");
     const securityButton = source("src/components/SignInSecurityButton.tsx");
 
+    // Both menus share one helper: local state clears only after a confirmed
+    // sign-out, and a failure is reported with a retry.
+    const signOutHelper = source("src/lib/signOutWithRetry.ts");
     for (const text of [header, avatarMenu]) {
-      assert.match(text, /await signOut\(\{ redirectUrl: "\/" \}\);[\s\S]*?clearSignedOutLocalAccountState\(\)/);
+      assert.match(text, /await signOutWithRetry\(signOut, "/);
     }
+    assert.match(signOutHelper, /await signOut\(\{ redirectUrl: "\/" \}\);\s*clearSignedOutLocalAccountState\(\)/);
+    assert.match(signOutHelper, /catch \(error\) \{[\s\S]*?emitToast\([\s\S]*?label: "Try again"/);
     assert.match(securityButton, /handleOpenUserProfile/);
     assert.match(securityButton, /try \{[\s\S]*?openUserProfile/);
     assert.match(securityButton, /catch \(error\) \{[\s\S]*?console\.warn/);
@@ -283,7 +288,11 @@ describe("client async guardrails", () => {
     assert.match(bell, /const activeUserId = isSignedIn \? user\?\.id \?\? null : null/);
     assert.match(bell, /abortRef\.current\?\.abort\(\)/);
     assert.match(bell, /setNotifications\(\[\]\)/);
-    assert.match(bell, /setUnreadCount\(activeUserId \? initialUnreadCountRef\.current : 0\)/);
+    // The server-rendered count is used only for the first account; a switched
+    // account starts at 0, and late failures don't restore the old account.
+    assert.match(bell, /if \(activeUserId && initialCountAccountRef\.current === undefined\)/);
+    assert.match(bell, /setUnreadCount\(resetCount\)/);
+    assert.match(bell, /if \(activeUserIdRef\.current !== requestAccountId\) return;\s*setNotifications\(previousNotifications\)/);
     assert.match(bell, /dropdownRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
     assert.match(bell, /triggerRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
 
@@ -298,14 +307,17 @@ describe("client async guardrails", () => {
   it("does not trap notification navigation when marking read fails", () => {
     const bell = source("src/components/NotificationBell.tsx");
     const markRead = bell.slice(
-      bell.indexOf("const markRead = async"),
+      bell.indexOf("const markRead = "),
       bell.indexOf("const notificationSurfaceClass"),
     );
-    const failure = markRead.slice(markRead.indexOf("} catch {"), markRead.indexOf("if (path)"));
+    const failure = markRead.slice(markRead.indexOf(".catch(() => {"), markRead.indexOf("if (path)"));
 
-    assert.match(failure, /setNotifications\(previousNotifications\)/);
-    assert.match(failure, /setUnreadCount\(previousUnreadCount\)/);
-    assert.doesNotMatch(failure, /return;/);
+    // The read receipt is saved in the background: navigation never waits
+    // for it, and a failure turns only that one notification unread again.
+    assert.match(markRead, /void fetch\(`\/api\/notifications\/\$\{n\.id\}\/read`/);
+    assert.match(failure, /x\.id === n\.id \? \{ \.\.\.x, read: false \}/);
+    assert.match(failure, /setUnreadCount\(\(c\) => c \+ 1\)/);
+    assert.doesNotMatch(failure, /setNotifications\(previousNotifications\)/);
     assert.match(markRead, /if \(path\) \{[\s\S]*?closeDropdown\(\);[\s\S]*?router\.push\(path\)/);
   });
 

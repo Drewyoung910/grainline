@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import type { FeedItem } from "@/app/api/account/feed/route";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import FavoriteButton from "@/components/FavoriteButton";
@@ -9,6 +10,11 @@ import SaveBlogButton from "@/components/SaveBlogButton";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { FeedSkeleton } from "@/components/RouteSkeletons";
 import { ChevronRight } from "@/components/icons";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
+
+// Pages fetched past the first while looking for a linked shop update. The
+// feed covers 90 days, so this only stops a very busy feed early.
+const MAX_TARGET_SEARCH_PAGES = 10;
 
 export default function FeedClient() {
   const [items, setItems] = useState<FeedItem[]>([]);
@@ -17,6 +23,23 @@ export default function FeedClient() {
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // A shop-update notification links here with ?broadcast=<id>. Read it from
+  // the router so a new link (or Back to the plain feed) moves the target, keep
+  // loading pages until that update appears or the feed runs out, and bring it
+  // into view once.
+  const searchParams = useSearchParams();
+  const targetBroadcastId = searchParams.get("broadcast") || null;
+  const [scrolledTargetId, setScrolledTargetId] = useState<string | null>(null);
+  const [targetPagesSearched, setTargetPagesSearched] = useState(0);
+  const [searchedTargetId, setSearchedTargetId] = useState(targetBroadcastId);
+  if (searchedTargetId !== targetBroadcastId) {
+    setSearchedTargetId(targetBroadcastId);
+    setTargetPagesSearched(0);
+    setScrolledTargetId(null);
+  }
+  const targetFound = !!targetBroadcastId &&
+    items.some((item) => item.kind === "broadcast" && item.id === targetBroadcastId);
+  const targetSearchExhausted = !hasMore || targetPagesSearched >= MAX_TARGET_SEARCH_PAGES;
   const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(false);
@@ -71,7 +94,9 @@ export default function FeedClient() {
     if (!sentinel) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && !loading && hasMore) {
+        // After a failure only the Retry button loads again, so a broken
+        // request cannot spin in an automatic retry loop.
+        if (entries[0].isIntersecting && !loading && hasMore && !error) {
           loadMore();
         }
       },
@@ -79,17 +104,24 @@ export default function FeedClient() {
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loading, hasMore, loadMore]);
+  }, [loading, hasMore, loadMore, error]);
+
+  // The linked update may be older than the loaded pages: keep going.
+  useEffect(() => {
+    if (!targetBroadcastId || targetFound || initialLoading || loading || error || targetSearchExhausted) return;
+    setTargetPagesSearched((n) => n + 1);
+    loadMore();
+  }, [targetBroadcastId, targetFound, initialLoading, loading, error, targetSearchExhausted, loadMore]);
 
   if (initialLoading) {
     return <FeedSkeleton />;
   }
 
-  if (!initialLoading && items.length === 0 && !error) {
+  if (!initialLoading && !loading && items.length === 0 && !error) {
     return (
       <div className="max-w-2xl pb-16">
         <div className="card-section p-8 text-center sm:p-10">
-        <h1 className="mb-3 text-2xl font-semibold font-display text-neutral-900">Your feed is empty</h1>
+        <h1 className="mb-3 text-2xl font-semibold font-display text-neutral-900">{emptyMessage ? "Nothing new yet" : "Your feed is empty"}</h1>
         <p className="mx-auto mb-6 max-w-md text-sm text-neutral-500">
           {emptyMessage ?? "Follow some makers to see their latest listings and posts here."}
         </p>
@@ -107,13 +139,16 @@ export default function FeedClient() {
 
   return (
     <div className="max-w-2xl pb-8">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="font-display page-title">Your Feed</h1>
-        <Link href="/account/following" className="group inline-flex items-center gap-1 text-sm text-neutral-500 hover:underline">
-          Manage following
-          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-        </Link>
-      </div>
+      <WorkspacePageHeader
+        title="Your feed"
+        description="New pieces, stories and shop updates from makers you follow."
+        actions={
+          <Link href="/account/following" className="group btn btn-secondary btn-sm inline-flex items-center gap-1">
+            Manage following
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+          </Link>
+        }
+      />
 
       {error && (
         <div
@@ -132,10 +167,36 @@ export default function FeedClient() {
         </div>
       )}
 
+      {targetBroadcastId && !targetFound && !error && !targetSearchExhausted && (
+        <p role="status" className="mb-4 rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700">
+          Finding that shop update...
+        </p>
+      )}
+      {targetBroadcastId && !targetFound && !loading && targetSearchExhausted && (
+        <p role="status" className="mb-4 rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700">
+          {hasMore
+            ? "That shop update isn't among the latest posts in your feed. Scroll on to look further back."
+            : "That shop update isn't in your feed. It may be more than 90 days old or no longer available."}
+        </p>
+      )}
+
       <div className="space-y-4">
-        {items.map((item, idx) => (
-          <FeedCard key={`${item.kind}-${item.id ?? item.slug ?? idx}`} item={item} />
-        ))}
+        {items.map((item, idx) => {
+          const isTarget = item.kind === "broadcast" && !!targetBroadcastId && item.id === targetBroadcastId;
+          return (
+            <div
+              key={`${item.kind}-${item.id ?? item.slug ?? idx}`}
+              ref={isTarget && scrolledTargetId !== targetBroadcastId ? (element) => {
+                if (!element) return;
+                setScrolledTargetId(targetBroadcastId);
+                window.requestAnimationFrame(() => element.scrollIntoView({ block: "center" }));
+              } : undefined}
+              className={isTarget ? "rounded-xl ring-2 ring-[#2C1F1A]/30 ring-offset-4 ring-offset-[#F7F5F0]" : undefined}
+            >
+              <FeedCard item={item} />
+            </div>
+          );
+        })}
       </div>
 
       {/* Sentinel for infinite scroll */}

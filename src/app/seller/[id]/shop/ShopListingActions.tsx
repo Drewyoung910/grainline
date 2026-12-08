@@ -17,14 +17,12 @@ interface Props {
 }
 
 // 32px on mouse/trackpad, 44px touch targets on coarse pointers.
-const SHOP_ACTION_CLASS =
-  "inline-flex min-h-8 items-center rounded-md border border-neutral-200 bg-white px-3 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 pointer-coarse:min-h-11";
-const SHOP_WARNING_ACTION_CLASS =
-  "inline-flex min-h-8 items-center rounded-md border border-amber-200 bg-white px-3 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50 disabled:opacity-50 pointer-coarse:min-h-11";
-const SHOP_SUCCESS_ACTION_CLASS =
-  "inline-flex min-h-8 items-center rounded-md border border-green-200 bg-white px-3 py-1 text-xs font-medium text-green-700 hover:bg-green-50 disabled:opacity-50 pointer-coarse:min-h-11";
-const SHOP_DANGER_ACTION_CLASS =
-  "inline-flex min-h-8 items-center rounded-md border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 pointer-coarse:min-h-11";
+const SHOP_ACTION_BASE =
+  "inline-flex min-h-8 items-center rounded-full border px-3 text-xs font-medium transition-colors disabled:opacity-50 pointer-coarse:min-h-11";
+const SHOP_ACTION_CLASS = `${SHOP_ACTION_BASE} border-stone-300 bg-white text-neutral-800 hover:border-neutral-500`;
+const SHOP_WARNING_ACTION_CLASS = SHOP_ACTION_CLASS;
+const SHOP_SUCCESS_ACTION_CLASS = `${SHOP_ACTION_BASE} border-transparent bg-[#2C1F1A] text-[#FBF8F3] hover:bg-[#3A2A24]`;
+const SHOP_DANGER_ACTION_CLASS = `${SHOP_ACTION_BASE} border-stone-300 bg-white text-red-700 hover:border-red-300 hover:bg-red-50`;
 
 export default function ShopListingActions({ listingId, status }: Props) {
   const [isPending, startTransition] = React.useTransition();
@@ -33,6 +31,18 @@ export default function ShopListingActions({ listingId, status }: Props) {
   function showToast(msg: string) {
     setToast(msg);
     setTimeout(() => setToast(null), 3000);
+  }
+
+  // A rejected request (offline, a dropped connection) may or may not have
+  // reached us, so say the change is unconfirmed rather than nothing at all.
+  function runAction(work: () => Promise<void>) {
+    startTransition(async () => {
+      try {
+        await work();
+      } catch {
+        showToast("We couldn't confirm that change. Reload the page to see the listing's current state.");
+      }
+    });
   }
 
   return (
@@ -56,7 +66,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
                 } else if (result.status === "ACTIVE") {
                   showToast("Published!");
                 } else {
-                  showToast("Sent for review — you'll be notified once approved.");
+                  showToast("Sent for review. We'll let you know once it's approved.");
                 }
               } catch (e) {
                 showToast(e instanceof Error ? e.message : "Failed to publish.");
@@ -74,7 +84,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
+            runAction(async () => {
               const result = await hideListingAction(listingId);
               showToast(result.ok ? "Hidden." : (result.error ?? "Could not hide this listing."));
             })
@@ -90,14 +100,14 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
+            runAction(async () => {
               const result = await unhideListingAction(listingId);
               if (result && "error" in result) {
                 showToast(result.error);
               } else if (result?.warning) {
                 showToast(result.warning);
               } else if (result?.status === "PENDING_REVIEW") {
-                showToast("Sent for review — you'll be notified once approved.");
+                showToast("Sent for review. We'll let you know once it's approved.");
               } else {
                 showToast("Listing is now active.");
               }
@@ -114,7 +124,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
+            runAction(async () => {
               const result = await markSoldAction(listingId);
               showToast(result?.ok ? "Marked as sold." : (result?.error ?? "Could not mark this listing sold."));
             })
@@ -130,12 +140,14 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
+            runAction(async () => {
               const result = await markAvailableAction(listingId);
               if (result && "error" in result) {
                 showToast(result.error);
+              } else if (result?.warning) {
+                showToast(result.warning);
               } else if (result?.status === "PENDING_REVIEW") {
-                showToast("Sent for review — you'll be notified once approved.");
+                showToast("Sent for review. We'll let you know once it's approved.");
               } else {
                 showToast("Listing is now active.");
               }
@@ -181,7 +193,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
           disabled={isPending}
           onClick={() => {
             if (!window.confirm("Withdraw this listing from review and move it back to drafts?")) return;
-            startTransition(async () => {
+            runAction(async () => {
               const result = await withdrawListingReviewAction(listingId);
               showToast(result.ok ? "Moved back to drafts." : (result.error ?? "Could not withdraw this listing."));
             });
@@ -211,7 +223,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
             disabled={isPending}
             onClick={() => {
               if (!window.confirm("Delete this listing? This action is permanent. Saved listings and back-in-stock subscriptions will be removed. Listings required for order, review, or conversation history will be retained only as an archived record.")) return;
-              startTransition(async () => {
+              runAction(async () => {
                 const result = await deleteListingAction(listingId);
                 showToast(
                   result.ok

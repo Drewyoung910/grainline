@@ -29,6 +29,9 @@ type Props = {
   // For Buy Now: { mode: "single", listingId: "xxx", quantity: 2 }
   // Omit for cart (default cart behavior preserved).
   quoteBodyExtra?: Record<string, string | number | string[]>;
+  /** Locks the choice while checkout is being prepared with it. A scheduled
+   * re-quote waits until then, so it can't swap the rate under the session. */
+  disabled?: boolean;
 };
 
 function toSelectedRate(r: QuoteRate): SelectedShippingRate {
@@ -53,6 +56,7 @@ export default function ShippingRateSelector({
   onSelect,
   selectedRate,
   quoteBodyExtra,
+  disabled = false,
 }: Props) {
   const [rates, setRates] = useState<SelectedShippingRate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -68,9 +72,28 @@ export default function ShippingRateSelector({
     selectedRateRef.current = selectedRate;
   }, [selectedRate]);
 
+  const disabledRef = useRef(disabled);
+  const refreshDueRef = useRef(false);
+  useEffect(() => {
+    disabledRef.current = disabled;
+    if (!disabled && refreshDueRef.current) {
+      refreshDueRef.current = false;
+      setRequestRevision((revision) => revision + 1);
+    }
+  }, [disabled]);
+
   useEffect(() => {
     const ac = new AbortController();
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    // While checkout is being prepared with the chosen rate, a quote that
+    // arrives late must not swap that choice; look again once unlocked.
+    const selectFromQuote = (rate: SelectedShippingRate | null) => {
+      if (disabledRef.current) {
+        refreshDueRef.current = true;
+        return;
+      }
+      onSelect(rate);
+    };
     async function fetchRates() {
       setLoading(true);
       setError(false);
@@ -102,23 +125,29 @@ export default function ShippingRateSelector({
         const quoteRates: QuoteRate[] = data.rates ?? [];
         if (quoteRates.length === 0) {
           if (typeof data.error === "string") setErrorMessage(data.error);
-          onSelect(null);
+          selectFromQuote(null);
           setError(true);
           return;
         }
         if (typeof data.warning === "string") setWarningMessage(data.warning);
         const mapped = quoteRates.map(toSelectedRate).filter((rate) => rate.objectId && rate.token);
         if (mapped.length === 0) {
-          onSelect(null);
+          selectFromQuote(null);
           setError(true);
           return;
         }
         setRates(mapped);
         const previousSelection = selectedRateRef.current;
+        // A refreshed quote gives every rate a new id, so also match the
+        // same carrier and service; otherwise an Express choice would quietly
+        // turn back into the cheapest option.
         const matchingFreshRate = previousSelection
           ? mapped.find((rate) => rate.objectId === previousSelection.objectId)
+            ?? mapped.find((rate) =>
+              rate.carrier === previousSelection.carrier
+              && rate.displayName === previousSelection.displayName)
           : null;
-        onSelect(matchingFreshRate ?? preferredAutomaticShippingRate(mapped));
+        selectFromQuote(matchingFreshRate ?? preferredAutomaticShippingRate(mapped));
 
         // Refresh one minute before the first signed rate expires. A buyer can
         // legitimately spend longer than 30 minutes reviewing a cart; do not
@@ -129,14 +158,14 @@ export default function ShippingRateSelector({
           1_000,
           (earliestExpiry - Math.floor(Date.now() / 1000) - 60) * 1_000,
         );
-        refreshTimer = setTimeout(
-          () => setRequestRevision((revision) => revision + 1),
-          refreshDelayMs,
-        );
+        refreshTimer = setTimeout(() => {
+          if (disabledRef.current) refreshDueRef.current = true;
+          else setRequestRevision((revision) => revision + 1);
+        }, refreshDelayMs);
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
         if ((e as Error).message) setErrorMessage((e as Error).message);
-        onSelect(null);
+        selectFromQuote(null);
         setError(true);
       } finally {
         if (!ac.signal.aborted) setLoading(false);
@@ -186,7 +215,7 @@ export default function ShippingRateSelector({
   }
 
   return (
-    <fieldset className="space-y-2">
+    <fieldset className="space-y-2" disabled={disabled} aria-busy={disabled || undefined}>
       <legend className="text-sm font-medium text-neutral-500">Shipping from {sellerDisplayName}</legend>
       {warningMessage && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -198,7 +227,7 @@ export default function ShippingRateSelector({
         return (
           <label
             key={rate.objectId}
-            className={`flex items-center justify-between p-3 rounded-md border cursor-pointer transition-colors ${
+            className={`flex items-center justify-between p-3 rounded-md border transition-colors ${disabled ? "cursor-default opacity-70" : "cursor-pointer"} ${
               isSelected
                 ? "bg-amber-50 border-amber-200"
                 : "bg-white border-neutral-200 hover:border-neutral-300"

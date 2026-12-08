@@ -74,8 +74,8 @@ export default function MessageInboxControls({
             href: optionHref("sent"),
             ariaLabel: awaitingReplyTotal > 0 ? `Awaiting reply, ${awaitingReplyTotal}${awaitingReplyMore ? " or more" : ""}` : "Awaiting reply",
             label: (
-              <span className="inline-flex items-center">
-                Awaiting reply
+              <span className="inline-flex items-center whitespace-nowrap" title="Conversations waiting on the other person's reply">
+                Awaiting
                 {awaitingReplyTotal > 0 && <CountBadge tone="neutral" more={awaitingReplyMore}>{awaitingReplyTotal}</CountBadge>}
               </span>
             ),
@@ -109,6 +109,9 @@ export default function MessageInboxControls({
           </button>
           <label htmlFor={`message-search-${compact ? "rail" : "inbox"}`} className="sr-only">Search messages</label>
           <input
+            // The full inbox field is uncontrolled. Re-key it on the committed
+            // search so Clear (or a new search) also clears a half-typed edit.
+            key={controlled ? undefined : `q:${query}`}
             id={`message-search-${compact ? "rail" : "inbox"}`}
             name="q"
             {...(controlled

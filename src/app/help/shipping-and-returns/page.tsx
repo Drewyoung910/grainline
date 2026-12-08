@@ -18,7 +18,7 @@ export default function ShippingAndReturnsHelpPage() {
         description="How delivery timing, tracking, pickup, damage, and refunds work when every piece has a real maker behind it."
       />
 
-      <div className="prose prose-neutral mt-10 max-w-3xl prose-headings:font-display prose-headings:font-semibold prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:text-amber-700 prose-a:no-underline hover:prose-a:underline">
+      <div className="prose prose-neutral mt-10 max-w-3xl prose-headings:font-display prose-headings:font-semibold prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:font-medium prose-a:text-[#2C1F1A] prose-a:underline prose-a:decoration-[#2C1F1A]/30 prose-a:underline-offset-4 hover:prose-a:decoration-[#2C1F1A]">
         <h2>When will my order ship?</h2>
         <p>
           Two things determine when a piece ships: <strong>processing time</strong> (how long the maker
@@ -102,7 +102,7 @@ export default function ShippingAndReturnsHelpPage() {
       </div>
 
       <div className="mt-12 pt-8 border-t border-stone-200">
-        <Link href="/" className="text-sm text-amber-700 hover:underline">
+        <Link href="/" className="text-sm font-medium text-[#2C1F1A] underline decoration-[#2C1F1A]/30 underline-offset-4 hover:decoration-[#2C1F1A]">
           ← Back to Grainline
         </Link>
       </div>

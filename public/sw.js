@@ -1,6 +1,7 @@
-const CACHE_NAME = "grainline-offline-v2";
+// v3: the offline page's logo is cached too, so it shows without a network.
+const CACHE_NAME = "grainline-offline-v3";
 const OFFLINE_URL = "/offline";
-const PRECACHE_URLS = [OFFLINE_URL, "/manifest.json", "/favicon.png", "/icon-192.png", "/icon-512.png"];
+const PRECACHE_URLS = [OFFLINE_URL, "/manifest.json", "/favicon.png", "/icon-192.png", "/icon-512.png", "/logo.svg"];
 const STATIC_ASSET_PATHS = new Set(PRECACHE_URLS.filter((url) => url !== OFFLINE_URL));
 
 self.addEventListener("install", (event) => {

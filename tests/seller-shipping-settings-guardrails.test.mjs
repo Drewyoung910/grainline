@@ -34,7 +34,8 @@ describe("seller shipping settings guardrails", () => {
     assert.match(sellerSettings, /max=\{MAX_DEFAULT_PACKAGE_DIMENSION_IN\}/);
     assert.match(sellerSettings, /max=\{MAX_DEFAULT_PACKAGE_WEIGHT_LB\}/);
     assert.match(sellerSettings, /function toBoundedNonNegativeFloat\(v: unknown, max: number\)/);
-    assert.match(sellerSettings, /if \(!\/\^\\d\+\(\?:\\\.\\d\+\)\?\$\/\.test\(raw\)\) return null;/);
+    // Plain decimals only (".5" is allowed); signs and exponents are refused.
+    assert.match(sellerSettings, /if \(!\/\^\(\?:\\d\+\(\?:\\\.\\d\+\)\?\|\\\.\\d\+\)\$\/\.test\(raw\)\) return null;/);
     assert.match(
       sellerSettings,
       /toBoundedNonNegativeFloat\(formData\.get\("defaultPkgLengthIn"\), MAX_DEFAULT_PACKAGE_DIMENSION_IN\)/,

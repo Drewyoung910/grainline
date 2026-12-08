@@ -198,7 +198,12 @@ describe("query parameter parsing helpers", () => {
       "utf8",
     );
 
-    assert.match(account, /readBuyerOrderSummaryPage\(\{ actorUserId: me\.id, limit: 5 \}\)/);
+    // One bounded read: five rows are listed, the rest only feed the
+    // progress card's search for an order still on its way.
+    assert.match(account, /const ACTIVE_ORDER_LOOKBACK = 50;/);
+    assert.match(account, /readBuyerOrderSummaryPage\(\{ actorUserId: me\.id, limit: ACTIVE_ORDER_LOOKBACK \}\)/);
+    assert.match(account, /const recentOrders = lookbackOrders\.slice\(0, 5\);/);
+    assert.match(account, /activeOrder\(lookbackOrders,/);
     assert.match(account, /sellerOwnerSavedListingPage\(me\.id, 6, 0\)/);
     assert.match(saved, /sellerOwnerSavedListingPage\([\s\S]*\(listingPage - 1\) \* PAGE_SIZE/);
     const savedListingMigration = readFileSync(

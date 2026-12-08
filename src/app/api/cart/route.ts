@@ -28,6 +28,12 @@ export async function GET() {
 
     const cart = await ownerCartForDisplay(me.id);
 
+    // Stock is per piece, but each choice of options is its own cart line, so
+    // check the combined quantity of a piece's lines against its stock.
+    const cartQuantityByListing = new Map<string, number>();
+    for (const ci of cart?.items ?? []) {
+      cartQuantityByListing.set(ci.listing.id, (cartQuantityByListing.get(ci.listing.id) ?? 0) + ci.quantity);
+    }
     const items = (cart?.items ?? []).map((ci) => {
       const seller = ci.listing.seller;
       const freeOverCents = seller?.freeShippingOverCents ?? null;
@@ -50,12 +56,15 @@ export async function GET() {
         ? ci.listing.priceCents + variantResolution.variantAdjustCents
         : ci.listing.priceCents;
       const variantUnavailable = !variantResolution.ok || validateVariantUnitPriceCents(livePriceCents) !== null;
+      const listingCartQuantity = cartQuantityByListing.get(ci.listing.id) ?? ci.quantity;
+      const otherLinesQuantity = listingCartQuantity - ci.quantity;
+      // This line can go up to what the piece's other lines leave.
       const maxQuantity = ci.listing.listingType === "MADE_TO_ORDER"
         ? 1
-        : Math.min(99, Math.max(0, ci.listing.stockQuantity ?? 0));
+        : Math.min(99, Math.max(0, (ci.listing.stockQuantity ?? 0) - otherLinesQuantity));
       const stockExceeded = cartItemExceedsLiveStock({
         listingType: ci.listing.listingType,
-        quantity: ci.quantity,
+        quantity: listingCartQuantity,
         stockQuantity: ci.listing.stockQuantity,
       });
       return {
@@ -68,6 +77,10 @@ export async function GET() {
         priceChanged: variantUnavailable || livePriceCents !== ci.priceCents || ci.listing.priceVersion !== ci.priceVersion,
         variantUnavailable,
         stockExceeded,
+        // Set when other option lines of the same piece share its stock.
+        sharedStock: otherLinesQuantity > 0
+          ? { available: Math.max(0, ci.listing.stockQuantity ?? 0), inCart: listingCartQuantity }
+          : null,
         variantLabels,
         selectedVariantOptionIds: ci.selectedVariantOptionIds ?? [],
         listing: {

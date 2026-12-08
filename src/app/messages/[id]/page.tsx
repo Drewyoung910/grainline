@@ -1,5 +1,6 @@
 // src/app/messages/[id]/page.tsx
 import { auth } from "@clerk/nextjs/server";
+import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -44,10 +45,13 @@ import { userBlockPairIsBlocked } from "@/lib/blockAccess";
 import {
   sellerActorConversationContextListing,
   sellerParticipantConversationListingTarget,
+  sellerPublicProfile,
 } from "@/lib/sellerProfilePublicAccess";
 import { messageRouteId } from "@/lib/messageInputState";
 import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
-import { ChevronRight } from "@/components/icons";
+import { Archive, ChevronRight } from "@/components/icons";
+import { avatarInitials } from "@/lib/avatarInitials";
+import { getBlockedAccountsFor } from "@/lib/blocks";
 
 export default async function ThreadPage({
   params,
@@ -56,7 +60,7 @@ export default async function ThreadPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ listing?: string; returnTo?: string }>;
 }) {
-  const [{ id }, { listing: requestedListingParam }] = await Promise.all([params, searchParams]);
+  const [{ id }, { listing: requestedListingParam, returnTo: requestedReturnTo }] = await Promise.all([params, searchParams]);
 
   const { userId, sessionId } = await auth();
   if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
@@ -110,7 +114,22 @@ export default async function ThreadPage({
       )
     : null;
 
-  const otherUnavailableReason = isParticipant ? messagingUnavailableReason(other) : null;
+  // A block in either direction keeps the history readable but stops new
+  // messages, so the composer and custom-order controls are hidden instead
+  // of failing after someone types. The menu shows Unblock when this viewer
+  // made the block.
+  const pairBlocked = isParticipant && other ? await userBlockPairIsBlocked(me.id, other.id) : false;
+  const viewerBlockedOther = pairBlocked && other
+    ? (await getBlockedAccountsFor(me.id)).some((block) => block.blockedId === other.id)
+    : false;
+  const otherUnavailableReason = isParticipant
+    ? messagingUnavailableReason(other)
+      ?? (pairBlocked
+        ? viewerBlockedOther
+          ? "You blocked this person. Unblock them from the menu to send messages again."
+          : "You can't send messages in this conversation."
+        : null)
+    : null;
 
   // Check if the other participant is a seller (display name overrides
   // account name so threads with makers show the shop name, not the
@@ -123,7 +142,19 @@ export default async function ThreadPage({
     ? `${convo.userA.name || "User"} ↔ ${convo.userB.name || "User"}`
     : otherSellerProfile?.displayName || other?.name || "User";
 
-  const showCustomOrderButton = !!(isParticipant && otherSellerProfile?.acceptsCustomOrders && !otherUnavailableReason);
+  // The request route also refuses makers on vacation or not taking new
+  // orders. The participant card doesn't carry those, so read the public
+  // profile, and only when the button would otherwise show.
+  const customOrderCandidate = !!(isParticipant && otherSellerProfile?.acceptsCustomOrders && !otherUnavailableReason);
+  const otherPublicProfile = customOrderCandidate && otherSellerProfile
+    ? await sellerPublicProfile(me.id, otherSellerProfile.sellerProfileId).catch(() => null)
+    : null;
+  const showCustomOrderButton = !!(
+    customOrderCandidate
+    && otherPublicProfile
+    && !otherPublicProfile.vacationMode
+    && otherPublicProfile.acceptingNewOrders !== false
+  );
 
   // Avatar priority: custom seller avatar first, Clerk imageUrl fallback
   const otherAvatarUrl = otherSellerProfile?.avatarImageUrl ?? other?.imageUrl ?? null;
@@ -158,7 +189,12 @@ export default async function ThreadPage({
     const { success: rlOk } = await safeRateLimit(messageRatelimit, me.id);
     if (!rlOk) return { ok: false, error: "You're sending messages too quickly. Please wait a moment." };
 
-    const body = truncateText(sanitizeText(String(formData.get("body") ?? "").trim()), 2000);
+    const rawBody = String(formData.get("body") ?? "").trim();
+    // Never shorten a message silently: say so and let the sender trim it.
+    if (Array.from(rawBody).length > 2000) {
+      return { ok: false, error: "Messages can be up to 2,000 characters. Please shorten it and try again." };
+    }
+    const body = truncateText(sanitizeText(rawBody), 2000);
     const submittedContextListingId = String(formData.get("contextListingId") ?? "").trim();
     if (submittedContextListingId.length > 191) {
       return { ok: false, error: "The listing context is invalid." };
@@ -296,7 +332,8 @@ export default async function ThreadPage({
     await createNotification({
       userId: committedRecipientId,
       type: "NEW_MESSAGE",
-      title: `${me.name ?? "Someone"} sent you a message`,
+      // Same name as the email: the sender's shop name when they have one.
+      title: `${senderEmailName} sent you a message`,
       body,
       link: `/messages/${id}`,
       relatedUserId: me.id,
@@ -316,25 +353,25 @@ export default async function ThreadPage({
     return { ok: true };
   }
 
-  async function archiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean }> {
+  async function archiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean; error?: string }> {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
     const me = await userClerkGate(prisma, userId);
     if (!me) redirect(`/sign-in?redirect_url=/messages/${id}`);
-    if (me.banned || me.deletedAt) return { ok: false };
+    if (me.banned || me.deletedAt) return { ok: false, error: "Your account can't change conversations right now." };
     const { conversationStateRatelimit, safeRateLimit } = await import("@/lib/ratelimit");
     const { success } = await safeRateLimit(conversationStateRatelimit, me.id);
-    if (!success) return { ok: false };
+    if (!success) return { ok: false, error: "Too many changes in a short time. Try again in a minute." };
 
     try {
       if (!(await setActorConversationArchived(me.id, id, true))) {
-        return { ok: false };
+        return { ok: false, error: "This conversation is no longer available." };
       }
     } catch (error) {
       const sqlState = getPrismaRawSqlState(error);
       if (sqlState === "22023" || sqlState === "42501") {
-        return { ok: false };
+        return { ok: false, error: "This conversation can't be changed right now." };
       }
       throw error;
     }
@@ -342,25 +379,25 @@ export default async function ThreadPage({
     redirect("/messages?tab=archived");
   }
 
-  async function unarchiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean }> {
+  async function unarchiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean; error?: string }> {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
     const me = await userClerkGate(prisma, userId);
     if (!me) redirect(`/sign-in?redirect_url=/messages/${id}`);
-    if (me.banned || me.deletedAt) return { ok: false };
+    if (me.banned || me.deletedAt) return { ok: false, error: "Your account can't change conversations right now." };
     const { conversationStateRatelimit, safeRateLimit } = await import("@/lib/ratelimit");
     const { success } = await safeRateLimit(conversationStateRatelimit, me.id);
-    if (!success) return { ok: false };
+    if (!success) return { ok: false, error: "Too many changes in a short time. Try again in a minute." };
 
     try {
       if (!(await setActorConversationArchived(me.id, id, false))) {
-        return { ok: false };
+        return { ok: false, error: "This conversation is no longer available." };
       }
     } catch (error) {
       const sqlState = getPrismaRawSqlState(error);
       if (sqlState === "22023" || sqlState === "42501") {
-        return { ok: false };
+        return { ok: false, error: "This conversation can't be changed right now." };
       }
       throw error;
     }
@@ -379,29 +416,29 @@ export default async function ThreadPage({
   const messageComposerFormId = `message-composer-${convo.id}`;
 
   return (
-    <main className="h-[calc(100dvh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-[#F7F5F0]">
-      <div className="mx-auto flex h-full w-full min-w-0 max-w-4xl flex-col px-0 py-0 sm:px-6 sm:py-6">
+    <main data-messages-app className="h-[calc(100dvh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-white lg:h-full">
+      <div className="flex h-full w-full min-w-0 flex-col">
         {isParticipant && <MarkReadClient id={id} />}
 
         {/* Compact chat header — single row with all actions inline. Edge-to-edge
             on mobile, contained on desktop. */}
-        <header className="sticky top-0 z-10 shrink-0 bg-[#F7F5F0]/95 backdrop-blur-sm border-b border-neutral-200 px-4 sm:px-5 py-3 sm:rounded-t-2xl">
+        <header className="sticky top-0 z-10 shrink-0 border-b border-stone-200/70 bg-white/95 px-3 py-2.5 backdrop-blur-sm sm:px-5 sm:py-3">
           <div className="flex items-center gap-3 min-w-0">
             <MessageThreadBackLink staffReview={isStaffReviewMode} />
 
             {sellerProfileHref ? (
               <Link
                 href={sellerProfileHref}
-                className="h-10 w-10 rounded-full bg-neutral-200 overflow-hidden shrink-0 ring-1 ring-neutral-200 shadow-sm hover:ring-stone-400 transition-shadow"
+                className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFEAE0] text-xs font-semibold text-neutral-700 transition-opacity hover:opacity-85"
                 aria-label={`Visit ${participantLabel}'s shop`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {otherAvatarUrl ? <img src={otherAvatarUrl} alt="" className="h-full w-full object-cover" /> : null}
+                {otherAvatarUrl ? <img src={otherAvatarUrl} alt="" className="h-full w-full object-cover" /> : <span aria-hidden="true">{avatarInitials(participantLabel, "?")}</span>}
               </Link>
             ) : (
-              <div className="h-10 w-10 rounded-full bg-neutral-200 overflow-hidden shrink-0 ring-1 ring-neutral-200 shadow-sm">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFEAE0] text-xs font-semibold text-neutral-700">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {otherAvatarUrl ? <img src={otherAvatarUrl} alt="" className="h-full w-full object-cover" /> : null}
+                {otherAvatarUrl ? <img src={otherAvatarUrl} alt="" className="h-full w-full object-cover" /> : <span aria-hidden="true">{avatarInitials(participantLabel, "?")}</span>}
               </div>
             )}
 
@@ -409,7 +446,7 @@ export default async function ThreadPage({
               {sellerProfileHref ? (
                 <Link
                   href={sellerProfileHref}
-                  className="font-semibold truncate text-neutral-900 hover:underline block"
+                  className="block truncate font-semibold text-neutral-900 underline-offset-4 hover:underline"
                 >
                   {participantLabel}
                 </Link>
@@ -443,8 +480,8 @@ export default async function ThreadPage({
                 />
               )}
               {isParticipant && (
-                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread}>
-                  <SubmitButton className="rounded-md bg-[#EFEAE0] px-3 py-1.5 text-xs font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors">
+                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread} errorAsToast>
+                  <SubmitButton className="btn btn-sm btn-secondary" pendingLabel={archivedForMe ? "Unarchiving…" : "Archiving…"}>
                     {archivedForMe ? "Unarchive" : "Archive"}
                   </SubmitButton>
                 </ActionForm>
@@ -452,48 +489,48 @@ export default async function ThreadPage({
               {isParticipant && other && other.id !== me.id && (
                 <BlockReportButton
                   targetUserId={other.id}
-                  targetName={other.name ?? "this user"}
+                  targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
+                  initialBlocked={viewerBlockedOther}
                   targetType="MESSAGE_THREAD"
                   targetId={id}
                 />
               )}
             </div>
-            {isParticipant && other && other.id !== me.id && (
-              <div className="shrink-0 sm:hidden">
-                <BlockReportButton
-                  targetUserId={other.id}
-                  targetName={other.name ?? "this user"}
-                  targetType="MESSAGE_THREAD"
-                  targetId={id}
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Mobile-only action row: Custom Order + Archive on a second
-              line so they don't crowd the avatar+name+badges area. */}
-          {(showCustomOrderButton || isParticipant) && (
-            <div className="sm:hidden mt-2 flex flex-wrap items-center gap-1.5">
+            <div className="flex shrink-0 items-center sm:hidden">
               {showCustomOrderButton && other && (
                 <ThreadCustomOrderButton
                   sellerUserId={other.id}
                   sellerName={otherSellerProfile?.displayName ?? other.name ?? "Maker"}
+                  compact
                 />
               )}
               {isParticipant && (
-                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread}>
-                  <SubmitButton className="rounded-md bg-[#EFEAE0] px-3 py-1.5 text-xs font-medium text-neutral-800 hover:bg-[#E3DCCB] transition-colors">
-                    {archivedForMe ? "Unarchive" : "Archive"}
+                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread} errorAsToast>
+                  <SubmitButton
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-neutral-700 transition-colors hover:bg-[#F3EFE7]"
+                    aria-label={archivedForMe ? "Unarchive conversation" : "Archive conversation"}
+                    pendingLabel={<span className="opacity-50"><Archive size={19} /></span>}
+                  >
+                    <Archive size={19} />
                   </SubmitButton>
                 </ActionForm>
               )}
+              {isParticipant && other && other.id !== me.id && (
+                <BlockReportButton
+                  targetUserId={other.id}
+                  targetName={otherSellerProfile?.displayName ?? other.name ?? "this user"}
+                  initialBlocked={viewerBlockedOther}
+                  targetType="MESSAGE_THREAD"
+                  targetId={id}
+                />
+              )}
             </div>
-          )}
+          </div>
         </header>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 px-0 pt-4 sm:px-5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 pt-3">
           {otherUnavailableReason ? (
-            <div className="mx-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:mx-0">
+            <div className="mx-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200 sm:mx-6">
               {otherUnavailableReason}
             </div>
           ) : null}
@@ -501,31 +538,31 @@ export default async function ThreadPage({
           {ctx && contextListingHref ? (
             <Link
               href={contextListingHref}
-              className="group mx-4 flex min-w-0 items-center gap-3 rounded-lg border border-stone-200/60 bg-[#EFEAE0] p-3 transition-shadow hover:shadow-md sm:mx-0"
+              className="group mx-4 flex min-w-0 shrink-0 items-center gap-3 rounded-xl bg-[#F7F5F0] p-2.5 ring-1 ring-stone-200/70 transition-colors hover:bg-[#F3EFE7] sm:mx-6"
             >
-              <div className="h-14 w-14 rounded-md overflow-hidden bg-[#F7F5F0] shrink-0">
+              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-[#EFEAE0]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 {ctxImg ? <img src={ctxImg} alt="" className="h-full w-full object-cover" /> : null}
               </div>
               <div className="min-w-0">
-                <div className="truncate font-medium">{ctx.title}</div>
+                <div className="truncate text-sm font-medium text-neutral-900">{ctx.title}</div>
                 <div className="text-sm text-neutral-600">
                   {formatCurrencyCents(ctx.priceCents, ctx.currency ?? DEFAULT_CURRENCY)}
                 </div>
               </div>
-              <div className="ml-auto inline-flex shrink-0 items-center gap-1 text-sm text-neutral-600">
+              <div className="ml-auto inline-flex shrink-0 items-center gap-1 pr-1 text-sm font-medium text-neutral-700 group-hover:text-neutral-950">
                 View listing
                 <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </div>
             </Link>
           ) : ctx ? (
-            <div className="mx-4 flex min-w-0 items-center gap-3 rounded-lg border border-stone-200/60 bg-[#EFEAE0] p-3 sm:mx-0">
-              <div className="h-14 w-14 rounded-md overflow-hidden bg-[#F7F5F0] shrink-0">
+            <div className="mx-4 flex min-w-0 shrink-0 items-center gap-3 rounded-xl bg-[#F7F5F0] p-2.5 ring-1 ring-stone-200/70 sm:mx-6">
+              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-[#EFEAE0]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 {ctxImg ? <img src={ctxImg} alt="" className="h-full w-full object-cover" /> : null}
               </div>
               <div className="min-w-0">
-                <div className="truncate font-medium">{ctx.title}</div>
+                <div className="truncate text-sm font-medium text-neutral-900">{ctx.title}</div>
                 <div className="text-sm text-neutral-600">
                   {formatCurrencyCents(ctx.priceCents, ctx.currency ?? DEFAULT_CURRENCY)}
                 </div>
@@ -570,11 +607,18 @@ export default async function ThreadPage({
             <MessageComposer
               successEventFormId={messageComposerFormId}
               contextListing={composerContextListing}
-              clearContextHref={`/messages/${convo.id}`}
+              // Drop only the listing: keep the way back to the inbox view.
+              clearContextHref={clearListingContextHref(convo.id, requestedReturnTo)}
             />
           </ActionForm>
         ) : null}
       </div>
     </main>
   );
+}
+
+function clearListingContextHref(conversationId: string, returnTo: string | undefined) {
+  const inbox = messageInboxReturnPath(returnTo);
+  if (inbox === "/messages") return `/messages/${conversationId}`;
+  return `/messages/${conversationId}?${new URLSearchParams({ returnTo: inbox })}`;
 }

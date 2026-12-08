@@ -68,6 +68,11 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
           tags,
         }),
       });
+      if (res.status === 401) {
+        // Signed out since the page loaded: sign in and return to this search.
+        window.location.href = signInPathForRedirect(window.location.pathname + window.location.search);
+        return;
+      }
       if (!res.ok) {
         let message = "Couldn’t save this search.";
         try {

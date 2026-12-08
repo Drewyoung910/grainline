@@ -24,12 +24,14 @@ export default function StripeLoginButton({ hasStripeAccount }: { hasStripeAccou
     setError(null);
     try {
       const res = await fetch("/api/stripe/connect/login-link", { method: "POST" });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       const redirectUrl = safeStripeRedirectUrl(data.url);
       if (redirectUrl) {
         window.open(redirectUrl, "_blank", "noopener,noreferrer");
       } else {
-        setError("Could not generate Stripe link. Try again.");
+        // Keep the server's own explanation (for example, an older account
+        // that needs support to reconnect); retrying can't fix that.
+        setError(typeof data?.error === "string" && data.error.trim() ? data.error : "Could not generate Stripe link. Try again.");
       }
     } catch {
       setError("Something went wrong. Try again.");

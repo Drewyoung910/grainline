@@ -6,15 +6,22 @@ import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { blockRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { deleteUserBlock } from "@/lib/blockMutationAccess";
 
-export async function unblockUser(blockedId: string) {
+export async function unblockUser(
+  blockedId: string,
+  _prevState?: unknown,
+  _formData?: FormData,
+): Promise<{ ok: boolean; error?: string }> {
   const { userId } = await auth();
   if (!userId) throw new Error("Unauthorized");
   const { success } = await safeRateLimit(blockRatelimit, userId);
-  if (!success) return;
+  if (!success) {
+    return { ok: false, error: "Too many block changes in the last hour. Try again later." };
+  }
 
   const me = await ensureUserByClerkId(userId);
 
   await deleteUserBlock(me.id, blockedId);
 
   revalidatePath("/account/blocked");
+  return { ok: true };
 }

@@ -8,9 +8,13 @@ import * as Sentry from "@sentry/nextjs";
 export default function ListingError({
   error,
   reset,
+  retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
+  // Next 16.4 passes retry(): it re-fetches from the server before
+  // re-rendering. reset() alone shows the same failed result again.
+  retry?: () => void;
 }) {
   useEffect(() => {
     console.error(error);
@@ -34,7 +38,7 @@ export default function ListingError({
 
         <div className="mt-4 flex gap-2">
           <button
-            onClick={reset}
+            onClick={() => (retry ? retry() : reset())}
             className="rounded border px-3 py-1.5 text-sm hover:bg-neutral-50"
           >
             Try again

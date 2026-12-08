@@ -81,7 +81,7 @@ describe("currency formatting drift guardrails", () => {
       "src/app/account/feed/FeedClient.tsx",
       "src/app/checkout/success/page.tsx",
       "src/app/dashboard/page.tsx",
-      "src/app/dashboard/listings/page.tsx",
+      "src/app/dashboard/listings/(manage)/page.tsx",
       "src/app/dashboard/analytics/page.tsx",
       "src/app/dashboard/inventory/InventoryRow.tsx",
       "src/app/dashboard/orders/page.tsx",
@@ -127,7 +127,8 @@ describe("currency formatting drift guardrails", () => {
     const metroBrowse = source("src/app/browse/[metroSlug]/page.tsx");
     const metroCategory = source("src/app/browse/[metroSlug]/[category]/page.tsx");
     const commissionDetail = source("src/app/commission/[param]/page.tsx");
-    const dashboard = source("src/app/account/saved-searches/page.tsx");
+    // Saved-search links are built in one shared module for both lists.
+    const dashboard = source("src/lib/savedSearchPresentation.ts");
 
     for (const text of [metroBrowse, metroCategory]) {
       assert.match(text, /import \{ formatCurrencyMinorUnitAmount \} from "@\/lib\/money"/);

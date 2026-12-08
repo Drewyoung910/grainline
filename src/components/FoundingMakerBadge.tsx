@@ -36,14 +36,17 @@ export default function FoundingMakerBadge({ number, showLabel = false, size = 2
         setOpen(false);
       }
     }
+    // Escape closes only this popover (see GuildBadge).
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setOpen(false);
     }
     document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
 
@@ -72,8 +75,16 @@ export default function FoundingMakerBadge({ number, showLabel = false, size = 2
   useEffect(() => {
     if (!open) return;
     const onResize = () => recomputeCoords();
+    // A row the badge sits in can scroll without the page moving.
+    const onNestedScroll = (event: Event) => {
+      if (event.target !== document) recomputeCoords();
+    };
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    document.addEventListener("scroll", onNestedScroll, true);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("scroll", onNestedScroll, true);
+    };
   }, [open]);
 
   return (

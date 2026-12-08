@@ -35,10 +35,12 @@ describe("maker dashboard control sizing and state announcements (#1245, #1247, 
     const ui = source("src/app/seller/[id]/shop/ShopListingActions.tsx");
 
     assert.doesNotMatch(ui, /text-\[1[01]px\]/);
-    for (const name of ["SHOP_ACTION_CLASS", "SHOP_WARNING_ACTION_CLASS", "SHOP_SUCCESS_ACTION_CLASS", "SHOP_DANGER_ACTION_CLASS"]) {
-      const value = ui.match(new RegExp(`const ${name} =\\s*"([^"]+)"`))?.[1] ?? "";
-      assert.match(value, /\btext-xs\b/, name);
-      assert.match(value, /pointer-coarse:min-h-11/, name);
+    // Every action shares one pill base, so size and touch target can't drift.
+    const base = ui.match(/const SHOP_ACTION_BASE =\s*"([^"]+)"/)?.[1] ?? "";
+    assert.match(base, /\btext-xs\b/);
+    assert.match(base, /pointer-coarse:min-h-11/);
+    for (const name of ["SHOP_ACTION_CLASS", "SHOP_SUCCESS_ACTION_CLASS", "SHOP_DANGER_ACTION_CLASS"]) {
+      assert.match(ui, new RegExp(`const ${name} = \`\\$\\{SHOP_ACTION_BASE\\}`), name);
     }
     assert.match(ui, /flex flex-wrap gap-2/);
     // Delete renders last, after Edit, pushed to the far edge with extra padding.
@@ -76,7 +78,7 @@ describe("maker dashboard control sizing and state announcements (#1245, #1247, 
     assert.equal(overview.match(/className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl"/g)?.length, 4);
     assert.doesNotMatch(overview, /text-2xl font-bold"/);
 
-    assert.match(page, /label="Analytics date range"[\s\S]*value=\{range\}/);
+    assert.match(page, /<PillSelect[\s\S]*label="Date range"[\s\S]*value=\{range\}/);
     assert.match(page, /label="Chart metric"[\s\S]*value=\{metric\}/);
     assert.match(segmentedControl, /role=\{linkMode \? "group" : "radiogroup"\}/);
     assert.match(segmentedControl, /role="radio"[\s\S]*aria-checked=\{selected\}/);

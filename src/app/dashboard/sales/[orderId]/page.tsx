@@ -49,6 +49,7 @@ import {
 import { readSellerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { sellerOwnerPrivateState } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
+import ListBackLink from "@/components/ListBackLink";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -133,10 +134,13 @@ export default async function SellerOrderDetailPage({
     !!(order.shipToLine1 || order.shipToCity || order.shipToPostalCode || order.shipToCountry);
   const shippingDetailsPurged =
     !!order.buyerDataPurgedAt && !order.shipToLine1 && !order.shipToLine2;
-  const isPickup =
-    order.fulfillmentMethod === "PICKUP" ||
-    (order.shippingTitle?.toLowerCase().includes("pickup") ?? false) ||
-    (shipping === 0 && !hasAddress);
+  // The stored fulfillment method decides. The guesses below are only for
+  // old orders saved without one; a free-shipping sale whose address was
+  // later removed for privacy is still a shipping sale, not a pickup.
+  const isPickup = order.fulfillmentMethod
+    ? order.fulfillmentMethod === "PICKUP"
+    : (order.shippingTitle?.toLowerCase().includes("pickup") ?? false) ||
+      (shipping === 0 && !hasAddress && !shippingDetailsPurged);
 
   const status = order.fulfillmentStatus ?? "PENDING";
   const method = order.fulfillmentMethod ?? (isPickup ? "PICKUP" : "SHIPPING");
@@ -201,9 +205,9 @@ export default async function SellerOrderDetailPage({
 
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
-      <Link href="/dashboard/sales" className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
+      <ListBackLink href="/dashboard/sales" className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
         <ArrowLeft size={14} /> Back to orders
-      </Link>
+      </ListBackLink>
       <header className="space-y-1">
         <h1 className="font-display page-title">
           Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
@@ -227,18 +231,18 @@ export default async function SellerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {suppressActiveFulfillment ? (
-          "Fully refunded — no fulfillment is required."
+          "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
           `${fulfillmentStatusLabel(status)}. This order has an open case.`
         ) : order.reviewNeeded ? (
           `${fulfillmentStatusLabel(status)}.`
         ) : (
           <>
-            {status === "PENDING" && "New order — time to get crafting!"}
-            {status === "SHIPPED" && "Shipped — nice work!"}
-            {status === "DELIVERED" && "Delivered — another happy buyer!"}
+            {status === "PENDING" && "New order. Time to get crafting!"}
+            {status === "SHIPPED" && "Shipped. Nice work!"}
+            {status === "DELIVERED" && "Delivered. Another happy buyer!"}
             {status === "READY_FOR_PICKUP" && "Ready for pickup!"}
-            {status === "PICKED_UP" && "Picked up — great work!"}
+            {status === "PICKED_UP" && "Picked up. Great work!"}
           </>
         )}
       </div>
@@ -254,7 +258,9 @@ export default async function SellerOrderDetailPage({
         trackingNumber={order.trackingNumber}
         trackingCarrier={order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
-        processingTimeMinDays={processingMins.length > 0 ? Math.min(...processingMins) : null}
+        // The whole order is ready only when its slowest piece is, so the
+        // earliest day is the largest minimum, not the smallest.
+        processingTimeMinDays={processingMins.length > 0 ? Math.max(...processingMins) : null}
         processingTimeMaxDays={processingMaxes.length > 0 ? Math.max(...processingMaxes) : null}
         refundAmountCents={
           paymentState === "PARTIALLY_REFUNDED" || paymentState === "FULLY_REFUNDED"
@@ -342,7 +348,7 @@ export default async function SellerOrderDetailPage({
 
       {activeCase?.status === "RESOLVED" && activeCase.resolution === "DISMISSED" && (
         <div className="rounded-md border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-900">
-          <div className="font-semibold">Case resolved — dismissed</div>
+          <div className="font-semibold">Case resolved: dismissed</div>
           <div>The case was reviewed and dismissed. No refund was issued.</div>
         </div>
       )}
@@ -352,7 +358,7 @@ export default async function SellerOrderDetailPage({
           activeCase.resolution === "REFUND_PARTIAL") && (
           <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <div className="font-semibold">
-              Case resolved —{" "}
+              Case resolved:{" "}
               {activeCase.resolution === "REFUND_FULL" ? "full refund issued" : "partial refund issued"}
             </div>
             {activeCase.refundAmountCents != null && (
@@ -645,7 +651,7 @@ export default async function SellerOrderDetailPage({
             const overdue = order.processingDeadline < now;
             return (
               <div className={`mt-2 font-medium ${overdue ? "text-red-700" : "text-amber-700"}`}>
-                {overdue ? "Overdue — should have shipped by " : "Ship by "}
+                {overdue ? "Overdue: should have shipped by " : "Ship by "}
                 <LocalDate date={order.processingDeadline} />
               </div>
             );
@@ -769,12 +775,9 @@ export default async function SellerOrderDetailPage({
       </section>
 
       <div className="flex gap-3">
-        <Link
-          href="/dashboard/sales"
-          className="btn btn-secondary btn-sm"
-        >
+        <ListBackLink href="/dashboard/sales" className="btn btn-secondary btn-sm">
           Back to orders
-        </Link>
+        </ListBackLink>
         {order.buyerId ? (
           <Link
             href={`/messages/new?to=${order.buyerId}`}

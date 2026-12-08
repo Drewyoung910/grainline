@@ -95,12 +95,13 @@ export default function ListingPurchasePanel({
     () => selectedOptionIdsFromIntent(variantGroups, searchParams.get("variant_options")),
     [searchParams, variantGroups],
   );
-  const initialPriceCents = useMemo(
-    () => priceForSelectedOptions(variantGroups, basePriceCents, intentSelectedOptionIds),
-    [basePriceCents, intentSelectedOptionIds, variantGroups],
-  );
-  const [totalPriceCents, setTotalPriceCents] = useState(initialPriceCents);
   const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>(intentSelectedOptionIds);
+  // Worked out from the current base price and options every render, so a
+  // refreshed page with a new price shows it (and Buy now uses it).
+  const totalPriceCents = useMemo(
+    () => priceForSelectedOptions(variantGroups, basePriceCents, selectedOptionIds),
+    [basePriceCents, selectedOptionIds, variantGroups],
+  );
   // An open checkout already has its options; the dialog resumes it as it stands.
   const variantSelectionComplete = checkoutHeld || isListingVariantSelectionComplete(variantGroups, selectedOptionIds);
   const [blockedVariantAttempts, setBlockedVariantAttempts] = useState(0);
@@ -125,9 +126,8 @@ export default function ListingPurchasePanel({
   const shouldAutoOpenBuyNow = userId != null && searchParams.get("buy_now") === "1" && variantSelectionComplete;
 
   const handleSelectionChange = useCallback(
-    (ids: string[], price: number) => {
+    (ids: string[]) => {
       setSelectedOptionIds(ids);
-      setTotalPriceCents(price);
     },
     []
   );
@@ -139,9 +139,11 @@ export default function ListingPurchasePanel({
         <div className="min-w-0 text-3xl font-semibold">
           {/* Rolls to the new total when an option changes the price. */}
           <RollingAmount cents={totalPriceCents} currency={displayCurrency} />
-          {hasVariants && totalPriceCents !== basePriceCents && (
-            <span className="text-base font-normal text-neutral-500 ml-2 line-through">
-              {formatCurrencyCents(basePriceCents, displayCurrency)}
+          {/* Options change the price; they aren't a discount, so the base
+              price is not crossed out like a sale. */}
+          {hasVariants && variantSelectionComplete && totalPriceCents !== basePriceCents && (
+            <span className="ml-2 text-sm font-normal text-neutral-500">
+              with your options
             </span>
           )}
         </div>

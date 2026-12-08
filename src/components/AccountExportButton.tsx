@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useReverification } from "@clerk/nextjs";
 import { isReverificationCancelledError } from "@clerk/nextjs/errors";
 import { useToast } from "@/components/Toast";
+import { signInPathForCurrentPage } from "@/lib/signInHere";
 
 type AccountExportResult =
   | {
@@ -14,6 +15,7 @@ type AccountExportResult =
   | {
       ok: false;
       error: string;
+      signedOut?: boolean;
     };
 
 function filenameFromContentDisposition(value: string | null) {
@@ -34,6 +36,8 @@ async function fetchAccountExport(): Promise<AccountExportResult | { clerk_error
       error?: string;
     };
     if (data.clerk_error) return { clerk_error: data.clerk_error };
+    // A plain 401 (no reverification request) means the session ended.
+    if (response.status === 401) return { ok: false, error: "Please sign in again.", signedOut: true };
     return { ok: false, error: data.error ?? "Could not download account data." };
   }
 
@@ -65,6 +69,10 @@ export function AccountExportButton() {
     try {
       const result = await downloadAccountExport();
       if (!result.ok) {
+        if (result.signedOut) {
+          window.location.assign(signInPathForCurrentPage());
+          return;
+        }
         toast(result.error, "error");
         return;
       }

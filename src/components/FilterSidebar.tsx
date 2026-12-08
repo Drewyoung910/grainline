@@ -13,6 +13,7 @@ import SegmentedControl from "@/components/SegmentedControl";
 import { ChevronDown } from "@/components/icons";
 import { cleanBrowsePriceInput } from "@/lib/browsePriceInput";
 import { isPlainClick } from "@/lib/photoMotion";
+import { useBreakpointChange } from "@/hooks/useBreakpointChange";
 import {
   listingAvailabilityAfterShipsChange,
   normalizeListingAvailability,
@@ -108,9 +109,20 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   const [minInput, setMinInput] = React.useState(currentMin);
   const [maxInput, setMaxInput] = React.useState(currentMax);
   const [priceError, setPriceError] = React.useState<string | null>(null);
+  // Typing marks a field as edited. When the URL changes (Back, Forward, a
+  // filter link), an unedited field follows it even if it still has focus;
+  // only a price the shopper is in the middle of typing is kept.
+  const minEditedRef = React.useRef(false);
+  const maxEditedRef = React.useRef(false);
   React.useEffect(() => {
-    if (document.activeElement !== minRef.current) setMinInput(currentMin);
-    if (document.activeElement !== maxRef.current) setMaxInput(currentMax);
+    if (!minEditedRef.current || document.activeElement !== minRef.current) {
+      minEditedRef.current = false;
+      setMinInput(currentMin);
+    }
+    if (!maxEditedRef.current || document.activeElement !== maxRef.current) {
+      maxEditedRef.current = false;
+      setMaxInput(currentMax);
+    }
   }, [currentMin, currentMax]);
   const pendingMin = cleanBrowsePriceInput(minInput);
   const pendingMax = cleanBrowsePriceInput(maxInput);
@@ -190,6 +202,19 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     return `/browse?${params.toString()}`;
   }
 
+  // A location request answers whenever the visitor allows it. Navigating
+  // (Back, Forward, another filter) voids it, so a late answer can't replace
+  // the location now in the URL with coordinates from before.
+  const geoRequestRef = React.useRef(0);
+  const geoSearchKey = searchParams.toString();
+  React.useEffect(() => {
+    geoRequestRef.current += 1;
+    setLocating(false);
+    return () => {
+      geoRequestRef.current += 1;
+    };
+  }, [geoSearchKey]);
+
   function detectLocation() {
     setGeoError(null);
     if (!navigator.geolocation) {
@@ -197,13 +222,16 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
       return;
     }
     setLocating(true);
+    const geoRequest = ++geoRequestRef.current;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (geoRequest !== geoRequestRef.current) return;
         focusDistanceRef.current = true;
         setGeo({ lat: pos.coords.latitude.toFixed(5), lng: pos.coords.longitude.toFixed(5) });
         setLocating(false);
       },
       (error) => {
+        if (geoRequest !== geoRequestRef.current) return;
         setLocating(false);
         setGeoError(
           error.code === error.PERMISSION_DENIED
@@ -233,12 +261,24 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
       return;
     }
     setPriceError(null);
+    minEditedRef.current = false;
+    maxEditedRef.current = false;
     if (pendingMin !== minInput) setMinInput(pendingMin);
     if (pendingMax !== maxInput) setMaxInput(pendingMax);
     if (pendingMin === currentMin && pendingMax === currentMax) return;
     navigateWith({ min: pendingMin, max: pendingMax });
   };
   const hasLocation = Boolean(lat && lng);
+
+  // The category list belongs to the desktop sidebar (md and up).
+  useBreakpointChange("(min-width: 768px)", () => {
+    if (categoryCloseTimerRef.current !== null) {
+      window.clearTimeout(categoryCloseTimerRef.current);
+      categoryCloseTimerRef.current = null;
+    }
+    setCategoryClosing(false);
+    setCategoryOpen(false);
+  });
 
   const closeCategoryMenu = React.useCallback((returnFocus = false) => {
     if (!categoryOpen || categoryCloseTimerRef.current !== null) return;
@@ -441,7 +481,10 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
               type="text"
               inputMode="decimal"
               value={minInput}
-              onChange={(event) => setMinInput(event.target.value)}
+              onChange={(event) => {
+                minEditedRef.current = true;
+                setMinInput(event.target.value);
+              }}
               placeholder="$ Min"
               aria-invalid={pendingMin === null || undefined}
               aria-describedby={priceError ? `${baseId}-price-error` : undefined}
@@ -456,7 +499,10 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
               type="text"
               inputMode="decimal"
               value={maxInput}
-              onChange={(event) => setMaxInput(event.target.value)}
+              onChange={(event) => {
+                maxEditedRef.current = true;
+                setMaxInput(event.target.value);
+              }}
               placeholder="$ Max"
               aria-invalid={pendingMax === null || undefined}
               aria-describedby={priceError ? `${baseId}-price-error` : undefined}

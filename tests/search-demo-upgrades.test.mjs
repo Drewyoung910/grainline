@@ -163,19 +163,54 @@ describe("recent searches", () => {
   it("keeps the newest five, without duplicates", () => {
     const storage = memoryStorage();
     for (const term of ["oak", "maple", "OAK", "ash", "pine", "teak", "elm"]) {
-      rememberRecentSearch(term, storage);
+      rememberRecentSearch(term, null, storage);
     }
     const list = loadRecentSearches(storage);
     assert.equal(list.length, MAX_RECENT_SEARCHES);
-    assert.deepEqual(list, ["elm", "teak", "pine", "ash", "OAK"]);
+    assert.deepEqual(list.map((entry) => entry.term), ["elm", "teak", "pine", "ash", "OAK"]);
+  });
+
+  it("remembers where each search went, so a recall repeats the choice", () => {
+    const storage = memoryStorage();
+    const smart = "/browse?category=KITCHEN&max=500&q=kitchen+table";
+    rememberRecentSearch("kitchen table under $500", smart, storage);
+    rememberRecentSearch("walnut bowl", "/browse?q=walnut%20bowl", storage);
+    assert.deepEqual(loadRecentSearches(storage), [
+      { term: "walnut bowl", href: "/browse?q=walnut%20bowl" },
+      { term: "kitchen table under $500", href: smart },
+    ]);
+    // Searching the same words again keeps the newer destination.
+    rememberRecentSearch("Kitchen table under $500", "/browse?q=Kitchen%20table%20under%20%24500", storage);
+    assert.deepEqual(loadRecentSearches(storage)[0], {
+      term: "Kitchen table under $500",
+      href: "/browse?q=Kitchen%20table%20under%20%24500",
+    });
+  });
+
+  it("keeps the whole search the box accepted", () => {
+    const storage = memoryStorage();
+    const long = "a".repeat(96) + " walnut";
+    rememberRecentSearch(long, "/browse?q=x", storage);
+    assert.equal(loadRecentSearches(storage)[0].term, long);
+  });
+
+  it("only replays Browse destinations", () => {
+    const key = "grainline:recent-searches";
+    const stored = (href) => loadRecentSearches(memoryStorage({ [key]: JSON.stringify([{ term: "oak", href }]) }))[0];
+    assert.equal(stored("/browse?q=oak").href, "/browse?q=oak");
+    assert.equal(stored("/browse").href, "/browse");
+    for (const href of ["https://evil.example/browse", "//evil.example", "/account", "/browse?q=a b", "javascript:alert(1)", 5]) {
+      assert.deepEqual(stored(href), { term: "oak", href: null });
+    }
   });
 
   it("survives corrupt or hostile stored data", () => {
     const key = "grainline:recent-searches";
     assert.deepEqual(loadRecentSearches(memoryStorage({ [key]: "{not json" })), []);
     assert.deepEqual(loadRecentSearches(memoryStorage({ [key]: '{"a":1}' })), []);
-    assert.deepEqual(loadRecentSearches(memoryStorage({ [key]: '[1,null,"  ok  ",{"x":1}]' })), ["ok"]);
-    assert.equal(loadRecentSearches(memoryStorage({ [key]: JSON.stringify(["x".repeat(500)]) }))[0].length, 80);
+    // Older entries were plain strings; they still load, with no destination.
+    assert.deepEqual(loadRecentSearches(memoryStorage({ [key]: '[1,null,"  ok  ",{"x":1}]' })), [{ term: "ok", href: null }]);
+    assert.equal(Array.from(loadRecentSearches(memoryStorage({ [key]: JSON.stringify(["x".repeat(500)]) }))[0].term).length, 200);
   });
 
   it("works when storage throws", () => {
@@ -185,14 +220,14 @@ describe("recent searches", () => {
       removeItem() { throw new Error("denied"); },
     };
     assert.deepEqual(loadRecentSearches(broken), []);
-    assert.deepEqual(rememberRecentSearch("oak", broken), ["oak"]);
+    assert.deepEqual(rememberRecentSearch("oak", null, broken), [{ term: "oak", href: null }]);
     clearRecentSearches(broken);
     assert.deepEqual(loadRecentSearches(null), []);
   });
 
   it("is cleared with the rest of this person's local state on sign-out", () => {
     const storage = memoryStorage();
-    rememberRecentSearch("private search", storage);
+    rememberRecentSearch("private search", "/browse?q=private%20search", storage);
     clearSignedOutLocalAccountState({
       anonymousCartStorage: null,
       cartSessionStorage: null,

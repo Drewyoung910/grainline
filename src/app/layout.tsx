@@ -38,7 +38,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL("https://thegrainline.com"),
   title: {
-    default: "Grainline — Handmade Woodworking Marketplace",
+    default: "Grainline | Handmade Woodworking Marketplace",
     template: "%s | Grainline",
   },
   description:
@@ -67,7 +67,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "Grainline",
-    title: "Grainline — Handmade Woodworking Marketplace",
+    title: "Grainline | Handmade Woodworking Marketplace",
     description: "Discover unique handmade woodworking pieces from local artisans.",
     images: [{ url: "/og-image.jpg", width: 1200, height: 630, alt: "Grainline" }],
   },
@@ -90,7 +90,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const footerMetros = await getFooterMetros().catch(() => []);
 
   return (
-    <html lang="en" className={`${geist.variable} ${newsreader.variable} bg-[#F7F5F0]`}>
+    <html lang="en" className={`${geist.variable} ${newsreader.variable} bg-[#EFEAE0]`}>
       <body className="min-h-[100dvh] flex flex-col bg-[#F7F5F0] text-neutral-900">
         <a href="#main-content" className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-2 focus-visible:left-2 focus-visible:z-[9999] focus-visible:bg-[#2C1F1A] focus-visible:text-white focus-visible:px-4 focus-visible:py-2 focus-visible:rounded-md focus-visible:text-sm">
           Skip to content
@@ -103,7 +103,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <div id="main-content" tabIndex={-1} className="flex-1 bg-[#F7F5F0] outline-none">
             {children}
           </div>
-          <footer className="bg-[#EFEAE0] border-t border-stone-200/60 text-neutral-700 pt-14 pb-8 px-4 sm:px-6 lg:px-8 text-sm">
+          <footer data-site-footer className="bg-[#EFEAE0] border-t border-stone-200/60 text-neutral-700 pt-14 pb-8 px-4 sm:px-6 lg:px-8 text-sm">
             <div className="max-w-[1600px] mx-auto">
               {/* Top row: logo + 4-column nav. Stacks on mobile, grid on md+. */}
               <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-5 gap-8 mb-10">

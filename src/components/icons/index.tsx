@@ -158,6 +158,25 @@ export const Hammer = icon(<>
   <path d="M20.91 11.7l-1.25-1.25c-.6-.6-.93-1.4-.93-2.25v-.86L16.01 4.6a5.56 5.56 0 0 0-3.94-1.64H9l.92.82A6.18 6.18 0 0 1 12 8.4v1.56l2 2h2.47a2.26 2.26 0 0 1 1.44.51l1 .85" />
 </>);
 
+// Custom work: a carpenter's square with a drafting pencil (commissions and
+// custom orders: a piece designed to someone's request).
+export const CustomWork = icon(<>
+  <path d="M4 4h3.25v12.75H20V20H4z" />
+  <path d="M5.6 8.5h1.65M5.6 12.5h1.65M11 18.4v-1.65M15 18.4v-1.65" />
+  <path d="M17.6 4.15a1.6 1.6 0 0 1 2.25 2.25l-7.1 7.1-3 .75.75-3z" />
+</>);
+
+export const Archive = icon(<>
+  <rect x="3" y="4" width="18" height="4.5" rx="1.25" />
+  <path d="M5 8.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5" />
+  <path d="M10 12.5h4" />
+</>);
+
+export const BookOpen = icon(<>
+  <path d="M12 7c-1.6-1.4-3.9-2-7-2H3.5v12.5H5c3.1 0 5.4.6 7 2 1.6-1.4 3.9-2 7-2h1.5V5H19c-3.1 0-5.4.6-7 2z" />
+  <path d="M12 7v12.5" />
+</>);
+
 export const Leaf = icon(<>
   <path d="M17 8C8 10 5.9 16.17 3.82 22" />
   <path d="M21 5c-4 0-8 2-9 4s2 4 2 4a9.83 9.83 0 0 0 2.05-.59c2.88-1.17 5.05-3.25 5.95-5.41C22 6 22 5 21 5z" />

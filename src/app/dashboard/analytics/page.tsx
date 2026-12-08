@@ -8,8 +8,11 @@ import { publicListingPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { clampTooltipCenter } from "./chartLayout";
-import ScrollFadeRow from "@/components/ScrollFadeRow";
+// Guild values round down, as on Verification, so a failing metric never
+// reads as its threshold.
+import { floorMetric } from "@/lib/metricsState";
 import SegmentedControl from "@/components/SegmentedControl";
+import PillSelect from "@/components/PillSelect";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -150,13 +153,17 @@ const METRIC_COLORS: Record<ChartMetric, string> = {
 
 function LineChartSection({
   chartData,
-  metric,
+  metric: requestedMetric,
   onMetricChange,
+  hourly = false,
 }: {
   chartData: ChartBucket[];
   metric: ChartMetric;
   onMetricChange: (m: ChartMetric) => void;
+  /** Views are only recorded per day, so an hourly chart cannot show them. */
+  hourly?: boolean;
 }) {
+  const metric: ChartMetric = hourly && requestedMetric === "views" ? "revenue" : requestedMetric;
   const [tooltip, setTooltip] = useState<{
     label: string;
     value: string;
@@ -169,6 +176,9 @@ function LineChartSection({
   const svgRef = useRef<SVGSVGElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
+  // A touch only inspects the chart on a tap or a sideways drag; an up or
+  // down swipe is left to the page so it scrolls (touch-action: pan-y).
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const selectedIndexRef = useRef<number | null>(null);
   const pinnedIndexRef = useRef<number | null>(null);
 
@@ -183,7 +193,7 @@ function LineChartSection({
   const metrics: { key: ChartMetric; label: string }[] = [
     { key: "revenue", label: "Sales" },
     { key: "orders", label: "Orders" },
-    { key: "views", label: "Views" },
+    ...(hourly ? [] : [{ key: "views" as ChartMetric, label: "Views" }]),
   ];
 
   const values = chartData.map((d) => d[metric] as number);
@@ -437,8 +447,8 @@ function LineChartSection({
               width={CW + 36}
               height={CH + 28}
               fill="transparent"
-              className="outline-none focus-visible:stroke-[#2C1F1A] focus-visible:stroke-2"
-              style={{ cursor: "crosshair", touchAction: "none" }}
+              className="outline-none focus:outline-none focus-visible:stroke-[#2C1F1A]/40 focus-visible:stroke-[1.5] [stroke-dasharray:4_4]"
+              style={{ cursor: "crosshair", touchAction: "pan-y" }}
               role="slider"
               tabIndex={0}
               aria-orientation="horizontal"
@@ -451,12 +461,28 @@ function LineChartSection({
                   ? `${points[activeIdx].label}: ${formatValue(points[activeIdx].value)}`
                   : "Use the arrow keys to inspect the chart"
               }
+              // A mouse or finger never focuses the chart, so no focus ring
+              // (Safari draws a blue box) stays behind after a click. Tab
+              // still focuses it for keyboard inspection.
+              onMouseDown={(event) => event.preventDefault()}
               onPointerDown={(event) => {
+                if (event.pointerType === "touch") {
+                  touchStartRef.current = { x: event.clientX, y: event.clientY };
+                  return;
+                }
                 draggingRef.current = true;
                 event.currentTarget.setPointerCapture(event.pointerId);
                 updatePointerSelection(event);
               }}
               onPointerMove={(event) => {
+                const touchStart = touchStartRef.current;
+                if (event.pointerType === "touch" && touchStart && !draggingRef.current) {
+                  const dx = Math.abs(event.clientX - touchStart.x);
+                  const dy = Math.abs(event.clientY - touchStart.y);
+                  if (dx < 8 || dx <= dy) return;
+                  draggingRef.current = true;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                }
                 if (
                   draggingRef.current ||
                   (event.pointerType === "mouse" && pinnedIndexRef.current === null)
@@ -465,6 +491,11 @@ function LineChartSection({
                 }
               }}
               onPointerUp={(event) => {
+                // A tap (no drag) selects the point under the finger.
+                if (event.pointerType === "touch" && !draggingRef.current && touchStartRef.current) {
+                  updatePointerSelection(event);
+                }
+                touchStartRef.current = null;
                 draggingRef.current = false;
                 if (event.pointerType === "mouse") {
                   // Desktop is hover-driven: clicking must not strand a
@@ -479,8 +510,20 @@ function LineChartSection({
                 }
               }}
               onPointerCancel={(event) => {
+                // The page took the touch to scroll: nothing was selected.
+                const wasDragging = draggingRef.current;
+                touchStartRef.current = null;
                 draggingRef.current = false;
-                pinCurrentPoint();
+                if (event.pointerType === "mouse") {
+                  // Desktop stays hover-driven: a cancelled drag clears like
+                  // a release, so no tooltip is stranded once the pointer goes.
+                  pinnedIndexRef.current = null;
+                  selectedIndexRef.current = null;
+                  setActiveIdx(null);
+                  setTooltip(null);
+                } else if (wasDragging) {
+                  pinCurrentPoint();
+                }
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                   event.currentTarget.releasePointerCapture(event.pointerId);
                 }
@@ -614,14 +657,20 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [setupRequired, setSetupRequired] = useState<SetupRequiredState | null>(null);
+  // Bumped by Try again: choosing the selected range again sends nothing.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    // Only the latest range may update the page: a slower earlier request is
+    // aborted so its data can never land under a newer selection.
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
     setSetupRequired(null);
-    fetch(`/api/seller/analytics?range=${range}`)
+    fetch(`/api/seller/analytics?range=${range}`, { signal: controller.signal })
       .then(async (r) => {
         const body = await r.json().catch(() => null) as { code?: string; chargesEnabled?: boolean } | null;
+        if (controller.signal.aborted) return null;
         if (r.status === 409 && body?.code === "SETUP_REQUIRED") {
           setSetupRequired({ chargesEnabled: body.chargesEnabled === true });
           setData(null);
@@ -633,37 +682,46 @@ export default function AnalyticsPage() {
         return body as AnalyticsData;
       })
       .then((d) => {
-        if (!d) return;
+        if (!d || controller.signal.aborted) return;
         setData(d);
         setLoading(false);
       })
-      .catch((e) => {
-        setError((e as Error).message);
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setError("Couldn't load your analytics. Check your connection and try again.");
         setLoading(false);
       });
-  }, [range]);
+    return () => controller.abort();
+  }, [range, attempt]);
 
   return (
     <main className="max-w-7xl mx-auto p-4 md:p-8 space-y-10">
       {/* ── Header ── */}
-      <header>
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <h1 className="font-display page-title">Analytics</h1>
+        {/* One compact range menu instead of a strip of nine pills. */}
+        <PillSelect
+          label="Date range"
+          value={range}
+          options={RANGE_OPTIONS.map((option) => ({ value: option.key, label: option.label }))}
+          onChange={(value) => setRange(value as RangeKey)}
+          className="pb-1"
+        />
 
-        {/* Range selector */}
-        <ScrollFadeRow className="mt-4 overflow-x-auto pb-1">
-          <SegmentedControl
-            label="Analytics date range"
-            size="sm"
-            className="shrink-0"
-            options={RANGE_OPTIONS.map((option) => ({ value: option.key, label: option.label }))}
-            value={range}
-            onChange={(value) => setRange(value as RangeKey)}
-          />
-        </ScrollFadeRow>
       </header>
 
       {error && (
-        <div className="border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setAttempt((value) => value + 1)}
+            disabled={loading}
+            className="btn btn-secondary btn-sm"
+          >
+            Try again
+          </button>
+        </div>
       )}
 
       {setupRequired && (
@@ -758,9 +816,9 @@ export default function AnalyticsPage() {
                 note: "times a listing card was clicked across the site",
               },
               {
-                label: "Click-through Rate",
+                label: "Clicks per view",
                 value: data.engagement.clickThroughRate !== null ? pct(data.engagement.clickThroughRate) : "—",
-                note: "listing clicks ÷ listing views",
+                note: "card clicks ÷ listing page views",
               },
               {
                 label: "Conversion",
@@ -823,6 +881,7 @@ export default function AnalyticsPage() {
             chartData={data.chartData}
             metric={chartMetric}
             onMetricChange={setChartMetric}
+            hourly={data.chartGrouping === "hour"}
           />
         ) : null}
       </section>
@@ -904,8 +963,8 @@ export default function AnalyticsPage() {
         ) : null}
       </section>
 
-      {/* ── Section E: Guild Metrics ── */}
-      <section>
+      {/* ── Section E: Guild Metrics ── (Guild warnings link here) */}
+      <section id="guild-metrics" className="scroll-mt-[calc(var(--site-header-offset)+1rem)]">
         <h2 className="font-display text-xl font-semibold mb-4">Guild Metrics</h2>
         {loading ? (
           <Skeleton className="h-40 w-full" />
@@ -917,18 +976,18 @@ export default function AnalyticsPage() {
                   label: "Average Rating",
                   value:
                     data.guildMetrics.reviewCount > 0
-                      ? `${data.guildMetrics.averageRating.toFixed(1)} ★ (${data.guildMetrics.reviewCount} review${data.guildMetrics.reviewCount === 1 ? "" : "s"})`
+                      ? `${floorMetric(data.guildMetrics.averageRating).toFixed(1)} ★ (${data.guildMetrics.reviewCount} review${data.guildMetrics.reviewCount === 1 ? "" : "s"})`
                       : "No reviews yet",
                   className: "",
                 },
                 {
                   label: "On-Time Shipping",
-                  value: pct(data.guildMetrics.onTimeShippingRate * 100),
+                  value: pct(floorMetric(data.guildMetrics.onTimeShippingRate * 100)),
                   className: colorRate(data.guildMetrics.onTimeShippingRate, 0.95, 0.8),
                 },
                 {
                   label: "Response Rate",
-                  value: pct(data.guildMetrics.responseRate * 100),
+                  value: pct(floorMetric(data.guildMetrics.responseRate * 100)),
                   className: colorRate(data.guildMetrics.responseRate, 0.9, 0.7),
                 },
                 {

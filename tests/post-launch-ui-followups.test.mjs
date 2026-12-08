@@ -138,7 +138,7 @@ describe("post-launch UI follow-ups", () => {
     const frame = source("src/lib/photoMotion.ts");
     assert.match(gallery, /LISTING_GALLERY_FRAME_HEIGHT/);
     assert.match(source("src/app/listing/[id]/loading.tsx"), /LISTING_GALLERY_FRAME_HEIGHT/);
-    assert.match(gallery, /className="h-full w-full object-cover lg:object-contain"/);
+    assert.match(gallery, /className={`h-full w-full object-cover lg:object-contain /);
     assert.match(gallery, /touch-pinch-zoom rounded-xl/);
     assert.match(gallery, /overflow-hidden rounded-xl/);
     assert.match(frame, /aspect-\[4\/5\] h-auto/);
@@ -199,9 +199,11 @@ describe("post-launch UI follow-ups", () => {
   it("keeps light avatars visible on light surfaces", () => {
     assert.doesNotMatch(source("src/app/seller/[id]/page.tsx"), /ring-white/);
     assert.match(source("src/app/seller/[id]/page.tsx"), /ring-4 ring-\[#F7F5F0\] shadow-sm/);
-    assert.match(source("src/components/UserAvatarMenu.tsx"), /ring-1 ring-neutral-200 shadow-sm/);
+    // The header trigger is the one avatar with a hairline (its hover cue);
+    // thread avatars sit on a cream disc instead of a hairline.
+    assert.match(source("src/components/UserAvatarMenu.tsx"), /ring-1 ring-current\/25 shadow-sm/);
     assert.match(source("src/components/UserAvatarMenu.tsx"), /borderRadius: "9999px"/);
-    assert.match(source("src/components/ThreadMessages.tsx"), /ring-1 ring-neutral-200 shadow-sm/);
+    assert.match(source("src/components/ThreadMessages.tsx"), /h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-\[#EFEAE0\]/);
   });
 
   it("uses direct order message links and touch-friendly listing gallery controls", () => {
@@ -303,7 +305,7 @@ describe("post-launch UI follow-ups", () => {
   });
 
   it("dashboard listing card click goes to public path for active and to preview URL for non-public statuses", () => {
-    const dashboard = source("src/app/dashboard/listings/page.tsx");
+    const dashboard = source("src/app/dashboard/listings/(manage)/page.tsx");
     // The card link branches on isPublicStatus and appends ?preview=1 for the
     // owner-preview case so DRAFT/HIDDEN/REJECTED/PENDING_REVIEW don't 404.
     assert.match(dashboard, /isPublicStatus = l\.status === "ACTIVE" \|\| l\.status === "SOLD" \|\| l\.status === "SOLD_OUT"/);
@@ -454,15 +456,13 @@ describe("post-launch UI follow-ups", () => {
   it("message thread uses card-section styling and shows a friendly empty state", () => {
     const threadPage = source("src/app/messages/[id]/page.tsx");
     const thread = source("src/components/ThreadMessages.tsx");
-    // Listing context card uses the darker cream surface to separate the
-    // thread chrome from the body cream page background.
-    assert.match(threadPage, /bg-\[#EFEAE0\][\s\S]*?p-3/);
+    // The thread is a white pane inside the framed messenger.
+    assert.match(threadPage, /overflow-x-clip bg-white/);
     // The site header scrolls away on threads (Header.tsx `pinned`), so a page
     // offset here would leave a strip of messages showing above this header.
     assert.match(threadPage, /sticky top-0 z-10/);
-    // Thread container uses the redesigned bordered cream surface on md+;
-    // keep it visually distinct without returning to the dated generic card.
-    assert.match(thread, /md:rounded-2xl md:border md:border-stone-200\/60 md:bg-\[#F3EEE5\]\/45 md:p-5/);
+    // Messages scroll inside the pane rather than a card within a card.
+    assert.match(thread, /touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain/);
     // Empty-state visual when there are no messages yet.
     assert.match(thread, /msgs\.length === 0 &&/);
     assert.match(thread, /Start the conversation/);
@@ -481,8 +481,6 @@ describe("post-launch UI follow-ups", () => {
     assert.match(sellerPage, /bg-\[#EFEAE0\][\s\S]*?Shop Policies/);
     assert.match(sellerPage, /bg-\[#EFEAE0\][\s\S]*?FAQs/);
     assert.match(customOrder, /bg-\[#F7F5F0\]/);
-    assert.match(customOrder, /bg-\[#EFEAE0\]/);
-    assert.match(composer, /bg-\[#EFEAE0\]/);
     assert.match(composer, /bg-\[#F7F5F0\]/);
     assert.match(mapSection, /mobileInitialZoom=\{2\.05\}/);
     assert.match(map, /matchMedia\("\(max-width: 640px\)"\)/);
@@ -551,8 +549,10 @@ describe("post-launch UI follow-ups", () => {
     assert.match(globals, /box-shadow: 0 0 0 3px rgb\(44 31 26 \/ 0\.08\)/);
     assert.match(blogComment, /rounded-md border border-neutral-200 bg-white/);
     assert.doesNotMatch(blogComment, /focus:border|focus:ring/);
-    assert.match(messageComposer, /border-2 border-stone-300/);
-    assert.doesNotMatch(messageComposer, /focus:border|focus:ring|focus-visible:shadow-none/);
+    // The composer is a pill: the field is borderless and the pill shows
+    // focus, like the search bars.
+    assert.match(messageComposer, /focus-within:ring-stone-400/);
+    assert.doesNotMatch(messageComposer, /focus:border|focus:ring/);
     assert.match(docs, /Blog comment form[\s\S]*inherits the sitewide text-field focus treatment/);
     assert.match(docs, /MessageComposer\.tsx[\s\S]*sitewide field-focus treatment/);
     assert.doesNotMatch(docs, /Blog comment form[\s\S]{0,160}focus:border-stone-500/);

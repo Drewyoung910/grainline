@@ -1,5 +1,6 @@
 // src/app/browse/page.tsx
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
@@ -149,7 +150,7 @@ export async function generateMetadata({
   const robots = hasIndexBlockingFilters ? { index: false, follow: true } : undefined;
 
   if (q) {
-    const title = `${q} — Handmade Woodworking | Grainline`;
+    const title = `${q} | Handmade Woodworking | Grainline`;
     const description = `Find handmade woodworking items matching "${q}" on Grainline`;
     return { title: { absolute: title }, description, robots, openGraph: { title, description, url: canonical, images: defaultOpenGraphImages() }, alternates: { canonical } };
   }
@@ -217,6 +218,17 @@ async function BrowseContent({
     && (sortRaw !== "relevant" || Boolean(q))
     ? sortRaw as ListingPublicCatalogSort
     : defaultSort;
+  if (sortRaw && sortRaw !== sort) {
+    // The sort menus, the mobile sheet and Save search all read the address,
+    // so an unsupported sort is dropped from it rather than shown as nothing.
+    const canonical = new URLSearchParams();
+    for (const [key, value] of Object.entries(rawParams)) {
+      if (key === "sort" || value == null) continue;
+      for (const item of Array.isArray(value) ? value : [value]) canonical.append(key, item);
+    }
+    const qs = canonical.toString();
+    redirect(`/browse${qs ? `?${qs}` : ""}`);
+  }
   const view = sp.view === "list" ? "list" : "grid";
 
   const rawTag = rawParams.tag;
@@ -414,29 +426,31 @@ async function BrowseContent({
       : appliedMaxLabel
         ? `Under ${appliedMaxLabel}`
         : "";
-  const activeFilterChips: Array<{ key: string; label: string; href: string }> = [
+  const activeFilterChips: Array<{ key: string; label: string; href: string; removeKeys: string[]; removeTag?: string }> = [
     ...(categoryFilter
-      ? [{ key: "category", label: CATEGORY_LABELS[categoryFilter] ?? categoryFilter, href: browseHrefWithout(["category"]) }]
+      ? [{ key: "category", label: CATEGORY_LABELS[categoryFilter] ?? categoryFilter, href: browseHrefWithout(["category"]), removeKeys: ["category"] }]
       : []),
     ...(typeFilter
-      ? [{ key: "type", label: typeFilter === ListingType.IN_STOCK ? "In stock" : "Made to order", href: browseHrefWithout(["type", "ships"]) }]
+      ? [{ key: "type", label: typeFilter === ListingType.IN_STOCK ? "In stock" : "Made to order", href: browseHrefWithout(["type", "ships"]), removeKeys: ["type", "ships"] }]
       : []),
     ...(shipsFilter
-      ? [{ key: "ships", label: `Ships within ${shipsFilter} days`, href: browseHrefWithout(["ships"]) }]
+      ? [{ key: "ships", label: `Ships within ${shipsFilter} days`, href: browseHrefWithout(["ships"]), removeKeys: ["ships"] }]
       : []),
     ...(ratingFilter
-      ? [{ key: "rating", label: `${ratingFilter}+ stars`, href: browseHrefWithout(["rating"]) }]
+      ? [{ key: "rating", label: `${ratingFilter}+ stars`, href: browseHrefWithout(["rating"]), removeKeys: ["rating"] }]
       : []),
     ...(hasLocationFilter
-      ? [{ key: "location", label: `Within ${radiusFilter} mi`, href: browseHrefWithout(["lat", "lng", "radius"]) }]
+      ? [{ key: "location", label: `Within ${radiusFilter} mi`, href: browseHrefWithout(["lat", "lng", "radius"]), removeKeys: ["lat", "lng", "radius"] }]
       : []),
     ...(priceChipLabel
-      ? [{ key: "price", label: priceChipLabel, href: browseHrefWithout(["min", "max"]) }]
+      ? [{ key: "price", label: priceChipLabel, href: browseHrefWithout(["min", "max"]), removeKeys: ["min", "max"] }]
       : []),
     ...selectedTags.map((tag) => ({
       key: `tag:${tag}`,
       label: humanizeSearchTag(tag),
       href: browseHrefWithout([], tag),
+      removeKeys: [] as string[],
+      removeTag: tag,
     })),
   ];
   const clearFiltersHref = browseHrefWithout(
@@ -445,7 +459,7 @@ async function BrowseContent({
   const activeFiltersRow = activeFilterChips.length > 0 && (
     <div role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
       {activeFilterChips.map((chip) => (
-        <FilterChipLink key={chip.key} href={chip.href} label={chip.label} />
+        <FilterChipLink key={chip.key} href={chip.href} label={chip.label} removeKeys={chip.removeKeys} removeTag={chip.removeTag} />
       ))}
       {activeFilterChips.length > 1 && (
         <Link

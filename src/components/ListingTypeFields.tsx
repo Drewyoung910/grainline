@@ -1,6 +1,7 @@
 // src/components/ListingTypeFields.tsx
 "use client";
 import * as React from "react";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import { CATEGORY_LABELS, CATEGORY_VALUES } from "@/lib/categories";
 import { MAX_MANUAL_STOCK_QUANTITY } from "@/lib/stockMutationState";
 import { MAX_LISTING_FULFILLMENT_DAYS } from "@/lib/listingFulfillmentDays";
@@ -31,6 +32,7 @@ export default function ListingTypeFields({
   const inStockRef = React.useRef<HTMLButtonElement>(null);
 
   function changeType(nextType: "MADE_TO_ORDER" | "IN_STOCK") {
+    if (nextType !== type) notifyFormDraftChange(madeToOrderRef.current);
     setType(nextType);
     onListingTypeChange?.(nextType);
   }

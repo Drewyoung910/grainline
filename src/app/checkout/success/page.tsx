@@ -4,8 +4,10 @@ import { redirect } from "next/navigation";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripe } from "@/lib/stripe";
 import LocalDate from "@/components/LocalDate";
+import CartCountRefresh from "./CartCountRefresh";
+import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
-import { checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
+import { CHECKOUT_SUCCESS_SESSION_LIMIT, checkoutReceiptSessionGroups, checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents as calculateOrderTotalCents } from "@/lib/orderTotals";
@@ -60,6 +62,11 @@ function ReceiptLines({
                 <div className="text-xs text-neutral-500">
                   Maker: {item.snapshot.sellerName}
                 </div>
+                {item.selectedVariants && item.selectedVariants.length > 0 && (
+                  <div className="text-xs text-neutral-500">
+                    {item.selectedVariants.map((v) => `${v.groupName}: ${v.optionLabel}`).join(" · ")}
+                  </div>
+                )}
                 <div className="mt-1 text-sm text-neutral-700">
                   {fmtMoney(item.priceCents, orderCurrency)} × {item.quantity}
                 </div>
@@ -79,7 +86,7 @@ function ReceiptLines({
         </div>
         <div className="flex items-center justify-between text-sm">
           <div className="text-neutral-600">
-            Shipping{order.shippingTitle ? ` — ${order.shippingTitle}` : ""}
+            Shipping{order.shippingTitle ? ` (${order.shippingTitle})` : ""}
           </div>
           <div className="font-medium">{fmtMoney(order.shippingAmountCents, orderCurrency)}</div>
         </div>
@@ -116,12 +123,18 @@ export default async function CheckoutSuccessPage({
 }) {
   const { sessionId, sessionIds: rawSessionIds } = checkoutSuccessParams(await searchParams);
   if (!sessionId) redirect("/cart");
-  const { sessionIds, truncatedCount } = checkoutSuccessSessionIds({
+  const { sessionIds: requestedSessionIds, truncatedCount } = checkoutSuccessSessionIds({
     sessionId,
     sessionIds: rawSessionIds,
   });
 
-  const me = await ensureUserForPage(`/checkout/success?session_id=${encodeURIComponent(sessionId)}`);
+  // Signing in comes back to the whole group, not just the primary session.
+  const others = requestedSessionIds.filter((id) => id !== sessionId);
+  const me = await ensureUserForPage(
+    `/checkout/success?session_id=${encodeURIComponent(sessionId)}${
+      others.length > 0 ? `&session_ids=${encodeURIComponent(others.join(","))}` : ""
+    }`,
+  );
 
   let s: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>;
   try {
@@ -134,8 +147,50 @@ export default async function CheckoutSuccessPage({
   const sessionMetadata = (s.metadata ?? {}) as Record<string, string | undefined>;
   if (!sessionMetadata.buyerId || sessionMetadata.buyerId !== me.id) redirect("/cart");
 
-  if (sessionIds.length > 1) {
-    const orders = await readBuyerCheckoutReceipts(me.id, sessionIds);
+  // The other session IDs come from the address, so keep only the ones
+  // Stripe says belong to this same checkout: one buyer, one checkout group.
+  // Without this, a hand-built link could group unrelated past orders into
+  // one "N orders paid" total.
+  const primaryGroupId = sessionMetadata.checkoutGroupId ?? null;
+  // Three outcomes per extra session: confirmed same checkout (its order
+  // counts in this receipt), confirmed elsewhere (dropped), or unknown
+  // because Stripe couldn't be asked. Unknown sessions never add an order to
+  // the paid total (the receipt read only knows the buyer, not the group);
+  // they show as still confirming, and the page keeps checking.
+  const checked = others.length > 0 && primaryGroupId
+    ? await Promise.all(
+        others.slice(0, CHECKOUT_SUCCESS_SESSION_LIMIT - 1).map(async (id) => {
+          try {
+            const other = await stripe.checkout.sessions.retrieve(id);
+            const metadata = (other.metadata ?? {}) as Record<string, string | undefined>;
+            return { id, status: metadata.buyerId === me.id && metadata.checkoutGroupId === primaryGroupId ? "same" : "foreign" } as const;
+          } catch {
+            return { id, status: "unknown" } as const;
+          }
+        }),
+      )
+    : [];
+  const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(sessionId, checked);
+
+  // A cart checkout with several makers reads the whole group; a single
+  // checkout reads its one session.
+  const readRequestedReceipts = () =>
+    sessionIds.length > 1
+      ? readBuyerCheckoutReceipts(me.id, sessionIds)
+      : readBuyerCheckoutReceipts(me.id, [sessionId]);
+  let requestedOrders = await readRequestedReceipts();
+  if (requestedOrders.length === 0) {
+    // The webhook is the only order writer. The success page
+    // waits briefly before one bounded retry after Stripe verifies
+    // this paid session belongs to the signed-in buyer. The retry reads the
+    // same group, so a late webhook still shows every maker's receipt and
+    // the right count of orders still being recorded.
+    await delay(250);
+    requestedOrders = await readRequestedReceipts();
+  }
+
+  if (sessionIds.length > 1 || unconfirmedCount > 0) {
+    const orders = requestedOrders;
 
     if (orders.length > 0) {
       const currencies = [...new Set(orders.map((order) => order.currency || DEFAULT_CURRENCY))];
@@ -149,6 +204,7 @@ export default async function CheckoutSuccessPage({
 
       return (
         <main className="mx-auto max-w-3xl p-8 space-y-6">
+          <CartCountRefresh />
           <header className="space-y-1">
             <h1 className="font-display text-2xl font-semibold">Thanks for your purchase!</h1>
             <p className="text-neutral-600 text-sm">
@@ -156,9 +212,13 @@ export default async function CheckoutSuccessPage({
             </p>
           </header>
 
-          {pendingCount > 0 && (
+          {(pendingCount > 0 || unconfirmedCount > 0) && (
             <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              {pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being processed and will appear in your orders momentarily.
+              {/* Keeps looking while the rest are recorded. */}
+              <ProcessingRefresh />
+              {pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being processed and will appear here shortly.</p>}
+              {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet. We’re checking again; only confirmed receipts are included in the total above.</p>}
+              <Link href="/dashboard/orders" className="underline underline-offset-4">See your orders</Link>
             </div>
           )}
           {truncatedCount > 0 && (
@@ -208,46 +268,14 @@ export default async function CheckoutSuccessPage({
         </main>
       );
     }
+
+    return <PaymentProcessing orderCount={sessionIds.length + unconfirmedCount + truncatedCount} />;
   }
 
-  let order = (await readBuyerCheckoutReceipts(me.id, [sessionId]))[0] ?? null;
+  const order = requestedOrders[0] ?? null;
 
   if (!order) {
-    // The webhook is the only order writer. The success page
-    // waits briefly before one bounded retry after Stripe verifies
-    // this paid session belongs to the signed-in buyer.
-    await delay(250);
-    order = (await readBuyerCheckoutReceipts(me.id, [sessionId]))[0] ?? null;
-  }
-
-  if (!order) {
-    return (
-      <main className="mx-auto max-w-3xl p-8 space-y-6">
-        <header className="space-y-1">
-          <h1 className="font-display text-2xl font-semibold">
-            Payment successful!
-          </h1>
-          <p className="text-neutral-600 text-sm">
-            Your order is being processed and will appear
-            in your orders momentarily.
-          </p>
-        </header>
-        <div className="flex gap-3">
-          <Link
-            href="/dashboard/orders"
-            className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
-          >
-            View my orders
-          </Link>
-          <Link
-            href="/browse"
-            className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
-          >
-            Keep shopping
-          </Link>
-        </div>
-      </main>
-    );
+    return <PaymentProcessing orderCount={1} />;
   }
 
   const currency = order.currency || DEFAULT_CURRENCY;
@@ -255,6 +283,7 @@ export default async function CheckoutSuccessPage({
 
   return (
     <main className="mx-auto max-w-3xl p-8 space-y-6">
+      <CartCountRefresh />
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-semibold">Thanks for your purchase!</h1>
         <p className="text-neutral-600 text-sm">
@@ -278,6 +307,39 @@ export default async function CheckoutSuccessPage({
       <div className="flex gap-3">
         <Link href="/dashboard/orders" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">View my orders</Link>
         <Link href="/browse" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">Keep shopping</Link>
+      </div>
+    </main>
+  );
+}
+
+// Shown when payment went through but the order is not recorded yet.
+function PaymentProcessing({ orderCount }: { orderCount: number }) {
+  return (
+    <main className="mx-auto max-w-3xl p-8 space-y-6">
+      <ProcessingRefresh />
+      <header className="space-y-1">
+        <h1 className="font-display text-2xl font-semibold">
+          Payment successful!
+        </h1>
+        <p className="text-neutral-600 text-sm">
+          {orderCount > 1
+            ? `Your ${orderCount} orders are being processed. This page will show them once they're recorded.`
+            : "Your order is being processed. This page will show it once it's recorded."}
+        </p>
+      </header>
+      <div className="flex gap-3">
+        <Link
+          href="/dashboard/orders"
+          className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
+        >
+          View my orders
+        </Link>
+        <Link
+          href="/browse"
+          className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
+        >
+          Keep shopping
+        </Link>
       </div>
     </main>
   );

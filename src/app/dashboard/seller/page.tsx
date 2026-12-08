@@ -8,7 +8,7 @@ import SellerLocationSection from "@/components/SellerLocationSection";
 import VacationModeForm from "./VacationModeForm";
 import BroadcastComposer from "@/components/BroadcastComposer";
 import SellerShipFromAddressFields from "@/components/SellerShipFromAddressFields";
-import ActionForm from "@/components/ActionForm";
+import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 import SegmentedControl from "@/components/SegmentedControl";
 import type { Metadata } from "next";
@@ -51,6 +51,8 @@ import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { withDbUserContext } from "@/lib/dbUserContext";
 import { sellerOwnerFollowerCount } from "@/lib/sellerFollowAccess";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
+import Link from "next/link";
 
 const MAX_SELLER_SHIPPING_MONEY_CENTS = 500_000; // $5,000
 const MAX_DEFAULT_PACKAGE_DIMENSION_IN = 240;
@@ -68,7 +70,8 @@ function shortText(v: unknown, maxLength: number) {
 }
 function toBoundedNonNegativeFloat(v: unknown, max: number) {
   const raw = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim() : "";
-  if (!/^\d+(?:\.\d+)?$/.test(raw)) return null;
+  // Accept ".5" as well as "0.5".
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw)) return null;
   const n = Number(raw);
   if (n == null) return null;
   if (n < 0 || n > max) return null;
@@ -305,10 +308,11 @@ export default async function SellerSettingsPage({
 
   return (
     <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-8">
-      <header>
-        <h1 className="font-display page-title">Shop settings</h1>
-        <p className="mt-1 text-sm text-neutral-500">Manage the practical side of your workshop without hunting through one long form.</p>
-        <ScrollFadeRow className="mt-5 overflow-x-auto pb-1">
+      <WorkspacePageHeader
+        title="Shop settings"
+        description="Payouts, shipping, notifications and shop updates."
+      >
+        <ScrollFadeRow className="overflow-x-auto pb-1">
           <SegmentedControl
             label="Shop settings section"
             size="sm"
@@ -322,7 +326,7 @@ export default async function SellerSettingsPage({
             ]}
           />
         </ScrollFadeRow>
-      </header>
+      </WorkspacePageHeader>
 
       {section === "operations" && (
         <>
@@ -391,7 +395,7 @@ export default async function SellerSettingsPage({
       )}
 
       {section === "shipping" && (
-        <ActionForm action={updateSellerProfile} preserveOnError className="card-section space-y-6 p-6">
+        <ActionForm action={updateSellerProfile} preserveOnError warnOnUnsavedChanges className="card-section space-y-6 p-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="seller-city" className="block text-sm font-medium text-neutral-700 mb-1">City</label>
@@ -542,80 +546,92 @@ export default async function SellerSettingsPage({
             Used for live carrier quotes when a listing doesn&apos;t specify its own packaged dimensions and weight.
           </p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <input
-              aria-label="Default package length in inches"
-              name="defaultPkgLengthIn"
-              type="number"
-              inputMode="decimal"
-              step="0.1"
-              min="0"
-              max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
-              placeholder="Length (in)"
-              autoComplete="off"
-              defaultValue={
-                currentRow?.defaultPkgLengthCm != null
-                  ? Math.round((currentRow.defaultPkgLengthCm / 2.54) * 10) / 10
-                  : ""
-              }
-              className={inputClass}
-            />
-            <input
-              aria-label="Default package width in inches"
-              name="defaultPkgWidthIn"
-              type="number"
-              inputMode="decimal"
-              step="0.1"
-              min="0"
-              max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
-              placeholder="Width (in)"
-              autoComplete="off"
-              defaultValue={
-                currentRow?.defaultPkgWidthCm != null
-                  ? Math.round((currentRow.defaultPkgWidthCm / 2.54) * 10) / 10
-                  : ""
-              }
-              className={inputClass}
-            />
-            <input
-              aria-label="Default package height in inches"
-              name="defaultPkgHeightIn"
-              type="number"
-              inputMode="decimal"
-              step="0.1"
-              min="0"
-              max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
-              placeholder="Height (in)"
-              autoComplete="off"
-              defaultValue={
-                currentRow?.defaultPkgHeightCm != null
-                  ? Math.round((currentRow.defaultPkgHeightCm / 2.54) * 10) / 10
-                  : ""
-              }
-              className={inputClass}
-            />
-            <input
-              aria-label="Default package weight in pounds"
-              name="defaultPkgWeightLb"
-              type="number"
-              inputMode="decimal"
-              step="0.1"
-              min="0"
-              max={MAX_DEFAULT_PACKAGE_WEIGHT_LB}
-              placeholder="Weight (lb)"
-              autoComplete="off"
-              defaultValue={
-                currentRow?.defaultPkgWeightGrams != null
-                  ? Math.round((currentRow.defaultPkgWeightGrams / 453.592) * 10) / 10
-                  : ""
-              }
-              className={inputClass}
-            />
+            <label className="space-y-1">
+              <span className="block text-xs font-medium text-neutral-600">Length (in)</span>
+              <input
+                aria-label="Default package length in inches"
+                name="defaultPkgLengthIn"
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min="0"
+                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                placeholder="Length (in)"
+                autoComplete="off"
+                defaultValue={
+                  currentRow?.defaultPkgLengthCm != null
+                    ? Math.round((currentRow.defaultPkgLengthCm / 2.54) * 10) / 10
+                    : ""
+                }
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-xs font-medium text-neutral-600">Width (in)</span>
+              <input
+                aria-label="Default package width in inches"
+                name="defaultPkgWidthIn"
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min="0"
+                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                placeholder="Width (in)"
+                autoComplete="off"
+                defaultValue={
+                  currentRow?.defaultPkgWidthCm != null
+                    ? Math.round((currentRow.defaultPkgWidthCm / 2.54) * 10) / 10
+                    : ""
+                }
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-xs font-medium text-neutral-600">Height (in)</span>
+              <input
+                aria-label="Default package height in inches"
+                name="defaultPkgHeightIn"
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min="0"
+                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                placeholder="Height (in)"
+                autoComplete="off"
+                defaultValue={
+                  currentRow?.defaultPkgHeightCm != null
+                    ? Math.round((currentRow.defaultPkgHeightCm / 2.54) * 10) / 10
+                    : ""
+                }
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-xs font-medium text-neutral-600">Weight (lb)</span>
+              <input
+                aria-label="Default package weight in pounds"
+                name="defaultPkgWeightLb"
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min="0"
+                max={MAX_DEFAULT_PACKAGE_WEIGHT_LB}
+                placeholder="Weight (lb)"
+                autoComplete="off"
+                defaultValue={
+                  currentRow?.defaultPkgWeightGrams != null
+                    ? Math.round((currentRow.defaultPkgWeightGrams / 453.592) * 10) / 10
+                    : ""
+                }
+                className={inputClass}
+              />
+            </label>
           </div>
         </div>
 
-        <button type="submit" className="btn btn-primary">
+        <SubmitButton className="btn btn-primary" pendingLabel="Saving…">
           Save settings
-        </button>
+        </SubmitButton>
         </ActionForm>
       )}
 
@@ -624,13 +640,15 @@ export default async function SellerSettingsPage({
         <section className="card-section p-6 space-y-4">
         <div>
           <h2 className="text-lg font-semibold font-display">Shop Notifications</h2>
-          <p className="text-sm text-neutral-500 mt-1">Notifications about your shop and listings.</p>
+          <p className="text-sm text-neutral-500 mt-1">
+            Notifications about your shop and listings. Message and comment-reply
+            notifications are in <Link href="/account/settings?section=notifications" className="underline underline-offset-2">Account settings</Link>.
+          </p>
         </div>
 
         <div>
           <h3 className="text-sm font-semibold text-neutral-700 mb-2">In-app</h3>
           {([
-            { type: "NEW_MESSAGE", label: "New messages", desc: "When someone sends you a message" },
             { type: "NEW_REVIEW", label: "New reviews", desc: "When a buyer leaves a review" },
             { type: "NEW_FOLLOWER", label: "New followers", desc: "When someone follows your shop" },
             { type: "CUSTOM_ORDER_REQUEST", label: "Custom order requests", desc: "When a buyer requests a custom piece" },
@@ -639,7 +657,6 @@ export default async function SellerSettingsPage({
             { type: "REFUND_ISSUED", label: "Refunds issued", desc: "When a refund is issued on an order" },
             { type: "PAYMENT_DISPUTE", label: "Payment disputes", desc: "When Stripe opens or updates a dispute" },
             { type: "NEW_BLOG_COMMENT", label: "Blog comments", desc: "When someone comments on your blog post" },
-            { type: "BLOG_COMMENT_REPLY", label: "Blog replies", desc: "When someone replies to your comment" },
             { type: "LISTING_APPROVED", label: "Listing approved", desc: "When a listing passes review and goes live" },
             { type: "LISTING_REJECTED", label: "Listing rejected", desc: "When a listing needs changes before it can go live" },
             { type: "VERIFICATION_APPROVED", label: "Verification approved", desc: "When a Guild application is approved" },
@@ -692,7 +709,7 @@ export default async function SellerSettingsPage({
         <div>
           <h2 className="text-lg font-semibold">Shop Updates</h2>
           <p className="text-sm text-neutral-500 mt-1">
-            Send a message to all your followers — new projects, restocks, events, or anything you want to share.
+            Send a message to all your followers: new projects, restocks, events, or anything you want to share.
           </p>
         </div>
         {/* The broadcast API rejects inactive shops; say so before the maker writes a message. */}

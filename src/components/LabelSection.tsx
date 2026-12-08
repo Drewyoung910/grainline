@@ -144,14 +144,17 @@ export default function LabelSection({
         <ul className="divide-y rounded border bg-white">
           {rates.map((r) => (
             <li key={r.objectId}>
-              <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-neutral-50">
+              <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-neutral-50 has-disabled:cursor-wait has-disabled:opacity-70">
                 <input
                   type="radio"
                   name="rate"
                   value={r.objectId}
                   checked={selectedRate?.objectId === r.objectId}
                   onChange={() => setSelectedRate(r)}
-                  className="shrink-0"
+                  // Locked while a label is being bought, so the highlighted
+                  // service is always the one being purchased.
+                  disabled={loading || confirming}
+                  className="shrink-0 accent-[#2C1F1A]"
                 />
                 <div className="flex-1 text-sm">
                   <span className="font-medium">{r.carrier ?? r.label}</span>
@@ -205,7 +208,7 @@ export default function LabelSection({
       {shippingAmountCents > 0 && (
         <p className="text-xs text-neutral-500">
           Estimated label cost: {fmtMoney(shippingAmountCents, currency)} (based on
-          shipping charged at checkout — actual cost may vary)
+          shipping charged at checkout; actual cost may vary)
         </p>
       )}
     </div>

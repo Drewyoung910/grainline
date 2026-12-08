@@ -50,12 +50,17 @@ export default function MakerMapCard({
 }) {
   const cardRef = React.useRef<HTMLDivElement>(null);
   const [data, setData] = React.useState<MakerMapCardData | "error" | null>(
-    () => cache.get(sellerId) ?? null
+    () => {
+      const cached = cache.get(sellerId);
+      return cached && cached !== "error" ? cached : null;
+    }
   );
 
   React.useEffect(() => {
     const cached = cache.get(sellerId);
-    if (cached) {
+    // Only successful answers are reused; a failure retries the next time
+    // this maker's card opens.
+    if (cached && cached !== "error") {
       setData(cached);
       return;
     }
@@ -71,7 +76,8 @@ export default function MakerMapCard({
           result !== "error" && result && typeof result.id === "string"
             ? result
             : ("error" as const);
-        cache.set(sellerId, value);
+        if (value === "error") cache.delete(sellerId);
+        else cache.set(sellerId, value);
         if (!cancelled) setData(value);
       });
     return () => {
@@ -79,13 +85,29 @@ export default function MakerMapCard({
     };
   }, [cache, sellerId]);
 
+  // Remember what had focus (usually the pin) and give focus back to it when
+  // the card closes, so keyboard users stay on the map.
+  const returnFocusRef = React.useRef<HTMLElement | null>(null);
   React.useEffect(() => {
+    if (!returnFocusRef.current && document.activeElement instanceof HTMLElement && !cardRef.current?.contains(document.activeElement)) {
+      returnFocusRef.current = document.activeElement;
+    }
     cardRef.current?.focus();
   }, [sellerId]);
+  React.useEffect(() => {
+    const card = cardRef.current;
+    return () => {
+      const target = returnFocusRef.current;
+      const active = document.activeElement;
+      const focusWasInCard = !active || active === document.body || (card?.contains(active) ?? false);
+      if (target?.isConnected && focusWasInCard) target.focus({ preventScroll: true });
+    };
+  }, []);
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      // A badge popup inside the card handles its own Escape first.
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -110,7 +132,7 @@ export default function MakerMapCard({
     <div
       ref={cardRef}
       role="dialog"
-      aria-label={`${name} — maker details`}
+      aria-label={`${name}, maker details`}
       tabIndex={-1}
       className="map-card-in pointer-events-auto min-h-[15rem] w-full overflow-hidden rounded-2xl bg-[#F7F5F0] shadow-2xl ring-1 ring-black/10"
     >

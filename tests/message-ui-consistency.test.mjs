@@ -21,7 +21,7 @@ describe("message UI consistency", () => {
     assert.match(controls, /event\.preventDefault\(\)/);
     assert.doesNotMatch(inbox, />\s*Back to browse\s*</);
     assert.doesNotMatch(rail, /className="sticky/);
-    assert.match(source("src/components/MessagesShell.tsx"), /grid-cols-\[400px_minmax\(0,1fr\)\]/);
+    assert.match(source("src/components/MessagesShell.tsx"), /grid-cols-\[minmax\(300px,360px\)_minmax\(0,1fr\)\]/);
   });
 
   it("distinguishes Grainline account pages from provider sign-in security", () => {

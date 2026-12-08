@@ -58,6 +58,9 @@ export async function GET(
       let timeout: ReturnType<typeof setTimeout> | null = null;
       let lifetimeTimeout: ReturnType<typeof setTimeout> | null = null;
       let reportedPollError = false;
+      // Consecutive failed reads. After a few, tell the page so it can say
+      // live updates are paused instead of looking connected.
+      let failedPolls = 0;
       const clearTimers = () => {
         if (timeout) clearTimeout(timeout);
         if (lifetimeTimeout) clearTimeout(lifetimeTimeout);
@@ -94,6 +97,8 @@ export async function GET(
             cursor,
             limit: MESSAGE_POLL_LIMIT,
           });
+          if (failedPolls >= 3 && !safeEnqueue("event: recovered\ndata: {}\n\n")) return;
+          failedPolls = 0;
           if (messages.length) {
             const lastMessage = messages[messages.length - 1];
             cursor = { createdAt: new Date(lastMessage.createdAt), id: lastMessage.id };
@@ -112,7 +117,10 @@ export async function GET(
               extra: { conversationId: id },
             });
           }
-          if (!ping()) return;
+          failedPolls += 1;
+          if (failedPolls >= 3) {
+            if (!safeEnqueue("event: degraded\ndata: {}\n\n")) return;
+          } else if (!ping()) return;
           pollDelayMs = Math.min(pollDelayMs * 2, 15000);
         }
         if (!closed) timeout = setTimeout(poll, pollDelayMs);

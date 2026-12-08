@@ -1,17 +1,24 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import { signInPathForCurrentPage } from "@/lib/signInHere";
+import { useUser } from "@clerk/nextjs";
 
-const LOCKOUT_STORAGE_KEY = "grainline.adminPin.lockoutUntil";
+// The lockout hint is kept per staff account: another person signing in on
+// the same browser has their own attempts on the server.
+const LOCKOUT_STORAGE_PREFIX = "grainline.adminPin.lockoutUntil";
+function lockoutKey(userId: string | null | undefined) {
+  return userId ? `${LOCKOUT_STORAGE_PREFIX}:${userId}` : LOCKOUT_STORAGE_PREFIX;
+}
 
-function readStoredLockoutUntil() {
+function readStoredLockoutUntil(key: string) {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(LOCKOUT_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const until = Number(raw);
     if (!Number.isFinite(until) || until <= Date.now()) {
-      window.localStorage.removeItem(LOCKOUT_STORAGE_KEY);
+      window.localStorage.removeItem(key);
       return null;
     }
     return until;
@@ -20,17 +27,17 @@ function readStoredLockoutUntil() {
   }
 }
 
-function storeLockoutUntil(until: number) {
+function storeLockoutUntil(key: string, until: number) {
   try {
-    window.localStorage.setItem(LOCKOUT_STORAGE_KEY, String(until));
+    window.localStorage.setItem(key, String(until));
   } catch {
     // Private browsing modes can make localStorage unavailable.
   }
 }
 
-function clearStoredLockoutUntil() {
+function clearStoredLockoutUntil(key: string) {
   try {
-    window.localStorage.removeItem(LOCKOUT_STORAGE_KEY);
+    window.localStorage.removeItem(key);
   } catch {
     // Best-effort UI hint only; the server remains authoritative.
   }
@@ -43,6 +50,8 @@ export default function AdminPinGate({
   children?: React.ReactNode;
   initialVerified?: boolean;
 }) {
+  const { user } = useUser();
+  const storageKey = lockoutKey(user?.id);
   const [pin, setPin] = useState("");
   const [verified] = useState(initialVerified);
   const [error, setError] = useState<string | null>(null);
@@ -60,12 +69,15 @@ export default function AdminPinGate({
   const lockoutMinutes = Math.max(1, Math.ceil(lockoutSeconds / 60));
 
   useEffect(() => {
-    const storedLockoutUntil = readStoredLockoutUntil();
-    if (!storedLockoutUntil) return;
+    const storedLockoutUntil = readStoredLockoutUntil(storageKey);
+    if (!storedLockoutUntil) {
+      setLockoutUntil(null);
+      return;
+    }
     setLockoutUntil(storedLockoutUntil);
     setNow(Date.now());
     setAttempts(5);
-  }, []);
+  }, [storageKey]);
 
   useEffect(() => {
     if (!lockoutUntil) return;
@@ -73,14 +85,14 @@ export default function AdminPinGate({
       const nextNow = Date.now();
       setNow(nextNow);
       if (nextNow >= lockoutUntil) {
-        clearStoredLockoutUntil();
+        clearStoredLockoutUntil(storageKey);
         setLockoutUntil(null);
         setAttempts(0);
         setError(null);
       }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [lockoutUntil]);
+  }, [lockoutUntil, storageKey]);
 
   if (verified) return <>{children}</>;
 
@@ -95,14 +107,14 @@ export default function AdminPinGate({
         body: JSON.stringify({ pin }),
       });
       if (res.ok) {
-        clearStoredLockoutUntil();
+        clearStoredLockoutUntil(storageKey);
         window.location.reload();
       } else if (res.status === 429) {
         const retryAfter = Number(res.headers.get("Retry-After"));
         const until = Number.isFinite(retryAfter) && retryAfter > 0
           ? Date.now() + retryAfter * 1000
           : Date.now() + 15 * 60 * 1000;
-        storeLockoutUntil(until);
+        storeLockoutUntil(storageKey, until);
         setLockoutUntil(until);
         setNow(Date.now());
         setError(null);
@@ -111,6 +123,17 @@ export default function AdminPinGate({
         const data = (await res.json().catch(() => null)) as { error?: string } | null;
         setError(data?.error || "Admin PIN is not configured.");
       } else {
+        const data = (await res.json().catch(() => null)) as { code?: string } | null;
+        if (res.status === 401 && data?.code !== "INCORRECT_PIN") {
+          // The session ended: no PIN can work, so don't spend an attempt.
+          window.location.assign(signInPathForCurrentPage());
+          return;
+        }
+        if (res.status === 403) {
+          setError("This account no longer has Admin access.");
+          setPin("");
+          return;
+        }
         setAttempts((a) => a + 1);
         setError("Incorrect PIN");
         setPin("");

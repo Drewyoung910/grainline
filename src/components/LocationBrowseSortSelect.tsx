@@ -1,41 +1,39 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { ChevronDown } from "@/components/icons";
+import Link from "next/link";
+import PillSelect from "@/components/PillSelect";
+import { Filter } from "@/components/icons";
 import {
   LOCATION_BROWSE_SORT_OPTIONS,
   type LocationBrowseSort,
 } from "@/lib/browseSortOptions";
 
+// City pages keep a light set of controls: category pills, this sort menu and
+// a way into the full Browse filters scoped to the same area.
 export default function LocationBrowseSortSelect({
   basePath,
   currentSort,
+  filtersHref,
 }: {
   basePath: string;
   currentSort: LocationBrowseSort;
+  filtersHref?: string;
 }) {
-  const router = useRouter();
-
   return (
-    <label className="relative shrink-0">
-      <span className="sr-only">Sort pieces</span>
-      <select
+    <div className="flex shrink-0 items-center gap-2">
+      {filtersHref ? (
+        <Link href={filtersHref} className="btn btn-sm btn-secondary gap-1.5">
+          <Filter size={15} />
+          All filters
+        </Link>
+      ) : null}
+      <PillSelect
+        label="Sort pieces"
+        prefix="Sort:"
         value={currentSort}
-        onChange={(event) => {
-          const next = event.target.value;
-          router.push(next === "newest" ? basePath : `${basePath}?sort=${encodeURIComponent(next)}`);
-        }}
-        className="h-9 appearance-none rounded-full border border-stone-200/80 bg-white py-0 pl-3.5 pr-9 text-sm font-medium text-neutral-700 shadow-[0_5px_18px_-14px_rgba(44,31,26,0.8)] transition-[background-color,border-color,box-shadow] hover:border-stone-300 hover:bg-[#FBF8F3] pointer-coarse:min-h-11"
-      >
-        {LOCATION_BROWSE_SORT_OPTIONS.map((option) => (
-          <option key={option.value} value={option.value}>{option.label}</option>
-        ))}
-      </select>
-      <ChevronDown
-        size={15}
-        aria-hidden="true"
-        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500"
+        options={LOCATION_BROWSE_SORT_OPTIONS}
+        hrefFor={(next) => (next === "newest" ? basePath : `${basePath}?sort=${encodeURIComponent(next)}`)}
       />
-    </label>
+    </div>
   );
 }

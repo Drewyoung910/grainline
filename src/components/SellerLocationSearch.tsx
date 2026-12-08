@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { SellerLocationSearchResult } from "@/lib/sellerLocationSearchState";
 
 export default function SellerLocationSearch({
@@ -12,8 +12,12 @@ export default function SellerLocationSearch({
   const [results, setResults] = useState<SellerLocationSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+  // Each search gets a number; editing the box or searching again makes an
+  // older answer stale, so "Austin" results can't appear for "Chicago".
+  const searchIdRef = useRef(0);
 
   async function search() {
+    const searchId = ++searchIdRef.current;
     setLoading(true);
     setMessage("");
     setResults([]);
@@ -26,6 +30,7 @@ export default function SellerLocationSearch({
         results?: SellerLocationSearchResult[];
         error?: string;
       };
+      if (searchId !== searchIdRef.current) return;
       if (!response.ok) {
         setMessage(body.error ?? "Location search is unavailable.");
         return;
@@ -34,9 +39,9 @@ export default function SellerLocationSearch({
       setResults(next);
       if (next.length === 0) setMessage("No city or ZIP match found.");
     } catch {
-      setMessage("Location search is unavailable.");
+      if (searchId === searchIdRef.current) setMessage("Location search is unavailable.");
     } finally {
-      setLoading(false);
+      if (searchId === searchIdRef.current) setLoading(false);
     }
   }
 
@@ -50,7 +55,13 @@ export default function SellerLocationSearch({
           id="pickup-location-search"
           type="search"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            // New text: clear results for the old text and ignore its answer.
+            searchIdRef.current += 1;
+            setResults([]);
+            setLoading(false);
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
             event.preventDefault();

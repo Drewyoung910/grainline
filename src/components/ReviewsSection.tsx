@@ -62,26 +62,45 @@ function reviewerInitials(reviewer: ReviewAuthorDisplay) {
   return avatarInitials(reviewerName(reviewer), "B");
 }
 
+// One date style for reviews and replies, fixed to the marketplace's home zone
+// so the server-rendered date never shifts a day.
+function formatReviewDate(value: Date | string) {
+  return new Date(value).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "America/Chicago",
+  });
+}
+
+function VerifiedPurchase() {
+  return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[11px] font-medium text-neutral-700">
+      <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+      Verified purchase
+    </span>
+  );
+}
+
 function SellerReplyCard({
   reply,
   repliedAt,
   sellerName,
   sellerAvatarUrl,
-  tone,
 }: {
   reply: string;
   repliedAt: Date | string | null;
   sellerName: string;
   sellerAvatarUrl: string | null;
-  tone: "cream" | "white";
+  tone?: "cream" | "white";
 }) {
   return (
     <div
-      className={`text-sm ${tone === "white" ? "rounded-lg bg-white/80 p-3 ring-1 ring-stone-200/60" : "border-l-2 border-stone-200 pl-3"}`}
+      className="rounded-xl bg-white p-3.5 text-sm ring-1 ring-stone-200/70"
     >
       <div className="mb-1.5 flex items-center gap-2">
         <div
-          className={`flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full ring-1 ring-stone-200 ${tone === "white" ? "bg-[#EFEAE0]" : "bg-white"}`}
+          className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFEAE0]"
         >
           {sellerAvatarUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -102,7 +121,7 @@ function SellerReplyCard({
         <span className="text-[11px] text-neutral-500">replied</span>
         {repliedAt && (
           <span className="ml-auto text-[11px] text-neutral-500">
-            {new Date(repliedAt).toLocaleDateString("en-US")}
+            {formatReviewDate(repliedAt)}
           </span>
         )}
       </div>
@@ -140,6 +159,7 @@ export default async function ReviewsSection({
   sellerAvatarUrl,
   viewerIsSeller,
   initialSort = "top",
+  initialPage = 1,
   edit = false, // ?redit=1 toggles edit UI
   blockedUserIds,
   staffPreview = false,
@@ -152,6 +172,9 @@ export default async function ReviewsSection({
   viewerIsSeller: boolean;
   staffPreview?: boolean;
   initialSort?: "top" | "new" | "rating" | "photos";
+  // ?rpage=N. Reviews past the first page stay reachable, so the maker can
+  // still find and answer an older review.
+  initialPage?: number;
   edit?: boolean;
   blockedUserIds?: string[];
 }) {
@@ -231,13 +254,19 @@ export default async function ReviewsSection({
     );
   }
 
-  // Other visible reviews, bounded and ordered in the database.
+  // Other visible reviews, a bounded page at a time, ordered in the
+  // database. Count first so an out-of-range page is clamped before the read.
+  const othersWhere: Prisma.ReviewWhereInput = {
+    ...visibleReviewWhere,
+    ...(mine ? { id: { not: mine.id } } : {}),
+  };
+  const othersCount = await prisma.review.count({ where: othersWhere });
+  const reviewPageCount = Math.max(1, Math.ceil(othersCount / LISTING_REVIEW_DISPLAY_LIMIT));
+  const reviewPage = Math.min(Math.max(1, Math.floor(initialPage) || 1), reviewPageCount);
   const others = await prisma.review.findMany({
-    where: {
-      ...visibleReviewWhere,
-      ...(mine ? { id: { not: mine.id } } : {}),
-    },
+    where: othersWhere,
     orderBy: reviewOrderByForSort(sort),
+    skip: (reviewPage - 1) * LISTING_REVIEW_DISPLAY_LIMIT,
     take: LISTING_REVIEW_DISPLAY_LIMIT,
     include: {
       photos: { orderBy: { sortOrder: "asc" } },
@@ -256,11 +285,18 @@ export default async function ReviewsSection({
   }
 
   // Link builders (always target listing path + #reviews)
+  // Staff reviewing a hidden or held listing arrive with ?preview=admin; keep
+  // it on these links or the next page no longer uses the staff read and 404s.
+  // The server still re-checks role, account and PIN on every request.
+  const previewQuery = staffPreview ? "&preview=admin" : "";
   const sortHref = (k: "top" | "new" | "rating" | "photos", keepEdit = false) =>
-    `${basePath}?rsort=${k}${keepEdit && edit ? `&redit=1` : ""}#reviews`;
+    `${basePath}?rsort=${k}${keepEdit && edit ? `&redit=1` : ""}${previewQuery}#reviews`;
 
-  const editOnHref = `${basePath}?rsort=${sort}&redit=1#reviews`;
-  const editOffHref = `${basePath}?rsort=${sort}#reviews`;
+  const pageQuery = reviewPage > 1 ? `&rpage=${reviewPage}` : "";
+  const editOnHref = `${basePath}?rsort=${sort}${pageQuery}&redit=1${previewQuery}#reviews`;
+  const editOffHref = `${basePath}?rsort=${sort}${pageQuery}${previewQuery}#reviews`;
+  const reviewPageHref = (page: number) =>
+    `${basePath}?rsort=${sort}${page > 1 ? `&rpage=${page}` : ""}${edit ? "&redit=1" : ""}${previewQuery}#reviews`;
 
   // Compute edit lock (same rule as API: seller reply or >90d)
   const locked =
@@ -322,29 +358,22 @@ export default async function ReviewsSection({
         </div>
 
         <div className="min-w-0 space-y-4">
-          {/* My review block — cream inset so "yours" reads differently from other reviews */}
+          {/* Your own review uses the same layout as every other review,
+              with a small label and its Edit control. */}
           {mine ? (
-            <div className="rounded-lg border border-stone-200/60 shadow-sm bg-[#EFEAE0] px-4 py-3">
-              <div className="mb-2 flex items-center justify-between">
-                <div className="font-medium">My review</div>
+            <div className={others.length > 0 ? "border-b border-stone-200/70 pb-5" : undefined}>
+              <div className="mb-2.5 flex items-center justify-between gap-3">
+                <span className="text-[11px] font-medium uppercase tracking-[0.1em] text-neutral-500">
+                  Your review
+                </span>
                 {edit ? (
-                  <Link
-                    href={editOffHref}
-                    className="text-sm underline"
-                    scroll={false}
-                  >
+                  <Link href={editOffHref} className="text-sm font-medium text-neutral-700 underline-offset-4 hover:text-neutral-950 hover:underline" scroll={false}>
                     Cancel
                   </Link>
                 ) : locked ? (
-                  <span className="whitespace-nowrap rounded-full bg-white ring-1 ring-stone-200/60 px-3 py-1 text-[11px] font-medium text-neutral-500">
-                    Locked
-                  </span>
+                  <span className="text-xs text-neutral-500">Locked after the maker replied</span>
                 ) : (
-                  <Link
-                    href={editOnHref}
-                    className="text-sm underline"
-                    scroll={false}
-                  >
+                  <Link href={editOnHref} className="text-sm font-medium text-neutral-700 underline-offset-4 hover:text-neutral-950 hover:underline" scroll={false}>
                     Edit
                   </Link>
                 )}
@@ -366,7 +395,7 @@ export default async function ReviewsSection({
                 />
               ) : (
                 <div className="flex items-start gap-3">
-                  <div className="h-8 w-8 shrink-0 rounded-full bg-neutral-200 overflow-hidden flex items-center justify-center">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFEAE0]">
                     {!reviewerUnavailable(mine) && mine.reviewerImageUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -382,17 +411,14 @@ export default async function ReviewsSection({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                      <span className="font-medium text-neutral-800">You</span>
                       <Stars value={mine.ratingX2 / 2} />
                       <span className="text-neutral-700">
                         {(mine.ratingX2 / 2).toFixed(1)}
                       </span>
-                      {mine.verified && (
-                        <span className="whitespace-nowrap rounded-full bg-white ring-1 ring-stone-200/60 px-3 py-1 text-[11px] font-medium text-neutral-700">
-                          Verified purchase
-                        </span>
-                      )}
+                      {mine.verified && <VerifiedPurchase />}
                       <span className="ml-auto text-xs text-neutral-500">
-                        {new Date(mine.createdAt).toLocaleDateString("en-US")}
+                        {formatReviewDate(mine.createdAt)}
                       </span>
                     </div>
                     {mine.comment && (
@@ -402,7 +428,7 @@ export default async function ReviewsSection({
                     )}
                     {mine.photos.length > 0 && (
                       <div className="mt-2">
-                        <ImageLightbox images={mine.photos.map((p) => p.url)} />
+                        <ImageLightbox images={mine.photos.map((p) => p.url)} itemLabel="review photo" />
                       </div>
                     )}
                     {mine.sellerReply && (
@@ -412,7 +438,6 @@ export default async function ReviewsSection({
                           repliedAt={mine.sellerReplyAt}
                           sellerName={sellerName}
                           sellerAvatarUrl={sellerAvatarUrl}
-                          tone="white"
                         />
                       </div>
                     )}
@@ -479,9 +504,9 @@ export default async function ReviewsSection({
                 const showPhoto = viewerIsSeller && !reviewerUnavailable(r) && !!r.reviewerImageUrl;
 
                 return (
-                  <li key={r.id} className="border-b border-stone-200/70 pb-4 last:border-b-0">
+                  <li key={r.id} className="border-b border-stone-200/70 pb-5 last:border-b-0">
                     <div className="flex items-start gap-3">
-                      <div className="h-8 w-8 shrink-0 rounded-full bg-neutral-200 overflow-hidden flex items-center justify-center">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFEAE0]">
                         {showPhoto && r.reviewerImageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
@@ -504,16 +529,10 @@ export default async function ReviewsSection({
                           <span className="text-neutral-700">
                             {stars.toFixed(1)}
                           </span>
-                          {r.verified && (
-                            <span className="whitespace-nowrap rounded-full bg-[#EFEAE0] px-3 py-1 text-[11px] font-medium text-neutral-700">
-                              Verified purchase
-                            </span>
-                          )}
+                          {r.verified && <VerifiedPurchase />}
                           <span className="ml-auto flex items-center gap-1">
                             <span className="text-xs text-neutral-500">
-                              {new Date(r.createdAt).toLocaleDateString(
-                                "en-US",
-                              )}
+                              {formatReviewDate(r.createdAt)}
                             </span>
                             {meId &&
                               meId !== r.reviewerId &&
@@ -537,6 +556,7 @@ export default async function ReviewsSection({
                         {r.photos.length > 0 && (
                           <div className="mt-2">
                             <ImageLightbox
+                              itemLabel="review photo"
                               images={r.photos.map((p) => p.url)}
                             />
                           </div>
@@ -572,7 +592,6 @@ export default async function ReviewsSection({
                               repliedAt={r.sellerReplyAt}
                               sellerName={sellerName}
                               sellerAvatarUrl={sellerAvatarUrl}
-                              tone="cream"
                             />
                           )}
                         </div>
@@ -582,6 +601,28 @@ export default async function ReviewsSection({
                 );
               })}
             </ul>
+          )}
+
+          {reviewPageCount > 1 && (
+            <nav aria-label="Review pages" className="flex items-center justify-between gap-3 pt-2 text-sm">
+              {reviewPage > 1 ? (
+                <Link href={reviewPageHref(reviewPage - 1)} className="btn btn-secondary btn-sm" scroll={false}>
+                  Previous
+                </Link>
+              ) : (
+                <span />
+              )}
+              <span className="text-neutral-500">
+                Page {reviewPage} of {reviewPageCount}
+              </span>
+              {reviewPage < reviewPageCount ? (
+                <Link href={reviewPageHref(reviewPage + 1)} className="btn btn-secondary btn-sm" scroll={false}>
+                  Next
+                </Link>
+              ) : (
+                <span />
+              )}
+            </nav>
           )}
         </div>
       </div>

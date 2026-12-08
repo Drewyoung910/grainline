@@ -5,9 +5,9 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useClerk } from "@clerk/nextjs";
-import { clearSignedOutLocalAccountState } from "@/lib/localAccountState";
 import { avatarInitial } from "@/lib/avatarInitials";
 import IconHoverTip from "@/components/IconHoverTip";
+import { signOutWithRetry } from "@/lib/signOutWithRetry";
 
 interface Props {
   name: string | null;
@@ -125,12 +125,7 @@ export default function UserAvatarMenu({
 
   const handleSignOut = React.useCallback(async () => {
     closeMenu();
-    try {
-      await signOut({ redirectUrl: "/" });
-      clearSignedOutLocalAccountState();
-    } catch (error) {
-      console.warn("[user-avatar-menu] sign out failed", error);
-    }
+    await signOutWithRetry(signOut, "user-avatar-menu");
   }, [signOut, closeMenu]);
 
   const avatarSrc = avatarImageUrl ?? imageUrl ?? null;

@@ -106,8 +106,8 @@ export default async function AdminOrderDetailPage({
       <div className="flex items-start justify-between">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-xl font-semibold">
-              Order <span className="font-mono">#{order.id.slice(-8)}</span>
+            <h1 className="font-display text-2xl font-semibold">
+              Order <span className="font-sans tabular-nums">#{order.id.slice(-8)}</span>
             </h1>
             {order.reviewNeeded && (
               <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
@@ -125,7 +125,7 @@ export default async function AdminOrderDetailPage({
         </div>
         <Link
           href="/admin/orders"
-          className="text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
+          className="shrink-0 whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
         >
           ← All orders
         </Link>

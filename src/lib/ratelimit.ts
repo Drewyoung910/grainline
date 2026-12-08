@@ -241,6 +241,16 @@ export const blogStatusRatelimit = new Ratelimit({
   prefix: "rl:blog_status",
 });
 
+// New blog drafts are private until published, so they don't use the
+// three-a-day publishing allowance (which publishing the draft charges
+// later). This keeps draft creation bounded on its own.
+export const blogDraftRatelimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(20, "24 h"),
+  analytics: true,
+  prefix: "rl:blog_draft",
+});
+
 // Commission creation — prevent request spam
 export const commissionCreateRatelimit = new Ratelimit({
   redis,

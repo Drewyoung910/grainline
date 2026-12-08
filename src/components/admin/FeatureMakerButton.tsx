@@ -7,8 +7,8 @@ import { ChevronRight } from "@/components/icons";
 interface Props {
   sellerProfileId: string;
   isFeatured: boolean;
-  featureAction: (id: string) => Promise<void>;
-  unfeatureAction: (id: string) => Promise<void>;
+  featureAction: (id: string) => Promise<{ applied: boolean }>;
+  unfeatureAction: (id: string) => Promise<{ applied: boolean }>;
 }
 
 export function FeatureMakerButton({ sellerProfileId, isFeatured, featureAction, unfeatureAction }: Props) {
@@ -20,7 +20,12 @@ export function FeatureMakerButton({ sellerProfileId, isFeatured, featureAction,
     e.preventDefault();
     setLoading(true);
     try {
-      await featureAction(sellerProfileId);
+      const { applied } = await featureAction(sellerProfileId);
+      if (!applied) {
+        // The database refuses a shop on vacation, one that can't take
+        // payments, your own shop, or a row that already changed.
+        toast("This maker can't be featured right now: their shop must be open and able to take payments, and it can't be your own. The list has been refreshed.", "error");
+      }
       router.refresh();
     } catch {
       toast("Could not feature this maker. Please try again.", "error");
@@ -33,7 +38,8 @@ export function FeatureMakerButton({ sellerProfileId, isFeatured, featureAction,
     e.preventDefault();
     setLoading(true);
     try {
-      await unfeatureAction(sellerProfileId);
+      const { applied } = await unfeatureAction(sellerProfileId);
+      if (!applied) toast("This maker's feature had already changed. The list has been refreshed.", "error");
       router.refresh();
     } catch {
       toast("Could not unfeature this maker. Please try again.", "error");

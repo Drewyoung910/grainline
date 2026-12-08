@@ -12,7 +12,9 @@ import {
 } from "@/lib/supportRequest";
 import { setSupportRequestStatus } from "./actions";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
-import { userStaffAdminLabels } from "@/lib/userStaffAccess";
+import { userStaffAdminLabels, userStaffEmailRecipient } from "@/lib/userStaffAccess";
+import { normalizeEmailAddress } from "@/lib/emailAddressNormalization";
+import { inactiveAdminEmailRecipientReason } from "@/lib/adminEmailRecipient";
 import {
   readSupportRequestStaffState,
   type SupportRequestStaffRow,
@@ -151,6 +153,7 @@ function RequestCard({
 
           <div className="border-t border-neutral-100 pt-3">
             <AdminEmailForm
+              key={request.id}
               userName={request.name ?? request.email}
               defaultTo={request.email}
               defaultSubject={replySubject(request)}
@@ -160,6 +163,15 @@ function RequestCard({
               formTitle={`Reply to ${request.name ?? request.email}`}
               triggerClassName="btn btn-primary btn-sm"
               allowServerSend={canSendThroughGrainline}
+              note={
+                // Replies aren't stored on the request: say so, and why the
+                // Grainline send is missing for someone without an account.
+                canSendThroughGrainline
+                  ? "Replies aren't saved to this request. Note what you sent before closing it."
+                  : canViewUsers
+                    ? "This requester has no active Grainline account, so reply from your email app. Replies aren't saved to this request."
+                    : "Reply from your email app. Replies aren't saved to this request."
+              }
             />
           </div>
 
@@ -272,6 +284,27 @@ export default async function AdminSupportPage({
   const activeRequests = activeRequestRows.map(attachClosureLabel);
   const recentlyClosed = recentlyClosedRows.map(attachClosureLabel);
 
+  // Grainline can only send to an active registered account (the email route
+  // refuses anyone else), so only offer it where the requester has one.
+  const sendableEmails = new Set<string>();
+  if (staff.role === "ADMIN") {
+    const emails = [...new Set(
+      [...activeRequestRows, ...recentlyClosedRows]
+        .map((request) => normalizeEmailAddress(request.email))
+        .filter((email): email is string => Boolean(email)),
+    )];
+    const recipients = await Promise.all(
+      emails.map((email) =>
+        userStaffEmailRecipient(getOrderStaffReadClient(), { actorId: staff.id, email })
+          .then((recipient) => (recipient && !inactiveAdminEmailRecipientReason(recipient) ? email : null))
+          .catch(() => null),
+      ),
+    );
+    for (const email of recipients) if (email) sendableEmails.add(email);
+  }
+  const canSendTo = (request: SupportRequestStaffRow) =>
+    staff.role === "ADMIN" && sendableEmails.has(normalizeEmailAddress(request.email) ?? "");
+
   return (
     <main className="mx-auto max-w-7xl">
       <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -289,7 +322,7 @@ export default async function AdminSupportPage({
             key={request.id}
             request={request}
             canViewUsers={staff.role === "ADMIN"}
-            canSendThroughGrainline={staff.role === "ADMIN"}
+            canSendThroughGrainline={canSendTo(request)}
           />
         ))}
         {activeRequests.length === 0 && (
@@ -332,12 +365,15 @@ export default async function AdminSupportPage({
       {recentlyClosed.length > 0 && (
         <section className="mt-8 space-y-3">
           <h2 className="text-lg font-semibold text-neutral-950">Recently closed</h2>
+          <p className="-mt-2 text-xs text-neutral-500">
+            The {recentlyClosed.length} most recently closed requests. Older ones are kept but not listed here.
+          </p>
           {recentlyClosed.map((request) => (
             <RequestCard
               key={request.id}
               request={request}
               canViewUsers={staff.role === "ADMIN"}
-              canSendThroughGrainline={staff.role === "ADMIN"}
+              canSendThroughGrainline={canSendTo(request)}
             />
           ))}
         </section>

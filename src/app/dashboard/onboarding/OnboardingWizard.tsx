@@ -9,6 +9,9 @@ import { safeStripeRedirectUrl } from "@/lib/stripeRedirect";
 import { saveStep1, saveStep2, advanceStep, completeOnboarding } from "./actions";
 
 interface Props {
+  /** Scopes the unsaved-avatar draft to this shop, so another account's
+   * draft image is never restored here. */
+  sellerId: string;
   initialStep: number;
   displayName: string;
   bio: string | null;
@@ -27,11 +30,14 @@ interface Props {
   stripeReturn?: boolean;
   listingCount: number;
   latestListing: { id: string; title: string; status: string } | null;
+  /** A buyer can get at least one delivery option (flat rate, pickup, or calculated rates). */
+  deliveryReady: boolean;
 }
 
 const TOTAL_STEPS = 5;
 
 export default function OnboardingWizard({
+  sellerId,
   initialStep,
   displayName,
   bio,
@@ -47,6 +53,7 @@ export default function OnboardingWizard({
   chargesEnabled,
   stripeReturn = false,
   listingCount,
+  deliveryReady,
   latestListing,
 }: Props) {
   const router = useRouter();
@@ -56,10 +63,12 @@ export default function OnboardingWizard({
   const [checkingStripe, setCheckingStripe] = useState(stripeReturn && hasStripeAccount && !chargesEnabled);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Track what was completed during the session (for summary on step 5)
+  // Summary marks on step 5. Profile and Shop are marked by what was saved
+  // (the same rule on reload as straight after saving), so skipping a step
+  // leaves it open instead of showing a check that disappears on refresh.
   const [completed, setCompleted] = useState({
-    step1: !!(bio || tagline || avatarImageUrl),
-    step2: !!(city && state),
+    step1: profileStepFilled(bio, tagline, avatarImageUrl),
+    step2: shopStepFilled(city, state),
     step3: chargesEnabled,
     step4: listingCount > 0,
   });
@@ -127,24 +136,31 @@ export default function OnboardingWizard({
         return;
       }
       try {
+        // The uploader keeps its unsaved draft under this shop's key; clear it
+        // once saved so a later visit can't restore an image removed since.
+        window.sessionStorage.removeItem(`grainline:onboarding:avatarImageUrl:${sellerId}`);
         window.sessionStorage.removeItem("grainline:onboarding:avatarImageUrl");
       } catch {
         // Draft cleanup is best effort.
       }
-      setCompleted((c) => ({ ...c, step1: true }));
+      setCompleted((c) => ({
+        ...c,
+        step1: profileStepFilled(
+          formText(formData, "bio"),
+          formText(formData, "tagline"),
+          formText(formData, "avatarImageUrl"),
+        ),
+      }));
       setStep(2);
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleStep1Skip(e: React.MouseEvent<HTMLButtonElement>) {
-    const form = e.currentTarget.form;
-    if (!form) {
-      await advance(2);
-      return;
-    }
-    await saveStep1Form(form);
+  // Skip moves on without saving: half-finished edits on this step stay
+  // unsaved, and its checkmark reflects only what was saved before.
+  async function handleStep1Skip() {
+    await advance(2);
   }
 
   async function handleStep2Submit(e: React.FormEvent<HTMLFormElement>) {
@@ -162,20 +178,18 @@ export default function OnboardingWizard({
         setActionError(result.error);
         return;
       }
-      setCompleted((c) => ({ ...c, step2: true }));
+      setCompleted((c) => ({
+        ...c,
+        step2: shopStepFilled(formText(formData, "city"), formText(formData, "state")),
+      }));
       setStep(3);
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleStep2Skip(e: React.MouseEvent<HTMLButtonElement>) {
-    const form = e.currentTarget.form;
-    if (!form) {
-      await advance(3);
-      return;
-    }
-    await saveStep2Form(form);
+  async function handleStep2Skip() {
+    await advance(3);
   }
 
   async function handleConnectStripe() {
@@ -336,7 +350,7 @@ export default function OnboardingWizard({
                   Profile Photo{" "}
                   <span className="text-neutral-500 font-normal">(optional)</span>
                 </p>
-                <ProfileAvatarUploader initialUrl={avatarImageUrl} storageKey="grainline:onboarding:avatarImageUrl" />
+                <ProfileAvatarUploader initialUrl={avatarImageUrl} storageKey={`grainline:onboarding:avatarImageUrl:${sellerId}`} />
               </div>
 
               <div className="flex gap-3 pt-2">
@@ -670,12 +684,14 @@ export default function OnboardingWizard({
           <div className="card-section p-8 text-center">
             <div className="flex justify-center mb-4 text-neutral-600"><Store size={48} /></div>
             <h2 className="text-2xl font-semibold font-display mb-2">
-              {canComplete ? "Your shop is ready!" : "Finish your shop setup"}
+              {canComplete && deliveryReady ? "Your shop is ready!" : "Finish your shop setup"}
             </h2>
             <p className="text-neutral-600 mb-6">
-              {canComplete
+              {canComplete && deliveryReady
                 ? "Here's a summary of what you set up:"
-                : "Complete the remaining items below before opening your dashboard."}
+                : canComplete
+                  ? "One more thing: add a way to get pieces to buyers so they can check out."
+                  : "Complete the remaining items below before opening your dashboard."}
             </p>
 
             <div className="text-left rounded-lg border border-neutral-200 divide-y divide-neutral-100 mb-8 overflow-hidden">
@@ -683,7 +699,7 @@ export default function OnboardingWizard({
                 <span className={completed.step1 ? "text-green-600 font-medium" : "text-neutral-300 font-medium"}>
                   {completed.step1 ? "✓" : "○"}
                 </span>
-                <span className="text-sm flex-1">Profile — display name, bio &amp; tagline</span>
+                <span className="text-sm flex-1">Profile: display name, bio &amp; tagline</span>
                 <button
                   type="button"
                   onClick={() => setStep(1)}
@@ -696,7 +712,7 @@ export default function OnboardingWizard({
                 <span className={completed.step2 ? "text-green-600 font-medium" : "text-neutral-300 font-medium"}>
                   {completed.step2 ? "✓" : "○"}
                 </span>
-                <span className="text-sm flex-1">Shop — location &amp; policies</span>
+                <span className="text-sm flex-1">Shop: location &amp; policies</span>
                 <button
                   type="button"
                   onClick={() => setStep(2)}
@@ -725,6 +741,19 @@ export default function OnboardingWizard({
                 </button>
               </div>
               <div className="flex items-center gap-3 px-4 py-3">
+                <span className={deliveryReady ? "text-green-600 font-medium" : "text-neutral-300 font-medium"}>
+                  {deliveryReady ? "✓" : "○"}
+                </span>
+                <span className="text-sm flex-1">
+                  {deliveryReady
+                    ? "Delivery options set"
+                    : "Delivery options: buyers can't check out until you add a flat rate, local pickup, or your ship-from address"}
+                </span>
+                <Link href="/dashboard/seller?section=shipping" className="btn btn-secondary btn-sm shrink-0">
+                  {deliveryReady ? "View" : "Set up"}
+                </Link>
+              </div>
+              <div className="flex items-center gap-3 px-4 py-3">
                 <span
                   className={
                     hasListing
@@ -735,7 +764,7 @@ export default function OnboardingWizard({
                   {hasListing ? "✓" : "○"}
                 </span>
                 <span className="text-sm flex-1">
-                  {latestListing ? `First listing created — ${latestListingTitle}` : "First listing created"}
+                  {latestListing ? `First listing created: ${latestListingTitle}` : "First listing created"}
                 </span>
                 {latestListing ? (
                   <Link
@@ -803,4 +832,17 @@ export default function OnboardingWizard({
       </div>
     </div>
   );
+}
+
+function formText(formData: FormData, name: string): string {
+  const value = formData.get(name);
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function profileStepFilled(bio: string | null, tagline: string | null, avatarImageUrl: string | null): boolean {
+  return Boolean(bio?.trim() || tagline?.trim() || avatarImageUrl?.trim());
+}
+
+function shopStepFilled(city: string | null, state: string | null): boolean {
+  return Boolean(city?.trim() && state?.trim());
 }

@@ -4,6 +4,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useState,
   useTransition,
   type CSSProperties,
@@ -37,6 +38,8 @@ export function FavoriteManagementProvider({
   );
 }
 
+const FAVORITE_CHANGED_EVENT = "grainline:favorite-changed";
+
 export default function FavoriteButton({
   listingId,
   initialSaved,
@@ -53,6 +56,18 @@ export default function FavoriteButton({
   const { toast } = useToast();
   const router = useRouter();
   const reportManagementChange = useContext(FavoriteManagementContext);
+
+  // Every heart for the same piece on the page agrees: a confirmed save or
+  // removal is broadcast, and other copies (Recently viewed, similar items,
+  // the gallery) follow it.
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ listingId: string; saved: boolean }>).detail;
+      if (detail?.listingId === listingId) setSaved(detail.saved);
+    };
+    window.addEventListener(FAVORITE_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(FAVORITE_CHANGED_EVENT, onChange);
+  }, [listingId]);
 
   const toggle = () => {
     if (isPending) return;
@@ -97,6 +112,7 @@ export default function FavoriteButton({
 
         toast(next ? "Saved to favorites." : "Removed from favorites.", "success");
         reportManagementChange?.(listingId, next);
+        window.dispatchEvent(new CustomEvent(FAVORITE_CHANGED_EVENT, { detail: { listingId, saved: next } }));
       } catch (err) {
         setSaved(!next);
         console.error(err);
@@ -106,7 +122,7 @@ export default function FavoriteButton({
   };
 
   const heartPath =
-    "M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3A5.5 5.5 0 0 0 2 8.5c0 3.78 3.4 6.86 8.55 11.54l.95.86.95-.86C18.6 15.36 22 12.28 22 8.5A5.5 5.5 0 0 0 16.5 3z";
+    "M12 20.6l-1.2-1.09C6.1 15.27 3 12.47 3 9.05 3 6.24 5.2 4.05 7.99 4.05c1.58 0 3.1.74 4.01 1.9.91-1.16 2.43-1.9 4.01-1.9C18.8 4.05 21 6.24 21 9.05c0 3.42-3.1 6.22-7.8 10.46L12 20.6z";
 
   return (
     <button
@@ -125,7 +141,7 @@ export default function FavoriteButton({
           photo. The surface grows gently on hover; its center never moves. */}
       <span
         aria-hidden="true"
-        className="absolute h-8 w-8 rounded-full bg-[#F7F5F0]/62 shadow-[0_5px_16px_-6px_rgba(44,31,26,0.62),0_0_0_1px_rgba(255,255,255,0.55)] backdrop-blur-xl transition-[background-color,backdrop-filter,scale,box-shadow] duration-180 ease-out motion-safe:group-hover/fav:scale-[1.06] group-hover/fav:bg-[#F7F5F0]/90 group-hover/fav:backdrop-blur-sm group-hover/fav:shadow-[0_7px_20px_-7px_rgba(44,31,26,0.7),0_0_0_1px_rgba(44,31,26,0.2)] motion-safe:group-active/fav:scale-[0.92] group-focus-visible/fav:ring-2 group-focus-visible/fav:ring-neutral-900 group-focus-visible/fav:ring-offset-2 group-focus-visible/fav:ring-offset-white"
+        className="favorite-glass absolute h-8 w-8 rounded-full transition-[background-color,backdrop-filter,scale,box-shadow] duration-200 ease-out motion-safe:group-hover/fav:scale-[1.08] motion-safe:group-active/fav:scale-[0.92] group-focus-visible/fav:ring-2 group-focus-visible/fav:ring-neutral-900 group-focus-visible/fav:ring-offset-2 group-focus-visible/fav:ring-offset-white"
       />
       {popCount > 0 && (
         <span key={`burst-${popCount}`} aria-hidden="true" className="pointer-events-none absolute inset-0">
@@ -138,7 +154,7 @@ export default function FavoriteButton({
           ))}
         </span>
       )}
-      <span aria-hidden="true" className="relative translate-y-px">
+      <span aria-hidden="true" className="relative">
         <svg
           key={`heart-${popCount}`}
           width={size - 2}

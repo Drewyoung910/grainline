@@ -12,6 +12,7 @@ import {
   clearRecentSearches,
   loadRecentSearches,
   rememberRecentSearch,
+  type RecentSearch,
 } from "@/lib/recentSearches";
 import {
   humanizeSearchTag,
@@ -44,7 +45,7 @@ type SuggestionsResponse = {
 };
 type SuggestionSection = "Pieces" | "Suggestions" | "Makers" | "Tags" | "Recently added";
 type SearchOption =
-  | { kind: "recent"; key: string; section: "Recent"; label: string }
+  | { kind: "recent"; key: string; section: "Recent"; label: string; href: string | null }
   | { kind: "clearRecent"; key: string; section: "Recent"; label: string }
   | { kind: "smart"; key: string; section: "Search"; label: string; smart: SmartSearch }
   | { kind: "tag"; key: string; section: "Recommended searches"; label: string }
@@ -151,6 +152,9 @@ function SuggestionThumb({ src, fallback }: { src?: string | null; fallback: Rea
 // the suggestions panel is always solid so it reads over any background.
 export type SearchBarTone = "glass" | "solid";
 
+// Word widths for the recommendation skeleton (one per loaded row).
+const SEARCH_SKELETON_WIDTHS = ["5.5rem", "4rem", "3.5rem", "4.75rem", "4rem", "3.25rem", "2rem", "3.5rem"] as const;
+
 // How long the suggestions keep their entrance stagger after the panel opens.
 // Later result updates swap in place, so typing never replays the animation.
 const SUGGESTION_STAGGER_MS = 520;
@@ -159,6 +163,8 @@ const SUGGESTION_DEBOUNCE_MS = 150;
 type SearchRecommendations = Readonly<{
   tags: string[];
   pieces: SearchSuggestionItem[];
+  /** Both requests succeeded. Otherwise the next opening asks again. */
+  complete: boolean;
 }>;
 
 // The desktop header search is mounted even at phone widths, so let it warm
@@ -198,11 +204,16 @@ function loadSharedSearchRecommendations(): Promise<SearchRecommendations> {
       const recommendations = {
         tags: tags.status === "fulfilled" ? tags.value : [],
         pieces: pieces.status === "fulfilled" ? pieces.value : [],
+        complete: tags.status === "fulfilled" && pieces.status === "fulfilled",
       } satisfies SearchRecommendations;
       if (generation !== searchRecommendationGeneration) {
-        return { tags: [], pieces: [] };
+        return { tags: [], pieces: [], complete: false };
       }
-      searchRecommendationCache = recommendations;
+      // Keep only a fully successful answer; after a failed request the next
+      // opening of search asks again instead of showing a lasting empty set.
+      if (recommendations.complete) {
+        searchRecommendationCache = recommendations;
+      }
       return recommendations;
     })
     .finally(() => {
@@ -343,7 +354,7 @@ export default function SearchBar({
   const [activeIndex, setActiveIndex] = React.useState(-1);
   const [popularTags, setPopularTags] = React.useState<string[]>([]);
   const [popularLoaded, setPopularLoaded] = React.useState(false);
-  const [recentSearches, setRecentSearches] = React.useState<string[]>([]);
+  const [recentSearches, setRecentSearches] = React.useState<RecentSearch[]>([]);
   const [recentPieces, setRecentPieces] = React.useState<SearchSuggestionItem[]>([]);
   const popularLoadedRef = React.useRef(false);
   const popularLoadingRef = React.useRef(false);
@@ -409,23 +420,44 @@ export default function SearchBar({
   // Only the marketplace browse route owns the global search query. Other
   // pages also use `q` for local filters (for example the messages inbox),
   // and those route-local values must never populate the header search.
+  // A route change the search didn't make itself (Back, Forward, a link)
+  // closes the panel and drops its pending answer and old rows, so they
+  // can't reappear over the new page. Clearing the box changes the URL too,
+  // and keeps the panel open; it marks its own navigation.
+  const ownNavigationRef = React.useRef<string | null>(null);
+  const routeKey = `${pathname}?${searchParams.toString()}`;
+  const lastRouteKeyRef = React.useRef(routeKey);
   React.useEffect(() => {
     setValue(pathname === "/browse" ? (searchParams.get("q") ?? "") : "");
-  }, [pathname, searchParams]);
+    if (lastRouteKeyRef.current === routeKey) return;
+    lastRouteKeyRef.current = routeKey;
+    if (ownNavigationRef.current === routeKey) {
+      ownNavigationRef.current = null;
+      return;
+    }
+    ownNavigationRef.current = null;
+    setResolvedQuery(null);
+    setActiveIndex(-1);
+    closeDropdown();
+  }, [pathname, searchParams, routeKey, closeDropdown]);
 
   const loadPopularTags = React.useCallback(async () => {
     if (popularLoadedRef.current || popularLoadingRef.current) return;
     const loadId = popularLoadIdRef.current + 1;
     popularLoadIdRef.current = loadId;
     popularLoadingRef.current = true;
+    let complete = false;
     try {
       const recommendations = await loadSharedSearchRecommendations();
       if (loadId !== popularLoadIdRef.current) return;
       setPopularTags(recommendations.tags);
       setRecentPieces(recommendations.pieces);
+      complete = recommendations.complete;
     } finally {
       if (loadId !== popularLoadIdRef.current) return;
-      popularLoadedRef.current = true;
+      // Show what arrived either way, but after a failure let the next focus
+      // or opening ask again instead of keeping the empty half for good.
+      popularLoadedRef.current = complete;
       popularLoadingRef.current = false;
       setPopularLoaded(true);
     }
@@ -484,6 +516,21 @@ export default function SearchBar({
     window.addEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
     return () => window.removeEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, onCleared);
   }, [loadPopularTags]);
+
+  // After a block or unblock, drop the cached "recently added" pieces so a
+  // blocked maker's work isn't still suggested; the next open loads fresh.
+  React.useEffect(() => {
+    function onBlocksChanged() {
+      resetSharedSearchRecommendations();
+      popularLoadIdRef.current += 1;
+      popularLoadingRef.current = false;
+      setRecentPieces([]);
+      popularLoadedRef.current = false;
+      setPopularLoaded(false);
+    }
+    window.addEventListener("grainline:blocks-changed", onBlocksChanged);
+    return () => window.removeEventListener("grainline:blocks-changed", onBlocksChanged);
+  }, []);
 
   React.useEffect(() => {
     return () => {
@@ -597,11 +644,12 @@ export default function SearchBar({
     if (query.length === 0) {
       const recents: SearchOption[] = recentSearches.length > 0
         ? [
-            ...recentSearches.map((term) => ({
+            ...recentSearches.map((recent) => ({
               kind: "recent" as const,
-              key: `recent:${term}`,
+              key: `recent:${recent.term}`,
               section: "Recent" as const,
-              label: term,
+              label: recent.term,
+              href: recent.href,
             })),
             {
               kind: "clearRecent" as const,
@@ -746,10 +794,11 @@ export default function SearchBar({
 
   function submitSearch(term: string) {
     const normalized = normalizeSearchQuery(term);
-    if (normalized) rememberRecentSearch(normalized);
     const smart = parseSmartSearch(normalized);
+    const href = smart?.explicitFilter ? smart.enterHref : browseSearchUrl(term);
+    if (normalized) rememberRecentSearch(normalized, href);
     closeDropdown();
-    router.push(smart?.explicitFilter ? smart.enterHref : browseSearchUrl(term));
+    router.push(href);
   }
 
   function handleClear() {
@@ -769,6 +818,7 @@ export default function SearchBar({
       params.delete("q");
       params.delete("page");
       const query = params.toString();
+      ownNavigationRef.current = `/browse?${query}`;
       router.push(query ? `/browse?${query}` : "/browse");
     }
   }
@@ -776,13 +826,14 @@ export default function SearchBar({
   function pickPlain(s: string) {
     setValue(s);
     const normalized = normalizeSearchQuery(s);
-    if (normalized) rememberRecentSearch(normalized);
+    const href = browseSearchUrl(s);
+    if (normalized) rememberRecentSearch(normalized, href);
     closeDropdown();
-    router.push(browseSearchUrl(s));
+    router.push(href);
   }
 
   function chooseSmart(smart: SmartSearch) {
-    if (query) rememberRecentSearch(query);
+    if (query) rememberRecentSearch(query, smart.href);
     closeDropdown();
     router.push(smart.href);
   }
@@ -804,7 +855,16 @@ export default function SearchBar({
         return;
       case "recent":
         setValue(option.label);
-        submitSearch(option.label);
+        // Go where that search went the first time (plain, or the smart
+        // filters that were chosen). Older entries have no destination and
+        // run the term as Enter would.
+        if (option.href) {
+          rememberRecentSearch(option.label, option.href);
+          closeDropdown();
+          router.push(option.href);
+        } else {
+          submitSearch(option.label);
+        }
         return;
       case "tag":
       case "query":
@@ -834,6 +894,12 @@ export default function SearchBar({
   const activeOptionId = activeIndex >= 0 && options[activeIndex]
     ? `${searchListboxId}-${activeIndex}`
     : undefined;
+  // Arrow keys can move the highlight past the edge of the list; keep the
+  // highlighted result in view so Enter never picks one that can't be seen.
+  React.useEffect(() => {
+    if (!activeOptionId) return;
+    document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" });
+  }, [activeOptionId]);
   const showRecommendationSkeleton = open && query.length === 0 && !popularLoaded && options.length === 0;
   const showDropdown = options.length > 0 || showRecommendationSkeleton;
 
@@ -938,18 +1004,22 @@ export default function SearchBar({
           }`}
         >
           {showRecommendationSkeleton && (
-            <li role="presentation" className="px-2 pb-2 pt-1.5">
+            // Mirrors the loaded "Recommended searches" panel row for row (same
+            // label, icon and row geometry), so nothing jumps when it arrives.
+            <li role="presentation">
               <span className="sr-only" role="status">Loading search suggestions</span>
-              <div aria-hidden="true" className="space-y-1.5">
-                <div className="h-3 w-28 animate-pulse rounded bg-[#EFEAE0] motion-reduce:animate-none" />
-                {Array.from({ length: 4 }).map((_, index) => (
+              <div aria-hidden="true">
+                <div className="px-3 pb-1.5 pt-2.5">
+                  <div className="search-skeleton h-[11px] w-36 rounded-full" />
+                </div>
+                {SEARCH_SKELETON_WIDTHS.map((width, index) => (
                   <div
                     key={index}
-                    className="search-option-in flex min-h-11 items-center gap-3 rounded-xl px-1.5"
+                    className="search-option-in flex min-h-11 items-center gap-3 px-3.5 py-2.5"
                     style={{ "--search-option-index": index } as React.CSSProperties}
                   >
-                    <div className="size-8 shrink-0 animate-pulse rounded-full bg-[#EFEAE0] motion-reduce:animate-none" />
-                    <div className={`h-3.5 animate-pulse rounded bg-[#EFEAE0] motion-reduce:animate-none ${index % 2 === 0 ? "w-2/3" : "w-1/2"}`} />
+                    <div className="search-skeleton size-[15px] shrink-0 rounded-full" />
+                    <div className="search-skeleton h-3 rounded-full" style={{ width }} />
                   </div>
                 ))}
               </div>

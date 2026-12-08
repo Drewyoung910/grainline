@@ -24,6 +24,8 @@ function loadTsx(path) {
     if (specifier === "react-dom") return require("react-dom");
     if (specifier === "@/components/icons") return loadTsx("src/components/icons/index.tsx");
     if (specifier === "@/components/Toast") return { emitToast: () => {} };
+    if (specifier === "@/hooks/useUnsavedChangesGuard") return loadTsx("src/hooks/useUnsavedChangesGuard.ts");
+    if (specifier === "@/lib/formDraftChange") return loadTsx("src/lib/formDraftChange.ts");
     if (specifier === "next/link") {
       return { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) };
     }
@@ -84,7 +86,9 @@ test("ActionForm announces saves through the site toast and renders errors as an
   // The error banner belongs inside the form, after the caller's buttons.
   const source = readFileSync("src/components/ActionForm.tsx", "utf8");
   assert.match(source, /emitToast\("Saved", "success"\)/);
-  assert.match(source, /\{children\}\s*\{state\?\.error && \(\s*<div\s+ref=\{errorRef\}\s+role="alert"\s+tabIndex=\{-1\}/);
+  // After the caller's buttons: the upload-wait note, then the error alert
+  // (shown as a toast instead when the form asks for errorAsToast).
+  assert.match(source, /\{children\}\s*\{uploadWaitMessage && \([\s\S]*?\)\}\s*\{state\?\.error && !errorAsToast && \(\s*<div\s+ref=\{errorRef\}\s+role="alert"\s+tabIndex=\{-1\}/);
   assert.match(source, /const \{ pending, data \} = useFormStatus\(\)/);
   assert.match(source, /data\.getAll\(name\)\.includes\(value \?\? ""\)/);
 });
@@ -101,4 +105,24 @@ test("shared action links stay neutral instead of amber", () => {
   const expandable = readFileSync("src/components/ExpandableText.tsx", "utf8");
   assert.doesNotMatch(expandable, /text-amber-700/);
   assert.match(expandable, /aria-expanded=\{expanded\}/);
+});
+
+test("unsaved-change guard covers browser Back through one shared hook", () => {
+  const hook = readFileSync("src/hooks/useUnsavedChangesGuard.ts", "utf8");
+  const actionForm = readFileSync("src/components/ActionForm.tsx", "utf8");
+  const commissionPage = readFileSync("src/app/commission/new/CommissionRequestPageForm.tsx", "utf8");
+  assert.match(hook, /window\.addEventListener\("popstate", onPopState\)/);
+  assert.match(hook, /window\.history\.pushState\(\{ \.\.\.state, \[GUARD_KEY\]: true \}/);
+  assert.match(hook, /window\.addEventListener\("beforeunload", onBeforeUnload\)/);
+  assert.match(actionForm, /useUnsavedChangesGuard\(\{\s*enabled: warnOnUnsavedChanges/);
+  assert.match(actionForm, /function markEdited\(\) \{[\s\S]*armHistoryGuard\(\);/);
+  assert.match(actionForm, /onInput=\{markEdited\}/);
+  // Button and toolbar edits arrive as a custom event and count too.
+  assert.match(actionForm, /addEventListener\(FORM_DRAFT_CHANGE_EVENT, markEdited\)/);
+  // Links inside the form ask before leaving like any other link.
+  assert.doesNotMatch(actionForm, /ignoreLinksInside/);
+  // Staying after Back steps forward onto the existing guard entry.
+  assert.match(hook, /window\.history\.forward\(\)/);
+  assert.match(commissionPage, /useUnsavedChangesGuard\(\{/);
+  assert.doesNotMatch(actionForm + commissionPage, /addEventListener\("beforeunload"/);
 });

@@ -48,6 +48,13 @@ import {
 } from "@/lib/orderItemSnapshot";
 import { readBuyerOrderDetail } from "@/lib/orderParticipantDetailAuthority";
 import { canOfferBuyerReceiptConfirmation } from "@/lib/orderReceiptOfferState";
+import ListBackLink from "@/components/ListBackLink";
+import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
+import ReviewComposer from "@/components/ReviewComposer";
+import { lockReviewEligibleOrderItem } from "@/lib/orderEligibilityAuthority";
+
+// Both buyer order lists remember themselves under the account list's key.
+const BUYER_ORDER_LISTS = ["/dashboard/orders"] as const;
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -144,6 +151,39 @@ export default async function BuyerOrderDetailPage({
     !!order.buyerDataPurgedAt && !order.shipToLine1 && !order.shipToLine2;
 
   const status = order.fulfillmentStatus ?? "PENDING";
+
+  // A piece whose public page is gone (hidden, private, archived) can still
+  // be reviewed by its buyer: the review write rules only need the purchase.
+  // Offer the review here, where the buyer can still reach it.
+  const REVIEW_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
+  const reviewSince = new Date(Date.now() - REVIEW_WINDOW_MS);
+  const historicalReviews = status === "DELIVERED" || status === "PICKED_UP"
+    ? (
+        await Promise.all(
+          [...new Map(
+            historicalItems
+              .filter((it) => !it.listingLinkAvailable)
+              .map((it) => [it.listingId, it] as const),
+          ).values()].map(async (it) => {
+            const mine = await prisma.review.findFirst({
+              where: { listingId: it.listingId, reviewerId: me.id },
+              include: { photos: { orderBy: { sortOrder: "asc" } } },
+            });
+            const canCreate = !mine && Boolean(
+              await lockReviewEligibleOrderItem({ actorUserId: me.id, listingId: it.listingId, since: reviewSince }),
+            );
+            if (!mine && !canCreate) return null;
+            return {
+              listingId: it.listingId,
+              title: it.snapshot.title,
+              mine,
+              canCreate,
+              locked: !!mine?.sellerReply || (mine ? Date.now() - new Date(mine.createdAt).getTime() > REVIEW_WINDOW_MS : false),
+            };
+          }),
+        )
+      ).filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    : [];
   const method = order.fulfillmentMethod ?? (hasAddress ? "SHIPPING" : "PICKUP");
   const processingMins = historicalItems
     .map((item) => historicalProcessingTimeDays(item.snapshot).min)
@@ -254,9 +294,9 @@ export default async function BuyerOrderDetailPage({
     order.estimatedDeliveryDate != null && order.estimatedDeliveryDate >= now;
   return (
     <main className="mx-auto max-w-4xl p-8 space-y-6">
-      <Link href="/account/orders" className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
+      <ListBackLink href="/account/orders" alsoFrom={BUYER_ORDER_LISTS} className="text-sm text-neutral-500 hover:text-neutral-700 mb-4 inline-flex items-center gap-1">
         <ArrowLeft size={14} /> Back to Orders
-      </Link>
+      </ListBackLink>
       <header className="space-y-1">
         <h1 className="font-display page-title">
           Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
@@ -276,16 +316,16 @@ export default async function BuyerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {suppressActiveFulfillment ? (
-          "Fully refunded — no fulfillment is required."
+          "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
           `${fulfillmentStatusLabel(status)}. This order has an open case.`
         ) : (
           <>
             {status === "PENDING" && "Your maker is preparing your piece"}
             {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> Your piece is on its way!</span>}
-            {status === "DELIVERED" && "Delivered — enjoy your piece!"}
+            {status === "DELIVERED" && "Delivered. Enjoy your piece!"}
             {status === "READY_FOR_PICKUP" && "Ready for pickup!"}
-            {status === "PICKED_UP" && "Picked up — enjoy!"}
+            {status === "PICKED_UP" && "Picked up. Enjoy!"}
           </>
         )}
       </div>
@@ -301,7 +341,9 @@ export default async function BuyerOrderDetailPage({
         trackingNumber={order.trackingNumber}
         trackingCarrier={order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
-        processingTimeMinDays={processingMins.length > 0 ? Math.min(...processingMins) : null}
+        // The whole order is ready only when its slowest piece is, so the
+        // earliest day is the largest minimum, not the smallest.
+        processingTimeMinDays={processingMins.length > 0 ? Math.max(...processingMins) : null}
         processingTimeMaxDays={processingMaxes.length > 0 ? Math.max(...processingMaxes) : null}
         refundAmountCents={
           paymentState === "PARTIALLY_REFUNDED" || paymentState === "FULLY_REFUNDED"
@@ -515,10 +557,17 @@ export default async function BuyerOrderDetailPage({
             <div className="mt-2 font-medium text-green-700">Delivered</div>
           ) : order.estimatedDeliveryDate ? (
             status === "SHIPPED" ? (
-              <div className="mt-2 text-blue-700">
-                <span className="font-medium">In Transit</span> — Estimated delivery:{" "}
-                <LocalDate date={order.estimatedDeliveryDate} />
-              </div>
+              deliveryEstimatePassed(order.estimatedDeliveryDate, new Date()) ? (
+                <div className="mt-2 text-blue-700">
+                  <span className="font-medium">In transit.</span> The original estimate (
+                  <LocalDate date={order.estimatedDeliveryDate} dateOnly />) has passed.
+                </div>
+              ) : (
+                <div className="mt-2 text-blue-700">
+                  <span className="font-medium">In transit.</span> Estimated delivery:{" "}
+                  <LocalDate date={order.estimatedDeliveryDate} />
+                </div>
+              )
             ) : (
               <div className="mt-2 text-neutral-600">
                 <span className="font-medium">Estimated delivery:</span>{" "}
@@ -528,6 +577,53 @@ export default async function BuyerOrderDetailPage({
           ) : null}
         </section>
       ) : null}
+
+      {historicalReviews.length > 0 && (
+        <section id="reviews" className="card-section space-y-4 px-4 py-4 text-sm">
+          <div>
+            <h2 className="font-medium text-neutral-800">Review your purchase</h2>
+            <p className="mt-0.5 text-neutral-600">
+              The maker isn&apos;t showing this piece in their shop right now. You can still review it here.
+            </p>
+          </div>
+          {historicalReviews.map((entry) => (
+            <div key={entry.listingId} className="space-y-2 border-t border-neutral-100 pt-3 first:border-t-0 first:pt-0">
+              <div className="font-medium text-neutral-800">{entry.title}</div>
+              {entry.mine ? (
+                entry.locked ? (
+                  <p className="text-neutral-600">
+                    Your review is posted.{" "}
+                    {entry.mine.sellerReply ? "The maker has replied, so it can't be changed." : "The 90-day window to change it has ended."}
+                  </p>
+                ) : (
+                  <details>
+                    <summary className="cursor-pointer text-neutral-700 underline-offset-4 hover:underline">
+                      Edit your review
+                    </summary>
+                    <div className="mt-3">
+                      <ReviewComposer
+                        listingId={entry.listingId}
+                        canReview
+                        hasReview
+                        isEditing
+                        existing={{
+                          id: entry.mine.id,
+                          ratingX2: entry.mine.ratingX2,
+                          comment: entry.mine.comment ?? "",
+                          photos: entry.mine.photos.map((p) => ({ id: p.id, url: p.url })),
+                          locked: entry.locked,
+                        }}
+                      />
+                    </div>
+                  </details>
+                )
+              ) : (
+                <ReviewComposer listingId={entry.listingId} canReview={entry.canCreate} hasReview={false} />
+              )}
+            </div>
+          ))}
+        </section>
+      )}
 
       {canOfferReceiptConfirmation && (
         <section className="card-section bg-white px-4 py-3 text-sm">
@@ -595,6 +691,17 @@ export default async function BuyerOrderDetailPage({
             olderCursor={caseMessageHistory.olderCursor}
             isHistoricalPage={caseMessageHistory.isHistoricalPage}
           />
+
+          {/* Same warning the maker's page shows: the buyer has to act, or the
+              case closes on its own. */}
+          {activeCase.status === "PENDING_CLOSE" && !activeCase.buyerMarkedResolved && !caseMessageHistory.isHistoricalPage && (
+            <div className="border-t border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">
+              <div className="font-semibold">The maker marked this case resolved</div>
+              <div>
+                If it&apos;s settled, confirm below. If not, reply. With no reply for 7 days, the case closes with no refund.
+              </div>
+            </div>
+          )}
 
           {caseOpen && !caseMessageHistory.isHistoricalPage && (
             <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-4">
@@ -680,12 +787,9 @@ export default async function BuyerOrderDetailPage({
       ) : null}
 
       <div className="flex gap-3">
-        <Link
-          href="/account/orders"
-          className="btn btn-secondary btn-sm"
-        >
+        <ListBackLink href="/account/orders" alsoFrom={BUYER_ORDER_LISTS} className="btn btn-secondary btn-sm">
           Back to orders
-        </Link>
+        </ListBackLink>
         {messageHref ? (
           <Link
             href={messageHref}

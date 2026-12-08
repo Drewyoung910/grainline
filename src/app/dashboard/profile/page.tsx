@@ -9,13 +9,13 @@ import ProfileBannerUploader from "@/components/ProfileBannerUploader";
 import ProfileAvatarUploader from "@/components/ProfileAvatarUploader";
 import ProfileWorkshopUploader from "@/components/ProfileWorkshopUploader";
 import GalleryUploader from "@/components/GalleryUploader";
-import ActionForm from "@/components/ActionForm";
+import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import type { Metadata } from "next";
 import { ListingStatus } from "@prisma/client";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 import CharCounter from "@/components/CharCounter";
-import ConfirmButton from "@/components/ConfirmButton";
+import InlineActionButton from "@/components/InlineActionButton";
 import RemoveAvatarButton from "./RemoveAvatarButton";
 import { normalizeDisplayNameForLookup, sanitizeText, sanitizeRichText, sanitizeUserName, truncateText } from "@/lib/sanitize";
 import { containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
@@ -44,6 +44,7 @@ import {
 import { listingOwnerSummaryRows } from "@/lib/listingOwnerAccess";
 import { expireOpenCheckoutSessionsForSeller } from "@/lib/checkoutSessionExpiry";
 import { sellerPublicListingCards } from "@/lib/sellerProfilePublicAccess";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 const inputClass =
   "w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm";
@@ -176,18 +177,31 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   if (!mediaUrlResult.ok) return mediaUrlResult;
   const { bannerImageUrl, avatarImageUrl, workshopImageUrl } = mediaUrlResult.value;
   const galleryImageUrlsTouched = formData.get("galleryImageUrlsTouched") === "1";
+  const submittedGalleryUrls = formData.getAll("galleryImageUrls").map(String);
+  const submittedGalleryAltTexts = formData.getAll("galleryAltTexts").map(String);
   const galleryImageUrls = await filterVerifiedFirstPartyMediaUrlsForUser({
-    urls: formData.getAll("galleryImageUrls").map(String),
+    urls: submittedGalleryUrls,
     max: 10,
     clerkUserId,
     accountUserId: seller.userId,
     allowedEndpoints: ["galleryImage"],
     existingUrls: seller.galleryImageUrls ?? [],
   });
-  const galleryAltTexts = galleryImageUrls.map((_, index) => {
-    const raw = formData.getAll("galleryAltTexts")[index];
-    return truncateText(sanitizeText(String(raw ?? "")), 240);
+  if (galleryImageUrlsTouched && galleryImageUrls.length < Math.min(submittedGalleryUrls.filter(Boolean).length, 10)) {
+    return {
+      ok: false,
+      error: "One of your workshop photos couldn't be verified. Remove it or upload it again, then save.",
+    };
+  }
+  // Pair each kept photo with the description typed for that photo, not the
+  // one at the same position after a photo was dropped.
+  const altTextByUrl = new Map<string, string>();
+  submittedGalleryUrls.forEach((url, index) => {
+    if (!altTextByUrl.has(url)) altTextByUrl.set(url, submittedGalleryAltTexts[index] ?? "");
   });
+  const galleryAltTexts = galleryImageUrls.map((url) =>
+    truncateText(sanitizeText(altTextByUrl.get(url) ?? ""), 240),
+  );
 
   const socialUrlResult = await captureProfileUrlValidation(() => ({
     instagramUrl: normalizeHttpsUrl(formData.get("instagramUrl"), ["instagram.com"]),
@@ -282,45 +296,52 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   return { ok: true };
 }
 
-async function addFaq(formData: FormData) {
+async function addFaq(_prevState: unknown, formData: FormData): Promise<{ ok: boolean; error?: string }> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to add a FAQ." };
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return;
+  if (!success) return { ok: false, error: "Too many profile updates. Try again shortly." };
   const { me, seller } = await ensureSeller();
 
   const question = truncateText(sanitizeText(String(formData.get("question") ?? "")), 200).trim();
   const answer = truncateText(sanitizeRichText(String(formData.get("answer") ?? "")), 2000).trim();
-  if (!question || !answer) return;
-  if (containsSlur(`${question}\n${answer}`)) redirect("/dashboard/profile?warning=blocked-language");
+  if (!question || !answer) return { ok: false, error: "Add both a question and an answer." };
+  if (containsSlur(`${question}\n${answer}`)) return { ok: false, error: SHOP_TEXT_SLUR_MESSAGE };
 
-  await createOwnerSellerFaq(me.id, question, answer);
+  const result = await createOwnerSellerFaq(me.id, question, answer);
+  if (result.resultStatus === "LIMIT_REACHED") {
+    return { ok: false, error: `You can add up to ${SELLER_FAQ_LIMIT} FAQs. Remove one to add another.` };
+  }
 
   revalidatePath("/dashboard/profile");
   revalidatePath(`/seller/${seller.id}`);
+  return { ok: true };
 }
 
-async function deleteFaq(faqId: string) {
+type ProfileRowActionState = { ok: boolean; error?: string };
+
+async function deleteFaq(faqId: string): Promise<ProfileRowActionState> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to delete this FAQ." };
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return;
+  if (!success) return { ok: false, error: "Too many profile updates. Please wait a moment and try again." };
   const { me, seller } = await ensureSeller();
 
   await removeOwnerSellerFaq(me.id, faqId);
 
   revalidatePath("/dashboard/profile");
   revalidatePath(`/seller/${seller.id}`);
+  return { ok: true };
 }
 
-async function removeSellerAvatar() {
+async function removeSellerAvatar(): Promise<ProfileRowActionState> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to remove your photo." };
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return;
+  if (!success) return { ok: false, error: "Too many profile updates. Please wait a moment and try again." };
   const { seller } = await ensureSeller();
   await withDbUserContext(seller.userId, async (tx) => {
     await clearSellerOwnerAvatar(tx, {
@@ -336,25 +357,46 @@ async function removeSellerAvatar() {
   revalidatePath(`/seller/${seller.id}`);
   revalidateFeaturedMakerCaches();
   revalidatePath("/");
+  return { ok: true };
 }
 
-async function toggleFeaturedListing(listingId: string) {
+// The button asks for a state (featured or not). If the listing is already
+// in that state (a doubled click, a page that's out of date) nothing is
+// written; otherwise one toggle runs. Never a second, corrective toggle: each
+// toggle commits on its own, so a correction could undo someone else's change.
+async function setFeaturedListing(listingId: string, featured: boolean): Promise<ProfileRowActionState> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to change featured listings." };
   const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return;
+  if (!success) return { ok: false, error: "Too many profile updates. Please wait a moment and try again." };
   const { seller } = await ensureSeller();
 
-  await toggleSellerOwnerFeaturedListing(seller.userId, {
-    sellerProfileId: seller.id,
-    listingId,
-  });
+  const current = await sellerOwnerProfileEditorState(seller.id, seller.userId);
+  if (current && (current.featuredListingIds ?? []).includes(listingId) === featured) {
+    revalidatePath("/dashboard/profile");
+    return { ok: true };
+  }
+
+  const input = { sellerProfileId: seller.id, listingId };
+  const result = await toggleSellerOwnerFeaturedListing(seller.userId, input);
 
   revalidatePath("/dashboard/profile");
   revalidatePath(`/seller/${seller.id}`);
   revalidateFeaturedMakerCaches();
   revalidatePath("/");
+  if (!result.applied) {
+    return {
+      ok: false,
+      error: featured
+        ? `You can feature up to ${SELLER_FEATURED_LISTING_LIMIT} listings.`
+        : "Couldn't unfeature this listing. Reload the page and try again.",
+    };
+  }
+  if (result.featured !== featured) {
+    return { ok: false, error: "This listing's featured state changed in another window. The page has been refreshed." };
+  }
+  return { ok: true };
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -401,7 +443,7 @@ export default async function ProfilePage({
       {sp.warning === "duplicate-name" && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
           Another maker already uses this display name. Consider adding your location
-          or specialty to stand out (e.g. &quot;Oak &amp; Iron Woodworks — Austin&quot;).
+          or specialty to stand out (e.g. &quot;Oak &amp; Iron Woodworks, Austin&quot;).
         </div>
       )}
 
@@ -417,25 +459,25 @@ export default async function ProfilePage({
         </div>
       )}
 
-      <div className="flex items-center justify-between">
-        <h1 className="font-display page-title">Shop Profile</h1>
-        <Link
-          href={publicSellerPath(seller.id, seller.displayName)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn btn-secondary btn-sm"
-        >
-          View public profile
-        </Link>
-      </div>
-
-      <p className="text-sm text-neutral-600">
-        Photos and text below are kept when you press Save profile. FAQs and featured listings save right away.
-      </p>
+      <WorkspacePageHeader
+        title="Shop profile"
+        description="What buyers see on your shop page. Press Save profile to keep your changes; FAQs and featured listings save right away."
+        actions={
+          <Link
+            href={publicSellerPath(seller.id, seller.displayName)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-secondary btn-sm"
+          >
+            View public profile
+          </Link>
+        }
+      />
 
       <ActionForm
         action={updateSellerProfile}
         preserveOnError
+        warnOnUnsavedChanges
         className="space-y-6 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:pb-0"
       >
         {/* ── A. Shop Identity ─────────────────────────────────────────────── */}
@@ -458,7 +500,7 @@ export default async function ProfilePage({
                 <div className="h-10 w-10 rounded-full bg-neutral-200 border border-neutral-200 shrink-0" />
               )}
               <p className="text-xs text-neutral-500">
-                <span className="font-medium">Current photo from Manage Account</span> — used as fallback if no custom photo is uploaded above.
+                <span className="font-medium">Current photo from Manage Account</span>, used as a fallback if no custom photo is uploaded above.
               </p>
             </div>
           </div>
@@ -764,11 +806,14 @@ export default async function ProfilePage({
                   <p className="font-medium text-sm">{faq.question}</p>
                   <p className="text-sm text-neutral-600 mt-1 whitespace-pre-line break-words">{faq.answer}</p>
                 </div>
-                <form action={deleteFaq.bind(null, faq.id)}>
-                  <ConfirmButton confirm="Delete this FAQ?" className="btn btn-danger btn-sm shrink-0">
-                    Delete
-                  </ConfirmButton>
-                </form>
+                <InlineActionButton
+                  action={deleteFaq.bind(null, faq.id)}
+                  confirm="Delete this FAQ?"
+                  pendingLabel="Deleting…"
+                  className="btn btn-danger btn-sm shrink-0"
+                >
+                  Delete
+                </InlineActionButton>
               </li>
             ))}
           </ul>
@@ -779,7 +824,7 @@ export default async function ProfilePage({
             You can add up to {SELLER_FAQ_LIMIT} FAQs.
           </p>
         ) : (
-          <form action={addFaq} className="space-y-3 rounded-md border border-neutral-200 bg-white p-4">
+          <ActionForm action={addFaq} preserveOnError className="space-y-3 rounded-md border border-neutral-200 bg-white p-4">
             <h3 className="text-sm font-medium">Add a FAQ</h3>
             <div>
               <label htmlFor="profile-faq-question" className="block text-xs text-neutral-500 mb-1">Question</label>
@@ -804,13 +849,10 @@ export default async function ProfilePage({
                 placeholder="Your answer..."
               />
             </div>
-            <button
-              type="submit"
-              className={primaryButtonClass}
-            >
+            <SubmitButton className={primaryButtonClass} pendingLabel="Adding…">
               Add FAQ
-            </button>
-          </form>
+            </SubmitButton>
+          </ActionForm>
         )}
       </section>
 
@@ -854,15 +896,16 @@ export default async function ProfilePage({
                   )}
                   <div className="p-3">
                     <p className="text-xs font-medium truncate">{listing.title}</p>
-                    <form action={toggleFeaturedListing.bind(null, listing.id)} className="mt-2">
-                      <button
-                        type="submit"
+                    <div className="mt-2">
+                      <InlineActionButton
+                        action={setFeaturedListing.bind(null, listing.id, !isFeatured)}
+                        pendingLabel={isFeatured ? "Unfeaturing…" : "Featuring…"}
                         className={`btn btn-sm ${isFeatured ? "btn-warning" : "btn-secondary"}`}
                         disabled={!isFeatured && featured.size >= SELLER_FEATURED_LISTING_LIMIT}
                       >
                         {isFeatured ? "Unfeature" : "Feature"}
-                      </button>
-                    </form>
+                      </InlineActionButton>
+                    </div>
                   </div>
                 </li>
               );

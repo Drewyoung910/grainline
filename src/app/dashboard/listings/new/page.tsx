@@ -505,7 +505,7 @@ export default async function NewListingPage({
         <div className="mb-6 bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 rounded">
           Connect your bank account in{" "}
           <Link href="/dashboard/seller" className="underline font-medium">Shop Settings</Link>{" "}
-          to publish. You can still save drafts — they won&apos;t be visible to buyers until published.
+          to publish. You can still save drafts; buyers won&apos;t see them until they&apos;re published.
         </div>
       )}
       {vacationMode && (
@@ -518,7 +518,7 @@ export default async function NewListingPage({
 
       <h1 className="font-display page-title mb-6">Create a listing</h1>
 
-      <ActionForm action={createListing} className="space-y-4" preventEnterSubmit preserveOnError>
+      <ActionForm action={createListing} className="space-y-4" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
         <div>
           <label htmlFor="listing-title" className="block text-sm font-medium text-neutral-700 mb-1">Title</label>
           <InputCharCounter id="listing-title" name="title" maxLength={100} required />
@@ -533,7 +533,7 @@ export default async function NewListingPage({
             name="description"
             maxLength={2000}
             rows={6}
-            placeholder="Describe your piece — materials, dimensions, technique, story behind it..."
+            placeholder="Materials, dimensions, technique, the story behind it"
           />
         </div>
 
@@ -541,7 +541,7 @@ export default async function NewListingPage({
           <label htmlFor="listing-meta-description" className="block text-sm font-medium text-neutral-700 mb-1">
             Meta description
             <span className="text-neutral-500 ml-1 font-normal">
-              — helps your listing rank in search results
+              helps your listing rank in search results
             </span>
           </label>
           <CharCounter
@@ -572,11 +572,11 @@ export default async function NewListingPage({
             <span className="text-neutral-500 ml-1 font-normal">optional</span>
           </legend>
           <div className="grid grid-cols-3 gap-3">
-            <input name="productLengthIn" type="number" inputMode="decimal" step="0.1" min="0"
+            <input name="productLengthIn" type="number" inputMode="decimal" step="any" min="0"
               aria-label="Product length in inches" placeholder="Length" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-            <input name="productWidthIn" type="number" inputMode="decimal" step="0.1" min="0"
+            <input name="productWidthIn" type="number" inputMode="decimal" step="any" min="0"
               aria-label="Product width in inches" placeholder="Width" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-            <input name="productHeightIn" type="number" inputMode="decimal" step="0.1" min="0"
+            <input name="productHeightIn" type="number" inputMode="decimal" step="any" min="0"
               aria-label="Product height in inches" placeholder="Height" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
           </div>
           <p className="text-xs text-neutral-500 mt-1">The actual product size, not the shipping package.</p>
@@ -623,7 +623,7 @@ export default async function NewListingPage({
             name="saveAsDraft"
             value="true"
             pendingLabel="Saving draft…"
-            className="btn btn-secondary flex-1 disabled:cursor-wait"
+            className="btn btn-secondary flex-1 disabled:cursor-default"
           >
             Save as Draft
           </SubmitButton>

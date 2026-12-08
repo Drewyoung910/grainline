@@ -16,6 +16,7 @@ export function AdminEmailForm({
   formTitle,
   triggerClassName = "btn btn-secondary btn-sm",
   allowServerSend = true,
+  note,
 }: {
   userId?: string;
   userName?: string;
@@ -29,6 +30,8 @@ export function AdminEmailForm({
   formTitle?: string;
   triggerClassName?: string;
   allowServerSend?: boolean;
+  /** Replaces the default hint under the send buttons. */
+  note?: string;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [toEmail, setToEmail] = useState(defaultTo ?? "");
@@ -203,7 +206,9 @@ export function AdminEmailForm({
           </a>
         )}
       </div>
-      {!allowServerSend && mailtoHref ? (
+      {note ? (
+        <p className="text-xs leading-5 text-neutral-500">{note}</p>
+      ) : !allowServerSend && mailtoHref ? (
         <p className="text-xs leading-5 text-neutral-500">
           Open your email app to reply. Sending through Grainline is available to administrators.
         </p>

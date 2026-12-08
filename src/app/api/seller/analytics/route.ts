@@ -12,6 +12,7 @@ import { rateLimitResponse, safeRateLimit, sellerAnalyticsRatelimit } from "@/li
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { formatCurrencyCents } from "@/lib/money";
+import { floorMetric } from "@/lib/metricsState";
 import {
   readSellerOrderAnalyticsBuckets,
   readSellerOrderAnalyticsSummary,
@@ -204,7 +205,14 @@ export async function GET(req: Request) {
     const { startDate, endDate, chartGrouping } = getRangeDates(range, new Date(sellerProfile.createdAt));
     const endExclusive = range === "yesterday";
     const dateEndFilter = endExclusive ? { lt: endDate } : { lte: endDate };
-    const analyticsDateRange = { gte: startDate, ...dateEndFilter };
+    // Daily view rows are stored at UTC midnight. All time starts at the
+    // shop's exact creation time, which would skip the creation day's row,
+    // so daily tables use the start of that day. Other ranges already start
+    // at midnight; orders and favorites keep exact timestamps.
+    const dailyRowStart = new Date(
+      Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate()),
+    );
+    const dailyRowDateRange = { gte: dailyRowStart, ...dateEndFilter };
 
     // ── Start independent reads before awaiting broad analytics work ───────────
 
@@ -217,11 +225,11 @@ export async function GET(req: Request) {
     const activeListingCountPromise = listingOwnerCounts(me.id)
       .then((counts) => counts.activeCount);
     const rangeViewAggPromise = prisma.listingViewDaily.aggregate({
-      where: { sellerProfileId: sellerId, date: analyticsDateRange },
+      where: { sellerProfileId: sellerId, date: dailyRowDateRange },
       _sum: { views: true, clicks: true },
     });
     const profileViewAggPromise = prisma.sellerProfileViewDaily.aggregate({
-      where: { sellerProfileId: sellerId, date: analyticsDateRange },
+      where: { sellerProfileId: sellerId, date: dailyRowDateRange },
       _sum: { views: true },
     });
     const favoritesCountPromise = sellerFavoriteRangeCount(
@@ -240,7 +248,7 @@ export async function GET(req: Request) {
     // listing per day, which is too many to load for a long range.
     const dailyViewDataPromise = prisma.listingViewDaily.groupBy({
       by: ["date"],
-      where: { sellerProfileId: sellerId, date: analyticsDateRange },
+      where: { sellerProfileId: sellerId, date: dailyRowDateRange },
       _sum: { views: true, clicks: true },
     });
     const chartOrderRowsPromise = readSellerOrderAnalyticsBuckets({
@@ -473,10 +481,12 @@ export async function GET(req: Request) {
       .map(([k]) => k);
 
     const humanFailures: Record<string, string> = {
-      ratingMet: `Average rating < 4.5 (currently ${metrics.averageRating.toFixed(1)})`,
+      // Rounded down, as Verification does, so a failing value never reads
+      // as the threshold it missed.
+      ratingMet: `Average rating < 4.5 (currently ${floorMetric(metrics.averageRating).toFixed(1)})`,
       reviewsMet: `Reviews < 25 (currently ${metrics.reviewCount})`,
-      shippingMet: `On-time shipping < 95% (currently ${(metrics.onTimeShippingRate * 100).toFixed(1)}%)`,
-      responseMet: `Response rate < 90% (currently ${(metrics.responseRate * 100).toFixed(1)}%)`,
+      shippingMet: `On-time shipping < 95% (currently ${floorMetric(metrics.onTimeShippingRate * 100).toFixed(1)}%)`,
+      responseMet: `Response rate < 90% (currently ${floorMetric(metrics.responseRate * 100).toFixed(1)}%)`,
       ageMet: `Account age < 180 days (currently ${metrics.accountAgeDays} days)`,
       salesMet: `Sales < $1,000 (currently ${formatCurrencyCents(metrics.totalSalesCents)})`,
       casesMet: `Open cases: ${metrics.activeCaseCount}`,

@@ -4,9 +4,10 @@ import { useEffect, useRef, useState, useMemo } from "react";
 import * as maplibregl from "@/lib/maplibreClient";
 import SellerLocationSearch from "@/components/SellerLocationSearch";
 import MapFallback from "@/components/MapFallback";
-import { maplibreSupported } from "@/lib/mapSupport";
+import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { sellerLocationPoint } from "@/lib/sellerShopSettingsInput";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 
 const DEFAULT_MAP_CENTER: [number, number] = [30.2672, -97.7431];
 
@@ -45,8 +46,10 @@ export default function LocationPicker({
   const [mapUnavailable, setMapUnavailable] = useState(false);
   const meters = miles > 0 ? Math.round(miles * 1609.34) : 0;
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const [mapVersion, setMapVersion] = useState(0);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const onLocationChangeRef = useRef(onLocationChange);
 
@@ -82,7 +85,11 @@ export default function LocationPicker({
     }
 
     paintGrainlineMapColors(map);
+
+    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
     mapRef.current = map;
+    // A new map has no radius circle yet; let the circle effect draw it.
+    setMapVersion((version) => version + 1);
     map.addControl(new maplibregl.NavigationControl(), "top-right");
 
     const marker = new maplibregl.Marker({ color: "#1C1C1A", draggable: true })
@@ -99,6 +106,7 @@ export default function LocationPicker({
       const lngLat = marker.getLngLat();
       setPos([lngLat.lat, lngLat.lng]);
       onLocationChangeRef.current?.(lngLat.lat, lngLat.lng);
+      notifyFormDraftChange(rootRef.current);
       map.panTo([lngLat.lng, lngLat.lat]);
     });
 
@@ -107,6 +115,7 @@ export default function LocationPicker({
       marker.setLngLat([lng, lat]);
       setPos([lat, lng]);
       onLocationChangeRef.current?.(lat, lng);
+      notifyFormDraftChange(rootRef.current);
       map.panTo([lng, lat]);
     });
 
@@ -175,14 +184,15 @@ export default function LocationPicker({
         ? "none"
         : "";
     }
-  }, [meters, pos]);
+  }, [meters, pos, mapVersion]);
 
   return (
-    <div className="space-y-2">
+    <div ref={rootRef} className="space-y-2">
       <SellerLocationSearch
         onSelect={(location) => {
           setPos([location.lat, location.lng]);
           onLocationChange?.(location.lat, location.lng);
+          notifyFormDraftChange(rootRef.current);
           if (mapRef.current) mapRef.current.panTo([location.lng, location.lat]);
           if (markerRef.current) markerRef.current.setLngLat([location.lng, location.lat]);
         }}
@@ -227,7 +237,7 @@ export default function LocationPicker({
               setMiles(v);
               onMilesChange?.(v);
             }}
-            className="w-full disabled:cursor-not-allowed disabled:opacity-40"
+            className="w-full accent-[#2C1F1A] disabled:cursor-not-allowed disabled:opacity-40"
           />
           <div className="text-xs mt-1">
             {pos === null

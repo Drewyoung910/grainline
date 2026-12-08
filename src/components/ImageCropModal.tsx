@@ -38,6 +38,27 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
     setMounted(true);
   }, []);
 
+  // When the window is resized or the phone rotates, the frame changes size.
+  // Re-render so the preview uses the new scale, and scale the drag offset
+  // with it, so the saved crop is the one on screen.
+  const [, setFrameWidth] = React.useState(0);
+  React.useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || typeof ResizeObserver === "undefined") return;
+    let lastWidth = frame.getBoundingClientRect().width;
+    setFrameWidth(lastWidth);
+    const observer = new ResizeObserver(() => {
+      const width = frame.getBoundingClientRect().width;
+      if (width <= 0 || Math.abs(width - lastWidth) < 0.5) return;
+      const ratio = width / lastWidth;
+      lastWidth = width;
+      setOffset((current) => ({ x: current.x * ratio, y: current.y * ratio }));
+      setFrameWidth(width);
+    });
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [mounted]);
+
   React.useEffect(() => {
     const url = URL.createObjectURL(file);
     setNaturalSize({ width: 0, height: 0 });
@@ -51,6 +72,9 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
   }, [file]);
 
   function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    // The crop is already drawn once "Use this crop" is pressed; moving it
+    // after that would change the preview but not the uploaded photo.
+    if (processing) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragStart({ pointerId: event.pointerId, x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y });
   }
@@ -157,6 +181,24 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
             maxHeight: "60dvh",
             width: `min(100%, ${aspect * 60}dvh)`,
           }}
+          // Arrow keys move the crop, so it can be framed without dragging.
+          tabIndex={0}
+          role="group"
+          aria-label="Crop area. Use the arrow keys to move the photo."
+          onKeyDown={(event) => {
+            if (processing) return;
+            const step = event.shiftKey ? 40 : 10;
+            const moves: Record<string, [number, number]> = {
+              ArrowLeft: [step, 0],
+              ArrowRight: [-step, 0],
+              ArrowUp: [0, step],
+              ArrowDown: [0, -step],
+            };
+            const move = moves[event.key];
+            if (!move) return;
+            event.preventDefault();
+            setOffset((current) => clampOffset({ x: current.x + move[0], y: current.y + move[1] }));
+          }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -197,7 +239,8 @@ export default function ImageCropModal({ file, aspect = 1, onCancel, onConfirm }
           step="0.05"
           value={zoom}
           onChange={(event) => handleZoomChange(Number(event.target.value))}
-          className="mt-2 w-full accent-[#2C1F1A]"
+          disabled={processing}
+          className="mt-2 w-full accent-[#2C1F1A] disabled:opacity-50"
         />
 
         {error && <p className="mt-3 text-sm text-red-600">{error}</p>}

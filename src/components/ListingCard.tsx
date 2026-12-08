@@ -41,11 +41,13 @@ type Props = {
   href?: string | null;
   // On the maker's own pages every card is theirs, so the maker row repeats.
   hideMaker?: boolean;
+  // A maker can't save their own piece, so the heart is left off.
+  hideFavorite?: boolean;
 };
 
 type PhotoState = "idle" | "pending" | "revealed";
 
-export default function ListingCard({ listing: l, initialSaved = false, href, hideMaker = false }: Props) {
+export default function ListingCard({ listing: l, initialSaved = false, href, hideMaker = false, hideFavorite = false }: Props) {
   const photoRef = useRef<HTMLDivElement>(null);
   const photoPendingRef = useRef(false);
   const [photoState, setPhotoState] = useState<PhotoState>("idle");
@@ -58,6 +60,11 @@ export default function ListingCard({ listing: l, initialSaved = false, href, hi
   const shop = l.rating;
   const location = formatCityState(l.seller.city, l.seller.state);
   const hasGuildBadge = Boolean(l.seller.guildLevel && l.seller.guildLevel !== "NONE");
+  const unavailableLabel = l.status === "SOLD"
+    ? "Sold"
+    : l.status === "SOLD_OUT" || (l.listingType === "IN_STOCK" && l.stockQuantity === 0)
+      ? "Sold out"
+      : null;
 
   // Only a photo that has not started rendering yet is hidden; it fades in
   // once it loads. Photos already painted (cached or above the fold) are
@@ -132,6 +139,12 @@ export default function ListingCard({ listing: l, initialSaved = false, href, hi
         {photoState === "pending" && (
           <span aria-hidden="true" className="card-shimmer pointer-events-none absolute inset-0" />
         )}
+        {/* Saved lists and feeds can hold pieces that are no longer for sale. */}
+        {unavailableLabel && (
+          <span className="pointer-events-none absolute left-3 top-3 z-10 rounded-full bg-white/90 px-2.5 py-1 text-xs font-medium text-neutral-800 shadow-sm">
+            {unavailableLabel}
+          </span>
+        )}
         {listingHref ? (
           <Link href={listingHref} className="block" onClick={travelToListing}>
             {photo}
@@ -140,7 +153,7 @@ export default function ListingCard({ listing: l, initialSaved = false, href, hi
           photo
         )}
         {/* Heart — top right */}
-        <FavoriteButton listingId={l.id} initialSaved={initialSaved} />
+        {!hideFavorite && <FavoriteButton listingId={l.id} initialSaved={initialSaved} />}
       </div>
 
       {/* Metadata area */}

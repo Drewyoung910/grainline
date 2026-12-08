@@ -2,6 +2,7 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import ImageRecropButton from "@/components/ImageRecropButton";
 import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
@@ -38,6 +39,15 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
     setDragEnabled(!coarsePointer && "ondragstart" in document);
   }, []);
 
+  // Photo changes come from buttons and drags, not form fields, so tell the
+  // form a draft changed (it warns before leaving and keeps the edit if a
+  // save fails).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const editPhotos: typeof setPhotos = (update) => {
+    setPhotos(update);
+    notifyFormDraftChange(rootRef.current);
+  };
+
   function handleDragStart(e: React.DragEvent, idx: number) {
     dragItem.current = idx;
     e.dataTransfer.effectAllowed = "move";
@@ -59,7 +69,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
     dragOverItem.current = null;
     if (from === null || to === null || from === to) return;
 
-    setPhotos((prev) => {
+    editPhotos((prev) => {
       const next = [...prev];
       const [dragged] = next.splice(from, 1);
       next.splice(to, 0, dragged);
@@ -69,7 +79,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
 
   const moveUp = useCallback((index: number) => {
     if (index <= 0) return;
-    setPhotos((prev) => {
+    editPhotos((prev) => {
       const next = [...prev];
       [next[index - 1], next[index]] = [next[index], next[index - 1]];
       return next;
@@ -77,7 +87,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
   }, []);
 
   const moveDown = useCallback((index: number) => {
-    setPhotos((prev) => {
+    editPhotos((prev) => {
       if (index >= prev.length - 1) return prev;
       const next = [...prev];
       [next[index], next[index + 1]] = [next[index + 1], next[index]];
@@ -86,18 +96,18 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
   }, []);
 
   const remove = useCallback((index: number) => {
-    setPhotos((prev) => prev.filter((_, i) => i !== index));
+    editPhotos((prev) => prev.filter((_, i) => i !== index));
   }, []);
 
   const updateAltText = useCallback((index: number, text: string) => {
-    setPhotos((prev) =>
+    editPhotos((prev) =>
       prev.map((p, i) => (i === index ? { ...p, altText: text } : p))
     );
   }, []);
 
   const makeCover = useCallback((index: number) => {
     if (index <= 0) return;
-    setPhotos((prev) => {
+    editPhotos((prev) => {
       const next = [...prev];
       const [moved] = next.splice(index, 1);
       next.unshift(moved);
@@ -106,11 +116,11 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
   }, []);
 
   const replacePhoto = useCallback((index: number, url: string) => {
-    setPhotos((prev) => prev.map((photo, i) => i === index ? { ...photo, url } : photo));
+    editPhotos((prev) => prev.map((photo, i) => i === index ? { ...photo, url } : photo));
   }, []);
 
   return (
-    <div className="space-y-3">
+    <div ref={rootRef} className="space-y-3">
       {photos.length < max && (
         <UploadButton
           endpoint="listingImage"
@@ -130,7 +140,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
               originalUrl: url, // upload IS the original (no crop applied yet)
               altText: "",
             }));
-            setPhotos((prev) =>
+            editPhotos((prev) =>
               [...prev, ...newPhotos].slice(0, max)
             );
           }}
@@ -140,7 +150,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
 
       <p className="text-xs text-neutral-500">
         Upload up to {max} photos (12MB each). First photo is the cover.
-        Cards crop to a 4:5 portrait — center your subject. Use Re-crop later if you want to control the framing.
+        Cards crop to a 4:5 portrait, so center your subject. Use Re-crop later if you want to control the framing.
       </p>
 
       {/* Hidden inputs for form submission */}
@@ -281,7 +291,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="photo-alt-dialog-title" className="text-sm font-semibold text-neutral-800">
-              Alt text — Photo {altModalIdx + 1}
+              Alt text for photo {altModalIdx + 1}
             </h3>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img

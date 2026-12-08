@@ -3,7 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { ChevronDown } from "@/components/icons";
+import { ChevronDown, CustomWork, X } from "@/components/icons";
 import {
   CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH,
   hasUsefulCustomOrderDescription,
@@ -23,8 +23,9 @@ type Props = {
   sellerName: string;
   listingId?: string;
   listingTitle?: string;
-  triggerLabel?: string;
+  triggerLabel?: React.ReactNode;
   triggerClassName?: string;
+  triggerAriaLabel?: string;
 };
 
 export default function CustomOrderRequestForm({
@@ -34,6 +35,7 @@ export default function CustomOrderRequestForm({
   listingTitle,
   triggerLabel,
   triggerClassName,
+  triggerAriaLabel,
 }: Props) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -53,6 +55,7 @@ export default function CustomOrderRequestForm({
   const budgetId = React.useId();
   const timelineId = React.useId();
   const pendingStatusId = React.useId();
+  const dirtyRef = React.useRef(false);
   const errorId = React.useId();
   const successHeadingId = React.useId();
 
@@ -101,6 +104,7 @@ export default function CustomOrderRequestForm({
       }
       const data = await res.json();
       setConversationId((data as { conversationId?: string }).conversationId ?? null);
+      dirtyRef.current = false;
       setSuccess(true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to send request");
@@ -112,6 +116,11 @@ export default function CustomOrderRequestForm({
 
   function handleClose() {
     if (submittingRef.current || submitting) return;
+    // Escape, the backdrop, X and Cancel all land here. A typed but unsent
+    // request is easy to lose by accident, so ask first (as the Commission
+    // dialog does). Nothing is left to lose after a successful send.
+    if (!success && dirtyRef.current && !window.confirm("Discard this request? What you typed won't be saved.")) return;
+    dirtyRef.current = false;
     setOpen(false);
     setSuccess(false);
     setConversationId(null);
@@ -130,6 +139,7 @@ export default function CustomOrderRequestForm({
       <button
         type="button"
         onClick={() => setOpen(true)}
+        aria-label={triggerAriaLabel}
         className={
           triggerClassName ??
           "inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
@@ -151,19 +161,22 @@ export default function CustomOrderRequestForm({
             aria-modal="true"
             aria-labelledby={dialogTitleId}
             tabIndex={-1}
-            className="modal-card modal-card-in flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-[#F7F5F0]"
+            className="modal-card modal-card-in flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white"
           >
-            <div className="flex shrink-0 items-center justify-between px-5 py-3 border-b border-stone-200/60 bg-[#EFEAE0]">
-              <h2 id={dialogTitleId} className="text-base font-semibold">Request a Custom Piece</h2>
+            <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-2 pt-5">
+              <div className="min-w-0">
+                <h2 id={dialogTitleId} className="font-display text-2xl leading-tight text-neutral-900">Request a custom piece</h2>
+                <p className="mt-1 truncate text-sm text-neutral-500">From {sellerName}</p>
+              </div>
               <button
                 type="button"
                 onClick={handleClose}
                 disabled={submitting}
-                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-xl leading-none text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
+                className="-mr-1.5 -mt-1 inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-[#F3EFE7] hover:text-neutral-900"
                 aria-label={submitting ? "Sending request; close unavailable" : "Close custom order request"}
                 aria-describedby={submitting ? pendingStatusId : undefined}
               >
-                ×
+                <X size={18} />
               </button>
             </div>
 
@@ -173,7 +186,7 @@ export default function CustomOrderRequestForm({
                 aria-live="polite"
                 aria-atomic="true"
                 aria-labelledby={successHeadingId}
-                className="scrollbar-hidden space-y-3 overflow-y-auto p-5 text-center"
+                className="scrollbar-hidden space-y-3 overflow-y-auto px-5 pb-6 pt-3 text-center"
               >
                 <h3
                   ref={successHeadingRef}
@@ -181,7 +194,7 @@ export default function CustomOrderRequestForm({
                   tabIndex={-1}
                   className="text-base font-semibold"
                 >
-                  Request sent!
+                  Request sent
                 </h3>
                 <p className="text-sm text-neutral-600">
                   Your custom order request has been sent to {sellerName}. Check your messages for their reply.
@@ -208,21 +221,25 @@ export default function CustomOrderRequestForm({
             ) : (
               <form
                 onSubmit={handleSubmit}
+                onInput={() => { dirtyRef.current = true; }}
+                onChange={() => { dirtyRef.current = true; }}
                 aria-busy={submitting}
                 aria-describedby={error ? errorId : undefined}
                 className="flex min-h-0 flex-1 flex-col"
               >
-                <div className="scrollbar-hidden min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+                <div className="scrollbar-hidden min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-4 pt-3">
                   {listingTitle && (
-                    <div className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                      Requesting something similar to:{" "}
-                      <span className="font-medium">{listingTitle}</span>
+                    <div className="flex items-center gap-2 rounded-xl bg-[#F7F5F0] px-3 py-2.5 text-[13px] text-neutral-700 ring-1 ring-stone-200/70">
+                      <CustomWork size={15} className="shrink-0 text-[#2C1F1A]" />
+                      <span className="min-w-0 truncate">
+                        Something like <span className="font-medium text-neutral-900">{listingTitle}</span>
+                      </span>
                     </div>
                   )}
 
                   <div>
-                    <label htmlFor={descriptionId} className="block text-xs font-medium text-neutral-700 mb-1">
-                      What would you like made? <span className="text-red-500">*</span>
+                    <label htmlFor={descriptionId} className="mb-1.5 block text-sm font-medium text-neutral-800">
+                      What would you like made?
                     </label>
                     <textarea
                       id={descriptionId}
@@ -234,16 +251,21 @@ export default function CustomOrderRequestForm({
                       maxLength={500}
                       aria-describedby={descriptionHelpId}
                       rows={3}
-                      placeholder="Describe what you'd like — wood type, style, purpose…"
-                      className="w-full resize-none rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+                      placeholder="Wood type, style, where it will live, anything that matters to you"
+                      className="w-full resize-none rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-[15px]"
                     />
-                    <p id={descriptionHelpId} className="mt-1 text-[11px] text-neutral-500">
-                      {description.trim().length}/500 characters · {CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH} minimum
+                    <p id={descriptionHelpId} className="mt-1.5 flex justify-between gap-3 text-xs text-neutral-500" aria-live="polite">
+                      <span>
+                        {description.trim().length < CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH
+                          ? `At least ${CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH} characters so the maker has enough to go on`
+                          : "Looks good"}
+                      </span>
+                      <span className="tabular-nums">{description.trim().length}/500</span>
                     </p>
                   </div>
 
                   <div>
-                    <label htmlFor={dimensionsId} className="block text-xs font-medium text-neutral-700 mb-1">
+                    <label htmlFor={dimensionsId} className="mb-1.5 block text-sm font-medium text-neutral-800">
                       Dimensions or size
                     </label>
                     <input
@@ -252,13 +274,13 @@ export default function CustomOrderRequestForm({
                       type="text"
                       maxLength={200}
                       placeholder='e.g. 24" × 12" × 30"'
-                      className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+                      className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-[15px]"
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-3">
                     <div>
-                      <label htmlFor={budgetId} className="block text-xs font-medium text-neutral-700 mb-1">Budget USD</label>
+                      <label htmlFor={budgetId} className="mb-1.5 block text-sm font-medium text-neutral-800">Budget (USD)</label>
                       <input
                         id={budgetId}
                         name="budget"
@@ -266,16 +288,16 @@ export default function CustomOrderRequestForm({
                         inputMode="decimal"
                         pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"}
                         placeholder="e.g. 250"
-                        className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+                        className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-[15px]"
                       />
                     </div>
                     <div>
-                      <label htmlFor={timelineId} className="block text-xs font-medium text-neutral-700 mb-1">Timeline</label>
+                      <label htmlFor={timelineId} className="mb-1.5 block text-sm font-medium text-neutral-800">Timeline</label>
                       <div className="relative">
                         <select
                           id={timelineId}
                           name="timeline"
-                          className="w-full appearance-none rounded-md border border-neutral-200 bg-white py-2 pl-3 pr-9 text-sm"
+                          className="w-full appearance-none rounded-xl border border-neutral-200 bg-white py-2.5 pl-3.5 pr-9 text-[15px]"
                         >
                           {TIMELINE_OPTIONS.map((o) => (
                             <option key={o.value} value={o.value}>
@@ -304,7 +326,7 @@ export default function CustomOrderRequestForm({
                   )}
                 </div>
 
-                <div className="shrink-0 flex gap-2 border-t border-stone-200/60 bg-[#EFEAE0] px-5 py-3">
+                <div className="flex shrink-0 flex-row-reverse gap-2 border-t border-stone-200/70 px-5 py-3.5">
                   <button
                     type="submit"
                     disabled={submitting || !hasUsefulCustomOrderDescription(description)}

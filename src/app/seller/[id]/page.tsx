@@ -17,7 +17,7 @@ import {
 import CustomOrderRequestForm from "@/components/CustomOrderRequestForm";
 import ClickTracker from "@/components/ClickTracker";
 import { BLOG_TYPE_LABELS, BLOG_TYPE_COLORS } from "@/lib/blog";
-import { ChevronRight, Instagram, Facebook, Pinterest, TikTok, Globe, Wrench, MapPin } from "@/components/icons";
+import { ChevronRight, Instagram, Facebook, Pinterest, TikTok, Globe, CustomWork, MapPin } from "@/components/icons";
 import GuildBadge from "@/components/GuildBadge";
 import FoundingMakerBadge from "@/components/FoundingMakerBadge";
 import FollowButton from "@/components/FollowButton";
@@ -107,7 +107,7 @@ export async function generateMetadata({
   if (!seller) return {};
 
   const name = seller.displayName ?? "Maker";
-  const title = `${name} — Handmade Woodworking on Grainline`;
+  const title = `${name} | Handmade Woodworking on Grainline`;
   const description =
     (seller.bio ? truncateText(seller.bio, 160) : null) ||
     seller.tagline ||
@@ -371,7 +371,7 @@ async function SellerPublicContent({
           {seller.vacationMessage && (
             <p className="text-amber-800 text-sm mt-0.5">{seller.vacationMessage}</p>
           )}
-          <Link href="/browse" className="group mt-2 inline-flex items-center gap-1 text-sm text-amber-900 underline hover:text-amber-700">
+          <Link href="/browse" className="group mt-2 inline-flex items-center gap-1 text-sm text-amber-900 underline hover:text-amber-950">
             Browse other makers
             <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
@@ -485,13 +485,15 @@ async function SellerPublicContent({
                   variant="cream"
                 />
                 <Link
-                  href={meId ? `/messages/new?to=${sellerUserId}` : `/sign-in?redirect_url=${encodeURIComponent(publicSellerPath(seller.id, seller.displayName))}`}
+                  href={meId ? `/messages/new?to=${sellerUserId}` : `/sign-in?redirect_url=${encodeURIComponent(`/messages/new?to=${sellerUserId}`)}`}
                   rel="nofollow"
                   className="btn btn-sm btn-secondary"
                 >
                   Message Maker
                 </Link>
-                {seller.acceptsCustomOrders && (
+                {/* The request route refuses makers on vacation or not taking
+                    orders, so don't invite one. The banners above say why. */}
+                {seller.acceptsCustomOrders && !seller.vacationMode && seller.acceptingNewOrders !== false && (
                   meId ? (
                     <CustomOrderRequestForm
                       sellerUserId={sellerUserId}
@@ -505,7 +507,7 @@ async function SellerPublicContent({
                       rel="nofollow"
                       className="btn btn-sm btn-secondary"
                     >
-                      <Wrench size={15} />
+                      <CustomWork size={15} />
                       Request a Custom Piece
                     </Link>
                   )
@@ -611,11 +613,13 @@ async function SellerPublicContent({
               return (
                 <section>
                   <h2 className="text-xl sm:text-2xl font-display font-semibold mb-4">Featured Work</h2>
+                  {/* The maker may feature up to six (Shop Profile); show all of
+                      them. The automatic fallback above is already three. */}
                   <ScrollFadeRow mobileOnly className="overflow-x-auto -mx-4 px-4 sm:-mx-0 sm:px-0 sm:overflow-visible">
                     <ul className="flex gap-4 pb-4 sm:grid sm:max-w-5xl sm:grid-cols-2 sm:gap-5 sm:pb-0 lg:grid-cols-3">
-                      {fallbackFeatured.slice(0, 3).map((listing) => (
+                      {fallbackFeatured.slice(0, 6).map((listing) => (
                         <ClickTracker key={listing.id} listingId={listing.id} className="w-[220px] flex-none snap-start sm:w-auto">
-                          <ListingCard listing={wrap(listing)} initialSaved={savedSet.has(listing.id)} variant="grid" hideMaker />
+                          <ListingCard listing={wrap(listing)} initialSaved={savedSet.has(listing.id)} variant="grid" hideMaker hideFavorite={isOwner} />
                         </ClickTracker>
                       ))}
                     </ul>
@@ -687,6 +691,7 @@ async function SellerPublicContent({
                         initialSaved={savedSet.has(l.id)}
                         variant="grid"
                         hideMaker
+                        hideFavorite={isOwner}
                       />
                     </ClickTracker>
                   ))}
@@ -819,7 +824,8 @@ async function SellerPublicContent({
               {sellerBlogPosts.length > 0 && (
                 <section>
                   <h2 className="text-xl sm:text-2xl font-display font-semibold mb-4">Stories from the Workshop</h2>
-                  <ul className="scrollbar-hidden flex gap-4 overflow-x-auto snap-x snap-mandatory pb-4 sm:grid sm:grid-cols-3 sm:overflow-visible sm:pb-0">
+                  <ScrollFadeRow mobileOnly className="snap-x snap-mandatory overflow-x-auto sm:overflow-visible">
+                  <ul className="flex gap-4 pb-4 sm:grid sm:grid-cols-3 sm:pb-0">
                     {sellerBlogPosts.map((p) => (
                       <li key={p.slug} className="min-w-[220px] flex-none snap-start sm:min-w-0">
                         <Link href={`/blog/${p.slug}`} className="block">
@@ -851,6 +857,7 @@ async function SellerPublicContent({
                       </li>
                     ))}
                   </ul>
+                  </ScrollFadeRow>
                 </section>
               )}
             </div>

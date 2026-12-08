@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import { getIP, rateLimitResponse, safeRateLimit, searchRatelimit } from "@/lib/ratelimit";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
+import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { sellerActorSimilarListingCandidates } from "@/lib/sellerProfileSimilarListingAccess";
 
@@ -60,6 +61,15 @@ export async function GET(
     );
     const TARGET = 12;
     const results = scored.slice(0, TARGET);
+    // Signed-in viewers get their saved state so the hearts start correct.
+    let savedIds = new Set<string>();
+    if (viewerUserId) {
+      try {
+        savedIds = await ownerFavoriteListingIds(viewerUserId, results.map((r) => r.id));
+      } catch (error) {
+        logServerError(error, { source: "listing_similar_saved_state" });
+      }
+    }
 
     return privateJson({
       listings: results.map((r) => ({
@@ -74,6 +84,7 @@ export async function GET(
         photoAltText: r.photoAltText,
         secondPhotoUrl: r.secondPhotoUrl,
         secondPhotoAltText: r.secondPhotoAltText,
+        saved: savedIds.has(r.id),
         seller: {
           id: r.sellerId,
           displayName: r.sellerDisplayName,

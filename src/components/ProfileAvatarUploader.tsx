@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ImageRecropButton from "@/components/ImageRecropButton";
 import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
 import { uploadedFileUrl } from "@/lib/uploadedFileUrl";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 
 export default function ProfileAvatarUploader({
   initialUrl,
@@ -14,6 +15,11 @@ export default function ProfileAvatarUploader({
   storageKey?: string;
 }) {
   const [url, setUrl] = useState<string | null>(initialUrl ?? null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  function updateUrl(newUrl: string | null) {
+    setUrl(newUrl);
+    notifyFormDraftChange(rootRef.current);
+  }
 
   useEffect(() => {
     if (!storageKey || initialUrl) return;
@@ -36,7 +42,7 @@ export default function ProfileAvatarUploader({
   }, [storageKey, url]);
 
   return (
-    <div className="flex items-center gap-4">
+    <div ref={rootRef} className="flex items-center gap-4">
       {url ? (
         <div className="relative h-20 w-20 shrink-0">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -65,19 +71,29 @@ export default function ProfileAvatarUploader({
           }}
           onClientUploadComplete={(files) => {
             const newUrl = uploadedFileUrl(files[0]) || null;
-            if (newUrl) setUrl(newUrl);
+            if (newUrl) updateUrl(newUrl);
           }}
           onUploadError={(e) => emitToast(e.message, "error")}
         />
         {url && (
-          <div className="mt-2">
+          <div className="mt-2 flex flex-wrap items-center gap-3">
             <ImageRecropButton
               imageUrl={url}
               endpoint="galleryImage"
               cropAspect={1}
               filename="shop-avatar.jpg"
-              onCropped={(newUrl) => setUrl(newUrl)}
+              onCropped={updateUrl}
             />
+            {/* An unsaved photo can always be taken back off. */}
+            {url !== (initialUrl ?? null) && (
+              <button
+                type="button"
+                onClick={() => updateUrl(initialUrl ?? null)}
+                className="text-xs font-medium text-neutral-600 underline-offset-4 hover:text-neutral-900 hover:underline"
+              >
+                Remove
+              </button>
+            )}
           </div>
         )}
         <p className="mt-1 text-xs text-neutral-500">

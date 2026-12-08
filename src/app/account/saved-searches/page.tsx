@@ -6,70 +6,34 @@ import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import { deleteOwnerSavedSearch, listOwnerSavedSearches } from "@/lib/savedSearchOwnerAccess";
-import { formatCurrencyCents, formatCurrencyMinorUnitAmount } from "@/lib/money";
 import { safeRateLimit, savedSearchRatelimit } from "@/lib/ratelimit";
-import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
+import { savedSearchHref, savedSearchLabel } from "@/lib/savedSearchPresentation";
+import InlineActionButton from "@/components/InlineActionButton";
 
 export const metadata: Metadata = {
   title: "Saved Searches",
   robots: { index: false, follow: false },
 };
 
-async function deleteSavedSearch(searchId: string) {
+async function deleteSavedSearch(
+  searchId: string,
+  _prevState?: unknown,
+  _formData?: FormData,
+): Promise<{ ok: boolean; error?: string }> {
   "use server";
   const { userId } = await auth();
-  if (!userId) return;
+  if (!userId) return { ok: false, error: "Sign in again to delete saved searches." };
   const { success } = await safeRateLimit(savedSearchRatelimit, `account-delete:${userId}`);
-  if (!success) return;
+  if (!success) return { ok: false, error: "You've deleted a lot of searches in the last hour. Try again later." };
   const me = await userClerkGate(prisma, userId);
-  if (!me || me.banned || me.deletedAt) return;
+  if (!me || me.banned || me.deletedAt) return { ok: false, error: "Your account can't make changes right now." };
   await deleteOwnerSavedSearch(me.id, searchId, prisma);
   revalidatePath("/account");
   revalidatePath("/account/saved-searches");
+  return { ok: true };
 }
 
-type SavedSearchRow = Awaited<ReturnType<typeof listOwnerSavedSearches>>[number];
-
-function savedSearchHref(search: SavedSearchRow) {
-  const params = new URLSearchParams();
-  const availability = normalizeListingAvailability(
-    search.listingType,
-    search.shipsWithinDays,
-  );
-  if (search.query) params.set("q", search.query);
-  if (search.category) params.set("category", search.category);
-  if (availability.listingType) params.set("type", availability.listingType);
-  if (availability.shipsWithinDays != null) params.set("ships", String(availability.shipsWithinDays));
-  if (search.minRating != null) params.set("rating", String(search.minRating));
-  if (search.lat != null && search.lng != null && search.radiusMiles != null) {
-    params.set("lat", String(search.lat));
-    params.set("lng", String(search.lng));
-    params.set("radius", String(search.radiusMiles));
-  }
-  if (search.sort) params.set("sort", search.sort);
-  if (search.minPrice != null) params.set("min", formatCurrencyMinorUnitAmount(search.minPrice));
-  if (search.maxPrice != null) params.set("max", formatCurrencyMinorUnitAmount(search.maxPrice));
-  for (const tag of search.tags) params.append("tag", tag);
-  return `/browse?${params.toString()}`;
-}
-
-function savedSearchLabel(search: SavedSearchRow) {
-  const parts: string[] = [];
-  const availability = normalizeListingAvailability(
-    search.listingType,
-    search.shipsWithinDays,
-  );
-  if (search.query) parts.push(`"${search.query}"`);
-  if (search.category) parts.push(search.category.charAt(0) + search.category.slice(1).toLowerCase());
-  if (availability.listingType) parts.push(availability.listingType === "IN_STOCK" ? "In stock" : "Made to order");
-  if (availability.shipsWithinDays != null) parts.push(`ships within ${availability.shipsWithinDays}d`);
-  if (search.minRating != null) parts.push(`${search.minRating} star+`);
-  if (search.minPrice != null) parts.push(`${formatCurrencyCents(search.minPrice)}+`);
-  if (search.maxPrice != null) parts.push(`up to ${formatCurrencyCents(search.maxPrice)}`);
-  if (search.lat != null && search.lng != null && search.radiusMiles != null) parts.push(`within ${search.radiusMiles} mi`);
-  if (search.tags.length > 0) parts.push(search.tags.map((tag) => `#${tag}`).join(" "));
-  return parts.length > 0 ? parts.join(" · ") : "All listings";
-}
 
 export default async function AccountSavedSearchesPage() {
   const me = await ensureUserForPage("/account/saved-searches");
@@ -77,20 +41,15 @@ export default async function AccountSavedSearchesPage() {
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display page-title text-neutral-900">Saved Searches</h1>
-          <p className="mt-1 text-sm text-neutral-500">
-            Revisit filters you saved from Browse.
-          </p>
-        </div>
-        <Link
-          href="/browse"
-          className="btn btn-primary btn-sm w-fit"
-        >
-          Browse listings
-        </Link>
-      </div>
+      <WorkspacePageHeader
+        title="Saved searches"
+        description="Revisit filters you saved from Browse."
+        actions={
+          <Link href="/browse" className="btn btn-secondary btn-sm">
+            Browse listings
+          </Link>
+        }
+      />
 
       {searches.length === 0 ? (
         <section className="card-section p-8 text-center">
@@ -120,11 +79,13 @@ export default async function AccountSavedSearchesPage() {
                     >
                       Browse
                     </Link>
-                    <form action={deleteSavedSearch.bind(null, search.id)}>
-                      <button className="btn btn-danger btn-sm">
-                        Delete
-                      </button>
-                    </form>
+                    <InlineActionButton
+                      action={deleteSavedSearch.bind(null, search.id)}
+                      className="btn btn-danger btn-sm"
+                      pendingLabel="Deleting…"
+                    >
+                      Delete
+                    </InlineActionButton>
                   </div>
                 </div>
               </li>

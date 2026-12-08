@@ -1,5 +1,6 @@
 // src/app/dashboard/sales/page.tsx
 import Link from "next/link";
+import { RememberListUrl } from "@/components/ListBackLink";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -31,6 +32,7 @@ import {
 import { sellerOwnerPrivateState } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import { ChevronRight } from "@/components/icons";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -167,13 +169,11 @@ async function SalesContent({
 
   return (
     <main className="mx-auto max-w-7xl p-8 space-y-6">
-      <header>
-        <h1 className="font-display page-title">Orders</h1>
-        <p className="text-sm text-neutral-600">Orders containing your listings.</p>
-      </header>
+      <RememberListUrl listPath="/dashboard/sales" />
+      <WorkspacePageHeader title="Orders" description="Orders containing your listings." />
 
       {total === 0 ? (
-        <div className="card-section p-8 text-neutral-600">No orders yet — your first sale is right around the corner</div>
+        <div className="card-section p-8 text-neutral-600">No orders yet. Your first sale is right around the corner.</div>
       ) : (
         <>
           <ul className="space-y-4">

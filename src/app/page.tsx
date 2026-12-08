@@ -182,7 +182,7 @@ const CATEGORIES = [
   { key: "STORAGE",   label: "Gifts",         Icon: Gift      },
 ];
 
-const HOME_LISTING_ROW_SIZE = 8;
+const HOME_LISTING_ROW_SIZE = 12;
 
 export default async function HomePage() {
   const { userId } = await auth();
@@ -208,7 +208,7 @@ export default async function HomePage() {
         ...(blockedSellerIds.length > 0 ? { sellerId: { notIn: blockedSellerIds } } : {}),
       }),
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 12,
+      take: 18,
       select: homeListingCardSelect,
     }).then(async (results) => {
       if (results.length >= 12) return results;
@@ -218,7 +218,7 @@ export default async function HomePage() {
           ...(blockedSellerIds.length > 0 ? { sellerId: { notIn: blockedSellerIds } } : {}),
         }),
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: 12,
+        take: 18,
         select: homeListingCardSelect,
       });
     }),
@@ -228,7 +228,7 @@ export default async function HomePage() {
         ...(blockedSellerIds.length > 0 ? { sellerId: { notIn: blockedSellerIds } } : {}),
       }),
       orderBy: [{ qualityScore: "desc" }, { createdAt: "desc" }, { id: "desc" }],
-      take: 12,
+      take: 18,
       select: homeListingCardSelect,
     }),
     sellerPublicMapPoints(meDbId, 200),
@@ -571,7 +571,7 @@ export default async function HomePage() {
           <ScrollSection>
             <div data-home-top-picks className="mb-4 flex items-center justify-between">
               <h2 className="font-display text-2xl font-semibold sm:text-3xl">Top Picks</h2>
-              <Link href="/browse?sort=popular" className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline">
+              <Link href="/browse?sort=popular" className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-[#2C1F1A] hover:underline">
                 View more
                 <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>
@@ -652,7 +652,7 @@ export default async function HomePage() {
         <ScrollSection>
           <div data-home-new-arrivals className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-2xl font-semibold sm:text-3xl">New Arrivals</h2>
-            <Link href="/browse?sort=newest" className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline">
+            <Link href="/browse?sort=newest" className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-[#2C1F1A] hover:underline">
               View more
               <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>
@@ -660,7 +660,7 @@ export default async function HomePage() {
 
           {newArrivals.length === 0 ? (
             <div className="card-section p-6 text-neutral-600">
-              Nothing listed yet — check back soon.
+              Nothing listed yet. Check back soon.
             </div>
           ) : (
             <ScrollFadeRow className="overflow-x-auto -mx-4 px-4 sm:-mx-0 sm:px-0">
@@ -821,7 +821,7 @@ export default async function HomePage() {
                         className="h-10 w-10 rounded-full object-cover"
                       />
                     ) : (
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-200 text-sm font-bold text-amber-800">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EFEAE0] text-sm font-semibold text-neutral-700">
                         {avatarInitial(spotlight.displayName, "M")}
                       </div>
                     )}
@@ -883,7 +883,7 @@ export default async function HomePage() {
                   <div className="mb-6 flex flex-wrap items-center gap-2.5">
                     <Link
                       href={publicSellerPath(spotlight.id, spotlight.displayName)}
-                      className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-900 underline-offset-4 transition-colors hover:text-amber-800 hover:underline"
+                      className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-900 underline-offset-4 transition-colors hover:text-[#2C1F1A] hover:underline"
                     >
                       Visit the Workshop
                       <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
@@ -939,7 +939,7 @@ export default async function HomePage() {
                         className="h-10 w-10 rounded-full object-cover"
                       />
                     ) : (
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-200 text-sm font-bold text-amber-800">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EFEAE0] text-sm font-semibold text-neutral-700">
                         {avatarInitial(also.displayName, "M")}
                       </div>
                     )}
@@ -981,7 +981,7 @@ export default async function HomePage() {
                       )}
                       <Link
                         href={publicSellerPath(also.id, also.displayName)}
-                        className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline"
+                        className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-[#2C1F1A] hover:underline"
                       >
                         Visit shop
                         <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
@@ -999,7 +999,7 @@ export default async function HomePage() {
           <ScrollSection>
             <div data-home-blog className="mb-5 flex items-center justify-between">
               <h2 className="font-display text-2xl font-semibold sm:text-3xl">From the Blog</h2>
-              <Link href="/blog" className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-amber-800 hover:underline">
+              <Link href="/blog" className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 transition-colors hover:text-[#2C1F1A] hover:underline">
                 Read more stories
                 <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </Link>

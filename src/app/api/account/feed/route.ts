@@ -253,5 +253,10 @@ export async function GET(req: NextRequest) {
   const pageItems = merged.slice(0, limit);
   const nextCursor = hasMore && pageItems.length > 0 ? buildAccountFeedCursor(pageItems[pageItems.length - 1]) : null;
 
-  return privateJson({ items: pageItems, nextCursor, hasMore });
+  // Following someone with nothing new in the last 90 days is a different
+  // situation from following no one: say so instead of "follow some makers".
+  const message = !parsedCursor && pageItems.length === 0
+    ? "The makers you follow haven't posted anything new in the last 90 days. New listings, stories and shop updates will show up here."
+    : undefined;
+  return privateJson({ items: pageItems, nextCursor, hasMore, ...(message ? { message } : {}) });
 }

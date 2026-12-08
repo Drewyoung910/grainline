@@ -1,8 +1,10 @@
 "use client";
 
 import * as React from "react";
+import { calendarDaysBetween } from "@/lib/inboxTime";
 import Link from "next/link";
-import { MessageCircle, Logs } from "@/components/icons";
+import { MessageCircle, CustomWork } from "@/components/icons";
+import { avatarInitials } from "@/lib/avatarInitials";
 import {
   parseCommissionInterestMessageBody,
   parseCustomOrderLinkMessageBody,
@@ -41,14 +43,41 @@ type OtherUser = {
 
 type ClientMessageCursor = { createdAtMs: number; id: string };
 
-const messageTimestampFormatter = new Intl.DateTimeFormat("en-US", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+const SERVER_TIME_ZONE = "America/Chicago";
 
-function formatMessageTimestamp(value: string | Date): string {
+function validDate(value: string | Date): Date | null {
   const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? messageTimestampFormatter.format(date) : "";
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
+function formatMessageTime(value: string | Date, timeZone: string | undefined): string {
+  const date = validDate(value);
+  return date ? date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone }) : "";
+}
+
+function dayKey(value: string | Date, timeZone: string | undefined): string {
+  const date = validDate(value);
+  return date ? date.toLocaleDateString("en-CA", { timeZone }) : "";
+}
+
+function formatDayLabel(value: string | Date, timeZone: string | undefined): string {
+  const date = validDate(value);
+  if (!date) return "";
+  const key = dayKey(date, timeZone);
+  const now = new Date();
+  if (key === dayKey(now, timeZone)) return "Today";
+  // Whole calendar days, so a daylight-saving day can't shift "Yesterday".
+  if (calendarDaysBetween(date, now, timeZone) === 1) return "Yesterday";
+  const sameYear = date.toLocaleDateString("en-US", { year: "numeric", timeZone }) === now.toLocaleDateString("en-US", { year: "numeric", timeZone });
+  return date.toLocaleDateString("en-US", sameYear
+    ? { weekday: "short", month: "short", day: "numeric", timeZone }
+    : { month: "short", day: "numeric", year: "numeric", timeZone });
+}
+
+const subscribeNoop = () => () => {};
+// False while hydrating (server markup), true afterwards.
+function useHydrated() {
+  return React.useSyncExternalStore(subscribeNoop, () => true, () => false);
 }
 
 function compareMessages(left: Msg, right: Msg) {
@@ -110,6 +139,35 @@ function PdfChip({ url, name }: { url: string; name?: string | null }) {
   );
 }
 
+function ThreadCard({ label, aside, children }: { label: string; aside?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-2.5 overflow-hidden break-words rounded-2xl bg-[#FBFAF7] p-4 text-left ring-1 ring-stone-200/90">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.1em] text-neutral-500">
+          <CustomWork size={14} className="text-[#2C1F1A]" />
+          {label}
+        </div>
+        {aside}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function CardDetails({ rows }: { rows: ReadonlyArray<[string, React.ReactNode]> }) {
+  if (rows.length === 0) return null;
+  return (
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px]">
+      {rows.map(([term, value]) => (
+        <React.Fragment key={term}>
+          <dt className="text-neutral-500">{term}</dt>
+          <dd className="text-neutral-800">{value}</dd>
+        </React.Fragment>
+      ))}
+    </dl>
+  );
+}
+
 function ReviewAuthorLabel({
   presentation,
 }: {
@@ -153,6 +211,7 @@ export default function ThreadMessages({
   const [msgs, setMsgs] = React.useState<Msg[]>(initial || []);
   const [streamError, setStreamError] = React.useState<string | null>(null);
   const [hasMoreBefore, setHasMoreBefore] = React.useState(initialHasMoreBefore);
+  const [earlierFailed, setEarlierFailed] = React.useState(false);
   const [loadingEarlier, setLoadingEarlier] = React.useState(false);
   const boxRef = React.useRef<HTMLDivElement | null>(null);
   const lastCursorRef = React.useRef<ClientMessageCursor | null>(
@@ -284,7 +343,24 @@ export default function ThreadMessages({
     };
   }, []);
 
+  // Earlier history belongs to the conversation that asked for it; switching
+  // threads cancels it so it can't land in the new one.
+  const earlierAbortRef = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => earlierAbortRef.current?.abort(), []);
+  const pendingAnchorRef = React.useRef<{ id: string; offset: number } | null>(null);
+  React.useLayoutEffect(() => {
+    const pending = pendingAnchorRef.current;
+    const box = boxRef.current;
+    if (!pending || !box) return;
+    const anchor = box.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(pending.id)}"]`);
+    if (!anchor) return;
+    pendingAnchorRef.current = null;
+    box.scrollTop += anchor.getBoundingClientRect().top - box.getBoundingClientRect().top - pending.offset;
+  }, [msgs]);
   React.useEffect(() => {
+    earlierAbortRef.current?.abort();
+    earlierAbortRef.current = null;
+    setLoadingEarlier(false);
     setMsgs(initial || []);
     lastCursorRef.current = cursorForMessage(initial?.[initial.length - 1]);
     setHasMoreBefore(initialHasMoreBefore);
@@ -296,26 +372,48 @@ export default function ThreadMessages({
     const cursor = cursorForMessage(msgs[0]);
     if (!cursor) return;
 
+    earlierAbortRef.current?.abort();
+    const controller = new AbortController();
+    earlierAbortRef.current = controller;
     setLoadingEarlier(true);
-    const box = boxRef.current;
-    const previousHeight = box?.scrollHeight ?? 0;
+    setEarlierFailed(false);
     try {
       const url = new URL(`/api/messages/${convoId}/list`, window.location.origin);
       appendCursorParams(url, cursor, "before");
-      const response = await fetch(url.toString(), { cache: "no-store" });
-      if (!response.ok) return;
+      const response = await fetch(url.toString(), { cache: "no-store", signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (!response.ok) {
+        setEarlierFailed(true);
+        return;
+      }
       const data = await response.json();
+      if (controller.signal.aborted) return;
       const earlier: Msg[] = Array.isArray(data?.messages) ? data.messages : [];
       setHasMoreBefore(data?.hasMoreBefore === true);
       if (earlier.length) {
+        // Keep the message at the top of the view where it is. Measuring the
+        // whole list's growth would also count a live message that arrived at
+        // the bottom meanwhile, and push the reader down by its height. The
+        // correction runs after the rows commit (layout effect below).
+        const box = boxRef.current;
+        const anchorId = msgs[0].id;
+        const anchor = box?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(anchorId)}"]`) ?? null;
+        if (anchor && box) {
+          pendingAnchorRef.current = {
+            id: anchorId,
+            offset: anchor.getBoundingClientRect().top - box.getBoundingClientRect().top,
+          };
+        }
         setMsgs((current) => mergeThreadMessages(current, earlier));
-        requestAnimationFrame(() => {
-          const currentBox = boxRef.current;
-          if (currentBox) currentBox.scrollTop += currentBox.scrollHeight - previousHeight;
-        });
       }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setEarlierFailed(true);
     } finally {
-      setLoadingEarlier(false);
+      if (earlierAbortRef.current === controller) {
+        earlierAbortRef.current = null;
+        setLoadingEarlier(false);
+      }
     }
   };
 
@@ -422,6 +520,16 @@ export default function ThreadMessages({
           const messages = parseThreadMessagesEvent(ev.data);
           if (messages) apply(messages);
         };
+        // The server reports when it can't read new messages for a while,
+        // and when it can again.
+        es.addEventListener("degraded", () => {
+          if (closed || eventSource !== es) return;
+          setStreamError("New messages may be delayed. They'll appear when the connection recovers, or refresh the page.");
+        });
+        es.addEventListener("recovered", () => {
+          if (closed || eventSource !== es) return;
+          setStreamError(null);
+        });
         es.addEventListener("reconnect", () => {
           if (closed || eventSource !== es) return;
           es.close();
@@ -492,11 +600,13 @@ export default function ThreadMessages({
   }, [msgs]);
 
   const otherAvatar = otherUser?.avatarImageUrl ?? otherUser?.imageUrl ?? null;
+  const hydrated = useHydrated();
+  const timeZone = hydrated ? undefined : SERVER_TIME_ZONE;
 
   return (
     <div
       ref={boxRef}
-      className="min-h-0 w-full min-w-0 max-w-full flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-8 md:rounded-2xl md:border md:border-stone-200/60 md:bg-[#F3EEE5]/45 md:p-5 md:shadow-[inset_0_1px_0_rgba(255,255,255,0.55)]"
+      className="min-h-0 w-full min-w-0 max-w-full flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-4 pt-3 sm:px-6"
       style={boxHeight ? { height: boxHeight } : undefined}
     >
       {streamError && (
@@ -510,9 +620,9 @@ export default function ThreadMessages({
             type="button"
             onClick={loadEarlier}
             disabled={loadingEarlier}
-            className="min-h-[36px] rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
+            className="btn btn-sm btn-secondary"
           >
-            {loadingEarlier ? "Loading earlier messages…" : "Load earlier messages"}
+            {loadingEarlier ? "Loading earlier messages…" : earlierFailed ? "Couldn't load. Try again" : "Load earlier messages"}
           </button>
         </div>
       )}
@@ -529,8 +639,18 @@ export default function ThreadMessages({
           </p>
         </div>
       )}
-      <ul className="min-w-0 space-y-1.5 pb-4">
-        {msgs.map((m) => {
+      <ul className="min-w-0 space-y-1.5 pb-2">
+        {msgs.map((m, index) => {
+          const previous = index > 0 ? msgs[index - 1] : null;
+          const dayDivider = !previous || dayKey(previous.createdAt, timeZone) !== dayKey(m.createdAt, timeZone)
+            ? (
+              <li key={`day-${m.id}`} role="presentation" className="flex justify-center pb-2 pt-3">
+                <span className="rounded-full bg-[#F3EFE7] px-3 py-1 text-[11px] font-medium text-neutral-600">
+                  {formatDayLabel(m.createdAt, timeZone)}
+                </span>
+              </li>
+            )
+            : null;
           const mine = m.senderId === meId;
           const reviewPresentation = staffThreadMessagePresentation(
             m.senderId,
@@ -546,63 +666,61 @@ export default function ThreadMessages({
             // the agreed commission into the buyer's private listing.
             const canCreateCustomListing = canCreateCustomListings && mine;
             return (
+              <React.Fragment key={m.id}>
+              {dayDivider}
               <li
-                key={m.id}
-                aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
-                className={`min-w-0 max-w-[90%] ${alignRight ? "ml-auto" : ""}`}
+                data-message-id={m.id}
+aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
+                className={`min-w-0 max-w-[min(90%,30rem)] pb-2 ${alignRight ? "ml-auto" : ""}`}
               >
                 <ReviewAuthorLabel presentation={reviewPresentation} />
-                <div className="min-w-0 space-y-3 overflow-hidden break-words rounded-xl border border-teal-200 bg-teal-50/70 p-4 shadow-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="text-xs font-semibold uppercase tracking-wide text-teal-800">Commission Interest</div>
-                    {!mine && (
-                      <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium text-teal-800 ring-1 ring-teal-200">
-                        New response
-                      </span>
-                    )}
-                  </div>
+                <ThreadCard
+                  label="Commission interest"
+                  aside={!mine ? (
+                    <span className="rounded-full bg-[#2C1F1A] px-2 py-0.5 text-[11px] font-medium text-[#FBF8F3]">New</span>
+                  ) : null}
+                >
                   <p className="text-sm text-neutral-700">
                     {mine ? (
-                      "You expressed interest in this commission request"
+                      "You expressed interest in this commission request."
                     ) : (
                       <>
-                        <strong>{card.sellerName ?? "A maker"}</strong> expressed interest in your commission request
+                        <strong className="font-semibold text-neutral-900">{card.sellerName ?? "A maker"}</strong> is interested in your commission request.
                       </>
                     )}
                   </p>
                   {card.commissionTitle && (
-                    <p className="text-sm font-medium text-neutral-900">&ldquo;{card.commissionTitle}&rdquo;</p>
+                    <p className="text-[15px] font-medium text-neutral-900">{card.commissionTitle}</p>
                   )}
-                  {formatCommissionBudgetRange(card.budgetMinCents, card.budgetMaxCents) && (
-                    <p className="text-xs text-neutral-500">
-                      Budget:{" "}
-                      {formatCommissionBudgetRange(card.budgetMinCents, card.budgetMaxCents)}
-                    </p>
+                  <CardDetails rows={[
+                    ...(formatCommissionBudgetRange(card.budgetMinCents, card.budgetMaxCents)
+                      ? [["Budget", formatCommissionBudgetRange(card.budgetMinCents, card.budgetMaxCents)] as [string, React.ReactNode]]
+                      : []),
+                    ...(card.timeline ? [["Timeline", card.timeline] as [string, React.ReactNode]] : []),
+                  ]} />
+                  {(card.commissionId || canCreateCustomListing) && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {card.commissionId && (
+                        <Link href={`/commission/${card.commissionId}`} className="btn btn-sm btn-secondary">
+                          View request
+                        </Link>
+                      )}
+                      {canCreateCustomListing && (
+                        <Link
+                          href={`/dashboard/listings/custom?conversationId=${convoId}&buyerId=${m.recipientId}&requestId=${encodeURIComponent(m.id)}`}
+                          className="btn btn-sm btn-primary"
+                        >
+                          Create custom listing
+                        </Link>
+                      )}
+                    </div>
                   )}
-                  {card.timeline && (
-                    <p className="text-xs text-neutral-500">Timeline: {card.timeline}</p>
-                  )}
-                  {card.commissionId && (
-                    <Link
-                      href={`/commission/${card.commissionId}`}
-                      className="mt-1 inline-flex min-h-[32px] items-center gap-1 rounded-md border border-teal-200 bg-white px-3 py-1 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-50"
-                    >
-                      View full request
-                    </Link>
-                  )}
-                  {canCreateCustomListing && (
-                    <Link
-                      href={`/dashboard/listings/custom?conversationId=${convoId}&buyerId=${m.recipientId}`}
-                      className="btn btn-sm btn-primary mt-1 ml-2"
-                    >
-                      Create Custom Listing
-                    </Link>
-                  )}
-                </div>
-                <div className="mt-1 text-[11px] text-neutral-500">
-                  {formatMessageTimestamp(m.createdAt)}
+                </ThreadCard>
+                <div className={`mt-1 px-1 text-[11px] text-neutral-500 ${alignRight ? "text-right" : ""}`}>
+                  {formatMessageTime(m.createdAt, timeZone)}
                 </div>
               </li>
+              </React.Fragment>
             );
           }
 
@@ -611,46 +729,40 @@ export default function ThreadMessages({
             const req = parseCustomOrderRequestMessageBody(body);
             const canCreateCustomListing = canCreateCustomListings && !mine;
             return (
+              <React.Fragment key={m.id}>
+              {dayDivider}
               <li
-                key={m.id}
-                aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
-                className={`min-w-0 max-w-[90%] ${alignRight ? "ml-auto" : ""}`}
+                data-message-id={m.id}
+aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
+                className={`min-w-0 max-w-[min(90%,30rem)] pb-2 ${alignRight ? "ml-auto" : ""}`}
               >
                 <ReviewAuthorLabel presentation={reviewPresentation} />
-                <div className="min-w-0 space-y-2 overflow-hidden break-words rounded-xl border border-amber-200 bg-amber-50 p-4">
-                  <div className="text-sm font-semibold text-amber-800">Custom Order Request</div>
+                <ThreadCard label="Custom order request">
                   {req.description && (
-                    <p className="text-sm text-amber-900">{req.description}</p>
+                    <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-neutral-900">{req.description}</p>
                   )}
-                  {(req.dimensions || req.budget != null || req.timelineLabel || req.listingTitle) && (
-                    <div className="space-y-1 text-xs text-amber-700">
-                      {req.dimensions && (
-                        <div><span className="font-medium">Dimensions:</span> {req.dimensions}</div>
-                      )}
-                      {req.budget != null && (
-                        <div><span className="font-medium">Budget:</span> ${req.budget}</div>
-                      )}
-                      {req.timelineLabel && (
-                        <div><span className="font-medium">Timeline:</span> {req.timelineLabel}</div>
-                      )}
-                      {req.listingTitle && (
-                        <div><span className="font-medium">Inspired by:</span> {req.listingTitle}</div>
-                      )}
+                  <CardDetails rows={[
+                    ...(req.dimensions ? [["Size", req.dimensions] as [string, React.ReactNode]] : []),
+                    ...(req.budget != null ? [["Budget", formatCurrencyCents(Math.round(Number(req.budget) * 100), DEFAULT_CURRENCY)] as [string, React.ReactNode]] : []),
+                    ...(req.timelineLabel ? [["Timeline", req.timelineLabel] as [string, React.ReactNode]] : []),
+                    ...(req.listingTitle ? [["Inspired by", req.listingTitle] as [string, React.ReactNode]] : []),
+                  ]} />
+                  {canCreateCustomListing && (
+                    <div className="pt-1">
+                      <Link
+                        href={`/dashboard/listings/custom?conversationId=${convoId}&buyerId=${m.senderId}&requestId=${encodeURIComponent(m.id)}`}
+                        className="btn btn-sm btn-primary"
+                      >
+                        Create custom listing
+                      </Link>
                     </div>
                   )}
-                  {canCreateCustomListing && (
-                    <Link
-                      href={`/dashboard/listings/custom?conversationId=${convoId}&buyerId=${m.senderId}`}
-                      className="btn btn-sm btn-primary mt-1"
-                    >
-                      Create Custom Listing
-                    </Link>
-                  )}
-                </div>
-                <div className="mt-1 text-[11px] text-neutral-500">
-                  {formatMessageTimestamp(m.createdAt)}
+                </ThreadCard>
+                <div className={`mt-1 px-1 text-[11px] text-neutral-500 ${alignRight ? "text-right" : ""}`}>
+                  {formatMessageTime(m.createdAt, timeZone)}
                 </div>
               </li>
+              </React.Fragment>
             );
           }
 
@@ -658,35 +770,36 @@ export default function ThreadMessages({
           if (m.kind === "custom_order_link") {
             const link = parseCustomOrderLinkMessageBody(body);
             return (
+              <React.Fragment key={m.id}>
+              {dayDivider}
               <li
-                key={m.id}
-                aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
-                className={`min-w-0 max-w-[90%] ${alignRight ? "ml-auto" : ""}`}
+                data-message-id={m.id}
+aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
+                className={`min-w-0 max-w-[min(90%,30rem)] pb-2 ${alignRight ? "ml-auto" : ""}`}
               >
                 <ReviewAuthorLabel presentation={reviewPresentation} />
-                <div className="min-w-0 space-y-2 overflow-hidden break-words rounded-xl border border-stone-200/60 bg-white p-4 shadow-sm">
-                  <div className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900"><Logs size={15} /> Custom Piece Ready</div>
+                <ThreadCard label="Custom piece ready">
                   {link.title && (
-                    <p className="text-sm font-medium text-neutral-700">{link.title}</p>
+                    <p className="text-[15px] font-medium text-neutral-900">{link.title}</p>
                   )}
                   {link.priceCents != null && (
-                    <p className="text-sm text-neutral-600">
+                    <p className="text-sm text-neutral-700">
                       {formatCurrencyCents(link.priceCents, link.currency ?? DEFAULT_CURRENCY)}
                     </p>
                   )}
                   {link.listingId && (
-                    <Link
-                      href={publicListingPath(link.listingId, link.title)}
-                      className="btn btn-sm btn-primary mt-1"
-                    >
-                      View Custom Piece
-                    </Link>
+                    <div className="pt-1">
+                      <Link href={publicListingPath(link.listingId, link.title)} className="btn btn-sm btn-primary">
+                        View custom piece
+                      </Link>
+                    </div>
                   )}
-                </div>
-                <div className="mt-1 text-[11px] text-neutral-500">
-                  {formatMessageTimestamp(m.createdAt)}
+                </ThreadCard>
+                <div className={`mt-1 px-1 text-[11px] text-neutral-500 ${alignRight ? "text-right" : ""}`}>
+                  {formatMessageTime(m.createdAt, timeZone)}
                 </div>
               </li>
+              </React.Fragment>
             );
           }
 
@@ -705,10 +818,10 @@ export default function ThreadMessages({
           // Attachment bubbles are always light for readability
           const isAttachment = file || isImage || isPdf;
           const bubbleClass = isAttachment
-            ? "border border-stone-200/70 bg-white text-neutral-900 shadow-[0_8px_24px_-20px_rgba(44,31,26,0.7)]"
+            ? "bg-white text-neutral-900 ring-1 ring-stone-200/80"
             : mine
-            ? "bg-[#2C1F1A] text-[#FBF8F3] shadow-[0_9px_24px_-18px_rgba(44,31,26,0.95)]"
-            : "border border-white/70 bg-white/95 text-neutral-900 shadow-[0_8px_24px_-20px_rgba(44,31,26,0.72)]";
+            ? "bg-[#2C1F1A] text-[#FBF8F3]"
+            : "bg-[#F1ECE3] text-neutral-900";
 
           let bubble: React.ReactNode;
 
@@ -772,9 +885,11 @@ export default function ThreadMessages({
           const isLastInRun = isLastInSenderRun.has(m.id);
 
           return (
+            <React.Fragment key={m.id}>
+            {dayDivider}
             <li
-              key={m.id}
-              aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
+              data-message-id={m.id}
+aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}` : undefined}
               className={`flex items-end gap-2 ${isLastInRun ? "pb-2" : ""} ${alignRight ? "justify-end" : "justify-start"} ${
                 new Date(m.createdAt).getTime() > openedAt
                   ? alignRight ? "message-new origin-bottom-right" : "message-new origin-bottom-left"
@@ -785,11 +900,13 @@ export default function ThreadMessages({
               {!mine && (
                 <div className="shrink-0 w-8">
                   {showAvatar ? (
-                    <div className="h-8 w-8 overflow-hidden rounded-full bg-neutral-200 ring-1 ring-neutral-200 shadow-sm">
+                    <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-[#EFEAE0] text-[10px] font-semibold text-neutral-700">
                       {senderAvatar ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={senderAvatar} alt="" className="h-full w-full object-cover" />
-                      ) : null}
+                      ) : (
+                        <span aria-hidden="true">{avatarInitials(reviewPresentation?.authorLabel ?? otherUser?.name ?? "", "?")}</span>
+                      )}
                     </div>
                   ) : (
                     /* invisible spacer keeps bubbles aligned */
@@ -805,23 +922,24 @@ export default function ThreadMessages({
                 {m.contextListing ? (
                   <Link
                     href={publicListingPath(m.contextListing.id, m.contextListing.title)}
-                    className="mb-1 block truncate text-left text-[11px] font-medium text-amber-700 hover:underline"
+                    className="mb-1 block truncate text-left text-[11px] font-medium text-neutral-500 hover:text-neutral-900 hover:underline"
                   >
                     Regarding {m.contextListing.title}
                   </Link>
                 ) : null}
-                <div className={`inline-block max-w-full [overflow-wrap:anywhere] rounded-[1.15rem] px-3.5 py-2.5 text-left leading-relaxed ${
+                <div className={`inline-block max-w-full [overflow-wrap:anywhere] rounded-[1.15rem] px-3.5 py-2 text-left text-[15px] leading-relaxed ${
                   isLastInRun ? alignRight ? "rounded-br-md" : "rounded-bl-md" : ""
                 } ${bubbleClass}`}>
                   {bubble}
                 </div>
                 {isLastInRun && (
                   <div className="mt-1 px-1 text-[11px] text-neutral-500">
-                    {formatMessageTimestamp(m.createdAt)}
+                    {formatMessageTime(m.createdAt, timeZone)}
                   </div>
                 )}
               </div>
             </li>
+            </React.Fragment>
           );
         })}
       </ul>

@@ -116,7 +116,10 @@ describe("PR I media, upload, and unsubscribe follow-ups", () => {
 
     assert.match(getHandler, /confirmationResponse/);
     assert.doesNotMatch(getHandler, /unsubscribeEmail/);
-    assert.match(postHandler, /unsubscribeEmail\(email\)/);
+    // The link's issue time goes into the mutation so it is rechecked
+    // under the transaction's locks.
+    assert.match(postHandler, /unsubscribeEmail\(email, \{ issuedAt \}\)/);
+    assert.match(postHandler, /error instanceof StaleUnsubscribeTokenError\) return supersededLinkResponse\(mode\)/);
     assert.match(route, /List-Unsubscribe=One-Click|response=html|Confirm unsubscribe/);
   });
 
@@ -131,7 +134,7 @@ describe("PR I media, upload, and unsubscribe follow-ups", () => {
     assert.match(postHandler, /safeRateLimit\(unsubscribeEmailRatelimit, emailRateKey\)/);
     assert.ok(
       postHandler.indexOf("safeRateLimit(unsubscribeEmailRatelimit, emailRateKey)") <
-        postHandler.indexOf("await unsubscribeEmail(email)"),
+        postHandler.indexOf("await unsubscribeEmail(email, { issuedAt })"),
       "per-email unsubscribe limit should run before mutation",
     );
   });

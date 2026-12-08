@@ -9,6 +9,7 @@ import CommissionRequestForm from "@/components/CommissionRequestForm";
 import { X } from "@/components/icons";
 import { emitToast } from "@/components/Toast";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 
 const DISCARD_PROMPT = "Discard this request? What you typed won't be saved.";
 
@@ -33,9 +34,19 @@ export default function CommissionPostButton({
   const dialogRef = React.useRef<HTMLDivElement>(null);
   const titleId = React.useId();
 
+  // Browser Back while the dialog holds a draft asks first, like closing it.
+  const { armHistoryGuard, disarmHistoryGuard, releaseHistoryGuard } = useUnsavedChangesGuard({
+    enabled: open,
+    // While posting, leaving still asks: the result would be lost from view.
+    isDirty: () => dirtyRef.current || submittingRef.current,
+    message: DISCARD_PROMPT,
+    onDiscard: () => { dirtyRef.current = false; },
+  });
+
   const handleDirtyChange = React.useCallback((dirty: boolean) => {
     dirtyRef.current = dirty;
-  }, []);
+    if (dirty) armHistoryGuard();
+  }, [armHistoryGuard]);
 
   const handleSubmittingChange = React.useCallback((submitting: boolean) => {
     submittingRef.current = submitting;
@@ -46,8 +57,9 @@ export default function CommissionPostButton({
     if (submittingRef.current) return;
     if (dirtyRef.current && !window.confirm(DISCARD_PROMPT)) return;
     dirtyRef.current = false;
+    disarmHistoryGuard();
     setOpen(false);
-  }, []);
+  }, [disarmHistoryGuard]);
 
   useDialogFocus(open, dialogRef, requestClose);
   useBodyScrollLock(open);
@@ -65,8 +77,14 @@ export default function CommissionPostButton({
     submittingRef.current = false;
     setOpen(false);
     emitToast("Your request is posted. Makers who can build it will reach out.", "success");
-    if (pathname === "/commission") router.refresh();
-    else router.push("/commission");
+    if (pathname === "/commission") {
+      disarmHistoryGuard();
+      router.refresh();
+    } else {
+      // Replace the Back guard's duplicate entry rather than stacking on it.
+      if (releaseHistoryGuard()) router.replace("/commission");
+      else router.push("/commission");
+    }
   }
 
   return (

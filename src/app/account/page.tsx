@@ -1,5 +1,6 @@
 // src/app/account/page.tsx
 import Link from "next/link";
+import { savedSearchHref, savedSearchLabel } from "@/lib/savedSearchPresentation";
 import { prisma } from "@/lib/db";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import type { Metadata } from "next";
@@ -13,7 +14,7 @@ import {
 } from "@/lib/orderPaymentPresentation";
 import { listOwnerSavedSearches } from "@/lib/savedSearchOwnerAccess";
 import { sellerOwnerSavedListingPage } from "@/lib/sellerSavedListingAccess";
-import { formatCurrencyCents, formatCurrencyMinorUnitAmount } from "@/lib/money";
+import { formatCurrencyCents } from "@/lib/money";
 import { countSellerCompletedOrders } from "@/lib/orderSellerAnalyticsAuthority";
 import { readBuyerOrderSummaryPage } from "@/lib/orderParticipantReadAuthority";
 import { sellerOwnerAccountSummary } from "@/lib/sellerProfileOwnerAccess";
@@ -23,7 +24,6 @@ import ScrollFadeRow from "@/components/ScrollFadeRow";
 import { ownerRawFollowCount } from "@/lib/sellerFollowAccess";
 import { ChevronRight } from "@/components/icons";
 import { activeOrder, orderProgressFraction, orderProgressSteps } from "@/lib/orderProgress";
-import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 
 export const metadata: Metadata = {
   title: "My Account",
@@ -38,12 +38,17 @@ export default function AccountPage() {
   );
 }
 
+// How many recent orders the progress card searches for one still on its way.
+const ACTIVE_ORDER_LOOKBACK = 50;
+
 async function AccountPageContent() {
   const me = await ensureUserForPage("/account");
 
   const [recentOrderPage, savedItems, savedSearches, followCount, sellerProfile] = await Promise.all([
-    // Most recent 5 orders as a buyer
-    readBuyerOrderSummaryPage({ actorUserId: me.id, limit: 5 }),
+    // Recent orders as a buyer. The list shows five, but the progress card
+    // looks further back so an older order still on its way is not hidden
+    // behind newer delivered ones.
+    readBuyerOrderSummaryPage({ actorUserId: me.id, limit: ACTIVE_ORDER_LOOKBACK }),
 
     // Most recent 6 saved (favorited) listings
     sellerOwnerSavedListingPage(me.id, 6, 0),
@@ -56,10 +61,11 @@ async function AccountPageContent() {
     // Seller profile stats (if they're a seller)
     sellerOwnerAccountSummary(me.id),
   ]);
-  const recentOrders = recentOrderPage.rows;
+  const lookbackOrders = recentOrderPage.rows;
+  const recentOrders = lookbackOrders.slice(0, 5);
 
   // The newest order still on its way gets the progress line at the top.
-  const onItsWay = activeOrder(recentOrders, (order) =>
+  const onItsWay = activeOrder(lookbackOrders, (order) =>
     suppressActiveFulfillmentForPaymentState(
       orderPaymentPresentationState({
         paid: order.paidAt != null,
@@ -76,47 +82,6 @@ async function AccountPageContent() {
   let completedOrderCount = 0;
   if (sellerProfile) {
     completedOrderCount = await countSellerCompletedOrders(me.id);
-  }
-
-  function savedSearchHref(search: (typeof savedSearches)[number]) {
-    const params = new URLSearchParams();
-    const availability = normalizeListingAvailability(
-      search.listingType,
-      search.shipsWithinDays,
-    );
-    if (search.query) params.set("q", search.query);
-    if (search.category) params.set("category", search.category);
-    if (availability.listingType) params.set("type", availability.listingType);
-    if (availability.shipsWithinDays != null) params.set("ships", String(availability.shipsWithinDays));
-    if (search.minRating != null) params.set("rating", String(search.minRating));
-    if (search.lat != null && search.lng != null && search.radiusMiles != null) {
-      params.set("lat", String(search.lat));
-      params.set("lng", String(search.lng));
-      params.set("radius", String(search.radiusMiles));
-    }
-    if (search.sort) params.set("sort", search.sort);
-    if (search.minPrice != null) params.set("min", formatCurrencyMinorUnitAmount(search.minPrice));
-    if (search.maxPrice != null) params.set("max", formatCurrencyMinorUnitAmount(search.maxPrice));
-    for (const tag of search.tags) params.append("tag", tag);
-    return `/browse?${params.toString()}`;
-  }
-
-  function savedSearchLabel(search: (typeof savedSearches)[number]) {
-    const parts: string[] = [];
-    const availability = normalizeListingAvailability(
-      search.listingType,
-      search.shipsWithinDays,
-    );
-    if (search.query) parts.push(`"${search.query}"`);
-    if (search.category) parts.push(search.category.charAt(0) + search.category.slice(1).toLowerCase());
-    if (availability.listingType) parts.push(availability.listingType === "IN_STOCK" ? "In stock" : "Made to order");
-    if (availability.shipsWithinDays != null) parts.push(`ships within ${availability.shipsWithinDays}d`);
-    if (search.minRating != null) parts.push(`${search.minRating}★+`);
-    if (search.minPrice != null) parts.push(`${formatCurrencyCents(search.minPrice)}+`);
-    if (search.maxPrice != null) parts.push(`up to ${formatCurrencyCents(search.maxPrice)}`);
-    if (search.lat != null && search.lng != null && search.radiusMiles != null) parts.push(`within ${search.radiusMiles} mi`);
-    if (search.tags.length > 0) parts.push(search.tags.map((tag) => `#${tag}`).join(" "));
-    return parts.length > 0 ? parts.join(" · ") : "All listings";
   }
 
   function formatStatus(status: string | null) {

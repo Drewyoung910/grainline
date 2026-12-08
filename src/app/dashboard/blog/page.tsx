@@ -1,6 +1,7 @@
 // src/app/dashboard/blog/page.tsx
 import { redirect } from "next/navigation";
 import Link from "next/link";
+import { Plus } from "@/components/icons";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
@@ -14,6 +15,7 @@ import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { BlogManagerSkeleton } from "@/components/SellerRouteSkeletons";
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 const PAGE_SIZE = 20;
@@ -146,20 +148,16 @@ async function DashboardBlogContent({
           clearParam="postAction"
         />
       )}
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h1 className="font-display page-title">My Blog Posts</h1>
-          <p className="text-neutral-500 text-sm mt-0.5">
-            {me.role === "EMPLOYEE" || me.role === "ADMIN" ? "Staff posts" : "Your maker posts"}
-          </p>
-        </div>
-        <Link
-          href="/dashboard/blog/new"
-          className="btn btn-primary btn-sm"
-        >
-          + New Post
-        </Link>
-      </div>
+      <WorkspacePageHeader
+        title="Blog"
+        description={me.role === "EMPLOYEE" || me.role === "ADMIN" ? "Staff posts" : "Stories from your workshop."}
+        actions={
+          <Link href="/dashboard/blog/new" className="btn btn-primary btn-sm gap-1.5">
+            <Plus size={16} />
+            New post
+          </Link>
+        }
+      />
 
       {posts.length === 0 ? (
         <div className="card-section p-10 text-center text-neutral-500">
@@ -186,9 +184,11 @@ async function DashboardBlogContent({
                 </div>
                 <div className="font-medium truncate">{p.title}</div>
                 <div className="text-xs text-neutral-500 mt-0.5">
-                  {p.publishedAt
-                    ? `Published ${new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
-                    : "Not published"}
+                  {p.status === "PUBLISHED" && p.publishedAt
+                    ? `Published ${new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}`
+                    : p.publishedAt
+                      ? `Not visible now · first published ${new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" })}`
+                      : "Not published yet"}
                   {p.readingTimeMinutes ? ` · ${p.readingTimeMinutes} min read` : ""}
                 </div>
               </Link>
@@ -214,7 +214,7 @@ async function DashboardBlogContent({
                     <BlogStatusButton
                       confirm="Unarchive this post?"
                       pendingLabel="Unarchiving…"
-                      className="btn btn-secondary btn-sm text-amber-800 pointer-coarse:min-h-11"
+                      className="btn btn-secondary btn-sm justify-center pointer-coarse:min-h-11"
                     >
                       Unarchive
                     </BlogStatusButton>
@@ -224,7 +224,7 @@ async function DashboardBlogContent({
                     <BlogStatusButton
                       confirm="Archive this post?"
                       pendingLabel="Archiving…"
-                      className="btn btn-secondary btn-sm text-amber-800 pointer-coarse:min-h-11"
+                      className="btn btn-secondary btn-sm justify-center pointer-coarse:min-h-11"
                     >
                       Archive
                     </BlogStatusButton>

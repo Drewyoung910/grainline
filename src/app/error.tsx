@@ -9,9 +9,13 @@ import { Wrench } from "@/components/icons";
 export default function Error({
   error,
   reset,
+  retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
+  // Next 16.4 passes retry(): it re-fetches from the server before
+  // re-rendering. reset() alone shows the same failed result again.
+  retry?: () => void;
 }) {
   useEffect(() => {
     const existing = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
@@ -52,7 +56,7 @@ export default function Error({
       </div>
       <div className="flex gap-3">
         <button
-          onClick={reset}
+          onClick={() => (retry ? retry() : reset())}
           className="btn btn-primary btn-sm"
         >
           Try again

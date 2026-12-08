@@ -2,6 +2,7 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import type { SellerRefundDisplayState } from "@/lib/refundLockState";
 
@@ -24,6 +25,7 @@ export default function SellerRefundPanel({
   refundState,
   alreadyRefundedCents,
 }: Props) {
+  const router = useRouter();
   const [confirming, setConfirming] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -38,8 +40,24 @@ export default function SellerRefundPanel({
         <div className="mt-1">
           {refundAmbiguous
             ? "Stripe refund status is unclear. Staff must reconcile this order before another refund is attempted."
-            : "Stripe is processing this refund. Refresh in a few minutes before trying again."}
+            : "Stripe is processing this refund. If it stopped partway, you can try it again; Grainline only sends it once."}
         </div>
+        {/* After a recoverable failure the server allows the same refund to
+            be retried, and refuses it while one is still in flight. */}
+        {!refundAmbiguous && (
+          <div className="mt-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => void submitFullRefund()}
+              disabled={loading}
+              aria-busy={loading || undefined}
+              className="btn btn-secondary btn-sm"
+            >
+              {loading ? "Checking…" : "Try the refund again"}
+            </button>
+            {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+          </div>
+        )}
       </div>
     );
   }
@@ -84,10 +102,16 @@ export default function SellerRefundPanel({
           (typeof data?.error === "string" && data.error) ||
           (typeof data?.message === "string" && data.message) ||
           `Refund failed (${res.status})`;
+        // A refusal can leave the order on a staff hold; reload the page so
+        // it stops offering labels and shipping that would now be refused.
+        router.refresh();
         throw new Error(message);
       }
       setResult({ refundAmountCents: (data as Record<string, number>).refundAmountCents });
       setConfirming(false);
+      // The rest of the order page (payment badge, receipt, label and shipping
+      // controls) still shows the unrefunded order until it reloads.
+      router.refresh();
     } catch (caught) {
       setError((caught as Error).message || "Something went wrong. Please try again.");
     } finally {

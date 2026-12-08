@@ -171,8 +171,8 @@ describe("seller operational route hardening", () => {
     const faqAccess = source("src/lib/sellerFaqAccess.ts");
     const addFaq = profile.slice(profile.indexOf("async function addFaq"), profile.indexOf("async function deleteFaq"));
     const toggleFeatured = profile.slice(
-      profile.indexOf("async function toggleFeaturedListing"),
-      profile.indexOf("// ──────────────────────────────────────────────────────────────────────────────", profile.indexOf("async function toggleFeaturedListing")),
+      profile.indexOf("async function setFeaturedListing"),
+      profile.indexOf("// ──────────────────────────────────────────────────────────────────────────────", profile.indexOf("async function setFeaturedListing")),
     );
 
     assert.match(profile, /const SELLER_FAQ_LIMIT = 20/);
@@ -183,7 +183,12 @@ describe("seller operational route hardening", () => {
     assert.match(faqAccess, /grainline_seller_faq_owner_create\(/);
     assert.match(profile, /fullSeller\.faqs\.length >= SELLER_FAQ_LIMIT/);
 
-    assert.match(toggleFeatured, /toggleSellerOwnerFeaturedListing\(seller\.userId, \{/);
+    assert.match(toggleFeatured, /const input = \{ sellerProfileId: seller\.id, listingId \};/);
+    assert.match(toggleFeatured, /toggleSellerOwnerFeaturedListing\(seller\.userId, input\)/);
+    // A doubled or stale click asks for a state: an already-matching state
+    // writes nothing, and there is never a second, corrective toggle.
+    assert.match(toggleFeatured, /\.includes\(listingId\) === featured/);
+    assert.equal(toggleFeatured.match(/toggleSellerOwnerFeaturedListing\(/g)?.length, 1);
     assert.doesNotMatch(toggleFeatured, /tx\.listing\.count/);
     assert.doesNotMatch(toggleFeatured, /sellerOwnerFeaturedListingIds/);
     assert.doesNotMatch(toggleFeatured, /updateSellerOwnerFeaturedListingIds/);
@@ -199,7 +204,7 @@ describe("seller operational route hardening", () => {
     assert.match(analytics, /const sellerId = sellerProfile\.sellerProfileId/);
     assert.match(analytics, /accountAccessErrorResponse\(err\)/);
     assert.match(analytics, /const profileViewAggPromise = prisma\.sellerProfileViewDaily\.aggregate\(\{/);
-    assert.match(analytics, /where: \{ sellerProfileId: sellerId, date: analyticsDateRange \}/);
+    assert.match(analytics, /where: \{ sellerProfileId: sellerId, date: dailyRowDateRange \}/);
     assert.match(analytics, /const profileVisits =\s*range === "alltime" \? sellerPrivate\.profileViews : profileViewAgg\._sum\.views \?\? 0/s);
 
     const sellerProfileView = source("src/app/api/seller/[id]/view/route.ts");
@@ -237,7 +242,10 @@ describe("seller operational route hardening", () => {
     assert.match(analytics, /case "last365":[\s\S]*?setUTCDate\(s\.getUTCDate\(\) - 364\)/);
     assert.match(analytics, /const endExclusive = range === "yesterday"/);
     assert.match(analytics, /const dateEndFilter = endExclusive \? \{ lt: endDate \} : \{ lte: endDate \}/);
-    assert.match(analytics, /const analyticsDateRange = \{ gte: startDate, \.\.\.dateEndFilter \}/);
+    // Daily rows are stored at UTC midnight, so their lower bound is the
+    // start of the range's first day (All time starts mid-day).
+    assert.match(analytics, /const dailyRowDateRange = \{ gte: dailyRowStart, \.\.\.dateEndFilter \}/);
+    assert.match(analytics, /Date\.UTC\(startDate\.getUTCFullYear\(\), startDate\.getUTCMonth\(\), startDate\.getUTCDate\(\)\)/);
     assert.match(analytics, /listingOwnerRatingBuckets\(me\.id, \{/);
     assert.match(analytics, /startDate,\s*endDate,\s*endExclusive,/s);
     const listingAuthority = source("src/lib/listingOwnerAccess.ts");
@@ -405,8 +413,8 @@ describe("seller operational route hardening", () => {
     assert.match(profile.slice(profile.indexOf("async function removeSellerAvatar")), /clearSellerOwnerAvatar\(tx, \{/);
     assert.doesNotMatch(profile.slice(profile.indexOf("async function removeSellerAvatar")), /prisma\.user\.findUnique/);
     assert.ok(
-      profile.indexOf("safeRateLimit(sellerProfileRatelimit, userId)", profile.indexOf("async function toggleFeaturedListing")) <
-        profile.indexOf("const { seller } = await ensureSeller()", profile.indexOf("async function toggleFeaturedListing")),
+      profile.indexOf("safeRateLimit(sellerProfileRatelimit, userId)", profile.indexOf("async function setFeaturedListing")) <
+        profile.indexOf("const { seller } = await ensureSeller()", profile.indexOf("async function setFeaturedListing")),
       "featured-listing toggle should rate-limit before seller lookup",
     );
 

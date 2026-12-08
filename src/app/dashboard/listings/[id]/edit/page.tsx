@@ -737,7 +737,7 @@ export default async function EditListingPage(props: {
 
       <ActionForm action={updateListing.bind(null, id, {
         listingType: listing.listingType, mutationId: randomUUID(), issuedAt: Date.now(),
-      })} className="space-y-4 mb-10" preventEnterSubmit preserveOnError>
+      })} className="space-y-4 mb-10" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
         {/* Section order intentionally mirrors the create-listing page:
             Title, Description, Meta, Materials, Product dimensions, Price,
             Tags, Listing type/variants, and Packaged dimensions.
@@ -757,7 +757,7 @@ export default async function EditListingPage(props: {
           <label htmlFor="listing-meta-description" className="block text-sm font-medium text-neutral-700 mb-1">
             Meta description
             <span className="text-neutral-500 ml-1 font-normal">
-              — helps your listing rank in search results
+              helps your listing rank in search results
             </span>
           </label>
           <CharCounter
@@ -790,13 +790,13 @@ export default async function EditListingPage(props: {
             <span className="text-neutral-500 ml-1 font-normal">optional</span>
           </legend>
           <div className="grid grid-cols-3 gap-3">
-            <input name="productLengthIn" type="number" inputMode="decimal" step="0.1" min="0"
+            <input name="productLengthIn" type="number" inputMode="decimal" step="any" min="0"
               defaultValue={listing.productLengthIn ?? ""}
               aria-label="Product length in inches" placeholder="Length" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-            <input name="productWidthIn" type="number" inputMode="decimal" step="0.1" min="0"
+            <input name="productWidthIn" type="number" inputMode="decimal" step="any" min="0"
               defaultValue={listing.productWidthIn ?? ""}
               aria-label="Product width in inches" placeholder="Width" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-            <input name="productHeightIn" type="number" inputMode="decimal" step="0.1" min="0"
+            <input name="productHeightIn" type="number" inputMode="decimal" step="any" min="0"
               defaultValue={listing.productHeightIn ?? ""}
               aria-label="Product height in inches" placeholder="Height" className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
           </div>
@@ -869,7 +869,7 @@ export default async function EditListingPage(props: {
             name="publish"
             value="false"
             pendingLabel="Saving..."
-            className={`btn ${canPublishFromEdit ? "btn-secondary" : "btn-primary"} flex-1 disabled:cursor-wait`}
+            className={`btn ${canPublishFromEdit ? "btn-secondary" : "btn-primary"} flex-1 disabled:cursor-default`}
           >
             Save changes
           </SubmitButton>

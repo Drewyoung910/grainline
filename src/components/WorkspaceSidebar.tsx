@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  BarChart, Bell, Edit, EyeOff, Grid, Hammer, Heart, MessageCircle, Package, Rss, Search,
+  BarChart, Bell, Edit, EyeOff, Grid, CustomWork, Heart, MessageCircle, Package, Rss, Search,
   Settings, Shield, Star, Store, Tag, User,
 } from "@/components/icons";
 import MediaImage from "@/components/MediaImage";
@@ -21,7 +21,7 @@ import {
 } from "@/lib/workspaceNav";
 
 const ICONS: Record<WorkspaceIcon, React.ComponentType<{ size?: number; className?: string }>> = {
-  bell: Bell, chart: BarChart, edit: Edit, eyeOff: EyeOff, grid: Grid, hammer: Hammer, heart: Heart,
+  bell: Bell, chart: BarChart, edit: Edit, eyeOff: EyeOff, grid: Grid, customWork: CustomWork, heart: Heart,
   message: MessageCircle, package: Package, rss: Rss, search: Search, settings: Settings,
   shield: Shield, star: Star, store: Store, tag: Tag, user: User,
 };
@@ -181,7 +181,7 @@ export default function WorkspaceSidebar({
       {/* Desktop: reserved space keeps the links still while the name loads. */}
       <aside
         aria-label={navLabel}
-        className="sticky top-[calc(var(--site-header-offset)+1.25rem)] hidden max-h-[calc(100dvh-var(--site-header-offset)-2.5rem)] overflow-y-auto overscroll-contain pb-6 pt-8 [scrollbar-width:none] lg:block [&::-webkit-scrollbar]:hidden"
+        className="sticky top-[var(--site-header-offset)] hidden max-h-[calc(100dvh-var(--site-header-offset))] overflow-y-auto overscroll-contain pb-6 pt-8 [scrollbar-width:none] lg:block [&::-webkit-scrollbar]:hidden"
       >
         <div className="flex min-h-[46px] items-center gap-3 px-1">
           {identity?.avatarUrl ? (

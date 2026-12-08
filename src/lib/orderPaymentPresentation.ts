@@ -21,7 +21,13 @@ export function orderPaymentPresentationState(input: {
   if (!input.paid) return "UNPAID";
 
   const refundAmountCents = input.refundAmountCents ?? 0;
-  const refundFinal = input.refundRecorded || isFinalRefundStatus(input.providerRefundStatus);
+  // Stripe's own status wins when it says the refund is still on its way:
+  // a locally recorded refund that is "pending" or "requires_action" has not
+  // reached the buyer yet, so it must not read as refunded.
+  const providerStatus = (input.providerRefundStatus ?? "").toLowerCase();
+  const providerStillProcessing = providerStatus === "pending" || providerStatus === "requires_action";
+  const refundFinal = !providerStillProcessing
+    && (input.refundRecorded || isFinalRefundStatus(input.providerRefundStatus));
   const hasRefundSignal = input.refundRecorded
     || input.providerRefundStatus != null
     || refundAmountCents > 0;

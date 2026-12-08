@@ -43,6 +43,14 @@ export default function SavedManagementSection({
   const [removedItemKeys, setRemovedItemKeys] = React.useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  // Fresh server data is the truth: once a new list arrives, forget removal
+  // markers, or an item restored elsewhere would stay hidden.
+  const itemKeysSignature = itemKeys.join("|");
+  const [seenSignature, setSeenSignature] = React.useState(itemKeysSignature);
+  if (seenSignature !== itemKeysSignature) {
+    setSeenSignature(itemKeysSignature);
+    setRemovedItemKeys(new Set());
+  }
   const currentItemKeys = React.useMemo(() => new Set(itemKeys), [itemKeys]);
   const currentRemovedItemKeys = React.useMemo(
     () => new Set([...removedItemKeys].filter((itemKey) => currentItemKeys.has(itemKey))),

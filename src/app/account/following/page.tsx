@@ -19,6 +19,7 @@ import FollowingManagementSection, {
   FollowingManagementItem,
 } from "@/app/account/following/FollowingManagementSection";
 import { ChevronRight } from "@/components/icons";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = {
   title: "Makers You Follow",
@@ -52,16 +53,19 @@ export default async function FollowingPage({
 
   return (
     <main className="max-w-4xl mx-auto px-4 py-8">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="font-display page-title">Makers You Follow</h1>
-        <Link
-          href="/account/feed"
-          className="group btn btn-sm btn-primary inline-flex items-center gap-1"
-        >
-          View Feed
-          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-        </Link>
-      </div>
+      <WorkspacePageHeader
+        title="Following"
+        description="Makers whose new pieces and stories show up in your feed."
+        actions={
+          <Link
+            href="/account/feed"
+            className="group btn btn-sm btn-secondary inline-flex items-center gap-1"
+          >
+            View feed
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+          </Link>
+        }
+      />
 
       <FollowingManagementSection
         initialTotal={totalFollows}
@@ -139,7 +143,11 @@ export default async function FollowingPage({
                       <span>Since {new Date(createdAt).toLocaleDateString("en-US", { month: "short", year: "numeric" })}</span>
                     </div>
                     {/* Latest listing */}
-                    {s.latestListing ? (
+                    {s.latestListing && s.vacationMode ? (
+                      // A shop on vacation hides its listings; a link here
+                      // would only lead to a missing page.
+                      <p className="text-xs text-neutral-500 mt-2">Listings return when the shop reopens.</p>
+                    ) : s.latestListing ? (
                       <Link href={publicListingPath(s.latestListing.id, s.latestListing.title)} className="flex max-w-full items-center gap-2 mt-2 group w-fit">
                         {s.latestListing.photoUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element

@@ -1,5 +1,6 @@
 // src/app/account/orders/page.tsx
 import Link from "next/link";
+import { RememberListUrl } from "@/components/ListBackLink";
 import { redirect } from "next/navigation";
 import { ensureUserForPage } from "@/lib/pageAuth";
 import LocalDate from "@/components/LocalDate";
@@ -23,6 +24,7 @@ import {
 } from "@/lib/orderHistoryCursor";
 import type { Metadata } from "next";
 import { ChevronRight } from "@/components/icons";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = {
   title: "My Orders",
@@ -106,7 +108,8 @@ export default async function AccountOrdersPage({
 
   return (
     <main className="max-w-7xl mx-auto p-6 md:p-8">
-      <h1 className="font-display page-title mb-6">My Orders</h1>
+      <RememberListUrl listPath="/account/orders" />
+      <WorkspacePageHeader title="Orders" description="Everything you've bought on Grainline." />
 
       {orders.length === 0 ? (
         <div className="card-section p-8 text-center space-y-3">

@@ -217,6 +217,7 @@ export default async function BrowseMetroCategoryPage({
         <LocationBrowseSortSelect
           basePath={`/browse/${metroSlug}/${category.toLowerCase()}`}
           currentSort={sort}
+          filtersHref={`/browse?category=${categoryKey}&lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`}
         />
       </div>
 
@@ -267,7 +268,9 @@ export default async function BrowseMetroCategoryPage({
             href={`/browse?category=${categoryKey}&lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`}
             className="text-sm text-neutral-500 hover:underline"
           >
-            Showing 24 of {listingCount} pieces — continue with the full filters
+            {/* Browse searches a 50-mile circle, which can include pieces just
+                outside this city's own list, so say what the link opens. */}
+            Showing 24 of {listingCount} pieces. See everything within 50 miles of {metro.name} in Browse.
           </Link>
         </div>
       )}

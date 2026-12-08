@@ -11,11 +11,11 @@ import SearchBar from "@/components/SearchBar";
 import SearchParamsListener from "@/components/SearchParamsListener";
 import NotificationBell from "@/components/NotificationBell";
 import UserAvatarMenu from "@/components/UserAvatarMenu";
-import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, Edit, Hammer } from "@/components/icons";
+import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, CustomWork, BookOpen } from "@/components/icons";
 import { anonymousCartCount } from "@/lib/anonymousCart";
 import { subscribeCartUpdated } from "@/lib/cartEvents";
-import { clearSignedOutLocalAccountState } from "@/lib/localAccountState";
 import { avatarInitial } from "@/lib/avatarInitials";
+import { signOutWithRetry } from "@/lib/signOutWithRetry";
 
 export default function Header() {
   const pathname = usePathname();
@@ -26,6 +26,14 @@ export default function Header() {
   // The query string arrives through SearchParamsListener so the header can
   // render in the first HTML flush (see that component).
   const [searchQuery, setSearchQuery] = React.useState("");
+  // Only the marketplace search term decides whether a search was submitted;
+  // other Browse filters stay in the URL when the search box is cleared.
+  const searchTerm = new URLSearchParams(searchQuery).get("q") ?? "";
+  // Sign in returns to the page it was opened from, filters and page number
+  // included.
+  const signInHref = pathname && !pathname.startsWith("/sign-") && (pathname !== "/" || searchQuery)
+    ? `/sign-in?redirect_url=${encodeURIComponent(searchQuery ? `${pathname}?${searchQuery}` : pathname)}`
+    : "/sign-in";
   // The homepage opens clear over the photo, then settles into frosted paper
   // as soon as the visitor starts scrolling. A tiny two-way buffer avoids
   // elastic-scroll flicker without delaying the transition until the hero is
@@ -153,6 +161,7 @@ export default function Header() {
   const notifCountAbortRef = React.useRef<AbortController | null>(null);
   const loadAllRequestRef = React.useRef(0);
   const loadAllAbortRef = React.useRef<AbortController | null>(null);
+  const accountLoadFailedRef = React.useRef(false);
 
   // Animated close: play the pop-out animation, then unmount. All user
   // close paths (X, backdrop, Escape, link taps) go through closeDrawer so
@@ -189,8 +198,32 @@ export default function Header() {
     setDrawerClosing(false);
     setDrawerOpen(true);
   }, [clearDrawerCloseTimer]);
-  const closeMobileSearch = React.useCallback(() => {
+  // The menu and mobile search belong to the phone header. When the window
+  // crosses the desktop breakpoint they are hidden by CSS but would stay
+  // open (an invisible full-screen layer, or a stale popup on the way back),
+  // so close them at once as the layout swaps.
+  React.useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => {
+      clearDrawerCloseTimer();
+      clearMobileSearchCloseTimer();
+      restoreMenuFocusRef.current = false;
+      setDrawerClosing(false);
+      setDrawerOpen(false);
+      setSearchClosing(false);
+      setSearchOpen(false);
+    };
+    desktop.addEventListener("change", onChange);
+    return () => desktop.removeEventListener("change", onChange);
+  }, [clearDrawerCloseTimer, clearMobileSearchCloseTimer]);
+  const mobileSearchTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const closeMobileSearch = React.useCallback((returnFocus = false) => {
     if (!searchOpen) return;
+    // Escape from inside the search hands focus back to its button instead
+    // of dropping it on the page.
+    if (returnFocus && document.activeElement && document.getElementById(mobileSearchId)?.contains(document.activeElement)) {
+      mobileSearchTriggerRef.current?.focus({ preventScroll: true });
+    }
     setSearchClosing((alreadyClosing) => {
       if (alreadyClosing) return alreadyClosing;
       mobileSearchCloseTimerRef.current = window.setTimeout(() => {
@@ -200,7 +233,7 @@ export default function Header() {
       }, 140);
       return true;
     });
-  }, [searchOpen]);
+  }, [searchOpen, mobileSearchId]);
   const openMobileSearch = React.useCallback(() => {
     clearMobileSearchCloseTimer();
     setSearchClosing(false);
@@ -246,6 +279,9 @@ export default function Header() {
       return scrollRegion.scrollHeight > scrollRegion.clientHeight + 1;
     };
     const preventBackgroundScroll = (event: Event) => {
+      // Let two-finger pinch zoom and ctrl+wheel zoom through.
+      if (typeof TouchEvent !== "undefined" && event instanceof TouchEvent && event.touches.length > 1) return;
+      if (event instanceof WheelEvent && event.ctrlKey) return;
       if (!canScrollDrawer(event.target)) event.preventDefault();
     };
 
@@ -259,31 +295,33 @@ export default function Header() {
 
   const handleSignOut = React.useCallback(async () => {
     closeDrawer();
-    try {
-      await signOut({ redirectUrl: "/" });
-      clearSignedOutLocalAccountState();
-    } catch (error) {
-      console.warn("[header] sign out failed", error);
-    }
+    await signOutWithRetry(signOut, "header");
   }, [signOut, closeDrawer]);
 
-  // Close drawer and search on navigation (instant — new page context)
+  // Close drawer and search on navigation (instant — new page context).
+  // Clearing the search box also changes the URL query; that must leave the
+  // mobile search open with focus in it, so only a new non-empty query (a
+  // submitted search) or a new page closes it.
+  const lastHeaderPathRef = React.useRef(pathname);
   React.useEffect(() => {
+    const pageChanged = lastHeaderPathRef.current !== pathname;
+    lastHeaderPathRef.current = pathname;
     restoreMenuFocusRef.current = false;
     clearDrawerCloseTimer();
-    clearMobileSearchCloseTimer();
     setDrawerOpen(false);
     setDrawerClosing(false);
+    if (!pageChanged && !searchTerm) return;
+    clearMobileSearchCloseTimer();
     setSearchOpen(false);
     setSearchClosing(false);
-  }, [pathname, searchQuery, clearDrawerCloseTimer, clearMobileSearchCloseTimer]);
+  }, [pathname, searchQuery, searchTerm, clearDrawerCloseTimer, clearMobileSearchCloseTimer]);
 
   // Escape closes both drawer and search
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         closeDrawer(true);
-        closeMobileSearch();
+        closeMobileSearch(true);
       }
     };
     document.addEventListener("keydown", onKey);
@@ -399,8 +437,12 @@ export default function Header() {
       if (requestId !== loadAllRequestRef.current || controller.signal.aborted) return;
       if (!res.ok) {
         showSignedOutState();
+        // A server hiccup, not a sign-out: try again when the tab regains
+        // focus or the connection returns.
+        if (res.status >= 500) accountLoadFailedRef.current = true;
         return;
       }
+      accountLoadFailedRef.current = false;
       const data = await res.json().catch(() => ({ role: null, hasSeller: false }));
       if (requestId !== loadAllRequestRef.current || controller.signal.aborted) return;
       // Every account has a role; a null role means the server saw no
@@ -423,6 +465,7 @@ export default function Header() {
       if (requestId !== loadAllRequestRef.current) return;
       setRole(null);
       setHasSeller(false);
+      accountLoadFailedRef.current = true;
     } finally {
       if (loadAllAbortRef.current === controller) {
         loadAllAbortRef.current = null;
@@ -432,6 +475,20 @@ export default function Header() {
 
   React.useEffect(() => {
     loadAll();
+  }, [loadAll]);
+
+  // A failed account load would otherwise hide Workshop and Admin links
+  // until a full reload; retry when the tab is used again or comes online.
+  React.useEffect(() => {
+    const retry = () => {
+      if (accountLoadFailedRef.current) void loadAll();
+    };
+    window.addEventListener("focus", retry);
+    window.addEventListener("online", retry);
+    return () => {
+      window.removeEventListener("focus", retry);
+      window.removeEventListener("online", retry);
+    };
   }, [loadAll]);
 
   React.useEffect(() => {
@@ -457,7 +514,7 @@ export default function Header() {
     "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
   const navLinkClass = (href: string) => {
     const current = pathname === href || pathname.startsWith(`${href}/`);
-    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[scale] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 motion-safe:active:scale-[0.96] ${
+    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[translate,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 motion-safe:active:translate-y-px ${
       current ? "after:scale-x-100" : "after:scale-x-0"
     }`;
   };
@@ -523,7 +580,7 @@ export default function Header() {
             <SearchBar tone={clear ? "glass" : "solid"} />
           </span>
 
-          <div data-header-nav className="flex shrink-0 items-center gap-4 xl:gap-5">
+          <div data-header-nav className="flex shrink-0 items-center gap-5 xl:gap-6">
             <Link href="/browse" aria-current={navLinkCurrent("/browse")} className={navLinkClass("/browse")}>
               Browse
             </Link>
@@ -564,13 +621,15 @@ export default function Header() {
             {/* Keep one stable auth slot while Clerk resolves. Without the
                 reserved width, the late Sign in pill shifted the cart and
                 search after first paint on every signed-out desktop load. */}
-            <span className="inline-flex w-[84px] shrink-0 justify-end">
+            {/* Signed in, the avatar sits one even step after the cart. The
+                wider slot is only held for the signed-out Sign in pill. */}
+            <span className={`inline-flex shrink-0 justify-end ${isLoaded && !isSignedIn ? "w-[84px] pl-1" : "w-10"}`}>
               <Show
                 when="signed-in"
                 fallback={
                   isLoaded ? (
                     <Link
-                      href="/sign-in"
+                      href={signInHref}
                       className="inline-flex h-10 items-center whitespace-nowrap rounded-full border border-current/35 px-4 text-sm font-medium text-current transition-[background-color,border-color,scale] duration-200 hover:bg-current/10 motion-safe:active:scale-[0.97]"
                     >
                       Sign in
@@ -606,6 +665,7 @@ export default function Header() {
 
           {/* Search toggle */}
           <button
+            ref={mobileSearchTriggerRef}
             onClick={() => {
               if (searchOpen) closeMobileSearch();
               else openMobileSearch();
@@ -664,7 +724,7 @@ export default function Header() {
           {/* Transparent backdrop — click outside closes the bar */}
           <div
             className="fixed inset-0 z-40 lg:hidden"
-            onClick={closeMobileSearch}
+            onClick={() => closeMobileSearch()}
             aria-hidden="true"
           />
           <div
@@ -760,7 +820,7 @@ export default function Header() {
                   className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
                   onClick={() => closeDrawer()}
                 >
-                  <Edit size={18} className={drawerIconText} />
+                  <BookOpen size={18} className={drawerIconText} />
                   Blog
                 </Link>
                 <Link
@@ -768,7 +828,7 @@ export default function Header() {
                   className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
                   onClick={() => closeDrawer()}
                 >
-                  <Hammer size={18} className={drawerIconText} />
+                  <CustomWork size={18} className={drawerIconText} />
                   Commission Room
                 </Link>
 
@@ -843,7 +903,7 @@ export default function Header() {
                 <Show when="signed-out">
                   <div className="px-3 pt-4">
                     <Link
-                      href="/sign-in"
+                      href={signInHref}
                       className="flex min-h-[44px] items-center justify-center rounded-full bg-[#2C1F1A] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#3A2A24] transition-colors"
                       onClick={() => closeDrawer()}
                     >

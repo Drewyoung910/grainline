@@ -117,9 +117,11 @@ function CartLoadingSkeleton() {
 function CartEmptyState({
   children,
   title = "Your cart is empty",
+  description = "Pieces you add to your cart will appear here.",
 }: {
   children: React.ReactNode;
   title?: string;
+  description?: string;
 }) {
   return (
     <main className="mx-auto max-w-2xl p-4 sm:p-8">
@@ -130,7 +132,7 @@ function CartEmptyState({
         </div>
         <h2 className="text-lg font-medium text-neutral-900 mb-2">{title}</h2>
         <p className="text-sm text-neutral-500 max-w-sm mx-auto mb-6">
-          Pieces you add to your cart will appear here.
+          {description}
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">
           {children}
@@ -158,6 +160,7 @@ type CartItem = {
   priceChanged?: boolean;
   variantUnavailable?: boolean;
   stockExceeded?: boolean;
+  sharedStock?: { available: number; inCart: number } | null;
   variantLabels?: string[];
   // Used to put a removed line back exactly as it was (Undo).
   selectedVariantOptionIds?: string[];
@@ -261,20 +264,41 @@ async function mergeAnonymousCartIntoAccount(
   errors: string[];
 }> {
   const result = await mergeAnonymousCartItemsToAccount(items, async (item) => {
-    const res = await fetch("/api/cart/add", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        listingId: item.listingId,
-        quantity: item.quantity,
-        selectedVariantOptionIds: item.selectedVariantOptionIds,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      return { ok: false, status: res.status, error: data?.error };
+    const add = async (quantity: number) => {
+      const res = await fetch("/api/cart/add", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          listingId: item.listingId,
+          quantity,
+          selectedVariantOptionIds: item.selectedVariantOptionIds,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      return {
+        res,
+        error: typeof data?.error === "string" ? data.error : undefined,
+        addable: typeof data?.addable === "number" ? data.addable : null,
+        inCart: typeof data?.inCart === "number" ? data.inCart : 0,
+      };
+    };
+    const first = await add(item.quantity);
+    if (first.res.ok) return { ok: true };
+    // Short on stock: keep the piece at the quantity that still fits rather
+    // than dropping the whole line. The add route counts what the account
+    // cart already holds, so `addable` is the remainder, not total stock.
+    if (first.res.status === 400 && first.addable !== null) {
+      // The account cart already holds every piece available: merged.
+      if (first.addable === 0 && first.inCart > 0) return { ok: true };
+      if (first.addable > 0 && first.addable < item.quantity) {
+        const retry = await add(first.addable);
+        if (retry.res.ok) return { ok: true };
+        // Stock moved again between the two requests. Report it once; a
+        // retryable status would repeat this on every cart load.
+        return { ok: false, status: retry.res.status, error: retry.error ?? first.error };
+      }
     }
-    return { ok: true };
+    return { ok: false, status: first.res.status, error: first.error };
   });
 
   if (result.remainingItems.length > 0) {
@@ -420,6 +444,10 @@ function CartPage() {
   // their new values instead of the whole page flashing.
   const [hasLoadedCart, setHasLoadedCart] = React.useState(false);
   // Rows fade out briefly before a removal is sent.
+  // Accepting updated prices posts one line at a time; while it runs, the
+  // other cart controls (and a second click) wait.
+  const [acceptingPrices, setAcceptingPrices] = React.useState(false);
+  const acceptingPricesRef = React.useRef(false);
   const [removingIds, setRemovingIds] = React.useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -434,6 +462,9 @@ function CartPage() {
   );
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  // Set when the cart itself could not be read, so an empty list means
+  // "unknown" rather than "your cart is empty".
+  const [cartLoadFailed, setCartLoadFailed] = React.useState(false);
   const [needsSignIn, setNeedsSignIn] = React.useState(false);
   const [newCheckoutEnabled, setNewCheckoutEnabled] = React.useState<
     boolean | null
@@ -490,6 +521,30 @@ function CartPage() {
     Set<string>
   >(() => new Set());
   const [creatingSession, setCreatingSession] = React.useState(false);
+  // Bumped when checkout starts and whenever the buyer goes back to change
+  // the address or rates, so a checkout still being prepared for the old
+  // details is cancelled instead of opening payment.
+  const checkoutAttemptRef = React.useRef(0);
+  // Checkout requests outlive a click. Leaving the cart aborts them and voids
+  // a session-creation attempt, so a late answer can't install payment
+  // sessions or navigate after the buyer has gone elsewhere.
+  const routeAbortRef = React.useRef<AbortController | null>(null);
+  const routeActiveRef = React.useRef(false);
+  React.useEffect(() => {
+    const controller = new AbortController();
+    routeAbortRef.current = controller;
+    routeActiveRef.current = true;
+    return () => {
+      routeActiveRef.current = false;
+      controller.abort();
+      checkoutAttemptRef.current += 1;
+      resumeGenerationRef.current += 1;
+    };
+  }, []);
+  const routeSignal = () => routeAbortRef.current?.signal ?? new AbortController().signal;
+  // Each status check is numbered; a payment finished on this page meanwhile
+  // makes an older answer stale, so it can't reopen a session just paid.
+  const resumeGenerationRef = React.useRef(0);
   const [rollingBackCheckout, setRollingBackCheckout] = React.useState(false);
   const [resumingCheckout, setResumingCheckout] = React.useState(false);
   const clientSecretsRef = React.useRef<ClientSecretEntry[]>([]);
@@ -529,6 +584,7 @@ function CartPage() {
   const markCheckoutSessionCompleted = React.useCallback(
     (sessionId: string | undefined) => {
       if (!sessionId) return;
+      resumeGenerationRef.current += 1;
       setCompletedSessionIds((prev) => {
         const next = new Set(prev);
         next.add(sessionId);
@@ -642,6 +698,7 @@ function CartPage() {
   async function resumeOpenCartCheckout(
     signal: AbortSignal,
   ): Promise<ResumeCheckoutResult> {
+    const generation = ++resumeGenerationRef.current;
     setResumingCheckout(true);
     setError(null);
     try {
@@ -649,11 +706,13 @@ function CartPage() {
         cache: "no-store",
         signal,
       });
+      if (generation !== resumeGenerationRef.current) return "aborted";
       if (res.status === 401) {
         setNeedsSignIn(true);
         return "failed";
       }
       const data = await res.json();
+      if (generation !== resumeGenerationRef.current) return "aborted";
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
       const resumedSecrets: ClientSecretEntry[] = Array.isArray(
         data.clientSecrets,
@@ -802,7 +861,7 @@ function CartPage() {
   }
 
   async function continueHeldCheckout() {
-    const outcome = await resumeOpenCartCheckout(new AbortController().signal);
+    const outcome = await resumeOpenCartCheckout(routeSignal());
     if (outcome === "resumed" || outcome === "absent") {
       setHeldCheckout(null);
     }
@@ -816,6 +875,8 @@ function CartPage() {
       const rollback = await rollbackCheckoutSessions([
         ...heldCheckout.sessionIds,
       ]);
+      // The buyer left while this was cancelling: don't navigate them back.
+      if (!routeActiveRef.current) return;
       const finishedSessionIds = [
         ...new Set([...completedSessionIds, ...rollback.completedSessionIds]),
       ];
@@ -874,6 +935,12 @@ function CartPage() {
 
   React.useEffect(() => {
     function handleLocalAccountStateCleared() {
+      // A different account (or none) now owns this tab: drop the old rows,
+      // ignore any load still running for the previous account, and load
+      // the cart that belongs to whoever is signed in now.
+      loadRequestRef.current += 1;
+      setItems([]);
+      window.setTimeout(() => void crossTabStateRef.current.load(), 0);
       setShippingAddress(null);
       setSelectedRates({});
       setClientSecrets([]);
@@ -984,6 +1051,7 @@ function CartPage() {
     const isStale = () => requestId !== loadRequestRef.current;
     setLoading(true);
     setError(null);
+    setCartLoadFailed(false);
     try {
       const anonymousItems = readAnonymousCartItems();
       const res = await fetch("/api/cart", { cache: "no-store" });
@@ -1035,6 +1103,7 @@ function CartPage() {
     } catch (e) {
       if (isStale()) return;
       setError((e as Error).message || "Failed to load cart");
+      setCartLoadFailed(true);
     } finally {
       if (!isStale()) {
         setLoading(false);
@@ -1045,6 +1114,29 @@ function CartPage() {
 
   React.useEffect(() => {
     load();
+  }, []);
+
+  // Another tab changed the cart (added, removed or changed a quantity):
+  // reload so this page shows the same cart that checkout will use. Only on
+  // the review step and when nothing here is mid-save; later steps check the
+  // cart again on the server before charging.
+  const crossTabStateRef = React.useRef({ step, busy: false, load });
+  React.useEffect(() => {
+    crossTabStateRef.current = {
+      step,
+      busy: loading || removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0,
+      load,
+    };
+  });
+  React.useEffect(() => {
+    if (!("BroadcastChannel" in window)) return;
+    const channel = new BroadcastChannel("grainline-cart");
+    channel.onmessage = (event) => {
+      if (event.data?.type !== "cart:updated") return;
+      const current = crossTabStateRef.current;
+      if (current.step === "review" && !current.busy) void current.load();
+    };
+    return () => channel.close();
   }, []);
 
   async function setQuantity(cartItemId: string, quantity: number) {
@@ -1183,8 +1275,11 @@ function CartPage() {
     const changedItems = items.filter(
       (item) => item.priceChanged && !item.variantUnavailable,
     );
-    if (changedItems.length === 0) return;
+    if (changedItems.length === 0 || acceptingPricesRef.current) return;
+    acceptingPricesRef.current = true;
+    setAcceptingPrices(true);
     setError(null);
+    let acceptedAny = false;
     try {
       // The open checkout has the old price, and it holds the stock this is judged against.
       if (heldCheckout) {
@@ -1224,9 +1319,10 @@ function CartPage() {
             quantity: item.quantity,
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
         if (!res.ok)
           throw new Error(data?.error || "Failed to refresh cart prices");
+        acceptedAny = true;
       }
       await load();
       notifyCartUpdated();
@@ -1236,7 +1332,18 @@ function CartPage() {
       setCurrentPaymentIndex(0);
       clearCompletedCheckoutSessions();
     } catch (e) {
-      setError((e as Error).message);
+      const message = (e as Error).message;
+      setError(message);
+      // Each line saves on its own, so some may already be accepted: reload
+      // so the cart shows which, and a retry starts from the rest. The reload
+      // clears errors, so the refusal is shown again after it.
+      if (acceptedAny) {
+        await load().catch(() => {});
+        setError(message);
+      }
+    } finally {
+      acceptingPricesRef.current = false;
+      setAcceptingPrices(false);
     }
   }
 
@@ -1247,6 +1354,7 @@ function CartPage() {
   // and Remove controls wait, so two updates (and their reloads) cannot race.
   const cartBusy =
     loading ||
+    acceptingPrices ||
     removingIds.size > 0 ||
     pendingQuantities.size > 0 ||
     stepDrafts.size > 0;
@@ -1304,6 +1412,19 @@ function CartPage() {
         >
           Sign in
         </Link>
+      </CartEmptyState>
+    );
+  }
+
+  if (items.length === 0 && cartLoadFailed) {
+    return (
+      <CartEmptyState
+        title="We couldn't load your cart"
+        description="Your items are still saved. Check your connection and try again."
+      >
+        <button type="button" className="btn btn-primary" onClick={() => void load()}>
+          Try again
+        </button>
       </CartEmptyState>
     );
   }
@@ -1465,9 +1586,11 @@ function CartPage() {
                       </div>
                     ) : (
                       <div className="text-xs text-red-600 mt-0.5">
-                        {i.listing.maxQuantity && i.listing.maxQuantity > 0
-                          ? `Only ${i.listing.maxQuantity} currently available`
-                          : "This item is currently out of stock"}
+                        {i.sharedStock
+                          ? `Only ${i.sharedStock.available} available across your options of this piece (${i.sharedStock.inCart} in your cart)`
+                          : i.listing.maxQuantity && i.listing.maxQuantity > 0
+                            ? `Only ${i.listing.maxQuantity} currently available`
+                            : "This item is currently out of stock"}
                       </div>
                     ))}
 
@@ -1498,7 +1621,9 @@ function CartPage() {
                             Qty {i.quantity}
                             {i.listing.listingType === "MADE_TO_ORDER"
                               ? " · Made to order"
-                              : " · only one available"}
+                              : i.sharedStock
+                                ? ""
+                                : " · only one available"}
                           </span>
                         );
                       }
@@ -1656,12 +1781,20 @@ function CartPage() {
     setCreatingSession(true);
     clearCompletedCheckoutSessions();
     setError(null);
+    const attempt = checkoutAttemptRef.current + 1;
+    checkoutAttemptRef.current = attempt;
 
     const secrets: ClientSecretEntry[] = [];
     const openedSessionIds: string[] = [];
     const checkoutGroupId = newCheckoutGroupId();
+    // Set when the server says these pieces are held by a checkout the cart
+    // did not know about (its first lookup missed it).
+    let missedHeldCheckout = false;
     try {
       for (const g of groups) {
+        // Left the cart or went back: stop opening sessions; the check below
+        // rolls back the ones already opened.
+        if (attempt !== checkoutAttemptRef.current) break;
         const rate = selectedRates[g.sellerId];
         if (!rate)
           throw new Error(`No shipping rate selected for ${g.sellerName}`);
@@ -1695,6 +1828,7 @@ function CartPage() {
             setStep("review");
             router.replace("/cart", { scroll: false });
           }
+          if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;
           throw new Error(data?.error || `Checkout failed for ${g.sellerName}`);
         }
         const clientSecret =
@@ -1713,6 +1847,11 @@ function CartPage() {
         });
       }
 
+      if (attempt !== checkoutAttemptRef.current) {
+        // The buyer went back while this was being prepared.
+        if (openedSessionIds.length > 0) void rollbackCheckoutSessions(openedSessionIds);
+        return;
+      }
       setClientSecrets(secrets);
       setCurrentPaymentIndex(0);
       setStep("payment");
@@ -1748,6 +1887,9 @@ function CartPage() {
         clearCompletedCheckoutSessions();
       }
       setError(message);
+      // Look the held checkout up again so its Continue and Cancel controls
+      // appear; starting a new checkout cannot reach it.
+      if (missedHeldCheckout) void findHeldCheckout(routeSignal());
     } finally {
       setCreatingSession(false);
     }
@@ -1955,7 +2097,7 @@ function CartPage() {
                 disabled={cartBusy}
                 className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
               >
-                Accept updated prices
+                {acceptingPrices ? "Updating prices…" : "Accept updated prices"}
               </button>
             </div>
           )}
@@ -2009,6 +2151,7 @@ function CartPage() {
           </h2>
           <ShippingAddressForm
             isSignedIn={!needsSignIn}
+            initialAddress={shippingAddress}
             onBack={() => {
               setStep("review");
               router.push("/cart", { scroll: false });
@@ -2041,13 +2184,16 @@ function CartPage() {
               {shippingAddress.postalCode}
             </p>
             <button
+              type="button"
+              disabled={creatingSession}
               onClick={() => {
+                checkoutAttemptRef.current += 1;
                 setSelectedRates({});
                 clearCartSessionStorage();
                 setStep("address");
                 router.push("/cart?step=address", { scroll: false });
               }}
-              className="text-sm text-neutral-500 hover:text-neutral-700 whitespace-nowrap flex-shrink-0"
+              className="text-sm text-neutral-500 hover:text-neutral-700 whitespace-nowrap flex-shrink-0 disabled:cursor-wait disabled:opacity-50"
             >
               Change
             </button>
@@ -2066,6 +2212,7 @@ function CartPage() {
                   sellerDisplayName={g.sellerName}
                   address={shippingAddress}
                   selectedRate={selectedRates[g.sellerId] ?? null}
+                  disabled={creatingSession}
                   onSelect={(rate) =>
                     setSelectedRates((prev) => {
                       const next = { ...prev };
@@ -2162,13 +2309,16 @@ function CartPage() {
               </button>
 
               <button
+                type="button"
+                disabled={creatingSession}
                 onClick={() => {
+                  checkoutAttemptRef.current += 1;
                   setSelectedRates({});
                   clearCartSessionStorage();
                   setStep("address");
                   router.push("/cart?step=address", { scroll: false });
                 }}
-                className="w-full text-sm text-neutral-500 hover:text-neutral-700"
+                className="w-full text-sm text-neutral-500 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50"
               >
                 ← Back to address
               </button>
@@ -2246,9 +2396,22 @@ function CartPage() {
               {rollingBackCheckout ? "Returning..." : "← Back to shipping"}
             </button>
           ) : (
-            <p className="text-sm text-neutral-500">
-              Finish the remaining payments to complete checkout.
-            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-neutral-500">
+              <p>Finish the remaining payments to complete checkout.</p>
+              {/* Each maker's payment expires about 31 minutes after checkout
+                  opened, so a later one can lapse while earlier ones are paid.
+                  This re-reads them: paid ones stay paid, expired ones drop out,
+                  and if nothing is left it goes to the receipt. */}
+              <button
+                type="button"
+                onClick={() => void resumeOpenCartCheckout(routeSignal())}
+                aria-busy={resumingCheckout || undefined}
+                disabled={resumingCheckout}
+                className="btn btn-secondary btn-sm"
+              >
+                {resumingCheckout ? "Checking…" : "Check payment status"}
+              </button>
+            </div>
           )}
         </>
       )}

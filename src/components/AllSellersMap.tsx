@@ -5,11 +5,12 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 
 import * as maplibregl from "@/lib/maplibreClient";
 import { publicSellerPath } from "@/lib/publicPaths";
 import MapFallback from "@/components/MapFallback";
-import { maplibreSupported } from "@/lib/mapSupport";
+import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { createMapPinElement } from "@/lib/mapPinElement";
 import MakerMapCard, { type MakerMapCardCache } from "@/components/MakerMapCard";
 import { formatCityState } from "@/lib/locationDisplay";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
+import { guardEmbeddedMapWheel } from "@/lib/mapWheelGuard";
 
 type Point = {
   id: string;
@@ -101,9 +102,9 @@ export default function AllSellersMap({
         style: "https://tiles.openfreemap.org/styles/liberty",
         center,
         zoom: resolvedInitialZoom,
-        // Keep one-finger page scrolling safe on touch devices, but let a
-        // desktop trackpad use its ordinary two-finger zoom without requiring
-        // Command. The dedicated map already owns all of its gestures.
+        // Keep one-finger page scrolling safe on touch devices. On desktop the
+        // wheel guard below lets page scrolling pass until the map is clicked,
+        // while a trackpad pinch zooms immediately.
         cooperativeGestures: embedded && window.matchMedia("(pointer: coarse)").matches,
       });
     } catch {
@@ -112,7 +113,10 @@ export default function AllSellersMap({
     }
 
     paintGrainlineMapColors(map);
+
+    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
     map.addControl(new maplibregl.NavigationControl(), "top-right");
+    const releaseWheelGuard = embedded ? guardEmbeddedMapWheel(map) : undefined;
 
     // On a phone MapLibre opens the map credit as a wide pill over the
     // bottom of the map until the first drag. OSM's attribution guideline
@@ -310,6 +314,7 @@ export default function AllSellersMap({
       clearTimeout(collapseCredit);
       markers.forEach((marker) => marker.remove());
       markers.clear();
+      releaseWheelGuard?.();
       map.remove();
     };
   }, [points, initialCenter, initialZoom, mobileInitialZoom, embedded]);

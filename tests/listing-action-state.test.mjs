@@ -119,7 +119,7 @@ describe("listing shop action state", () => {
   it("wires pending-review withdrawal through guarded seller actions and UI", () => {
     const shopActions = source("src/app/seller/[id]/shop/actions.ts");
     const shopUi = source("src/app/seller/[id]/shop/ShopListingActions.tsx");
-    const dashboard = source("src/app/dashboard/listings/actions.ts") + source("src/app/dashboard/listings/page.tsx");
+    const dashboard = source("src/app/dashboard/listings/actions.ts") + source("src/app/dashboard/listings/(manage)/page.tsx");
     const inventoryRow = source("src/app/dashboard/inventory/InventoryRow.tsx");
 
     assert.match(shopActions, /export async function withdrawListingReviewAction/);
@@ -149,11 +149,24 @@ describe("listing shop action state", () => {
 
   it("offers Hide without using privacy as an archive proxy", () => {
     const shopUi = source("src/app/seller/[id]/shop/ShopListingActions.tsx");
-    const dashboard = source("src/app/dashboard/listings/actions.ts") + source("src/app/dashboard/listings/page.tsx");
+    const dashboard = source("src/app/dashboard/listings/actions.ts") + source("src/app/dashboard/listings/(manage)/page.tsx");
 
     assert.match(shopUi, /status === "ACTIVE" \|\| status === "SOLD_OUT"/);
     assert.doesNotMatch(shopUi, /!isPrivate/);
     assert.match(dashboard, /l\.status === "ACTIVE" \|\| l\.status === "SOLD_OUT"/);
     assert.doesNotMatch(dashboard, /!l\.isPrivate/);
+  });
+});
+
+describe("sold zero-stock restock control", async () => {
+  const { soldListingNeedsRestockControl } = await import("../src/lib/listingActionState.ts");
+  it("offers restocking only for a public in-stock piece sold at zero", () => {
+    const base = { status: "SOLD", listingType: "IN_STOCK", isPrivate: false, stockQuantity: 0 };
+    assert.equal(soldListingNeedsRestockControl(base), true);
+    assert.equal(soldListingNeedsRestockControl({ ...base, stockQuantity: null }), true);
+    assert.equal(soldListingNeedsRestockControl({ ...base, stockQuantity: 2 }), false);
+    assert.equal(soldListingNeedsRestockControl({ ...base, isPrivate: true }), false);
+    assert.equal(soldListingNeedsRestockControl({ ...base, listingType: "MADE_TO_ORDER" }), false);
+    assert.equal(soldListingNeedsRestockControl({ ...base, status: "SOLD_OUT" }), false);
   });
 });

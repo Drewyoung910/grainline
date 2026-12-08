@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { STATE_CODES, US_STATES } from "@/lib/usStates";
 import type { ShippingAddress } from "@/types/checkout";
 
@@ -10,53 +10,91 @@ type Props = {
   onConfirm: (address: ShippingAddress) => void;
   onBack?: () => void;
   isSignedIn: boolean;
+  /** The address already chosen for this checkout. "Change" reopens it as
+   * entered instead of replacing it with the saved account address. */
+  initialAddress?: ShippingAddress | null;
 };
 
 type FieldErrors = Partial<Record<keyof ShippingAddress, string>>;
 
-export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn }: Props) {
-  const [name, setName] = useState("");
-  const [line1, setLine1] = useState("");
-  const [line2, setLine2] = useState("");
-  const [city, setCity] = useState("");
-  const [state, setState] = useState("");
-  const [postalCode, setPostalCode] = useState("");
-  const [phone, setPhone] = useState("");
+export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, initialAddress = null }: Props) {
+  const [name, setName] = useState(initialAddress?.name ?? "");
+  const [line1, setLine1] = useState(initialAddress?.line1 ?? "");
+  const [line2, setLine2] = useState(initialAddress?.line2 ?? "");
+  const [city, setCity] = useState(initialAddress?.city ?? "");
+  const [state, setState] = useState(initialAddress?.state ?? "");
+  const [postalCode, setPostalCode] = useState(initialAddress?.postalCode ?? "");
+  const [phone, setPhone] = useState(initialAddress?.phone ?? "");
   const [saveAddress, setSaveAddress] = useState(true);
+  // A failed read is not the same as "no saved address". Say so, offer a
+  // retry, and don't default to overwriting an address we couldn't see.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(isSignedIn);
+  const [loading, setLoading] = useState(isSignedIn && !initialAddress);
   const [saving, setSaving] = useState(false);
+  // If the buyer goes Back while the address is saving, the form unmounts;
+  // a late answer must not push checkout forward again.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
-  const loadSavedAddress = useCallback(async (signal: AbortSignal) => {
+  // `replace` (the Try again button) copies the saved address over every
+  // field, blank ones included, so a retry never mixes it with a draft typed
+  // while the first read was failing.
+  const loadSavedAddress = useCallback(async (signal: AbortSignal, replace = false): Promise<boolean> => {
     try {
       const res = await fetch("/api/account/shipping-address", { cache: "no-store", signal });
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (!signal.aborted) {
+          setLoadFailed(true);
+          setSaveAddress(false);
+        }
+        return false;
+      }
       const data = await res.json();
-      if (signal.aborted) return;
-      if (data.name) setName(data.name);
-      if (data.line1) setLine1(data.line1);
-      if (data.line2) setLine2(data.line2);
-      if (data.city) setCity(data.city);
-      if (data.state) setState(data.state);
-      if (data.postalCode) setPostalCode(data.postalCode);
-      if (data.phone) setPhone(data.phone);
+      if (signal.aborted) return false;
+      setLoadFailed(false);
+      const fields: Array<[unknown, (value: string) => void]> = [
+        [data.name, setName],
+        [data.line1, setLine1],
+        [data.line2, setLine2],
+        [data.city, setCity],
+        [data.state, setState],
+        [data.postalCode, setPostalCode],
+        [data.phone, setPhone],
+      ];
+      // With no saved address there is nothing to replace the draft with.
+      const hasSaved = fields.some(([value]) => typeof value === "string" && value);
+      for (const [value, set] of fields) {
+        if (typeof value === "string" && value) set(value);
+        else if (replace && hasSaved) set("");
+      }
+      return true;
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return;
-      // silent — form starts empty
+      if (error instanceof DOMException && error.name === "AbortError") return false;
+      if (!signal.aborted) {
+        setLoadFailed(true);
+        setSaveAddress(false);
+      }
+      return false;
     } finally {
       if (!signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!isSignedIn) {
+    if (!isSignedIn || initialAddress) {
       setLoading(false);
       return;
     }
     const controller = new AbortController();
     void loadSavedAddress(controller.signal);
     return () => controller.abort();
+    // Only the first mount reads the saved address; a supplied address wins.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSignedIn, loadSavedAddress]);
 
   function validate(): FieldErrors {
@@ -103,10 +141,11 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn }: P
         setSaveError("We couldn't save this address. Try again or uncheck save to continue.");
         return;
       } finally {
-        setSaving(false);
+        if (mountedRef.current) setSaving(false);
       }
     }
 
+    if (!mountedRef.current) return;
     onConfirm(address);
   }
 
@@ -122,6 +161,25 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn }: P
 
   return (
     <form noValidate onSubmit={handleSubmit} className="space-y-4">
+      {loadFailed && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span>We couldn&apos;t load your saved address. Enter one below or try again.</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setLoadFailed(false);
+              setLoading(true);
+              void loadSavedAddress(new AbortController().signal, true).then((loaded) => {
+                // A successful retry restores the usual default.
+                if (loaded && mountedRef.current) setSaveAddress(true);
+              });
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      )}
       {/* Full name */}
       <div>
         <label htmlFor="sa-name" className="block text-sm font-medium text-neutral-700 mb-1">Full name</label>

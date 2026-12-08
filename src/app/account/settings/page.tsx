@@ -11,6 +11,7 @@ import { isEmailDeliverySuppressed } from "@/lib/emailSuppression";
 import { isAlwaysOnInAppPreferenceKey, normalizeNotificationPreferences, type NotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
 import type { Metadata } from "next";
 import { sellerOwnerAccountSummary } from "@/lib/sellerProfileOwnerAccess";
+import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 export const metadata: Metadata = {
   title: "Account Settings",
@@ -78,12 +79,11 @@ export default async function AccountSettingsPage({
 
   return (
     <main className="mx-auto max-w-3xl space-y-8 p-6 md:p-8">
-      <header>
-        <h1 className="font-display page-title">Account settings</h1>
-        <p className="text-sm text-neutral-500 mt-1">
-          Manage notifications, sign-in security, and your account data in one place.
-        </p>
-        <ScrollFadeRow className="mt-5 overflow-x-auto pb-1">
+      <WorkspacePageHeader
+        title="Account settings"
+        description="Notifications, sign-in security and your account data."
+      >
+        <ScrollFadeRow className="overflow-x-auto pb-1">
           <SegmentedControl
             label="Account settings section"
             size="sm"
@@ -95,14 +95,17 @@ export default async function AccountSettingsPage({
             ]}
           />
         </ScrollFadeRow>
-      </header>
+      </WorkspacePageHeader>
 
       {section === "notifications" && (
         <>
           {emailBlocked && (
             <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
               We can&apos;t reach {me.email}. A past email bounced or was marked as spam, so order, case and refund
-              emails are not arriving. Contact <a className="underline" href="mailto:support@thegrainline.com">support@thegrainline.com</a> to fix this.
+              emails are not arriving. To get them again, change your email under{" "}
+              <Link className="underline" href="/account/settings?section=security">Sign-in &amp; security</Link>.
+              If you think this is a mistake, write to{" "}
+              <a className="underline" href="mailto:support@thegrainline.com">support@thegrainline.com</a> and we&apos;ll look into it.
             </p>
           )}
 
@@ -129,6 +132,23 @@ export default async function AccountSettingsPage({
             type="SELLER_BROADCAST"
             label="Shop updates"
             description="Broadcasts and announcements from makers you follow"
+          />
+        </section>
+
+        {/* In-App: Messages & comments. These are about the person, not
+            the shop, so they live here for buyers and makers alike. */}
+        <section className="card-section p-5 mb-4">
+          <h3 className="text-base font-semibold mb-0.5">Messages &amp; Comments</h3>
+          <p className="text-xs text-neutral-500 mb-3">In-app</p>
+          <Row
+            type="NEW_MESSAGE"
+            label="New messages"
+            description="When someone sends you a message"
+          />
+          <Row
+            type="BLOG_COMMENT_REPLY"
+            label="Replies to your comments"
+            description="When someone replies to a comment you left on a story"
           />
         </section>
 
@@ -173,8 +193,8 @@ export default async function AccountSettingsPage({
           />
           <Row
             type="COMMISSION_INTEREST"
-            label="Commission interest"
-            description="When a maker expresses interest in your commission request"
+            label="Commission activity"
+            description="When a maker shows interest in your request, and when a request you joined or posted is fulfilled, closed or expires"
           />
           <Row
             type="BACK_IN_STOCK"
@@ -227,7 +247,7 @@ export default async function AccountSettingsPage({
           {hasSeller && (
             <p className="text-xs text-neutral-500">
               Seller-specific notifications are managed in{" "}
-              <Link href="/dashboard/seller" className="underline hover:text-neutral-600">Shop Settings</Link>.
+              <Link href="/dashboard/seller?section=notifications" className="underline hover:text-neutral-600">Shop Settings</Link>.
             </p>
           )}
         </>

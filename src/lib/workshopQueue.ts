@@ -59,11 +59,20 @@ export function workshopShopStatus(input: Readonly<{
   chargesEnabled: boolean;
   acceptingNewOrders: boolean | null;
   liveListingCount: number | null;
-}>): { label: string; open: boolean } {
+  // Null means unknown (read failed): the pill says the status is unavailable
+  // rather than open or closed. Leaving it out skips the delivery check.
+  deliveryReady?: boolean | null;
+}>): { label: string; open: boolean; unknown?: true } {
   if (input.vacationMode) return { label: "On vacation", open: false };
   if (!input.chargesEnabled) return { label: "Payouts not connected", open: false };
   if (input.acceptingNewOrders === false) return { label: "Not taking orders", open: false };
   if (input.liveListingCount === 0) return { label: "No live listings", open: false };
+  if (input.deliveryReady === false) return { label: "No delivery option", open: false };
+  // A setting that decides the status failed to load: say so rather than
+  // claim the shop is open or closed.
+  if (input.acceptingNewOrders === null || input.liveListingCount === null || input.deliveryReady === null) {
+    return { label: "Status unavailable", open: false, unknown: true };
+  }
   return { label: "Shop open", open: true };
 }
 
@@ -88,6 +97,8 @@ export type WorkshopAttentionInput = Readonly<{
   // Shop state. Undefined or null means unknown, which adds no row.
   chargesEnabled?: boolean | null;
   liveListingCount?: number | null;
+  // False when buyers can't get any delivery option at checkout.
+  deliveryReady?: boolean | null;
   // Drafts and hidden listings, the ones Publish or Unhide can put on sale.
   unpublishedCount?: number | null;
 }>;
@@ -177,6 +188,15 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       title: "Connect payouts to go live",
       detail: "Buyers can't see or buy your pieces until Stripe payouts are set up",
       href: "/dashboard/seller",
+    });
+  }
+  if (input.deliveryReady === false) {
+    rows.push({
+      key: "delivery",
+      icon: "alert",
+      title: "Add a way to deliver",
+      detail: "Buyers can't check out until you set a flat rate, local pickup, or your ship-from address",
+      href: "/dashboard/seller?section=shipping",
     });
   }
   // Only when publishing is possible and there is something to publish: not

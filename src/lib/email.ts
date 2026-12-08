@@ -21,6 +21,7 @@ import {
   isOptionalEmailPreferenceKey,
 } from "@/lib/emailPreferencePolicy";
 import type { EmailNotificationPreferenceKey } from "@/lib/notificationPreferenceKeys";
+import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
 
 const EMAIL_FROM = requiredProductionEnv("EMAIL_FROM");
 const HAS_RESEND = !!process.env.RESEND_API_KEY && !!EMAIL_FROM;
@@ -527,7 +528,7 @@ export function renderOrderShippedEmail(opts: {
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order has been shipped!</p>
     ${trackingSection}
-    ${order.estimatedDeliveryDate ? `<p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}
+    ${order.estimatedDeliveryDate && !deliveryEstimatePassed(order.estimatedDeliveryDate, new Date()) ? `<p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}
     <p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;">When it arrives, please confirm delivery on your order page.</p>
     ${btn("View order", orderUrl)}
   `;
@@ -984,7 +985,9 @@ export async function sendGuildMasterWarningEmail(opts: {
 }) {
   const { seller, failedCriteria } = opts;
   const name = seller.displayName || "there";
-  const dashUrl = `${APP_URL}/dashboard/verification`;
+  // The warning asks makers to check their metrics; Verification doesn't show
+  // them for an active Guild Master, Analytics does.
+  const dashUrl = `${APP_URL}/dashboard/analytics#guild-metrics`;
 
   const failedList = failedCriteria
     .map((c) => `<li style="margin-bottom:4px;">${esc(c)}</li>`)

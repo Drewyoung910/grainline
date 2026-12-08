@@ -1,7 +1,8 @@
 "use client";
 import * as React from "react";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import UploadButton from "@/components/R2UploadButton";
-import { BLOG_TYPE_LABELS, generateSlug } from "@/lib/blog";
+import { BLOG_BODY_MAX_CHARS, BLOG_TYPE_LABELS, generateSlug } from "@/lib/blog";
 import MarkdownToolbar from "./MarkdownToolbar";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import { emitToast } from "@/components/Toast";
@@ -24,6 +25,9 @@ type Props = {
   isStaff: boolean;
   listings: Listing[];
   submitLabel?: string;
+  // Archived only applies to a post that exists; creating one accepts Draft
+  // or Published.
+  allowArchive?: boolean;
   defaultValues?: {
     title?: string;
     type?: BlogPostType;
@@ -36,12 +40,15 @@ type Props = {
     tags?: string;
     featuredListingIds?: string[];
     status?: string;
+    /** An existing post keeps its URL when its title changes. */
+    slug?: string;
   };
 };
 
-export default function BlogPostForm({ action, isStaff, listings, submitLabel = "Save", defaultValues = {} }: Props) {
+export default function BlogPostForm({ action, isStaff, listings, submitLabel = "Save", allowArchive = false, defaultValues = {} }: Props) {
   const [title, setTitle] = React.useState(defaultValues.title ?? "");
   const [coverImageUrl, setCoverImageUrl] = React.useState(defaultValues.coverImageUrl ?? "");
+  const coverFieldRef = React.useRef<HTMLInputElement>(null);
   const [body, setBody] = React.useState(defaultValues.body ?? "");
   const [materialDisclosure, setMaterialDisclosure] = React.useState(defaultValues.materialDisclosure ?? "");
   const [excerpt, setExcerpt] = React.useState(defaultValues.excerpt ?? "");
@@ -50,10 +57,10 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
   const allowedTypes = isStaff ? STAFF_TYPES : MAKER_TYPES;
 
   // Derive slug preview
-  const slugPreview = title.trim() ? generateSlug(title) : "your-post-slug";
+  const slugPreview = defaultValues.slug ?? (title.trim() ? generateSlug(title) : "your-post-slug");
 
   return (
-    <ActionForm action={action} className="space-y-6">
+    <ActionForm action={action} className="space-y-6" preserveOnError warnOnUnsavedChanges>
       {/* Title */}
       <div className="space-y-1">
         <label htmlFor="blog-post-title" className="block text-sm font-medium">Title <span className="text-red-500">*</span></label>
@@ -64,10 +71,11 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
           required
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          maxLength={200}
           className={inputClass}
           placeholder="Enter post title"
         />
-        <p className="text-xs text-neutral-500">Slug preview: <code className="bg-neutral-100 px-1 rounded">/blog/{slugPreview}</code></p>
+        <p className="text-xs text-neutral-500">{defaultValues.slug ? "Post address" : "Address preview"}: <code className="bg-neutral-100 px-1 rounded">/blog/{slugPreview}</code></p>
       </div>
 
       {/* Type */}
@@ -88,14 +96,18 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
       {/* Cover image */}
       <div className="space-y-1">
         <p className="block text-sm font-medium">Cover image</p>
-        <input type="hidden" name="coverImageUrl" value={coverImageUrl} />
+        <input ref={coverFieldRef} type="hidden" name="coverImageUrl" value={coverImageUrl} />
         {coverImageUrl ? (
           <div className="relative inline-block">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={coverImageUrl} alt="Cover" className="h-40 w-64 rounded-md border border-neutral-200 object-cover" />
             <button
               type="button"
-              onClick={() => setCoverImageUrl("")}
+              onClick={(event) => {
+                // A button, not a field: tell the form its draft changed.
+                notifyFormDraftChange(event.currentTarget);
+                setCoverImageUrl("");
+              }}
               className="absolute right-1 top-1 flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs hover:bg-red-50"
               aria-label="Remove cover image"
             >
@@ -114,7 +126,10 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
             content={{ button: ({ ready }) => ready ? "Upload cover image" : "Preparing…" }}
             onClientUploadComplete={(files) => {
               const url = uploadedFileUrl(files[0]);
-              if (url) setCoverImageUrl(url);
+              if (url) {
+                setCoverImageUrl(url);
+                notifyFormDraftChange(coverFieldRef.current);
+              }
             }}
             onUploadError={(err) => emitToast(err?.message || "Cover upload failed.", "error")}
           />
@@ -145,12 +160,19 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
           ariaLabel="Post body"
           placeholder="Write your post..."
         />
+        <p
+          aria-live="polite"
+          className={`text-xs ${Array.from(body ?? "").length > BLOG_BODY_MAX_CHARS ? "font-medium text-red-700" : "text-neutral-500"}`}
+        >
+          {Array.from(body ?? "").length.toLocaleString("en-US")} / {BLOG_BODY_MAX_CHARS.toLocaleString("en-US")} characters
+          {Array.from(body ?? "").length > BLOG_BODY_MAX_CHARS ? " (too long to save; shorten it or split it into two posts)" : ""}
+        </p>
         <p className="text-xs text-neutral-500">
           Use the toolbar to format text. Bold, headings, and lists appear as you type.{" "}
           <a href="https://www.markdownguide.org/cheat-sheet/" target="_blank" rel="noopener noreferrer" className="underline">
             Markdown syntax ↗
           </a>{" "}
-          directly. Click Preview to see how it will look.
+          also works if you prefer typing it.
         </p>
       </div>
 
@@ -247,7 +269,7 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
         >
           <option value="DRAFT">Draft</option>
           <option value="PUBLISHED">Published</option>
-          <option value="ARCHIVED">Archived</option>
+          {allowArchive && <option value="ARCHIVED">Archived</option>}
         </select>
       </div>
 

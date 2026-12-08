@@ -156,8 +156,8 @@ export default async function AdminCaseDetailPage({
       <div className="flex items-start justify-between">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-xl font-semibold">
-              Case <span className="font-mono">#{caseRecord.id.slice(-8)}</span>
+            <h1 className="font-display text-2xl font-semibold">
+              Case <span className="font-sans tabular-nums">#{caseRecord.id.slice(-8)}</span>
             </h1>
             <CaseStatusBadge status={caseRecord.status} />
           </div>
@@ -168,7 +168,7 @@ export default async function AdminCaseDetailPage({
         </div>
         <Link
           href="/admin/cases"
-          className="text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
+          className="shrink-0 whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
         >
           ← All cases
         </Link>
@@ -197,7 +197,7 @@ export default async function AdminCaseDetailPage({
               value={
                 <Link
                   href={`/admin/orders/${caseRecord.order.id}`}
-                  className="font-mono text-blue-600 hover:underline"
+                  className="font-mono font-medium text-[#2C1F1A] hover:underline"
                 >
                   #{caseRecord.order.id.slice(-8)}
                 </Link>
@@ -229,22 +229,32 @@ export default async function AdminCaseDetailPage({
         </Section>
       </div>
 
-      {/* Seller deadline */}
+      {/* Seller deadline. It only applies while the Case is OPEN: the seller's
+          first reply moves it on, and after that a past date isn't overdue. */}
       <Section title="Seller Response Deadline">
-        <p
-          className={`text-sm ${
-            deadline.overdue ? "font-medium text-red-700" : "text-neutral-700"
-          }`}
-        >
-          {caseRecord.sellerRespondBy ? (
-            <>
-              <LocalDate date={caseRecord.sellerRespondBy} />
-              {deadline.suffix}
-            </>
-          ) : (
-            "—"
-          )}
-        </p>
+        {caseRecord.status === "OPEN" ? (
+          <p
+            className={`text-sm ${
+              deadline.overdue ? "font-medium text-red-700" : "text-neutral-700"
+            }`}
+          >
+            {caseRecord.sellerRespondBy ? (
+              <>
+                <LocalDate date={caseRecord.sellerRespondBy} />
+                {deadline.suffix}
+              </>
+            ) : (
+              "—"
+            )}
+          </p>
+        ) : (
+          <p className="text-sm text-neutral-500">
+            No longer applies: the Case has moved past waiting for the seller.
+            {caseRecord.sellerRespondBy ? (
+              <> The original deadline was <LocalDate date={caseRecord.sellerRespondBy} />.</>
+            ) : null}
+          </p>
+        )}
       </Section>
 
       {/* Message thread */}

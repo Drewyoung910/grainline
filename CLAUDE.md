@@ -1010,7 +1010,7 @@ Second mobile fix pass (2026-03-29). Zero TypeScript errors.
 - **Featured Work**, **All Listings**, and **From the Workshop** (blog posts) sections all converted to the same pattern: horizontal scroll row on mobile (`flex overflow-x-auto snap-x snap-mandatory pb-4`), grid on tablet/desktop (`sm:grid` or `md:grid`). Min-width per card: 200–220px.
 
 ### Message interface
-- **`src/components/MessageComposer.tsx`** — outer container is `sticky bottom-0 bg-[#EFEAE0] border-t` on mobile and a rounded bordered composer panel on `sm+`, with `[padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))]` for iPhone home-bar clearance. The message textarea uses the sitewide field-focus treatment from `globals.css`; do not restore per-field `focus:border-*`, `focus:ring-*`, or `focus-visible:shadow-none` overrides. Send button: icon-only on mobile (paper-plane SVG), text label on `sm+`.
+- **`src/components/MessageComposer.tsx`** — a bar pinned to the bottom of the white thread pane (`border-t border-stone-200/70 bg-white`), with `[padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))]` for iPhone home-bar clearance. The field sits in a cream pill (`rounded-[1.4rem] bg-[#F7F5F0] ring-1 ring-stone-200`) that shows focus with `focus-within:ring-stone-400`; like the search bars, the borderless textarea opts out of the sitewide field-focus treatment, so do not add per-field `focus:border-*` or `focus:ring-*`. Send is a round espresso icon button with `aria-label="Send message"`. Enter sends (blocked while a send is pending), Shift+Enter adds a line, and only the text that was sent is cleared on success. Messages are capped at 2,000 characters with a live counter, and the server action refuses longer ones instead of cutting them.
 - **`src/components/ThreadMessages.tsx`** — message bubble max-width changed to `max-w-[85%] sm:max-w-[70%]`. Added `pb-4` to inner `<ul>`. **Scroll fix**: thread auto-scrolls to latest messages on load using direct `boxRef.current.scrollTop = scrollHeight` (not `scrollIntoView`, which scrolled the whole page). `requestAnimationFrame` wraps scroll calls to ensure DOM has settled. **Thread avatars**: other participant's 32px avatar shown to the left of their messages, bottom-aligned (`flex items-end gap-2`). Only the last consecutive message in a run from that person gets the avatar; earlier messages in the run get an invisible `w-8` spacer. System messages (`commission_interest_card`, `custom_order_request`, `custom_order_link`, `isSystemMessage: true`) never get an avatar.
 - **`src/app/messages/[id]/page.tsx`** — reduced padding: `p-4 sm:p-8`, `space-y-4 sm:space-y-6`. **Thread header restructured into two rows for mobile**: Row 1 has `← Inbox` back link + participant avatar + name. Row 2 (indented, `flex-wrap`) has action buttons (Request Custom Order, Archive/Unarchive). Archive button changed from `rounded-full` to `rounded-md`. Listing reference card changed from `rounded-xl` to `rounded-lg`.
 - **`src/app/messages/page.tsx`** — conversation list timestamp hidden on mobile (`hidden sm:block`).
@@ -3057,6 +3057,41 @@ first pass's rough edges. Behavior future agents must preserve:
     `SearchParamsListener`, a null-rendering child in its own Suspense
     boundary, and the root layout renders `<Header />` without a Suspense
     wrapper. Guarded by `tests/search-ui-regressions.test.mjs`.
+
+## UI Correction Pass (2026-12-07)
+
+Behavior from the ui-polish branch and Codex's P52 correction packet that
+future agents must preserve:
+
+- **Unsaved-change guard** (`useUnsavedChangesGuard`): after a declined Back
+  it steps *forward* onto the existing guard entry; do not re-push a new
+  one (browsers may skip script-added entries on a later toolbar Back).
+  `ActionForm` no longer exempts links inside its own form.
+- **Programmatic draft edits**: widgets that change a form without a native
+  input event (photo/gallery/cover buttons, listing type, rich-text toolbar,
+  variant/tag buttons, map click/drag and location search selection)
+  call `notifyFormDraftChange()` from `src/lib/formDraftChange.ts`. A failed
+  `ActionForm` save restores the latest edited draft, not the older
+  submitted snapshot, when the person kept editing while it was pending.
+  A successful save also preserves newer plain-field edits, without replacing
+  fresh server-owned hidden revision values. Initialization is not a user edit.
+- **No nested forms** inside `ActionForm` (the rich-text link editor is a
+  `role="group"` with button handlers).
+- **Linked blog comments** (`?comment=`): every ancestor must pass the same
+  visibility filter as the discussion before it is reinserted.
+- **Checkout success groups** only sessions Stripe confirms share the
+  primary session's buyer and `checkoutGroupId`; a session Stripe can't be
+  asked about stays in retry state, never in paid counts or totals. Confirmed
+  foreign sessions are excluded. Partial/unconfirmed receipts keep the bounded
+  `ProcessingRefresh` mounted and preserve the group through sign-in.
+- **Server actions report outcomes**: Mark all read, featured listings, FAQ
+  delete, avatar removal and Feature Maker return `{ ok | applied }`; never
+  broadcast or toast success on a refused, write-free path. Set featured
+  makes at most one toggle (never a corrective second commit).
+- **Inventory** reads watcher counts in batches of 100 (the authority's
+  bound); do not raise that bound to fit a caller.
+- **Inbox and thread dates** count whole calendar days in the zone
+  (`src/lib/inboxTime.ts`), and inbox stamps re-render at local midnight.
 
 ## Pending Tasks
 

@@ -15,6 +15,17 @@ import { readSupportRequestStaffState } from "@/lib/supportRequestAccess";
 import { makerVerificationStaffPendingCount } from "@/lib/makerVerificationAccess";
 import { userReportStaffOpenCount } from "@/lib/userReportAccess";
 import { sellerProfileStaffListingReviewQueue } from "@/lib/sellerProfileStaffAccess";
+import { sellerGuildStaffMasterPendingCount } from "@/lib/sellerGuildStaffPrivateAccess";
+import { logServerError } from "@/lib/serverErrorLogger";
+
+// Navigation badges are hints. One failed count omits its badge rather than
+// taking down every Admin page; each page still reads its own data strictly.
+function badgeCount<T>(source: string, read: Promise<T>, fallback: T): Promise<T> {
+  return read.catch((error) => {
+    logServerError(error, { source: "admin_nav_badge", tags: { badge: source } });
+    return fallback;
+  });
+}
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   // Defense in depth: re-check role here in addition to middleware
@@ -40,23 +51,41 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   const staffClient = getOrderStaffReadClient();
   const [openCaseCountResult, reviewNeededOrders, pendingVerificationCount, pendingCommentCount, pendingReviewCount, openSupportRequestCount, openReportCount] = await Promise.all([
-    getStaffActiveCaseCount(user.id),
-    readStaffOrderPage(user.id, "REVIEW_NEEDED", 1, 1, staffClient),
-    makerVerificationStaffPendingCount(staffClient, user.id),
-    prisma.blogComment.count({ where: { approved: false } }),
-    sellerProfileStaffListingReviewQueue(staffClient, {
-      actorId: user.id,
-      limit: 1,
-    }).then((queue) => queue.totalPending),
-    readSupportRequestStaffState(user.id, 1, 0, 0).then((state) => state.activeCount),
-    userReportStaffOpenCount(staffClient, user.id),
+    // These two also come back null for a worker who is no longer staff.
+    badgeCount("cases", getStaffActiveCaseCount(user.id), 0 as number | null),
+    badgeCount(
+      "orders",
+      readStaffOrderPage(user.id, "REVIEW_NEEDED", 1, 1, staffClient).then((page) => (page === null ? null : { totalCount: page.totalCount })),
+      { totalCount: 0 } as { totalCount: number } | null,
+    ),
+    // The Verification badge counts both queues: Guild Member and Guild
+    // Master applications waiting for review.
+    badgeCount(
+      "verification",
+      Promise.all([
+        makerVerificationStaffPendingCount(staffClient, user.id),
+        sellerGuildStaffMasterPendingCount(staffClient, user.id),
+      ]).then(([member, master]) => member + master),
+      0,
+    ),
+    badgeCount("blog_comments", prisma.blogComment.count({ where: { approved: false } }), 0),
+    badgeCount(
+      "listing_review",
+      sellerProfileStaffListingReviewQueue(staffClient, {
+        actorId: user.id,
+        limit: 1,
+      }).then((queue) => queue.totalPending),
+      0,
+    ),
+    badgeCount("support", readSupportRequestStaffState(user.id, 1, 0, 0).then((state) => state.activeCount), 0),
+    badgeCount("reports", userReportStaffOpenCount(staffClient, user.id), 0),
   ]);
   if (openCaseCountResult === null || reviewNeededOrders === null) redirect("/");
   const openCaseCount = openCaseCountResult;
   const reviewNeededOrderCount = reviewNeededOrders.totalCount;
 
   return (
-    <div className="flex flex-col md:flex-row min-h-[100svh] bg-neutral-100">
+    <div className="flex flex-col md:flex-row min-h-[100svh] bg-[#F7F5F0]">
       {/* ── Mobile tab strip (< md) ── */}
       <AdminMobileNav
         staffRole={user.role}
@@ -70,7 +99,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       />
 
       {/* ── Desktop sidebar (md+) ── */}
-      <aside className="hidden w-52 shrink-0 self-start overflow-y-auto overscroll-contain border-r border-neutral-200 bg-white px-3 py-8 md:sticky md:top-[var(--site-header-offset)] md:block md:max-h-[calc(100dvh-var(--site-header-offset))]">
+      <aside className="hidden w-52 shrink-0 self-start overflow-y-auto overscroll-contain px-3 py-8 md:sticky md:top-[var(--site-header-offset)] md:block md:max-h-[calc(100dvh-var(--site-header-offset))]">
         <div className="px-2 mb-5">
           <span className="text-xs font-semibold uppercase tracking-widest text-neutral-500">
             Admin
