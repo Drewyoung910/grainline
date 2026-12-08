@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import test from "node:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test, { after } from "node:test";
 import {
   MIGRATION, MIGRATION_SHA256, HELD_MIGRATIONS,
   messageEmailSources, assertMessageEmailLedger, expectedMessageEmailRoutines,
@@ -11,7 +14,18 @@ import {
   SCHEMA_NUMERIC_GUARDS_HISTORICAL_LEDGER_SHA256,
 } from "../scripts/order-refund-immutable-event-production-ledger.mjs";
 
-const sources = messageEmailSources();
+// CI holds later migrations aside while running historical release guards.
+// Read its preserved full source tree without weakening the Production
+// inspector's exact 467-source/checksum binding or changing its default root.
+let sourceRoot = process.cwd();
+if (process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR) {
+  sourceRoot = mkdtempSync(path.join(tmpdir(), "message-email-inspect-sources-"));
+  mkdirSync(path.join(sourceRoot, "prisma"));
+  symlinkSync(path.resolve(process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR),
+    path.join(sourceRoot, "prisma/migrations"), "dir");
+  after(() => rmSync(sourceRoot, { recursive: true, force: true }));
+}
+const sources = messageEmailSources(sourceRoot);
 const clone = (value) => structuredClone(value);
 function rows(state = "pending") {
   return [...sources.values()].filter((source) => !HELD_MIGRATIONS.includes(source.name)
@@ -130,7 +144,7 @@ function fakeClient({ state = "pending", identityPatch = {}, ledger = rows(state
 test("inspection uses engine-enforced read-only snapshot and returns no row data", async () => {
   for (const [state, stage] of [["pending", "preflight"], ["applied", "preflight"], ["applied", "postflight"]]) {
     const client = fakeClient({ state });
-    const result = await inspectMessageEmailRelease(client, { stage });
+    const result = await inspectMessageEmailRelease(client, { stage, root: sourceRoot });
     assert.equal(result.state, state);
     assert.equal(result.containsRowData, false);
     assert.equal(result.productionChanged, false);
@@ -145,7 +159,7 @@ test("failed postflight and wrong identity/version always roll back without muta
     { identityPatch: { session_actor: "other_owner" } }, { identityPatch: { version: 160012 } },
     { identityPatch: { read_only: "off" } }]) {
     const client = fakeClient(options);
-    await assert.rejects(inspectMessageEmailRelease(client, { stage: "postflight" }));
+    await assert.rejects(inspectMessageEmailRelease(client, { stage: "postflight", root: sourceRoot }));
     assert.equal(client.queries.at(-1), "ROLLBACK");
   }
 });
