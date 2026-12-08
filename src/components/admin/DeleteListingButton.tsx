@@ -65,6 +65,7 @@ export function DeleteListingButton({
       <textarea
         id={`remove-reason-${listingId}`}
         value={reason}
+        disabled={loading}
         onChange={(event) => setReason(event.target.value)}
         maxLength={500}
         rows={3}

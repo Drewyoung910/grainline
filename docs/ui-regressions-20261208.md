@@ -1373,3 +1373,44 @@ Two candidate corrections, no additional stale closures. Earlier totals overlap.
 Same draft807 still needs its own final-head release gates after normal parent
 reconciliation. Protected checkouts untouched; no full-chain rerun, native/live
 mutation, merge, deployment, workflow or Production operation.
+
+## Pending staff explanations and truthful Blog restoration feedback
+
+P30 item3 / P47's pending-explanation class is candidate-corrected in the three
+recorded staff controls. Reject Listing, Remove Listing and Resolve Report now
+disable their four explanation/private-note fields while the captured decision
+is pending. Success can no longer discard a visible correction that was never
+part of the request. Refusal/transport failure retain the draft and restore
+editing/cancel/retry. Existing payloads, listing `reviewedAt` witnesses, required
+reasons, role/PIN/server guards and participant/private-note separation are
+unchanged. Four disabled attributes, not a moderation/draft framework.
+
+P47's stale Blog Unarchive feedback (N112 presentation class) is separately
+candidate-corrected. If the author's post is already non-archived, the action
+returns neutral no-change feedback instead of claiming it restored a draft.
+It does not downgrade an already published post. Actual archived restoration
+still writes only DRAFT with the author/ARCHIVED predicate, retains publication
+history and reports the operation; a lost guarded write still reports conflict.
+Archive, owner/account/admission refusals and cache invalidation are unchanged.
+
+Final **59/59 across six preflighted files**, about0.43seconds; TypeScript,
+scoped ESLint and diff checks pass. Actual components/controlled fields/HTTP
+handlers and actual manager-rendered bound actions/feedback execute with explicit
+non-live hook, network, auth, admission, Prisma, cache and redirect ports. Exact-
+main08bab89 source exported to
+`.local-proofs/main-staff-blog-feedback-08bab89.3slZ4B` supplies **5 expected
+assertion failures /23 positive passes across28 controls**. Two recorded classes
+across their callers, not five new bugs. Native disabled-field focus/paint,
+concurrent database execution and live moderation/Blog mutation are not claimed.
+Installed Next use-client/use-server/redirect guides read before changes.
+
+Evidence SHA-256:
+
+- `.local-proofs/staff-blog-feedback-main-negative.tap`:
+  `4fa64cf10bdbbc5fc4db0ea8f4f116589261cfe848356e70bca10e7d1d22cd20`.
+- `.local-proofs/staff-blog-feedback-final.tap`:
+  `3f415318ebd18e01c2514cec657b04055c7e87d95e9a38f2b2c2f18912a16136`.
+
+Two candidate corrections, no extra stale closures; earlier totals overlap.
+Same draft807 release boundaries remain. No dependency, schema/authority change,
+full-chain rerun, browser/account write, merge, deployment or Production operation.

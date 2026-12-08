@@ -59,7 +59,7 @@ async function unarchivePost(postId: string) {
     select: { authorId: true, status: true },
   });
   if (!post || post.authorId !== me.id) redirect("/dashboard/blog?postAction=unavailable");
-  if (post.status !== "ARCHIVED") redirect("/dashboard/blog?postAction=unarchived");
+  if (post.status !== "ARCHIVED") redirect("/dashboard/blog?postAction=already-unarchived");
 
   const unarchived = await prisma.blogPost.updateMany({
     where: { id: postId, authorId: me.id, status: "ARCHIVED" },
@@ -126,6 +126,13 @@ async function DashboardBlogContent({
       )}
       {params.postAction === "unarchived" && (
         <ToastOnMount message="Post restored as a draft." type="success" clearParam="postAction" />
+      )}
+      {params.postAction === "already-unarchived" && (
+        <ToastOnMount
+          message="That post is no longer archived. No changes were made."
+          type="info"
+          clearParam="postAction"
+        />
       )}
       {params.postAction === "rate-limited" && (
         <ToastOnMount

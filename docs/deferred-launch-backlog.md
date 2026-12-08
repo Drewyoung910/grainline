@@ -199,6 +199,11 @@ the original PR #804 implementation inventory as closure of those reports.
   Its47-check batch and exact-main negative controls are recorded in the queue.
   Owner authority, visibility and90-day retention are unchanged; real DB/form/
   device acceptance and the draft's final-head release gates remain separate.
+  The following staff/Blog pass closes the scoped P30/P47 pending-explanation
+  callers and false stale-Unarchive assurance in candidate source. Its59-check
+  batch/exact-main controls are recorded in the queue. Listing version witnesses,
+  report-note privacy, guarded Blog transitions and authority are unchanged;
+  actual staff/provider/DB acceptance and draft release gates remain distinct.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

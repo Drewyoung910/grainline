@@ -91,6 +91,7 @@ export function ReviewListingButtons({
           <textarea
             id={`reject-reason-${listingId}`}
             value={reason}
+            disabled={loading !== null}
             onChange={(event) => setReason(event.target.value)}
             maxLength={500}
             rows={3}

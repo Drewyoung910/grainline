@@ -60,6 +60,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
         <textarea
           id={`resolve-report-${reportId}`}
           value={participantRationale}
+          disabled={loading}
           onChange={(event) => setParticipantRationale(event.target.value)}
           rows={3}
           maxLength={500}
@@ -73,6 +74,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
         <textarea
           id={`resolve-report-internal-${reportId}`}
           value={internalNote}
+          disabled={loading}
           onChange={(event) => setInternalNote(event.target.value)}
           rows={3}
           maxLength={1000}
