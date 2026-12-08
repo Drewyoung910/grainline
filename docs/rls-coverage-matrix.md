@@ -1,14 +1,14 @@
 # Grainline RLS Coverage Matrix
 
-Last updated: 2026-12-02
+Last updated: 2026-12-08
 
 ## Purpose And Scope
 
 This is the schema-complete disposition ledger for Grainline's site-wide
-database isolation program. Candidate-source snapshot scope: 73 Prisma models.
+database isolation program. Candidate-source snapshot scope: 74 Prisma models.
 
-Current candidate source contains 73 Prisma models. The matrix records
-thirty-four with retained Production FORCE evidence and thirty-nine without a
+Current candidate source contains 74 Prisma models. The matrix records
+thirty-four with retained Production FORCE evidence and forty without a
 live RLS activation. Both the public
 `SellerProfile` table and its private companion are policyless FORCE in
 Production with zero direct runtime, staff or `PUBLIC` authority.

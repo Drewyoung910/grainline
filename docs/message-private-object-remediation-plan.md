@@ -58,6 +58,18 @@ They were not weakened. The new migration follows that existing CI hold/restore
 pattern; the untouched full source copy still includes it for PostgreSQL proof.
 This is not a claim that every exact-head release check/build is green.
 
+The first source CI run (48180783317 at0635017b) passed the full PostgreSQL16
+and17 migration behavior proofs and every auxiliary workflow, then failed three
+source assertions in the service/reference package: two expected source-tail
+arrays omitted this new migration, and the schema/matrix snapshot still counted
+73 rather than74 models. The focused two-file run reproduced those three
+failures. The correction adds only the exact reviewed later-source entry and
+updates the candidate count (34 retained live tables,40 without live activation);
+it does not change pending targets, privileges, SQL, or Production state. Full
+exact-head checks remain required after this correction. Focused service/reference,
+grant-inventory, matrix and activation-catalog verification passes82 tests with
+one pre-existing conditional skip; `git diff --check` passes.
+
 Release remains no-go until full applicable checks/build, non-public bucket/credential evidence and
 authenticated private upload/send/read/export/deletion smoke are accepted.
 First complete the separately authorized message-email repair: PR#808's narrow
