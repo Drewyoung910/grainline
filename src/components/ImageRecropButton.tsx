@@ -77,6 +77,12 @@ export default function ImageRecropButton({
       const source = originalImageUrl ?? imageUrl;
       const file = await fileFromUrl(source, filename);
       if (latestSourceKeyRef.current !== key) return;
+      // Another editor (a photo's Alt text, say) opened while this loaded:
+      // it owns the screen and the keyboard, so don't open over or under it.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        setError("Close the open editor, then choose Adjust again.");
+        return;
+      }
       setCrop({ key, file });
     } catch (err) {
       if (latestSourceKeyRef.current !== key) return;
