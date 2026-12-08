@@ -85,6 +85,15 @@ export default function ShippingRateSelector({
   useEffect(() => {
     const ac = new AbortController();
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    // While checkout is being prepared with the chosen rate, a quote that
+    // arrives late must not swap that choice; look again once unlocked.
+    const selectFromQuote = (rate: SelectedShippingRate | null) => {
+      if (disabledRef.current) {
+        refreshDueRef.current = true;
+        return;
+      }
+      onSelect(rate);
+    };
     async function fetchRates() {
       setLoading(true);
       setError(false);
@@ -116,14 +125,14 @@ export default function ShippingRateSelector({
         const quoteRates: QuoteRate[] = data.rates ?? [];
         if (quoteRates.length === 0) {
           if (typeof data.error === "string") setErrorMessage(data.error);
-          onSelect(null);
+          selectFromQuote(null);
           setError(true);
           return;
         }
         if (typeof data.warning === "string") setWarningMessage(data.warning);
         const mapped = quoteRates.map(toSelectedRate).filter((rate) => rate.objectId && rate.token);
         if (mapped.length === 0) {
-          onSelect(null);
+          selectFromQuote(null);
           setError(true);
           return;
         }
@@ -138,7 +147,7 @@ export default function ShippingRateSelector({
               rate.carrier === previousSelection.carrier
               && rate.displayName === previousSelection.displayName)
           : null;
-        onSelect(matchingFreshRate ?? preferredAutomaticShippingRate(mapped));
+        selectFromQuote(matchingFreshRate ?? preferredAutomaticShippingRate(mapped));
 
         // Refresh one minute before the first signed rate expires. A buyer can
         // legitimately spend longer than 30 minutes reviewing a cart; do not
@@ -156,7 +165,7 @@ export default function ShippingRateSelector({
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
         if ((e as Error).message) setErrorMessage((e as Error).message);
-        onSelect(null);
+        selectFromQuote(null);
         setError(true);
       } finally {
         if (!ac.signal.aborted) setLoading(false);
