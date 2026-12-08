@@ -28,6 +28,7 @@ export default function SegmentedControl({
   fullWidth = false,
   linkScroll,
   onLinkClick,
+  navigateHref,
   resetKey,
   className = "",
 }: {
@@ -44,6 +45,9 @@ export default function SegmentedControl({
   fullWidth?: boolean;
   linkScroll?: boolean;
   onLinkClick?: () => void;
+  // A URL-backed owner can combine this choice with other pending controls.
+  // The ordinary href remains available for native modified/new-tab clicks.
+  navigateHref?: (href: string, options: { scroll?: boolean }) => void;
   // URL-backed controls clear an optimistic thumb when any navigation settles,
   // including one where another fast click won and this value never changed.
   resetKey?: string;
@@ -196,7 +200,11 @@ export default function SegmentedControl({
         // navigation; returning to the already-requested choice is a no-op.
         if (option.value === previous) return;
         onChange?.(option.value);
-        if (option.href) { onLinkClick?.(); router.push(option.href, { scroll: linkScroll }); }
+        if (option.href) {
+          onLinkClick?.();
+          if (navigateHref) navigateHref(option.href, { scroll: linkScroll });
+          else router.push(option.href, { scroll: linkScroll });
+        }
       }}
       onPointerCancel={cancelDrag}
       onLostPointerCapture={(event) => {
@@ -246,9 +254,13 @@ export default function SegmentedControl({
               aria-current={selected ? "page" : undefined}
               onPointerUp={(event) => event.currentTarget.blur()}
               onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
                 if (!selected) setPendingValue(option.value);
                 onLinkClick?.();
+                if (navigateHref) {
+                  event.preventDefault();
+                  navigateHref(option.href!, { scroll: linkScroll });
+                }
               }}
               className={optionClass}
             >

@@ -9,7 +9,7 @@ function nodes(tree) {
   return [tree, ...nodes(tree.props?.children)];
 }
 
-function fixture(t, { links = false } = {}) {
+function fixture(t, { links = false, resolveHref } = {}) {
   const priorWindow = globalThis.window;
   globalThis.window = { setTimeout: () => 0 };
   t.after(() => { globalThis.window = priorWindow; });
@@ -54,7 +54,8 @@ function fixture(t, { links = false } = {}) {
       assert.ok(count++ < 10, "render-phase state must converge");
       cursor = 0; renderChanged = false; rendering = true;
       tree = Component({ options, value: propValue, resetKey: propResetKey, name: "period", label: "Period", linkScroll: false,
-        onChange: value => changes.push(value), onLinkClick: () => linkClicks.push(true) });
+        onChange: value => changes.push(value), onLinkClick: () => linkClicks.push(true),
+        navigateHref: resolveHref ? (href, options) => push(resolveHref(href), options) : undefined });
       rendering = false;
     } while (renderChanged);
     controls().forEach((control, index) => control.props.ref({
@@ -72,7 +73,7 @@ function fixture(t, { links = false } = {}) {
     const event = { button: 0, detail: 1, ...modifiers, preventDefault() { prevented = true; } };
     control.props.onClick(event);
     // This is the Link's default navigation port, not an actual App Router.
-    if (links && !prevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+    if (links && !prevented && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
       push(control.props.href, { scroll: false });
     render();
   }
@@ -262,6 +263,34 @@ test("a modified link click preserves its native new-tab intent and the current 
   const f = fixture(t, { links: true });
   f.click("month", { metaKey: true });
   assert.equal(f.selected(), "week");
+  assert.deepEqual(f.navigations, []);
+  assert.deepEqual(f.linkClicks, []);
+});
+
+test("link clicks resolve the latest shared query exactly once without duplicate default navigation", t => {
+  const resolved = [];
+  const f = fixture(t, { links: true, resolveHref: href => { resolved.push(href); return `${href}&tag=oak`; } });
+  f.click("month");
+  assert.deepEqual(resolved, ["/fixture?range=month"]);
+  assert.deepEqual(f.navigations.map(([href]) => href), ["/fixture?range=month&tag=oak"]);
+});
+
+test("a link drag resolves its destination at release, not pointer-down", t => {
+  const resolved = [];
+  const f = fixture(t, { links: true, resolveHref: href => { resolved.push(href); return `${href}&tag=oak`; } });
+  f.beginDrag(25, 250);
+  assert.deepEqual(resolved, []);
+  f.tree.props.onPointerUp(f.pointer(250)); f.render();
+  assert.deepEqual(resolved, ["/fixture?range=all"]);
+  assert.deepEqual(f.navigations.map(([href]) => href), ["/fixture?range=all&tag=oak"]);
+});
+
+test("native modified links do not invoke or mutate the shared query resolver", t => {
+  let calls = 0;
+  const f = fixture(t, { links: true, resolveHref: href => { calls++; return href; } });
+  for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey", "defaultPrevented"])
+    f.click("month", { [modifier]: true });
+  assert.equal(calls, 0);
   assert.deepEqual(f.navigations, []);
   assert.deepEqual(f.linkClicks, []);
 });

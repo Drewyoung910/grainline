@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   CATEGORY_LABELS,
@@ -14,6 +14,8 @@ import { normalizeTags } from "@/lib/tags";
 import SegmentedControl from "@/components/SegmentedControl";
 import { cleanBrowsePriceInput } from "@/lib/browsePriceInput";
 import { isPlainClick } from "@/lib/photoMotion";
+import BrowseQueryLink from "@/components/BrowseQueryLink";
+import { useBrowsePendingQuery } from "@/components/BrowsePendingQuery";
 import { browseSortLabel, visibleBrowseSortOptions } from "@/lib/browseSortOptions";
 import {
   listingAvailabilityAfterShipsChange,
@@ -36,8 +38,9 @@ function choicePillClass(active: boolean) {
 }
 
 export default function MobileFilterBar({ popularTags }: { popularTags: string[] }) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
+  const routeQuery = useSearchParams().toString();
+  const { query: pendingQuery, navigateQuery } = useBrowsePendingQuery();
+  const searchParams = React.useMemo(() => new URLSearchParams(pendingQuery), [pendingQuery]);
   const baseId = React.useId();
   const q = searchParams.get("q") ?? "";
   const selectedTags = normalizeTags(searchParams.getAll("tag"), 10);
@@ -68,7 +71,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   // (Back, Forward, another filter) voids it, so a late answer can't replace
   // the location now in the URL with coordinates from before.
   const geoRequestRef = React.useRef(0);
-  const geoSearchKey = searchParams.toString();
+  const geoSearchKey = routeQuery;
   React.useEffect(() => {
     geoRequestRef.current += 1;
     setLocating(false);
@@ -134,11 +137,12 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
 
   // Re-sync geo state and close sheets when URL changes (e.g. after Apply or sort click)
   React.useEffect(() => {
-    setGeoLat(searchParams.get("lat") ?? "");
-    setGeoLng(searchParams.get("lng") ?? "");
+    const committed = new URLSearchParams(routeQuery);
+    setGeoLat(committed.get("lat") ?? "");
+    setGeoLng(committed.get("lng") ?? "");
     setMobileOpen(false);
     setSortOpen(false);
-  }, [searchParams]);
+  }, [routeQuery]);
 
   const currentCategory = normalizeBrowseCategory(searchParams.get("category")) ?? "";
   const requestedType = searchParams.get("type");
@@ -245,7 +249,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
 
     setMobileOpen(false);
     const query = params.toString();
-    router.push(query ? `/browse?${query}` : "/browse", { scroll: false });
+    navigateQuery(query, { scroll: false });
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
   }
@@ -508,6 +512,8 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
         href={q ? `/browse?q=${encodeURIComponent(q)}` : "/browse"}
         onClick={(event) => {
           if (event.defaultPrevented || !isPlainClick(event)) return;
+          event.preventDefault();
+          navigateQuery(q ? new URLSearchParams({ q }).toString() : "");
           setPriceError(null);
           setMobileOpen(false);
         }}
@@ -653,17 +659,18 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
             keeps the last option clear of the iPhone home indicator. */}
         <div className="scrollbar-hidden overflow-y-auto overscroll-contain p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
           {sortOptions.map(({ value, label }) => (
-            <Link
+            <BrowseQueryLink
               key={value}
               href={sortHref(value)}
-              onClick={() => setSortOpen(false)}
+              changes={{ sort: value }}
+              onClick={event => { if (!event.defaultPrevented && isPlainClick(event)) setSortOpen(false); }}
               className={`flex min-h-11 items-center justify-between rounded-md px-3.5 py-2.5 text-[15px] transition-[background-color,box-shadow,color] hover:bg-[#F3EEE5] ${
                 currentSort === value ? "bg-[#EFEAE0] font-semibold text-neutral-900" : "text-neutral-700"
               }`}
             >
               {label}
               <Check size={17} className={`text-[#2C1F1A] transition-[opacity,scale] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${currentSort === value ? "scale-100 opacity-100" : "scale-50 opacity-0"}`} />
-            </Link>
+            </BrowseQueryLink>
           ))}
         </div>
       </div>

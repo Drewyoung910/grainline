@@ -6,6 +6,7 @@ import * as tags from "../src/lib/tags.ts";
 import * as prices from "../src/lib/browsePriceInput.ts";
 import * as sorts from "../src/lib/browseSortOptions.ts";
 import * as availability from "../src/lib/listingAvailabilityFilter.ts";
+import * as pendingQueries from "../src/lib/browsePendingQuery.ts";
 
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
 function nodes(tree) {
@@ -37,6 +38,7 @@ function fixture(t, { mobile = false, query = "" } = {}) {
     geolocation: { getCurrentPosition: (success, failure) => positionRequests.push({ success, failure }) },
   } });
   globalThis.window = {
+    location: { origin: "https://fixture.invalid", search: query ? `?${query}` : "" },
     matchMedia: () => media, scrollTo: options => scrolls.push(options),
     setTimeout: () => 0, clearTimeout() {},
   };
@@ -46,6 +48,12 @@ function fixture(t, { mobile = false, query = "" } = {}) {
     entries() { return this.values.values(); }
   };
   let cursor = 0, dirty = false, tree, searchParams = new URLSearchParams(query);
+  const owner = pendingQueries.createBrowsePendingQuery(query);
+  const pendingParamsRef = { current: query };
+  const queryContext = {
+    get query() { return pendingParamsRef.current; }, pendingParamsRef,
+    navigateQuery(next, options) { pendingParamsRef.current = owner.request(next); dirty = true; navigations.push([pendingQueries.browseQueryHref(next), options]); },
+  };
   const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
   const hooks = {
     useId: () => "fixture",
@@ -86,6 +94,23 @@ function fixture(t, { mobile = false, query = "" } = {}) {
     "@/lib/dialogFocus": { useBodyScrollLock() {}, useDialogFocus() {} },
     "@/hooks/useBreakpointChange": { useBreakpointChange() {} },
     "@/components/SegmentedControl": { default: "segmented" },
+    "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => queryContext },
+  }).default;
+  const QueryLink = loadWithStubs("src/components/BrowseQueryLink.tsx", {
+    "react/jsx-runtime": jsx, "next/link": { default: "a" },
+    "next/navigation": { useRouter: () => ({ push: (...args) => navigations.push(args) }) },
+    "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => queryContext },
+    "@/lib/browsePendingQuery": pendingQueries,
+    "@/lib/photoMotion": loadWithStubs("src/lib/photoMotion.ts"),
+  }).default;
+  let chipEffectDeps;
+  const Chip = loadWithStubs(`${process.env.BROWSE_FILTER_SOURCE_ROOT ?? "."}/src/components/FilterChipLink.tsx`, {
+    react: { useEffect(callback, deps) { if (!same(chipEffectDeps, deps)) { chipEffectDeps = deps; callback(); } } },
+    "react/jsx-runtime": jsx, "next/link": { default: "a" },
+    "next/navigation": { useRouter: () => ({ push: (...args) => navigations.push(args) }), useSearchParams: () => searchParams },
+    "@/components/BrowseQueryLink": { default: QueryLink },
+    "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => queryContext },
+    "@/lib/browsePendingQuery": pendingQueries,
   }).default;
   function render() {
     let turns = 0;
@@ -97,6 +122,7 @@ function fixture(t, { mobile = false, query = "" } = {}) {
     } while (dirty);
   }
   function click(label, extras = {}) {
+    render();
     const node = nodes(tree).find(node => ["button", "a"].includes(node.type)
       && (node.props["aria-label"] === label || text(node).trim() === label
         || (label === "Filters" && /^Filters\d*$/.test(text(node).trim()))));
@@ -116,7 +142,16 @@ function fixture(t, { mobile = false, query = "" } = {}) {
     all: () => nodes(tree),
     input: name => nodes(tree).find(node => node.type === "input" && node.props.name === name),
     alerts: () => nodes(tree).filter(node => node.props?.role === "alert").map(text),
-    route(query) { searchParams = new URLSearchParams(query); render(); },
+    route(query) { searchParams = new URLSearchParams(query); pendingParamsRef.current = owner.synchronize(query); render(); },
+    removeChip(removeKeys = [], removeTag, extras = {}) {
+      const oldQuery = pendingQueries.editBrowseQuery(searchParams.toString(), { removeKeys, removeTag });
+      let link = Chip({ href: pendingQueries.browseQueryHref(oldQuery), label: "test", removeKeys, removeTag });
+      if (link.type === QueryLink) link = QueryLink(link.props);
+      const event = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; }, ...extras };
+      link.props.onClick(event); render();
+      return event;
+    },
     price(name, value) { nodes(tree).find(node => node.type === "input" && node.props.name === name).props.onChange({ target: { value } }); render(); },
     submitMobile(min, max = "") {
       const form = nodes(tree).find(node => node.type === "form");
@@ -124,6 +159,7 @@ function fixture(t, { mobile = false, query = "" } = {}) {
         node.props.name === "min" ? min : node.props.name === "max" ? max : node.props.value ?? node.props.defaultValue ?? ""]);
       form.props.onSubmit({ preventDefault() {}, currentTarget: { values } }); render();
     },
+    submitDesktop() { nodes(tree).find(node => node.type === "form").props.onSubmit({ preventDefault() {} }); render(); },
     succeed(index = 0) { positionRequests[index].success({ coords: { latitude: 40.7, longitude: -74 } }); render(); },
     deny(index = 0) { positionRequests[index].failure({ code: 1, PERMISSION_DENIED: 1 }); render(); },
   };
@@ -240,4 +276,131 @@ test("a valid mobile Apply preserves query/view and normalizes the price", t => 
   const submitted = params(f.navigations.at(-1)[0]);
   assert.equal(submitted.get("q"), "desk"); assert.equal(submitted.get("view"), "list");
   assert.equal(submitted.get("min"), "1250"); assert.equal(submitted.get("max"), "2000");
+});
+
+test("shared query: a chip removal preserves the sidebar's pending added tag", t => {
+  const f = fixture(t, { query: "tag=walnut&rating=4" }); f.click("oak"); f.removeChip(["rating"]);
+  const requested = params(f.navigations.at(-1)[0]);
+  assert.deepEqual(requested.getAll("tag"), ["walnut", "oak"]);
+  assert.equal(requested.has("rating"), false);
+});
+
+test("shared query: adding a tag cannot restore a rating just removed by its chip", t => {
+  const f = fixture(t, { query: "tag=walnut&rating=4" }); f.removeChip(["rating"]); f.click("oak");
+  const requested = params(f.navigations.at(-1)[0]);
+  assert.deepEqual(requested.getAll("tag"), ["walnut", "oak"]);
+  assert.equal(requested.has("rating"), false);
+});
+
+test("shared query: a removed price is not reapplied from an unedited sidebar input", t => {
+  const f = fixture(t, { query: "min=50&max=100&rating=4" });
+  f.removeChip(["min", "max"]); f.click("oak");
+  const requested = params(f.navigations.at(-1)[0]);
+  assert.equal(requested.has("min"), false); assert.equal(requested.has("max"), false);
+  assert.deepEqual(requested.getAll("tag"), ["oak"]);
+});
+
+test("shared query: removed prices clear the unedited fields before URL commitment", t => {
+  const f = fixture(t, { query: "min=50&max=100" }); f.removeChip(["min", "max"]);
+  assert.equal(f.input("min").props.value, ""); assert.equal(f.input("max").props.value, "");
+});
+
+test("shared query: Go can deliberately restore a removed price still present in the old URL", t => {
+  const f = fixture(t, { query: "min=50" }); f.removeChip(["min", "max"]);
+  f.price("min", "50"); f.submitDesktop();
+  assert.equal(params(f.navigations.at(-1)[0]).get("min"), "50");
+});
+
+test("shared query: an actually edited price still accompanies a later sidebar choice", t => {
+  const f = fixture(t, { query: "min=50&rating=4" }); f.price("min", "75");
+  f.removeChip(["rating"]); f.click("oak");
+  const requested = params(f.navigations.at(-1)[0]);
+  assert.equal(requested.get("min"), "75"); assert.equal(requested.has("rating"), false);
+});
+
+test("shared query: sidebar tag feedback learns a chip removal before URL commitment", t => {
+  const f = fixture(t, { query: "tag=walnut" }); f.removeChip([], "walnut");
+  assert.equal(f.all().find(node => node.props?.["data-filter-tag"] === "walnut").props["aria-current"], undefined);
+  f.click("walnut");
+  assert.deepEqual(params(f.navigations.at(-1)[0]).getAll("tag"), ["walnut"]);
+});
+
+test("shared query: an intermediate requested URL cannot retire a newer pending choice", t => {
+  const f = fixture(t, { query: "tag=walnut&rating=4&category=FURNITURE" });
+  f.click("oak"); const first = params(f.navigations.at(-1)[0]).toString();
+  f.removeChip(["rating"]); f.route(first); f.removeChip(["category"]);
+  const requested = params(f.navigations.at(-1)[0]);
+  assert.deepEqual(requested.getAll("tag"), ["walnut", "oak"]);
+  assert.equal(requested.has("rating"), false); assert.equal(requested.has("category"), false);
+});
+
+test("shared query: an unrelated committed URL retires old pending choices", t => {
+  const f = fixture(t, { query: "tag=walnut&rating=4" }); f.click("oak");
+  f.route("q=chair&category=KITCHEN"); f.removeChip(["category"]);
+  assert.deepEqual(Object.fromEntries(params(f.navigations.at(-1)[0])), { q: "chair" });
+});
+
+test("shared query: clear-all removals compose with a quick following sidebar choice", t => {
+  const f = fixture(t, { query: "q=desk&tag=walnut&rating=4&min=50" });
+  f.removeChip(["tag", "rating", "min", "max", "category", "type", "ships", "lat", "lng", "radius"]);
+  f.click("oak");
+  assert.deepEqual(Object.fromEntries(params(f.navigations.at(-1)[0])), { q: "desk", tag: "oak" });
+});
+
+test("shared query: prevented chip removal has no query or navigation side effect", t => {
+  const f = fixture(t, { query: "tag=walnut" }); f.removeChip([], "walnut", { defaultPrevented: true });
+  assert.deepEqual(f.navigations, []);
+  f.click("oak"); assert.deepEqual(params(f.navigations.at(-1)[0]).getAll("tag"), ["walnut", "oak"]);
+});
+
+test("shared query: two chip removals still compose before navigation commits", t => {
+  const f = fixture(t, { query: "q=desk&tag=walnut&rating=4" });
+  f.removeChip(["rating"]); f.removeChip([], "walnut");
+  assert.deepEqual(Object.fromEntries(params(f.navigations.at(-1)[0])), { q: "desk" });
+});
+
+test("shared owner: history reset retires an intent even when its URL matches an earlier request", () => {
+  const owner = pendingQueries.createBrowsePendingQuery("rating=4");
+  owner.request("rating=3"); owner.request("rating=2");
+  owner.reset("rating=3");
+  assert.equal(owner.synchronize("rating=3"), "rating=3");
+});
+
+test("shared owner: separate Browse page instances cannot share pending choices", () => {
+  const first = pendingQueries.createBrowsePendingQuery("rating=4");
+  const second = pendingQueries.createBrowsePendingQuery("rating=4");
+  first.request("rating=3");
+  assert.equal(second.synchronize("rating=4"), "rating=4");
+});
+
+test("shared owner: returning to the committed query does not retain obsolete requested targets", () => {
+  const owner = pendingQueries.createBrowsePendingQuery("rating=4");
+  owner.request("rating=3"); owner.request("rating=4");
+  assert.equal(owner.synchronize("rating=3"), "rating=3");
+});
+
+test("shared query: mobile Apply starts from pending chip removals, not the old URL", t => {
+  const f = fixture(t, { mobile: true, query: "q=desk&rating=4&min=50&view=list" });
+  f.removeChip(["rating", "min"]); f.click("Filters"); f.submitMobile("");
+  const requested = params(f.navigations.at(-1)[0]);
+  assert.equal(requested.get("q"), "desk"); assert.equal(requested.get("view"), "list");
+  assert.equal(requested.has("min"), false); assert.equal(requested.has("rating"), false);
+});
+
+test("shared query: page edits preserve other pending choices while filter edits reset pagination", () => {
+  const page = pendingQueries.editBrowseQuery("tag=oak&view=list&sort=popular&page=2", { changes: { page: "3" } });
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(page)), { tag: "oak", view: "list", sort: "popular", page: "3" });
+  const filtered = pendingQueries.editBrowseQuery(page, { changes: { rating: "3" } });
+  assert.equal(new URLSearchParams(filtered).has("page"), false);
+});
+
+test("shared owner: Browse's real server wrapper contains the owner above both result branches", () => {
+  const Browse = loadWithStubs("src/app/browse/page.tsx", {
+    "react/jsx-runtime": jsx,
+    "@/components/BrowsePendingQuery": { default: "browse-query-owner" },
+  }).default;
+  const tree = Browse({ searchParams: Promise.resolve({}) });
+  const provider = nodes(tree).find(node => node.type === "browse-query-owner");
+  assert.ok(provider);
+  assert.equal(provider.props.children.type.name, "BrowseContent");
 });

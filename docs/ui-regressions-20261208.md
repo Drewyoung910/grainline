@@ -731,3 +731,77 @@ pending-query ownership residual is not closed by this same-sidebar Reset fix.
 No new filter framework, dependency, data projection, account action, provider
 change, migration, merge or deployment was introduced. Exact-head release gates
 and physical/mobile acceptance remain separate.
+
+## Mixed-control Browse intent — P39 follow-through, same draft, not live
+
+The P39 residual above now has a source correction in PR807. The chip module's
+global removal sets and sidebar-only query snapshot are replaced with one
+Browse-page-scoped pending owner. Sidebar choices, chips, Clear all, Reset,
+desktop/mobile sort, the mobile draft's Apply, View click/drag and pagination
+combine explicit deltas with the latest requested query. Normal modified links
+remain native and do not mutate this page. Empty and nonempty result branches
+share the same owner above `BrowseContent`, inside the existing Suspense boundary.
+
+The owner follows Next's actual transition lifetime. Earlier own transitions can
+settle while a later choice is pending; completion/interruption restores URL
+authority, including an outside search whose target matches an earlier choice.
+History explicitly resets pending intent. This is ordinary page context around
+the existing Next router, not a global query cache, dependency or new route API.
+The shared segmented control gets an optional navigation callback; unchanged
+callers keep their existing behavior and hrefs.
+
+The end audit also retired stale sidebar price fields after chip removal and
+compares Go with the pending query, so an explicit restoration to the old URL's
+price is not incorrectly treated as a no-op. Actually edited prices still
+accompany unrelated sidebar changes. The two prior source guardrails now check
+the shared owner/wiring rather than the removed global sets/old snapshot.
+
+Final focused batch: **226/226 checks across 15 related files**, including
+composed actual handlers, the actual provider's cancellation effects and the
+optional segmented click/drag callback. TypeScript, changed-file ESLint and diff
+checks pass. The first 12 shared-query controls, run before wiring against
+unchanged PR807 head `ffc412fc2`, had eight deliberate caller failures and four
+positive controls (two existing callers, two new isolated owner controls). These
+are overlapping counterexamples to one query-ownership class, not eight newly
+discovered bugs. The initial fixture omitted `window.location.origin`; that
+fixture-only failure was corrected and retained separately before this proof.
+
+A separate negative run executed the actual sidebar/chip source from current
+main `08bab89f7075d98d45a2690ce1cc317d43fa7eb3` in the existing `production-804`
+checkout: ten shared-query caller cases produced **eight deliberate assertion
+failures and two existing positive passes**. The affected files match that main
+source; no main checkout was edited. This confirms the current-main defect,
+not just a difference from an older candidate. The earlier two new isolated
+owner positives are not counted as existing-main behavior.
+
+Actual local Next/React browser acceptance with a deliberate 1.2-second server
+delay verified final-source mixed choices, View/Page composition, sort/chip
+composition, Clear all/new tag, native Back and an outside-search interruption.
+The pending query was observed while the old address remained, followed by the
+correct settled URL. Native active-price/Go observations preceded the final
+transition refinement and remain supplemental, not mislabeled final-source E2E.
+Final price and drag acceptance also uses actual-handler controls. See ignored
+`.local-proofs/browse-shared-query-native.json` for exact cases and limits.
+
+The Turbopack fixture initially hit linked-dependency/package-root resolution
+errors. Its extra root was fixture-only; the bounded existing Webpack runner
+with an explicit fixture directory then succeeded. No application config,
+package manifest, lockfile or installed dependency changed. Owned tab15 and all
+owned server sessions were explicitly closed/stopped; port8788 has no listener.
+User tabs and viewport settings were untouched.
+
+Ignored transcripts:
+
+- `.local-proofs/browse-shared-query-before.tap`, SHA-256
+  `6c1741aa0a9fc9b852c66faf3215ce03c26d245c6f478fffd60c76c7b7772829`.
+- `.local-proofs/browse-shared-query-main-negative.tap`, SHA-256
+  `3cff0eb4f7d3de954ff7b6d5ab21e2946e77f7802714d8161c0be770ad819012`.
+- `.local-proofs/browse-shared-query-final.tap`, SHA-256
+  `8f9994412f1dcacedb91f144159169883a7faef963bf1ae7a30840b31513ec39`.
+
+These proofs close the recorded P39 interaction at the candidate boundary, not
+every discovery issue or a live release. No account, database, message, payment,
+email, upload, provider, Production workflow, merge or deployment action ran.
+PR807 still requires its own exact-head required/auxiliary CI after ordinary
+stack reconciliation. Earlier parent CI and overlapping local totals are not
+inherited or additive acceptance.

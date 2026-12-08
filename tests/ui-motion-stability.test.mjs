@@ -239,7 +239,10 @@ describe("motion stability guardrails", () => {
     // Removal navigates at once (no exit-animation delay), and quick
     // removals build on each other instead of restoring an earlier chip.
     assert.doesNotMatch(chip, /setTimeout|filter-chip-out/);
-    assert.match(chip, /pendingKeys/);
+    assert.match(chip, /<BrowseQueryLink/);
+    const browseLink = source("src/components/BrowseQueryLink.tsx");
+    assert.match(browseLink, /editBrowseQuery\(pendingParamsRef\.current, edit\)/);
+    assert.match(browseLink, /navigateQuery\(next, \{ scroll \}\)/);
     assert.match(saved, /activeSearchKey\.current = searchKey/);
     assert.match(saved, /activeSearchKey\.current === savedSearchKey/);
   });

@@ -133,6 +133,13 @@ These were finished and are kept here so old references still resolve. Evidence 
 verified causes, locally tested candidate and remaining boundaries. Do not treat
 the original PR #804 implementation inventory as closure of those reports.
 
+- Discovery follow-through: draft PR807 now corrects Blog stale-selection and
+  Browse mixed chip/sidebar query ownership (site audit P27/P39). Its final
+  shared-query batch passes 226 focused checks with bounded local native Next
+  acceptance. This is candidate closure only: reconcile the stack and require
+  the final exact-head CI/application release before live closure. See the queue
+  for exact proof scope; it does not certify all discovery/performance issues.
+
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;
   no unreviewed checksum drift or unresolved failed migration was found. Prepare

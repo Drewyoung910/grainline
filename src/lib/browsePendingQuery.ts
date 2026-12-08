@@ -1,0 +1,60 @@
+// One owner per mounted Browse page, never a module-global user/query cache.
+// An earlier requested URL can settle while a later choice is still pending;
+// only that final target, a different navigation or browser history retires it.
+export function createBrowsePendingQuery(initial: string) {
+  let committed = initial;
+  let pending = initial;
+  const requested = new Set<string>();
+  return {
+    synchronize(query: string) {
+      if (query === committed) return pending;
+      if (pending === committed) requested.clear();
+      committed = query;
+      if (!requested.has(query)) {
+        pending = query;
+        requested.clear();
+      } else {
+        requested.delete(query);
+        if (query === pending) requested.clear();
+      }
+      return pending;
+    },
+    request(query: string) {
+      if (pending === committed) requested.clear();
+      pending = query;
+      requested.add(query);
+      return pending;
+    },
+    reset(query: string) {
+      committed = pending = query;
+      requested.clear();
+      return pending;
+    },
+  };
+}
+
+export function browseQueryHref(query: string) {
+  return query ? `/browse?${query}` : "/browse";
+}
+
+export function editBrowseQuery(query: string, {
+  changes = {}, removeKeys = [], removeTag,
+}: {
+  changes?: Record<string, string | null>;
+  removeKeys?: string[];
+  removeTag?: string;
+}) {
+  const params = new URLSearchParams(query);
+  params.delete("page");
+  for (const key of removeKeys) params.delete(key);
+  if (removeTag !== undefined) {
+    const remaining = params.getAll("tag").filter(tag => tag !== removeTag);
+    params.delete("tag");
+    for (const tag of remaining) params.append("tag", tag);
+  }
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null || value === "") params.delete(key);
+    else params.set(key, value);
+  }
+  return params.toString();
+}
