@@ -1192,3 +1192,44 @@ Evidence SHA-256:
 No native form/browser, real post/provider/DB-policy proof, schema, dependency,
 full suite/build/CI/PG rerun or operational action. Same draft807 release gates;
 not deployed and not full-site closure. Protected checkouts remain untouched.
+
+## Blog validation does not spend the daily publishing allowance
+
+P33 item1/N77's remaining deterministic-refusal sequence is candidate-corrected.
+New-post actions now use a separate existing-service limiter instance for
+attempts (60 per hour, actor-bound, fail-closed) before parsing/media work.
+The unchanged three-publication and twenty-draft rolling-day admissions are
+charged only after field/media/type/content validation and maker eligibility.
+They remain before slug probing and the transaction, once across collision
+retries. No new quota service, reservation/refund protocol or database schema.
+Invalid corrections can still hit the short-term attempts limit intentionally;
+they no longer use up the scarce daily allowance. Provider unavailability is
+reported as temporary service failure, not as an exhausted user allowance.
+
+The actual action, sanitizer, media/video validation, featured-ID authority,
+limiter configuration and fail-closed/hashed-key helper execute in tests with
+explicit identity, eligibility, media verification, profanity verdict, Upstash
+admission and transaction ports. Three rejected 50,001-character articles now
+leave the corrected article publishable. Additional controls cover all touched
+refusals, the original daily caps, separate draft budget, attempt exhaustion,
+provider failure, actor denial and one admission across slug retries.
+**84/84 across ten preflighted files**, about1.14seconds; TypeScript, scoped lint
+and diff checks pass. Main-identical executed source: **17 expected assertion
+failures / 6 positives in23 cases**; all twelve source files in the read-only805
+fixture independently match main `08bab89...`. One recorded quota class, not
+seventeen new defects. Totals overlap earlier batches.
+
+Evidence SHA-256:
+
+- `.local-proofs/blog-create-allowance-main-negative.tap`:
+  `fa85e8c6de7e21d160be0fde2c5ca865b0dd42df1369cedb4c95140726304c45`.
+- `.local-proofs/blog-create-allowance-final.tap`:
+  `ed7a43c1e1dc5b10488dd6e399bd22d59c7876fd2809a3e789d60b03a7a1ff25`.
+
+The P89 quota residual above is superseded only for pre-admission validation.
+Slug-exhaustion, storage/transaction failure or ambiguous committed responses
+can still consume a daily admission; this change deliberately does not attempt
+exact committed-post counting or automatic quota refunds/replays. Existing
+Edit first-publication behavior is untouched. Native form, Redis rolling-window/
+distributed-concurrency and actual database write/policy acceptance are not
+claimed. No full chain, provider/account mutation, merge or deployment.

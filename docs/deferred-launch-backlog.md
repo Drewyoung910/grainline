@@ -176,6 +176,12 @@ the original PR #804 implementation inventory as closure of those reports.
   The 76-check batch and main-identical source negatives are recorded in the
   queue. Existing owner/public eligibility is unchanged; provider seek behavior,
   real writes and the separate rejected-submission quota issue are not closed.
+  The subsequent allowance correction closes the recorded deterministic-refusal
+  quota sequence: a short-term attempts budget protects validation while the
+  unchanged daily publish/draft admissions follow validation. Its84-check batch
+  and actual-action negatives are in the queue. Failed/ambiguous post writes can
+  still consume admission; exact committed-post accounting, live Redis/DB and
+  final release acceptance remain separate, not silently treated as solved.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;
