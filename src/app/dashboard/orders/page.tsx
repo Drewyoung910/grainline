@@ -182,7 +182,7 @@ async function OrdersContent() {
         </ul>
         {totalOrders > LIMIT && (
           <div className="text-center pt-4">
-            <Link href="/account/orders" className="group inline-flex items-center gap-1 text-sm text-neutral-500 hover:text-neutral-700 underline">
+            <Link href="/account/orders" className="group inline-flex items-center gap-1 text-sm text-neutral-500 hover:text-neutral-700 hover:underline">
               View all {totalOrders} orders
               <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>

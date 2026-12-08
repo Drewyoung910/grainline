@@ -125,7 +125,7 @@ describe("Conversation and Message pre-RLS audit guardrails", () => {
     const composer = source("src/components/MessageComposer.tsx");
     const loading = source("src/app/messages/[id]/loading.tsx");
 
-    assert.match(page, /overflow-x-clip bg-white/);
+    assert.match(page, /overflow-x-clip bg-\[#F7F5F0\]/);
     assert.match(page, /min-h-0 min-w-0 flex-1 flex-col gap-3 pt-3/);
     assert.match(page, /className="w-full min-w-0 max-w-full shrink-0"/);
     assert.match(thread, /touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4/);
@@ -133,7 +133,7 @@ describe("Conversation and Message pre-RLS audit guardrails", () => {
     assert.match(composer, /flex w-full min-w-0 items-end gap-2/);
     assert.match(composer, /min-w-0 flex-1 resize-none/);
     assert.doesNotMatch(composer, /className="w-full resize-none/);
-    assert.match(loading, /overflow-x-clip bg-white/);
+    assert.match(loading, /overflow-x-clip bg-\[#F7F5F0\]/);
   });
 
   it("keeps thread GET rendering read-only and bounds archive state mutations", () => {

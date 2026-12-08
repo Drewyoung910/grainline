@@ -18,7 +18,7 @@ import ConversationListItem from "@/components/ConversationListItem";
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 type MessagesPageProps = {
-  searchParams: Promise<{ tab?: string; q?: string; before?: string; beforeId?: string }>;
+  searchParams: Promise<{ tab?: string; q?: string; before?: string; beforeId?: string; workspace?: string }>;
 };
 
 function MessagesInboxSkeleton() {
@@ -32,16 +32,16 @@ function MessagesInboxSkeleton() {
           <div className="mb-4 flex items-center justify-between">
             <h1 className="font-display page-title">Messages</h1>
           </div>
-          <div className="search-skeleton h-10 w-full rounded-full" />
-          <div className="search-skeleton mt-3 h-11 w-full rounded-full" />
+          <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-10 w-full rounded-full" />
+          <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse mt-3 h-11 w-full rounded-full" />
         </div>
-        <ul className="grid gap-0.5 overflow-hidden rounded-2xl bg-white p-1.5 ring-1 ring-stone-200/80">
+        <ul className="grid gap-0.5">
           {Array.from({ length: 6 }).map((_, index) => (
             <li key={index} className="flex items-center gap-3 rounded-xl px-3 py-3">
-              <div className="search-skeleton size-10 shrink-0 rounded-full" />
+              <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse size-10 shrink-0 rounded-full" />
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="search-skeleton h-3.5 w-2/3 rounded-full" />
-                <div className="search-skeleton h-3 w-5/6 rounded-full" />
+                <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-3.5 w-2/3 rounded-full" />
+                <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-3 w-5/6 rounded-full" />
               </div>
             </li>
           ))}
@@ -63,7 +63,8 @@ export default function MessagesPage(props: MessagesPageProps) {
 async function MessagesInbox({
   searchParams,
 }: MessagesPageProps) {
-  const { tab: rawTab = "inbox", q: qParam = "", before, beforeId } = await searchParams;
+  const { tab: rawTab = "inbox", q: qParam = "", before, beforeId, workspace: rawWorkspace } = await searchParams;
+  const workspace = rawWorkspace === "account" || rawWorkspace === "workshop" ? rawWorkspace : undefined;
   const tab: MessageInboxTab = rawTab === "unread" || rawTab === "sent" || rawTab === "archived"
     ? rawTab
     : "inbox";
@@ -135,6 +136,7 @@ async function MessagesInbox({
   const olderConversationsHref = oldestConversation
     ? (() => {
         const params = new URLSearchParams();
+        if (workspace) params.set("workspace", workspace);
         if (tab !== "inbox") params.set("tab", tab);
         if (q) params.set("q", q);
         params.set("before", String(oldestConversation.updatedAt.getTime()));
@@ -143,6 +145,7 @@ async function MessagesInbox({
       })()
     : null;
   const currentInboxParams = new URLSearchParams();
+  if (workspace) currentInboxParams.set("workspace", workspace);
   if (tab !== "inbox") currentInboxParams.set("tab", tab);
   if (q) currentInboxParams.set("q", q);
   if (pageCursor?.id) {
@@ -162,6 +165,7 @@ async function MessagesInbox({
             <h1 className="font-display page-title">Messages</h1>
           </div>
           <MessageInboxControls
+            workspace={workspace}
             tab={tab}
             query={q}
             unreadTotal={unreadTotal}
@@ -170,7 +174,7 @@ async function MessagesInbox({
           />
         </div>
 
-        <div className="overflow-hidden rounded-2xl bg-white p-1.5 ring-1 ring-stone-200/80">
+        <div className="overflow-hidden border-t border-dashed border-stone-200/80 py-1.5">
         {list.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-neutral-600">
           {q ? (

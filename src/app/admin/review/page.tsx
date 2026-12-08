@@ -3,7 +3,7 @@ import AdminPinGate from "@/components/AdminPinGate";
 import { ReviewListingButtons } from "@/components/ReviewListingButtons";
 import { DeleteListingButton } from "@/components/admin/DeleteListingButton";
 import Link from "next/link";
-import { publicListingPath } from "@/lib/publicPaths";
+import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { formatCurrencyCents } from "@/lib/money";
 import type { Metadata } from "next";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
@@ -105,7 +105,7 @@ export default async function AdminReviewPage() {
                       )}
                     </div>
                     <div className="text-sm text-neutral-500 mt-0.5">
-                      by {seller.displayName} ·{" "}
+                      by <Link href={publicSellerPath(seller.id, seller.displayName)} className="underline-offset-4 hover:underline">{seller.displayName}</Link> ·{" "}
                       {formatCurrencyCents(listing.priceCents, listing.currency)} ·{" "}
                       {new Date(listing.createdAt).toLocaleDateString("en-US")}
                     </div>
@@ -148,7 +148,7 @@ export default async function AdminReviewPage() {
                     href={`${publicListingPath(listing.id, listing.title)}?preview=admin`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group inline-flex items-center gap-1 text-sm text-neutral-500 underline hover:text-neutral-900"
+                    className="group inline-flex items-center gap-1 text-sm text-neutral-500 hover:text-neutral-900 hover:underline"
                   >
                     Preview
                     <ChevronRight size={14} className="shrink-0" />

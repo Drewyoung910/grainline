@@ -61,10 +61,11 @@ test("account and shop settings are split into stable URL-backed sections", asyn
   for (const section of ["notifications", "security", "data"]) {
     assert.match(account, new RegExp(`section=${section}`));
   }
-  for (const section of ["operations", "shipping", "notifications", "updates"]) {
+  for (const section of ["operations", "shipping", "notifications"]) {
     assert.match(seller, new RegExp(`section=${section}`));
   }
-  assert.match(nav, /dashboard\/seller\?section=updates/);
+  assert.match(nav, /dashboard\/updates/);
+  assert.match(seller, /rawSection === "updates"\) redirect\("\/dashboard\/updates"\)/);
   assert.doesNotMatch(nav, /listings\/\(new\|custom\)/);
 });
 
@@ -115,7 +116,7 @@ test("account security, mobile fades, and embedded maps share the intended inter
     source("src/app/sellers/map/page.tsx"),
   ]);
   assert.match(avatar, /\/account\/settings\?section=security/);
-  assert.match(header, /\/account\/settings\?section=security/);
+  assert.doesNotMatch(header, />\s*Sign-in &amp; security\s*</);
   assert.match(sidebar, /<ScrollFadeRow/);
   assert.match(tabs, /<ScrollFadeRow/);
   assert.match(sidebar, /directChildren/);

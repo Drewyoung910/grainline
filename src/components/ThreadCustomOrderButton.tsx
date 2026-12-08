@@ -1,6 +1,8 @@
 "use client";
 import CustomOrderRequestForm from "@/components/CustomOrderRequestForm";
 import { CustomWork } from "@/components/icons";
+import { useSearchParams } from "next/navigation";
+import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
 
 type Props = {
   sellerUserId: string;
@@ -9,10 +11,13 @@ type Props = {
 };
 
 export default function ThreadCustomOrderButton({ sellerUserId, sellerName, compact = false }: Props) {
+  const params = useSearchParams();
+  const inboxReturnPath = messageInboxReturnPath(params.get("returnTo") ?? `/messages?${params.toString()}`);
   return (
     <CustomOrderRequestForm
       sellerUserId={sellerUserId}
       sellerName={sellerName}
+      inboxReturnPath={inboxReturnPath}
       triggerLabel={compact ? <CustomWork size={19} /> : <><CustomWork size={15} />Request custom order</>}
       triggerAriaLabel={compact ? "Request custom order" : undefined}
       triggerClassName={compact

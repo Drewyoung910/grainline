@@ -344,7 +344,7 @@ export default async function ReviewsSection({
                     </dt>
                     <dd className="h-1.5 overflow-clip rounded-full bg-[#E7E0D5]">
                       <span
-                        className="rating-bar-fill block h-full rounded-full bg-[#A8803A]"
+                        className="block h-full rounded-full bg-amber-500"
                         style={{ width: `${pct}%` }}
                       />
                       <span className="sr-only">{pct}%</span>

@@ -111,6 +111,22 @@ export default function ListingGallery({
     return () => window.removeEventListener("keydown", onKey);
   }, [lightboxOpen, photos.length]);
 
+  useEffect(() => {
+    if (lightboxOpen || photos.length < 2) return;
+    const onArrow = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"], [role="radio"], [role="slider"], [role="combobox"], [role="dialog"]')) return;
+      // Other widgets retain their own keyboard controls.
+      if (target instanceof Element && target.closest('button, a, [tabindex]') && !mainPhotoRef.current?.contains(target) && !thumbnailListRef.current?.contains(target)) return;
+      event.preventDefault();
+      setActiveIndex((index) => (index + (event.key === "ArrowRight" ? 1 : -1) + photos.length) % photos.length);
+    };
+    window.addEventListener("keydown", onArrow);
+    return () => window.removeEventListener("keydown", onArrow);
+  }, [lightboxOpen, photos.length]);
+
   // The selected thumbnail outline glides to the next photo rather than
   // disappearing from one button and popping onto another.
   useLayoutEffect(() => {
@@ -267,7 +283,7 @@ export default function ListingGallery({
         role="button"
         tabIndex={0}
         aria-label={`Open ${title} photo gallery`}
-        className={`group/gallery relative isolate block ${LISTING_GALLERY_FRAME_HEIGHT} w-full touch-pan-y touch-pinch-zoom rounded-xl bg-[#EFEAE0] cursor-zoom-in focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 lg:flex lg:items-center lg:justify-center lg:bg-transparent lg:[container-type:size]`}
+        className={`group/gallery relative isolate block ${LISTING_GALLERY_FRAME_HEIGHT} w-full touch-pan-y touch-pinch-zoom rounded-xl bg-[#EFEAE0] cursor-zoom-in outline-none focus-visible:shadow-[inset_0_0_0_2px_rgba(44,31,26,0.25)] lg:flex lg:items-center lg:justify-center lg:bg-transparent lg:[container-type:size]`}
         onTouchStart={handleMainTouchStart}
         onTouchEnd={handleMainTouchEnd}
         onClick={() => {

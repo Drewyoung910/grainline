@@ -135,13 +135,13 @@ export default function SectionTabs({
     <nav
       ref={navRef}
       aria-label={label}
-      className="sticky top-[var(--site-header-offset)] z-30 bg-[#F7F5F0]/90 backdrop-blur-xl [clip-path:inset(0_-100vmax)]"
-      style={{ boxShadow: "0 0 0 100vmax rgb(247 245 240 / 0.9)" }}
+      className="sticky top-[var(--site-header-offset)] z-30"
     >
+      <div className="w-full border-b border-stone-200/70 bg-[#F7F5F0]/90 backdrop-blur-xl">
       <ScrollFadeRow
         scrollRef={listRef}
         directChildren
-        className="relative mx-auto flex max-w-[1600px] gap-1 overflow-x-auto border-b border-stone-200/70 sm:gap-2"
+        className="relative mx-auto flex max-w-[1600px] gap-1 overflow-x-auto px-4 sm:gap-2 sm:px-6 lg:px-8"
       >
         {sections.map((section) => (
           <a
@@ -168,6 +168,7 @@ export default function SectionTabs({
           />
         )}
       </ScrollFadeRow>
+      </div>
     </nav>
   );
 }

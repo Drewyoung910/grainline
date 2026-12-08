@@ -472,6 +472,8 @@ async function competingUndoProof(config, controller, observer) {
       ],
     );
     assert.equal(first.rows.length, 1);
+    // The expected loser may reject before the winner's COMMIT response is
+    // delivered. Observe it immediately, then assert its exact denial below.
     const pendingSecond = clients[1].query(
       `SELECT public.grainline_admin_audit_undo_claim(
          $1, $2, $3, $4, 'BAN_USER', 'USER', $5, $6::jsonb
@@ -484,10 +486,11 @@ async function competingUndoProof(config, controller, observer) {
         targetId,
         JSON.stringify(metadata),
       ],
-    );
+    ).then((result) => ({ result }), (error) => ({ error }));
     await waitBlocked(observer, pids[1], pids[0], "competing undo row lock");
     await clients[0].query("COMMIT");
-    await assert.rejects(pendingSecond, (error) => error?.code === "55000");
+    const secondOutcome = await pendingSecond;
+    assert.equal(secondOutcome.error?.code, "55000");
     await clients[1].query("ROLLBACK");
     const final = await controller.query(
       `SELECT audit.undone,

@@ -9,6 +9,7 @@ import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import { readStaffOrderPage } from "@/lib/orderStaffReadAuthority";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 import { ChevronRight } from "@/components/icons";
+import { publicSellerPath } from "@/lib/publicPaths";
 
 const PAGE_SIZE = 25;
 
@@ -106,7 +107,9 @@ export default async function AllOrdersPage({
                         )}
                       </td>
                       <td className="px-4 py-3 text-neutral-700">
-                        <div className="font-medium">{sellerName}</div>
+                        <div className="font-medium">
+                          {order.sellerProfileId ? <Link href={publicSellerPath(order.sellerProfileId, sellerName)} className="underline-offset-4 hover:underline">{sellerName}</Link> : sellerName}
+                        </div>
                         <div className="mt-0.5 max-w-xs text-xs text-neutral-500">
                           {itemSummary}
                           {remainingItems > 0 ? `, +${remainingItems} more` : ""}

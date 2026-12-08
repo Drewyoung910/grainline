@@ -1,0 +1,454 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import path from "node:path";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { messageInboxReturnPath } from "../src/lib/messageInboxNavigation.ts";
+import { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH, hasUsefulCustomOrderDescription } from "../src/lib/customOrderRequestInput.ts";
+import { readApiErrorMessage } from "../src/lib/apiError.ts";
+import { parseMoneyInputToCents } from "../src/lib/money.ts";
+
+const source = (file) => path.join(process.env.GRAINLINE_FEEDBACK_BASELINE_ROOT || process.cwd(), file);
+const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
+const nodes = (tree) => !tree || typeof tree !== "object" ? [] : Array.isArray(tree)
+  ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)];
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+// Native fieldsets disable their descendant controls as well as submit buttons.
+function enabledFields(tree, inherited = false) {
+  if (!tree || typeof tree !== "object") return [];
+  if (Array.isArray(tree)) return tree.flatMap((node) => enabledFields(node, inherited));
+  const disabled = inherited || tree.props?.disabled === true;
+  return [
+    ...(["input", "textarea", "select"].includes(tree.type) && !disabled ? [tree] : []),
+    ...enabledFields(tree.props?.children, tree.type === "fieldset" ? disabled : inherited),
+  ];
+}
+
+function hooks() {
+  const slots = [];
+  let cursor = 0;
+  let effects = [];
+  const transitions = [];
+  return {
+    react: {
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = initial;
+        return [slots[index], (next) => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }];
+      },
+      useRef(initial) { return slots[cursor++] ??= { current: initial }; },
+      useId() { const index = cursor++; return slots[index] ??= `fixture-${index}`; },
+      useTransition() { return [false, (action) => transitions.push(action())]; },
+      useEffect(action, deps) {
+        const index = cursor++;
+        const previous = slots[index];
+        if (!previous || !deps || deps.some((value, i) => value !== previous[i])) effects.push(action);
+        slots[index] = deps;
+      },
+    },
+    render(component, props) {
+      cursor = 0;
+      effects = [];
+      const tree = component(props);
+      for (const effect of effects) effect();
+      return tree;
+    },
+    async settle() { await Promise.all(transitions); await flush(); },
+  };
+}
+
+function archiveFixture(props) {
+  const h = hooks();
+  const toasts = [];
+  const navigations = [];
+  let refreshes = 0;
+  const Button = loadWithStubs(source("src/components/ConversationArchiveButton.tsx"), {
+    react: h.react, "react/jsx-runtime": jsx,
+    "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
+    "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href), refresh: () => { refreshes += 1; } }) },
+  }).default;
+  return { ...h, button: h.render(Button, props), toasts, navigations, refreshes: () => refreshes };
+}
+
+test("archive feedback waits for confirmation, preserves its return path and offers one inverse write", async () => {
+  let resolve;
+  let archives = 0;
+  let restores = 0;
+  const pending = new Promise((done) => { resolve = done; });
+  const f = archiveFixture({
+    archived: false,
+    archiveAction: async () => { archives += 1; return pending; },
+    unarchiveAction: async () => { restores += 1; return { ok: true }; },
+  });
+  f.button.props.onClick();
+  f.button.props.onClick();
+  assert.equal(archives, 1, "duplicate clicks cannot submit twice");
+  assert.deepEqual(f.toasts, []);
+  assert.deepEqual(f.navigations, []);
+  resolve({ ok: true, href: "/messages?workspace=workshop&tab=archived" });
+  await f.settle();
+  assert.equal(f.toasts[0][0], "Conversation archived");
+  assert.deepEqual(f.navigations, ["/messages?workspace=workshop&tab=archived"]);
+  const undo = f.toasts[0][2].action;
+  assert.equal(undo.label, "Undo");
+  undo.onClick();
+  undo.onClick();
+  await f.settle();
+  assert.equal(restores, 1);
+  assert.equal(f.refreshes(), 1);
+  assert.equal(f.navigations.length, 1, "Undo refreshes the present page rather than hijacking later navigation");
+});
+
+test("archive failure or lost response never announces success, navigates, or offers Undo", async () => {
+  for (const archiveAction of [async () => ({ ok: false, error: "Unavailable" }), async () => { throw new Error("lost response"); }]) {
+    const f = archiveFixture({ archived: false, archiveAction, unarchiveAction: async () => ({ ok: true }) });
+    f.button.props.onClick();
+    await f.settle();
+    assert.equal(f.toasts.length, 1);
+    assert.equal(f.toasts[0][1], "error");
+    assert.equal(f.toasts[0][2], undefined);
+    assert.deepEqual(f.navigations, []);
+  }
+});
+
+test("unarchive offers archive as its inverse and preserves a failed inverse as an error", async () => {
+  const f = archiveFixture({
+    archived: true, compact: true,
+    unarchiveAction: async () => ({ ok: true, href: "/messages?workspace=account" }),
+    archiveAction: async () => ({ ok: false, error: "Too many changes" }),
+  });
+  assert.equal(f.button.props["aria-label"], "Unarchive conversation");
+  f.button.props.onClick();
+  await f.settle();
+  f.toasts[0][2].action.onClick();
+  await f.settle();
+  assert.equal(f.toasts[1][0], "Too many changes");
+  assert.equal(f.toasts[1][1], "error");
+  assert.equal(f.refreshes(), 0);
+});
+
+function blockFixture(t, response, errorReader = async () => "Unavailable") {
+  const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch };
+  t.after(() => Object.assign(globalThis, originals));
+  const events = [];
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent: (event) => events.push(event.type), setTimeout: () => 1, clearTimeout() {} };
+  globalThis.document = { body: {} };
+  const requests = [];
+  globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(options.method); };
+  const h = hooks();
+  const toasts = [];
+  const navigations = [];
+  const Button = loadWithStubs(source("src/components/BlockReportButton.tsx"), {
+    react: h.react, "react/jsx-runtime": jsx, "react-dom": { createPortal: (tree) => tree },
+    "@/lib/dialogFocus": { useDialogFocus() {} },
+    "@/lib/apiError": { readApiErrorMessage: errorReader },
+    "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
+    "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href), refresh() {} }) },
+  }).default;
+  const props = { targetUserId: "fixture-user", targetName: "Fixture maker", afterBlockHref: "/browse" };
+  const render = () => h.render(Button, props);
+  render();
+  let tree = render();
+  nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props.onClick();
+  tree = render();
+  const block = nodes(tree).find((node) => node.type === "button" && node.props.children === "Block Fixture maker");
+  assert.ok(block);
+  return { ...h, block, render, requests, toasts, navigations, events };
+}
+
+test("confirmed block provides an honest Unblock action, not restoration of irreversible side effects", async (t) => {
+  const f = blockFixture(t, (method) => ({ ok: true, json: async () => ({ ok: true, blocked: method === "POST" }) }));
+  await f.block.props.onClick();
+  assert.deepEqual(f.requests.map((request) => request.method), ["POST"]);
+  assert.deepEqual(f.navigations, ["/browse"]);
+  const action = f.toasts[0][2]?.action;
+  assert.equal(action?.label, "Unblock");
+  action.onClick();
+  action.onClick();
+  await flush();
+  assert.deepEqual(f.requests.map((request) => request.method), ["POST", "DELETE"]);
+  assert.match(f.toasts[1][0], /aren't restored/);
+  assert.deepEqual(f.events, ["grainline:blocks-changed", "grainline:blocks-changed"]);
+});
+
+test("failed or malformed block responses offer no inverse and leave the menu closable", async (t) => {
+  const f = blockFixture(t, () => ({ ok: true, json: async () => ({ ok: false, blocked: false }) }));
+  await f.block.props.onClick();
+  assert.deepEqual(f.toasts, []);
+  assert.deepEqual(f.navigations, []);
+  let tree = f.render();
+  nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props.onClick();
+  tree = f.render();
+  assert.equal(nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props["aria-expanded"], false);
+});
+
+test("report double clicks send once and leave the dialog open until confirmation", async (t) => {
+  let resolve;
+  const pending = new Promise((done) => { resolve = done; });
+  const f = blockFixture(t, () => pending);
+  nodes(f.render()).find((node) => node.props?.children === "Report Fixture maker").props.onClick();
+  const send = nodes(f.render()).find((node) => node.props?.children === "Send report");
+  const first = send.props.onClick();
+  const second = send.props.onClick();
+  assert.equal(f.requests.length, 1);
+  nodes(f.render()).find((node) => node.props?.["aria-label"] === "More options").props.onClick();
+  assert.equal(nodes(f.render()).some((node) => node.props?.role === "dialog"), true);
+  resolve({ ok: true, json: async () => ({ ok: true }) });
+  await Promise.all([first, second]);
+  assert.equal(nodes(f.render()).some((node) => node.props?.role === "status"), true);
+});
+
+test("unconfirmed report responses preserve the draft rather than thanking the user", async (t) => {
+  const f = blockFixture(t, () => ({ ok: true, json: async () => ({ ok: false }) }));
+  nodes(f.render()).find((node) => node.props?.children === "Report Fixture maker").props.onClick();
+  nodes(f.render()).find((node) => node.type === "textarea").props.onChange({ target: { value: "Keep these report details" } });
+  await nodes(f.render()).find((node) => node.props?.children === "Send report").props.onClick();
+  const tree = f.render();
+  assert.equal(nodes(tree).some((node) => node.props?.role === "status"), false);
+  assert.equal(nodes(tree).find((node) => node.type === "textarea").props.value, "Keep these report details");
+  assert.match(nodes(tree).find((node) => node.props?.role === "alert").props.children, /Couldn't confirm/);
+});
+
+test("a pending report locks its submitted fields and restores them unchanged after refusal", async (t) => {
+  let resolve;
+  const pending = new Promise((done) => { resolve = done; });
+  const f = blockFixture(t, () => pending);
+  nodes(f.render()).find((node) => node.props?.children === "Report Fixture maker").props.onClick();
+  nodes(f.render()).find((node) => node.type === "select").props.onChange({ target: { value: "OTHER" } });
+  nodes(f.render()).find((node) => node.type === "textarea").props.onChange({ target: { value: "Fixture report details" } });
+  const sending = nodes(f.render()).find((node) => node.props?.children === "Send report").props.onClick();
+  const activeFields = enabledFields(f.render()).length;
+  const submitted = JSON.parse(f.requests[0].body);
+  resolve({ ok: false, json: async () => ({ error: "Fixture refusal" }) });
+  await sending;
+  const tree = f.render();
+  assert.equal(activeFields, 0, "success must not discard report edits made during sending");
+  assert.deepEqual(submitted, { reason: "OTHER", details: "Fixture report details" });
+  assert.equal(enabledFields(tree).length, 2);
+  assert.equal(nodes(tree).find((node) => node.type === "select").props.value, "OTHER");
+  assert.equal(nodes(tree).find((node) => node.type === "textarea").props.value, "Fixture report details");
+  assert.equal(nodes(tree).some((node) => node.props?.role === "status"), false);
+  assert.deepEqual(f.toasts, []);
+});
+
+for (const operation of ["block", "report"]) {
+  test(`${operation} shows retry-aware text from an actual 429 response without announcing success`, async (t) => {
+    const f = blockFixture(t, () => new Response("Too many requests", {
+      status: 429,
+      headers: { "content-type": "text/plain", "Retry-After": "120" },
+    }), readApiErrorMessage);
+    if (operation === "block") {
+      await f.block.props.onClick();
+    } else {
+      nodes(f.render()).find((node) => node.props?.children === "Report Fixture maker").props.onClick();
+      await nodes(f.render()).find((node) => node.props?.children === "Send report").props.onClick();
+    }
+    const tree = f.render();
+    assert.equal(nodes(tree).find((node) => node.props?.role === "alert").props.children, "Too many requests Try again in 2 minutes.");
+    assert.deepEqual(f.toasts, []);
+    assert.deepEqual(f.navigations, []);
+    assert.deepEqual(f.events, []);
+    assert.equal(nodes(tree).some((node) => node.props?.role === "status"), false);
+  });
+}
+
+function customRequestFixture(t, response, inboxReturnPath) {
+  const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch, FormData: globalThis.FormData };
+  t.after(() => Object.assign(globalThis, originals));
+  globalThis.window = { confirm: () => true };
+  globalThis.document = { body: {} };
+  const fields = { description: "A small white oak table for the hallway", dimensions: "24 by 12 inches", budget: "250", timeline: "no_rush" };
+  globalThis.FormData = class { get(name) { return fields[name] ?? ""; } };
+  const requests = [];
+  globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(); };
+  const h = hooks();
+  const navigations = [];
+  const Form = loadWithStubs(source("src/components/CustomOrderRequestForm.tsx"), {
+    react: h.react, "react/jsx-runtime": jsx, "react-dom": { createPortal: (tree) => tree },
+    "@/lib/dialogFocus": { useDialogFocus() {}, useBodyScrollLock() {} },
+    "@/lib/customOrderRequestInput": { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH, hasUsefulCustomOrderDescription },
+    "@/lib/money": { parseMoneyInputToCents },
+    "@/lib/messageInboxNavigation": { messageInboxReturnPath },
+    "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href) }) },
+  }).default;
+  const props = { sellerUserId: "fixture-maker", sellerName: "Fixture maker", inboxReturnPath };
+  const render = () => h.render(Form, props);
+  render();
+  nodes(render()).find((node) => node.type === "button").props.onClick();
+  nodes(render()).find((node) => node.type === "textarea").props.onChange({ target: { value: fields.description } });
+  const form = () => nodes(render()).find((node) => node.type === "form");
+  const submit = () => form().props.onSubmit({ preventDefault() {}, currentTarget: {} });
+  return { render, requests, navigations, submit, description: fields.description };
+}
+
+test("custom requests reject duplicate submits before the pending render and retain their draft on failure", async (t) => {
+  let resolve;
+  const pending = new Promise((done) => { resolve = done; });
+  const f = customRequestFixture(t, () => pending);
+  const first = f.submit();
+  const second = f.submit();
+  assert.equal(f.requests.length, 1);
+  const close = nodes(f.render()).find((node) => node.props?.["aria-label"] === "Sending request; close unavailable");
+  close.props.onClick();
+  assert.equal(nodes(f.render()).some((node) => node.props?.role === "dialog"), true);
+  resolve({ ok: false, json: async () => ({ error: "Temporarily unavailable" }) });
+  await Promise.all([first, second]);
+  assert.equal(nodes(f.render()).find((node) => node.type === "textarea").props.value, f.description);
+  assert.match(nodes(f.render()).find((node) => node.props?.role === "alert").props.children, /Temporarily unavailable/);
+  assert.deepEqual(f.navigations, []);
+});
+
+test("a pending custom request locks fields without dropping its submitted form values", async (t) => {
+  let resolve;
+  const pending = new Promise((done) => { resolve = done; });
+  const f = customRequestFixture(t, () => pending);
+  const sending = f.submit();
+  const tree = f.render();
+  const activeFields = enabledFields(tree).length;
+  const submitted = JSON.parse(f.requests[0].body);
+  const pendingStatus = nodes(tree).find((node) => node.props?.role === "status");
+  resolve({ ok: false, json: async () => ({ error: "Fixture refusal" }) });
+  await sending;
+  const restored = f.render();
+  assert.equal(activeFields, 0, "success must not discard custom-request edits made during sending");
+  assert.deepEqual(submitted, {
+    sellerUserId: "fixture-maker", description: f.description,
+    dimensions: "24 by 12 inches", budget: "250", timeline: "no_rush",
+  });
+  assert.match(pendingStatus.props.children, /Sending your custom order request/);
+  assert.equal(enabledFields(restored).length, 4);
+  assert.equal(nodes(restored).find((node) => node.type === "textarea").props.value, f.description);
+  assert.equal(nodes(restored).some((node) => node.props?.children === "Request sent"), false);
+  assert.deepEqual(f.navigations, []);
+});
+
+test("custom requests require a confirmed conversation instead of displaying false success", async (t) => {
+  const f = customRequestFixture(t, () => ({ ok: true, json: async () => ({}) }));
+  await f.submit();
+  const tree = f.render();
+  assert.equal(nodes(tree).some((node) => node.props?.role === "status"), false);
+  assert.equal(nodes(tree).find((node) => node.type === "textarea").props.value, f.description);
+  assert.match(nodes(tree).find((node) => node.props?.role === "alert").props.children, /Check Messages before sending again/);
+});
+
+test("opening the confirmed custom request keeps only bounded inbox context and closes its dialog", async (t) => {
+  const f = customRequestFixture(t, () => ({ ok: true, json: async () => ({ conversationId: "fixture-thread" }) }), "/messages?workspace=workshop&tab=unread&q=oak&extra=discard");
+  await f.submit();
+  nodes(f.render()).find((node) => node.props?.children === "View conversation").props.onClick();
+  assert.equal(nodes(f.render()).some((node) => node.props?.role === "dialog"), false);
+  assert.deepEqual(f.navigations, ["/messages/fixture-thread?returnTo=%2Fmessages%3Fworkspace%3Dworkshop%26tab%3Dunread%26q%3Doak"]);
+});
+
+test("the thread custom-order trigger carries its current workspace through the real client wrapper", () => {
+  for (const query of ["returnTo=%2Fmessages%3Fworkspace%3Daccount%26tab%3Dsent", "workspace=workshop"]) {
+    const Button = loadWithStubs(source("src/components/ThreadCustomOrderButton.tsx"), {
+      "react/jsx-runtime": jsx,
+      "next/navigation": { useSearchParams: () => new URLSearchParams(query) },
+      "@/lib/messageInboxNavigation": { messageInboxReturnPath },
+      "@/components/CustomOrderRequestForm": { default: "request-form" },
+    }).default;
+    const tree = Button({ sellerUserId: "fixture-maker", sellerName: "Fixture maker" });
+    assert.equal(tree.props.inboxReturnPath, query.startsWith("returnTo") ? "/messages?workspace=account&tab=sent" : "/messages?workspace=workshop");
+  }
+});
+
+async function serverArchiveFixture() {
+  const actor = { id: "actor", name: "Person", banned: false, deletedAt: null };
+  const state = { allowed: true, writable: true, writes: [], refreshes: [] };
+  const Page = loadWithStubs(source("src/app/messages/[id]/page.tsx"), {
+    "react/jsx-runtime": jsx,
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
+    "next/navigation": { redirect: (href) => { throw new Error(`REDIRECT:${href}`); } },
+    "next/cache": { revalidatePath: (...args) => state.refreshes.push(args) },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => actor },
+    "@/lib/conversationMessageAuthority": {
+      getActorConversation: async () => ({ id: "thread", userAId: "actor", userBId: "other", contextListingId: null }),
+      listLatestActorMessages: async () => [],
+      setActorConversationArchived: async (...args) => { state.writes.push(args); return state.writable; },
+    },
+    "@/lib/userRelationshipAccess": { userConversationParticipants: async () => [actor, { id: "other", name: "Other" }] },
+    "@/lib/blockAccess": { userBlockPairIsBlocked: async () => false },
+    "@/lib/messageRecipientState": { messagingUnavailableReason: () => null },
+    "@/lib/sellerProfileParticipantAccess": { sellerConversationParticipantCards: async () => [] },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: state.allowed }) },
+    "@/lib/messageInboxNavigation": {
+      messageInboxReturnPath: (returnTo) => returnTo || "/messages",
+      messageInboxActionPath: (returnTo, archived) => `${returnTo}${archived ? "&tab=archived" : ""}`,
+    },
+    "@/components/ConversationArchiveButton": { default: "archive-button" },
+  }).default;
+  const tree = await Page({ params: Promise.resolve({ id: "thread" }), searchParams: Promise.resolve({ returnTo: "/messages?workspace=workshop" }) });
+  const button = nodes(tree).find((node) => node.type === "archive-button");
+  assert.ok(button, "thread exposes its protected archive and unarchive actions to the feedback control");
+  return { ...state, state, actor, ...button.props };
+}
+
+test("thread actions return confirmed destinations only after the existing actor-bound write", async () => {
+  const f = await serverArchiveFixture();
+  assert.deepEqual(await f.archiveAction(null, new FormData()), { ok: true, href: "/messages?workspace=workshop&tab=archived" });
+  assert.deepEqual(await f.unarchiveAction(null, new FormData()), { ok: true, href: "/messages?workspace=workshop" });
+  assert.deepEqual(f.writes, [["actor", "thread", true], ["actor", "thread", false]]);
+  assert.deepEqual(f.refreshes, [["/messages", "layout"], ["/messages", "layout"]]);
+});
+
+test("archive feedback cannot bypass account, rate-limit or unavailable-conversation denial", async () => {
+  const f = await serverArchiveFixture();
+  f.actor.banned = true;
+  assert.equal((await f.archiveAction(null, new FormData())).ok, false);
+  assert.deepEqual(f.writes, []);
+  f.actor.banned = false;
+  f.state.allowed = false;
+  assert.equal((await f.unarchiveAction(null, new FormData())).ok, false);
+  assert.deepEqual(f.writes, []);
+  f.state.allowed = true;
+  f.state.writable = false;
+  const denied = await f.archiveAction(null, new FormData());
+  assert.equal(denied.ok, false);
+  assert.equal(denied.href, undefined);
+  assert.deepEqual(f.refreshes, []);
+});
+
+test("admin order lists link known shops without inventing a profile for legacy orders", async () => {
+  for (const pagePath of ["src/app/admin/orders/page.tsx", "src/app/admin/flagged/page.tsx"]) {
+    const row = { id: "order-fixture", sellerProfileId: "shop-fixture", sellerLabel: "Fixture workshop", items: [], itemCount: 0, createdAt: new Date("2026-12-08T00:00:00Z") };
+    const Page = loadWithStubs(source(pagePath), {
+      "react/jsx-runtime": jsx, "next/link": { default: "a" },
+      "@/lib/adminPageAccess": { requireAdminPageAccess: async () => ({ id: "staff" }) },
+      "@/lib/queryParams": { parseBoundedPositiveIntParam: () => 1 },
+      "@/lib/orderStaffReadAuthority": { readStaffOrderPage: async () => ({ totalCount: 1, safePage: 1, orders: [row] }) },
+      "@/lib/publicPaths": { publicSellerPath: (id) => `/seller/${id}` },
+    }).default;
+    const render = () => Page({ searchParams: Promise.resolve({}) });
+    const linked = nodes(await render()).find((node) => node.props?.href === "/seller/shop-fixture");
+    assert.equal(linked?.props.children, row.sellerLabel);
+    row.sellerProfileId = null;
+    assert.equal(nodes(await render()).some((node) => node.props?.href?.startsWith("/seller/")), false);
+  }
+});
+
+test("contextual Messages opts into a shared viewport frame instead of stacking a second full-height page", () => {
+  const Shell = loadWithStubs(source("src/components/MessageWorkspaceShell.tsx"), {
+    "react/jsx-runtime": jsx,
+    "next/navigation": { useSearchParams: () => new URLSearchParams("returnTo=%2Fmessages%3Fworkspace%3Daccount") },
+    "@/lib/messageInboxNavigation": { messageInboxReturnPath: (value) => value },
+    "@/components/WorkspaceShell": { default: "workspace-shell" },
+  }).default;
+  const tree = Shell({ children: "thread", workshopSidebar: "workshop", accountSidebar: "account" });
+  assert.equal(tree.props.kindOverride, "account");
+  assert.equal(tree.props.fitViewport, true);
+  assert.equal(tree.props.children, "thread");
+});
+
+test("message-only viewport sizing does not constrain ordinary account or Workshop pages", () => {
+  const Shell = loadWithStubs(source("src/components/WorkspaceShell.tsx"), {
+    "react/jsx-runtime": jsx,
+    "next/navigation": { usePathname: () => "/account" },
+    "@/lib/workspaceNav": { workspaceKindForPath: () => "account" },
+  }).default;
+  const normal = Shell({ children: "settings", accountSidebar: "account" });
+  assert.doesNotMatch(normal.props.className, /grid-rows|100dvh/);
+  const messages = Shell({ children: "thread", accountSidebar: "account", fitViewport: true });
+  assert.match(messages.props.className, /grid-cols-\[minmax\(0,1fr\)\]/);
+  assert.match(messages.props.className, /grid-rows-\[auto_auto_minmax\(0,1fr\)\]/);
+  assert.match(messages.props.className, /100dvh/);
+});

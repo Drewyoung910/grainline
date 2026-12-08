@@ -9,13 +9,13 @@ function source(path) {
 describe("maker dashboard control sizing and state announcements (#1245, #1247, #1248)", () => {
   it("shows a disabled notice instead of the broadcast composer for inactive shops", () => {
     const composer = source("src/components/BroadcastComposer.tsx");
-    const settings = source("src/app/dashboard/seller/page.tsx");
+    const settings = source("src/app/dashboard/updates/page.tsx");
 
     assert.match(composer, /disabledReason\?: string \| null;/);
     assert.match(composer, /\{disabledReason \? \([\s\S]*?\) : \(\s*<form onSubmit=\{handleSend\}/);
     assert.match(
       settings,
-      /<BroadcastComposer[\s\S]*?disabledReason=\{\s*!currentRow\?\.chargesEnabled[\s\S]*?: currentRow\.vacationMode[\s\S]*?: null\s*\}/,
+      /<BroadcastComposer[\s\S]*?disabledReason=\{\s*!state\?\.chargesEnabled[\s\S]*?: state\.vacationMode[\s\S]*?: null\s*\}/,
     );
   });
 

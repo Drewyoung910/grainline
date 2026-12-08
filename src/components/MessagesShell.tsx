@@ -40,10 +40,10 @@ export default function MessagesShell({ children }: { children: React.ReactNode 
   // the left stays mounted while threads change on the right.
   if (pathname.startsWith("/messages/new")) return <>{children}</>;
   return (
-    <div data-messages-app className="mx-auto w-full max-w-[1320px] overflow-x-clip lg:px-6 lg:py-5">
-      <div className="lg:grid lg:h-[calc(100dvh-var(--site-header-offset)-2.5rem)] lg:min-h-[360px] lg:grid-cols-[minmax(300px,360px)_minmax(0,1fr)] lg:overflow-hidden lg:rounded-2xl lg:bg-white lg:shadow-[0_24px_60px_-40px_rgba(44,31,26,0.55)] lg:ring-1 lg:ring-stone-200/80">
+    <div data-messages-app className="mx-auto w-full max-w-[1600px] overflow-x-clip lg:px-6 lg:py-5">
+      <div className="lg:grid lg:h-[calc(100dvh-var(--site-header-offset)-2.5rem)] lg:min-h-[360px] lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)] lg:overflow-hidden">
         <ConversationRail />
-        <div ref={threadRef} className="min-h-0 min-w-0">{children}</div>
+        <div ref={threadRef} className="h-full min-h-0 min-w-0">{children}</div>
       </div>
     </div>
   );

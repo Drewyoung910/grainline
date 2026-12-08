@@ -1,0 +1,608 @@
+# Production UI regression correction queue — 2026-12-08
+
+Baseline: deployed PR #804 / `08bab89f7075d98d45a2690ce1cc317d43fa7eb3`.
+Correction branch: `codex/ui-regressions-20261208`, isolated production-804 checkout.
+Dirty root and Claude preview checkout are protected. This queue records user
+reports, not verified closure. Preserve existing working behavior; no wholesale
+messaging redesign. Initial correction authority excluded live account/provider
+changes. Drew subsequently explicitly authorized opening checkout with Stripe
+test mode retained; the bounded configuration release is recorded below. No
+payment/message/account mutation, credential rotation, migration or RLS change
+was performed.
+
+## User-reported acceptance checklist
+
+- [ ] R01 Search results loading is blank/slow: show immediate animated skeleton and investigate latency.
+- [ ] R02 Listing keyboard arrows work outside the lightbox.
+- [ ] R03 Closing lightbox does not paint an unwanted black gallery outline; keep keyboard focus accessible.
+- [ ] R04 Checkout flow is broken: establish exact error/cause before changing money behavior.
+- [ ] R05 Variant press depth is consistent regardless of label width.
+- [ ] R06 Header press feels inward, not downward.
+- [ ] R07 Favorite frosted background is actually visible; agree coherent heart/background hover.
+- [ ] R08 Header navigation/icon spacing is even.
+- [ ] R09 Shop updates has a sensible dedicated Workshop location, not a duplicate external settings shortcut.
+- [ ] R10 Workshop notifications do not eject the user into a different workspace.
+- [ ] R11 Workshop overview offers View profile.
+- [ ] R12 Public shop banner reaches screen edges and meets header on desktop/mobile.
+- [ ] R13 Public shop section navigation spans the header width and is not clipped.
+- [ ] R14 View-more/chevron links use consistent styling; underline only on hover where appropriate.
+- [ ] R15 Analytics offers 7 days, 30 days, 3 months and All time.
+- [ ] R16 Slider-looking segmented controls support drag selection as well as click/keyboard.
+- [ ] R17 Shop/account segmented backgrounds fit their actual controls, without excess right-side width.
+- [ ] R18 Map popup has no pointer-triggered black outline; modernize espresso action styling.
+- [ ] R19 Desktop map wheel zoom works without clicking first; retain phone page-scroll protection.
+- [ ] R20 Restore concise Added to cart toast (without selected-option dump).
+- [ ] R21 Reviews use coherent rating colors, accurate distribution bars and better formatting.
+- [ ] R22 Messages preserve the preferred open/dashed visual language, not solid enclosing boxes.
+- [ ] R23 Message/inbox/thread loading has visible skeletons.
+- [ ] R24 Messages launched in Workshop/Account retain that workspace navigation.
+- [ ] R25 Thread-list items have subtle separators.
+- [ ] R26 Sending a message hits Something splintered: establish exact error/cause and fix safely.
+- [ ] R27 Thread date labels have no colored pill background.
+- [ ] R28 Custom-order/Commission thread cards retain appropriate character/color.
+- [ ] R29 Thread three-dot menu animates in and its trigger stays active while open.
+- [ ] R30 Archive/block feedback supports useful toast/undo where the operation permits it.
+- [ ] R31 Restore visible message file attachment option without weakening upload authority.
+- [ ] R32 Safari bottom browser chrome remains visually transparent; investigate actual message canvas/footer, not composer.
+- [ ] R33 Home overscroll matches intended body/header rather than dark canvas.
+- [ ] R34 Composer focus/press styling is coherent and has appropriate subtle depth.
+- [ ] R35 Admin verification/shop-name occurrences link to the relevant shop profile.
+- [ ] R36 Recommend legally proportionate admin user data; no collection expansion without a defined purpose/policy.
+- [ ] R37 Search suggestions show readable labels, not slugs/dashes in the query.
+- [ ] R38 Remove standalone Sign-in & security from hamburger; retain Sign out and settings access.
+
+## Evidence and work log
+
+Initial source baseline and dirty-root fingerprint verified. Five supplied screenshots
+show missing favorite surfaces, gallery/map focus outlines, clipped public-shop
+navigation and overwide segmented controls. Next 16.4.6 local loading, error and
+mutation guidance read before code changes. Existing Production readiness and CI
+do not certify these interaction reports. First runtime-log read encountered an
+automatic permission-review timeout, not a provider error; one safe retry remains.
+
+Verification is batched at the end of a cohesive correction pass. Code written is
+not a closed checkbox until its relevant behavior/visual control passes.
+
+### Verified runtime causes (not inferred from CI)
+
+- R26: two Production request errors report PostgreSQL `42883` for missing
+  `public.grainline_conversation_enqueue_message_email(text,text,text,text,text,text)`.
+  Error digest `3566880400`; no message body or participant data is recorded here.
+  The source Message and email intent share a transaction, so this failure rolls
+  the Message back. The function belongs to existing migration
+  `20261201020000_enqueue_direct_message_email_outbox`. That migration predates
+  PR #804 and is not added by its source diff. **Blocked on a separately authorized
+  protected Production database release.** The read-only pending-migration
+  inventory is now complete; its results are recorded below.
+  The code correction returns honest failure feedback rather than crashing, but
+  is not represented as restoring delivery. Do not bypass the atomic outbox,
+  silently drop email delivery, change grants, or run an unbounded migration deploy.
+- R04: the existing signed-in Safari cart displays the explicit launch-disabled
+  notice and disabled Checkout opens soon button. Public listing shows the same
+  notice. Bounded checkout logs contain successful resume reads, not an observed
+  payment creation failure. `MARKETPLACE_TRANSACTIONS_ENABLED` remains unchanged.
+  Opening purchases is a separate launch/provider decision, not a cosmetic fix.
+- R07/R23/R01: the actual deployed browser computes `.favorite-glass` as fully
+  transparent with a valid 32px box. Its loaded stylesheet rules contain neither
+  `.favorite-glass` nor `.search-skeleton`, despite the committed source containing
+  both. This is verified served-CSS absence; its precise build/cache origin is not
+  proved. Add base utility fallbacks and require a fresh build plus served-asset
+  inspection before any future promotion. Do not claim a cache cause as fact.
+- R21: scroll-timeline animation scales a correctly calculated percentage bar
+  according to viewport position. Remove that animation so a 100% row always
+  looks full; use the same amber as the stars.
+- R31: source and public upload routes explicitly reject ordinary-message
+  attachments, including on the pre-#804 base. This is not a removed working
+  upload button in PR #804. Restoring functional files needs reviewed private
+  storage, conversation-bound upload/download authority and deletion/retention
+  support; never point private messages at public listing-photo upload storage.
+
+### R36 — Proportionate admin user information
+
+Recommend expanding the useful view of already-held operational records, not
+starting broad surveillance: account creation/role/status, verified-contact
+status, linked public shop, onboarding status, listings/orders/refund totals,
+cases/support history, consent versions/preferences and email-delivery failures.
+Use role-based, need-to-know access and record sensitive staff access. City/state
+can be useful; do not expose exact private coordinates to general staff.
+Do not collect card numbers, passwords, SSNs/identity documents, raw auth tokens,
+indefinite full-IP histories or third-party enrichment just to fill an admin page.
+Define each purpose, retention period, staff audience and privacy-notice coverage
+before adding collection. Legal applicability and state-specific requirements
+need counsel review; no claim of universal legal safety is made.
+
+Sources checked: [FTC business privacy/security guide](https://www.ftc.gov/business-guidance/resources/protecting-personal-information-guide-business),
+[Texas Attorney General TDPSA overview](https://www.texasattorneygeneral.gov/consumer-protection/file-consumer-complaint/consumer-privacy-rights/texas-data-privacy-and-security-act).
+No new personal data was collected or admin access expanded by this pass.
+
+## First correction candidate — implemented, not deployed
+
+The finite batch repairs visible search/inbox/thread skeleton fallbacks, moves
+the cold footer-city request beneath its own Suspense boundary, restores listing
+arrow keys and quiet focus return, gives favorite glass a base surface, removes
+label-width-dependent variant scaling, restores inward header press feedback,
+normalizes tool spacing, and removes the hamburger's separate security shortcut.
+Settings controls are content-width and support pointer dragging (commit on
+release), keyboard selection, vertical-scroll cancellation and link navigation.
+Workshop/Analytics now offer a rolling 90-day “3 months” range.
+
+Shop updates has its own `/dashboard/updates` page, using the unchanged owner
+projections and broadcast eligibility checks. Old updates-section URLs redirect.
+Workshop's cross-workspace notification shortcut is removed; Account keeps it.
+Overview adds View profile. Message links carry validated Account/Workshop
+context through inbox filtering, thread navigation and archive/unarchive return.
+The public profile now has an actual full-width banner/navigation structure,
+with centered inner content, rather than viewport-width breakout/shadow tricks.
+Eleven plain-chevron links now underline on hover only. Cart confirmation is
+concise again; review-bar width no longer depends on scroll animation.
+
+Messaging returns toward the requested open/dashed presentation: no enclosing
+solid frame, subtle list separators, plain date labels, warmer request cards and
+a search-like composer focus shadow. Three-dot triggers stay active while open;
+their fixed menu fades opacity without overriding its positioning transform.
+Admin verification's featured, pending, active and revoked shop names link to the
+profile. The general Users directory has no seller ID in its existing projection;
+that broader link enhancement was not faked by adding a guessed property/query.
+
+### Verification and audit corrections
+
+- All eight new behavior controls fail against the unchanged pre-release source
+  at `26bf2fc6cdd16019f2aa787af7019ccd38a7ca33` (tree equal to deployed merge),
+  and pass on the candidate. Explicit no-network ports exercise real component
+  drag handlers, readable recommendations, bounded return-path normalization,
+  navigation, deferred root rendering and desktop map activation behavior.
+- The focused batch passes 55/55. An affected-source selection subsequently
+  passes 1,028/1,028 checks across 147 files, excluding PostgreSQL proof files.
+  Those runs overlap; do not add their totals as unique coverage. Full pristine
+  CI/production-build/PG17 acceptance remains a release gate, not claimed here.
+- TypeScript passes. Changed-area lint passes; an existing jsx-ast-utils
+  TSNonNullExpression diagnostic is retained, not suppressed.
+- Actual Next 16.4.6/React component browser controls pass: page arrows change
+  1/2 ↔ 2/2; Escape closes the lightbox and returns focus without the black frame;
+  favorite surface computes to white alpha 0.66 with 10px blur and a 32px box;
+  compact track width is 304.16px with only its 4px right padding; real pointer
+  dragging selects the third option; map-dialog focus has no outline; its
+  espresso action is rounded; delayed search renders measured colored skeletons;
+  three-dot menu stays active and uses opacity-only animation. At 390px, page
+  scroll width is exactly 390px and the canvas is rgb(247,245,240).
+- End audit caught and corrected a new pending-search dismissal mistake (a
+  skeleton could remain after Escape), and rejected viewport-width breakout
+  navigation that risked horizontal overflow. Neighboring source assertions were
+  reviewed/updated for the actual changed design and moved routes, not disabled.
+- Fixture data/photos are artificial and its form does not submit. The fixture
+  used webpack development compilation after Turbopack rejected the borrowed
+  dependencies' real path outside its root. This setup error is not counted as a
+  product defect or a Production build pass. No dependencies were installed.
+  Owned IAB/Safari test tabs are closed, original Safari account tab retained,
+  viewport override reset, and the owned loopback server is stopped.
+
+### Explicit remaining acceptance / authority boundaries
+
+- R04: the initial inspection found checkout launch-disabled. Drew subsequently
+  authorized opening it in test mode; that exact configuration release is below.
+  This is not authorization to switch Stripe to live mode or run a test purchase.
+- R26: friendly failure feedback prevents the error page, but message delivery
+  still needs the missing Production function reconciled/released. No migration
+  was run and no message/email was sent in this pass.
+- R31: private attachment capability is still blocked; restoring a public-upload
+  button is not a safe substitute. Requires reviewed private storage authority.
+- R30: archive Undo and honest Unblock feedback are now implemented and verified
+  in the follow-up candidate below, but are not yet live.
+- R32/R33: canvas/footer source changes are present, but actual iPhone Safari
+  browser-chrome transparency/overscroll acceptance still requires that device.
+- R35: verification, order list/detail, flagged orders and listing review links
+  are implemented. Users-directory and case-queue shop links still need an
+  approved bounded projection that supplies the missing shop ID.
+- R36: legal/data recommendations only. No new collection or legal certification.
+- Remaining visual/in-context authenticated acceptance must check the actual
+  pages; artificial component checks are not blanket signed-in end-to-end proof.
+
+Dirty root still has its original `1217b732118241804d3985e2b10a76379f9a4892`
+HEAD/status and identical hashes for its six modified tracked files. Claude's
+preview override and audit-lab setup are untouched. No merge, deployment,
+migration/RLS activation, provider setting or live account mutation occurred.
+
+## Follow-up correction candidate — confirmed feedback and workspace sizing
+
+- R30: Archive/unarchive now return an honest confirmed result from the existing
+  authenticated, account-checked, rate-limited actor-bound actions. A shared
+  compact/desktop button shows the correct toast and one-use Undo, then preserves
+  the bounded inbox destination. Failed or ambiguous responses never announce
+  success or expose Undo. Undo refreshes the current route rather than forcing
+  someone back after later navigation. No database function or grant changed.
+- Blocking offers **Unblock**, not a misleading full Undo. The existing block
+  operation also removes reciprocal follows/stock alerts and can expire checkout
+  sessions; DELETE cannot restore those side effects. Feedback validates the
+  exact `{ok:true, blocked:<requested state>}` response, prevents duplicate
+  dispatch and resets request status on errors. An Unblock response does not
+  claim to restore follows, alerts or checkouts. Both operations use the unchanged
+  server endpoint and authority; no live block/report was sent.
+- R35: Admin order list/detail, flagged orders and listing review shop names now
+  link with IDs already returned by their existing bounded projections. Legacy
+  orders without an ID remain plain labels, not fabricated/broken profile links.
+  No extra query, staff role, collected personal data or database authority added.
+- R23: The second inbox Suspense fallback now has the same base color/pulse
+  fallback as the other loaders and matches the restored open list, not a white
+  enclosing card. Updated its source guardrail for the reviewed appearance.
+- R24: A real composed-frame check found a remaining mobile regression: retaining
+  workspace navigation above a separately full-height thread put the composer at
+  y=892–928 in an 844px window. Contextual Messages now shares one viewport-height
+  grid between identity, phone navigation and a shrinkable thread row. Columns
+  are explicitly minmax(0,1fr); normal Account/Workshop pages do not opt into the
+  constrained frame. No JS resize observer or separate positioning system added.
+
+### Follow-up acceptance
+
+The affected application batch passes **433/433 checks across 58 files**, plus
+TypeScript, changed-area lint and diff whitespace verification. The ten new
+feedback/frame controls execute the real components or server actions with
+explicit no-network ports: confirmation, duplicate clicks, lost response,
+inverse failure, current authenticated/rate/unavailable denial, legacy shop-ID
+absence and message-only frame opt-in. Three applicable controls fail on the
+unchanged deployed source: missing Unblock action, false success on a malformed
+block response and unlinked Admin order shops. New-feature files absent from the
+predecessor are not counted as regression reproductions.
+
+An initial broad selector also picked a historical refund migration packaging
+test outside its required staged migration layout. Its immutable successor
+allowlist correctly rejected a later source migration. CI explicitly holds that
+migration out before this proof (`ci.yml` packaging stage), then restores it
+later. No allowlist, migration, test or CI gate was weakened. That unchanged
+package remains an existing full-chain CI proof, not a claimed standalone pass.
+The only application failure was the stale skeleton-card source assertion;
+it was updated for the intended open-list design and visible utility fallback.
+
+Supplementary local browser checks used actual workspace, rail, feedback and
+composer components with artificial thread rows and loopback-only mock responses.
+Archive → toast → Undo and block → Unblock both completed. Workshop/Account
+context and thread changes retained navigation. At 390×844, the composer is now
+y=782–818, fully on screen, and document width is exactly 390px. At 390×500 its
+bottom is 474px; desktop bottom is 664px in a 720px viewport. These are layout
+proofs, not physical iPhone Safari chrome or live message-delivery acceptance.
+The viewport override is reset and owned fixture tab/server are closed.
+
+## Authorized test-only checkout opening — live
+
+Drew explicitly directed: **“open checkout. Test mode remains on.”** This
+supersedes only the earlier transaction-flag restriction; it does not authorize
+live Stripe credentials, migrations/RLS activation or real payments.
+
+- Set only `MARKETPLACE_TRANSACTIONS_ENABLED=true` at the Grainline project's
+  Production target; record ID `OjWossqcaOQHVyCF`. It was previously absent,
+  which the code treats as false. No credential value was changed or printed.
+- Verified both effective server/publishable Stripe keys are test keys and a
+  read-only Stripe balance response has `livemode=false`. No charge, checkout
+  session, refund or provider configuration was created/changed.
+- Redeployed only accepted/live source
+  `08bab89f7075d98d45a2690ce1cc317d43fa7eb3` from immutable deployment
+  `dpl_DWxavARpL38dGgbS1DAM4fQaNrjW`. The dirty correction tree was not uploaded;
+  no redundant GitHub chain or source commit was needed for a flag-only release.
+- New deployment `dpl_E4n31RsrM7caFqGyHckmWKijAtmW`,
+  `https://grainline-9udyiwome-drew-youngs-projects.vercel.app`, reached READY/STAGED
+  with automatic domain assignment disabled. Staged health and the actual
+  server-rendered `newCheckoutEnabled=true` passed before normal promotion.
+- Postflight independently resolves `thegrainline.com`, `www.thegrainline.com`
+  and `grainline.vercel.app` to this deployment; live listing GET reports the
+  enabled gate and the deployed security-header/health proof passes.
+- One pre-deployment all-environment comparison stopped because a read-generated
+  `VERCEL_OIDC_TOKEN` changed. A timed read reproduced that exact generated-token
+  difference; Stripe keys were equal before/after and metadata records only the
+  requested flag as recently changed. No blind environment overwrite occurred.
+
+Sanitized ignored evidence: `.local-proofs/test-checkout-release-20261208.json`
+and `.local-proofs/test-checkout-security-headers-20261208.json`. Previous
+deployment remains available as a checkout-closed rollback target; reverting the
+project flag would also be needed to keep later deployments closed. Stripe test
+mode prevents live charges, **not application database, inventory or email side
+effects**. No end-to-end test purchase was performed in Production.
+
+The UI follow-up source remains separate from this live configuration release.
+
+## Code-first message interaction follow-through
+
+The custom-order dialog and report dialog both lacked a synchronous submit
+guard: two invocations before the pending render dispatched two requests. Both
+now guard the in-flight request before dispatch. Successful custom requests must
+return a conversation ID; reports must return the endpoint's `{ok:true}` receipt.
+Malformed success responses keep the draft and show unconfirmed-result feedback,
+not a false success. This is a client interaction correction, not server-side
+idempotency or an automatic retry mechanism.
+
+The thread's custom-order trigger now carries the current bounded inbox context.
+“View conversation” closes the dialog and retains Account/Workshop, tab, query
+and validated pagination rather than ejecting the user from that workspace.
+External and unrecognized return targets remain rejected by the existing helper.
+
+Regression evidence has two deliberately separate targets:
+
+- **Deployed-source negative control:** setting `GRAINLINE_FEEDBACK_BASELINE_ROOT`
+  to the unchanged Claude source checkout makes all six new behavior controls
+  fail on their intended assertions (duplicate dispatch, false success or lost
+  context). This is reproduction, not a failed candidate verification.
+- **Corrected candidate:** with that variable absent, the adjacent batch passes
+  **82/82 tests**, including the expanded **16-test** feedback file. A subsequent
+  explicit `env -u GRAINLINE_FEEDBACK_BASELINE_ROOT` run confirms **16/16 pass**.
+  TypeScript, changed-file lint and diff whitespace checks also pass.
+
+The older source-only custom-order navigation assertion now guards the
+context-aware destination; executable coverage verifies the actual destination
+and dialog closure. No live custom request, report, message, purchase or email
+was sent. None of these checks represents Production message-delivery acceptance.
+
+## Message outage — read-only database reconciliation complete
+
+The inventory at `2026-12-08T08:48:41.172Z` confirmed the message-email function is
+absent and `20261201020000_enqueue_direct_message_email_outbox` has **zero ledger
+attempts**. It is pending, not partially applied. Production PostgreSQL 17 has
+462 successful applied migrations against 467 source directories, with these
+five pending sources:
+
+1. `20261130010000_correct_pending_order_case_eligibility`
+2. `20261201010000_correct_seller_featured_listing_eligibility`
+3. `20261201020000_enqueue_direct_message_email_outbox`
+4. `20261202010000_prepare_order_seller_payout_ledger`
+5. `20261202020000_prepare_user_clerk_lifecycle_sync`
+
+No unresolved failed rows, ledger-only migrations or unreviewed checksum drift
+were found. The one checksum difference matches the existing exact historical
+exception for `20260523223000_schema_numeric_guards_and_indexes`; no allowlist or
+ledger was changed. Catalog/ledger reads used an engine-enforced read-only
+transaction and were rolled back; no application rows were collected.
+
+Sanitized evidence is `.local-proofs/message-email-catalog-readonly-20261208.json`
+(SHA-256 `d1c6fa4fc01120d9ce26eb24d0c3b4fc275b08421859ba4aeef8f5b5cbb9020f`).
+Do not repeat this inventory as unfinished work or run a blanket five-migration
+deploy. The next boundary is a scoped protected database release with separate
+explicit authority; the disabled general Production workflow is not a usable
+repair path. Friendly UI failure does not restore message delivery.
+
+## R04 — Checkout client race corrections (candidate, not live)
+
+Code-path review found defects independent of the former launch-disabled gate.
+Before this pass the three affected checkout UI files were byte-identical to
+accepted/deployed source `08bab89f7075d98d45a2690ce1cc317d43fa7eb3`.
+
+- Cart and Buy Now could dispatch two creation requests before the disabled
+  state rendered. The server's existing ready-lock replay can return the same
+  Session to identical Buy Now requests, while the client treats the earlier
+  request as stale and cancels it. Both entry points now synchronously admit
+  one creation at a time. The existing server locks, stock checks, replay,
+  quote signing and rollback authority are unchanged.
+- A pending Buy Now creation retains its busy state until its response/cleanup
+  settles, including across close/reopen. Address, shipping and gift edits
+  cannot invalidate it behind a supposedly locked payment preparation. Resume
+  waits for cleanup rather than installing the Session the old response will
+  cancel; an existing payable/processing Session does not trigger another lookup.
+  Confirmed recovery clears an earlier error; an absent Session does not claim
+  recovery. Explicit close and late-session rollback remain available.
+- Late cart errors could clear local checkout state or navigate back after
+  departure, including during price refresh and partial-creation rollback.
+  Generation checks now cover those await boundaries and held-checkout lookup.
+  Necessary cancellation still completes without applying stale UI recovery.
+- An old address's quote could replace the current selection or clear it on a
+  late error. The actual error helper deliberately catches an aborted error
+  body, so checking only the thrown error's name was insufficient. The selector
+  now checks its own abort signal before applying results/errors/selections or
+  scheduling a stale refresh timer. Existing signed-rate expiry/disabled locks
+  remain intact.
+
+Verification: **157/157 application tests across 12 files pass**, including
+**17 checkout-client controls**. Eleven regression controls intentionally fail
+on the unchanged deployed-source negative control; six additional controls cover
+retry/unlock, late cancellation, ordinary resume and confirmed recovery. Tests
+execute actual handlers/effects with explicit no-network ports. No test Session,
+purchase, stock reservation, real address, provider call or database mutation was
+created. These local controls do not replace full migrated PostgreSQL17 and
+exact-head application/auxiliary CI acceptance before release.
+
+TypeScript and diff checks pass. Changed-file lint has zero errors and the one
+preexisting cart mount-loader dependency warning; it was not suppressed or
+expanded into a separate refactor. Generated proof artifacts:
+
+- `.local-proofs/checkout-client-final.tap`, SHA-256
+  `05f0660c9763afb4be03cc3ed49a6ddcaaeb4815aa6d43a5f9e2c4ee72444eee`:
+  corrected candidate, 157 pass / 0 fail.
+- `.local-proofs/checkout-client-deployed-negative.tap`, SHA-256
+  `1ed0d592d463dd7a579734396c3d4f2e2d929c63f18f4b930df2810c690ca86f`:
+  deliberately unchanged deployed-source target, 0 pass / 11 expected failures.
+
+The first reporter write was denied by the local checkout's filesystem sandbox;
+the scoped generated-output run succeeded. This was a verification-environment
+write failure, not an application defect. No dependency install, local historical
+database-chain rerun, CI trigger-only commit or Production operation was needed.
+
+### Exact-head CI failure — proof-runner rejection timing
+
+Run `48029186440`, PostgreSQL17 job `147349612578`, applied/proved all 467
+migrations successfully, then failed in the AdminAuditLog competing-Undo proof.
+The database correctly denied the losing request with SQLSTATE `55000`; Node
+exited on its unhandled rejection because `assert.rejects` was attached only
+after awaiting COMMIT. This is proof-runner timing, not a checkout or SQL defect.
+
+The proof now captures result/error immediately (the same pattern already used
+in its deletion-first race), then still requires `55000` and the unchanged
+single-winner catalog assertions. A strict-Node child reproduction fails before
+the correction and passes afterward. All seven focused proof-runner tests pass;
+negative controls still fail the child for a different SQLSTATE or two successful
+Undo requests. No SQL, migration, lock barrier, timeout or privilege changed.
+Fresh exact-head PostgreSQL17 acceptance remains required; the failed gate was
+not waived or declared green on the strength of mocked unit checks.
+
+## R04 — Cart reload await-boundary follow-through (candidate, not live)
+
+Code-first review at `9db32fd7a6e0955e6f69bb24d5678c88b940e044` reproduced
+another reachable stale-response path in the cart loader. Its generation check
+ran after fetch, but not after response-body parsing or saved-cart restoration.
+An older parsed response could replace the newest checkout-availability state
+or start restoring a guest snapshot after that load was invalidated. A completed
+old restore could overwrite current feedback and issue an unnecessary refresh.
+Departure also left queued reloads eligible to run.
+
+The existing loader now checks its generation and route lifetime at those
+boundaries. Route cleanup invalidates the generation, including effect
+cleanup/setup replay; queued loads do nothing after departure. An already-sent
+restore still settles and notifies cart counts for committed changes, without
+applying obsolete feedback, launching its next read or changing loading state.
+The guest-add endpoint, merge/stock policy, server authority and payment behavior
+are unchanged. This does **not** solve the separately recorded lost-acknowledgment
+guest-restoration idempotency issue (audit ledger P25 item 2).
+
+Verification: **168/168 tests across 13 related files pass**, including seven
+new actual-loader/effect controls. Six regressions fail on the unchanged deployed
+source and pass on this correction; the seventh preserves ordinary restore,
+retryable feedback and refreshed account-cart display. These totals overlap
+earlier batches and are not additive. TypeScript and diff checks pass. Changed
+lint has zero errors and the same preexisting mount-loader dependency warning.
+No browser work, real cart write, payment, message, migration, provider operation
+or local historical database-chain run was used.
+
+Ignored generated artifacts:
+
+- `.local-proofs/checkout-loader-final.tap`: 168 pass / 0 fail, SHA-256
+  `72b41f8de8faea2a617a90308fb0c3eeadf3948dabeeee03da96520200ef6612`.
+- `.local-proofs/checkout-loader-deployed-negative.tap`: 0 pass / 6 deliberate
+  failures on the deployed-source target, SHA-256
+  `85a36801f2fad939f21fc746fd98398309d465ed9c2beb324d8219b7e402bed7`.
+
+At this pass's start, head `9db32fd7a` had successful PostgreSQL17 parity and
+all four auxiliary workflows; its PostgreSQL16/application gate was still
+running. Those results are not exact-head acceptance for this additional source
+change. The correction remains unmerged/undeployed pending its own acceptance.
+
+### Actionable application CI failure — success receipt versus error parsing
+
+The now-completed predecessor run `48025782034`, PG16/application job
+`147338094103`, failed at Tests on exactly one assertion in
+`tests/http-rate-limit-followups.test.mjs:52`: its blanket ban on
+`await res.json().catch` also prohibited the reviewed successful-report receipt
+validation. Local reproduction of that unchanged file has two passing checks and
+the same one failure. The application still routes both non-OK block/report
+responses through `readApiErrorMessage`; this was not a discovered rate-limit
+bypass or a reason to remove successful-response validation.
+
+The guard now checks the two non-OK branches specifically. Two added behavior
+controls execute actual block/report handlers plus the real error-body helper
+against text/plain HTTP429 responses: Retry-After guidance is visible, with no
+success toast, navigation, block-change event or report-success state. Existing
+malformed-receipt and draft-retention controls remain intact.
+
+All **29 tests in four focused files pass**; changed test lint and diff checks
+pass. Application, Prisma and workflow sources are byte-unchanged from cart
+commit `643d6efdfd695020b2a74fee55cae49c765cab0c`. This test-only correction
+does not repeat the full local chain or inherit remote acceptance for a new head.
+The earlier 168-test cart-loader batch and this overlapping 29-test batch remain
+separate evidence, not an invented unique combined count.
+
+Ignored proof artifacts: `.local-proofs/report-rate-guard-before.tap` (the
+diagnosed one failure), SHA-256
+`e929d6e2a1652c42046d524b1b3bc41b004020ae6c6e1882b6bcedcb305d50c3`;
+`.local-proofs/report-rate-guard-final.tap` (29 pass / 0 fail), SHA-256
+`04ad0884afd9d49c0db291ea83c16c500ebeb704ed41a9969b8d100963a70533`.
+
+## Workshop/address pending-state follow-through — candidate, not live
+
+Code-first review from `e79ee876942c7e055f2a23724b0f9d54dbc7a877` confirmed
+remaining basic interaction gaps in three existing components:
+
+- Workshop stats could apply an old range's parsed body after cancellation, or
+  hide current results when an obsolete setup response arrived. The existing
+  abort controller is now checked after fetch and body parsing. Range changes
+  expose loading state while retaining the prior totals for a stable transition.
+  The actual API whitelist and date function already accept rolling 90 days;
+  no analytics SQL or authority change was required.
+- Address saving admitted two submits before the pending render and left its
+  editable address/save choice available while the older address was being
+  persisted. A synchronous in-flight ref now admits one save; a native disabled
+  fieldset prevents newer edits being discarded when checkout advances. Back is
+  outside that fieldset, and late completion after leaving still cannot advance
+  checkout. Refusal keeps the address editable and permits a deliberate retry.
+- Shop updates had the same pending edit-loss class already recorded in audit
+  P13. The composer now locks its message/audience during submission, serializes
+  immediate submits, and clears the draft only after the existing API returns
+  a nonempty `broadcastId`. Unconfirmed responses retain the draft and ask the
+  maker to check the shop before sending again. The contract is **not** an
+  invented `ok:true`: the unchanged POST returns `broadcastId`/`recipientCount`.
+  The visible message label is now associated using an instance-specific ID.
+
+Both forms construct their JSON from controlled state before sending; disabled
+native fields do not drop their submitted values. These are small client-state
+corrections, not new draft/mutation machinery, changed weekly broadcast policy,
+proof of duplicate payments or a repair for the separately recorded durable
+broadcast-fanout gap. Message attachments, message-email Production release and
+uncertain guest-cart increment replay retain their existing boundaries.
+
+Final batched verification: **198/198 checks across 14 related files pass**,
+including 13 new actual-component lifecycle controls. Nine controls reproduce
+on unchanged deployed source and pass after the correction; four preserve
+ordinary analytics failure/retry, zero-recipient posting, address validation and
+save-refusal recovery. TypeScript, changed-source/test lint and diff checks pass.
+No browser fixture, real address save, broadcast, notification, email, checkout,
+provider mutation, database operation or local historical full-chain run.
+
+Ignored proof artifacts:
+
+- `.local-proofs/pending-ui-final.tap`: 198 pass / 0 fail, SHA-256
+  `4044be1ab299c46e21c1c8ca6b3b192106b28421000e292e8ac2270bb7c95ad7`.
+- `.local-proofs/pending-ui-deployed-negative.tap`: 4 positive controls pass /
+  9 expected regression failures, SHA-256
+  `76f27266aeb4f32a4d496e6fc11be55eaaa9c79f78cf7e7e38875ce9cf175930`.
+
+These overlapping batches are not additive coverage totals. Exact-head required
+and auxiliary CI must accept the new source before release. No merge or
+application deployment is claimed by this local acceptance.
+
+## Dialog pending-state end audit — candidate, not live
+
+The code-first integration review found the same previously recorded pending
+edit-loss class in custom requests and reports: their buttons prevented a second
+send, but their fields remained editable while an older submission was in flight.
+Its success then removed those unsent edits. Both actual-component controls fail
+on the unchanged deployed source and on the pre-correction candidate.
+
+Custom requests now lock their four inputs in a native disabled fieldset while
+sending; reports lock their reason/details and existing pending actions in the
+same way. Failed responses unlock and retain the draft. Request FormData is
+captured synchronously before the pending render, so description, dimensions,
+budget and timeline still reach the existing endpoint. The control executes the
+real money-input parser rather than silently stubbing the optional budget away.
+Existing duplicate-submit guards, confirmed receipts, bounded conversation
+navigation, report retry guidance, modal close protection and success behavior
+remain covered. No endpoint, SQL, authority, provider state or visual redesign.
+
+The final keyboard audit caught an adjacent shared-focus defect: controls
+disabled by a parent fieldset still passed the focus trap's own-attribute query.
+Its existing visibility filter now also excludes native `:disabled` matches.
+Pending dialogs focus an available action or their container; Tab/Shift-Tab no
+longer attempt to focus an inherited-disabled field. Four actual-hook controls
+cover those cases and the unchanged ordinary enabled-control cycle. This also
+supports the pending address form inside the existing checkout dialog.
+
+Final focused batch: **164/164 checks across 16 test files pass**,
+including six new component/hook controls; TypeScript, changed-file lint and
+diff checks pass. This overlaps earlier batches, not 164 additional unique
+behaviors. The two form controls and three pending-focus controls fail on the
+unchanged deployed source; its ordinary focus-cycle control passes. The expanded
+batch initially caught one stale guard that counted all `disabled={submitting}`
+occurrences, now including the new fieldset. The guard now counts the actual
+close buttons, still requiring both X and Cancel to be disabled, rather than
+weakening that property. An initial TAP-output attempt was denied by the
+filesystem sandbox before tests ran; the authorized isolated-artifact retry
+completed normally. No real custom request, report, message or account write.
+
+Ignored artifacts:
+
+- `.local-proofs/dialog-pending-final.tap`: 164 pass / 0 fail, SHA-256
+  `8510101e26e9d5fb57458b5c8ea799499bdf0e71aa369878496a9d38e66fff76`.
+- `.local-proofs/dialog-pending-deployed-negative.tap`: 0 pass / 2 expected
+  failures, SHA-256
+  `095b08677ffdf88766c6c452da535017301ddb18e8374d51ca33f319fc6bcbda`.
+- `.local-proofs/dialog-focus-deployed-negative.tap`: 1 positive pass /
+  3 expected failures, SHA-256
+  `708c0bbbf481c7410cba161b3690c2d9d4cba1bbc1240cb2b391e9a6d7b3a630`.
+
+At this review's start, `bf08c2671` had green PostgreSQL17 parity and all four
+auxiliaries; PostgreSQL16/application remained running without an actionable
+failure. Those results cannot accept a later correction head. Required and
+auxiliary exact-head acceptance, source release, physical iPhone Safari checks,
+private attachment design and the protected message-email database release are
+not marked complete by these local results.

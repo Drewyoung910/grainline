@@ -86,7 +86,7 @@ describe("homepage hero and header contracts", () => {
     for (const href of ["/browse", "/blog", "/commission"]) {
       assert.match(header, new RegExp(`href="${href}" aria-current=\\{navLinkCurrent\\("${href}"\\)\\}`));
     }
-    assert.match(header, /data-header-actions className="ml-auto flex shrink-0 items-center gap-1\.5"/);
+    assert.match(header, /data-header-actions className="ml-auto flex shrink-0 items-center gap-2"/);
     assert.match(header, /border border-current\/35 px-4 text-sm font-medium/);
     // Popovers are solid in every state.
     assert.doesNotMatch(header, /overlay=\{/);
@@ -143,8 +143,8 @@ describe("homepage hero and header contracts", () => {
     // WebKit's `default` mode insets standalone web content below the status
     // bar. `black-translucent` is the documented full-screen treatment.
     assert.match(layout, /statusBarStyle:\s*["']black-translucent["']/);
-    // The canvas matches the footer so Safari's bottom bar blends with it.
-    assert.match(layout, /<html[^>]*bg-\[#EFEAE0\]/);
+    // The overscroll canvas matches the page, not a fixed dark/white slab.
+    assert.match(layout, /<html[^>]*bg-\[#F7F5F0\]/);
     assert.match(layout, /<body[^>]*bg-\[#F7F5F0\]/);
     assert.equal(manifest.background_color, "#F7F5F0");
     assert.equal(manifest.theme_color, "#F7F5F0");

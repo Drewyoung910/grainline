@@ -27,12 +27,10 @@
    made the site look white sitewide — do NOT bring it back. */
 :root { color-scheme: light; }
 @layer base {
-  /* The canvas (html) carries the footer's darker cream: it is what Safari
-     shows when the page bounces past either end and what its floating bottom
-     toolbar sits over at the end of a page, so the very bottom always matches
-     the footer. The body paints the normal page cream over the full viewport. */
+  /* Match the page canvas during elastic scrolling. Safari's own toolbar
+     translucency is browser-owned; do not fake it with a fixed overlay. */
   html {
-    background: #EFEAE0;
+    background: #F7F5F0;
     color: #111827; /* neutral-900 */
   }
   body {
@@ -483,6 +481,16 @@ input, textarea, select {
 .animate-menu-out {
   animation: menu-pop-out 0.15s ease-in forwards;
   transform-origin: top right;
+}
+
+/* Fixed popovers already use transform to anchor themselves. Fade opacity
+   only: animating transform here would move the menu away from its trigger. */
+@keyframes popover-opacity-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .popover-fade-in { animation: popover-opacity-in 180ms ease-out; }
 }
 
 @keyframes search-pop-in {
@@ -1072,17 +1080,8 @@ input, textarea, select {
 @keyframes filter-chip-out {
   to { opacity: 0; transform: scale(0.6); }
 }
-@media (prefers-reduced-motion: no-preference) {
-  @supports (animation-timeline: view()) {
-    /* Review rating bars fill as the breakdown scrolls into view. */
-    .rating-bar-fill {
-      transform-origin: left center;
-      animation: rating-bar-fill linear both;
-      animation-timeline: view();
-      animation-range: entry 10% cover 35%;
-    }
-  }
-}
+/* Rating bars represent data, not scroll progress. Their full statistical
+   width must remain visible regardless of where the section sits on screen. */
 @media (prefers-reduced-motion: no-preference) {
   /* A message that arrives while the thread is open. */
   .message-new {
@@ -1225,8 +1224,5 @@ input, textarea, select {
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-/* The messenger fills the screen under the header like an app window, so the
-   site footer is not drawn beneath it (it would let the frame scroll away). */
-html:has([data-messages-app]) [data-site-footer] {
-  display: none;
-}
+/* Messaging keeps its internal thread scroll, but does not erase the page
+   footer/canvas that Safari samples behind its floating browser toolbar. */

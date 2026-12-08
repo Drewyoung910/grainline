@@ -90,7 +90,7 @@ export default function MessageComposer({
     </svg>
   );
   return (
-    <div className="w-full min-w-0 max-w-full shrink-0 overflow-x-clip border-t border-stone-200/70 bg-white px-3 pt-3 [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-4">
+    <div className="w-full min-w-0 max-w-full shrink-0 overflow-x-clip border-t border-dashed border-stone-200/70 bg-[#F7F5F0] px-3 pt-3 [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-4">
       {contextListing ? (
         <div className="mb-2 flex items-center gap-2 rounded-xl bg-[#F7F5F0] px-3 py-2 text-xs text-neutral-700 ring-1 ring-stone-200/70">
           <span className="min-w-0 flex-1 truncate">
@@ -103,7 +103,7 @@ export default function MessageComposer({
           ) : null}
         </div>
       ) : null}
-      <div className="flex w-full min-w-0 items-end gap-2 rounded-[1.4rem] bg-[#F7F5F0] py-1.5 pl-4 pr-1.5 ring-1 ring-stone-200 transition-shadow focus-within:ring-stone-400">
+      <div className="flex w-full min-w-0 items-end gap-2 rounded-[1.4rem] border border-[#2C1F1A]/16 bg-white py-1.5 pl-4 pr-1.5 shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] transition-[border-color,box-shadow] focus-within:border-[#2C1F1A]/28 focus-within:shadow-[0_10px_24px_-15px_rgba(44,31,26,0.6)]">
         <textarea
           ref={taRef}
           name="body"

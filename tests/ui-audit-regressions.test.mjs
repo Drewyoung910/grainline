@@ -6,7 +6,7 @@ const { parseSmartSearch } = await import("../src/lib/smartSearch.ts");
 const { cleanBrowsePriceInput } = await import("../src/lib/browsePriceInput.ts");
 const { formatSnippet } = await import("../src/lib/messageSnippet.ts");
 const { orderRefundedAway, workshopAttentionRows } = await import("../src/lib/workshopQueue.ts");
-const { workshopNavGroups } = await import("../src/lib/workspaceNav.ts");
+const { workshopNavGroups, accountNavGroups } = await import("../src/lib/workspaceNav.ts");
 
 const source = (path) => readFileSync(path, "utf8");
 
@@ -148,9 +148,10 @@ describe("Workshop overview", () => {
     assert.equal(orderRefundedAway({ ...paidOrder, sellerRefundAmountCents: 1000, fulfillmentStatus: "DELIVERED" }, null), false);
   });
 
-  it("keeps Notifications and its count reachable from the Workshop sidebar", () => {
+  it("keeps Notifications in My account without a shortcut that ejects makers from Workshop", () => {
     const items = workshopNavGroups({ counts: { notifications: 4 } }).flatMap((group) => group.items);
-    const notifications = items.find((item) => item.href === "/dashboard/notifications");
+    assert.equal(items.some((item) => item.href === "/dashboard/notifications"), false);
+    const notifications = accountNavGroups({ counts: { notifications: 4 } }).flatMap((group) => group.items).find((item) => item.href === "/dashboard/notifications");
     assert.equal(notifications?.count, 4);
   });
 

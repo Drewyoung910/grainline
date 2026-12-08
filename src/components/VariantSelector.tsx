@@ -217,11 +217,11 @@ export default function VariantSelector({
                   }}
                   className={`relative min-h-10 max-w-full whitespace-normal break-words rounded-full border px-4 py-2 text-left text-sm font-medium transition-[color,background-color,border-color,box-shadow,scale] ease-out ${
                     showsInk
-                      ? "z-[2] border-transparent bg-transparent text-white duration-150 motion-safe:delay-[130ms] motion-safe:active:scale-[0.97]"
+                      ? "z-[2] border-transparent bg-transparent text-white duration-150 motion-safe:delay-[130ms] active:shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
                       : isSelected
-                        ? "z-[2] border-[#2C1F1A] bg-[#2C1F1A] text-white duration-200 motion-safe:active:scale-[0.97]"
+                        ? "z-[2] border-[#2C1F1A] bg-[#2C1F1A] text-white duration-200 active:shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
                         : opt.inStock
-                          ? "border-stone-300 bg-white text-neutral-800 shadow-[0_1px_2px_rgba(44,31,26,0.06)] duration-200 hover:border-neutral-500 motion-safe:active:scale-[0.97]"
+                          ? "border-stone-300 bg-white text-neutral-800 shadow-[0_1px_2px_rgba(44,31,26,0.06)] duration-200 hover:border-neutral-500 active:shadow-[inset_0_2px_4px_rgba(44,31,26,0.14)]"
                           : "border-dashed border-stone-300 bg-white/50 text-neutral-400 duration-200 cursor-not-allowed line-through"
                   }`}
                 >

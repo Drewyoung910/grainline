@@ -126,3 +126,55 @@ These were finished and are kept here so old references still resolve. Evidence 
    historical shipping-rate currency scan, stale branch pruning.
 5. RLS execution path: continue one table at a time with route tests and rollback
    evidence; `docs/rls-coverage-matrix.md` tracks status.
+
+## December 8 Production UI regression acceptance
+
+[The correction queue](ui-regressions-20261208.md) records the 38 user reports,
+verified causes, locally tested candidate and remaining boundaries. Do not treat
+the original PR #804 implementation inventory as closure of those reports.
+
+- Message delivery: read-only reconciliation is complete. The message-email
+  outbox migration has zero ledger attempts and is one of five pending sources;
+  no unreviewed checksum drift or unresolved failed migration was found. Prepare
+  and release the scoped correction only through an authorized protected database
+  workflow, then verify transactional delivery without bypassing the outbox. The
+  queue records the exact pending list; do not repeat inventory or blanket-apply
+  unrelated pending sources.
+- Checkout: Drew authorized opening the gate with Stripe test mode retained on
+  December 8. Deployment `dpl_E4n31RsrM7caFqGyHckmWKijAtmW` now serves the enabled
+  gate; server/publishable test keys are unchanged and live health/header checks
+  pass. Live-money launch and an actual test purchase are not claimed. Test-mode
+  orders still have application database/inventory/email effects. See the queue.
+  The subsequent client correction candidate prevents duplicate creation,
+  close/reopen cleanup races and stale quote/error navigation; its 157-test
+  local batch passes. It still requires exact-head CI and deployment, not a
+  live-payment claim.
+  The subsequent cart-loader await-boundary follow-up passes 168 related checks;
+  it suppresses obsolete body/restore/departure writes without changing server
+  money or stock authority. This is also a candidate, not a live closure.
+  The later cohesive Workshop/address UI-state batch passes 198 related checks:
+  stale analytics ranges cannot win, pending forms serialize/lock edits, and
+  shop updates require the existing broadcast receipt before clearing a draft.
+  This still requires exact-head CI and deployment; it does not close durable
+  broadcast fanout, private attachments or the message database release gate.
+- Guest-cart restoration ambiguity: the previously verified lost-acknowledgment
+  increment replay remains distinct from these UI fences (site audit P25 item 2).
+  Close it with a reviewed actor-bound restoration receipt or explicit desired
+  quantity/reconciliation contract, preserving stock, variant and cart-size
+  checks, and prove committed-but-unacknowledged retries plus overlapping loads.
+  Do not represent a serialized row lock or the new stale-response guards as
+  making incremental HTTP restoration retries idempotent.
+- Private message attachments: require conversation-bound private storage,
+  download authority and deletion/retention acceptance; never restore public-file
+  upload as a shortcut.
+- Archive/block feedback: confirmed archive Undo and honest Unblock are implemented
+  in the reviewed local candidate and covered by behavior controls. Release still
+  requires exact-head CI and application deployment. Unblock intentionally does
+  not promise to restore removed follows/alerts or expired checkout sessions.
+- Safari native browser chrome: verify on an actual iPhone after deployment;
+  desktop responsive emulation is not acceptance for the browser's glass surface.
+- Broader Admin shop links/data: use a bounded authorized projection for missing
+  shop IDs in Users/case queues. Verification, orders, flagged orders and listing
+  review links use existing IDs in the correction candidate. Establish purpose,
+  staff audience, retention and privacy-notice coverage before expanding personal
+  data collection.

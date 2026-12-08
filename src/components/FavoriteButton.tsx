@@ -141,7 +141,7 @@ export default function FavoriteButton({
           photo. The surface grows gently on hover; its center never moves. */}
       <span
         aria-hidden="true"
-        className="favorite-glass absolute h-8 w-8 rounded-full transition-[background-color,backdrop-filter,scale,box-shadow] duration-200 ease-out motion-safe:group-hover/fav:scale-[1.08] motion-safe:group-active/fav:scale-[0.92] group-focus-visible/fav:ring-2 group-focus-visible/fav:ring-neutral-900 group-focus-visible/fav:ring-offset-2 group-focus-visible/fav:ring-offset-white"
+        className="favorite-glass absolute h-8 w-8 rounded-full bg-white/70 backdrop-blur-lg shadow-sm transition-[background-color,backdrop-filter,scale,box-shadow] duration-200 ease-out motion-safe:group-hover/fav:scale-[1.08] motion-safe:group-active/fav:scale-[0.92] group-focus-visible/fav:ring-2 group-focus-visible/fav:ring-neutral-900 group-focus-visible/fav:ring-offset-2 group-focus-visible/fav:ring-offset-white"
       />
       {popCount > 0 && (
         <span key={`burst-${popCount}`} aria-hidden="true" className="pointer-events-none absolute inset-0">

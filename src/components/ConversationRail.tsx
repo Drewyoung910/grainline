@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import MessageInboxControls, { messageInboxHref, type MessageInboxTab } from "@/components/MessageInboxControls";
 import ConversationListItem from "@/components/ConversationListItem";
 import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
@@ -42,6 +42,7 @@ const REFRESH_AFTER_SEND_MS = 500;
 // after sending and when the tab regains focus.
 export default function ConversationRail() {
   const pathname = usePathname();
+  const searchQuery = useSearchParams().toString();
   const [conversations, setConversations] = React.useState<RailConversation[] | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [hasMore, setHasMore] = React.useState(false);
@@ -55,15 +56,15 @@ export default function ConversationRail() {
   const controllerRef = React.useRef<AbortController | null>(null);
 
   React.useLayoutEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const returnPath = messageInboxReturnPath(params.get("returnTo"));
+    const params = new URLSearchParams(searchQuery);
+    const returnPath = messageInboxReturnPath(params.get("returnTo") ?? (pathname === "/messages" ? `${pathname}?${searchQuery}` : null));
     const returnUrl = new URL(returnPath, window.location.origin);
     const nextTab = returnUrl.searchParams.get("tab");
     setTab(nextTab === "unread" || nextTab === "sent" || nextTab === "archived" ? nextTab : "inbox");
     setQuery(returnUrl.searchParams.get("q") ?? "");
     setInboxReturnPath(returnPath);
     setContextReady(true);
-  }, [pathname]);
+  }, [pathname, searchQuery]);
 
   const load = React.useCallback(async () => {
     if (!contextReady || !window.matchMedia(DESKTOP).matches) return;
@@ -141,16 +142,16 @@ export default function ConversationRail() {
   };
   const changeTab = (nextTab: MessageInboxTab) => {
     setTab(nextTab);
-    replaceInboxReturnPath(messageInboxHref(nextTab, query));
+    replaceInboxReturnPath(messageInboxHref(nextTab, query, new URL(inboxReturnPath, window.location.origin).searchParams.get("workspace")));
   };
   const changeQuery = (nextQuery: string) => {
     setQuery(nextQuery);
-    replaceInboxReturnPath(messageInboxHref(tab, nextQuery));
+    replaceInboxReturnPath(messageInboxHref(tab, nextQuery, new URL(inboxReturnPath, window.location.origin).searchParams.get("workspace")));
   };
   return (
     <aside
       aria-label="Conversations"
-      className="hidden min-h-0 min-w-0 flex-col overflow-hidden border-r border-stone-200/70 bg-[#FBFAF7] lg:flex"
+      className="hidden min-h-0 min-w-0 flex-col overflow-hidden border-r border-dashed border-stone-200/70 bg-transparent lg:flex"
     >
       <div className="shrink-0 border-b border-stone-200/70 px-4 pb-3 pt-4">
         <div className="mb-3 px-1">
@@ -172,10 +173,10 @@ export default function ConversationRail() {
         <div aria-hidden="true" className="grid gap-1">
           {Array.from({ length: 6 }).map((_, index) => (
             <div key={index} className="flex items-center gap-3 rounded-xl px-3 py-3">
-              <div className="search-skeleton size-10 shrink-0 rounded-full" />
+              <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse size-10 shrink-0 rounded-full" />
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="search-skeleton h-3.5 w-2/3 rounded-full" />
-                <div className="search-skeleton h-3 w-5/6 rounded-full" />
+                <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-3.5 w-2/3 rounded-full" />
+                <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-3 w-5/6 rounded-full" />
               </div>
             </div>
           ))}

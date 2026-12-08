@@ -521,6 +521,7 @@ function CartPage() {
     Set<string>
   >(() => new Set());
   const [creatingSession, setCreatingSession] = React.useState(false);
+  const creatingSessionRef = React.useRef(false);
   // Bumped when checkout starts and whenever the buyer goes back to change
   // the address or rates, so a checkout still being prepared for the old
   // details is cancelled instead of opening payment.
@@ -537,6 +538,7 @@ function CartPage() {
     return () => {
       routeActiveRef.current = false;
       controller.abort();
+      loadRequestRef.current += 1;
       checkoutAttemptRef.current += 1;
       resumeGenerationRef.current += 1;
     };
@@ -849,6 +851,7 @@ function CartPage() {
       });
       if (!res.ok) return;
       const held = heldCheckoutFromResume(await res.json());
+      if (signal.aborted || !routeActiveRef.current) return;
       if (!held) return;
       setHeldCheckout(held);
       setStep("review");
@@ -1044,11 +1047,13 @@ function CartPage() {
   }
 
   async function load() {
+    if (!routeActiveRef.current) return;
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
     const requestId = loadRequestRef.current + 1;
     loadRequestRef.current = requestId;
-    const isStale = () => requestId !== loadRequestRef.current;
+    const isStale = () =>
+      !routeActiveRef.current || requestId !== loadRequestRef.current;
     setLoading(true);
     setError(null);
     setCartLoadFailed(false);
@@ -1067,6 +1072,7 @@ function CartPage() {
       // signed-in layout over a signed-out cart.
       setNeedsSignIn(false);
       const data = await res.json().catch(() => ({}));
+      if (isStale()) return;
       if (!res.ok) {
         throw new Error(data?.error || "Failed to load cart");
       }
@@ -1074,6 +1080,12 @@ function CartPage() {
 
       if (anonymousItems.length > 0) {
         const mergeResult = await mergeAnonymousCartIntoAccount(anonymousItems);
+        // A restore already sent may have committed even after this load
+        // became obsolete. Notify counts, but don't overwrite the new page.
+        if (mergeResult.mergedCount > 0 || mergeResult.rejectedCount > 0) {
+          notifyCartUpdated();
+        }
+        if (isStale()) return;
         if (mergeResult.retryableFailure) {
           setError(
             mergeResult.errors[0] ??
@@ -1082,10 +1094,6 @@ function CartPage() {
         } else if (mergeResult.rejectedCount > 0) {
           setError(mergeResult.errors.join(" "));
         }
-        if (mergeResult.mergedCount > 0 || mergeResult.rejectedCount > 0) {
-          notifyCartUpdated();
-        }
-
         const refreshed = await fetch("/api/cart", { cache: "no-store" });
         if (!refreshed.ok) {
           const data = await refreshed.json().catch(() => ({}));
@@ -1771,13 +1779,14 @@ function CartPage() {
 
   // Create checkout sessions for all sellers
   async function handleProceedToPayment() {
-    if (!shippingAddress) return;
+    if (!shippingAddress || creatingSessionRef.current) return;
     if (hasBlockingCartChange) {
       setError("Review the changes in your cart before checking out.");
       setStep("review");
       router.replace("/cart", { scroll: false });
       return;
     }
+    creatingSessionRef.current = true;
     setCreatingSession(true);
     clearCompletedCheckoutSessions();
     setError(null);
@@ -1817,9 +1826,13 @@ function CartPage() {
           }),
         });
         const data = await res.json();
+        // A late error from an abandoned attempt must not reload the cart,
+        // overwrite its draft or navigate back from the buyer's next page.
+        if (!res.ok && attempt !== checkoutAttemptRef.current) break;
         if (!res.ok) {
           if (data?.code === "PRICE_CHANGED") {
             await load();
+            if (attempt !== checkoutAttemptRef.current) break;
             clearCartSessionStorage();
             setSelectedRates({});
             setClientSecrets([]);
@@ -1857,9 +1870,14 @@ function CartPage() {
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
+      if (attempt !== checkoutAttemptRef.current) {
+        if (openedSessionIds.length > 0) void rollbackCheckoutSessions(openedSessionIds);
+        return;
+      }
       const message = (e as Error).message;
       if (openedSessionIds.length > 0) {
         const rollback = await rollbackCheckoutSessions(openedSessionIds);
+        if (attempt !== checkoutAttemptRef.current) return;
         if (!rollback.ok) {
           const recovery = applyFailedRollbackRecovery(rollback, secrets);
           if (recovery === "payment") {
@@ -1891,6 +1909,7 @@ function CartPage() {
       // appear; starting a new checkout cannot reach it.
       if (missedHeldCheckout) void findHeldCheckout(routeSignal());
     } finally {
+      creatingSessionRef.current = false;
       setCreatingSession(false);
     }
   }

@@ -871,6 +871,10 @@ export default function SearchBar({
         pickPlain(option.label);
         return;
       case "item":
+        if (option.item.type === "tag") {
+          pickPlain(option.item.label.replace(/-+/g, " "));
+          return;
+        }
         if (option.item.type === "search") {
           pickPlain(option.item.label);
           return;
@@ -901,7 +905,7 @@ export default function SearchBar({
     document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" });
   }, [activeOptionId]);
   const showRecommendationSkeleton = open && query.length === 0 && !popularLoaded && options.length === 0;
-  const showDropdown = options.length > 0 || showRecommendationSkeleton;
+  const showDropdown = open && (options.length > 0 || showRecommendationSkeleton || waitingForResults);
 
   return (
     <div
@@ -1003,14 +1007,14 @@ export default function SearchBar({
             closing ? "animate-search-pop-out pointer-events-none" : "animate-search-pop-in"
           }`}
         >
-          {showRecommendationSkeleton && (
+          {(showRecommendationSkeleton || waitingForResults) && (
             // Mirrors the loaded "Recommended searches" panel row for row (same
             // label, icon and row geometry), so nothing jumps when it arrives.
             <li role="presentation">
               <span className="sr-only" role="status">Loading search suggestions</span>
               <div aria-hidden="true">
                 <div className="px-3 pb-1.5 pt-2.5">
-                  <div className="search-skeleton h-[11px] w-36 rounded-full" />
+                  <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-[11px] w-36 rounded-full" />
                 </div>
                 {SEARCH_SKELETON_WIDTHS.map((width, index) => (
                   <div
@@ -1018,8 +1022,8 @@ export default function SearchBar({
                     className="search-option-in flex min-h-11 items-center gap-3 px-3.5 py-2.5"
                     style={{ "--search-option-index": index } as React.CSSProperties}
                   >
-                    <div className="search-skeleton size-[15px] shrink-0 rounded-full" />
-                    <div className="search-skeleton h-3 rounded-full" style={{ width }} />
+                    <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse size-[15px] shrink-0 rounded-full" />
+                    <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-3 rounded-full" style={{ width }} />
                   </div>
                 ))}
               </div>

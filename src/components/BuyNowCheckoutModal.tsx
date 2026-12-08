@@ -111,6 +111,7 @@ export default function BuyNowCheckoutModal({
   );
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const creatingSessionRef = useRef(false);
   const createSessionRequestRef = useRef(0);
   const resumeSessionRequestRef = useRef(0);
   const completedRef = useRef(false);
@@ -156,7 +157,9 @@ export default function BuyNowCheckoutModal({
       setResumedEarlierSession(false);
       setProcessingSessionId(null);
       setSelectedRate(null);
-      setCreatingSession(false);
+      // Closing may invalidate a request, but it can still create a Session.
+      // Do not allow another creation until that request has settled/rolled back.
+      setCreatingSession(creatingSessionRef.current);
       setResumingSession(false);
       setError(null);
       setStep((currentStep) =>
@@ -168,6 +171,7 @@ export default function BuyNowCheckoutModal({
 
   const handleAddressConfirmed = useCallback(
     (address: ShippingAddress) => {
+      if (creatingSessionRef.current) return;
       resetCheckoutState({ rollback: true });
       setShippingAddress(address);
       setStep("shipping");
@@ -176,12 +180,14 @@ export default function BuyNowCheckoutModal({
   );
 
   const handleReturnToAddress = useCallback(() => {
+    if (creatingSessionRef.current) return;
     resetCheckoutState({ rollback: true });
     setStep("address");
   }, [resetCheckoutState]);
 
   const handleRateSelected = useCallback(
     (rate: SelectedShippingRate | null) => {
+      if (creatingSessionRef.current) return;
       resetCheckoutState({ rollback: true });
       setSelectedRate(rate);
     },
@@ -190,6 +196,7 @@ export default function BuyNowCheckoutModal({
 
   const handleGiftNoteChange = useCallback(
     (note: string, wrapping: boolean) => {
+      if (creatingSessionRef.current) return;
       createSessionRequestRef.current += 1;
       setCreatingSession(false);
       setGiftNote(note);
@@ -213,7 +220,9 @@ export default function BuyNowCheckoutModal({
   // unit. Recover that buyer/listing-scoped Stripe Session before asking for a
   // fresh quote so the buyer is not stranded behind their own reservation.
   useEffect(() => {
-    if (!isOpen || !isSignedIn) return;
+    // Reopening while creation is still cancelling must wait for that cleanup;
+    // otherwise resume can install the very Session the old answer will void.
+    if (!isOpen || !isSignedIn || creatingSession || clientSecret || processingSessionId) return;
 
     const requestId = resumeSessionRequestRef.current + 1;
     resumeSessionRequestRef.current = requestId;
@@ -254,6 +263,7 @@ export default function BuyNowCheckoutModal({
           typeof data.processingSessionId === "string" &&
           data.processingSessionId
         ) {
+          setError(null);
           sessionIdRef.current = null;
           setClientSecret(null);
           setSessionId(null);
@@ -268,6 +278,7 @@ export default function BuyNowCheckoutModal({
           typeof data.sessionId === "string" &&
           data.sessionId
         ) {
+          setError(null);
           sessionIdRef.current = data.sessionId;
           setClientSecret(data.clientSecret);
           setSessionId(data.sessionId);
@@ -308,7 +319,7 @@ export default function BuyNowCheckoutModal({
       });
 
     return () => controller.abort();
-  }, [isOpen, isSignedIn, listingId, router]);
+  }, [isOpen, isSignedIn, listingId, router, creatingSession, clientSecret, processingSessionId]);
 
   useEffect(() => {
     // Set on every mount: React can run cleanup then mount again (Strict Mode,
@@ -340,7 +351,8 @@ export default function BuyNowCheckoutModal({
   }, []);
 
   async function handleProceedToPayment() {
-    if (!shippingAddress || !selectedRate) return;
+    if (!shippingAddress || !selectedRate || creatingSessionRef.current) return;
+    creatingSessionRef.current = true;
     const requestId = createSessionRequestRef.current + 1;
     createSessionRequestRef.current = requestId;
     setCreatingSession(true);
@@ -392,13 +404,8 @@ export default function BuyNowCheckoutModal({
         return;
       setError((e as Error).message);
     } finally {
-      if (
-        mountedRef.current &&
-        isOpenRef.current &&
-        requestId === createSessionRequestRef.current
-      ) {
-        setCreatingSession(false);
-      }
+      creatingSessionRef.current = false;
+      if (mountedRef.current) setCreatingSession(false);
     }
   }
 
@@ -524,6 +531,7 @@ export default function BuyNowCheckoutModal({
                 </span>
                 <button
                   onClick={handleReturnToAddress}
+                  disabled={creatingSession}
                   className="text-xs text-neutral-500 hover:text-neutral-700 whitespace-nowrap flex-shrink-0"
                 >
                   Change
@@ -555,6 +563,7 @@ export default function BuyNowCheckoutModal({
                     giftWrapping={giftWrapping}
                     currency={displayCurrency}
                     onChange={handleGiftNoteChange}
+                    disabled={creatingSession}
                   />
                 </div>
               )}
@@ -637,6 +646,7 @@ export default function BuyNowCheckoutModal({
 
               <button
                 onClick={handleReturnToAddress}
+                disabled={creatingSession}
                 className="w-full text-sm text-neutral-500 hover:text-neutral-700"
               >
                 ← Back to address

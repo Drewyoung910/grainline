@@ -1,7 +1,8 @@
 // src/app/messages/[id]/page.tsx
 import { auth } from "@clerk/nextjs/server";
-import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
+import { messageInboxReturnPath, messageInboxActionPath } from "@/lib/messageInboxNavigation";
 import { cookies } from "next/headers";
+import { revalidatePath } from "next/cache";
 import { redirect, notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { userClerkActor, userClerkGate } from "@/lib/userIdentityAccess";
@@ -12,7 +13,8 @@ import { renderNewMessageEmail } from "@/lib/email";
 import { processEmailOutboxJobById } from "@/lib/emailOutbox";
 import { processNewlyEnqueuedEmailOutboxJob } from "@/lib/emailOutboxImmediate";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
-import ActionForm, { SubmitButton } from "@/components/ActionForm";
+import ActionForm from "@/components/ActionForm";
+import ConversationArchiveButton, { type ConversationArchiveResult } from "@/components/ConversationArchiveButton";
 import MarkReadClient from "@/components/MarkReadClient";
 import ThreadMessages from "@/components/ThreadMessages";
 import MessageComposer from "@/components/MessageComposer";
@@ -49,7 +51,7 @@ import {
 } from "@/lib/sellerProfilePublicAccess";
 import { messageRouteId } from "@/lib/messageInputState";
 import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
-import { Archive, ChevronRight } from "@/components/icons";
+import { ChevronRight } from "@/components/icons";
 import { avatarInitials } from "@/lib/avatarInitials";
 import { getBlockedAccountsFor } from "@/lib/blocks";
 
@@ -313,6 +315,12 @@ export default async function ThreadPage({
       }, { isolationLevel: "ReadCommitted" });
     } catch (error) {
       const sqlState = getPrismaRawSqlState(error);
+      if (sqlState === "42883") {
+        // A missing release dependency rolls the transaction back. Never
+        // pretend the message was sent or retry outside its atomic outbox.
+        logServerError(error, { source: "message_thread_release_dependency" });
+        return { ok: false, error: "Messaging is temporarily unavailable. Your message was not sent; please keep your draft and try again later." };
+      }
       if (
         sqlState === "22023"
         || sqlState === "42501"
@@ -353,7 +361,7 @@ export default async function ThreadPage({
     return { ok: true };
   }
 
-  async function archiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean; error?: string }> {
+  async function archiveThread(_prev: unknown, _formData: FormData): Promise<ConversationArchiveResult> {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
@@ -376,10 +384,11 @@ export default async function ThreadPage({
       throw error;
     }
 
-    redirect("/messages?tab=archived");
+    revalidatePath("/messages", "layout");
+    return { ok: true, href: messageInboxActionPath(requestedReturnTo, true) };
   }
 
-  async function unarchiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean; error?: string }> {
+  async function unarchiveThread(_prev: unknown, _formData: FormData): Promise<ConversationArchiveResult> {
     "use server";
     const { userId } = await auth();
     if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
@@ -402,7 +411,8 @@ export default async function ThreadPage({
       throw error;
     }
 
-    redirect("/messages");
+    revalidatePath("/messages", "layout");
+    return { ok: true, href: messageInboxActionPath(requestedReturnTo, false) };
   }
   // ---------------------------------------------------------------------------
 
@@ -416,7 +426,7 @@ export default async function ThreadPage({
   const messageComposerFormId = `message-composer-${convo.id}`;
 
   return (
-    <main data-messages-app className="h-[calc(100dvh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-white lg:h-full">
+    <main data-messages-app className="h-[calc(100dvh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-[#F7F5F0] lg:h-full">
       <div className="flex h-full w-full min-w-0 flex-col">
         {isParticipant && <MarkReadClient id={id} />}
 
@@ -480,11 +490,7 @@ export default async function ThreadPage({
                 />
               )}
               {isParticipant && (
-                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread} errorAsToast>
-                  <SubmitButton className="btn btn-sm btn-secondary" pendingLabel={archivedForMe ? "Unarchiving…" : "Archiving…"}>
-                    {archivedForMe ? "Unarchive" : "Archive"}
-                  </SubmitButton>
-                </ActionForm>
+                <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} />
               )}
               {isParticipant && other && other.id !== me.id && (
                 <BlockReportButton
@@ -505,15 +511,7 @@ export default async function ThreadPage({
                 />
               )}
               {isParticipant && (
-                <ActionForm action={archivedForMe ? unarchiveThread : archiveThread} errorAsToast>
-                  <SubmitButton
-                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-neutral-700 transition-colors hover:bg-[#F3EFE7]"
-                    aria-label={archivedForMe ? "Unarchive conversation" : "Archive conversation"}
-                    pendingLabel={<span className="opacity-50"><Archive size={19} /></span>}
-                  >
-                    <Archive size={19} />
-                  </SubmitButton>
-                </ActionForm>
+                <ConversationArchiveButton archived={Boolean(archivedForMe)} archiveAction={archiveThread} unarchiveAction={unarchiveThread} compact />
               )}
               {isParticipant && other && other.id !== me.id && (
                 <BlockReportButton

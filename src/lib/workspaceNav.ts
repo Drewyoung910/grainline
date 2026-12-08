@@ -72,14 +72,14 @@ export function workshopNavGroups(input: { counts?: WorkspaceCounts; guildLabel?
           count: counts.ordersToShip ?? undefined,
           countCapped: counts.ordersToShipCapped,
         },
-        { href: "/messages", label: "Messages", icon: "message", count: counts.messages ?? undefined },
+        { href: "/messages?workspace=workshop", label: "Messages", icon: "message", count: counts.messages ?? undefined },
       ],
     },
     {
       label: "Grow",
       items: [
         { href: "/dashboard/analytics", label: "Analytics", icon: "chart" },
-        { href: "/dashboard/seller?section=updates", label: "Shop updates", icon: "rss", anchorOnly: true },
+        { href: "/dashboard/updates", label: "Shop updates", icon: "rss" },
         { href: "/dashboard/blog", label: "Blog", icon: "edit" },
         { href: "/dashboard/verification", label: input.guildLabel || "Guild", icon: "shield" },
       ],
@@ -94,7 +94,6 @@ export function workshopNavGroups(input: { counts?: WorkspaceCounts; guildLabel?
     {
       label: "Your account",
       items: [
-        { href: "/dashboard/notifications", label: "Notifications", icon: "bell", count: counts.notifications ?? undefined },
         { href: "/account", label: "My account", icon: "user", exact: true },
       ],
     },
@@ -118,7 +117,7 @@ export function accountNavGroups(input: { counts?: WorkspaceCounts; hasSeller?: 
     {
       label: "Community",
       items: [
-        { href: "/messages", label: "Messages", icon: "message", count: counts.messages ?? undefined },
+        { href: "/messages?workspace=account", label: "Messages", icon: "message", count: counts.messages ?? undefined },
         { href: "/account/reviews", label: "Reviews", icon: "star" },
         { href: "/account/commissions", label: "Commission requests", icon: "customWork" },
       ],
@@ -146,7 +145,7 @@ export function currentWorkspaceHref(pathname: string, groups: readonly Workspac
   for (const group of groups) {
     for (const item of group.items) {
       if (item.anchorOnly) continue;
-      for (const candidate of [item.href, ...(item.also ?? [])]) {
+      for (const candidate of [item.href.split("?")[0], ...(item.also ?? [])]) {
         const matches = item.exact
           ? pathname === candidate
           : pathname === candidate || pathname.startsWith(`${candidate}/`);

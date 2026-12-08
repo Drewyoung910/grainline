@@ -13,6 +13,7 @@ function withCheckoutRefs(scope) {
   scope.routeActiveRef ??= { current: true };
   scope.acceptingPricesRef ??= { current: false };
   scope.setAcceptingPrices ??= () => {};
+  scope.creatingSessionRef ??= { current: false };
   return scope;
 }
 

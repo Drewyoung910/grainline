@@ -11,7 +11,7 @@ export default function StripeLoginButton({ hasStripeAccount }: { hasStripeAccou
     return (
       <p className="text-sm text-neutral-500">
         No Stripe account connected yet.{" "}
-        <a href="/dashboard/onboarding" className="group inline-flex items-center gap-1 underline">
+        <a href="/dashboard/onboarding" className="group inline-flex items-center gap-1 hover:underline">
           Complete onboarding
           <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </a>

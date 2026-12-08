@@ -350,7 +350,7 @@ async function SellerPublicContent({
   ];
 
   return (
-    <main className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8">
+    <main className="w-full">
       {!isOwner && <SellerProfileViewTracker sellerId={seller.id} />}
 
       {/* JSON-LD */}
@@ -371,7 +371,7 @@ async function SellerPublicContent({
           {seller.vacationMessage && (
             <p className="text-amber-800 text-sm mt-0.5">{seller.vacationMessage}</p>
           )}
-          <Link href="/browse" className="group mt-2 inline-flex items-center gap-1 text-sm text-amber-900 underline hover:text-amber-950">
+          <Link href="/browse" className="group mt-2 inline-flex items-center gap-1 text-sm text-amber-900 hover:text-amber-950 hover:underline">
             Browse other makers
             <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
@@ -379,9 +379,9 @@ async function SellerPublicContent({
       )}
 
       {/* ── Hero: banner + identity ─────────────────────────────────────── */}
-      <section className="mt-4">
-        <div className="relative -mx-4 aspect-[3/1] sm:mx-0">
-          <div className="absolute inset-0 overflow-hidden sm:rounded-2xl">
+      <section>
+        <div className="relative w-full aspect-[3/1] max-h-[28rem]">
+          <div className="absolute inset-0 overflow-hidden">
             {/* Shown exactly as the maker cropped it (no drift or zoom). */}
             <MediaImage
               src={seller.bannerImageUrl}
@@ -391,7 +391,7 @@ async function SellerPublicContent({
               fallbackClassName="w-full h-full bg-gradient-to-r from-neutral-800 to-neutral-600"
             />
           </div>
-          <div className="absolute bottom-0 left-6 sm:left-8 h-24 w-24 translate-y-1/2 overflow-hidden rounded-full bg-white ring-4 ring-[#F7F5F0] shadow-sm">
+          <div className="absolute bottom-0 left-4 sm:left-6 lg:left-[max(2rem,calc((100%-1536px)/2))] h-24 w-24 translate-y-1/2 overflow-hidden rounded-full bg-white ring-4 ring-[#F7F5F0] shadow-sm">
             {seller.avatarImageUrl ?? seller.ownerImageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -405,7 +405,7 @@ async function SellerPublicContent({
           </div>
         </div>
 
-        <div className="pt-16 pb-2 space-y-4">
+        <div className="mx-auto max-w-[1600px] px-4 pt-16 pb-2 space-y-4 sm:px-6 lg:px-8">
           <h1 className="text-2xl sm:text-3xl font-bold font-display">{seller.displayName}</h1>
 
           {(Boolean(seller.guildLevel && seller.guildLevel !== "NONE") || seller.isFoundingMaker) && (
@@ -547,8 +547,10 @@ async function SellerPublicContent({
         </div>
       </section>
 
+      <SectionTabs sections={shopSections} label="Shop sections" />
+
       {/* ── Body: full-width rhythm ─────────────────────────────────────── */}
-      <div className="mt-6 pb-12">
+      <div className="mx-auto mt-6 max-w-[1600px] px-4 pb-12 sm:px-6 lg:px-8">
         <div className="min-w-0 space-y-10">
 
           {/* Latest broadcast */}
@@ -568,8 +570,6 @@ async function SellerPublicContent({
               )}
             </section>
           )}
-
-          <SectionTabs sections={shopSections} label="Shop sections" />
 
           {/* Shop first, as on Etsy: featured work, every listing, then what
               buyers received (customer photos). */}

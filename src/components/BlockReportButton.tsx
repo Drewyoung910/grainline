@@ -79,6 +79,10 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
     setMounted(true);
   }, []);
 
+  useEffect(() => {
+    setBlocked(initialBlocked);
+  }, [initialBlocked, targetUserId]);
+
   useEffect(() => () => {
     if (reportCloseTimerRef.current !== null) {
       window.clearTimeout(reportCloseTimerRef.current);
@@ -138,21 +142,47 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   }, [open]);
 
   async function handleBlock() {
+    if (statusRef.current === "loading") return;
     statusRef.current = "loading";
     setStatus("loading");
     setError(null);
-    const method = blocked ? "DELETE" : "POST";
+    const nowBlocked = !blocked;
     try {
-      const res = await fetch(`/api/users/${targetUserId}/block`, { method });
-      if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not update block settings."));
-      const nowBlocked = !blocked;
+      await updateBlock(nowBlocked);
       setBlocked(nowBlocked);
       statusRef.current = "idle";
       setStatus("idle");
       handleClose();
       // Cached search suggestions may name this person; let them reload.
       window.dispatchEvent(new Event("grainline:blocks-changed"));
-      toast(nowBlocked ? `Blocked ${targetName}` : `Unblocked ${targetName}`, "success");
+      let unblockUsed = false;
+      toast(nowBlocked ? `Blocked ${targetName}` : `Unblocked ${targetName}`, "success", nowBlocked ? {
+        action: {
+          // Blocking removes follows/alerts and can expire checkouts. Calling
+          // this "Undo" would promise to restore more than DELETE actually does.
+          label: "Unblock",
+          onClick: () => {
+            if (unblockUsed || statusRef.current === "loading") return;
+            unblockUsed = true;
+            statusRef.current = "loading";
+            setStatus("loading");
+            void (async () => {
+              try {
+                await updateBlock(false);
+                setBlocked(false);
+                window.dispatchEvent(new Event("grainline:blocks-changed"));
+                toast(`Unblocked ${targetName}. Removed follows, alerts and checkouts aren't restored.`, "success");
+                router.refresh();
+              } catch (error) {
+                toast(error instanceof Error ? error.message : "Could not unblock this user. Try from Blocked users in Settings.", "error");
+              } finally {
+                statusRef.current = "idle";
+                setStatus("idle");
+              }
+            })();
+          },
+        },
+      } : undefined);
       // Refresh so the page immediately reflects the block (hidden content,
       // disabled composer, etc.). On pages that 404 once blocked, navigate
       // away instead of stranding the user.
@@ -162,12 +192,23 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
         router.refresh();
       }
     } catch (e) {
+      statusRef.current = "idle";
       setStatus("idle");
       setError(e instanceof Error ? e.message : "Could not update block settings.");
     }
   }
 
+  async function updateBlock(nextBlocked: boolean) {
+    const res = await fetch(`/api/users/${targetUserId}/block`, { method: nextBlocked ? "POST" : "DELETE" });
+    if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not update block settings."));
+    const result: { ok?: unknown; blocked?: unknown } = await res.json();
+    if (result.ok !== true || result.blocked !== nextBlocked) {
+      throw new Error("Couldn't confirm the block change. Refresh to check its status.");
+    }
+  }
+
   async function handleReport() {
+    if (statusRef.current !== "idle") return;
     statusRef.current = "loading";
     setStatus("loading");
     setError(null);
@@ -178,6 +219,10 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
         body: JSON.stringify({ reason: reportReason, details: reportDetails || undefined, ...(targetType ? { targetType } : {}), ...(targetId ? { targetId } : {}) }),
       });
       if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not submit report."));
+      const result: { ok?: unknown } | null = await res.json().catch(() => null);
+      if (result?.ok !== true) {
+        throw new Error("Couldn't confirm your report. Check with support before sending again.");
+      }
       // Sent: start the next report fresh. A failed send keeps the draft.
       setReportReason("SPAM");
       setReportDetails("");
@@ -185,6 +230,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       setStatus("done");
       reportCloseTimerRef.current = window.setTimeout(handleClose, 1500);
     } catch (e) {
+      statusRef.current = "idle";
       setStatus("idle");
       setError(e instanceof Error ? e.message : "Could not submit report.");
     }
@@ -202,7 +248,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       <button
         ref={triggerRef}
         onClick={open ? handleClose : handleOpen}
-        className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-[#EFEAE0] hover:text-neutral-800"
+        className={`inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-[#EFEAE0] hover:text-neutral-800 ${open ? "bg-[#EFEAE0] text-neutral-800" : ""}`}
         aria-label="More options"
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -232,7 +278,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
               maxHeight: menuPos?.maxHeight,
               transform: menuPos ? undefined : "translate(-200vw,-200vw)",
             }}
-            className="scrollbar-hidden z-[9999] overflow-y-auto rounded-2xl bg-white p-1.5 popover-shadow"
+            className="popover-fade-in scrollbar-hidden z-[9999] overflow-y-auto rounded-2xl bg-white p-1.5 popover-shadow"
           >
             {view === "menu" ? (
               <>
@@ -246,6 +292,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
                 </button>
                 <button
                   onClick={() => setView("report")}
+                  disabled={status === "loading"}
                   className="w-full rounded-xl px-3 py-2.5 text-left text-sm text-red-700 hover:bg-red-50"
                 >
                   {reportLabel}
@@ -267,7 +314,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
                 Thanks. Our team will review it.
               </div>
             ) : (
-              <div className="space-y-2.5 p-2.5">
+              <fieldset disabled={status === "loading"} className="min-w-0 space-y-2.5 p-2.5">
                 <label htmlFor="report-reason" className="block text-sm font-medium text-neutral-800">Why are you reporting?</label>
                 <div className="relative">
                   <select
@@ -313,7 +360,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
                     {status === "loading" ? "Sending…" : "Send report"}
                   </button>
                 </div>
-              </div>
+              </fieldset>
             )}
           </div>
         </>,

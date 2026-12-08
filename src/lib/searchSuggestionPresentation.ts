@@ -14,7 +14,9 @@ export function popularSearchPresentation({
   fallback: string[];
 }): string[] {
   if (!loaded) return [];
-  return tags.length > 0 ? tags : fallback;
+  // Listing tags are stored as URL slugs. A suggested search is readable
+  // language, not a slug copied into the shopper's input.
+  return tags.length > 0 ? tags.map((tag) => tag.replace(/-+/g, " ")) : fallback;
 }
 
 // Keep the header search in one stable presentation while a newer request is

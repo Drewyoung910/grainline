@@ -15,7 +15,7 @@ import { ensureSeller } from "@/lib/ensureSeller";
 import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents } from "@/lib/orderTotals";
-import { publicSellerShopPath } from "@/lib/publicPaths";
+import { publicSellerPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { sellerFacingOrderBuyerLabel } from "@/lib/sellerFacingUser";
 import { sellerOwnerPrivateState, sellerOwnerProfileEditorState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
@@ -160,6 +160,9 @@ async function DashboardPageContent({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link href={publicSellerPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
+            View profile
+          </Link>
           <Link href={publicSellerShopPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
             View shop
           </Link>
@@ -176,7 +179,7 @@ async function DashboardPageContent({
             <p className="font-medium text-amber-900 text-sm">Your listings are not visible to buyers yet</p>
             <p className="text-amber-700 text-xs mt-0.5">Connect Stripe to receive payments and make your listings public</p>
           </div>
-          <Link href="/dashboard/seller" className="group inline-flex items-center gap-1 text-xs font-medium text-amber-900 underline whitespace-nowrap ml-4">
+          <Link href="/dashboard/seller" className="group inline-flex items-center gap-1 text-xs font-medium text-amber-900 whitespace-nowrap ml-4 hover:underline">
             Connect Stripe
             <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>

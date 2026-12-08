@@ -195,8 +195,8 @@ describe("motion stability guardrails", () => {
 
   it("paints seller tabs edge to edge without introducing viewport-width overflow", () => {
     const tabs = source("src/components/SectionTabs.tsx");
-    assert.match(tabs, /clip-path:inset\(0_-100vmax\)/);
-    assert.match(tabs, /boxShadow: "0 0 0 100vmax/);
+    assert.match(tabs, /w-full border-b border-stone-200\/70/);
+    assert.match(source("src/app/seller/[id]/page.tsx"), /<main className="w-full">/);
     assert.doesNotMatch(tabs, /w-screen|-ml-\[50vw\]|-mr-\[50vw\]/);
   });
 
@@ -291,7 +291,9 @@ describe("motion stability guardrails", () => {
 
     assert.match(reviews, /lg:grid-cols-\[17rem_minmax\(0,1fr\)\]/);
     assert.match(reviews, /aria-label="Rating breakdown"/);
-    assert.match(reviews, /rating-bar-fill/);
+    assert.match(reviews, /bg-amber-500/);
+    assert.match(reviews, /width: `\$\{pct\}%`/);
+    assert.doesNotMatch(reviews, /rating-bar-fill/);
     assert.match(reviews, /Your review/);
     assert.match(reviews, /<ImageLightbox[\s\S]*?images=\{mine\.photos/);
     assert.match(reviews, /<ImageLightbox[\s\S]*?images=\{r\.photos/);

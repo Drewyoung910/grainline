@@ -8,10 +8,11 @@ import SegmentedControl from "@/components/SegmentedControl";
 import { ChevronRight } from "@/components/icons";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 
-type Range = "last7" | "last30" | "alltime";
+type Range = "last7" | "last30" | "last90" | "alltime";
 const RANGES: ReadonlyArray<{ value: Range; label: string }> = [
   { value: "last7", label: "7 days" },
   { value: "last30", label: "30 days" },
+  { value: "last90", label: "3 months" },
   { value: "alltime", label: "All time" },
 ];
 
@@ -54,12 +55,14 @@ export default function WorkshopStats() {
 
   React.useEffect(() => {
     const controller = new AbortController();
+    setState("loading");
     (async () => {
       try {
         const res = await fetch(`/api/seller/analytics?range=${range}`, {
           cache: "no-store",
           signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
         // Shops still in setup have nothing to report yet.
         if (res.status === 409 || res.status === 404) {
           setState("hidden");
@@ -67,6 +70,7 @@ export default function WorkshopStats() {
         }
         if (!res.ok) throw new Error(`Analytics failed (${res.status})`);
         const parsed = parseStats(await res.json());
+        if (controller.signal.aborted) return;
         if (!parsed) throw new Error("Analytics response was not usable");
         setStats(parsed);
         setState("ready");

@@ -188,7 +188,7 @@ async function AccountPageContent() {
         {recentOrders.length === 0 ? (
           <div className="py-1 text-neutral-600 text-sm space-y-2">
             <p>No orders yet.</p>
-            <Link href="/browse" className="group inline-flex items-center gap-1 underline hover:text-neutral-900">
+            <Link href="/browse" className="group inline-flex items-center gap-1 hover:text-neutral-900 hover:underline">
               Start browsing
               <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </Link>

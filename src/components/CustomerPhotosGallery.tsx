@@ -147,7 +147,7 @@ export default function CustomerPhotosGallery({ photos }: Props) {
             <div className="flex items-center gap-4 text-sm text-white/90">
               <Link
                 href={`${publicListingPath(activePhoto.listingId, activePhoto.listingTitle ?? "")}#reviews`}
-                className="group inline-flex items-center gap-1 underline hover:text-white"
+                className="group inline-flex items-center gap-1 hover:text-white hover:underline"
                 onClick={() => setOpenIndex(null)}
               >
                 View review

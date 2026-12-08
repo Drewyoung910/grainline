@@ -33,6 +33,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(isSignedIn && !initialAddress);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   // If the buyer goes Back while the address is saving, the form unmounts;
   // a late answer must not push checkout forward again.
   const mountedRef = useRef(true);
@@ -109,6 +110,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (savingRef.current) return;
     const fieldErrors = validate();
     setErrors(fieldErrors);
     setSaveError(null);
@@ -125,6 +127,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     };
 
     if (isSignedIn && saveAddress) {
+      savingRef.current = true;
       setSaving(true);
       try {
         const res = await fetch("/api/account/shipping-address", {
@@ -141,6 +144,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
         setSaveError("We couldn't save this address. Try again or uncheck save to continue.");
         return;
       } finally {
+        savingRef.current = false;
         if (mountedRef.current) setSaving(false);
       }
     }
@@ -180,6 +184,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
           </button>
         </div>
       )}
+      <fieldset disabled={saving} className="min-w-0 space-y-4">
       {/* Full name */}
       <div>
         <label htmlFor="sa-name" className="block text-sm font-medium text-neutral-700 mb-1">Full name</label>
@@ -310,6 +315,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
           Save this address for future orders
         </label>
       )}
+      </fieldset>
       {saveError && (
         <p id="sa-save-error" role="alert" className="text-sm text-red-600">
           {saveError}

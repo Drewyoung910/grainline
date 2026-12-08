@@ -32,13 +32,13 @@ export default function ConversationListItem({
     : `/messages/${id}?returnTo=${encodeURIComponent(inboxReturnPath)}`;
 
   return (
-    <li>
+    <li className="border-b border-stone-200/60 last:border-b-0">
       <Link
         href={threadHref}
         aria-current={current ? "page" : undefined}
         className={`flex min-w-0 items-center gap-3 rounded-xl px-3 py-3 transition-[background-color,box-shadow] duration-150 ${
           current
-            ? "bg-white shadow-[0_6px_18px_-14px_rgba(44,31,26,0.6)] ring-1 ring-stone-200/80"
+            ? "bg-[#EFEAE0]"
             : "hover:bg-[#F1ECE3]"
         }`}
       >
