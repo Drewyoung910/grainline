@@ -687,3 +687,45 @@ fetch responses and router ports, not live App Router/browser E2E or private
 account acceptance. No full test/build/CI chain, account, message, payment,
 provider, database migration or Production deployment was run. This follow-up
 needs its own exact-head release acceptance; parent CI is not inherited.
+
+## Browse reset lifecycle follow-through — same discovery draft, not live
+
+PR807 also contains the small, related filter reset corrections below. Its
+accepted parent heads remain unchanged; this is not another PR/CI chain.
+
+- Reopening a mobile filter draft clears the discarded draft's price/location
+  errors. An error for the currently open, invalid submission remains visible.
+  Existing close/URL-change cancellation of location callbacks remains intact.
+- Desktop Reset now clears its pending query before its Link navigation commits.
+  A quick rating or tag choice cannot restore the category/tags/rating removed
+  by Reset. Reset also retires pending location callbacks and local validation.
+- Modified or previously prevented Reset clicks leave this page's draft,
+  location request and scroll position alone on both desktop and mobile, keeping
+  native new-tab/window intent. The existing Link destinations are retained.
+- Blog's existing explicit IME return is preserved as a separate statement from
+  its modifier guard, matching the repository's source guardrail without
+  changing the behavior accepted in the prior section.
+
+The final focused integration batch passes **166/166 checks across ten related
+files**, including 21 new actual-component filter controls. On unchanged
+deployed/current-main filter sources those 21 controls produce **16 expected
+failures and five positive passes**. Failures overlap three correction classes;
+they are not 16 separate bugs. Initial fixture controls did not account for
+the Filters count badge or string-valued `aria-hidden`; their label lookup was
+corrected before the final negative proof. The earlier fixture-failure output
+is retained and is not application failure evidence. TypeScript, changed-file
+ESLint and diff checks pass. No full test/build/database chain ran.
+
+Ignored transcripts:
+
+- `.local-proofs/discovery-reset-final.tap`, SHA-256
+  `ece3ef66a0ed4873311e80e34c197536f0e0b6defb611de32488e17f9e1f4b13`.
+- `.local-proofs/browse-filter-reset-negative.tap`, SHA-256
+  `75ced1c091c6b83cbecb2a5da168e70767e7f31ce479fdcaa052313b0cae262d`.
+
+These are controlled handler/effect/Link/form/geolocation ports, not a browser
+navigation or location-permission claim. The broader P39 mixed chip/sidebar
+pending-query ownership residual is not closed by this same-sidebar Reset fix.
+No new filter framework, dependency, data projection, account action, provider
+change, migration, merge or deployment was introduced. Exact-head release gates
+and physical/mobile acceptance remain separate.

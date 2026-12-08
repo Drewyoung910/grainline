@@ -13,6 +13,7 @@ import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { normalizeTags } from "@/lib/tags";
 import SegmentedControl from "@/components/SegmentedControl";
 import { cleanBrowsePriceInput } from "@/lib/browsePriceInput";
+import { isPlainClick } from "@/lib/photoMotion";
 import { browseSortLabel, visibleBrowseSortOptions } from "@/lib/browseSortOptions";
 import {
   listingAvailabilityAfterShipsChange,
@@ -195,6 +196,8 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   const filterFormId = `${baseId}-mobile-filters`;
 
   function openFilters() {
+    setPriceError(null);
+    setGeoError(null);
     setDraftCategory(currentCategory);
     setDraftType(currentType);
     setDraftShips(currentShips);
@@ -503,7 +506,8 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       </button>
       <Link
         href={q ? `/browse?q=${encodeURIComponent(q)}` : "/browse"}
-        onClick={() => {
+        onClick={(event) => {
+          if (event.defaultPrevented || !isPlainClick(event)) return;
           setPriceError(null);
           setMobileOpen(false);
         }}

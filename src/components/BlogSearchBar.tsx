@@ -274,7 +274,8 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.nativeEvent.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.nativeEvent.isComposing) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key === "Escape") {
       dismissDropdown();
     } else if (e.key === "ArrowDown") {

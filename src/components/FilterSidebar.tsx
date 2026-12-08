@@ -602,7 +602,19 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
         <Link
           href={q ? `/browse?q=${encodeURIComponent(q)}` : "/browse"}
           scroll={false}
-          onClick={() => {
+          onClick={(event) => {
+            if (event.defaultPrevented || !isPlainClick(event)) return;
+            // Reset is a new filter intent, not just a visual clear. A quick
+            // next choice must compose from it while its Link is unsettled.
+            pendingParamsRef.current = q ? new URLSearchParams({ q }).toString() : "";
+            setPendingCategory("");
+            setPendingShips("");
+            setPendingRating("");
+            minEditedRef.current = false;
+            maxEditedRef.current = false;
+            geoRequestRef.current += 1;
+            setLocating(false);
+            setGeoError(null);
             setMinInput("");
             setMaxInput("");
             setPriceError(null);
