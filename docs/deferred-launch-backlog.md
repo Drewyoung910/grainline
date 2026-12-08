@@ -251,6 +251,13 @@ the original PR #804 implementation inventory as closure of those reports.
   or action changes. The queue records117 passing focused checks and exact-main
   negatives. Remaining replacement-editor/partial-refund disclosures, focus
   recovery, row-specific names and native AT acceptance are not closed.
+  N145's replacement Remove/Resolve/Support Reply editors now focus on explicit
+  open and return focus on close only while still owning it. N119's local email
+  pending/sent window is serialized/locked and old close timers cannot erase a
+  reopened draft. The queue records117 focused passes, exact-main controls and
+  no-action native keyboard proof. Durable email deduplication/uncertain-response
+  reconciliation, recipient retargeting, remaining focus/ARIA work and release
+  gates stay separate; no real staff or email operation was executed.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
@@ -13,8 +13,28 @@ export function DeleteListingButton({
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const focusEditorRef = useRef(false);
+  const restoreTriggerRef = useRef(false);
   const router = useRouter();
   const { toast } = useToast();
+
+  useLayoutEffect(() => {
+    if (open && focusEditorRef.current) {
+      focusEditorRef.current = false;
+      reasonRef.current?.focus({ preventScroll: true });
+    } else if (!open && !loading && restoreTriggerRef.current) {
+      restoreTriggerRef.current = false;
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, loading]);
+
+  function closeEditor() {
+    restoreTriggerRef.current = formRef.current?.contains(document.activeElement) ?? false;
+    setOpen(false);
+  }
 
   async function handleRemove() {
     setLoading(true);
@@ -25,7 +45,7 @@ export function DeleteListingButton({
         body: JSON.stringify({ reason, reviewedAt }),
       });
       if (res.ok) {
-        setOpen(false);
+        closeEditor();
         setReason("");
         router.refresh();
       } else {
@@ -42,8 +62,9 @@ export function DeleteListingButton({
   if (!open) {
     return (
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => { focusEditorRef.current = true; setOpen(true); }}
         className="text-xs text-red-600 hover:text-red-700 hover:underline"
       >
         Remove listing
@@ -53,6 +74,7 @@ export function DeleteListingButton({
 
   return (
     <form
+      ref={formRef}
       className="space-y-2 rounded border border-red-200 bg-red-50 p-2 text-left"
       onSubmit={(event) => {
         event.preventDefault();
@@ -63,6 +85,7 @@ export function DeleteListingButton({
         Reason shown to the maker. The listing goes down at once and the maker cannot edit or resubmit it.
       </label>
       <textarea
+        ref={reasonRef}
         id={`remove-reason-${listingId}`}
         value={reason}
         disabled={loading}
@@ -79,7 +102,7 @@ export function DeleteListingButton({
           type="button"
           disabled={loading}
           onClick={() => {
-            setOpen(false);
+            closeEditor();
             setReason("");
           }}
           className="btn btn-secondary btn-sm"

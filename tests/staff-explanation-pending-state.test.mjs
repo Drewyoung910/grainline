@@ -30,7 +30,10 @@ function fixture(t, config) {
   globalThis.fetch = (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject }));
   t.after(() => { globalThis.fetch = previousFetch; });
   const Component = loadWithStubs(resolve(root, config.path), {
-    react: { useId: () => "staff-explanation-panel", useState(initial) {
+    // Focus/DOM commit acceptance is separate; retain explicit ref/effect ports.
+    react: { useId: () => "staff-explanation-panel", useLayoutEffect() {}, useRef(initial) {
+      const index = cursor++; return slots[index] ??= { current: initial };
+    }, useState(initial) {
       const index = cursor++;
       if (!(index in slots)) slots[index] = initial;
       return [slots[index], value => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];

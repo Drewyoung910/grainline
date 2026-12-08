@@ -1799,3 +1799,58 @@ merge/deploy or Production SQL/RLS change. Draft807's own exact-head CI, parent
 reconciliation and manual gates remain open; earlier totals overlap. P31's
 refusal and P40's rail-query leads were source-screened as already corrected,
 not reimplemented, recounted or newly certified by this pass.
+
+## Replacement-editor focus and the admin-email success window
+
+N145's three replacement editors (Remove listing, Resolve report and Support
+Reply/Admin email) now focus the first editable field after explicit opening.
+Cancel/Close returns to the restored trigger only when focus was still inside
+that editor; outside focus is not stolen. Default-open email does not autofocus,
+and account-bound/locked recipients start at Subject instead of the read-only
+recipient. Existing panels, labels, CSS, validation and request bodies remain.
+No modal conversion or disclosure framework. This advances focus ownership,
+not all remaining N145 semantics or cancel/success/list-removal focus cases.
+
+N119's client-side duplication/draft-loss window is candidate-corrected. A small
+send-state ref synchronously admits one send and stays blocked through the
+existing sent/1.5-second window. Fields and resubmission are locked while pending
+or sent; Close is locked only while pending. Closing a sent editor cancels its
+timer and resets the sent draft before reopening; unsent drafts survive ordinary
+close. Refusal/network failure preserves the draft and permits deliberate retry.
+Unmount clears owned timers and a late success cannot install another timer.
+This is not provider idempotency, uncertain-response reconciliation, automatic
+retry, a recipient-retarget guarantee or closure of N119's durable-send boundary.
+
+Final **117/117 across seven preflighted files**, about0.55seconds; TypeScript,
+scoped ESLint and diff checks pass. Eighteen actual-component controls use
+explicit commit/ref/focus-removal/disabled-control, clock, HTTP and router ports.
+Exact-main three-file export `.local-proofs/main-inline-staff-08bab89.kY8wod`
+gives **nine expected assertion failures /nine positive passes**: focus entry,
+recipient focus, admission/sent locking, timer retirement and late completion,
+not nine new root findings. The actual main-identical API-error reader runs
+against native Response ports; the initial JSON-only refusal port was corrected
+and its message asserted before final proof. Existing staff pending tests name
+their ref/layout-effect ports; their no-op layout effect is not focus acceptance.
+
+Native local Next proof with artificial data verifies keyboard open/Cancel
+focus for all three editors and reply close/reopen. No form was submitted, no
+email app opened, and the fixture's email send is disabled. Browser warnings/
+errors empty; owned tab25/server76941 closed, port3184 has no listener, no viewport
+override. Disk guard passed at5.6GiB. Timed/HTTP races remain controlled-port
+evidence, not a live provider or physical Safari/assistive-technology claim.
+
+Evidence SHA-256:
+
+- `.local-proofs/inline-staff-editor-main-negative.tap`:
+  `f0dd2ab536573a4ccf19bb6e5e61eb57e4efa3b54e58d644ef6cbad10c651fdc`.
+- `.local-proofs/inline-staff-editor-final.tap`:
+  `e5c70b6d0f43a3603895bbdd386057c88e1cd9ba4e24b023c5be322f77615b82`.
+- `.local-proofs/inline-staff-editor-native.jpg` (artificial local form):
+  `6e77be8bc18926ff491a13e39e30e90198dde600cc57fb4e77de6e3fe390acd5`.
+
+No API/authority, database-policy, actual moderation/ban/undo/email/account,
+provider/credential, schema/dependency, full-chain, merge/deploy or Production
+SQL/RLS operation. Focus already lost through disabling/removing a row and
+remaining partial-refund/row-name/disclosure work are not silently closed.
+Same draft807 own exact-head CI, parent reconciliation and manual gates remain;
+earlier totals overlap, not additive unique coverage or whole-site closure.
