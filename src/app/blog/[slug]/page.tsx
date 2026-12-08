@@ -142,7 +142,7 @@ export default async function BlogPostPage({
 
   const blockedUserIds = [...blockedUserIdSet];
   const commentVisibilityWhere = visibleBlogCommentWhere(blockedUserIds);
-  const targetComment = targetCommentId
+  const linkedComment = targetCommentId
     ? await prisma.blogComment.findFirst({
         where: { ...commentVisibilityWhere, id: targetCommentId, post: { slug } },
         select: {
@@ -158,6 +158,17 @@ export default async function BlogPostPage({
         },
       })
     : null;
+  // A linked reply is shown only when every comment above it is visible to
+  // this viewer too: its parents' text and authors come along with it, so a
+  // hidden parent (unapproved, a closed account, blocked) must not slip back
+  // in through the link.
+  const linkedAncestorIds = linkedComment
+    ? [linkedComment.parent?.id, linkedComment.parent?.parent?.id].filter((id): id is string => Boolean(id))
+    : [];
+  const ancestorsVisible = linkedAncestorIds.length === 0
+    || (await prisma.blogComment.count({ where: { ...commentVisibilityWhere, id: { in: linkedAncestorIds } } }))
+      === linkedAncestorIds.length;
+  const targetComment = ancestorsVisible ? linkedComment : null;
   // Top-level comment the target sits under (itself when it is top level).
   const targetRoot = targetComment
     ? targetComment.parent?.parent ?? targetComment.parent ?? targetComment
