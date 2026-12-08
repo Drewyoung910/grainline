@@ -37,7 +37,8 @@ export default function CommissionPostButton({
   // Browser Back while the dialog holds a draft asks first, like closing it.
   const { armHistoryGuard, disarmHistoryGuard, releaseHistoryGuard } = useUnsavedChangesGuard({
     enabled: open,
-    isDirty: () => dirtyRef.current && !submittingRef.current,
+    // While posting, leaving still asks: the result would be lost from view.
+    isDirty: () => dirtyRef.current || submittingRef.current,
     message: DISCARD_PROMPT,
     onDiscard: () => { dirtyRef.current = false; },
   });

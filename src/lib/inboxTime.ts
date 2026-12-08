@@ -7,7 +7,7 @@ export function dayKey(date: Date, timeZone: string | undefined) {
 
 // Whole calendar days between two dates in the zone, so a daylight-saving
 // change (a 23- or 25-hour day) can't shift "Yesterday".
-function calendarDaysBetween(earlier: Date, later: Date, timeZone: string | undefined) {
+export function calendarDaysBetween(earlier: Date, later: Date, timeZone: string | undefined) {
   const toDayNumber = (date: Date) => Date.parse(`${dayKey(date, timeZone)}T00:00:00Z`) / 86_400_000;
   return Math.round(toDayNumber(later) - toDayNumber(earlier));
 }

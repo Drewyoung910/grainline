@@ -75,6 +75,13 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       geoRequestRef.current += 1;
     };
   }, [geoSearchKey]);
+  // Closing the sheet discards its draft, so a late answer must not fill the
+  // next one.
+  React.useEffect(() => {
+    if (mobileOpen) return;
+    geoRequestRef.current += 1;
+    setLocating(false);
+  }, [mobileOpen]);
 
   function detectLocation() {
     setGeoError(null);

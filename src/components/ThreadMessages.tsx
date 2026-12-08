@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { calendarDaysBetween } from "@/lib/inboxTime";
 import Link from "next/link";
 import { MessageCircle, CustomWork } from "@/components/icons";
 import { avatarInitials } from "@/lib/avatarInitials";
@@ -65,7 +66,8 @@ function formatDayLabel(value: string | Date, timeZone: string | undefined): str
   const key = dayKey(date, timeZone);
   const now = new Date();
   if (key === dayKey(now, timeZone)) return "Today";
-  if (key === dayKey(new Date(now.getTime() - 86_400_000), timeZone)) return "Yesterday";
+  // Whole calendar days, so a daylight-saving day can't shift "Yesterday".
+  if (calendarDaysBetween(date, now, timeZone) === 1) return "Yesterday";
   const sameYear = date.toLocaleDateString("en-US", { year: "numeric", timeZone }) === now.toLocaleDateString("en-US", { year: "numeric", timeZone });
   return date.toLocaleDateString("en-US", sameYear
     ? { weekday: "short", month: "short", day: "numeric", timeZone }
