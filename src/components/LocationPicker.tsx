@@ -7,6 +7,7 @@ import MapFallback from "@/components/MapFallback";
 import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { sellerLocationPoint } from "@/lib/sellerShopSettingsInput";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 
 const DEFAULT_MAP_CENTER: [number, number] = [30.2672, -97.7431];
 
@@ -45,6 +46,7 @@ export default function LocationPicker({
   const [mapUnavailable, setMapUnavailable] = useState(false);
   const meters = miles > 0 ? Math.round(miles * 1609.34) : 0;
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [mapVersion, setMapVersion] = useState(0);
@@ -104,6 +106,7 @@ export default function LocationPicker({
       const lngLat = marker.getLngLat();
       setPos([lngLat.lat, lngLat.lng]);
       onLocationChangeRef.current?.(lngLat.lat, lngLat.lng);
+      notifyFormDraftChange(rootRef.current);
       map.panTo([lngLat.lng, lngLat.lat]);
     });
 
@@ -112,6 +115,7 @@ export default function LocationPicker({
       marker.setLngLat([lng, lat]);
       setPos([lat, lng]);
       onLocationChangeRef.current?.(lat, lng);
+      notifyFormDraftChange(rootRef.current);
       map.panTo([lng, lat]);
     });
 
@@ -183,11 +187,12 @@ export default function LocationPicker({
   }, [meters, pos, mapVersion]);
 
   return (
-    <div className="space-y-2">
+    <div ref={rootRef} className="space-y-2">
       <SellerLocationSearch
         onSelect={(location) => {
           setPos([location.lat, location.lng]);
           onLocationChange?.(location.lat, location.lng);
+          notifyFormDraftChange(rootRef.current);
           if (mapRef.current) mapRef.current.panTo([location.lng, location.lat]);
           if (markerRef.current) markerRef.current.setLngLat([location.lng, location.lat]);
         }}

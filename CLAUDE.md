@@ -3068,17 +3068,22 @@ future agents must preserve:
   one (browsers may skip script-added entries on a later toolbar Back).
   `ActionForm` no longer exempts links inside its own form.
 - **Programmatic draft edits**: widgets that change a form without a native
-  input event (photo/gallery/cover buttons, listing type, rich-text toolbar)
+  input event (photo/gallery/cover buttons, listing type, rich-text toolbar,
+  variant/tag buttons, map click/drag and location search selection)
   call `notifyFormDraftChange()` from `src/lib/formDraftChange.ts`. A failed
   `ActionForm` save restores the latest edited draft, not the older
   submitted snapshot, when the person kept editing while it was pending.
+  A successful save also preserves newer plain-field edits, without replacing
+  fresh server-owned hidden revision values. Initialization is not a user edit.
 - **No nested forms** inside `ActionForm` (the rich-text link editor is a
   `role="group"` with button handlers).
 - **Linked blog comments** (`?comment=`): every ancestor must pass the same
   visibility filter as the discussion before it is reinserted.
 - **Checkout success groups** only sessions Stripe confirms share the
   primary session's buyer and `checkoutGroupId`; a session Stripe can't be
-  asked about stays in. Partial receipts keep `ProcessingRefresh` mounted.
+  asked about stays in retry state, never in paid counts or totals. Confirmed
+  foreign sessions are excluded. Partial/unconfirmed receipts keep the bounded
+  `ProcessingRefresh` mounted and preserve the group through sign-in.
 - **Server actions report outcomes**: Mark all read, featured listings, FAQ
   delete, avatar removal and Feature Maker return `{ ok | applied }`; never
   broadcast or toast success on a refused, write-free path. Set featured

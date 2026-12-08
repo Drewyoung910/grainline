@@ -3,6 +3,7 @@
 
 import * as React from "react";
 import { normalizeTag } from "@/lib/tags";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 
 export default function TagsInput({
   name = "tagsJson",
@@ -19,15 +20,17 @@ export default function TagsInput({
     Array.isArray(initial) ? [...initial] : []
   );
   const [value, setValue] = React.useState("");
+  const rootRef = React.useRef<HTMLDivElement>(null);
 
   const addTag = (raw: string) => {
     const t = normalizeTag(raw);
-    if (!t) return;
+    if (!t || tags.includes(t) || tags.length >= max) return;
     setTags((prev) => {
       if (prev.includes(t)) return prev;
       if (prev.length >= max) return prev;
       return [...prev, t];
     });
+    notifyFormDraftChange(rootRef.current);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -49,6 +52,7 @@ export default function TagsInput({
 
   const remove = (t: string) => {
     setTags((prev) => prev.filter((x) => x !== t));
+    notifyFormDraftChange(rootRef.current);
   };
 
   // Pasting a comma-, semicolon- or line-separated list adds each item as a
@@ -74,10 +78,13 @@ export default function TagsInput({
       return Array.from(set);
     });
     setValue(draft.trimStart());
+    if ((parts.some((part) => !tags.includes(part)) && tags.length < max) || draft.trimStart() !== value) {
+      notifyFormDraftChange(rootRef.current);
+    }
   };
 
   return (
-    <div className="rounded-md border border-neutral-200 bg-white px-2 py-2 focus-within:ring-2 focus-within:ring-neutral-300 transition-shadow">
+    <div ref={rootRef} className="rounded-md border border-neutral-200 bg-white px-2 py-2 focus-within:ring-2 focus-within:ring-neutral-300 transition-shadow">
       <div className="flex flex-wrap items-center gap-2">
         {tags.map((t) => (
           <span

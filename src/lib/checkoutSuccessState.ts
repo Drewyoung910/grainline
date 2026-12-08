@@ -33,3 +33,16 @@ export function checkoutSuccessParams(params: {
     sessionIds: Array.isArray(rawSessionIds) ? rawSessionIds.join(",") : rawSessionIds,
   };
 }
+
+export type CheckoutSessionGroupCheck = { id: string; status: "same" | "foreign" | "unknown" };
+
+// Splits the extra sessions from a success link. Only sessions Stripe
+// confirmed as this buyer's same checkout are read into the paid receipt;
+// unknown ones (Stripe couldn't be asked) are shown as still confirming and
+// never add an order to the total; confirmed-foreign ones are dropped.
+export function checkoutReceiptSessionGroups(primarySessionId: string, checked: CheckoutSessionGroupCheck[]) {
+  return {
+    sessionIds: [primarySessionId, ...checked.filter((entry) => entry.status === "same").map((entry) => entry.id)],
+    unconfirmedCount: checked.filter((entry) => entry.status === "unknown").length,
+  };
+}

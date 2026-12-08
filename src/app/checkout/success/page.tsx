@@ -7,7 +7,7 @@ import LocalDate from "@/components/LocalDate";
 import CartCountRefresh from "./CartCountRefresh";
 import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
-import { CHECKOUT_SUCCESS_SESSION_LIMIT, checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
+import { CHECKOUT_SUCCESS_SESSION_LIMIT, checkoutReceiptSessionGroups, checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents as calculateOrderTotalCents } from "@/lib/orderTotals";
@@ -152,25 +152,25 @@ export default async function CheckoutSuccessPage({
   // Without this, a hand-built link could group unrelated past orders into
   // one "N orders paid" total.
   const primaryGroupId = sessionMetadata.checkoutGroupId ?? null;
-  // A session Stripe can't be asked about right now stays in: only a session
-  // confirmed to belong elsewhere is dropped. The receipt read below still
-  // returns only this buyer's own paid orders.
-  const sessionIds = others.length > 0 && primaryGroupId
-    ? [
-        sessionId,
-        ...(await Promise.all(
-          others.slice(0, CHECKOUT_SUCCESS_SESSION_LIMIT - 1).map(async (id) => {
-            try {
-              const other = await stripe.checkout.sessions.retrieve(id);
-              const metadata = (other.metadata ?? {}) as Record<string, string | undefined>;
-              return metadata.buyerId === me.id && metadata.checkoutGroupId === primaryGroupId ? id : null;
-            } catch {
-              return id;
-            }
-          }),
-        )).filter((id): id is string => id !== null),
-      ]
-    : [sessionId];
+  // Three outcomes per extra session: confirmed same checkout (its order
+  // counts in this receipt), confirmed elsewhere (dropped), or unknown
+  // because Stripe couldn't be asked. Unknown sessions never add an order to
+  // the paid total (the receipt read only knows the buyer, not the group);
+  // they show as still confirming, and the page keeps checking.
+  const checked = others.length > 0 && primaryGroupId
+    ? await Promise.all(
+        others.slice(0, CHECKOUT_SUCCESS_SESSION_LIMIT - 1).map(async (id) => {
+          try {
+            const other = await stripe.checkout.sessions.retrieve(id);
+            const metadata = (other.metadata ?? {}) as Record<string, string | undefined>;
+            return { id, status: metadata.buyerId === me.id && metadata.checkoutGroupId === primaryGroupId ? "same" : "foreign" } as const;
+          } catch {
+            return { id, status: "unknown" } as const;
+          }
+        }),
+      )
+    : [];
+  const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(sessionId, checked);
 
   // A cart checkout with several makers reads the whole group; a single
   // checkout reads its one session.
@@ -189,7 +189,7 @@ export default async function CheckoutSuccessPage({
     requestedOrders = await readRequestedReceipts();
   }
 
-  if (sessionIds.length > 1) {
+  if (sessionIds.length > 1 || unconfirmedCount > 0) {
     const orders = requestedOrders;
 
     if (orders.length > 0) {
@@ -212,11 +212,12 @@ export default async function CheckoutSuccessPage({
             </p>
           </header>
 
-          {pendingCount > 0 && (
+          {(pendingCount > 0 || unconfirmedCount > 0) && (
             <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
               {/* Keeps looking while the rest are recorded. */}
               <ProcessingRefresh />
-              {pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being processed and will appear here shortly.{" "}
+              {pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being processed and will appear here shortly.</p>}
+              {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet. We’re checking again; only confirmed receipts are included in the total above.</p>}
               <Link href="/dashboard/orders" className="underline underline-offset-4">See your orders</Link>
             </div>
           )}
@@ -268,7 +269,7 @@ export default async function CheckoutSuccessPage({
       );
     }
 
-    return <PaymentProcessing orderCount={sessionIds.length + truncatedCount} />;
+    return <PaymentProcessing orderCount={sessionIds.length + unconfirmedCount + truncatedCount} />;
   }
 
   const order = requestedOrders[0] ?? null;

@@ -4,7 +4,7 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { emitToast } from "@/components/Toast";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
-import { FORM_DRAFT_CHANGE_EVENT } from "@/lib/formDraftChange";
+import { FORM_DRAFT_CHANGE_EVENT, namesEditedSinceSubmit } from "@/lib/formDraftChange";
 
 export function SubmitButton({
   children,
@@ -95,10 +95,10 @@ export default function ActionForm({
   }, []);
   const errorRef = useRef<HTMLDivElement>(null);
   const lastSubmissionRef = useRef<Array<[string, FormDataEntryValue]> | null>(null);
-  // Edits made after the last submit. A failed save must not overwrite them
+  // Edits made after the last submit. A completed save must not overwrite them
   // with the older submitted values.
   const editedSinceSubmitRef = useRef(false);
-  // The draft as it stood after the latest edit. A failed save resets the
+  // The draft as it stood after the latest edit. React resets the
   // form's plain fields, so this (not the older submitted values) is what
   // comes back when the person kept editing while it was saving.
   const latestDraftRef = useRef<Array<[string, FormDataEntryValue]> | null>(null);
@@ -134,6 +134,17 @@ export default function ActionForm({
   useEffect(() => {
     if (state?.ok) {
       if (!editedSinceSubmitRef.current) dirtyRef.current = false;
+      // A save resets the form's plain fields to their saved values. Bring
+      // back what the person typed while it was saving, but only fields they
+      // changed after submitting, and never hidden fields: those can carry
+      // fresh values from the server that a stale copy must not replace.
+      if (editedSinceSubmitRef.current && latestDraftRef.current && lastSubmissionRef.current && formRef.current) {
+        const changedNames = namesEditedSinceSubmit(lastSubmissionRef.current, latestDraftRef.current);
+        if (changedNames.size > 0) {
+          restoreFormValues(formRef.current, latestDraftRef.current, (field) =>
+            changedNames.has(field.name) && !(field instanceof HTMLInputElement && field.type === "hidden"));
+        }
+      }
       const formId = formRef.current?.id || id || null;
       document.dispatchEvent(new CustomEvent("actionform:ok", {
         detail: { formId },
@@ -228,7 +239,11 @@ export default function ActionForm({
   );
 }
 
-function restoreFormValues(form: HTMLFormElement, entries: Array<[string, FormDataEntryValue]>) {
+function restoreFormValues(
+  form: HTMLFormElement,
+  entries: Array<[string, FormDataEntryValue]>,
+  include: (field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) => boolean = () => true,
+) {
   const valuesByName = new Map<string, FormDataEntryValue[]>();
   for (const [name, value] of entries) {
     const values = valuesByName.get(name) ?? [];
@@ -242,6 +257,7 @@ function restoreFormValues(form: HTMLFormElement, entries: Array<[string, FormDa
   // Repeated names, such as the gallery's hidden fields, restore by position.
   const positionByName = new Map<string, number>();
   fields.forEach((field) => {
+    if (!include(field)) return;
     const values = valuesByName.get(field.name);
     if (field instanceof HTMLInputElement && (field.type === "checkbox" || field.type === "radio")) {
       field.checked = values?.some((value) => String(value) === (field.value || "on")) ?? false;

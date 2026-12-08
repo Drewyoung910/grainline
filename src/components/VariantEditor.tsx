@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useCallback, useId } from "react";
+import { useState, useCallback, useId, useRef } from "react";
+import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import {
   isVariantPriceDraftInvalid,
   optionPriceCents,
@@ -26,17 +27,25 @@ export default function VariantEditor({
   const baseId = useId();
   const isMadeToOrder = listingType === "MADE_TO_ORDER";
 
+  // Adding or removing groups and options happens through buttons, not form
+  // fields, so tell the form its draft changed (it warns before leaving and
+  // keeps the edit if a save fails).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const draftChanged = useCallback(() => notifyFormDraftChange(rootRef.current), []);
+
   const addGroup = useCallback(() => {
     if (groups.length >= MAX_GROUPS) return;
     setGroups((prev) => [
       ...prev,
       { name: "", options: [{ label: "", priceAdjustCents: 0, inStock: true }] },
     ]);
-  }, [groups.length]);
+    draftChanged();
+  }, [groups.length, draftChanged]);
 
   const removeGroup = useCallback((gi: number) => {
     setGroups((prev) => prev.filter((_, i) => i !== gi));
-  }, []);
+    draftChanged();
+  }, [draftChanged]);
 
   const updateGroupName = useCallback((gi: number, name: string) => {
     setGroups((prev) =>
@@ -52,7 +61,8 @@ export default function VariantEditor({
           : g
       )
     );
-  }, []);
+    draftChanged();
+  }, [draftChanged]);
 
   const removeOption = useCallback((gi: number, oi: number) => {
     setGroups((prev) =>
@@ -60,7 +70,8 @@ export default function VariantEditor({
         i === gi ? { ...g, options: g.options.filter((_, j) => j !== oi) } : g
       )
     );
-  }, []);
+    draftChanged();
+  }, [draftChanged]);
 
   const updateOption = useCallback(
     (gi: number, oi: number, field: keyof VariantOptionData, value: string | number | boolean) => {
@@ -97,7 +108,7 @@ export default function VariantEditor({
   }
 
   return (
-    <div className="space-y-4">
+    <div ref={rootRef} className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-medium text-neutral-700">Variants</h3>
