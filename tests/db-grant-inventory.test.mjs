@@ -1278,8 +1278,11 @@ describe("database grant inventory guardrails", () => {
     const userClerkLifecycleAudited = source(
       "scripts/audit-runtime-db-grants.mjs",
     ).includes('"UserClerkLifecycleSync"');
+    const privateMessageAttachmentsAudited = source(
+      "scripts/audit-runtime-db-grants.mjs",
+    ).includes('"MessageAttachment"');
     assert.deepEqual(RUNTIME_PRIVATE_TABLES, [
-      "MessageAttachment",
+      ...(privateMessageAttachmentsAudited ? ["MessageAttachment"] : []),
       "CaseResolutionClaim",
       "CaseStripeDisputeApplication",
       "CaseSellerRefundApplication",
@@ -1299,7 +1302,7 @@ describe("database grant inventory guardrails", () => {
       ...(userClerkLifecycleAudited ? ["UserClerkLifecycleSync"] : []),
     ]);
     assert.deepEqual(POLICYLESS_SERVICE_RLS_TABLES, [
-      "MessageAttachment",
+      ...(privateMessageAttachmentsAudited ? ["MessageAttachment"] : []),
       "CaseResolutionClaim",
       "CaseStripeDisputeApplication",
       "CaseSellerRefundApplication",
@@ -1855,7 +1858,7 @@ describe("database grant inventory guardrails", () => {
     assert.deepEqual(
       policylessServiceRlsTableNames(directUploadActivationInventory),
       [
-        "MessageAttachment",
+        ...(privateMessageAttachmentsAudited ? ["MessageAttachment"] : []),
         "CaseResolutionClaim",
         "CaseStripeDisputeApplication",
         "CaseSellerRefundApplication",
@@ -1875,7 +1878,7 @@ describe("database grant inventory guardrails", () => {
     assert.deepEqual(
       policylessServiceRlsTableNames(caseActivationInventory),
       [
-        "MessageAttachment",
+        ...(privateMessageAttachmentsAudited ? ["MessageAttachment"] : []),
         "CaseResolutionClaim",
         "CaseStripeDisputeApplication",
         "CaseSellerRefundApplication",
@@ -4910,7 +4913,7 @@ describe("database grant inventory guardrails", () => {
       (disputeRecoveryMigrationPresent ? 70 : 69)
         + (orderSellerPayoutSchemaPresent ? 2 : 0)
         + (userClerkLifecycleSchemaPresent ? 1 : 0)
-        + Number(privateMessageAttachmentsPrepared),
+        + Number(inventory.tables.includes("MessageAttachment")),
     );
     assert.equal(
       inventory.enums.length,
@@ -8028,6 +8031,9 @@ describe("database grant inventory guardrails", () => {
     assert.doesNotMatch(provision, /GRANT\s+[^;]*ON\s+ALL\s+SEQUENCES\s+IN\s+SCHEMA\s+public\s+TO/i);
 
     const runtimePrivateTablesForProvision = new Set(RUNTIME_PRIVATE_TABLES);
+    // Historical auditors predate this at-birth private child; it must never
+    // become a direct runtime grant simply because the current schema sees it.
+    runtimePrivateTablesForProvision.add("MessageAttachment");
     if (!sellerProfilePublicProvisioningPresent) {
       runtimePrivateTablesForProvision.add("SellerExactMapConsentEvent");
     }

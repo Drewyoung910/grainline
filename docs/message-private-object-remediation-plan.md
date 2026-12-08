@@ -70,6 +70,21 @@ exact-head checks remain required after this correction. Focused service/referen
 grant-inventory, matrix and activation-catalog verification passes82 tests with
 one pre-existing conditional skip; `git diff --check` passes.
 
+The successor run48188881475 passed those source assertions and both database
+proofs, then its accumulated-User staging behavior test failed because the
+historical-auditor wrapper still pinned the pre-attachment current schema blob.
+The focused staging test reproduced that failure. Its entry/exit pins now name
+the exact candidate schema4046ad7366a52db084d17988ca790b336ba30035; the
+historical schema/staff-script pins, scope and restoration trap are unchanged.
+No current schema, SQL or Production authority is changed by this CI repair.
+The full local staging fixture also now exercises the private migration's actual
+hold/restore steps and verifies its bytes are preserved. Its nested grant tests
+distinguish the byte-pinned historical auditor from the current private-child
+catalog, while still excluding the child from direct runtime provisioning.
+The three focused staging/workflow/grant files pass82 tests with one conditional
+skip. PR808 is merged as2989f1e18879e931bdf6e59b580ba33ea0527215; its
+exact-main push checks remain pending. The protected migration has not run.
+
 Release remains no-go until full applicable checks/build, non-public bucket/credential evidence and
 authenticated private upload/send/read/export/deletion smoke are accepted.
 First complete the separately authorized message-email repair: PR#808's narrow
