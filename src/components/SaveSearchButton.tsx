@@ -4,6 +4,8 @@ import { useSearchParams } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { parseMoneyInputToCents } from "@/lib/money";
+import { browsePriceRangeError } from "@/lib/browsePriceInput";
+import { parseBoundedDecimalParam } from "@/lib/queryParams";
 import { normalizeListingAvailability } from "@/lib/listingAvailabilityFilter";
 
 export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
@@ -27,6 +29,27 @@ export default function SaveSearchButton({ signedIn }: { signedIn: boolean }) {
     if (!signedIn) {
       window.location.href = signInPathForRedirect(window.location.pathname + window.location.search);
       return;
+    }
+    const minPrice = searchParams.get("min") ?? "";
+    const maxPrice = searchParams.get("max") ?? "";
+    const priceError = browsePriceRangeError(minPrice, maxPrice);
+    if (priceError) {
+      toast(priceError, "error");
+      return;
+    }
+    // Linked URLs can contain values the normal controls never emit. Do not
+    // silently omit a price or round a decimal into a different saved search.
+    if ([minPrice, maxPrice].some(value => value !== "" && parseMoneyInputToCents(value) === null)) {
+      toast("Apply valid price filters before saving this search.", "error");
+      return;
+    }
+    for (const [key, max, label] of [["rating", 5, "rating"], ["radius", 500, "distance"]] as const) {
+      const value = searchParams.get(key);
+      const parsed = parseBoundedDecimalParam(value, 1, max);
+      if (value && (parsed === null || !Number.isInteger(parsed))) {
+        toast(`Choose a whole-number ${label} from 1 to ${max} before saving this search.`, "error");
+        return;
+      }
     }
     setState("saving");
     const savedSearchKey = searchKey;

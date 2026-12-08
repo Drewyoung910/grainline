@@ -157,6 +157,12 @@ the original PR #804 implementation inventory as closure of those reports.
   controls and real local Next acceptance support the fix in an 88-check batch;
   no saved-search API/database/payload or automatic-write-retry change. This is
   not closure of P21's separate price/decimal-filter normalization contract.
+  P21 item4 now has a scoped submission correction: desktop/mobile price bounds
+  and ordering plus explicit saved-search compatibility feedback, verified by a
+  146-check focused batch. Arbitrary legacy Browse URLs still retain the server's
+  price clamp/decimal semantics. Closure requires visible URL, executed criteria
+  and saved representation to agree without silently changing the user's filter;
+  client validation alone is not full-domain or database-release acceptance.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

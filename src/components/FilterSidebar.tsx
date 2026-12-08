@@ -11,7 +11,7 @@ import { normalizeTags } from "@/lib/tags";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import SegmentedControl from "@/components/SegmentedControl";
 import { ChevronDown } from "@/components/icons";
-import { cleanBrowsePriceInput } from "@/lib/browsePriceInput";
+import { browsePriceRangeError, cleanBrowsePriceInput } from "@/lib/browsePriceInput";
 import { isPlainClick } from "@/lib/photoMotion";
 import { useBreakpointChange } from "@/hooks/useBreakpointChange";
 import { useBrowsePendingQuery } from "@/components/BrowsePendingQuery";
@@ -128,12 +128,15 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   }, [requestedMin, requestedMax]);
   const pendingMin = cleanBrowsePriceInput(minInput);
   const pendingMax = cleanBrowsePriceInput(maxInput);
+  const pendingPriceError = browsePriceRangeError(minInput, maxInput);
 
   function hrefWith(changes: Record<string, string | null>, baseQuery = pendingQuery) {
     const params = new URLSearchParams(baseQuery);
     const price: Record<string, string | null> = {};
-    if (minEdited && pendingMin !== null) price.min = pendingMin;
-    if (maxEdited && pendingMax !== null) price.max = pendingMax;
+    if (!pendingPriceError) {
+      if (minEdited && pendingMin !== null) price.min = pendingMin;
+      if (maxEdited && pendingMax !== null) price.max = pendingMax;
+    }
     for (const [key, value] of Object.entries({ ...price, ...changes })) {
       if (value === null || value === "") params.delete(key);
       else params.set(key, value);
@@ -156,6 +159,9 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   }
 
   function go(href: string) {
+    if ((minEditedRef.current || maxEditedRef.current) && pendingPriceError) {
+      setPriceError(pendingPriceError);
+    }
     navigateQuery(href.split("?")[1] ?? "", { scroll: false });
     scrollResultsToTop();
   }
@@ -254,8 +260,8 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   // Price applies only on Enter or Go. Blur used to move the page underneath
   // the visitor's next click and applied half-typed values on tab switches.
   const applyPrice = () => {
-    if (pendingMin === null || pendingMax === null) {
-      setPriceError("Enter a price like 50 or 49.99.");
+    if (pendingPriceError || pendingMin === null || pendingMax === null) {
+      setPriceError(pendingPriceError);
       return;
     }
     setPriceError(null);
@@ -484,9 +490,10 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
                 minEditedRef.current = true;
                 setMinEdited(true);
                 setMinInput(event.target.value);
+                setPriceError(null);
               }}
               placeholder="$ Min"
-              aria-invalid={pendingMin === null || undefined}
+              aria-invalid={Boolean(priceError) || pendingMin === null || undefined}
               aria-describedby={priceError ? `${baseId}-price-error` : undefined}
               className="h-10 w-full min-w-0 rounded-md border border-stone-300 bg-white px-2 text-sm"
             />
@@ -503,9 +510,10 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
                 maxEditedRef.current = true;
                 setMaxEdited(true);
                 setMaxInput(event.target.value);
+                setPriceError(null);
               }}
               placeholder="$ Max"
-              aria-invalid={pendingMax === null || undefined}
+              aria-invalid={Boolean(priceError) || pendingMax === null || undefined}
               aria-describedby={priceError ? `${baseId}-price-error` : undefined}
               className="h-10 w-full min-w-0 rounded-md border border-stone-300 bg-white px-2 text-sm"
             />

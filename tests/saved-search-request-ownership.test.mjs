@@ -52,6 +52,10 @@ function fixture(t, initial = "q=oak", signedIn = true) {
     "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
     "@/lib/internalReturnUrl": loadWithStubs(source("src/lib/internalReturnUrl.ts")),
     "@/lib/money": loadWithStubs(source("src/lib/money.ts")),
+    "@/lib/queryParams": loadWithStubs(source("src/lib/queryParams.ts")),
+    "@/lib/browsePriceInput": loadWithStubs("src/lib/browsePriceInput.ts", {
+      "@/lib/listingPrice": loadWithStubs("src/lib/listingPrice.ts"),
+    }),
     "@/lib/listingAvailabilityFilter": loadWithStubs(source("src/lib/listingAvailabilityFilter.ts")),
   }).default;
   function render() {
@@ -83,6 +87,33 @@ function fixture(t, initial = "q=oak", signedIn = true) {
 }
 const ok = () => ({ ok: true, status: 200 });
 const failure = message => ({ ok: false, status: 400, json: async () => ({ error: message }) });
+
+for (const [query, expected] of [
+  ["min=100000.01", "Prices cannot exceed $100,000."],
+  ["max=200000", "Prices cannot exceed $100,000."],
+  ["min=500&max=100", "Minimum price cannot exceed maximum price."],
+  ["min=1.234", "Enter a price like $1,250 or 49.99."],
+  ["min=%241250", "Apply valid price filters before saving this search."],
+  ["rating=4.5", "Choose a whole-number rating from 1 to 5 before saving this search."],
+  ["rating=6", "Choose a whole-number rating from 1 to 5 before saving this search."],
+  ["radius=25.5", "Choose a whole-number distance from 1 to 500 before saving this search."],
+  ["radius=501", "Choose a whole-number distance from 1 to 500 before saving this search."],
+  ["rating=1e0", "Choose a whole-number rating from 1 to 5 before saving this search."],
+  ["radius=0x19", "Choose a whole-number distance from 1 to 500 before saving this search."],
+]) {
+  test(`filter limits: save rejects ${query} with actionable feedback before making a request`, async t => {
+    const f = fixture(t, `q=oak&${query}`);
+    // Do not await a bad predecessor's deliberately unanswered POST.
+    f.click(); await flush();
+    assert.equal(f.requests.length, 0); assert.equal(f.state(), "idle");
+    assert.deepEqual(f.toasts, [[expected, "error"]]);
+    f.navigate("q=oak&min=0&max=100000&rating=5&radius=500&lat=30&lng=-97");
+    const retry = f.click(); const body = JSON.parse(f.requests[0].options.body);
+    assert.equal(body.minPrice, 0); assert.equal(body.maxPrice, 10000000);
+    assert.equal(body.minRating, 5); assert.equal(body.radiusMiles, 500);
+    f.requests[0].resolve(ok()); await retry; f.render(); assert.equal(f.state(), "saved");
+  });
+}
 
 test("a current successful save retains its payload and saved feedback", async t => {
   const f = fixture(t, "q=oak&category=FURNITURE&type=IN_STOCK&ships=14&rating=4&lat=30&lng=-97&radius=25&sort=popular&min=12.50&max=500&tag=oak&tag=desk&page=3&view=list");

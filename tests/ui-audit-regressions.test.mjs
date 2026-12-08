@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as listingPrice from "../src/lib/listingPrice.ts";
 
 const { parseSmartSearch } = await import("../src/lib/smartSearch.ts");
-const { cleanBrowsePriceInput } = await import("../src/lib/browsePriceInput.ts");
+const { cleanBrowsePriceInput } = loadWithStubs("src/lib/browsePriceInput.ts", { "@/lib/listingPrice": listingPrice });
 const { formatSnippet } = await import("../src/lib/messageSnippet.ts");
 const { orderRefundedAway, workshopAttentionRows } = await import("../src/lib/workshopQueue.ts");
 const { workshopNavGroups, accountNavGroups } = await import("../src/lib/workspaceNav.ts");

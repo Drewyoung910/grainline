@@ -3,10 +3,12 @@ import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as categories from "../src/lib/categories.ts";
 import * as tags from "../src/lib/tags.ts";
-import * as prices from "../src/lib/browsePriceInput.ts";
+import * as listingPrice from "../src/lib/listingPrice.ts";
 import * as sorts from "../src/lib/browseSortOptions.ts";
 import * as availability from "../src/lib/listingAvailabilityFilter.ts";
 import * as pendingQueries from "../src/lib/browsePendingQuery.ts";
+
+const prices = loadWithStubs("src/lib/browsePriceInput.ts", { "@/lib/listingPrice": listingPrice });
 
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
 function nodes(tree) {
@@ -166,6 +168,62 @@ function fixture(t, { mobile = false, query = "" } = {}) {
 }
 
 function params(href) { return new URL(href, "https://fixture.invalid").searchParams; }
+
+for (const mobile of [false, true]) {
+  for (const [min, max, expected] of [
+    ["100000.01", "", "Prices cannot exceed $100,000."],
+    ["", "$200,000", "Prices cannot exceed $100,000."],
+    ["500", "100", "Minimum price cannot exceed maximum price."],
+  ]) {
+    test(`filter limits: ${mobile ? "mobile" : "desktop"} refuses ${min || "open"}–${max || "open"} without navigating`, t => {
+      const f = fixture(t, { mobile, query: "q=desk&view=list" });
+      if (mobile) { f.click("Filters"); f.submitMobile(min, max); }
+      else { f.price("min", min); f.price("max", max); f.submitDesktop(); }
+      assert.equal(f.navigations.length, 0); assert.deepEqual(f.alerts(), [expected]);
+      for (const name of ["min", "max"]) {
+        assert.equal(f.input(name).props["aria-invalid"], true);
+        assert.ok(f.all().some(node => node.props?.role === "alert" && node.props.id === f.input(name).props["aria-describedby"]));
+      }
+      if (mobile) f.submitMobile("$1,250", "100,000");
+      else { f.price("min", "$1,250"); f.price("max", "100,000"); f.submitDesktop(); }
+      const submitted = params(f.navigations.at(-1)[0]);
+      assert.equal(submitted.get("min"), "1250"); assert.equal(submitted.get("max"), "100000");
+      assert.deepEqual(f.alerts(), []);
+    });
+  }
+}
+
+test("filter limits: an invalid desktop price draft cannot piggyback or block another valid filter", t => {
+  const f = fixture(t, { query: "q=desk&min=10&max=200&tag=walnut" });
+  f.price("min", "500"); f.click("oak");
+  assert.equal(f.navigations.length, 1);
+  assert.equal(params(f.navigations[0][0]).get("min"), "10");
+  assert.equal(params(f.navigations[0][0]).get("max"), "200");
+  assert.deepEqual(params(f.navigations[0][0]).getAll("tag"), ["walnut", "oak"]);
+  assert.deepEqual(f.alerts(), ["Minimum price cannot exceed maximum price."]);
+  assert.equal(f.input("min").props.value, "500");
+  f.price("min", "50"); f.submitDesktop();
+  const submitted = params(f.navigations.at(-1)[0]);
+  assert.equal(submitted.get("min"), "50"); assert.equal(submitted.get("max"), "200");
+  assert.deepEqual(submitted.getAll("tag"), ["walnut", "oak"]);
+});
+
+test("filter limits: blank, zero and exact-boundary prices remain valid", () => {
+  for (const pair of [["", ""], ["0", ""], [".50", "$1,250"], ["100000", "100000"]]) {
+    assert.equal(prices.browsePriceRangeError(...pair), null);
+  }
+  assert.match(prices.browsePriceRangeError("9".repeat(400), ""), /\$100,000/);
+  assert.match(prices.browsePriceRangeError("1.234", ""), /Enter a price/);
+});
+
+test("filter limits: Reset still discards an invalid desktop draft immediately", t => {
+  const f = fixture(t, { query: "q=desk&tag=oak&min=10" });
+  f.price("min", "200000"); f.submitDesktop(); assert.equal(f.alerts().length, 1);
+  f.click("Reset filters"); assert.equal(f.navigations.at(-1)[0], "/browse?q=desk");
+  assert.equal(f.input("min").props.value, ""); assert.deepEqual(f.alerts(), []);
+  f.click("walnut"); const submitted = params(f.navigations.at(-1)[0]);
+  assert.deepEqual(submitted.getAll("tag"), ["walnut"]); assert.equal(submitted.has("min"), false);
+});
 
 test("mobile reopening retires the previous discarded price error", t => {
   const f = fixture(t, { mobile: true }); f.click("Filters"); f.submitMobile("abc");

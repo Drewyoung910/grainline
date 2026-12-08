@@ -1013,3 +1013,52 @@ Historical sort normalization is already corrected by Browse's canonical
 redirect; no redundant sort fix. P21's separate price/decimal-filter contract,
 physical Safari, message release/private attachments and real checkout remain
 outside this patch. Same draft807 and its own final-head release gates; not live.
+
+## Browse filter validation — scoped candidate correction
+
+P21 item4's submission failures are corrected without widening the saved-search
+schema or silently changing a filter. Desktop Go/Enter and mobile Apply use one
+range validator with the existing listing-price maximum ($100,000). Invalid
+syntax, over-limit values and minimum-over-maximum retain the draft and show
+specific errors associated with both inputs. Blank/zero/open-ended ranges,
+familiar currency punctuation and the exact maximum remain supported.
+
+An invalid desktop draft cannot piggyback into category/tag/availability links.
+Those independent choices still work with the last applied price while the
+draft and error stay visible. Reset still discards the draft immediately. This
+avoids blocking an optimistic selector without actually navigating it.
+
+Save Search validates before its POST: the same price bounds/order, actual
+plain-decimal URL prices, and whole-number rating/distance limits supported by
+the current schema. Unsupported linked values get corrective feedback, not a
+generic API refusal or rounding into a different search. The existing Browse
+decimal parser rejects exponent/hex forms consistently; current valid payloads,
+auth recovery, retry and request ownership are unchanged. Server validation is
+still authoritative; this is not a new security boundary.
+
+Final current-main controls: **18 expected assertion failures and 3 positive
+passes in 21 cases**. Final affected batch: **146/146 checks across seven files**,
+about1.78seconds; TypeScript, changed-file ESLint and diff checks pass. Actual
+component/handler/effect and serializer execution uses explicit React, Next,
+form-data and HTTP ports. Not native-browser or saved-row persistence evidence.
+Earlier totals overlap. No full test/build/CI/database chain or new dependency.
+
+End audit preserved immediate Reset (using its synchronous edit refs), input
+error associations, valid corrections and independent filters. The temporary
+"block all filter navigation" approach was removed before commit because it
+could leave optimistic controls out of sync. This is one existing filter
+compatibility class, not eighteen new bugs.
+
+Ignored final evidence:
+
+- `.local-proofs/browse-filter-limits-main-final-negative.tap`, SHA-256
+  `da9d7138c1465e6e6cc8253871fbe6830c30fab8031b0e45955a333d1d2ae622`.
+- `.local-proofs/browse-filter-limits-final.tap`, SHA-256
+  `9e6a3d294074cea3415b4868b4e70c32509b2d28016cc0e2f35652514347094a`.
+
+**Remaining P21 boundary:** arbitrary old/direct Browse URLs retain the existing
+server price clamp and decimal criteria. This patch deliberately refuses to save
+unsupported values rather than rewriting their meaning. Full domain closure
+requires the visible URL, applied query and saved representation to agree under
+an explicit canonicalization/preservation policy; no schema/migration was added
+just for this UI correction. Same draft807, not deployed or full audit closure.

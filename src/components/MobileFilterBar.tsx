@@ -12,7 +12,7 @@ import { Check, ChevronDown, Filter, X } from "@/components/icons";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { normalizeTags } from "@/lib/tags";
 import SegmentedControl from "@/components/SegmentedControl";
-import { cleanBrowsePriceInput } from "@/lib/browsePriceInput";
+import { browsePriceRangeError, cleanBrowsePriceInput } from "@/lib/browsePriceInput";
 import { isPlainClick } from "@/lib/photoMotion";
 import BrowseQueryLink from "@/components/BrowseQueryLink";
 import { useBrowsePendingQuery } from "@/components/BrowsePendingQuery";
@@ -220,8 +220,9 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     const data = new FormData(event.currentTarget);
     const min = cleanBrowsePriceInput(String(data.get("min") ?? ""));
     const max = cleanBrowsePriceInput(String(data.get("max") ?? ""));
-    if (min === null || max === null) {
-      setPriceError("Enter a price like $1,250 or 49.99.");
+    const rangeError = browsePriceRangeError(String(data.get("min") ?? ""), String(data.get("max") ?? ""));
+    if (rangeError || min === null || max === null) {
+      setPriceError(rangeError);
       return;
     }
 
@@ -421,6 +422,9 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
             inputMode="decimal"
             defaultValue={currentMin}
             placeholder="Min"
+            aria-invalid={priceError ? true : undefined}
+            aria-describedby={priceError ? `${baseId}-price-error` : undefined}
+            onChange={() => setPriceError(null)}
             className="min-h-[44px] w-full rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-sm"
           />
           <span className="text-neutral-500 shrink-0">–</span>
@@ -432,10 +436,13 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
             inputMode="decimal"
             defaultValue={currentMax}
             placeholder="Max"
+            aria-invalid={priceError ? true : undefined}
+            aria-describedby={priceError ? `${baseId}-price-error` : undefined}
+            onChange={() => setPriceError(null)}
             className="min-h-[44px] w-full rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-sm"
           />
         </div>
-        {priceError && <p role="alert" className="mt-2 text-xs text-red-700">{priceError}</p>}
+        {priceError && <p id={`${baseId}-price-error`} role="alert" className="mt-2 text-xs text-red-700">{priceError}</p>}
       </fieldset>
 
       {/* Location */}
