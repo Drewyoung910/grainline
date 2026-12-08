@@ -342,7 +342,7 @@ test("manual dismissal clears timed work and duplicate messages remain independe
   assert.equal(fixture.clock.tasks.size, 0, "unmount clears every remaining timer");
 });
 
-test("at most three toasts show; a fourth pushes out the oldest", () => {
+test("ordinary toasts keep the three newest notices", () => {
   const fixture = loadToastFixture();
   for (const message of ["One.", "Two.", "Three.", "Four."]) fixture.toast(message, "success");
   const shown = notifications(fixture).map((node) => String(node.props.children[0].props.children));

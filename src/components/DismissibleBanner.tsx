@@ -1,5 +1,6 @@
 "use client";
 import { useState, useSyncExternalStore } from "react";
+import type { MouseEvent } from "react";
 import { X } from "@/components/icons";
 
 const STORAGE_KEY = "dismissed-rejected-ids";
@@ -39,10 +40,12 @@ export default function DismissibleBanner({
   children,
   className = "",
   rejectedIds = [],
+  dismissFocusTargetId,
 }: {
   children: React.ReactNode;
   className?: string;
   rejectedIds?: string[];
+  dismissFocusTargetId?: string;
 }) {
   // Dismissals live in localStorage, which the server cannot read. A banner
   // that can be dismissed by id stays hidden until the client has checked
@@ -58,7 +61,10 @@ export default function DismissibleBanner({
 
   if (storedDismissed || dismissedKey === idsKey) return null;
 
-  const handleDismiss = () => {
+  const handleDismiss = (event: MouseEvent<HTMLButtonElement>) => {
+    if (dismissFocusTargetId && document.activeElement === event.currentTarget) {
+      document.getElementById(dismissFocusTargetId)?.focus({ preventScroll: true });
+    }
     try {
       if (rejectedIds.length > 0) {
         const stored = localStorage.getItem(STORAGE_KEY);

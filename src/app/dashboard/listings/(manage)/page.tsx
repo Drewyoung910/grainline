@@ -138,6 +138,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
 
       {listings.some((l) => l.status === "REJECTED") && (
         <DismissibleBanner
+          dismissFocusTargetId="workshop-listings-results"
           className="rounded-md border border-red-200 bg-red-50 px-4 py-3 pr-8 text-sm text-red-900"
           rejectedIds={listings.filter((l) => l.status === "REJECTED").map((l) => l.id)}
         >
@@ -154,7 +155,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
           )}
         </div>
       ) : (
-        <ul className="card-section divide-y divide-neutral-100">
+        <ul id="workshop-listings-results" tabIndex={-1} aria-label="Your listings" className="card-section divide-y divide-neutral-100 focus:outline-none">
           {listings.map((l) => {
             const thumb = l.photos[0]?.url;
             // Link target depends on public visibility:

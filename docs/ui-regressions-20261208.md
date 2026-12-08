@@ -1646,3 +1646,60 @@ No account/media upload/provider change, new dependency/schema, full-chain run,
 merge, deploy or Production operation. Same draft807 release/manual boundaries;
 earlier totals overlap. This does not close every overlay/programmatic-scroll,
 broken-image, native-zoom or physical-device finding in the broader audit.
+
+## Feedback capacity preserves important notices and keyboard focus
+
+P22 item6 / P48's remaining feedback-capacity and banner-focus cases are
+candidate-corrected. Ordinary toasts still yield at three active notices, but
+errors, action-bearing notices and the focused notice are not silently evicted
+by later feedback. Retained overflow uses one viewport-bounded scrollable stack,
+not a new queue or notification framework. Existing six-second ordinary and
+twelve-second action lifetimes, pause/resume, persistent errors, espresso pills
+and exit animation remain. A new ordinary notice may yield when all existing
+capacity is retained. This is not durable Undo or write-idempotency work.
+
+Programmatic dismissal now uses the existing focus return, without taking focus
+from elsewhere or overriding a callback's new destination. Banner dismissal
+accepts an optional serializable target ID: the Workshop heading and rejected
+listing results are explicit focus destinations. Only a focused Dismiss button
+causes handoff, before removal; existing storage and failure behavior remain.
+Caller changes are markup only, with no query, identity or authority changes.
+
+Final **148/148 across seven preflighted files**, about0.79seconds; TypeScript,
+scoped ESLint and diff checks pass. Fifteen added controls comprise twelve actual
+provider/banner component cases with explicit React commit, focus-removal,
+timer/Date and storage ports, plus three layout/caller source guards. Exact-main
+four-file export `.local-proofs/main-feedback-focus-08bab89.eyoBMi` produces
+**ten expected assertion failures /five positive passes**: seven component
+failures plus three structural/wiring failures, not ten independent findings.
+The two caller guards inspect actual TypeScript AST wiring; they do not execute
+authenticated pages or establish database-policy acceptance. The banner fixture
+drives the client snapshot, not native hydration/storage-event acceptance.
+
+Native local Next proof uses actual components with artificial notices and no
+accounts/API actions. Focused Undo survives ordinary churn and twelve retained
+errors; programmatic dismissal returns to its origin without invoking Undo.
+Banner dismissal focuses the next heading. Desktop stack602px stays within720px;
+at390x690 the stack578px stays within the viewport. Normal Tab traversal reveals
+the full final error and Dismiss control. Browser warnings/errors are empty.
+An ArrowDown screenshot naturally showed a partially scrolled card, then normal
+Tab traversal was checked rather than changing application behavior. A timed
+fixture notice was absent in a fresh tab, so it was recreated after DOM/log
+inspection; no hydration/timer cause or Production failure is inferred. Disk
+guard passed at5.6GiB; owned tabs23/24 and server27769 are closed, port3184 has
+no listener, and the temporary viewport override is reset.
+
+Evidence SHA-256:
+
+- `.local-proofs/feedback-focus-main-negative.tap`:
+  `20c1743a271cf3a736d9601f0bff6434e128dba5c4469ec5bb80548d9f7b9d39`.
+- `.local-proofs/feedback-focus-final.tap`:
+  `617896fe6f21b057837e5a32592a51867557a17c072b161d48ab6b7d75d29494`.
+- `.local-proofs/feedback-focus-native.jpg` (artificial local notices):
+  `affe1fd5b2af4ba83d45ddf699dad45c84480c4f5f37ac38552cf45d0f58a272`.
+
+No new dependency/schema, full-chain rerun, merge/deploy, Production migration/
+RLS, provider/credential change, real support/message/email/payment action or
+live account mutation. Physical Safari/assistive-technology and broader feedback
+findings remain separate. Draft807's own exact-head CI, parent reconciliation
+and manual/operational release gates remain open; prior totals overlap.

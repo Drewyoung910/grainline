@@ -231,6 +231,13 @@ the original PR #804 implementation inventory as closure of those reports.
   close completions. Its158-check batch, exact-main controls and bounded native
   reorder/shrink/cleanup proof are in the queue. No viewer redesign; physical
   touch/zoom, broader overlay cases and draft release gates remain separate.
+  P22 item6 / P48 feedback now retains errors, actions and keyboard-focused
+  notices through ordinary capacity churn, bounds overflow within the viewport,
+  and releases focus on programmatic toast or explicit banner dismissal. The
+  existing lifetimes/storage/styling remain; no queue/framework. Its148-check
+  batch, exact-main negatives and local keyboard/desktop/mobile-size proof are
+  recorded in the queue. Caller markup is AST-guarded, not authenticated-page
+  acceptance. Physical Safari/assistive-technology and draft release gates remain.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;
