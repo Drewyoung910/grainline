@@ -1935,3 +1935,32 @@ Focused104/104 across seven files, changed-test lint and diff checks pass.
 The scripts file is excluded by normal lint configuration; its actual verifier
 executes in the focused batch. This is focused source/behavior proof, not a
 replacement for the next exact-head staged CI chain/build or live DB proof.
+
+## P106 — Exact-head SEO guardrail follow-through
+
+Run48138494485 at95ffa2b passed PG17 and all four auxiliary workflows. Its
+PG16/application test step ran6792 tests:6781 passed,10 skipped and1 failed.
+The only failure was `tests/seo-landing-routes.test.mjs:32`, which still required
+the former inline `publicBlogPostWhere({ sellerProfileId: author.id })` syntax.
+The same public-author predicate sharing was already reviewed and behaviorally
+proved in P105; no additional application defect was shown by this assertion.
+
+Replace that obsolete assertion with checks for the cached public predicate,
+count using its `where`, context derived from the verified author ID and list
+using the returned `where`. Keep canonical ID extraction, blocked-viewer ordering,
+public seller access and bounded pagination assertions. The local follow-through
+exposed a second obsolete assertion in the same test, masked by the first CI
+failure: canonical redirects now use the clamped `canonicalHref`. Pin its clamped
+page, temporary over-range redirect and permanent renamed-slug redirect rather
+than the obsolete inline expression. The executed author-page
+tests additionally pin identical count/list predicate identity, published/account
+state, publicly orderable seller and date cutoff. Check all tests directly naming
+this route plus the strict query-frontier guards before pushing. No application,
+SQL, policy, grant, credential or provider behavior changes. No blind CI rerun or
+gate bypass; the corrected exact head must complete normal selected-tier CI.
+
+All86 tests across the ten focused author-route/access files pass; changed-test
+lint and diff checks pass. This includes every test directly naming this route
+and the strict User/SellerProfile query-frontier guards. Application code is
+unchanged. Evidence: `.local-proofs/p106-author-focused.tap` and
+`.local-proofs/pr807-ci-48138494485-failed.log`.

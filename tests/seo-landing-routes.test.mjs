@@ -29,15 +29,22 @@ describe("SEO landing route guardrails", () => {
     assert.match(page, /extractRouteId\(slug\)/);
     assert.match(page, /publicBlogAuthorPath\(author\.id, author\.displayName\)/);
     assert.doesNotMatch(page, /prisma\.sellerProfile|activeSellerProfileWhere/);
-    assert.match(page, /publicBlogPostWhere\(\{ sellerProfileId: author\.id \}\)/);
+    // The request-cached context keeps count and slice on one visibility cutoff.
+    assert.match(page, /const getPublicAuthorPostContext = cache\(async \(sellerProfileId: string\) =>/);
+    assert.match(page, /const where = publicBlogPostWhere\(\{ sellerProfileId \}\)/);
+    assert.match(page, /return \{ where, total: await prisma\.blogPost\.count\(\{ where \}\) \}/);
+    assert.match(page, /const \{ where, total \} = await getPublicAuthorPostContext\(author\.id\)/);
+    assert.match(page, /prisma\.blogPost\.findMany\(\{\s*where,/);
     assert.match(page, /getBlockedUserIdsFor\(meDbId\)/);
     assert.ok(
       page.indexOf("getBlockedUserIdsFor(meDbId)") < page.indexOf("permanentRedirect("),
       "blocked author viewers should 404 before canonical slug redirects",
     );
     assert.match(page, /const requestedPage = parseBoundedPositiveIntParam\(sp\.page, 1, 500\)/);
-    assert.match(page, /permanentRedirect\(`\$\{canonicalPath\}\$\{requestedPage > 1 \? `\?page=\$\{requestedPage\}` : ""\}`\)/);
     assert.match(page, /const page = Math\.min\(requestedPage, totalPages\)/);
+    assert.match(page, /const canonicalHref = `\$\{canonicalPath\}\$\{page > 1 \? `\?page=\$\{page\}` : ""\}`/);
+    assert.match(page, /if \(requestedPage !== page\) redirect\(canonicalHref\)/);
+    assert.match(page, /if \(`\/blog\/author\/\$\{slug\}` !== canonicalPath\) permanentRedirect\(canonicalHref\)/);
     assert.doesNotMatch(page, /sellerProfileId: slug/);
   });
 
