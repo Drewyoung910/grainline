@@ -7,8 +7,9 @@ import { Search, X } from "@/components/icons";
 
 export type MessageInboxTab = "inbox" | "unread" | "sent" | "archived";
 
-export function messageInboxHref(tab: MessageInboxTab, query: string): string {
+export function messageInboxHref(tab: MessageInboxTab, query: string, workspace?: string | null): string {
   const params = new URLSearchParams();
+  if (workspace === "account" || workspace === "workshop") params.set("workspace", workspace);
   if (tab !== "inbox") params.set("tab", tab);
   if (query.trim()) params.set("q", query.trim());
   const suffix = params.toString();
@@ -36,6 +37,7 @@ export default function MessageInboxControls({
   compact = false,
   onTabChange,
   onQueryChange,
+  workspace,
 }: {
   tab: MessageInboxTab;
   query: string;
@@ -45,12 +47,13 @@ export default function MessageInboxControls({
   compact?: boolean;
   onTabChange?: (tab: MessageInboxTab) => void;
   onQueryChange?: (query: string) => void;
+  workspace?: "account" | "workshop";
 }) {
   const controlled = Boolean(onTabChange || onQueryChange);
-  const clearHref = messageInboxHref(tab, "");
+  const clearHref = messageInboxHref(tab, "", workspace);
   const optionHref = (nextTab: MessageInboxTab) => controlled
     ? undefined
-    : messageInboxHref(nextTab, query);
+    : messageInboxHref(nextTab, query, workspace);
 
   return (
     <div className="grid min-w-0 gap-3">
@@ -96,6 +99,7 @@ export default function MessageInboxControls({
         } : undefined}
       >
         {tab !== "inbox" && <input type="hidden" name="tab" value={tab} />}
+        {workspace && <input type="hidden" name="workspace" value={workspace} />}
         <div className="group/search flex min-h-11 min-w-0 flex-1 items-center overflow-hidden rounded-full border border-[#2C1F1A]/16 bg-white shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] transition-[border-color,box-shadow] focus-within:border-[#2C1F1A]/28 focus-within:shadow-[0_10px_24px_-15px_rgba(44,31,26,0.9)]">
           <button
             type="submit"

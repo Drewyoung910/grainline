@@ -87,6 +87,15 @@ test("a 365-day range starting on the first of a month uses 12 unique month buck
   for (const label of labels) assert.match(label, /^[A-Z][a-z]{2}$/);
 });
 
+test("the three-month option returns 90 calendar-day buckets including today", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-08T12:00:00Z") });
+  const data = await getAnalytics("last90");
+  assert.equal(data.range, "last90");
+  assert.equal(data.chartGrouping, "day");
+  assert.equal(data.chartData.length, 90);
+  assert.equal(new Date(data.startDate).toISOString(), "2026-09-10T00:00:00.000Z");
+});
+
 test("a calendar-year chart keeps plain month labels", async () => {
   const { chartData } = await getAnalytics("year");
   for (const bucket of chartData) assert.match(bucket.label, /^[A-Z][a-z]{2}$/);

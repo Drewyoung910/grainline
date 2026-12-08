@@ -7,13 +7,15 @@ function source(path) {
 }
 
 describe("message skeleton colors", () => {
-  it("keeps the inbox fallback local so it cannot mask the thread fallback", () => {
+  it("provides inbox entry feedback while retaining the more specific thread fallback", () => {
     assert.equal(
       existsSync(new URL("../src/app/messages/loading.tsx", import.meta.url)),
-      false,
+      true,
     );
 
     const inbox = source("src/app/messages/page.tsx");
+    assert.equal(existsSync(new URL("../src/app/messages/[id]/loading.tsx", import.meta.url)), true);
+    assert.match(source("src/app/messages/loading.tsx"), /aria-label="Loading messages"/);
     assert.match(inbox, /<Suspense fallback={<MessagesInboxSkeleton \/>}>/);
     assert.match(inbox, /async function MessagesInbox/);
   });
@@ -30,17 +32,17 @@ describe("message skeleton colors", () => {
     assert.doesNotMatch(thread, /bg-\[#E3DCCB\] animate-pulse/);
   });
 
-  it("keeps the thread fallback in the same white pane and composer as the loaded UI", () => {
+  it("keeps the thread fallback in the same cream pane and composer as the loaded UI", () => {
     const loadedThread = source("src/app/messages/[id]/page.tsx");
     const composer = source("src/components/MessageComposer.tsx");
     const fallback = source("src/app/messages/[id]/loading.tsx");
 
-    assert.match(loadedThread, /overflow-x-clip bg-white lg:h-full/);
-    assert.match(fallback, /overflow-x-clip bg-white lg:h-full/);
-    const composerBar = /rounded-\[1\.4rem\] bg-\[#F7F5F0\] py-1\.5 pl-4 pr-1\.5 ring-1 ring-stone-200/;
+    assert.match(loadedThread, /overflow-x-clip bg-\[#F7F5F0\] lg:h-full/);
+    assert.match(fallback, /overflow-x-clip bg-\[#F7F5F0\] lg:h-full/);
+    const composerBar = /rounded-\[1\.4rem\] border border-\[#2C1F1A\]\/16 bg-white py-1\.5 pl-4 pr-1\.5/;
     assert.match(composer, composerBar);
     assert.match(fallback, composerBar);
-    assert.match(composer, /shrink-0 overflow-x-clip border-t border-stone-200\/70 bg-white/);
-    assert.match(fallback, /shrink-0 overflow-x-clip border-t border-stone-200\/70 bg-white/);
+    assert.match(composer, /shrink-0 overflow-x-clip border-t border-dashed border-stone-200\/70 bg-\[#F7F5F0\]/);
+    assert.match(fallback, /shrink-0 overflow-x-clip border-t border-dashed border-stone-200\/70 bg-\[#F7F5F0\]/);
   });
 });

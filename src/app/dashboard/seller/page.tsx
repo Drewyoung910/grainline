@@ -6,7 +6,6 @@ import { ensureSeller } from "@/lib/ensureSeller";
 import { revalidatePath } from "next/cache";
 import SellerLocationSection from "@/components/SellerLocationSection";
 import VacationModeForm from "./VacationModeForm";
-import BroadcastComposer from "@/components/BroadcastComposer";
 import SellerShipFromAddressFields from "@/components/SellerShipFromAddressFields";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
@@ -49,7 +48,6 @@ import {
 } from "@/lib/sellerShopSettingsInput";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { withDbUserContext } from "@/lib/dbUserContext";
-import { sellerOwnerFollowerCount } from "@/lib/sellerFollowAccess";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 import Link from "next/link";
@@ -259,9 +257,8 @@ export default async function SellerSettingsPage({
   }
   if (!me) redirect("/sign-in?redirect_url=/dashboard/seller");
 
-  const [row, followerCount, draftCount, userRow, latestPayoutFailure] = await Promise.all([
+  const [row, draftCount, userRow, latestPayoutFailure] = await Promise.all([
     sellerOwnerShopSettingsState(seller.id, seller.userId),
-    sellerOwnerFollowerCount(me.id),
     listingOwnerCounts(me.id).then((counts) => counts.draftCount),
     userOwnerNotificationPreferences(prisma, me.id),
     latestSellerPayoutFailure(me.id),
@@ -269,6 +266,7 @@ export default async function SellerSettingsPage({
 
   const stripeParams = await searchParams;
   const rawSection = Array.isArray(stripeParams.section) ? stripeParams.section[0] : stripeParams.section;
+  if (rawSection === "updates") redirect("/dashboard/updates");
   const section: SellerSettingsSection = rawSection === "shipping"
     || rawSection === "notifications"
     || rawSection === "updates"
@@ -310,7 +308,7 @@ export default async function SellerSettingsPage({
     <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-8">
       <WorkspacePageHeader
         title="Shop settings"
-        description="Payouts, shipping, notifications and shop updates."
+        description="Payouts, shipping and notification preferences."
       >
         <ScrollFadeRow className="overflow-x-auto pb-1">
           <SegmentedControl
@@ -322,7 +320,6 @@ export default async function SellerSettingsPage({
               { value: "operations", label: "Operations", href: "/dashboard/seller?section=operations" },
               { value: "shipping", label: "Shipping & pickup", href: "/dashboard/seller?section=shipping" },
               { value: "notifications", label: "Notifications", href: "/dashboard/seller?section=notifications" },
-              { value: "updates", label: "Shop updates", href: "/dashboard/seller?section=updates" },
             ]}
           />
         </ScrollFadeRow>
@@ -358,7 +355,7 @@ export default async function SellerSettingsPage({
                 </p>
                 <a
                   href={`${publicSellerShopPath(seller.id, seller.displayName)}?status=DRAFT`}
-                  className="group inline-flex items-center gap-1 text-sm text-amber-700 underline"
+                  className="group inline-flex items-center gap-1 text-sm text-amber-700 hover:underline"
                 >
                   Go to My Shop to publish
                   <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
@@ -703,28 +700,6 @@ export default async function SellerSettingsPage({
         </section>
       )}
 
-      {/* Shop Updates / Broadcasts */}
-      {section === "updates" && (
-        <section id="shop-updates" className="card-section p-6 space-y-4">
-        <div>
-          <h2 className="text-lg font-semibold">Shop Updates</h2>
-          <p className="text-sm text-neutral-500 mt-1">
-            Send a message to all your followers: new projects, restocks, events, or anything you want to share.
-          </p>
-        </div>
-        {/* The broadcast API rejects inactive shops; say so before the maker writes a message. */}
-        <BroadcastComposer
-          followerCount={followerCount}
-          disabledReason={
-            !currentRow?.chargesEnabled
-              ? "Connect Stripe payouts under Operations to send shop updates to your followers."
-              : currentRow.vacationMode
-                ? "Shop updates are paused while vacation mode is on. Turn it off under Operations to send one."
-                : null
-          }
-        />
-        </section>
-      )}
     </main>
   );
 }

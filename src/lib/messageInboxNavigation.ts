@@ -14,6 +14,8 @@ export function messageInboxReturnPath(value: unknown): string {
   if (url.origin !== base.origin || url.pathname !== "/messages") return "/messages";
 
   const params = new URLSearchParams();
+  const workspace = url.searchParams.get("workspace");
+  if (workspace === "account" || workspace === "workshop") params.set("workspace", workspace);
   const rawTab = url.searchParams.get("tab");
   if (rawTab === "unread" || rawTab === "sent" || rawTab === "archived") {
     params.set("tab", rawTab);
@@ -33,4 +35,13 @@ export function messageInboxReturnPath(value: unknown): string {
 
   const suffix = params.toString();
   return suffix ? `/messages?${suffix}` : "/messages";
+}
+
+export function messageInboxActionPath(value: unknown, archived: boolean): string {
+  const url = new URL(messageInboxReturnPath(value), "https://grainline.invalid");
+  url.searchParams.delete("before");
+  url.searchParams.delete("beforeId");
+  if (archived) url.searchParams.set("tab", "archived");
+  else url.searchParams.delete("tab");
+  return `${url.pathname}${url.search}`;
 }

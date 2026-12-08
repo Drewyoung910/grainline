@@ -202,7 +202,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       <button
         ref={triggerRef}
         onClick={open ? handleClose : handleOpen}
-        className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-[#EFEAE0] hover:text-neutral-800"
+        className={`inline-flex min-h-9 min-w-9 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-[#EFEAE0] hover:text-neutral-800 ${open ? "bg-[#EFEAE0] text-neutral-800" : ""}`}
         aria-label="More options"
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -232,7 +232,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
               maxHeight: menuPos?.maxHeight,
               transform: menuPos ? undefined : "translate(-200vw,-200vw)",
             }}
-            className="scrollbar-hidden z-[9999] overflow-y-auto rounded-2xl bg-white p-1.5 popover-shadow"
+            className="popover-fade-in scrollbar-hidden z-[9999] overflow-y-auto rounded-2xl bg-white p-1.5 popover-shadow"
           >
             {view === "menu" ? (
               <>

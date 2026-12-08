@@ -323,7 +323,7 @@ describe("workspace sidebar", async () => {
   });
 
   it("keeps every page the old dashboard buttons reached", () => {
-    const hrefs = (groups) => groups.flatMap((group) => group.items.map((item) => item.href));
+    const hrefs = (groups) => groups.flatMap((group) => group.items.map((item) => item.href.split("?")[0]));
     const workshop = hrefs(workshopNavGroups());
     for (const href of ["/dashboard/profile", "/dashboard/seller", "/dashboard/sales", "/dashboard/listings", "/dashboard/analytics", "/dashboard/blog", "/dashboard/verification", "/messages", "/account"]) {
       assert.ok(workshop.includes(href), href);

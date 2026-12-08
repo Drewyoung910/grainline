@@ -141,7 +141,7 @@ function PdfChip({ url, name }: { url: string; name?: string | null }) {
 
 function ThreadCard({ label, aside, children }: { label: string; aside?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="min-w-0 space-y-2.5 overflow-hidden break-words rounded-2xl bg-[#FBFAF7] p-4 text-left ring-1 ring-stone-200/90">
+    <div className="min-w-0 space-y-2.5 overflow-hidden break-words rounded-xl border border-dashed border-amber-200 bg-amber-50/70 p-4 text-left">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.1em] text-neutral-500">
           <CustomWork size={14} className="text-[#2C1F1A]" />
@@ -645,7 +645,7 @@ export default function ThreadMessages({
           const dayDivider = !previous || dayKey(previous.createdAt, timeZone) !== dayKey(m.createdAt, timeZone)
             ? (
               <li key={`day-${m.id}`} role="presentation" className="flex justify-center pb-2 pt-3">
-                <span className="rounded-full bg-[#F3EFE7] px-3 py-1 text-[11px] font-medium text-neutral-600">
+                <span className="px-3 py-1 text-[11px] font-medium text-neutral-500">
                   {formatDayLabel(m.createdAt, timeZone)}
                 </span>
               </li>

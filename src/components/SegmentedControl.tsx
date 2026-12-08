@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 export type SegmentOption = {
   value: string;
@@ -48,6 +49,7 @@ export default function SegmentedControl({
   resetKey?: string;
   className?: string;
 }) {
+  const router = useRouter();
   const [pendingValue, setPendingValue] = React.useState<string | null>(null);
   const [settledValue, setSettledValue] = React.useState(value);
   if (settledValue !== value) {
@@ -62,6 +64,8 @@ export default function SegmentedControl({
 
   const trackRef = React.useRef<HTMLDivElement>(null);
   const optionRefs = React.useRef(new Map<string, HTMLElement>());
+  const dragRef = React.useRef<{ id: number; x: number; y: number; dragging: boolean; value: string } | null>(null);
+  const suppressClickRef = React.useRef(false);
   const [thumb, setThumb] = React.useState<{ left: number; width: number; animate: boolean } | null>(null);
 
   React.useLayoutEffect(() => {
@@ -127,7 +131,53 @@ export default function SegmentedControl({
       aria-label={labelledBy ? undefined : label}
       aria-labelledby={labelledBy}
       onKeyDown={linkMode ? undefined : onKeyDown}
-      className={`relative ${fullWidth ? "grid w-full grid-flow-col auto-cols-auto" : "inline-grid grid-flow-col auto-cols-auto"} rounded-full bg-[#EAE4D9] p-1 ring-1 ring-inset ring-[#2C1F1A]/[0.07] ${className}`}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || !event.isPrimary || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false, value: activeValue };
+      }}
+      onPointerMove={(event) => {
+        const drag = dragRef.current;
+        if (!drag || event.pointerId !== drag.id) return;
+        const dx = Math.abs(event.clientX - drag.x);
+        const dy = Math.abs(event.clientY - drag.y);
+        if (!drag.dragging) {
+          if (dy > 6 && dy > dx) { dragRef.current = null; return; }
+          if (dx < 6 || dx <= dy) return;
+          drag.dragging = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        let nearest: { value: string; distance: number } | null = null;
+        for (const option of options) {
+          const element = optionRefs.current.get(option.value);
+          if (!element) continue;
+          const rect = element.getBoundingClientRect();
+          const distance = Math.abs(event.clientX - (rect.left + rect.width / 2));
+          if (!nearest || distance < nearest.distance) nearest = { value: option.value, distance };
+        }
+        if (nearest) {
+          drag.value = nearest.value;
+          setPendingValue(nearest.value);
+        }
+      }}
+      onPointerUp={(event) => {
+        const drag = dragRef.current;
+        dragRef.current = null;
+        if (!drag?.dragging || event.pointerId !== drag.id) return;
+        suppressClickRef.current = true;
+        window.setTimeout(() => { suppressClickRef.current = false; }, 0);
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+        const option = options.find((item) => item.value === drag.value);
+        if (!option || option.value === value) { setPendingValue(null); return; }
+        onChange?.(option.value);
+        if (option.href) { onLinkClick?.(); router.push(option.href, { scroll: linkScroll }); }
+      }}
+      onPointerCancel={() => { dragRef.current = null; setPendingValue(null); }}
+      onClickCapture={(event) => {
+        if (!suppressClickRef.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      className={`relative touch-pan-y ${fullWidth ? "grid w-full grid-flow-col auto-cols-auto" : "inline-grid w-max justify-self-start grid-flow-col auto-cols-auto"} rounded-full bg-[#EAE4D9] p-1 ring-1 ring-inset ring-[#2C1F1A]/[0.07] ${className}`}
     >
       {thumb && (
         <span

@@ -21,16 +21,17 @@ describe("message UI consistency", () => {
     assert.match(controls, /event\.preventDefault\(\)/);
     assert.doesNotMatch(inbox, />\s*Back to browse\s*</);
     assert.doesNotMatch(rail, /className="sticky/);
-    assert.match(source("src/components/MessagesShell.tsx"), /grid-cols-\[minmax\(300px,360px\)_minmax\(0,1fr\)\]/);
+    assert.match(source("src/components/MessagesShell.tsx"), /grid-cols-\[minmax\(260px,320px\)_minmax\(0,1fr\)\]/);
   });
 
   it("distinguishes Grainline account pages from provider sign-in security", () => {
     for (const path of ["src/components/Header.tsx", "src/components/UserAvatarMenu.tsx"]) {
       const component = source(path);
       assert.match(component, /My Account/);
-      assert.match(component, /Sign-in &amp; security/);
       assert.doesNotMatch(component, />\s*Manage Account\s*</);
     }
+    assert.match(source("src/components/UserAvatarMenu.tsx"), /Sign-in &amp; security/);
+    assert.doesNotMatch(source("src/components/Header.tsx"), />\s*Sign-in &amp; security\s*</);
   });
 
   it("keeps active inbox counts when archived or searched results are selected", () => {
@@ -64,7 +65,7 @@ describe("message UI consistency", () => {
     const navigation = source("src/lib/messageInboxNavigation.ts");
     assert.match(inbox, /inboxReturnPath=\{currentInboxPath\}/);
     assert.match(item, /returnTo=\$\{encodeURIComponent\(inboxReturnPath\)\}/);
-    assert.match(rail, /messageInboxReturnPath\(params\.get\("returnTo"\)\)/);
+    assert.match(rail, /messageInboxReturnPath\(params\.get\("returnTo"\) \?\?/);
     assert.match(thread, /<MessageThreadBackLink staffReview=\{isStaffReviewMode\}/);
     assert.match(backLink, /useSearchParams\(\)/);
     assert.match(backLink, /messageInboxReturnPath\(searchParams\.get\("returnTo"\)\)/);

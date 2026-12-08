@@ -8,10 +8,11 @@ import SegmentedControl from "@/components/SegmentedControl";
 import { ChevronRight } from "@/components/icons";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 
-type Range = "last7" | "last30" | "alltime";
+type Range = "last7" | "last30" | "last90" | "alltime";
 const RANGES: ReadonlyArray<{ value: Range; label: string }> = [
   { value: "last7", label: "7 days" },
   { value: "last30", label: "30 days" },
+  { value: "last90", label: "3 months" },
   { value: "alltime", label: "All time" },
 ];
 

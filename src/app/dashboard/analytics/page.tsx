@@ -23,6 +23,7 @@ type RangeKey =
   | "last7"
   | "month"
   | "last30"
+  | "last90"
   | "year"
   | "last365"
   | "alltime";
@@ -645,6 +646,7 @@ const RANGE_OPTIONS: { key: RangeKey; label: string }[] = [
   { key: "last7", label: "Last 7 days" },
   { key: "month", label: "This month" },
   { key: "last30", label: "Last 30 days" },
+  { key: "last90", label: "Last 3 months" },
   { key: "year", label: "This year" },
   { key: "last365", label: "Last 365 days" },
   { key: "alltime", label: "All time" },
@@ -892,7 +894,7 @@ export default function AnalyticsPage() {
           <h2 className="font-display text-xl font-semibold">Top Listings</h2>
           <Link
             href={data?.sellerProfileId ? publicSellerShopPath(data.sellerProfileId, null) : "/dashboard"}
-            className="group inline-flex items-center gap-1 text-sm text-neutral-600 underline hover:text-neutral-900"
+            className="group inline-flex items-center gap-1 text-sm text-neutral-600 hover:text-neutral-900 hover:underline"
           >
             View all
             <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
@@ -1145,7 +1147,7 @@ function RecentSales() {
         <h2 className="font-display text-xl font-semibold">Recent Sales</h2>
         <Link
           href="/dashboard/sales"
-          className="group inline-flex items-center gap-1 text-sm text-neutral-600 underline hover:text-neutral-900"
+          className="group inline-flex items-center gap-1 text-sm text-neutral-600 hover:text-neutral-900 hover:underline"
         >
           View all sales
           <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />

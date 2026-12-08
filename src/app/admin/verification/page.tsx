@@ -913,7 +913,7 @@ export default async function AdminVerificationPage({
           <ul className="space-y-1 text-sm text-neutral-800">
             {featuredNow.slice(0, 2).map((s) => (
               <li key={s.id} className="flex items-center justify-between gap-3">
-                <span><strong>{s.displayName}</strong> through {s.featuredUntil!.toLocaleDateString("en-US")}</span>
+                <span><a href={publicSellerPath(s.id, s.displayName)} className="font-semibold underline-offset-4 hover:underline">{s.displayName}</a> through {s.featuredUntil!.toLocaleDateString("en-US")}</span>
               </li>
             ))}
             {featuredCount > 2 && (
@@ -942,7 +942,7 @@ export default async function AdminVerificationPage({
               <div key={v.id} className="card-section p-4 sm:p-6 space-y-4">
                 <div className="flex flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-4">
                   <div>
-                    <div className="font-semibold text-base">{v.sellerProfile.displayName}</div>
+                    <a href={publicSellerPath(v.sellerProfile.id, v.sellerProfile.displayName)} className="font-semibold text-base underline-offset-4 hover:underline">{v.sellerProfile.displayName}</a>
                     <div className="text-xs text-neutral-500 mt-0.5">
                       Applied {new Date(v.appliedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
                     </div>
@@ -1083,7 +1083,7 @@ export default async function AdminVerificationPage({
               <div key={v.id} className="card-section p-4 sm:p-6 space-y-4">
                 <div className="flex flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-4">
                   <div>
-                    <div className="font-semibold text-base">{v.sellerProfile.displayName}</div>
+                    <a href={publicSellerPath(v.sellerProfile.id, v.sellerProfile.displayName)} className="font-semibold text-base underline-offset-4 hover:underline">{v.sellerProfile.displayName}</a>
                     <div className="text-xs text-neutral-500 mt-0.5">
                       Applied{" "}
                       {v.sellerProfile.guildMasterAppliedAt
@@ -1206,7 +1206,7 @@ export default async function AdminVerificationPage({
             {memberActive.map((s) => (
               <div key={s.id} className="card-section flex flex-col items-start gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div>
-                  <div className="font-medium text-sm">{s.displayName}</div>
+                  <a href={publicSellerPath(s.id, s.displayName)} className="font-medium text-sm underline-offset-4 hover:underline">{s.displayName}</a>
                   {s.guildMemberApprovedAt && (
                     <div className="text-xs text-neutral-500">
                       Approved {new Date(s.guildMemberApprovedAt).toLocaleDateString("en-US")}
@@ -1255,7 +1255,7 @@ export default async function AdminVerificationPage({
             {masterActive.map((s) => (
               <div key={s.id} className="card-section flex flex-col items-start gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div>
-                  <div className="font-medium text-sm">{s.displayName}</div>
+                  <a href={publicSellerPath(s.id, s.displayName)} className="font-medium text-sm underline-offset-4 hover:underline">{s.displayName}</a>
                   {s.guildMasterApprovedAt && (
                     <div className="text-xs text-neutral-500">
                       Approved {new Date(s.guildMasterApprovedAt).toLocaleDateString("en-US")}
@@ -1303,7 +1303,7 @@ export default async function AdminVerificationPage({
             {revokedMembers.map((s) => (
               <div key={s.id} className="card-section flex flex-col items-start gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div>
-                  <div className="font-medium text-sm">{s.displayName}</div>
+                  <a href={publicSellerPath(s.id, s.displayName)} className="font-medium text-sm underline-offset-4 hover:underline">{s.displayName}</a>
                   {s.guildMemberApprovedAt && (
                     <div className="text-xs text-neutral-500">
                       Was approved {new Date(s.guildMemberApprovedAt).toLocaleDateString("en-US")}

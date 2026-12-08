@@ -134,7 +134,7 @@ export default function MakerMapCard({
       role="dialog"
       aria-label={`${name}, maker details`}
       tabIndex={-1}
-      className="map-card-in pointer-events-auto min-h-[15rem] w-full overflow-hidden rounded-2xl bg-[#F7F5F0] shadow-2xl ring-1 ring-black/10"
+      className="map-card-in pointer-events-auto min-h-[15rem] w-full overflow-hidden rounded-2xl bg-[#F7F5F0] shadow-2xl ring-1 ring-black/10 outline-none"
     >
       {/* Cover photo strip */}
       <div className="relative h-20 bg-[#EFEAE0]">
@@ -197,9 +197,10 @@ export default function MakerMapCard({
 
         <a
           href={path}
-          className="mt-3 block rounded-md bg-[#2C1F1A] px-3 py-2 text-center text-[13px] font-semibold text-white hover:bg-[#3A2A24] transition-colors"
+          className="group mt-4 flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#2C1F1A] px-4 py-2.5 text-[13px] font-semibold text-white shadow-sm transition-[background-color,box-shadow] hover:bg-[#3A2A24] hover:shadow-md active:shadow-inner"
         >
           Visit Workshop
+          <span aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-0.5">›</span>
         </a>
       </div>
     </div>

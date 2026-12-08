@@ -514,7 +514,7 @@ export default function Header() {
     "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
   const navLinkClass = (href: string) => {
     const current = pathname === href || pathname.startsWith(`${href}/`);
-    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[translate,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 motion-safe:active:translate-y-px ${
+    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[scale,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 motion-safe:active:scale-[0.97] ${
       current ? "after:scale-x-100" : "after:scale-x-0"
     }`;
   };
@@ -580,7 +580,7 @@ export default function Header() {
             <SearchBar tone={clear ? "glass" : "solid"} />
           </span>
 
-          <div data-header-nav className="flex shrink-0 items-center gap-5 xl:gap-6">
+          <div data-header-nav className="flex shrink-0 items-center gap-6">
             <Link href="/browse" aria-current={navLinkCurrent("/browse")} className={navLinkClass("/browse")}>
               Browse
             </Link>
@@ -592,7 +592,7 @@ export default function Header() {
             </Link>
           </div>
 
-          <div data-header-actions className="ml-auto flex shrink-0 items-center gap-1.5">
+          <div data-header-actions className="ml-auto flex shrink-0 items-center gap-2">
             {/* Reserve both signed-in action cells before Clerk resolves so
                 the search and cart never jump when the icons appear. */}
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center">
@@ -943,14 +943,6 @@ export default function Header() {
                   </div>
                   <span className="truncate text-sm font-medium text-neutral-800">{name ?? "Account"}</span>
                 </div>
-
-                <Link
-                  href="/account/settings?section=security"
-                  onClick={() => closeDrawer()}
-                  className="flex min-h-[44px] w-full items-center rounded-md px-3 py-2 text-sm text-neutral-700 hover:bg-[#F7F5F0]"
-                >
-                  Sign-in &amp; security
-                </Link>
 
                 {/* Sign Out */}
                 <button

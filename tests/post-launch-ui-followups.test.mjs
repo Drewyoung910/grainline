@@ -388,7 +388,7 @@ describe("post-launch UI follow-ups", () => {
     // Search grows to the reviewed 820px cap, the text nav follows it, and
     // the tools sit at the far right without an oversized avatar gap.
     assert.match(header, /data-header-search-slot className="flex min-w-\[240px\] max-w-\[820px\] flex-1"/);
-    assert.match(header, /data-header-actions className="ml-auto flex shrink-0 items-center gap-1\.5"/);
+    assert.match(header, /data-header-actions className="ml-auto flex shrink-0 items-center gap-2"/);
   });
 
   it("keeps metro SEO page widths matched to their content density", () => {
@@ -456,8 +456,8 @@ describe("post-launch UI follow-ups", () => {
   it("message thread uses card-section styling and shows a friendly empty state", () => {
     const threadPage = source("src/app/messages/[id]/page.tsx");
     const thread = source("src/components/ThreadMessages.tsx");
-    // The thread is a white pane inside the framed messenger.
-    assert.match(threadPage, /overflow-x-clip bg-white/);
+    // The thread uses the page's cream canvas and an open messenger layout.
+    assert.match(threadPage, /overflow-x-clip bg-\[#F7F5F0\]/);
     // The site header scrolls away on threads (Header.tsx `pinned`), so a page
     // offset here would leave a strip of messages showing above this header.
     assert.match(threadPage, /sticky top-0 z-10/);
@@ -551,7 +551,8 @@ describe("post-launch UI follow-ups", () => {
     assert.doesNotMatch(blogComment, /focus:border|focus:ring/);
     // The composer is a pill: the field is borderless and the pill shows
     // focus, like the search bars.
-    assert.match(messageComposer, /focus-within:ring-stone-400/);
+    assert.match(messageComposer, /focus-within:border-\[#2C1F1A\]\/28/);
+    assert.match(messageComposer, /focus-within:shadow-/);
     assert.doesNotMatch(messageComposer, /focus:border|focus:ring/);
     assert.match(docs, /Blog comment form[\s\S]*inherits the sitewide text-field focus treatment/);
     assert.match(docs, /MessageComposer\.tsx[\s\S]*sitewide field-focus treatment/);

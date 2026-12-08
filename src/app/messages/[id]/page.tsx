@@ -1,6 +1,6 @@
 // src/app/messages/[id]/page.tsx
 import { auth } from "@clerk/nextjs/server";
-import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
+import { messageInboxReturnPath, messageInboxActionPath } from "@/lib/messageInboxNavigation";
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -313,6 +313,12 @@ export default async function ThreadPage({
       }, { isolationLevel: "ReadCommitted" });
     } catch (error) {
       const sqlState = getPrismaRawSqlState(error);
+      if (sqlState === "42883") {
+        // A missing release dependency rolls the transaction back. Never
+        // pretend the message was sent or retry outside its atomic outbox.
+        logServerError(error, { source: "message_thread_release_dependency" });
+        return { ok: false, error: "Messaging is temporarily unavailable. Your message was not sent; please keep your draft and try again later." };
+      }
       if (
         sqlState === "22023"
         || sqlState === "42501"
@@ -376,7 +382,7 @@ export default async function ThreadPage({
       throw error;
     }
 
-    redirect("/messages?tab=archived");
+    redirect(messageInboxActionPath(requestedReturnTo, true));
   }
 
   async function unarchiveThread(_prev: unknown, _formData: FormData): Promise<{ ok: boolean; error?: string }> {
@@ -402,7 +408,7 @@ export default async function ThreadPage({
       throw error;
     }
 
-    redirect("/messages");
+    redirect(messageInboxActionPath(requestedReturnTo, false));
   }
   // ---------------------------------------------------------------------------
 
@@ -416,7 +422,7 @@ export default async function ThreadPage({
   const messageComposerFormId = `message-composer-${convo.id}`;
 
   return (
-    <main data-messages-app className="h-[calc(100dvh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-white lg:h-full">
+    <main data-messages-app className="h-[calc(100dvh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-[#F7F5F0] lg:h-full">
       <div className="flex h-full w-full min-w-0 flex-col">
         {isParticipant && <MarkReadClient id={id} />}
 

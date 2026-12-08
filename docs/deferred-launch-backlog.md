@@ -126,3 +126,25 @@ These were finished and are kept here so old references still resolve. Evidence 
    historical shipping-rate currency scan, stale branch pruning.
 5. RLS execution path: continue one table at a time with route tests and rollback
    evidence; `docs/rls-coverage-matrix.md` tracks status.
+
+## December 8 Production UI regression acceptance
+
+[The correction queue](ui-regressions-20261208.md) records the 38 user reports,
+verified causes, locally tested candidate and remaining boundaries. Do not treat
+the original PR #804 implementation inventory as closure of those reports.
+
+- Message delivery: reconcile the missing message-email outbox function against
+  the migration ledger, release it only through an authorized protected database
+  workflow, then verify transactional delivery without bypassing the outbox.
+- Checkout: preserve the existing public launch lock until private test access
+  versus opening customer purchases is explicitly decided and release gates pass.
+- Private message attachments: require conversation-bound private storage,
+  download authority and deletion/retention acceptance; never restore public-file
+  upload as a shortcut.
+- Archive/block Undo: implement only with confirmed writes and bounded inverse
+  actions; preserve the workspace and avoid false success after a failed write.
+- Safari native browser chrome: verify on an actual iPhone after deployment;
+  desktop responsive emulation is not acceptance for the browser's glass surface.
+- Broader Admin shop links/data: use a bounded authorized projection for missing
+  shop IDs; establish purpose, staff audience, retention and privacy-notice
+  coverage before expanding personal data collection.

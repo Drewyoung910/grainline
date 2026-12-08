@@ -6,6 +6,7 @@ import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import { getFooterMetros } from "@/lib/footerMetros";
 import { Geist, Newsreader } from "next/font/google";
+import { Suspense } from "react";
 
 // Typefaces from the motion prototype, self-hosted by next/font (no request
 // to Google at runtime). Geist for text; Newsreader for headings, with its
@@ -86,11 +87,24 @@ export const metadata: Metadata = {
     : {}),
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const footerMetros = await getFooterMetros().catch(() => []);
-
+async function FooterCityLinks() {
+  const metros = await getFooterMetros().catch(() => []);
+  if (metros.length === 0) return null;
   return (
-    <html lang="en" className={`${geist.variable} ${newsreader.variable} bg-[#EFEAE0]`}>
+    <div className="border-t border-stone-300/60 pt-6 pb-6 mb-6">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 mb-3">Browse by city</p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+        {metros.map((metro) => (
+          <Link key={metro.slug} href={`/browse/${metro.slug}`} className="text-neutral-600 hover:text-neutral-900 hover:underline">{metro.name}</Link>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" className={`${geist.variable} ${newsreader.variable} bg-[#F7F5F0]`}>
       <body className="min-h-[100dvh] flex flex-col bg-[#F7F5F0] text-neutral-900">
         <a href="#main-content" className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-2 focus-visible:left-2 focus-visible:z-[9999] focus-visible:bg-[#2C1F1A] focus-visible:text-white focus-visible:px-4 focus-visible:py-2 focus-visible:rounded-md focus-visible:text-sm">
           Skip to content
@@ -164,18 +178,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               </div>
 
               {/* Browse by City — only when metros have content */}
-              {footerMetros.length > 0 && (
-                <div className="border-t border-stone-300/60 pt-6 pb-6 mb-6">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 mb-3">Browse by city</p>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
-                    {footerMetros.map((m) => (
-                      <Link key={m.slug} href={`/browse/${m.slug}`} className="text-neutral-600 hover:text-neutral-900 hover:underline">
-                        {m.name}
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <Suspense fallback={null}><FooterCityLinks /></Suspense>
 
               {/* Bottom bar — copyright + trust note */}
               <div className="border-t border-stone-300/60 pt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-neutral-500">

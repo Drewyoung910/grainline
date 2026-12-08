@@ -148,7 +148,7 @@ export default async function AdminReviewPage() {
                     href={`${publicListingPath(listing.id, listing.title)}?preview=admin`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group inline-flex items-center gap-1 text-sm text-neutral-500 underline hover:text-neutral-900"
+                    className="group inline-flex items-center gap-1 text-sm text-neutral-500 hover:text-neutral-900 hover:underline"
                   >
                     Preview
                     <ChevronRight size={14} className="shrink-0" />

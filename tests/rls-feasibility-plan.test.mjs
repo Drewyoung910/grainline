@@ -1229,7 +1229,7 @@ describe("RLS feasibility plan guardrails", () => {
     const homepage = source("src/app/page.tsx");
     const feed = source("src/app/api/account/feed/route.ts");
     const account = source("src/app/account/page.tsx");
-    const dashboard = source("src/app/dashboard/seller/page.tsx");
+    const dashboard = source("src/app/dashboard/updates/page.tsx");
     const accountDeletion = source("src/lib/accountDeletion.ts");
 
     for (const functionName of [

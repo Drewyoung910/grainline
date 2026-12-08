@@ -32,7 +32,7 @@ import {
 
 export const runtime = "nodejs";
 
-type RangeKey = "today" | "yesterday" | "week" | "last7" | "month" | "last30" | "year" | "last365" | "alltime";
+type RangeKey = "today" | "yesterday" | "week" | "last7" | "month" | "last30" | "last90" | "year" | "last365" | "alltime";
 type ChartGrouping = "hour" | "day" | "month" | "year";
 
 function getRangeDates(
@@ -74,6 +74,11 @@ function getRangeDates(
     case "year": {
       const yearStart = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
       return { startDate: yearStart, endDate: now, chartGrouping: "month" };
+    }
+    case "last90": {
+      const s = new Date(todayStart);
+      s.setUTCDate(s.getUTCDate() - 89);
+      return { startDate: s, endDate: now, chartGrouping: "day" };
     }
     case "last365": {
       const s = new Date(todayStart);
@@ -199,7 +204,7 @@ export async function GET(req: Request) {
 
     const url = new URL(req.url);
     const rangeParam = url.searchParams.get("range") ?? "last30";
-    const validRanges: RangeKey[] = ["today", "yesterday", "week", "last7", "month", "last30", "year", "last365", "alltime"];
+    const validRanges: RangeKey[] = ["today", "yesterday", "week", "last7", "month", "last30", "last90", "year", "last365", "alltime"];
     const range = validRanges.includes(rangeParam as RangeKey) ? (rangeParam as RangeKey) : "last30";
 
     const { startDate, endDate, chartGrouping } = getRangeDates(range, new Date(sellerProfile.createdAt));
