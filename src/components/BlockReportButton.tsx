@@ -79,6 +79,10 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
     setMounted(true);
   }, []);
 
+  useEffect(() => {
+    setBlocked(initialBlocked);
+  }, [initialBlocked, targetUserId]);
+
   useEffect(() => () => {
     if (reportCloseTimerRef.current !== null) {
       window.clearTimeout(reportCloseTimerRef.current);
@@ -138,21 +142,47 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   }, [open]);
 
   async function handleBlock() {
+    if (statusRef.current === "loading") return;
     statusRef.current = "loading";
     setStatus("loading");
     setError(null);
-    const method = blocked ? "DELETE" : "POST";
+    const nowBlocked = !blocked;
     try {
-      const res = await fetch(`/api/users/${targetUserId}/block`, { method });
-      if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not update block settings."));
-      const nowBlocked = !blocked;
+      await updateBlock(nowBlocked);
       setBlocked(nowBlocked);
       statusRef.current = "idle";
       setStatus("idle");
       handleClose();
       // Cached search suggestions may name this person; let them reload.
       window.dispatchEvent(new Event("grainline:blocks-changed"));
-      toast(nowBlocked ? `Blocked ${targetName}` : `Unblocked ${targetName}`, "success");
+      let unblockUsed = false;
+      toast(nowBlocked ? `Blocked ${targetName}` : `Unblocked ${targetName}`, "success", nowBlocked ? {
+        action: {
+          // Blocking removes follows/alerts and can expire checkouts. Calling
+          // this "Undo" would promise to restore more than DELETE actually does.
+          label: "Unblock",
+          onClick: () => {
+            if (unblockUsed || statusRef.current === "loading") return;
+            unblockUsed = true;
+            statusRef.current = "loading";
+            setStatus("loading");
+            void (async () => {
+              try {
+                await updateBlock(false);
+                setBlocked(false);
+                window.dispatchEvent(new Event("grainline:blocks-changed"));
+                toast(`Unblocked ${targetName}. Removed follows, alerts and checkouts aren't restored.`, "success");
+                router.refresh();
+              } catch (error) {
+                toast(error instanceof Error ? error.message : "Could not unblock this user. Try from Blocked users in Settings.", "error");
+              } finally {
+                statusRef.current = "idle";
+                setStatus("idle");
+              }
+            })();
+          },
+        },
+      } : undefined);
       // Refresh so the page immediately reflects the block (hidden content,
       // disabled composer, etc.). On pages that 404 once blocked, navigate
       // away instead of stranding the user.
@@ -162,8 +192,18 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
         router.refresh();
       }
     } catch (e) {
+      statusRef.current = "idle";
       setStatus("idle");
       setError(e instanceof Error ? e.message : "Could not update block settings.");
+    }
+  }
+
+  async function updateBlock(nextBlocked: boolean) {
+    const res = await fetch(`/api/users/${targetUserId}/block`, { method: nextBlocked ? "POST" : "DELETE" });
+    if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not update block settings."));
+    const result: { ok?: unknown; blocked?: unknown } = await res.json();
+    if (result.ok !== true || result.blocked !== nextBlocked) {
+      throw new Error("Couldn't confirm the block change. Refresh to check its status.");
     }
   }
 
@@ -185,6 +225,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       setStatus("done");
       reportCloseTimerRef.current = window.setTimeout(handleClose, 1500);
     } catch (e) {
+      statusRef.current = "idle";
       setStatus("idle");
       setError(e instanceof Error ? e.message : "Could not submit report.");
     }

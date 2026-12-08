@@ -136,15 +136,22 @@ the original PR #804 implementation inventory as closure of those reports.
 - Message delivery: reconcile the missing message-email outbox function against
   the migration ledger, release it only through an authorized protected database
   workflow, then verify transactional delivery without bypassing the outbox.
-- Checkout: preserve the existing public launch lock until private test access
-  versus opening customer purchases is explicitly decided and release gates pass.
+- Checkout: Drew authorized opening the gate with Stripe test mode retained on
+  December 8. Deployment `dpl_E4n31RsrM7caFqGyHckmWKijAtmW` now serves the enabled
+  gate; server/publishable test keys are unchanged and live health/header checks
+  pass. Live-money launch and an actual test purchase are not claimed. Test-mode
+  orders still have application database/inventory/email effects. See the queue.
 - Private message attachments: require conversation-bound private storage,
   download authority and deletion/retention acceptance; never restore public-file
   upload as a shortcut.
-- Archive/block Undo: implement only with confirmed writes and bounded inverse
-  actions; preserve the workspace and avoid false success after a failed write.
+- Archive/block feedback: confirmed archive Undo and honest Unblock are implemented
+  in the reviewed local candidate and covered by behavior controls. Release still
+  requires exact-head CI and application deployment. Unblock intentionally does
+  not promise to restore removed follows/alerts or expired checkout sessions.
 - Safari native browser chrome: verify on an actual iPhone after deployment;
   desktop responsive emulation is not acceptance for the browser's glass surface.
 - Broader Admin shop links/data: use a bounded authorized projection for missing
-  shop IDs; establish purpose, staff audience, retention and privacy-notice
-  coverage before expanding personal data collection.
+  shop IDs in Users/case queues. Verification, orders, flagged orders and listing
+  review links use existing IDs in the correction candidate. Establish purpose,
+  staff audience, retention and privacy-notice coverage before expanding personal
+  data collection.

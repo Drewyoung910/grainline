@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import AdminOrderActions from "./AdminOrderActions";
-import { publicListingPath } from "@/lib/publicPaths";
+import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { latestRefundLedgerEvent } from "@/lib/refundRouteState";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -171,7 +171,9 @@ export default async function AdminOrderDetailPage({
           <dl className="space-y-3">
             {sellers.map((s) => (
               <div key={s.id}>
-                <Field label="Display name" value={s.displayName} />
+                <Field label="Display name" value={order.sellerProfileId
+                  ? <Link href={publicSellerPath(order.sellerProfileId, s.displayName)} className="underline-offset-4 hover:underline">{s.displayName}</Link>
+                  : s.displayName} />
               </div>
             ))}
             {order.trackingCarrier || order.trackingNumber ? (

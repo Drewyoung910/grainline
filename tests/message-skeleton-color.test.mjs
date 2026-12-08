@@ -24,9 +24,10 @@ describe("message skeleton colors", () => {
     const inbox = source("src/app/messages/page.tsx");
     const thread = source("src/app/messages/[id]/loading.tsx");
 
-    // The skeleton mirrors the loaded list: white rounded card, same rows.
-    assert.match(inbox, /grid gap-0\.5 overflow-hidden rounded-2xl bg-white p-1\.5 ring-1 ring-stone-200\/80/);
-    assert.match(inbox, /search-skeleton size-10 shrink-0 rounded-full/);
+    // Match the restored open list, with a visible base surface even if the
+    // custom sweep stylesheet fails to arrive.
+    assert.match(inbox, /<ul className="grid gap-0\.5">/);
+    assert.match(inbox, /search-skeleton bg-\[#EAE4D9\] motion-safe:animate-pulse size-10 shrink-0 rounded-full/);
     assert.match(thread, /search-skeleton/);
     assert.doesNotMatch(inbox, /bg-\[#E3DCCB\] animate-pulse/);
     assert.doesNotMatch(thread, /bg-\[#E3DCCB\] animate-pulse/);

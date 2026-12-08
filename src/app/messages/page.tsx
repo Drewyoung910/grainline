@@ -32,16 +32,16 @@ function MessagesInboxSkeleton() {
           <div className="mb-4 flex items-center justify-between">
             <h1 className="font-display page-title">Messages</h1>
           </div>
-          <div className="search-skeleton h-10 w-full rounded-full" />
-          <div className="search-skeleton mt-3 h-11 w-full rounded-full" />
+          <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-10 w-full rounded-full" />
+          <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse mt-3 h-11 w-full rounded-full" />
         </div>
-        <ul className="grid gap-0.5 overflow-hidden rounded-2xl bg-white p-1.5 ring-1 ring-stone-200/80">
+        <ul className="grid gap-0.5">
           {Array.from({ length: 6 }).map((_, index) => (
             <li key={index} className="flex items-center gap-3 rounded-xl px-3 py-3">
-              <div className="search-skeleton size-10 shrink-0 rounded-full" />
+              <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse size-10 shrink-0 rounded-full" />
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="search-skeleton h-3.5 w-2/3 rounded-full" />
-                <div className="search-skeleton h-3 w-5/6 rounded-full" />
+                <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-3.5 w-2/3 rounded-full" />
+                <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-3 w-5/6 rounded-full" />
               </div>
             </li>
           ))}

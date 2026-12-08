@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { publicSellerPath } from "@/lib/publicPaths";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
@@ -92,7 +93,9 @@ export default async function FlaggedOrdersPage({
                         )}
                       </td>
                       <td className="px-4 py-3 text-neutral-700">
-                        <div className="font-medium">{order.sellerLabel}</div>
+                        <div className="font-medium">
+                          {order.sellerProfileId ? <Link href={publicSellerPath(order.sellerProfileId, order.sellerLabel)} className="underline-offset-4 hover:underline">{order.sellerLabel}</Link> : order.sellerLabel}
+                        </div>
                         <div className="mt-0.5 max-w-xs text-xs text-neutral-500">
                           {itemSummary}
                           {remainingItems > 0 ? `, +${remainingItems} more` : ""}

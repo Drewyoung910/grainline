@@ -4,8 +4,11 @@ Baseline: deployed PR #804 / `08bab89f7075d98d45a2690ce1cc317d43fa7eb3`.
 Correction branch: `codex/ui-regressions-20261208`, isolated production-804 checkout.
 Dirty root and Claude preview checkout are protected. This queue records user
 reports, not verified closure. Preserve existing working behavior; no wholesale
-messaging redesign. No live payment/message/account mutations, credentials,
-provider configuration, migration or RLS changes are authorized here.
+messaging redesign. Initial correction authority excluded live account/provider
+changes. Drew subsequently explicitly authorized opening checkout with Stripe
+test mode retained; the bounded configuration release is recorded below. No
+payment/message/account mutation, credential rotation, migration or RLS change
+was performed.
 
 ## User-reported acceptance checklist
 
@@ -174,19 +177,21 @@ that broader link enhancement was not faked by adding a guessed property/query.
 
 ### Explicit remaining acceptance / authority boundaries
 
-- R04: checkout is launch-disabled; testing privately versus opening customer
-  purchases needs a real launch decision. No flag/provider change was made.
+- R04: the initial inspection found checkout launch-disabled. Drew subsequently
+  authorized opening it in test mode; that exact configuration release is below.
+  This is not authorization to switch Stripe to live mode or run a test purchase.
 - R26: friendly failure feedback prevents the error page, but message delivery
   still needs the missing Production function reconciled/released. No migration
   was run and no message/email was sent in this pass.
 - R31: private attachment capability is still blocked; restoring a public-upload
   button is not a safe substitute. Requires reviewed private storage authority.
-- R30: archive/block toast Undo remains an enhancement, not implemented here;
-  closure needs confirmed writes, bounded inverse actions and preserved context.
+- R30: archive Undo and honest Unblock feedback are now implemented and verified
+  in the follow-up candidate below, but are not yet live.
 - R32/R33: canvas/footer source changes are present, but actual iPhone Safari
   browser-chrome transparency/overscroll acceptance still requires that device.
-- R35: verification shop links are implemented; general Users-directory shop
-  links remain pending a bounded approved projection that supplies the shop ID.
+- R35: verification, order list/detail, flagged orders and listing review links
+  are implemented. Users-directory and case-queue shop links still need an
+  approved bounded projection that supplies the missing shop ID.
 - R36: legal/data recommendations only. No new collection or legal certification.
 - Remaining visual/in-context authenticated acceptance must check the actual
   pages; artificial component checks are not blanket signed-in end-to-end proof.
@@ -195,3 +200,99 @@ Dirty root still has its original `1217b732118241804d3985e2b10a76379f9a4892`
 HEAD/status and identical hashes for its six modified tracked files. Claude's
 preview override and audit-lab setup are untouched. No merge, deployment,
 migration/RLS activation, provider setting or live account mutation occurred.
+
+## Follow-up correction candidate — confirmed feedback and workspace sizing
+
+- R30: Archive/unarchive now return an honest confirmed result from the existing
+  authenticated, account-checked, rate-limited actor-bound actions. A shared
+  compact/desktop button shows the correct toast and one-use Undo, then preserves
+  the bounded inbox destination. Failed or ambiguous responses never announce
+  success or expose Undo. Undo refreshes the current route rather than forcing
+  someone back after later navigation. No database function or grant changed.
+- Blocking offers **Unblock**, not a misleading full Undo. The existing block
+  operation also removes reciprocal follows/stock alerts and can expire checkout
+  sessions; DELETE cannot restore those side effects. Feedback validates the
+  exact `{ok:true, blocked:<requested state>}` response, prevents duplicate
+  dispatch and resets request status on errors. An Unblock response does not
+  claim to restore follows, alerts or checkouts. Both operations use the unchanged
+  server endpoint and authority; no live block/report was sent.
+- R35: Admin order list/detail, flagged orders and listing review shop names now
+  link with IDs already returned by their existing bounded projections. Legacy
+  orders without an ID remain plain labels, not fabricated/broken profile links.
+  No extra query, staff role, collected personal data or database authority added.
+- R23: The second inbox Suspense fallback now has the same base color/pulse
+  fallback as the other loaders and matches the restored open list, not a white
+  enclosing card. Updated its source guardrail for the reviewed appearance.
+- R24: A real composed-frame check found a remaining mobile regression: retaining
+  workspace navigation above a separately full-height thread put the composer at
+  y=892–928 in an 844px window. Contextual Messages now shares one viewport-height
+  grid between identity, phone navigation and a shrinkable thread row. Columns
+  are explicitly minmax(0,1fr); normal Account/Workshop pages do not opt into the
+  constrained frame. No JS resize observer or separate positioning system added.
+
+### Follow-up acceptance
+
+The affected application batch passes **433/433 checks across 58 files**, plus
+TypeScript, changed-area lint and diff whitespace verification. The ten new
+feedback/frame controls execute the real components or server actions with
+explicit no-network ports: confirmation, duplicate clicks, lost response,
+inverse failure, current authenticated/rate/unavailable denial, legacy shop-ID
+absence and message-only frame opt-in. Three applicable controls fail on the
+unchanged deployed source: missing Unblock action, false success on a malformed
+block response and unlinked Admin order shops. New-feature files absent from the
+predecessor are not counted as regression reproductions.
+
+An initial broad selector also picked a historical refund migration packaging
+test outside its required staged migration layout. Its immutable successor
+allowlist correctly rejected a later source migration. CI explicitly holds that
+migration out before this proof (`ci.yml` packaging stage), then restores it
+later. No allowlist, migration, test or CI gate was weakened. That unchanged
+package remains an existing full-chain CI proof, not a claimed standalone pass.
+The only application failure was the stale skeleton-card source assertion;
+it was updated for the intended open-list design and visible utility fallback.
+
+Supplementary local browser checks used actual workspace, rail, feedback and
+composer components with artificial thread rows and loopback-only mock responses.
+Archive → toast → Undo and block → Unblock both completed. Workshop/Account
+context and thread changes retained navigation. At 390×844, the composer is now
+y=782–818, fully on screen, and document width is exactly 390px. At 390×500 its
+bottom is 474px; desktop bottom is 664px in a 720px viewport. These are layout
+proofs, not physical iPhone Safari chrome or live message-delivery acceptance.
+The viewport override is reset and owned fixture tab/server are closed.
+
+## Authorized test-only checkout opening — live
+
+Drew explicitly directed: **“open checkout. Test mode remains on.”** This
+supersedes only the earlier transaction-flag restriction; it does not authorize
+live Stripe credentials, migrations/RLS activation or real payments.
+
+- Set only `MARKETPLACE_TRANSACTIONS_ENABLED=true` at the Grainline project's
+  Production target; record ID `OjWossqcaOQHVyCF`. It was previously absent,
+  which the code treats as false. No credential value was changed or printed.
+- Verified both effective server/publishable Stripe keys are test keys and a
+  read-only Stripe balance response has `livemode=false`. No charge, checkout
+  session, refund or provider configuration was created/changed.
+- Redeployed only accepted/live source
+  `08bab89f7075d98d45a2690ce1cc317d43fa7eb3` from immutable deployment
+  `dpl_DWxavARpL38dGgbS1DAM4fQaNrjW`. The dirty correction tree was not uploaded;
+  no redundant GitHub chain or source commit was needed for a flag-only release.
+- New deployment `dpl_E4n31RsrM7caFqGyHckmWKijAtmW`,
+  `https://grainline-9udyiwome-drew-youngs-projects.vercel.app`, reached READY/STAGED
+  with automatic domain assignment disabled. Staged health and the actual
+  server-rendered `newCheckoutEnabled=true` passed before normal promotion.
+- Postflight independently resolves `thegrainline.com`, `www.thegrainline.com`
+  and `grainline.vercel.app` to this deployment; live listing GET reports the
+  enabled gate and the deployed security-header/health proof passes.
+- One pre-deployment all-environment comparison stopped because a read-generated
+  `VERCEL_OIDC_TOKEN` changed. A timed read reproduced that exact generated-token
+  difference; Stripe keys were equal before/after and metadata records only the
+  requested flag as recently changed. No blind environment overwrite occurred.
+
+Sanitized ignored evidence: `.local-proofs/test-checkout-release-20261208.json`
+and `.local-proofs/test-checkout-security-headers-20261208.json`. Previous
+deployment remains available as a checkout-closed rollback target; reverting the
+project flag would also be needed to keep later deployments closed. Stripe test
+mode prevents live charges, **not application database, inventory or email side
+effects**. No end-to-end test purchase was performed in Production.
+
+The UI follow-up source remains separate from this live configuration release.

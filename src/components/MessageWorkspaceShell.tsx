@@ -14,5 +14,5 @@ export default function MessageWorkspaceShell({ children, workshopSidebar, accou
   const returnPath = messageInboxReturnPath(params.get("returnTo"));
   const workspace = params.get("workspace") ?? new URL(returnPath, "https://grainline.invalid").searchParams.get("workspace");
   if (workspace !== "account" && workspace !== "workshop") return <>{children}</>;
-  return <WorkspaceShell kindOverride={workspace} workshopSidebar={workshopSidebar} accountSidebar={accountSidebar}>{children}</WorkspaceShell>;
+  return <WorkspaceShell kindOverride={workspace} fitViewport workshopSidebar={workshopSidebar} accountSidebar={accountSidebar}>{children}</WorkspaceShell>;
 }

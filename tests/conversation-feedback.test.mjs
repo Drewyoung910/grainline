@@ -1,0 +1,268 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import path from "node:path";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+
+const source = (file) => path.join(process.env.GRAINLINE_FEEDBACK_BASELINE_ROOT || process.cwd(), file);
+const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
+const nodes = (tree) => !tree || typeof tree !== "object" ? [] : Array.isArray(tree)
+  ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)];
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+function hooks() {
+  const slots = [];
+  let cursor = 0;
+  let effects = [];
+  const transitions = [];
+  return {
+    react: {
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = initial;
+        return [slots[index], (next) => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }];
+      },
+      useRef(initial) { return slots[cursor++] ??= { current: initial }; },
+      useTransition() { return [false, (action) => transitions.push(action())]; },
+      useEffect(action, deps) {
+        const index = cursor++;
+        const previous = slots[index];
+        if (!previous || !deps || deps.some((value, i) => value !== previous[i])) effects.push(action);
+        slots[index] = deps;
+      },
+    },
+    render(component, props) {
+      cursor = 0;
+      effects = [];
+      const tree = component(props);
+      for (const effect of effects) effect();
+      return tree;
+    },
+    async settle() { await Promise.all(transitions); await flush(); },
+  };
+}
+
+function archiveFixture(props) {
+  const h = hooks();
+  const toasts = [];
+  const navigations = [];
+  let refreshes = 0;
+  const Button = loadWithStubs(source("src/components/ConversationArchiveButton.tsx"), {
+    react: h.react, "react/jsx-runtime": jsx,
+    "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
+    "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href), refresh: () => { refreshes += 1; } }) },
+  }).default;
+  return { ...h, button: h.render(Button, props), toasts, navigations, refreshes: () => refreshes };
+}
+
+test("archive feedback waits for confirmation, preserves its return path and offers one inverse write", async () => {
+  let resolve;
+  let archives = 0;
+  let restores = 0;
+  const pending = new Promise((done) => { resolve = done; });
+  const f = archiveFixture({
+    archived: false,
+    archiveAction: async () => { archives += 1; return pending; },
+    unarchiveAction: async () => { restores += 1; return { ok: true }; },
+  });
+  f.button.props.onClick();
+  f.button.props.onClick();
+  assert.equal(archives, 1, "duplicate clicks cannot submit twice");
+  assert.deepEqual(f.toasts, []);
+  assert.deepEqual(f.navigations, []);
+  resolve({ ok: true, href: "/messages?workspace=workshop&tab=archived" });
+  await f.settle();
+  assert.equal(f.toasts[0][0], "Conversation archived");
+  assert.deepEqual(f.navigations, ["/messages?workspace=workshop&tab=archived"]);
+  const undo = f.toasts[0][2].action;
+  assert.equal(undo.label, "Undo");
+  undo.onClick();
+  undo.onClick();
+  await f.settle();
+  assert.equal(restores, 1);
+  assert.equal(f.refreshes(), 1);
+  assert.equal(f.navigations.length, 1, "Undo refreshes the present page rather than hijacking later navigation");
+});
+
+test("archive failure or lost response never announces success, navigates, or offers Undo", async () => {
+  for (const archiveAction of [async () => ({ ok: false, error: "Unavailable" }), async () => { throw new Error("lost response"); }]) {
+    const f = archiveFixture({ archived: false, archiveAction, unarchiveAction: async () => ({ ok: true }) });
+    f.button.props.onClick();
+    await f.settle();
+    assert.equal(f.toasts.length, 1);
+    assert.equal(f.toasts[0][1], "error");
+    assert.equal(f.toasts[0][2], undefined);
+    assert.deepEqual(f.navigations, []);
+  }
+});
+
+test("unarchive offers archive as its inverse and preserves a failed inverse as an error", async () => {
+  const f = archiveFixture({
+    archived: true, compact: true,
+    unarchiveAction: async () => ({ ok: true, href: "/messages?workspace=account" }),
+    archiveAction: async () => ({ ok: false, error: "Too many changes" }),
+  });
+  assert.equal(f.button.props["aria-label"], "Unarchive conversation");
+  f.button.props.onClick();
+  await f.settle();
+  f.toasts[0][2].action.onClick();
+  await f.settle();
+  assert.equal(f.toasts[1][0], "Too many changes");
+  assert.equal(f.toasts[1][1], "error");
+  assert.equal(f.refreshes(), 0);
+});
+
+function blockFixture(t, response) {
+  const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch };
+  t.after(() => Object.assign(globalThis, originals));
+  const events = [];
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent: (event) => events.push(event.type) };
+  globalThis.document = { body: {} };
+  const requests = [];
+  globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(options.method); };
+  const h = hooks();
+  const toasts = [];
+  const navigations = [];
+  const Button = loadWithStubs(source("src/components/BlockReportButton.tsx"), {
+    react: h.react, "react/jsx-runtime": jsx, "react-dom": { createPortal: (tree) => tree },
+    "@/lib/dialogFocus": { useDialogFocus() {} },
+    "@/lib/apiError": { readApiErrorMessage: async () => "Unavailable" },
+    "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
+    "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href), refresh() {} }) },
+  }).default;
+  const props = { targetUserId: "fixture-user", targetName: "Fixture maker", afterBlockHref: "/browse" };
+  const render = () => h.render(Button, props);
+  render();
+  let tree = render();
+  nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props.onClick();
+  tree = render();
+  const block = nodes(tree).find((node) => node.type === "button" && node.props.children === "Block Fixture maker");
+  assert.ok(block);
+  return { ...h, block, render, requests, toasts, navigations, events };
+}
+
+test("confirmed block provides an honest Unblock action, not restoration of irreversible side effects", async (t) => {
+  const f = blockFixture(t, (method) => ({ ok: true, json: async () => ({ ok: true, blocked: method === "POST" }) }));
+  await f.block.props.onClick();
+  assert.deepEqual(f.requests.map((request) => request.method), ["POST"]);
+  assert.deepEqual(f.navigations, ["/browse"]);
+  const action = f.toasts[0][2]?.action;
+  assert.equal(action?.label, "Unblock");
+  action.onClick();
+  action.onClick();
+  await flush();
+  assert.deepEqual(f.requests.map((request) => request.method), ["POST", "DELETE"]);
+  assert.match(f.toasts[1][0], /aren't restored/);
+  assert.deepEqual(f.events, ["grainline:blocks-changed", "grainline:blocks-changed"]);
+});
+
+test("failed or malformed block responses offer no inverse and leave the menu closable", async (t) => {
+  const f = blockFixture(t, () => ({ ok: true, json: async () => ({ ok: false, blocked: false }) }));
+  await f.block.props.onClick();
+  assert.deepEqual(f.toasts, []);
+  assert.deepEqual(f.navigations, []);
+  let tree = f.render();
+  nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props.onClick();
+  tree = f.render();
+  assert.equal(nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props["aria-expanded"], false);
+});
+
+async function serverArchiveFixture() {
+  const actor = { id: "actor", name: "Person", banned: false, deletedAt: null };
+  const state = { allowed: true, writable: true, writes: [], refreshes: [] };
+  const Page = loadWithStubs(source("src/app/messages/[id]/page.tsx"), {
+    "react/jsx-runtime": jsx,
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
+    "next/navigation": { redirect: (href) => { throw new Error(`REDIRECT:${href}`); } },
+    "next/cache": { revalidatePath: (...args) => state.refreshes.push(args) },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => actor },
+    "@/lib/conversationMessageAuthority": {
+      getActorConversation: async () => ({ id: "thread", userAId: "actor", userBId: "other", contextListingId: null }),
+      listLatestActorMessages: async () => [],
+      setActorConversationArchived: async (...args) => { state.writes.push(args); return state.writable; },
+    },
+    "@/lib/userRelationshipAccess": { userConversationParticipants: async () => [actor, { id: "other", name: "Other" }] },
+    "@/lib/blockAccess": { userBlockPairIsBlocked: async () => false },
+    "@/lib/messageRecipientState": { messagingUnavailableReason: () => null },
+    "@/lib/sellerProfileParticipantAccess": { sellerConversationParticipantCards: async () => [] },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: state.allowed }) },
+    "@/lib/messageInboxNavigation": {
+      messageInboxReturnPath: (returnTo) => returnTo || "/messages",
+      messageInboxActionPath: (returnTo, archived) => `${returnTo}${archived ? "&tab=archived" : ""}`,
+    },
+    "@/components/ConversationArchiveButton": { default: "archive-button" },
+  }).default;
+  const tree = await Page({ params: Promise.resolve({ id: "thread" }), searchParams: Promise.resolve({ returnTo: "/messages?workspace=workshop" }) });
+  const button = nodes(tree).find((node) => node.type === "archive-button");
+  assert.ok(button, "thread exposes its protected archive and unarchive actions to the feedback control");
+  return { ...state, state, actor, ...button.props };
+}
+
+test("thread actions return confirmed destinations only after the existing actor-bound write", async () => {
+  const f = await serverArchiveFixture();
+  assert.deepEqual(await f.archiveAction(null, new FormData()), { ok: true, href: "/messages?workspace=workshop&tab=archived" });
+  assert.deepEqual(await f.unarchiveAction(null, new FormData()), { ok: true, href: "/messages?workspace=workshop" });
+  assert.deepEqual(f.writes, [["actor", "thread", true], ["actor", "thread", false]]);
+  assert.deepEqual(f.refreshes, [["/messages", "layout"], ["/messages", "layout"]]);
+});
+
+test("archive feedback cannot bypass account, rate-limit or unavailable-conversation denial", async () => {
+  const f = await serverArchiveFixture();
+  f.actor.banned = true;
+  assert.equal((await f.archiveAction(null, new FormData())).ok, false);
+  assert.deepEqual(f.writes, []);
+  f.actor.banned = false;
+  f.state.allowed = false;
+  assert.equal((await f.unarchiveAction(null, new FormData())).ok, false);
+  assert.deepEqual(f.writes, []);
+  f.state.allowed = true;
+  f.state.writable = false;
+  const denied = await f.archiveAction(null, new FormData());
+  assert.equal(denied.ok, false);
+  assert.equal(denied.href, undefined);
+  assert.deepEqual(f.refreshes, []);
+});
+
+test("admin order lists link known shops without inventing a profile for legacy orders", async () => {
+  for (const pagePath of ["src/app/admin/orders/page.tsx", "src/app/admin/flagged/page.tsx"]) {
+    const row = { id: "order-fixture", sellerProfileId: "shop-fixture", sellerLabel: "Fixture workshop", items: [], itemCount: 0, createdAt: new Date("2026-12-08T00:00:00Z") };
+    const Page = loadWithStubs(source(pagePath), {
+      "react/jsx-runtime": jsx, "next/link": { default: "a" },
+      "@/lib/adminPageAccess": { requireAdminPageAccess: async () => ({ id: "staff" }) },
+      "@/lib/queryParams": { parseBoundedPositiveIntParam: () => 1 },
+      "@/lib/orderStaffReadAuthority": { readStaffOrderPage: async () => ({ totalCount: 1, safePage: 1, orders: [row] }) },
+      "@/lib/publicPaths": { publicSellerPath: (id) => `/seller/${id}` },
+    }).default;
+    const render = () => Page({ searchParams: Promise.resolve({}) });
+    const linked = nodes(await render()).find((node) => node.props?.href === "/seller/shop-fixture");
+    assert.equal(linked?.props.children, row.sellerLabel);
+    row.sellerProfileId = null;
+    assert.equal(nodes(await render()).some((node) => node.props?.href?.startsWith("/seller/")), false);
+  }
+});
+
+test("contextual Messages opts into a shared viewport frame instead of stacking a second full-height page", () => {
+  const Shell = loadWithStubs(source("src/components/MessageWorkspaceShell.tsx"), {
+    "react/jsx-runtime": jsx,
+    "next/navigation": { useSearchParams: () => new URLSearchParams("returnTo=%2Fmessages%3Fworkspace%3Daccount") },
+    "@/lib/messageInboxNavigation": { messageInboxReturnPath: (value) => value },
+    "@/components/WorkspaceShell": { default: "workspace-shell" },
+  }).default;
+  const tree = Shell({ children: "thread", workshopSidebar: "workshop", accountSidebar: "account" });
+  assert.equal(tree.props.kindOverride, "account");
+  assert.equal(tree.props.fitViewport, true);
+  assert.equal(tree.props.children, "thread");
+});
+
+test("message-only viewport sizing does not constrain ordinary account or Workshop pages", () => {
+  const Shell = loadWithStubs(source("src/components/WorkspaceShell.tsx"), {
+    "react/jsx-runtime": jsx,
+    "next/navigation": { usePathname: () => "/account" },
+    "@/lib/workspaceNav": { workspaceKindForPath: () => "account" },
+  }).default;
+  const normal = Shell({ children: "settings", accountSidebar: "account" });
+  assert.doesNotMatch(normal.props.className, /grid-rows|100dvh/);
+  const messages = Shell({ children: "thread", accountSidebar: "account", fitViewport: true });
+  assert.match(messages.props.className, /grid-cols-\[minmax\(0,1fr\)\]/);
+  assert.match(messages.props.className, /grid-rows-\[auto_auto_minmax\(0,1fr\)\]/);
+  assert.match(messages.props.className, /100dvh/);
+});

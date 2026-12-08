@@ -43,7 +43,7 @@ export default function MessagesShell({ children }: { children: React.ReactNode 
     <div data-messages-app className="mx-auto w-full max-w-[1600px] overflow-x-clip lg:px-6 lg:py-5">
       <div className="lg:grid lg:h-[calc(100dvh-var(--site-header-offset)-2.5rem)] lg:min-h-[360px] lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)] lg:overflow-hidden">
         <ConversationRail />
-        <div ref={threadRef} className="min-h-0 min-w-0">{children}</div>
+        <div ref={threadRef} className="h-full min-h-0 min-w-0">{children}</div>
       </div>
     </div>
   );
