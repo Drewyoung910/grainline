@@ -43,12 +43,13 @@ export default function PillSelect({
 
   const close = React.useCallback((returnFocus = false) => {
     if (closeTimerRef.current !== null) return;
+    // Hand off before the exit timer; later Tab/click focus belongs to the user.
+    if (returnFocus) buttonRef.current?.focus({ preventScroll: true });
     setClosing(true);
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
       setClosing(false);
       setOpen(false);
-      if (returnFocus) buttonRef.current?.focus({ preventScroll: true });
     }, 160);
   }, []);
 
@@ -111,6 +112,7 @@ export default function PillSelect({
         <div
           id={menuId}
           role="dialog"
+          inert={closing}
           aria-label={label}
           className={`absolute ${align === "right" ? "right-0 origin-top-right" : "left-0 origin-top-left"} top-[calc(100%+8px)] z-30 w-56 rounded-2xl bg-white p-1.5 popover-shadow motion-reduce:animate-none ${
             closing ? "animate-menu-out pointer-events-none" : "animate-menu-in"
@@ -143,8 +145,8 @@ export default function PillSelect({
                 type="button"
                 aria-pressed={selected}
                 onPointerUp={(event) => event.currentTarget.blur()}
-                onClick={() => {
-                  close();
+                onClick={(event) => {
+                  close(event.detail === 0);
                   if (!selected) onChange?.(option.value);
                 }}
                 className={itemClass(selected)}

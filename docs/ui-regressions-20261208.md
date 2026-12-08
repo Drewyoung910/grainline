@@ -1461,3 +1461,47 @@ Evidence SHA-256:
 Two candidate corrections, zero new stale closures; earlier totals overlap.
 Same draft807 release/device boundaries remain. Protected checkouts unchanged;
 no dependency, full-chain rerun, merge, deploy or Production/account operation.
+
+## Menu exit focus and desktop account-popup ownership
+
+P45 item1's keyboard choice focus loss is candidate-corrected in PillSelect.
+Button-mode keyboard choices, including the already-selected choice, hand focus
+to the persistent trigger before closing. Escape uses that same immediate
+handoff, so a later Tab/outside focus is not overwritten by a delayed return.
+Fading choices are inert during the unchanged160ms exit: they cannot re-enter
+the tab order while disappearing. Pointer-trigger blur, outside dismissal,
+link-mode navigation, redundant-choice suppression and nonmodal dialog roles
+remain. No menu-role/arrow-key contract, focus trap or new focus framework.
+
+P18 item18's remaining Avatar/P45 instance is candidate-corrected. Reuse the
+existing breakpoint hook at lg to cancel the pending close, clear any obsolete
+focus-return intent and close immediately as Header swaps its desktop owner.
+Crossing back does not resurrect the stale popup. Normal Escape, pathname exit,
+link destinations and shared sign-out helper are unchanged; no auth/provider
+behavior or Header redesign.
+
+Final **65/65 across four preflighted files**, about0.41seconds; TypeScript,
+scoped ESLint and diff checks pass. Actual components, actual breakpoint hook
+and focus/removal/timer/media handlers execute with explicit non-live ports.
+Exact-main08bab89 three-file export
+`.local-proofs/main-menu-exits-08bab89.icYP4g` supplies **5 expected assertion
+failures /11 positive passes across16 controls**. Two recorded classes, not five
+new bugs. The actual local Next PillSelect fixture verifies current/new keyboard
+choice, immediate Tab to Next control while exit is inert, and retained focus
+after removal. No final browser warnings/errors. Avatar resize is hook/media
+proof, not physical viewport/CSS acceptance. No account, analytics or sign-out
+request. Installed Next use-client guide read; disk guard passed at7.6GiB.
+Owned tab/server closed, no viewport override or dependency/config change.
+
+Evidence SHA-256:
+
+- `.local-proofs/menu-exit-ownership-main-negative.tap`:
+  `e5e8abc232f3c40d0c9c887c18a1956a448250cf2b43c946ca1a436fa5448ae0`.
+- `.local-proofs/menu-exit-ownership-final.tap`:
+  `a899e27598f5181d4c337c15ee88f54dc47b354b30ea1427e679d489579c6d4c`.
+- `.local-proofs/menu-exit-ownership-native.jpg` (local artificial choices):
+  `f089b2dc9ebe33c43163bd65c30ecf2df7fde4d4e4e5d11fbcb2dbb985e03f11`.
+
+Two candidate corrections, no new stale closures; totals overlap. Same draft807
+release/manual boundaries remain; protected checkouts unchanged. No full-chain
+rerun, merge, deployment, account/provider or Production operation.

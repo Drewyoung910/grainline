@@ -209,6 +209,11 @@ the original PR #804 implementation inventory as closure of those reports.
   batch/exact-main controls and bounded native section acceptance are recorded
   in the queue. No new navigation/offline framework or cache policy; N49's
   offline-install/access prerequisite, physical Safari and release gates remain.
+  The next menu-exit pass corrects P45 keyboard pill-choice focus and P18/P45's
+  stale desktop Avatar popup across lg. Its65-check batch, exact-main controls
+  and native PillSelect keyboard/quick-Tab acceptance are in the queue. Reuses
+  the breakpoint helper and existing exit animation; Avatar physical resize,
+  provider/account/device acceptance and the draft's release gates stay separate.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;
