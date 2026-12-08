@@ -185,8 +185,10 @@ describe("seller operational route hardening", () => {
 
     assert.match(toggleFeatured, /const input = \{ sellerProfileId: seller\.id, listingId \};/);
     assert.match(toggleFeatured, /toggleSellerOwnerFeaturedListing\(seller\.userId, input\)/);
-    // A doubled or stale click asks for a state, so it can't undo itself.
-    assert.match(toggleFeatured, /result\.applied && result\.featured !== featured/);
+    // A doubled or stale click asks for a state: an already-matching state
+    // writes nothing, and there is never a second, corrective toggle.
+    assert.match(toggleFeatured, /\.includes\(listingId\) === featured/);
+    assert.equal(toggleFeatured.match(/toggleSellerOwnerFeaturedListing\(/g)?.length, 1);
     assert.doesNotMatch(toggleFeatured, /tx\.listing\.count/);
     assert.doesNotMatch(toggleFeatured, /sellerOwnerFeaturedListingIds/);
     assert.doesNotMatch(toggleFeatured, /updateSellerOwnerFeaturedListingIds/);

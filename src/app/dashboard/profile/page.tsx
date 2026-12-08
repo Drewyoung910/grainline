@@ -360,8 +360,10 @@ async function removeSellerAvatar(): Promise<ProfileRowActionState> {
   return { ok: true };
 }
 
-// The button asks for a state (featured or not), not a flip, so a doubled
-// click or a page that's out of date can't undo itself.
+// The button asks for a state (featured or not). If the listing is already
+// in that state (a doubled click, a page that's out of date) nothing is
+// written; otherwise one toggle runs. Never a second, corrective toggle: each
+// toggle commits on its own, so a correction could undo someone else's change.
 async function setFeaturedListing(listingId: string, featured: boolean): Promise<ProfileRowActionState> {
   "use server";
   const { userId } = await auth();
@@ -370,25 +372,29 @@ async function setFeaturedListing(listingId: string, featured: boolean): Promise
   if (!success) return { ok: false, error: "Too many profile updates. Please wait a moment and try again." };
   const { seller } = await ensureSeller();
 
-  const input = { sellerProfileId: seller.id, listingId };
-  let result = await toggleSellerOwnerFeaturedListing(seller.userId, input);
-  // The database operation flips the current state. If it was already what
-  // was asked for, that flip undid it: flip it back.
-  if (result.applied && result.featured !== featured) {
-    result = await toggleSellerOwnerFeaturedListing(seller.userId, input);
+  const current = await sellerOwnerProfileEditorState(seller.id, seller.userId);
+  if (current && (current.featuredListingIds ?? []).includes(listingId) === featured) {
+    revalidatePath("/dashboard/profile");
+    return { ok: true };
   }
+
+  const input = { sellerProfileId: seller.id, listingId };
+  const result = await toggleSellerOwnerFeaturedListing(seller.userId, input);
 
   revalidatePath("/dashboard/profile");
   revalidatePath(`/seller/${seller.id}`);
   revalidateFeaturedMakerCaches();
   revalidatePath("/");
-  if (!result.applied || result.featured !== featured) {
+  if (!result.applied) {
     return {
       ok: false,
       error: featured
         ? `You can feature up to ${SELLER_FEATURED_LISTING_LIMIT} listings.`
         : "Couldn't unfeature this listing. Reload the page and try again.",
     };
+  }
+  if (result.featured !== featured) {
+    return { ok: false, error: "This listing's featured state changed in another window. The page has been refreshed." };
   }
   return { ok: true };
 }
