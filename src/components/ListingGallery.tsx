@@ -4,6 +4,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import Image from "next/image";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
+import ListingPhotoPlaceholder from "@/components/ListingPhotoPlaceholder";
 import { createPortal } from "react-dom";
 import { isPageZoomed, useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { ChevronLeft, ChevronRight } from "@/components/icons";
@@ -195,7 +196,14 @@ export default function ListingGallery({
     return cleanup;
   }, [lightboxOpen, photos.length]);
 
-  if (photos.length === 0) return saveControl ?? null;
+  if (photos.length === 0) {
+    return (
+      <div className={`relative ${LISTING_GALLERY_FRAME_HEIGHT} w-full overflow-hidden rounded-xl bg-[#EFEAE0]`}>
+        <ListingPhotoPlaceholder className="h-full w-full" />
+        {saveControl}
+      </div>
+    );
+  }
 
   // Behind the viewer the page follows along, so the photo it shrinks back into
   // has already loaded instead of swapping in afterwards.

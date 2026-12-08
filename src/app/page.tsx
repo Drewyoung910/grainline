@@ -810,21 +810,10 @@ export default async function HomePage() {
                 {/* Story side */}
                 <div className="flex flex-col p-6 sm:p-8 lg:p-10">
                   <div className="mb-3 flex flex-wrap items-center gap-2">
-                    {spotlightAvatar ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={spotlightAvatar}
-                        alt=""
-                        loading="lazy"
-                        width={40}
-                        height={40}
-                        className="h-10 w-10 rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EFEAE0] text-sm font-semibold text-neutral-700">
-                        {avatarInitial(spotlight.displayName, "M")}
-                      </div>
-                    )}
+                    <MediaImage src={spotlightAvatar} alt="" loading="lazy" width={40} height={40}
+                      className="h-10 w-10 rounded-full object-cover"
+                      fallbackClassName="flex h-10 w-10 items-center justify-center rounded-full bg-[#EFEAE0] text-sm font-semibold text-neutral-700"
+                      fallbackContent={avatarInitial(spotlight.displayName, "M")} />
                     <h3 className="font-display text-2xl font-semibold text-neutral-900 sm:text-3xl">
                       {spotlight.displayName}
                     </h3>
@@ -928,21 +917,10 @@ export default async function HomePage() {
                     <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
                       Also featured
                     </span>
-                    {alsoAvatar ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={alsoAvatar}
-                        alt=""
-                        loading="lazy"
-                        width={40}
-                        height={40}
-                        className="h-10 w-10 rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EFEAE0] text-sm font-semibold text-neutral-700">
-                        {avatarInitial(also.displayName, "M")}
-                      </div>
-                    )}
+                    <MediaImage src={alsoAvatar} alt="" loading="lazy" width={40} height={40}
+                      className="h-10 w-10 rounded-full object-cover"
+                      fallbackClassName="flex h-10 w-10 items-center justify-center rounded-full bg-[#EFEAE0] text-sm font-semibold text-neutral-700"
+                      fallbackContent={avatarInitial(also.displayName, "M")} />
                     <div className="min-w-[10rem] flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Link
@@ -1039,12 +1017,7 @@ export default async function HomePage() {
                           <p className="text-xs text-stone-500 line-clamp-2">{truncateText(p.excerpt, 100)}</p>
                         )}
                         <div className="flex items-center gap-1.5">
-                          {authorAvatar ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={authorAvatar} alt={authorName} loading="lazy" width={20} height={20} className="h-5 w-5 rounded-full object-cover" />
-                          ) : (
-                            <div className="h-5 w-5 rounded-full bg-neutral-200" />
-                          )}
+                          <MediaImage src={authorAvatar} alt={authorName} loading="lazy" width={20} height={20} className="h-5 w-5 rounded-full object-cover" fallbackClassName="h-5 w-5 rounded-full bg-neutral-200" />
                           <span className="text-xs text-stone-500">{authorName}</span>
                           {p.publishedAt && (
                             <span className="text-xs text-stone-500 ml-auto">

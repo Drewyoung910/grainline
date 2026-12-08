@@ -33,7 +33,7 @@ describe("pre-launch UI correctness guardrails", () => {
     const mobileFilters = source("src/components/MobileFilterBar.tsx");
 
     assert.equal((browsePage.match(/normalizeBrowseCategory\(sp\.category\)/g) ?? []).length, 2);
-    assert.match(desktopFilters, /normalizeBrowseCategory\(searchParams\.get\("category"\)\) \?\? ""/);
+    assert.match(desktopFilters, /normalizeBrowseCategory\(pendingParams\.get\("category"\)\) \?\? ""/);
     assert.match(mobileFilters, /normalizeBrowseCategory\(searchParams\.get\("category"\)\) \?\? ""/);
   });
 

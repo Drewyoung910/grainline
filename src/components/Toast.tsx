@@ -33,8 +33,9 @@ const AUTO_DISMISS_MS = 6000;
 // A toast with a button ("Undo") stays longer, so a keyboard or screen-reader
 // user has time to reach it.
 const ACTION_AUTO_DISMISS_MS = 12000;
-// The oldest toast leaves when a fourth would stack up.
-const MAX_VISIBLE_TOASTS = 3;
+// Ordinary feedback yields at this limit. Errors, actions and the focused
+// notice stay available in the viewport-bounded stack until their own dismissal.
+const TOAST_SOFT_LIMIT = 3;
 
 type ToastTimer = {
   timeout: ReturnType<typeof setTimeout> | null;
@@ -69,14 +70,27 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   // Where focus was before it entered each toast, to return it there when a
   // toast button removes the toast (otherwise focus drops to the page body).
   const returnFocus = useRef<Map<number, HTMLElement>>(new Map());
+  const retainedIds = useRef<Set<number>>(new Set());
+
+  const releaseFocus = useCallback((id: number, toastElement: Element | null) => {
+    const target = returnFocus.current.get(id);
+    returnFocus.current.delete(id);
+    if (!toastElement?.contains(document.activeElement)) return;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  }, []);
 
   const removeToast = useCallback((id: number) => {
     returnFocus.current.delete(id);
+    retainedIds.current.delete(id);
     setToasts((prev) => prev.filter((toastItem) => toastItem.id !== id));
   }, []);
 
   const dismissToast = useCallback((id: number) => {
+    if (typeof document !== "undefined") {
+      releaseFocus(id, document.querySelector(`[data-toast-id="${id}"]`));
+    }
     activeIds.current = activeIds.current.filter((activeId) => activeId !== id);
+    retainedIds.current.delete(id);
     const timer = timers.current.get(id);
     if (timer?.timeout !== null && timer?.timeout !== undefined) {
       clearTimeout(timer.timeout);
@@ -87,7 +101,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     setToasts((prev) => prev.map((toastItem) => (toastItem.id === id ? { ...toastItem, leaving: true } : toastItem)));
-  }, [removeToast]);
+  }, [removeToast, releaseFocus]);
 
   const scheduleDismiss = useCallback((id: number, delayMs: number) => {
     const existing = timers.current.get(id);
@@ -121,23 +135,23 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     scheduleDismiss(id, timer.remainingMs);
   }, [scheduleDismiss]);
 
+  const trimToasts = useCallback(() => {
+    while (activeIds.current.length > TOAST_SOFT_LIMIT) {
+      const oldestOrdinary = activeIds.current.find((id) => !retainedIds.current.has(id));
+      if (oldestOrdinary === undefined) break;
+      dismissToast(oldestOrdinary);
+    }
+  }, [dismissToast]);
+
   const toast = useCallback((message: string, type: ToastType = "info", options?: ToastOptions) => {
     const id = nextId.current++;
     setToasts((prev) => [...prev, { id, message, type, action: options?.action }]);
     activeIds.current.push(id);
+    if (type === "error" || options?.action) retainedIds.current.add(id);
     if (type !== "error") scheduleDismiss(id, options?.action ? ACTION_AUTO_DISMISS_MS : AUTO_DISMISS_MS);
-    while (activeIds.current.length > MAX_VISIBLE_TOASTS) dismissToast(activeIds.current[0]);
+    trimToasts();
     return id;
-  }, [scheduleDismiss, dismissToast]);
-
-  // A toast button is about to remove its toast: if focus is inside it, send
-  // focus back to where it came from.
-  const releaseFocus = useCallback((id: number, toastElement: Element | null) => {
-    const target = returnFocus.current.get(id);
-    returnFocus.current.delete(id);
-    if (!toastElement?.contains(document.activeElement)) return;
-    if (target?.isConnected) target.focus({ preventScroll: true });
-  }, []);
+  }, [scheduleDismiss, trimToasts]);
 
   useEffect(() => {
     const activeTimers = timers.current;
@@ -174,7 +188,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           larger screens spring them up at the bottom centre. Errors stay
           until dismissed and carry a red marker. Each pill is its own
           status/alert region, so the container is not a live region too. */}
-      <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--site-header-h)+0.5rem+env(safe-area-inset-top))] z-[10000] flex flex-col-reverse items-center gap-2 px-4 sm:top-auto sm:bottom-[calc(1.5rem+env(safe-area-inset-bottom))] sm:flex-col">
+      <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--site-header-h)+0.5rem+env(safe-area-inset-top))] z-[10000] flex justify-center px-4 sm:top-auto sm:bottom-[calc(1.5rem+env(safe-area-inset-bottom))]">
+        <div className="pointer-events-auto flex max-h-[calc(100dvh-var(--site-header-h)-3rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] min-w-0 max-w-full flex-col-reverse items-center gap-2 overflow-y-auto overscroll-contain sm:flex-col">
         {toasts.map((t) =>
           t.leaving ? (
             <div
@@ -183,7 +198,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               onAnimationEnd={(event) => {
                 if (event.target === event.currentTarget) removeToast(t.id);
               }}
-              className="toast-pill toast-pill-leaving pointer-events-none flex max-w-full items-center gap-1 rounded-3xl bg-[#2C1F1A] py-[3px] pl-[18px] pr-[3px] text-[15px] text-[#FBF8F3]"
+              className="toast-pill toast-pill-leaving pointer-events-none flex max-w-full shrink-0 items-center gap-1 rounded-3xl bg-[#2C1F1A] py-[3px] pl-[18px] pr-[3px] text-[15px] text-[#FBF8F3]"
             >
               <span
                 className={`min-w-0 flex-1 py-[9px] ${
@@ -221,14 +236,19 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               }}
               data-toast-id={t.id}
               onFocus={(event) => {
+                retainedIds.current.add(t.id);
                 const from = event.relatedTarget as HTMLElement | null;
                 if (from && !event.currentTarget.contains(from)) returnFocus.current.set(t.id, from);
                 pauseDismiss(t.id, "focus");
               }}
               onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget)) resumeDismiss(t.id, "focus");
+                if (!event.currentTarget.contains(event.relatedTarget)) {
+                  if (t.type !== "error" && !t.action) retainedIds.current.delete(t.id);
+                  resumeDismiss(t.id, "focus");
+                  trimToasts();
+                }
               }}
-              className="toast-pill pointer-events-auto flex max-w-full items-center gap-1 rounded-3xl bg-[#2C1F1A] py-[3px] pl-[18px] pr-[3px] text-[15px] text-[#FBF8F3]"
+              className="toast-pill pointer-events-auto flex max-w-full shrink-0 items-center gap-1 rounded-3xl bg-[#2C1F1A] py-[3px] pl-[18px] pr-[3px] text-[15px] text-[#FBF8F3]"
             >
               <span
                 className={`min-w-0 flex-1 py-[9px] ${
@@ -270,6 +290,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             </div>
           ),
         )}
+        </div>
       </div>
     </ToastContext.Provider>
   );

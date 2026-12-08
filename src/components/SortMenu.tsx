@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import BrowseQueryLink from "@/components/BrowseQueryLink";
+import { useBrowsePendingQuery } from "@/components/BrowsePendingQuery";
 import { Check, ChevronDown } from "@/components/icons";
 import { browseSortLabel, visibleBrowseSortOptions } from "@/lib/browseSortOptions";
 import { useBreakpointChange } from "@/hooks/useBreakpointChange";
@@ -10,7 +10,8 @@ import { useBreakpointChange } from "@/hooks/useBreakpointChange";
 // Desktop browse sort: a pill that springs open a small card of orders, the
 // chosen one ticked. Phones keep the sort sheet in MobileFilterBar.
 export default function SortMenu() {
-  const searchParams = useSearchParams();
+  const { query } = useBrowsePendingQuery();
+  const searchParams = new URLSearchParams(query);
   const q = searchParams.get("q") ?? "";
   // Without a search the server sorts "relevant" as newest, so show that.
   const requestedSort = searchParams.get("sort") ?? (q ? "relevant" : "newest");
@@ -106,14 +107,15 @@ export default function SortMenu() {
           {options.map((option) => {
             const selected = option.value === currentSort;
             return (
-              <Link
+              <BrowseQueryLink
                 key={option.value}
                 href={hrefFor(option.value)}
+                changes={{ sort: option.value }}
                 scroll={false}
                 aria-current={selected ? "true" : undefined}
                 onPointerUp={(event) => event.currentTarget.blur()}
                 onClick={(event) => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
                   close();
                   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
                   window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
@@ -129,7 +131,7 @@ export default function SortMenu() {
                     selected ? "scale-100 opacity-100" : "scale-50 opacity-0"
                   }`}
                 />
-              </Link>
+              </BrowseQueryLink>
             );
           })}
         </div>

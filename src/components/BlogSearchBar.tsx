@@ -27,11 +27,13 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   const blogSearchListboxId = `${reactId}-blog-search-listbox`;
   const [value, setValue] = React.useState(initialQ ?? "");
   const [suggestions, setSuggestions] = React.useState<BlogSuggestion[]>([]);
+  const [resolvedQuery, setResolvedQuery] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
   const [closing, setClosing] = React.useState(false);
   const [activeIndex, setActiveIndex] = React.useState(-1);
   const [popularTags, setPopularTags] = React.useState<string[]>([]);
   const [popularLoaded, setPopularLoaded] = React.useState(false);
+  const popularLoadingRef = React.useRef(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const debounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const suggestionsAbortRef = React.useRef<AbortController | null>(null);
@@ -63,17 +65,21 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     }, 140);
   }, []);
 
-  // Closing on purpose (Escape, outside click) also cancels a request that is
-  // still on its way, so its answer can't reopen the list afterwards.
-  const dismissDropdown = React.useCallback(() => {
+  const cancelSuggestions = React.useCallback(() => {
     if (debounceRef.current) {
       clearTimeout(debounceRef.current);
       debounceRef.current = null;
     }
     suggestionsAbortRef.current?.abort();
     suggestionsRequestRef.current += 1;
+  }, []);
+
+  // Closing on purpose (Escape, outside click, Clear) also cancels a request
+  // still on its way, so its answer can't reopen the list afterwards.
+  const dismissDropdown = React.useCallback(() => {
+    cancelSuggestions();
     closeDropdown();
-  }, [closeDropdown]);
+  }, [cancelSuggestions, closeDropdown]);
 
   // Sync on navigation. Back, Forward or a link also closes the list and
   // drops a pending answer, so old suggestions can't sit over the new page.
@@ -83,18 +89,24 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     setValue(searchParams.get("bq") ?? "");
     if (lastSearchKeyRef.current === searchKey) return;
     lastSearchKeyRef.current = searchKey;
+    setSuggestions([]);
+    setResolvedQuery(null);
     dismissDropdown();
   }, [searchParams, searchKey, dismissDropdown]);
 
   async function loadPopularTags() {
-    if (popularLoaded) return;
+    if (popularLoaded || popularLoadingRef.current) return;
+    popularLoadingRef.current = true;
     try {
       const res = await fetch("/api/search/popular-blog-tags");
+      if (!res.ok) throw new Error(`Blog topics failed (${res.status})`);
       const data = await res.json();
       setPopularTags(data.tags ?? []);
       setPopularLoaded(true);
     } catch {
-      // fail silently
+      // Keep the local topics and let the next opening retry.
+    } finally {
+      popularLoadingRef.current = false;
     }
   }
 
@@ -121,21 +133,23 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     const v = e.target.value.slice(0, MAX_BLOG_SEARCH_QUERY_LENGTH);
     const q = normalizeBlogSearchQuery(v);
     setValue(v);
-    // The visible results belong to the previous text until the new answer
-    // arrives; drop the keyboard highlight so Enter searches what's typed.
+    requestSuggestions(q);
+  }
+
+  function requestSuggestions(q: string) {
+    cancelSuggestions();
+    // A cleared highlight alone still leaves the previous rows clickable or
+    // reachable with another ArrowDown. Remove them before the debounce.
+    setSuggestions([]);
+    setResolvedQuery(null);
     setActiveIndex(-1);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    suggestionsAbortRef.current?.abort();
     if (q.length < 2) {
-      suggestionsRequestRef.current += 1;
-      setSuggestions([]);
       closeDropdown();
-      setActiveIndex(-1);
       return;
     }
+    const requestId = suggestionsRequestRef.current;
     debounceRef.current = setTimeout(async () => {
-      const requestId = suggestionsRequestRef.current + 1;
-      suggestionsRequestRef.current = requestId;
+      debounceRef.current = null;
       const controller = new AbortController();
       suggestionsAbortRef.current = controller;
       try {
@@ -143,10 +157,12 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
           cache: "no-store",
           signal: controller.signal,
         });
+        if (!res.ok) throw new Error(`Blog suggestions failed (${res.status})`);
         const data: { suggestions: BlogSuggestion[] } = await res.json();
         if (controller.signal.aborted || requestId !== suggestionsRequestRef.current) return;
         const suggs = data.suggestions ?? [];
         setSuggestions(suggs);
+        setResolvedQuery(q);
         if (suggs.length > 0) {
           openDropdown();
         } else {
@@ -167,9 +183,14 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     }, 300);
   }
 
+  function refreshSuggestionsForOpen() {
+    const q = normalizeBlogSearchQuery(value);
+    if (q.length >= 2 && resolvedQuery !== q) requestSuggestions(q);
+  }
+
   const visiblePopularTags = popularTags.length > 0 ? popularTags : FALLBACK_BLOG_TOPICS;
   const showPopular = open && value.length === 0 && visiblePopularTags.length > 0;
-  const showSuggestions = open && suggestions.length > 0;
+  const showSuggestions = open && resolvedQuery === normalizeBlogSearchQuery(value) && suggestions.length > 0;
   const options = React.useMemo<BlogSearchOption[]>(() => {
     if (showPopular) {
       return visiblePopularTags.map((tag) => ({
@@ -254,18 +275,23 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key === "Escape") {
       dismissDropdown();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (!open) {
+      if (!open || closing) {
         if (value.length === 0) void loadPopularTags();
+        refreshSuggestionsForOpen();
         openDropdown();
       }
       setActiveIndex((index) => (options.length === 0 ? -1 : (index + 1) % options.length));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (!open) openDropdown();
+      if (!open || closing) {
+        refreshSuggestionsForOpen();
+        openDropdown();
+      }
       setActiveIndex((index) => (options.length === 0 ? -1 : (index <= 0 ? options.length - 1 : index - 1)));
     } else if (e.key === "Home" && open && options.length > 0) {
       e.preventDefault();
@@ -315,8 +341,9 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
                 if (value.length === 0) {
                   loadPopularTags();
                   openDropdown();
-                } else if (suggestions.length > 0) {
-                  openDropdown();
+                } else {
+                  refreshSuggestionsForOpen();
+                  if (resolvedQuery === normalizeBlogSearchQuery(value) && suggestions.length > 0) openDropdown();
                 }
               }}
               onKeyDown={handleKeyDown}
@@ -334,7 +361,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => { setValue(""); setSuggestions([]); closeDropdown(); navigate(""); }}
+                onClick={() => { dismissDropdown(); setValue(""); setSuggestions([]); setResolvedQuery(null); navigate(""); }}
                 onPointerUp={(event) => event.currentTarget.blur()}
                 className="group absolute right-0 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-neutral-400 transition-colors hover:text-neutral-700 focus-visible:outline-none"
                 aria-label="Clear search"

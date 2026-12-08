@@ -21,6 +21,7 @@ export function usePhotoViewerMotion({
   onClosed: () => void;
 }) {
   const closingRef = React.useRef(false);
+  const viewerSessionRef = React.useRef(0);
   const latestRef = React.useRef({ getSource, onClosed });
   // Before the effect below, so opening measures the photo that was just chosen.
   React.useLayoutEffect(() => {
@@ -29,14 +30,23 @@ export function usePhotoViewerMotion({
 
   React.useLayoutEffect(() => {
     if (!open) return;
+    viewerSessionRef.current += 1;
     closingRef.current = false;
     growPhotoFrom(latestRef.current.getSource(), photoRef.current);
+    return () => {
+      // Removed photos can retire this viewer before its shrink completes.
+      // That old completion must not close a subsequently opened viewer.
+      viewerSessionRef.current += 1;
+      closingRef.current = false;
+    };
   }, [open, photoRef]);
 
   const closeViewer = React.useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
+    const session = viewerSessionRef.current;
     shrinkPhotoTo(latestRef.current.getSource(), photoRef.current, dialogRef.current, () => {
+      if (session !== viewerSessionRef.current) return;
       closingRef.current = false;
       latestRef.current.onClosed();
     });

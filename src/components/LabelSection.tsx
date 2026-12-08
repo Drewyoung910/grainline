@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
+import LocalDate from "@/components/LocalDate";
 
 type Rate = {
   label: string;
@@ -85,7 +86,7 @@ export default function LabelSection({
             );
           })()}
           {labelPurchasedAt && (
-            <div>Purchased: {new Date(labelPurchasedAt).toLocaleString("en-US")}</div>
+            <div>Purchased: <LocalDate date={labelPurchasedAt} /></div>
           )}
         </div>
       </div>

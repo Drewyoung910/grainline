@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useToast } from "@/components/Toast";
 
 export function UndoActionButton({
@@ -19,6 +19,7 @@ export function UndoActionButton({
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const reasonPanelId = useId();
   const { toast } = useToast();
 
   if (retrySync && !done) {
@@ -98,7 +99,10 @@ export function UndoActionButton({
   return (
     <div className="space-y-2">
       <button
+        type="button"
         onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        aria-controls={open ? reasonPanelId : undefined}
         disabled={loading}
         className="btn btn-warning btn-sm"
       >
@@ -106,6 +110,7 @@ export function UndoActionButton({
       </button>
       {open && (
         <form
+          id={reasonPanelId}
           className="space-y-2 rounded border border-amber-200 bg-amber-50 p-2"
           onSubmit={(event) => {
             event.preventDefault();

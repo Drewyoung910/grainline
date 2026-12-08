@@ -5,7 +5,7 @@ import { after } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
-import { BLOG_BODY_MAX_CHARS, generateSlug, calculateReadingTime } from "@/lib/blog";
+import { BLOG_BODY_MAX_CHARS, blogFeaturedSelectionError, generateSlug, calculateReadingTime } from "@/lib/blog";
 import { BlogPostType, BlogAuthorType, Prisma } from "@prisma/client";
 import BlogPostForm from "@/components/BlogPostForm";
 import { normalizeBlogCoverImageUrl, normalizeBlogVideoUrl } from "@/lib/blogInput";
@@ -46,25 +46,19 @@ export default async function NewBlogPostPage() {
 
     const isStaffUser = author.role === "EMPLOYEE" || author.role === "ADMIN";
 
-    const status = parseCreateBlogStatus(formData.get("status"));
-    if (!status) return { ok: false, error: "That blog status is not available." };
-
-    // Publishing is limited to 3 posts a day and is charged once, when a post
-    // is first published: here for a post published straight away, or on
-    // the draft's first publish from Edit. Drafts have their own budget.
-    const { safeRateLimit, blogCreateRatelimit, blogDraftRatelimit } = await import("@/lib/ratelimit");
-    const { success: rlOk } = await safeRateLimit(
-      status === "PUBLISHED" ? blogCreateRatelimit : blogDraftRatelimit,
-      author.id,
-    );
-    if (!rlOk) {
+    const { safeRateLimit, blogCreateAttemptRatelimit, blogCreateRatelimit, blogDraftRatelimit } = await import("@/lib/ratelimit");
+    const attemptLimit = await safeRateLimit(blogCreateAttemptRatelimit, author.id);
+    if (!attemptLimit.success) {
       return {
         ok: false,
-        error: status === "PUBLISHED"
-          ? "You can publish up to 3 blog posts per day."
-          : "You've started a lot of drafts today. Try again tomorrow.",
+        error: attemptLimit.unavailable
+          ? "Saving is temporarily unavailable. Please try again shortly."
+          : "Too many save attempts. Try again in a few minutes.",
       };
     }
+
+    const status = parseCreateBlogStatus(formData.get("status"));
+    if (!status) return { ok: false, error: "That blog status is not available." };
 
     // Refuse rather than silently cut: a cut body loses the article's ending
     // with no warning, and the form keeps the draft on an error.
@@ -100,6 +94,8 @@ export default async function NewBlogPostPage() {
     const tagsRaw = String(formData.get("tags") ?? "").trim();
     const tags = tagsRaw ? normalizeTags(tagsRaw.split(",")) : [];
     const featuredListingIds = formData.getAll("featuredListingIds").map(String).filter(Boolean);
+    const selectionError = blogFeaturedSelectionError(featuredListingIds);
+    if (selectionError) return { ok: false, error: selectionError };
 
     if (!title || !body) return { ok: false, error: "Title and body are required." };
 
@@ -123,18 +119,6 @@ export default async function NewBlogPostPage() {
       : ["STANDARD", "BEHIND_THE_BUILD"];
     if (!allowedTypes.includes(type)) return { ok: false, error: "That blog post type is not available for this account." };
 
-    // Generate unique slug
-    let baseSlug = generateSlug(title);
-    if (!baseSlug) baseSlug = "post";
-    let slug = baseSlug;
-    let attempt = 2;
-    while (await prisma.blogPost.findUnique({ where: { slug }, select: { id: true } })) {
-      if (attempt > 100) return { ok: false, error: "Could not generate a unique blog slug." };
-      slug = `${baseSlug}-${attempt++}`;
-    }
-
-    const readingTimeMinutes = calculateReadingTime(body);
-    const authorType: BlogAuthorType = isStaffUser ? "STAFF" : "MAKER";
     const sellerForAuthor = !isStaffUser
       ? await sellerOwnerBlogEditor(author.id)
       : null;
@@ -147,6 +131,37 @@ export default async function NewBlogPostPage() {
       isStaff: isStaffUser,
       listingIds: featuredListingIds,
     });
+
+    // Field/media/type refusals do not spend a daily admission. Keep it before
+    // slug probing and the write, including all collision retries. Publishing
+    // an existing draft still uses Edit's first-publication allowance.
+    const dailyLimit = await safeRateLimit(
+      status === "PUBLISHED" ? blogCreateRatelimit : blogDraftRatelimit,
+      author.id,
+    );
+    if (!dailyLimit.success) {
+      return {
+        ok: false,
+        error: dailyLimit.unavailable
+          ? "Saving is temporarily unavailable. Please try again shortly."
+          : status === "PUBLISHED"
+            ? "You can publish up to 3 blog posts per day."
+            : "You've started a lot of drafts today. Try again tomorrow.",
+      };
+    }
+
+    // Generate unique slug
+    let baseSlug = generateSlug(title);
+    if (!baseSlug) baseSlug = "post";
+    let slug = baseSlug;
+    let attempt = 2;
+    while (await prisma.blogPost.findUnique({ where: { slug }, select: { id: true } })) {
+      if (attempt > 100) return { ok: false, error: "Could not generate a unique blog slug." };
+      slug = `${baseSlug}-${attempt++}`;
+    }
+
+    const readingTimeMinutes = calculateReadingTime(body);
+    const authorType: BlogAuthorType = isStaffUser ? "STAFF" : "MAKER";
 
     let newPost;
     for (let createAttempt = 0; createAttempt < 5; createAttempt += 1) {

@@ -31,8 +31,10 @@ test("every SellerProfile source consumer has a bounded authority contract", () 
   assert.equal(result.reviewedOpaqueShapes, 82);
   assert.equal(result.reviewedOpaqueFactoryShapes, 11);
   assert.equal(result.opaqueTargetPredicates, 0);
-  assert.equal(result.opaqueNonTargetFactoryCalls, 73);
-  assert.equal(result.opaqueNonTargetResiduals, 9);
+  // The public author count/slice share a memoized predicate; one existing
+  // BlogPost factory use is now the returned `where`, not SellerProfile access.
+  assert.equal(result.opaqueNonTargetFactoryCalls, 72);
+  assert.equal(result.opaqueNonTargetResiduals, 10);
   assert.deepEqual(result.contractCounts, {
     PUBLIC_PROFILE: 0,
     PUBLIC_ELIGIBILITY: 0,

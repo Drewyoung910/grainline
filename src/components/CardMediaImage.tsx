@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 type Props = {
   src?: string | null;
@@ -10,6 +10,7 @@ type Props = {
   sizes: string;
   className: string;
   fallbackClassName: string;
+  fallbackContent?: ReactNode;
   loading?: "eager" | "lazy";
   ariaHidden?: boolean;
   dataCardPhoto?: boolean;
@@ -52,6 +53,7 @@ export default function CardMediaImage({
   sizes,
   className,
   fallbackClassName,
+  fallbackContent,
   loading = "lazy",
   ariaHidden = false,
   dataCardPhoto = false,
@@ -88,7 +90,7 @@ export default function CardMediaImage({
   };
 
   if (!currentSrc || failed) {
-    return <div aria-hidden="true" className={fallbackClassName} />;
+    return <div aria-hidden="true" className={fallbackClassName}>{fallbackContent}</div>;
   }
 
   const dataProps = {

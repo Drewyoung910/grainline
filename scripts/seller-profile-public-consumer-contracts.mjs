@@ -159,7 +159,13 @@ export function verifySellerProfilePublicConsumerContracts(root) {
       // calls behind fixed SQL authorities without adding SellerProfile access.
       // Linked blog comments add three non-target visibleBlogCommentWhere
       // reads (the linked comment, its position, its ancestors' visibility).
-      || reviewedNonTargetFactoryCalls.length !== 73
+      // Author pagination now shares one request-cached publicBlogPostWhere
+      // object between count and slice. The analyzer sees that returned `where`
+      // as one residual instead of a second factory call. The executed author
+      // pagination proof requires the SAME predicate object/cutoff for both.
+      // User-query digests pin the exact changed file/expressions; no target
+      // access, relation, factory body or authority is added.
+      || reviewedNonTargetFactoryCalls.length !== 72
       // Commission preparation replaces fifteen reviewed app-side factory
       // calls with fixed CommissionRequest/CommissionInterest authorities.
       // Their visibility, actor, and bound contracts are executed separately.
@@ -182,7 +188,7 @@ export function verifySellerProfilePublicConsumerContracts(root) {
       // AdminAuditLog preparation moves its deletion selector and retry
       // payload construction behind fixed authorities, removing two more
       // app-side residual shapes without adding SellerProfile access.
-      || reviewedNonTargetResiduals.length !== 9) {
+      || reviewedNonTargetResiduals.length !== 10) {
     throw new Error(
       `SellerProfile opaque-shape review drifted: target=${targetOpaqueShapes.length}; `
       + `factoryCalls=${reviewedNonTargetFactoryCalls.length}; residuals=${reviewedNonTargetResiduals.length}`,

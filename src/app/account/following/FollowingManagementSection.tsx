@@ -37,10 +37,11 @@ export default function FollowingManagementSection({
   );
   // Fresh server data is the truth: once a new list arrives, forget removal
   // markers, or a maker followed again elsewhere would stay hidden.
-  const sellerIdsSignature = sellerProfileIds.join("|");
-  const [seenSignature, setSeenSignature] = React.useState(sellerIdsSignature);
-  if (seenSignature !== sellerIdsSignature) {
-    setSeenSignature(sellerIdsSignature);
+  // A restored follow can return the same IDs; only a new server snapshot,
+  // not an ordinary local rerender, retires the confirmed-removal markers.
+  const [seenSellerIds, setSeenSellerIds] = React.useState(sellerProfileIds);
+  if (seenSellerIds !== sellerProfileIds) {
+    setSeenSellerIds(sellerProfileIds);
     setRemovedSellerIds(new Set());
   }
   const currentSellerIds = React.useMemo(

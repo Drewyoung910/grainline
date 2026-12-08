@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   CATEGORY_LABELS,
@@ -11,9 +11,10 @@ import { normalizeTags } from "@/lib/tags";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import SegmentedControl from "@/components/SegmentedControl";
 import { ChevronDown } from "@/components/icons";
-import { cleanBrowsePriceInput } from "@/lib/browsePriceInput";
+import { browsePriceRangeError, cleanBrowsePriceInput } from "@/lib/browsePriceInput";
 import { isPlainClick } from "@/lib/photoMotion";
 import { useBreakpointChange } from "@/hooks/useBreakpointChange";
+import { useBrowsePendingQuery } from "@/components/BrowsePendingQuery";
 import {
   listingAvailabilityAfterShipsChange,
   normalizeListingAvailability,
@@ -42,13 +43,9 @@ function chipClass(active: boolean) {
 }
 
 export default function FilterSidebar({ popularTags }: { popularTags: string[] }) {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const searchKey = searchParams.toString();
-  const pendingParamsRef = React.useRef(searchKey);
-  React.useEffect(() => {
-    pendingParamsRef.current = searchKey;
-  }, [searchKey]);
+  const { query: pendingQuery, pendingParamsRef, navigateQuery } = useBrowsePendingQuery();
   const baseId = React.useId();
   const categoryMenuRef = React.useRef<HTMLDivElement>(null);
   const categoryButtonRef = React.useRef<HTMLButtonElement>(null);
@@ -58,7 +55,6 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   const q = searchParams.get("q") ?? "";
   const selectedTags = normalizeTags(searchParams.getAll("tag"), 10);
 
-  const currentCategory = normalizeBrowseCategory(searchParams.get("category")) ?? "";
   const requestedType = searchParams.get("type");
   const requestedShips = searchParams.get("ships");
   const currentAvailability = normalizeListingAvailability(
@@ -68,8 +64,6 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     requestedShips || null,
   );
   const currentType = currentAvailability.listingType ?? "";
-  const currentShips = currentAvailability.shipsWithinDays ?? "";
-  const currentRating = searchParams.get("rating") ?? "";
   const currentMin = searchParams.get("min") ?? "";
   const currentMax = searchParams.get("max") ?? "";
   const currentRadius = searchParams.get("radius") ?? "";
@@ -79,14 +73,18 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   // Paint filter choices immediately while the server navigation catches up.
   // Availability already does this inside SegmentedControl; the compact
   // category control and chip groups should feel equally responsive.
-  const [pendingCategory, setPendingCategory] = React.useState(currentCategory);
-  const [pendingShips, setPendingShips] = React.useState(currentShips);
-  const [pendingRating, setPendingRating] = React.useState(currentRating);
-  React.useEffect(() => {
-    setPendingCategory(currentCategory);
-    setPendingShips(currentShips);
-    setPendingRating(currentRating);
-  }, [currentCategory, currentRating, currentShips, searchKey]);
+  const pendingParams = new URLSearchParams(pendingQuery);
+  const pendingCategory = normalizeBrowseCategory(pendingParams.get("category")) ?? "";
+  const pendingAvailability = normalizeListingAvailability(
+    pendingParams.get("type") === "MADE_TO_ORDER" ? "MADE_TO_ORDER"
+      : pendingParams.get("type") === "IN_STOCK" ? "IN_STOCK" : null,
+    pendingParams.get("ships") || null,
+  );
+  const pendingShips = pendingAvailability.shipsWithinDays ?? "";
+  const pendingRating = pendingParams.get("rating") ?? "";
+  const pendingTags = normalizeTags(pendingParams.getAll("tag"), 10);
+  const requestedMin = pendingParams.get("min") ?? "";
+  const requestedMax = pendingParams.get("max") ?? "";
 
   const [geo, setGeo] = React.useState<{ lat: string; lng: string } | null>(null);
   const [locating, setLocating] = React.useState(false);
@@ -114,24 +112,31 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   // only a price the shopper is in the middle of typing is kept.
   const minEditedRef = React.useRef(false);
   const maxEditedRef = React.useRef(false);
+  const [minEdited, setMinEdited] = React.useState(false);
+  const [maxEdited, setMaxEdited] = React.useState(false);
   React.useEffect(() => {
     if (!minEditedRef.current || document.activeElement !== minRef.current) {
       minEditedRef.current = false;
-      setMinInput(currentMin);
+      setMinEdited(false);
+      setMinInput(requestedMin);
     }
     if (!maxEditedRef.current || document.activeElement !== maxRef.current) {
       maxEditedRef.current = false;
-      setMaxInput(currentMax);
+      setMaxEdited(false);
+      setMaxInput(requestedMax);
     }
-  }, [currentMin, currentMax]);
+  }, [requestedMin, requestedMax]);
   const pendingMin = cleanBrowsePriceInput(minInput);
   const pendingMax = cleanBrowsePriceInput(maxInput);
+  const pendingPriceError = browsePriceRangeError(minInput, maxInput);
 
-  function hrefWith(changes: Record<string, string | null>, baseQuery = searchKey) {
+  function hrefWith(changes: Record<string, string | null>, baseQuery = pendingQuery) {
     const params = new URLSearchParams(baseQuery);
     const price: Record<string, string | null> = {};
-    if (pendingMin !== null) price.min = pendingMin;
-    if (pendingMax !== null) price.max = pendingMax;
+    if (!pendingPriceError) {
+      if (minEdited && pendingMin !== null) price.min = pendingMin;
+      if (maxEdited && pendingMax !== null) price.max = pendingMax;
+    }
     for (const [key, value] of Object.entries({ ...price, ...changes })) {
       if (value === null || value === "") params.delete(key);
       else params.set(key, value);
@@ -154,13 +159,15 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   }
 
   function go(href: string) {
-    router.push(href, { scroll: false });
+    if ((minEditedRef.current || maxEditedRef.current) && pendingPriceError) {
+      setPriceError(pendingPriceError);
+    }
+    navigateQuery(href.split("?")[1] ?? "", { scroll: false });
     scrollResultsToTop();
   }
 
   function navigateWith(changes: Record<string, string | null>) {
     const href = hrefWith(changes, pendingParamsRef.current);
-    pendingParamsRef.current = href.split("?")[1] ?? "";
     go(href);
   }
 
@@ -172,9 +179,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     const encoded = event.currentTarget.dataset.filterChanges;
     if (!encoded) return;
     const changes = JSON.parse(encoded) as Record<string, string | null>;
-    const href = hrefWith(changes, pendingParamsRef.current);
-    pendingParamsRef.current = href.split("?")[1] ?? "";
-    go(href);
+    navigateWith(changes);
   }
 
   function handleTagLinkClick(event: React.MouseEvent<HTMLAnchorElement>) {
@@ -185,11 +190,10 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     const tag = event.currentTarget.dataset.filterTag;
     if (!tag) return;
     const href = tagToggleHref(tag, pendingParamsRef.current);
-    pendingParamsRef.current = href.split("?")[1] ?? "";
     go(href);
   }
 
-  function tagToggleHref(tag: string, baseQuery = searchKey) {
+  function tagToggleHref(tag: string, baseQuery = pendingQuery) {
     const params = new URLSearchParams(hrefWith({}, baseQuery).split("?")[1] ?? "");
     const current = params.getAll("tag");
     params.delete("tag");
@@ -256,16 +260,19 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   // Price applies only on Enter or Go. Blur used to move the page underneath
   // the visitor's next click and applied half-typed values on tab switches.
   const applyPrice = () => {
-    if (pendingMin === null || pendingMax === null) {
-      setPriceError("Enter a price like 50 or 49.99.");
+    if (pendingPriceError || pendingMin === null || pendingMax === null) {
+      setPriceError(pendingPriceError);
       return;
     }
     setPriceError(null);
     minEditedRef.current = false;
     maxEditedRef.current = false;
+    setMinEdited(false);
+    setMaxEdited(false);
     if (pendingMin !== minInput) setMinInput(pendingMin);
     if (pendingMax !== maxInput) setMaxInput(pendingMax);
-    if (pendingMin === currentMin && pendingMax === currentMax) return;
+    const applied = new URLSearchParams(pendingParamsRef.current);
+    if (pendingMin === (applied.get("min") ?? "") && pendingMax === (applied.get("max") ?? "")) return;
     navigateWith({ min: pendingMin, max: pendingMax });
   };
   const hasLocation = Boolean(lat && lng);
@@ -369,8 +376,6 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
                       data-filter-changes={JSON.stringify({ category: value || null })}
                       onPointerUp={(event) => event.currentTarget.blur()}
                       onClick={(event) => {
-                        // A new-tab click must not repaint this page's selection.
-                        if (isPlainClick(event)) setPendingCategory(value);
                         handleFilterLinkClick(event);
                         setCategoryClosing(false);
                         setCategoryOpen(false);
@@ -395,14 +400,14 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
             label="Availability"
             labelledBy={`${baseId}-availability`}
             fullWidth
-            value={currentType}
+            value={pendingAvailability.listingType ?? ""}
             resetKey={searchKey}
             onChange={(value) => {
               const listingType = value as ListingAvailabilityType | "";
+              const pendingShips = new URLSearchParams(pendingParamsRef.current).get("ships");
               const availability = listingType === ""
                 ? { listingType: null, shipsWithinDays: null }
                 : normalizeListingAvailability(listingType, pendingShips || null);
-              setPendingShips(availability.shipsWithinDays ?? "");
               navigateWith({
                 type: availability.listingType,
                 ships: availability.shipsWithinDays,
@@ -483,10 +488,12 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
               value={minInput}
               onChange={(event) => {
                 minEditedRef.current = true;
+                setMinEdited(true);
                 setMinInput(event.target.value);
+                setPriceError(null);
               }}
               placeholder="$ Min"
-              aria-invalid={pendingMin === null || undefined}
+              aria-invalid={Boolean(priceError) || pendingMin === null || undefined}
               aria-describedby={priceError ? `${baseId}-price-error` : undefined}
               className="h-10 w-full min-w-0 rounded-md border border-stone-300 bg-white px-2 text-sm"
             />
@@ -501,10 +508,12 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
               value={maxInput}
               onChange={(event) => {
                 maxEditedRef.current = true;
+                setMaxEdited(true);
                 setMaxInput(event.target.value);
+                setPriceError(null);
               }}
               placeholder="$ Max"
-              aria-invalid={pendingMax === null || undefined}
+              aria-invalid={Boolean(priceError) || pendingMax === null || undefined}
               aria-describedby={priceError ? `${baseId}-price-error` : undefined}
               className="h-10 w-full min-w-0 rounded-md border border-stone-300 bg-white px-2 text-sm"
             />
@@ -521,7 +530,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
         <fieldset>
           <legend className={legendClass}>Ships within</legend>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onPointerUp={(event) => event.currentTarget.blur()} onClick={() => { setPendingShips(""); navigateWith({ ships: null }); }} aria-pressed={!pendingShips} className={chipClass(!pendingShips)}>
+            <button type="button" onPointerUp={(event) => event.currentTarget.blur()} onClick={() => navigateWith({ ships: null })} aria-pressed={!pendingShips} className={chipClass(!pendingShips)}>
               Any time
             </button>
             {SHIPS_WITHIN_OPTIONS.map((days) => (
@@ -536,7 +545,6 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
                       : null,
                     days,
                   );
-                  setPendingShips(days);
                   navigateWith({ type: availability.listingType, ships: days });
                 }}
                 aria-pressed={pendingShips === days}
@@ -555,7 +563,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
         <fieldset>
           <legend className={legendClass}>Shop rating</legend>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onPointerUp={(event) => event.currentTarget.blur()} onClick={() => { setPendingRating(""); navigateWith({ rating: null }); }} aria-pressed={!pendingRating} className={chipClass(!pendingRating)}>
+            <button type="button" onPointerUp={(event) => event.currentTarget.blur()} onClick={() => navigateWith({ rating: null })} aria-pressed={!pendingRating} className={chipClass(!pendingRating)}>
               Any
             </button>
             {RATING_OPTIONS.map((stars) => (
@@ -563,7 +571,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
                 key={stars}
                 type="button"
                 onPointerUp={(event) => event.currentTarget.blur()}
-                onClick={() => { setPendingRating(stars); navigateWith({ rating: stars }); }}
+                onClick={() => navigateWith({ rating: stars })}
                 aria-pressed={pendingRating === stars}
                 className={chipClass(pendingRating === stars)}
               >
@@ -578,8 +586,8 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
           <fieldset>
             <legend className={legendClass}>Popular tags</legend>
             <div className="flex flex-wrap gap-2">
-              {Array.from(new Set([...selectedTags, ...popularTags])).map((tag) => {
-                const active = selectedTags.includes(tag);
+              {Array.from(new Set([...selectedTags, ...pendingTags, ...popularTags])).map((tag) => {
+                const active = pendingTags.includes(tag);
                 return (
                   <Link
                     key={tag}
@@ -602,12 +610,23 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
         <Link
           href={q ? `/browse?q=${encodeURIComponent(q)}` : "/browse"}
           scroll={false}
-          onClick={() => {
+          onClick={(event) => {
+            if (event.defaultPrevented || !isPlainClick(event)) return;
+            event.preventDefault();
+            // Reset is a new filter intent, not just a visual clear. A quick
+            // next choice must compose from it while its Link is unsettled.
+            minEditedRef.current = false;
+            maxEditedRef.current = false;
+            setMinEdited(false);
+            setMaxEdited(false);
+            geoRequestRef.current += 1;
+            setLocating(false);
+            setGeoError(null);
             setMinInput("");
             setMaxInput("");
             setPriceError(null);
             setGeo(null);
-            scrollResultsToTop();
+            go(q ? `/browse?${new URLSearchParams({ q })}` : "/browse");
           }}
           className="inline-flex min-h-11 items-center text-sm text-neutral-500 underline underline-offset-2 hover:text-neutral-800"
         >

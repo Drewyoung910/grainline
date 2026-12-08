@@ -46,10 +46,12 @@ describe("seller analytics chart layout", () => {
     assert.doesNotMatch(page, /y=\{SVG_H - 6\}/);
   });
 
-  it("pins click, drag, touch, and keyboard selections until a new selection", () => {
+  it("keeps touch pinning and keyboard inspection without pinning desktop hover", () => {
     const page = source("src/app/dashboard/analytics/page.tsx");
 
     assert.match(page, /const pinnedIndexRef = useRef<number \| null>\(null\)/);
+    assert.match(page, /const keyboardInspectingRef = useRef\(false\)/);
+    assert.doesNotMatch(page, /pinnedIndexRef\.current = next/);
     assert.match(page, /onPointerDown=\{\(event\) => \{[\s\S]*?updatePointerSelection\(event\)/);
     assert.match(page, /onPointerUp=\{\(event\) => \{[\s\S]*?pinCurrentPoint\(\)/);
     assert.match(page, /onPointerCancel=\{\(event\) => \{[\s\S]*?pinCurrentPoint\(\)/);

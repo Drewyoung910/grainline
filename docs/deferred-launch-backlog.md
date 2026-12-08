@@ -133,6 +133,132 @@ These were finished and are kept here so old references still resolve. Evidence 
 verified causes, locally tested candidate and remaining boundaries. Do not treat
 the original PR #804 implementation inventory as closure of those reports.
 
+- Discovery follow-through: draft PR807 now corrects Blog stale-selection and
+  Browse mixed chip/sidebar query ownership (site audit P27/P39). Its final
+  shared-query batch passes 226 focused checks with bounded local native Next
+  acceptance. This is candidate closure only: reconcile the stack and require
+  the final exact-head CI/application release before live closure. See the queue
+  for exact proof scope; it does not certify all discovery/performance issues.
+  Its later map follow-through corrects the existing P34 maker-map failure
+  lifecycle, truthful fallback copy and deliberate Retry, with 23 actual-source
+  controls in a 250-check focused batch. Live style-provider/GPU/device behavior
+  and this draft's own final-head release acceptance remain distinct.
+  The subsequent maker-card/discovery-media follow-through retires closed-card
+  cache writes and supplies the existing P21 item 9 surfaces with failure-aware
+  media/initials. Its 185-check focused batch and current-main negative are in
+  the queue; these are candidate corrections, not fresh served-CDN acceptance.
+  Its later P50/cover follow-through makes same-article comment notifications
+  request their bounded target and resets failed/open covers on URL replacement,
+  including cached/early thumbnail failure. A 133-check batch plus bounded native
+  Next acceptance passes. Actual comment policy, competing overlays and final
+  release/device gates are not claimed by that fixture.
+  Its saved-search follow-through retires responses on navigation/unmount,
+  including A → B → A races and abandoned 401 redirects. Eighteen actual-source
+  controls and real local Next acceptance support the fix in an 88-check batch;
+  no saved-search API/database/payload or automatic-write-retry change.
+  P21 item4 now has a scoped submission correction: desktop/mobile price bounds
+  and ordering plus explicit saved-search compatibility feedback, verified by a
+  146-check focused batch. The later server follow-through closes misleading
+  linked-price execution: invalid prices retain their address/fields and render
+  an adjustment state without a clamped/broadened query. Its actual-page controls
+  and 183-check batch are in the queue. Valid decimal catalog criteria remain
+  exact and unsupported saved criteria get explicit feedback, not rounding or a
+  schema expansion. This candidate capability boundary is not live release,
+  database persistence, physical Safari or full-site acceptance.
+  The subsequent P20 cover/author-page follow-through preserves a working inline
+  cover when only expansion fails and aligns author metadata/redirects with the
+  real page count. Its 147-check batch is recorded in the queue. Existing public
+  eligibility/block rules are unchanged; native viewer/focus, real server-cache
+  integration and this draft's own final-head release gates remain distinct.
+  Its next Blog follow-through preserves saved YouTube timing in the actual
+  iframe and makes the existing six-featured-listing cap explicit in the form,
+  both actions and authority instead of silently dropping the seventh choice.
+  The 76-check batch and main-identical source negatives are recorded in the
+  queue. Existing owner/public eligibility is unchanged; provider seek behavior,
+  real writes and the separate rejected-submission quota issue are not closed.
+  The subsequent allowance correction closes the recorded deterministic-refusal
+  quota sequence: a short-term attempts budget protects validation while the
+  unchanged daily publish/draft admissions follow validation. Its84-check batch
+  and actual-action negatives are in the queue. Failed/ambiguous post writes can
+  still consume admission; exact committed-post accounting, live Redis/DB and
+  final release acceptance remain separate, not silently treated as solved.
+  The next missing-photo correction gives photo-less detail/card surfaces a
+  truthful shared empty state and preserves dimensions/favorite placement,
+  replacing stretched favicon media. Its62-check batch and bounded native
+  artificial-data acceptance are in the queue. P33's exact late crop-read/Alt
+  overlap was independently accepted as already fixed on main; no overlay
+  rewrite was added and broader/native-focus acceptance is not implied.
+  The subsequent Analytics follow-through corrects keyboard/touch/mouse
+  ownership and small-sales axis-label rounding (P32 items1–2). Its54-check
+  batch and local native keyboard/label acceptance are recorded in the queue.
+  Queries, financial calculations, tick positions and touch pinning are
+  unchanged; physical touch/hover and this draft's release gates remain distinct.
+  The next FAQ/feed follow-through corrects P32 items3–4: over-limit normalized
+  FAQ text is refused with preserved draft/visible limits rather than silently
+  shortened, and an empty linked feed retains its unavailable-update context.
+  Its47-check batch and exact-main negative controls are recorded in the queue.
+  Owner authority, visibility and90-day retention are unchanged; real DB/form/
+  device acceptance and the draft's final-head release gates remain separate.
+  The following staff/Blog pass closes the scoped P30/P47 pending-explanation
+  callers and false stale-Unarchive assurance in candidate source. Its59-check
+  batch/exact-main controls are recorded in the queue. Listing version witnesses,
+  report-note privacy, guarded Blog transitions and authority are unchanged;
+  actual staff/provider/DB acceptance and draft release gates remain distinct.
+  The subsequent navigation-destination pass corrects Shop section fragment/
+  history consistency and labels the offline root link Go home. Its50-check
+  batch/exact-main controls and bounded native section acceptance are recorded
+  in the queue. No new navigation/offline framework or cache policy; N49's
+  offline-install/access prerequisite, physical Safari and release gates remain.
+  The next menu-exit pass corrects P45 keyboard pill-choice focus and P18/P45's
+  stale desktop Avatar popup across lg. Its65-check batch, exact-main controls
+  and native PillSelect keyboard/quick-Tab acceptance are in the queue. Reuses
+  the breakpoint helper and existing exit animation; Avatar physical resize,
+  provider/account/device acceptance and the draft's release gates stay separate.
+  The next P49 presentation pass aligns buyer/seller detail and timeline estimate
+  wording using one captured-day decision per parent, and reuses LocalDate for
+  purchased-label minute precision. Its102-check batch and exact-main controls
+  are in the queue. Stored dates, Case windows, shipment/label/payment authority
+  and provider actions are unchanged. Broader raw timeline formatting, overnight
+  refresh, native/device acceptance and draft release gates remain separate.
+  P26's quiet thread divider now consumes the existing inbox midnight clock;
+  no duplicate timer or formatter. Main's calendar-day repair is retained,
+  not patched again. The101-check batch and exact-main controls are recorded
+  in the queue. This is controlled lifecycle acceptance, not physical overnight/
+  suspended-browser proof, message delivery or an operational release.
+  P43's related customer/workshop/reference viewers now follow stable photo
+  identity, fall back within refreshed collections, release empty-viewer guards
+  and discriminate horizontal swipes. The existing motion hook ignores retired
+  close completions. Its158-check batch, exact-main controls and bounded native
+  reorder/shrink/cleanup proof are in the queue. No viewer redesign; physical
+  touch/zoom, broader overlay cases and draft release gates remain separate.
+  P22 item6 / P48 feedback now retains errors, actions and keyboard-focused
+  notices through ordinary capacity churn, bounds overflow within the viewport,
+  and releases focus on programmatic toast or explicit banner dismissal. The
+  existing lifetimes/storage/styling remain; no queue/framework. Its148-check
+  batch, exact-main negatives and local keyboard/desktop/mobile-size proof are
+  recorded in the queue. Caller markup is AST-guarded, not authenticated-page
+  acceptance. Physical Safari/assistive-technology and draft release gates remain.
+  P16 item5 / P41 favorites now roll failed optimistic attempts back to the
+  latest observed same-listing confirmation, with synchronous admission and
+  honest 401 presentation. P10/P32 / P41 Saved/Following markers reset on fresh
+  server arrays even when IDs match, not on ordinary local rerenders. The queue
+  records91 passing focused checks and exact-main controls. No API/authority,
+  visual or synchronization framework change; native/RSC/cross-account and
+  concurrent successful-write ordering are not certified. Draft gates remain.
+  N144's Helpful state now exposes the existing authoritative selection and
+  pending status. N145's four persistent description/Reject/Ban/Undo triggers
+  expose expanded state and stable instance-controlled targets without visual
+  or action changes. The queue records117 passing focused checks and exact-main
+  negatives. Remaining replacement-editor/partial-refund disclosures, focus
+  recovery, row-specific names and native AT acceptance are not closed.
+  N145's replacement Remove/Resolve/Support Reply editors now focus on explicit
+  open and return focus on close only while still owning it. N119's local email
+  pending/sent window is serialized/locked and old close timers cannot erase a
+  reopened draft. The queue records117 focused passes, exact-main controls and
+  no-action native keyboard proof. Durable email deduplication/uncertain-response
+  reconciliation, recipient retargeting, remaining focus/ARIA work and release
+  gates stay separate; no real staff or email operation was executed.
+
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;
   no unreviewed checksum drift or unresolved failed migration was found. Prepare
@@ -171,8 +297,10 @@ the original PR #804 implementation inventory as closure of those reports.
   in the reviewed local candidate and covered by behavior controls. Release still
   requires exact-head CI and application deployment. Unblock intentionally does
   not promise to restore removed follows/alerts or expired checkout sessions.
-- Safari native browser chrome: verify on an actual iPhone after deployment;
-  desktop responsive emulation is not acceptance for the browser's glass surface.
+- Safari native browser chrome: the lower browser surround/overscroll should
+  match the body color, not become transparent; preserve the previously glassy
+  top appearance (user clarification2026-12-08). Verify on an actual iPhone after
+  deployment; desktop responsive emulation is not acceptance for browser chrome.
 - Broader Admin shop links/data: use a bounded authorized projection for missing
   shop IDs in Users/case queues. Verification, orders, flagged orders and listing
   review links use existing IDs in the correction candidate. Establish purpose,

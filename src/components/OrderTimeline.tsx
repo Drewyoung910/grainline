@@ -1,7 +1,6 @@
 "use client";
 
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
-import { deliveryEstimatePassed } from "@/lib/deliveryEstimate";
 
 type Step = {
   label: string;
@@ -26,6 +25,7 @@ type Props = {
   refundAmountCents?: number | null;
   currency?: string | null;
   estimatedDeliveryDate?: string | Date | null;
+  estimateHasPassed: boolean;
   processingTimeMinDays?: number | null;
   processingTimeMaxDays?: number | null;
 };
@@ -97,6 +97,7 @@ function buildSteps(props: Props): Step[] {
     refundAmountCents,
     currency,
     estimatedDeliveryDate,
+    estimateHasPassed,
     processingTimeMinDays,
     processingTimeMaxDays,
   } = props;
@@ -143,12 +144,11 @@ function buildSteps(props: Props): Step[] {
       !!shippedAt;
     const deliveredCompleted = fulfillmentStatus === "DELIVERED" || !!deliveredAt;
 
-    // Once delivered, the checkout-time estimate is no longer news; before
-    // that, an estimate the shipment already went past is labelled as the
-    // original one rather than a current forecast.
+    // The parent shares one captured-day decision with its shipping detail.
+    // Keep an expired checkout estimate as history, never a fresh forecast.
     const shippedDetail = !estimatedDeliveryDate || deliveredCompleted
       ? null
-      : deliveryEstimatePassed(estimatedDeliveryDate, shippedAt)
+      : estimateHasPassed
         ? `Original estimate: ${fmtDateOnly(estimatedDeliveryDate)}`
         : `Estimated delivery: ${fmtDateOnly(estimatedDeliveryDate)}`;
     const shippedStep: Step = {

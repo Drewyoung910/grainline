@@ -118,6 +118,7 @@ async function DashboardPageContent({
           optional and this banner would be false ("can't go live"). */}
       {!onboardingComplete && !chargesEnabled && (
         <DismissibleBanner
+          dismissFocusTargetId="workshop-title"
           className="rounded-lg border border-amber-200 bg-amber-50 px-5 py-4 pr-10 text-sm text-amber-950"
           rejectedIds={forceSetupBanner ? [] : [`dashboard-onboarding:${seller.id}:${chargesEnabled ? "setup" : "stripe"}`]}
         >
@@ -153,7 +154,7 @@ async function DashboardPageContent({
 
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="font-display page-title">Workshop</h1>
+          <h1 id="workshop-title" tabIndex={-1} className="font-display page-title focus:outline-none">Workshop</h1>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-neutral-500">
             <span className={`rounded-full px-2.5 py-0.5 text-[12.5px] font-medium ${shopStatus.open ? "bg-green-100 text-green-800" : shopStatus.unknown ? "bg-[#EFEAE0] text-neutral-700" : "bg-amber-100 text-amber-900"}`}>{shopStatus.label}</span>
             <span className="min-w-0 truncate">{seller.displayName}</span>

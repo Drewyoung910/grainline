@@ -2,7 +2,7 @@
 import * as React from "react";
 import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import UploadButton from "@/components/R2UploadButton";
-import { BLOG_BODY_MAX_CHARS, BLOG_TYPE_LABELS, generateSlug } from "@/lib/blog";
+import { BLOG_BODY_MAX_CHARS, BLOG_TYPE_LABELS, MAX_BLOG_FEATURED_LISTINGS, blogFeaturedSelectionError, generateSlug } from "@/lib/blog";
 import MarkdownToolbar from "./MarkdownToolbar";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import { emitToast } from "@/components/Toast";
@@ -53,6 +53,10 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
   const [materialDisclosure, setMaterialDisclosure] = React.useState(defaultValues.materialDisclosure ?? "");
   const [excerpt, setExcerpt] = React.useState(defaultValues.excerpt ?? "");
   const [metaDescription, setMetaDescription] = React.useState(defaultValues.metaDescription ?? "");
+  const [featuredIds, setFeaturedIds] = React.useState(() => [...new Set(
+    (defaultValues.featuredListingIds ?? []).filter(id => listings.some(listing => listing.id === id)),
+  )]);
+  const featuredError = blogFeaturedSelectionError(featuredIds);
 
   const allowedTypes = isStaff ? STAFF_TYPES : MAKER_TYPES;
 
@@ -239,16 +243,27 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
 
       {/* Featured listings */}
       {listings.length > 0 && (
-        <fieldset className="space-y-2">
+        <fieldset className="space-y-2" aria-describedby={`blog-featured-count${featuredError ? " blog-featured-error" : ""}`}>
           <legend className="block text-sm font-medium">Feature listings in this post</legend>
+          <p id="blog-featured-count" className="text-xs text-neutral-500" aria-live="polite">
+            {featuredIds.length} / {MAX_BLOG_FEATURED_LISTINGS} selected
+          </p>
+          {featuredError && <p id="blog-featured-error" role="alert" className="text-sm text-red-700">{featuredError}</p>}
           <div className="scrollbar-hidden max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-3">
             {listings.map((l) => (
-              <label key={l.id} className="flex items-center gap-2 text-sm cursor-pointer">
+              <label key={l.id} className={`flex items-center gap-2 text-sm ${!featuredIds.includes(l.id) && featuredIds.length >= MAX_BLOG_FEATURED_LISTINGS ? "cursor-not-allowed text-neutral-400" : "cursor-pointer"}`}>
                 <input
                   type="checkbox"
                   name="featuredListingIds"
                   value={l.id}
-                  defaultChecked={defaultValues.featuredListingIds?.includes(l.id)}
+                  checked={featuredIds.includes(l.id)}
+                  disabled={!featuredIds.includes(l.id) && featuredIds.length >= MAX_BLOG_FEATURED_LISTINGS}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setFeaturedIds(current => checked
+                      ? current.includes(l.id) || current.length >= MAX_BLOG_FEATURED_LISTINGS ? current : [...current, l.id]
+                      : current.filter(id => id !== l.id));
+                  }}
                   className={checkboxClass}
                 />
                 {l.title}
@@ -273,7 +288,7 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
         </select>
       </div>
 
-      <SubmitButton className="rounded-md bg-[#2C1F1A] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-60">
+      <SubmitButton disabled={Boolean(featuredError)} className="rounded-md bg-[#2C1F1A] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-60">
         {submitLabel}
       </SubmitButton>
     </ActionForm>

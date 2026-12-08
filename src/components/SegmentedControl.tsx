@@ -28,6 +28,7 @@ export default function SegmentedControl({
   fullWidth = false,
   linkScroll,
   onLinkClick,
+  navigateHref,
   resetKey,
   className = "",
 }: {
@@ -44,6 +45,9 @@ export default function SegmentedControl({
   fullWidth?: boolean;
   linkScroll?: boolean;
   onLinkClick?: () => void;
+  // A URL-backed owner can combine this choice with other pending controls.
+  // The ordinary href remains available for native modified/new-tab clicks.
+  navigateHref?: (href: string, options: { scroll?: boolean }) => void;
   // URL-backed controls clear an optimistic thumb when any navigation settles,
   // including one where another fast click won and this value never changed.
   resetKey?: string;
@@ -64,7 +68,10 @@ export default function SegmentedControl({
 
   const trackRef = React.useRef<HTMLDivElement>(null);
   const optionRefs = React.useRef(new Map<string, HTMLElement>());
-  const dragRef = React.useRef<{ id: number; x: number; y: number; dragging: boolean; value: string } | null>(null);
+  const dragRef = React.useRef<{
+    id: number; x: number; y: number; dragging: boolean; value: string;
+    startValue: string; sourceValue: string; sourceResetKey?: string;
+  } | null>(null);
   const suppressClickRef = React.useRef(false);
   const [thumb, setThumb] = React.useState<{ left: number; width: number; animate: boolean } | null>(null);
 
@@ -95,6 +102,7 @@ export default function SegmentedControl({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const keys = ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"];
     if (!keys.includes(event.key)) return;
     event.preventDefault();
@@ -111,6 +119,17 @@ export default function SegmentedControl({
     const next = options[nextIndex];
     choose(next.value);
     optionRefs.current.get(next.value)?.focus();
+  };
+
+  const cancelDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || event.pointerId !== drag.id) return;
+    dragRef.current = null;
+    // A preview does not cancel an earlier requested choice. If that request
+    // settled during the gesture, the new props own the restored selection.
+    const previous = value === drag.sourceValue && resetKey === drag.sourceResetKey ? drag.startValue : value;
+    setPendingValue(previous === value ? null : previous);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
   const linkMode = options.some((option) => option.href);
@@ -133,7 +152,8 @@ export default function SegmentedControl({
       onKeyDown={linkMode ? undefined : onKeyDown}
       onPointerDown={(event) => {
         if (event.button !== 0 || !event.isPrimary || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false, value: activeValue };
+        dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false,
+          value: activeValue, startValue: activeValue, sourceValue: value, sourceResetKey: resetKey };
       }}
       onPointerMove={(event) => {
         const drag = dragRef.current;
@@ -161,17 +181,36 @@ export default function SegmentedControl({
       }}
       onPointerUp={(event) => {
         const drag = dragRef.current;
+        if (!drag || event.pointerId !== drag.id) return;
         dragRef.current = null;
-        if (!drag?.dragging || event.pointerId !== drag.id) return;
+        if (!drag.dragging) return;
         suppressClickRef.current = true;
         window.setTimeout(() => { suppressClickRef.current = false; }, 0);
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
         const option = options.find((item) => item.value === drag.value);
-        if (!option || option.value === value) { setPendingValue(null); return; }
+        if (!option) { setPendingValue(null); return; }
+        // Capture retargets pointerup away from the pressed option. Keep the
+        // next Tab after the released choice, without a pointer focus halo.
+        const releasedOption = optionRefs.current.get(option.value);
+        releasedOption?.focus({ preventScroll: true });
+        releasedOption?.blur();
+        const previous = value === drag.sourceValue && resetKey === drag.sourceResetKey ? drag.startValue : value;
+        setPendingValue(option.value === value ? null : option.value);
+        // Returning to the current URL must supersede a different pending
+        // navigation; returning to the already-requested choice is a no-op.
+        if (option.value === previous) return;
         onChange?.(option.value);
-        if (option.href) { onLinkClick?.(); router.push(option.href, { scroll: linkScroll }); }
+        if (option.href) {
+          onLinkClick?.();
+          if (navigateHref) navigateHref(option.href, { scroll: linkScroll });
+          else router.push(option.href, { scroll: linkScroll });
+        }
       }}
-      onPointerCancel={() => { dragRef.current = null; setPendingValue(null); }}
+      onPointerCancel={cancelDrag}
+      onLostPointerCapture={(event) => {
+        // Ignore a child's implicit capture being transferred to this track.
+        if (event.target === event.currentTarget) cancelDrag(event);
+      }}
       onClickCapture={(event) => {
         if (!suppressClickRef.current) return;
         event.preventDefault();
@@ -215,9 +254,13 @@ export default function SegmentedControl({
               aria-current={selected ? "page" : undefined}
               onPointerUp={(event) => event.currentTarget.blur()}
               onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
                 if (!selected) setPendingValue(option.value);
                 onLinkClick?.();
+                if (navigateHref) {
+                  event.preventDefault();
+                  navigateHref(option.href!, { scroll: linkScroll });
+                }
               }}
               className={optionClass}
             >

@@ -3,12 +3,16 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as messageBodies from "../src/lib/messageBodies.ts";
+import * as inboxTime from "../src/lib/inboxTime.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 function renderThread(meId, canCreateCustomListings = true) {
+  const messageTime = loadWithStubs("src/components/MessageTime.tsx", { "@/lib/inboxTime": inboxTime });
   const { default: ThreadMessages } = loadWithStubs("src/components/ThreadMessages.tsx", {
     "next/link": { __esModule: true, default: ({ href, children }) => React.createElement("a", { href }, children) },
     "@/lib/messageBodies": messageBodies,
+    "@/lib/inboxTime": inboxTime,
+    "@/components/MessageTime": messageTime,
   });
   return renderToStaticMarkup(React.createElement(ThreadMessages, {
     convoId: "convo-1",

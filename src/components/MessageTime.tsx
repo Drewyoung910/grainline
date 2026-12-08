@@ -10,8 +10,8 @@ import { dayKey, formatInboxTime } from "@/lib/inboxTime";
 const SERVER_TIME_ZONE = "America/Chicago";
 
 // The labels change at local midnight ("today" becomes "Yesterday"), so an
-// inbox left open overnight re-renders then. One shared timer for every
-// time stamp on the page.
+// inbox or thread left open overnight re-renders then. One shared timer for
+// every time stamp and thread day divider on the page.
 const dayListeners = new Set<() => void>();
 let midnightTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -39,10 +39,14 @@ function subscribeToDay(listener: () => void) {
 const currentDay = () => dayKey(new Date(), undefined);
 const serverDay = () => "";
 
+export function useMessageDay() {
+  return useSyncExternalStore(subscribeToDay, currentDay, serverDay);
+}
+
 export default function MessageTime({ date }: { date: string | Date }) {
   // Empty on the server and while hydrating, so the first render matches the
   // server markup in the home zone.
-  const today = useSyncExternalStore(subscribeToDay, currentDay, serverDay);
+  const today = useMessageDay();
   const hydrated = today !== "";
   const parsed = new Date(date);
   return (

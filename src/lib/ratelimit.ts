@@ -223,6 +223,15 @@ export const listingCreateRatelimit = new Ratelimit({
   prefix: "rl:listing_create",
 });
 
+// Bound validation attempts separately so correcting an invalid article does
+// not spend one of the three daily publishing admissions.
+export const blogCreateAttemptRatelimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(60, "60 m"),
+  analytics: true,
+  prefix: "rl:blog_create_attempt",
+});
+
 // Blog post creation — prevent blog spam
 export const blogCreateRatelimit = new Ratelimit({
   redis,

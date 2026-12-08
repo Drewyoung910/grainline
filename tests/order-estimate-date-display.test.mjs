@@ -1,0 +1,229 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as deliveryEstimate from "../src/lib/deliveryEstimate.ts";
+import * as money from "../src/lib/money.ts";
+import * as totals from "../src/lib/orderTotals.ts";
+import * as payment from "../src/lib/orderPaymentPresentation.ts";
+import * as caseWindow from "../src/lib/caseCreateState.ts";
+import * as receiptOffer from "../src/lib/orderReceiptOfferState.ts";
+import * as snapshot from "../src/lib/orderItemSnapshot.ts";
+import * as fulfillment from "../src/lib/fulfillmentLabels.ts";
+import * as sellerFacing from "../src/lib/sellerFacingUser.ts";
+
+const root = process.env.ORDER_DATE_SOURCE_ROOT ?? process.cwd();
+const source = path => resolve(root, path);
+const Link = ({ children, href }) => React.createElement("a", { href }, children);
+const noOperation = () => { throw new Error("No database, provider or navigation operation is allowed in this display fixture"); };
+
+function nodes(tree) {
+  if (!tree || typeof tree !== "object") return [];
+  if (Array.isArray(tree)) return tree.flatMap(nodes);
+  return [tree, ...nodes(tree.props?.children)];
+}
+
+function order(overrides = {}) {
+  return {
+    id: "order-fixture", buyerId: "buyer", sellerUserId: "maker", buyerName: "Buyer",
+    createdAt: new Date("2026-11-01T12:00:00Z"), paidAt: new Date("2026-11-01T12:00:00Z"),
+    currency: "usd", itemsSubtotalCents: 5000, shippingAmountCents: 500, taxAmountCents: 0,
+    fulfillmentMethod: "SHIPPING", fulfillmentStatus: "SHIPPED",
+    shippedAt: new Date("2026-11-05T12:00:00Z"), deliveredAt: null,
+    estimatedDeliveryDate: new Date("2026-11-10T12:00:00Z"),
+    shipToLine1: "Fixture street", shipToCity: "Austin", shipToState: "TX", shipToCountry: "US",
+    sellerRefundState: "NONE", labelStatus: null, trackingNumber: "tracking-fixture", trackingCarrier: "UPS",
+    items: [{
+      id: "item", listingId: "listing", listingLinkAvailable: true, priceCents: 5000, quantity: 1,
+      snapshot: { title: "Tray", sellerName: "Maker", imageUrls: [], listingType: "MADE_TO_ORDER", processingTimeMinDays: 3, processingTimeMaxDays: 5 },
+    }],
+    ...overrides,
+  };
+}
+
+// Execute both actual participant pages and their actual timeline with explicit
+// identity/read/no-case ports. This proves display composition, not database
+// authority, a real shipment, Next hydration or a live label operation.
+async function detail(kind, fixtureOrder, onEstimateCheck) {
+  const checks = [], reads = [];
+  const estimateModule = {
+    deliveryEstimatePassed(estimate, reference) {
+      checks.push({ estimate, reference });
+      const passed = deliveryEstimate.deliveryEstimatePassed(estimate, reference);
+      onEstimateCheck?.(checks.length);
+      return passed;
+    },
+  };
+  const LocalDate = loadWithStubs(source("src/components/LocalDate.tsx")).default;
+  const Timeline = loadWithStubs(source("src/components/OrderTimeline.tsx"), {
+    "@/lib/money": money, "@/lib/deliveryEstimate": estimateModule,
+  }).default;
+  const actor = kind === "buyer" ? "buyer" : "maker";
+  const before = structuredClone(fixtureOrder);
+  const Page = loadWithStubs(source(kind === "buyer"
+    ? "src/app/dashboard/orders/[id]/page.tsx"
+    : "src/app/dashboard/sales/[orderId]/page.tsx"), {
+    "next/link": { default: Link },
+    "next/navigation": { redirect: noOperation, notFound: noOperation },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
+    "@/lib/db": { prisma: new Proxy({}, { get: noOperation }) },
+    "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: actor }) },
+    "@/lib/orderParticipantDetailAuthority": {
+      readBuyerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },
+      readSellerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },
+    },
+    "@/lib/orderPaymentEventReadAuthority": {
+      buyerRefundOutcomes: async () => new Map(), sellerRefundOutcomes: async () => new Map(),
+    },
+    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => null },
+    "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
+    "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop" }) },
+    "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ manualStripeReconciliationNeeded: false }) },
+    "@/lib/orderItemSnapshot": snapshot, "@/lib/orderTotals": totals,
+    "@/lib/orderPaymentPresentation": payment, "@/lib/orderReceiptOfferState": receiptOffer,
+    "@/lib/caseCreateState": caseWindow, "@/lib/fulfillmentLabels": fulfillment,
+    "@/lib/sellerFacingUser": sellerFacing, "@/lib/money": money,
+    "@/lib/deliveryEstimate": estimateModule,
+    "@/lib/publicPaths": { publicListingPath: id => `/listing/${id}` },
+    "@/components/LocalDate": { default: LocalDate },
+    "@/components/OrderTimeline": { default: Timeline },
+  }).default;
+  const tree = await Page({
+    params: Promise.resolve(kind === "buyer" ? { id: fixtureOrder.id } : { orderId: fixtureOrder.id }),
+    searchParams: Promise.resolve({}),
+  });
+  const timeline = nodes(tree).find(node => node.type === Timeline);
+  assert.ok(timeline, "render the actual page's timeline, not reconstructed props");
+  const timelineHtml = renderToStaticMarkup(timeline);
+  const html = renderToStaticMarkup(tree);
+  assert.deepEqual(reads, [[actor, fixtureOrder.id]]);
+  assert.deepEqual(fixtureOrder, before, "display must not rewrite the stored estimate or order");
+  return { timelineHtml, html, checks, props: timeline.props };
+}
+
+for (const kind of ["buyer", "seller"]) {
+  test(`${kind}: an on-time shipment still undelivered after its estimate is historical in both places`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+    const result = await detail(kind, order());
+    assert.match(result.timelineHtml, /Original estimate: Nov 10, 2026/);
+    assert.doesNotMatch(result.timelineHtml, /Estimated delivery:/);
+    assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
+    assert.match(result.html, kind === "buyer" ? /original estimate.*has passed/ : /Original estimate:/);
+  });
+
+  test(`${kind}: a future estimate stays a forecast without changing tracking or processing context`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+    const result = await detail(kind, order());
+    assert.match(result.timelineHtml, /Estimated delivery: Nov 10, 2026/);
+    assert.doesNotMatch(result.timelineHtml, /Original estimate:/);
+    assert.match(result.html, /Estimated delivery(?: to buyer)?:/);
+    assert.match(result.timelineHtml, /Ships in 3-5 days/);
+    assert.match(result.timelineHtml, /https:\/\/www\.ups\.com\/track\?tracknum=tracking-fixture/);
+  });
+
+  test(`${kind}: an estimate on the current UTC day has not passed even after its instant`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-10T23:59:59Z") });
+    const result = await detail(kind, order());
+    assert.match(result.timelineHtml, /Estimated delivery: Nov 10, 2026/);
+    assert.doesNotMatch(result.html, /Original estimate:|original estimate.*has passed/);
+  });
+
+  test(`${kind}: timeline and detail retain the same captured day if rendering crosses UTC midnight`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-10T23:59:59Z") });
+    const result = await detail(kind, order(), count => {
+      if (count === 1) t.mock.timers.setTime(new Date("2026-11-11T00:00:01Z").getTime());
+    });
+    assert.match(result.timelineHtml, /Estimated delivery: Nov 10, 2026/);
+    assert.doesNotMatch(result.html, /Original estimate:|original estimate.*has passed/);
+  });
+
+  test(`${kind}: shipment after the estimate remains historical even with an earlier display clock`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+    const result = await detail(kind, order({ shippedAt: new Date("2026-11-15T12:00:00Z") }));
+    assert.match(result.timelineHtml, /Original estimate: Nov 10, 2026/);
+    assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
+  });
+
+  test(`${kind}: delivered progress no longer shows a forecast`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+    const result = await detail(kind, order({
+      fulfillmentStatus: "DELIVERED", deliveredAt: new Date("2026-11-12T12:00:00Z"),
+      estimatedDeliveryDate: new Date("2026-11-25T12:00:00Z"),
+    }));
+    assert.doesNotMatch(result.timelineHtml, /Estimated delivery:|Original estimate:/);
+    assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
+  });
+
+  test(`${kind}: an overdue unshipped order does not advertise its original estimate as current`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+    const result = await detail(kind, order({ fulfillmentStatus: "PENDING", shippedAt: null }));
+    assert.match(result.timelineHtml, /Original estimate: Nov 10, 2026/);
+    assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:/);
+  });
+
+  test(`${kind}: missing estimates stay absent rather than inventing a date`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+    const result = await detail(kind, order({ estimatedDeliveryDate: null }));
+    assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:|Original estimate:|original estimate.*has passed/);
+  });
+
+  test(`${kind}: pickup retains pickup progress instead of delivery guidance`, async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-20T18:00:00Z") });
+    const result = await detail(kind, order({ fulfillmentMethod: "PICKUP", fulfillmentStatus: "READY_FOR_PICKUP", shippedAt: null }));
+    assert.match(result.timelineHtml, /Ready for pickup in 3-5 days/);
+    assert.doesNotMatch(result.html, /Estimated delivery(?: to buyer)?:|Original estimate:|original estimate.*has passed/);
+  });
+}
+
+function labelHtml(date, client = false, labelStatus = "PURCHASED", fulfillmentStatus = "PENDING") {
+  const LocalDate = loadWithStubs(source("src/components/LocalDate.tsx"), {
+    react: { ...React, useSyncExternalStore: (_subscribe, getClientSnapshot, getServerSnapshot) => client ? getClientSnapshot() : getServerSnapshot() },
+  }).default;
+  const Label = loadWithStubs(source("src/components/LabelSection.tsx"), {
+    "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
+  }).default;
+  return renderToStaticMarkup(React.createElement(Label, {
+    orderId: "order-fixture", labelStatus, labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture",
+    labelPurchasedAt: date, fulfillmentStatus, shippingAmountCents: 500, currency: "usd",
+  }));
+}
+
+for (const client of [false, true]) {
+  test(`purchased label uses shared ${client ? "viewer" : "server"} date presentation with minute precision`, () => {
+    const iso = "2026-12-06T01:30:12.000Z";
+    const html = labelHtml(iso, client);
+    const expected = new Date(iso).toLocaleString("en-US", {
+      month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+      timeZone: client ? undefined : "America/Chicago",
+    });
+    assert.match(html, /Purchased: <time dateTime="2026-12-06T01:30:12\.000Z">/);
+    const visibleTime = html.match(/<time\b[^>]*>([^<]*)<\/time>/)?.[1];
+    assert.equal(visibleTime, expected);
+    assert.doesNotMatch(visibleTime, /\d:\d{2}:\d{2}|Invalid Date/);
+    assert.match(html, /href="\/api\/orders\/order-fixture\/label" target="_blank" rel="noopener noreferrer"/);
+    assert.match(html, /Label purchased/);
+    assert.match(html, /https:\/\/www\.ups\.com\/track\?tracknum=tracking-fixture/);
+    assert.doesNotMatch(html, /Purchase Label<\/button>/);
+  });
+}
+
+test("no purchased timestamp stays absent", () => {
+  assert.doesNotMatch(labelHtml(null), /Purchased:|<time/);
+});
+
+test("an invalid purchased timestamp is not rendered as Invalid Date", () => {
+  assert.doesNotMatch(labelHtml("not-a-date"), /Invalid Date|dateTime=/);
+});
+
+test("default label purchase affordance remains unactivated and unchanged", () => {
+  const html = labelHtml(null, false, null);
+  assert.match(html, />Purchase Label<\/button>/);
+  assert.match(html, /Estimated label cost: \$5\.00/);
+  assert.doesNotMatch(html, /Label purchased|Purchased:/);
+});
+
+test("non-purchased terminal labels still do not offer purchase", () => {
+  assert.equal(labelHtml(null, false, null, "DELIVERED"), "");
+});

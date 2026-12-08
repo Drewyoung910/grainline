@@ -8,6 +8,13 @@ const CJK_READING_CHAR_PATTERN =
   /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/gu;
 
 export const BLOG_BODY_MAX_CHARS = 50_000;
+export const MAX_BLOG_FEATURED_LISTINGS = 6;
+
+export function blogFeaturedSelectionError(listingIds: ReadonlyArray<string>): string | null {
+  return new Set(listingIds).size > MAX_BLOG_FEATURED_LISTINGS
+    ? `Choose up to ${MAX_BLOG_FEATURED_LISTINGS} featured listings. Remove a listing and save again.`
+    : null;
+}
 
 function fnv64Base36(value: string): string {
   let hash = FNV_64_OFFSET;

@@ -5,6 +5,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   useTransition,
   type CSSProperties,
@@ -51,6 +52,9 @@ export default function FavoriteButton({
 }) {
   const [saved, setSaved] = useState(initialSaved);
   const [isPending, startTransition] = useTransition();
+  const pendingRef = useRef(false);
+  // A failed optimistic request must not undo another heart's confirmed result.
+  const confirmedSaved = useRef(initialSaved);
   // Increments each time the visitor saves, restarting the pop and burst.
   const [popCount, setPopCount] = useState(0);
   const { toast } = useToast();
@@ -63,14 +67,18 @@ export default function FavoriteButton({
   useEffect(() => {
     const onChange = (event: Event) => {
       const detail = (event as CustomEvent<{ listingId: string; saved: boolean }>).detail;
-      if (detail?.listingId === listingId) setSaved(detail.saved);
+      if (detail?.listingId === listingId) {
+        confirmedSaved.current = detail.saved;
+        setSaved(detail.saved);
+      }
     };
     window.addEventListener(FAVORITE_CHANGED_EVENT, onChange);
     return () => window.removeEventListener(FAVORITE_CHANGED_EVENT, onChange);
   }, [listingId]);
 
   const toggle = () => {
-    if (isPending) return;
+    if (isPending || pendingRef.current) return;
+    pendingRef.current = true;
 
     const next = !saved;
     setSaved(next); // optimistic
@@ -87,6 +95,7 @@ export default function FavoriteButton({
           : await fetch(`/api/favorites/${listingId}`, { method: "DELETE" });
 
         if (res.status === 401) {
+          setSaved(confirmedSaved.current);
           // send to sign-in and preserve location
           const url = new URL(window.location.href);
           router.push(`/sign-in?redirect_url=${encodeURIComponent(
@@ -97,7 +106,7 @@ export default function FavoriteButton({
 
         if (!res.ok) {
           // revert on error
-          setSaved(!next);
+          setSaved(confirmedSaved.current);
           const data = await res.json().catch(() => null) as { error?: string; code?: string } | null;
           console.error("Favorite failed:", data?.error ?? res.statusText);
           if (data?.code === "TERMS_NOT_ACCEPTED") {
@@ -110,13 +119,16 @@ export default function FavoriteButton({
           return;
         }
 
+        confirmedSaved.current = next;
         toast(next ? "Saved to favorites." : "Removed from favorites.", "success");
         reportManagementChange?.(listingId, next);
         window.dispatchEvent(new CustomEvent(FAVORITE_CHANGED_EVENT, { detail: { listingId, saved: next } }));
       } catch (err) {
-        setSaved(!next);
+        setSaved(confirmedSaved.current);
         console.error(err);
         toast("Network error. Please try again.", "error");
+      } finally {
+        pendingRef.current = false;
       }
     });
   };

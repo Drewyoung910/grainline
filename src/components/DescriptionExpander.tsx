@@ -1,12 +1,13 @@
 // src/components/DescriptionExpander.tsx
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 
 const MOBILE_LIMIT = 300;
 
 export default function DescriptionExpander({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
+  const textId = useId();
 
   const needsTruncation = text.length > MOBILE_LIMIT;
 
@@ -19,6 +20,7 @@ export default function DescriptionExpander({ text }: { text: string }) {
       {/* Mobile: truncated with expand */}
       <div className="sm:hidden">
         <p
+          id={textId}
           key={expanded ? "full" : "short"}
           className={`whitespace-pre-line${expanded ? " text-reveal-in" : ""}`}
         >
@@ -26,7 +28,10 @@ export default function DescriptionExpander({ text }: { text: string }) {
         </p>
         {needsTruncation && (
           <button
+            type="button"
             onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-controls={textId}
             className="mt-1 text-sm text-neutral-500 underline"
           >
             {expanded ? "Show less" : "Read more"}

@@ -8,6 +8,7 @@ import { useClerk } from "@clerk/nextjs";
 import { avatarInitial } from "@/lib/avatarInitials";
 import IconHoverTip from "@/components/IconHoverTip";
 import { signOutWithRetry } from "@/lib/signOutWithRetry";
+import { useBreakpointChange } from "@/hooks/useBreakpointChange";
 
 interface Props {
   name: string | null;
@@ -67,6 +68,13 @@ export default function UserAvatarMenu({
   const restoreFocusRef = React.useRef(false);
   const { signOut } = useClerk();
   const pathname = usePathname();
+
+  useBreakpointChange("(min-width: 1024px)", () => {
+    clearCloseTimer();
+    restoreFocusRef.current = false;
+    setClosing(false);
+    setOpen(false);
+  });
 
   // Close on navigation
   React.useEffect(() => {

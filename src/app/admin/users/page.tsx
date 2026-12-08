@@ -95,7 +95,7 @@ export default async function AdminUsersPage({
           defaultValue={q}
           maxLength={200}
           placeholder="Search by email or name..."
-          className="min-w-0 w-full flex-1 border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-neutral-400"
+          className="min-w-0 w-full flex-1 border border-neutral-200 px-3 py-2 text-sm focus:outline-none"
         />
         <button
           type="submit"

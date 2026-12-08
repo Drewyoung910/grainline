@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import test from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+
+const root = process.env.BLOG_FEATURED_SOURCE_ROOT ?? process.cwd();
+const source = path => resolve(root, path);
+const blog = loadWithStubs(source("src/lib/blog.ts"));
+const listings = Array.from({ length: 7 }, (_, index) => ({ id: `listing-${index + 1}`, title: `Oak piece ${index + 1}` }));
+const ids = listings.map(listing => listing.id);
+const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
+function nodes(tree) {
+  if (!tree || typeof tree !== "object") return [];
+  if (Array.isArray(tree)) return tree.flatMap(nodes);
+  return [tree, ...nodes(tree.props?.children)];
+}
+function text(tree) {
+  if (typeof tree === "string" || typeof tree === "number") return String(tree);
+  if (Array.isArray(tree)) return tree.map(text).join("");
+  return tree && typeof tree === "object" ? text(tree.props?.children) : "";
+}
+
+// Execute the actual form's hooks, JSX and checkbox handlers with an explicit
+// React port. This is not a native form submission or browser focus proof.
+function formFixture(featuredListingIds = []) {
+  const slots = []; let cursor = 0;
+  const react = {
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial;
+      return [slots[index], value => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
+    },
+    useRef(initial) {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = { current: initial };
+      return slots[index];
+    },
+  };
+  const loaded = loadWithStubs(source("src/components/BlogPostForm.tsx"), {
+    react, "react/jsx-runtime": jsx, "@/lib/blog": blog,
+    "@/components/ActionForm": { default: "action-form", SubmitButton: "submit-button" },
+  });
+  const render = () => {
+    cursor = 0;
+    return loaded.default({ action: async () => ({ ok: true }), isStaff: false, listings, defaultValues: { featuredListingIds } });
+  };
+  const checkboxes = tree => nodes(tree).filter(node => node.type === "input" && node.props.name === "featuredListingIds");
+  return {
+    render, checkboxes,
+    checkbox: (tree, id) => checkboxes(tree).find(node => node.props.value === id),
+    submitted: tree => checkboxes(tree).filter(node => (node.props.checked ?? node.props.defaultChecked) && !node.props.disabled).map(node => node.props.value),
+  };
+}
+
+test("featured selection: the editor shows its limit and leaves six chosen checkboxes submittable", () => {
+  const f = formFixture(ids.slice(0, 6)), tree = f.render();
+  assert.equal(f.checkbox(tree, ids[6]).props.disabled, true, "the seventh choice cannot silently become an unsaved selection");
+  assert.match(text(nodes(tree).find(node => node.props?.id === "blog-featured-count")), /6 \/ 6 selected/);
+  assert.deepEqual(f.submitted(tree), ids.slice(0, 6));
+  assert.ok(f.checkboxes(tree).slice(0, 6).every(node => !node.props.disabled));
+  assert.equal(nodes(tree).find(node => node.type === "submit-button").props.disabled, false);
+});
+test("featured selection: removing one at the limit enables a replacement and preserves all other choices", () => {
+  const f = formFixture(ids.slice(0, 6)); let tree = f.render();
+  assert.equal(f.checkbox(tree, ids[6]).props.disabled, true);
+  f.checkbox(tree, ids[1]).props.onChange({ target: { checked: false } }); tree = f.render();
+  assert.equal(f.checkbox(tree, ids[6]).props.disabled, false);
+  f.checkbox(tree, ids[6]).props.onChange({ target: { checked: true } }); tree = f.render();
+  assert.deepEqual(f.submitted(tree), [ids[0], ...ids.slice(2, 7)]);
+  assert.equal(f.checkbox(tree, ids[1]).props.disabled, true);
+  assert.match(text(nodes(tree).find(node => node.props?.id === "blog-featured-count")), /6 \/ 6 selected/);
+});
+test("featured selection: legacy over-limit defaults remain visible and recoverable instead of being truncated", () => {
+  const f = formFixture(ids); let tree = f.render();
+  assert.match(text(nodes(tree).find(node => node.props?.role === "alert")), /Choose up to 6 featured listings/);
+  assert.deepEqual(f.submitted(tree), ids);
+  assert.equal(nodes(tree).find(node => node.type === "submit-button").props.disabled, true);
+  f.checkbox(tree, ids[6]).props.onChange({ target: { checked: false } }); tree = f.render();
+  assert.equal(nodes(tree).some(node => node.props?.id === "blog-featured-error"), false);
+  assert.equal(nodes(tree).find(node => node.type === "submit-button").props.disabled, false);
+  assert.deepEqual(f.submitted(tree), ids.slice(0, 6));
+});
+test("featured selection: duplicate and unavailable defaults do not consume visible checkbox capacity", () => {
+  const f = formFixture([ids[0], ids[0], "unavailable"]), tree = f.render();
+  assert.deepEqual(f.submitted(tree), [ids[0]]);
+  assert.ok(f.checkboxes(tree).every(node => !node.props.disabled));
+  assert.match(text(nodes(tree).find(node => node.props?.id === "blog-featured-count")), /1 \/ 6 selected/);
+});
+
+// Run the actual selection authority; eligibility is an explicit test port,
+// not a claim about PostgreSQL policy or public/owner projection internals.
+function authorityFixture(allowed = ids) {
+  const reads = [];
+  const loaded = loadWithStubs(source("src/lib/blogFeaturedListingAccess.ts"), {
+    "@prisma/client": { ListingStatus: { ACTIVE: "ACTIVE" } }, "@/lib/blog": blog,
+    "@/lib/listingOwnerAccess": { listingOwnerSummaryRows: async (...args) => { reads.push({ kind: "owner", args }); return allowed.map(id => ({ id })); } },
+    "@/lib/listingPublicCatalogAccess": { listingPublicCatalogPage: async (...args) => { reads.push({ kind: "public", args }); return { listings: allowed.map(id => ({ id })) }; } },
+  });
+  return { reads, verify: loaded.verifiedBlogFeaturedListingIds };
+}
+for (const isStaff of [false, true]) {
+  const role = isStaff ? "staff" : "maker";
+  test(`featured selection: ${role} authority refuses seven distinct IDs before a catalog read`, async () => {
+    const f = authorityFixture();
+    await assert.rejects(f.verify({ actorUserId: "actor", isStaff, listingIds: ids }), error => error instanceof RangeError && /Choose up to 6/.test(error.message));
+    assert.equal(f.reads.length, 0);
+  });
+  test(`featured selection: ${role} authority preserves all six and deduplicates without changing eligibility`, async () => {
+    const f = authorityFixture(ids.slice(0, 6));
+    assert.deepEqual(await f.verify({ actorUserId: "actor", isStaff, listingIds: [...ids.slice(0, 6), ids[0]] }), ids.slice(0, 6));
+    assert.equal(f.reads.length, 1);
+    if (isStaff) {
+      assert.deepEqual(f.reads[0], { kind: "public", args: [null, { listingIds: ids.slice(0, 6) }, 0, 6] });
+    } else {
+      assert.deepEqual(f.reads[0], { kind: "owner", args: ["actor", { status: "ACTIVE" }] });
+    }
+    assert.deepEqual(await f.verify({ actorUserId: "actor", isStaff, listingIds: [ids[0], "not-eligible", "invalid/id"] }), [ids[0]]);
+  });
+}
+
+const enumValues = { STANDARD: "STANDARD", BEHIND_THE_BUILD: "BEHIND_THE_BUILD", MAKER_SPOTLIGHT: "MAKER_SPOTLIGHT", GIFT_GUIDE: "GIFT_GUIDE", WOOD_EDUCATION: "WOOD_EDUCATION" };
+// The actual nested server actions execute with explicit identity, limiter,
+// media, profanity, transaction and redirect ports. No real write/provider call.
+async function actionFixture(kind, isStaff) {
+  const writes = [], f = authorityFixture();
+  const existing = {
+    id: "post-1", slug: "oak-build", title: "Oak build", body: "Build notes", authorId: "actor", sellerProfileId: "seller",
+    status: "DRAFT", type: "STANDARD", publishedAt: null, updatedAt: new Date("2026-12-08T00:00:00Z"),
+    tags: [], featuredListingIds: [], coverImageUrl: null, videoUrl: null, materialDisclosure: null, excerpt: null, metaDescription: null,
+  };
+  const tx = { blogPost: {
+    create: async ({ data }) => { writes.push(data); return { ...existing, ...data }; },
+    updateMany: async ({ data }) => { writes.push(data); return { count: 1 }; },
+    findUnique: async () => existing,
+  } };
+  const signal = (kind, href) => { throw Object.assign(new Error(kind), { kind, href }); };
+  const page = loadWithStubs(source(kind === "create" ? "src/app/dashboard/blog/new/page.tsx" : "src/app/dashboard/blog/[id]/edit/page.tsx"), {
+    "react/jsx-runtime": jsx,
+    "next/navigation": { redirect: href => signal("redirect", href), notFound: () => signal("not-found") },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "fixture-clerk" }) },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: "actor", role: isStaff ? "ADMIN" : "USER", banned: false, deletedAt: null }) },
+    "@/lib/sellerProfileOwnerAccess": { sellerOwnerBlogEditor: async () => ({ sellerProfileId: "seller", listings }) },
+    "@prisma/client": { BlogPostType: enumValues, BlogAuthorType: { MAKER: "MAKER", STAFF: "STAFF" }, Prisma: { PrismaClientKnownRequestError: class extends Error {} } },
+    "@/lib/blog": blog, "@/lib/blogStatusInput": loadWithStubs(source("src/lib/blogStatusInput.ts"), {
+      "@prisma/client": { BlogPostStatus: { DRAFT: "DRAFT", PUBLISHED: "PUBLISHED", ARCHIVED: "ARCHIVED" } },
+    }),
+    "@/components/BlogPostForm": { default: "blog-form" },
+    "@/lib/blogInput": { normalizeBlogCoverImageUrl: async () => null, normalizeBlogVideoUrl: () => null },
+    "@/lib/sanitize": { sanitizeText: value => value, truncateText: (value, length) => value.slice(0, length) },
+    "@/lib/tags": { normalizeTags: values => values },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }), blogCreateRatelimit: {}, blogDraftRatelimit: {}, blogStatusRatelimit: {} },
+    "@/lib/profanity": { containsProfanity: () => ({ flagged: false, matches: [] }) },
+    "@/lib/blogFeaturedListingAccess": { verifiedBlogFeaturedListingIds: f.verify },
+    "@/lib/db": { prisma: { blogPost: { findUnique: async () => kind === "create" ? null : existing }, $transaction: async callback => callback(tx) } },
+    "@/lib/directUploadLifecycle": { syncBlogPostDirectUploadReferences: async () => {} },
+  }).default;
+  const tree = await page({ params: Promise.resolve({ id: existing.id }) });
+  const action = nodes(tree).find(node => node.type === "blog-form").props.action;
+  return {
+    writes, reads: f.reads,
+    async submit(selected) {
+      const data = new FormData();
+      for (const [key, value] of Object.entries({ title: "Oak build", body: "Build notes", type: "STANDARD", status: "DRAFT" })) data.set(key, value);
+      for (const id of selected) data.append("featuredListingIds", id);
+      try { return await action(null, data); } catch (error) { if (error.kind === "redirect") return { redirect: error.href }; throw error; }
+    },
+  };
+}
+for (const kind of ["create", "edit"]) {
+  for (const isStaff of [false, true]) {
+    const role = isStaff ? "staff" : "maker";
+    test(`featured selection: actual ${role} ${kind} action returns a recoverable error for seven, without a write`, async () => {
+      const f = await actionFixture(kind, isStaff), result = await f.submit(ids);
+      assert.equal(result.ok, false, "do not redirect after silently saving only six");
+      assert.match(result.error, /Choose up to 6 featured listings/);
+      assert.equal(f.writes.length, 0); assert.equal(f.reads.length, 0);
+    });
+    test(`featured selection: actual ${role} ${kind} action saves every chosen ID within the limit`, async () => {
+      const f = await actionFixture(kind, isStaff);
+      assert.deepEqual(await f.submit(ids.slice(0, 6)), { redirect: "/dashboard/blog" });
+      assert.equal(f.writes.length, 1); assert.deepEqual(f.writes[0].featuredListingIds, ids.slice(0, 6));
+    });
+  }
+}

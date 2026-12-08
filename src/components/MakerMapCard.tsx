@@ -11,6 +11,7 @@ import { formatCityState } from "@/lib/locationDisplay";
 import { X } from "@/components/icons";
 import GuildBadge, { type GuildLevelValue } from "@/components/GuildBadge";
 import FoundingMakerBadge from "@/components/FoundingMakerBadge";
+import MediaImage from "@/components/MediaImage";
 
 export type MakerMapCardData = {
   id: string;
@@ -64,24 +65,27 @@ export default function MakerMapCard({
       setData(cached);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setData(null);
-    fetch(`/api/seller/${encodeURIComponent(sellerId)}/map-card`)
+    fetch(`/api/seller/${encodeURIComponent(sellerId)}/map-card`, { signal: controller.signal })
       .then(async (res) =>
         res.ok ? ((await res.json()) as MakerMapCardData) : ("error" as const)
       )
       .catch(() => "error" as const)
       .then((result) => {
+        // Closing/reopening a pin can overlap reads. A retired answer must
+        // not erase or replace the newer mounted card's shared cache entry.
+        if (controller.signal.aborted) return;
         const value =
-          result !== "error" && result && typeof result.id === "string"
+          result !== "error" && result && result.id === sellerId
             ? result
             : ("error" as const);
         if (value === "error") cache.delete(sellerId);
         else cache.set(sellerId, value);
-        if (!cancelled) setData(value);
+        setData(value);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [cache, sellerId]);
 
@@ -139,8 +143,7 @@ export default function MakerMapCard({
       {/* Cover photo strip */}
       <div className="relative h-20 bg-[#EFEAE0]">
         {photoUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={photoUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
+          <MediaImage src={photoUrl} alt="" loading="lazy" className="h-full w-full object-cover" fallbackClassName="h-full w-full bg-[#EFEAE0]" />
         ) : loading ? (
           <div className="h-full w-full animate-pulse bg-[#E3DCCB]/60" />
         ) : null}
@@ -158,8 +161,7 @@ export default function MakerMapCard({
         {/* Avatar overlapping the cover */}
         <div className="relative -mt-6 h-12 w-12 overflow-hidden rounded-full border-[3px] border-[#F7F5F0] bg-[#EFEAE0]">
           {avatarUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={avatarUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
+            <MediaImage src={avatarUrl} alt="" loading="lazy" className="h-full w-full object-cover" fallbackClassName="h-full w-full bg-[#EFEAE0]" />
           ) : null}
         </div>
 

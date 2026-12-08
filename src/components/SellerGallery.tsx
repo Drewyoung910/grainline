@@ -25,9 +25,19 @@ export default function SellerGallery({
 
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
+  // Keep the viewed URL when refreshed profile data reorders the gallery.
+  const imageUrls = allImages.map((image) => image.url);
+  const imagesKey = JSON.stringify(imageUrls);
+  const [seenImages, setSeenImages] = useState(() => ({ key: imagesKey, urls: imageUrls }));
+  if (seenImages.key !== imagesKey) {
+    const found = imageUrls.indexOf(seenImages.urls[lightboxIndex] ?? "");
+    setSeenImages({ key: imagesKey, urls: imageUrls });
+    setLightboxIndex(found >= 0 ? found : Math.max(0, Math.min(lightboxIndex, imageUrls.length - 1)));
+    if (imageUrls.length === 0) setLightboxOpen(false);
+  }
   const dialogRef = useRef<HTMLDivElement>(null);
   const touchStartX = useRef<number>(0);
-  const touchEndX = useRef<number>(0);
+  const touchStartY = useRef<number>(0);
 
   const photoRef = useRef<HTMLImageElement>(null);
   const thumbnailsRef = useRef(new Map<number, HTMLElement>());
@@ -55,12 +65,13 @@ export default function SellerGallery({
 
   function handleTouchStart(e: React.TouchEvent) {
     touchStartX.current = e.targetTouches[0].clientX;
+    touchStartY.current = e.targetTouches[0].clientY;
   }
   function handleTouchEnd(e: React.TouchEvent) {
     if (e.touches.length > 0 || isPageZoomed()) return;
-    touchEndX.current = e.changedTouches[0].clientX;
-    const diff = touchStartX.current - touchEndX.current;
-    if (Math.abs(diff) > 50) {
+    const diff = touchStartX.current - e.changedTouches[0].clientX;
+    const verticalDiff = touchStartY.current - e.changedTouches[0].clientY;
+    if (Math.abs(diff) > 50 && Math.abs(diff) > Math.abs(verticalDiff) * 1.5) {
       if (diff > 0) setLightboxIndex((i) => (i + 1) % allImages.length);
       else setLightboxIndex((i) => (i - 1 + allImages.length) % allImages.length);
     }

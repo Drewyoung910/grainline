@@ -1,6 +1,7 @@
 const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 const VIMEO_ID_RE = /^\d+$/;
 const YOUTUBE_ALLOWED_QUERY = new Set(["t", "start", "end"]);
+type BlogVideoEmbed = { type: "youtube" | "vimeo"; id: string; startSeconds?: number; endSeconds?: number };
 
 export function normalizeBlogVideoUrlString(value: string): string {
   let parsed: URL;
@@ -18,7 +19,7 @@ export function normalizeBlogVideoUrlString(value: string): string {
   return normalized;
 }
 
-export function extractBlogVideoEmbed(url: string): { type: "youtube" | "vimeo"; id: string } | null {
+export function extractBlogVideoEmbed(url: string): BlogVideoEmbed | null {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -26,6 +27,27 @@ export function extractBlogVideoEmbed(url: string): { type: "youtube" | "vimeo";
     return null;
   }
   return extractYouTubeEmbed(parsed) ?? extractVimeoEmbed(parsed);
+}
+
+export function blogVideoEmbedSource(video: BlogVideoEmbed): string {
+  if (video.type === "vimeo") return `https://player.vimeo.com/video/${video.id}`;
+  const source = new URL(`https://www.youtube-nocookie.com/embed/${video.id}`);
+  if (video.startSeconds !== undefined && video.startSeconds > 0) source.searchParams.set("start", String(video.startSeconds));
+  if (video.endSeconds !== undefined) source.searchParams.set("end", String(video.endSeconds));
+  return source.toString();
+}
+
+function videoSeconds(raw: string | undefined, allowUnits = false): number | undefined {
+  if (!raw) return undefined;
+  const value = raw.trim();
+  let seconds: number;
+  if (/^\d+$/.test(value)) seconds = Number(value);
+  else if (allowUnits) {
+    const units = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i.exec(value);
+    if (!units || !units.slice(1).some(Boolean)) return undefined;
+    seconds = Number(units[1] ?? 0) * 3600 + Number(units[2] ?? 0) * 60 + Number(units[3] ?? 0);
+  } else return undefined;
+  return Number.isSafeInteger(seconds) && seconds >= 0 ? seconds : undefined;
 }
 
 function normalizeYouTubeUrl(parsed: URL): string | null {
@@ -55,7 +77,7 @@ function normalizeVimeoUrl(parsed: URL): string | null {
   return `https://vimeo.com/${embed.id}`;
 }
 
-function extractYouTubeEmbed(parsed: URL): { type: "youtube"; id: string } | null {
+function extractYouTubeEmbed(parsed: URL): (BlogVideoEmbed & { type: "youtube" }) | null {
   const host = normalizedHost(parsed);
   if (parsed.protocol !== "https:") return null;
 
@@ -75,7 +97,15 @@ function extractYouTubeEmbed(parsed: URL): { type: "youtube"; id: string } | nul
   }
 
   if (!id || !YOUTUBE_ID_RE.test(id)) return null;
-  return { type: "youtube", id };
+  // Storage normalization keeps the final occurrence of an allowlisted key.
+  const last = (key: string) => parsed.searchParams.getAll(key).at(-1);
+  const startSeconds = videoSeconds(last("start")) ?? videoSeconds(last("t"), true);
+  const endSeconds = videoSeconds(last("end"));
+  return {
+    type: "youtube", id,
+    ...(startSeconds !== undefined ? { startSeconds } : {}),
+    ...(endSeconds !== undefined && endSeconds > (startSeconds ?? 0) ? { endSeconds } : {}),
+  };
 }
 
 function extractVimeoEmbed(parsed: URL): { type: "vimeo"; id: string } | null {

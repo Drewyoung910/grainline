@@ -21,7 +21,8 @@ type SellerPin = {
 export default function SellersMap({ sellers }: { sellers: SellerPin[] }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const cardCache = useMemo<MakerMapCardCache>(() => new Map(), []);
-  const [mapUnavailable, setMapUnavailable] = useState(false);
+  const [mapFailure, setMapFailure] = useState<"unsupported" | "load" | null>(null);
+  const [attempt, setAttempt] = useState(0);
   // Pin selected for the maker-card overlay (rendered outside maplibre).
   const [selectedPin, setSelectedPin] = useState<{
     id: string;
@@ -37,9 +38,10 @@ export default function SellersMap({ sellers }: { sellers: SellerPin[] }) {
 
   useEffect(() => {
     if (!containerRef.current) return;
-    setMapUnavailable(false);
+    setMapFailure(null);
+    setSelectedPin(null);
     if (!maplibreSupported(maplibregl)) {
-      setMapUnavailable(true);
+      setMapFailure("unsupported");
       return;
     }
 
@@ -52,13 +54,11 @@ export default function SellersMap({ sellers }: { sellers: SellerPin[] }) {
         zoom: sellers.length ? 8 : 4,
       });
     } catch {
-      setMapUnavailable(true);
+      setMapFailure("load");
       return;
     }
 
     paintGrainlineMapColors(map);
-
-    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
 
     map.addControl(new maplibregl.NavigationControl(), "top-right");
 
@@ -100,36 +100,41 @@ export default function SellersMap({ sellers }: { sellers: SellerPin[] }) {
     // Clicking the map background (not a pin) dismisses the maker card.
     map.on("click", () => setSelectedPin(null));
 
-    return () => {
+    let disposed = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      stopWatching();
       markers.forEach((marker) => marker.remove());
+      markers.length = 0;
       map.remove();
     };
-  }, [sellers, center]);
-
-  if (mapUnavailable) {
-    return (
-      <MapFallback
-        className="min-h-[320px] w-full rounded-xl border border-neutral-200"
-        message="Map is unavailable because WebGL is disabled or unsupported."
-        lat={sellers[0]?.lat}
-        lng={sellers[0]?.lng}
-        links={sellers.slice(0, 6).map((seller) => ({
-          href: publicSellerPath(seller.id, seller.name),
-          label: seller.name,
-        }))}
-      />
-    );
-  }
+    const stopWatching = watchInitialMapStyleFailure(map, () => {
+      dispose();
+      setSelectedPin(null);
+      setMapFailure("load");
+    });
+    return dispose;
+  }, [sellers, center, attempt]);
 
   return (
-    <div className="relative rounded-xl overflow-hidden border">
+    <div className={mapFailure ? "relative" : "relative rounded-xl overflow-hidden border"}>
       <div
         ref={containerRef}
+        hidden={mapFailure !== null}
         role="application"
         aria-label="Map of Grainline sellers"
         style={{ height: 520, width: "100%" }}
       />
-      {selectedPin && (
+      {mapFailure && <MapFallback
+        className="min-h-[320px] w-full rounded-xl border border-neutral-200"
+        message={mapFailure === "unsupported" ? "Interactive maps are not supported on this device." : "The map couldn't load right now. You can retry or visit a maker below."}
+        onRetry={() => setAttempt(value => value + 1)}
+        lat={sellers[0]?.lat}
+        lng={sellers[0]?.lng}
+        links={sellers.slice(0, 6).map(seller => ({ href: publicSellerPath(seller.id, seller.name), label: seller.name }))}
+      />}
+      {!mapFailure && selectedPin && (
         <div className="absolute inset-x-3 bottom-3 z-10 sm:inset-x-auto sm:left-3 sm:w-64">
           <MakerMapCard
             key={selectedPin.id}

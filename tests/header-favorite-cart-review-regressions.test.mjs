@@ -24,7 +24,7 @@ describe("header, favorite, cart, and review regressions", () => {
     assert.match(favorite, /group-hover\/fav:scale-\[1\.08\]/);
     // Pending saves ignore clicks without the disabled attribute, which
     // restyled the button mid-tap.
-    assert.match(favorite, /if \(isPending\) return;/);
+    assert.match(favorite, /if \(isPending \|\| pendingRef\.current\) return;/);
     assert.doesNotMatch(favorite, /disabled=\{isPending\}/);
     assert.match(favorite, /saved \? "fill-red-500 stroke-red-500" : "fill-transparent stroke-neutral-900"/);
     assert.match(favorite, /toast\(next \? "Saved to favorites\." : "Removed from favorites\.", "success"\)/);

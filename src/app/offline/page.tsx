@@ -19,7 +19,7 @@ export default function OfflinePage() {
           href="/"
           className="inline-block rounded-md border border-neutral-900 px-6 py-2 text-sm hover:bg-neutral-50"
         >
-          Try again
+          Go home
         </Link>
       </div>
     </main>

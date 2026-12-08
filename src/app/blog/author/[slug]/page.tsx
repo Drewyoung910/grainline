@@ -2,7 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { Prisma } from "@prisma/client";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound, permanentRedirect } from "next/navigation";
+import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { cache } from "react";
 import MediaImage from "@/components/MediaImage";
 import SaveBlogButton from "@/components/SaveBlogButton";
@@ -38,6 +38,10 @@ const AUTHOR_POST_SELECT = {
 type AuthorPost = Prisma.BlogPostGetPayload<{ select: typeof AUTHOR_POST_SELECT }>;
 
 const getPublicBlogAuthor = cache(sellerPublicBlogAuthor);
+const getPublicAuthorPostContext = cache(async (sellerProfileId: string) => {
+  const where = publicBlogPostWhere({ sellerProfileId });
+  return { where, total: await prisma.blogPost.count({ where }) };
+});
 
 export async function generateMetadata({
   params,
@@ -53,7 +57,10 @@ export async function generateMetadata({
   const author = await getPublicBlogAuthor(sellerProfileId);
   if (!author) return { robots: { index: false, follow: true } };
 
-  const page = parseBoundedPositiveIntParam(sp.page, 1, 500);
+  const { total } = await getPublicAuthorPostContext(author.id);
+  if (total === 0) return { robots: { index: false, follow: true } };
+  const requestedPage = parseBoundedPositiveIntParam(sp.page, 1, 500);
+  const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / AUTHOR_POST_PAGE_SIZE)));
   const pageSuffix = page > 1 ? ` - Page ${page}` : "";
   const title = `${author.displayName} Stories${pageSuffix} | Grainline`;
   const description = author.tagline
@@ -109,15 +116,15 @@ export default async function BlogAuthorPage({
 
   const requestedPage = parseBoundedPositiveIntParam(sp.page, 1, 500);
   const canonicalPath = publicBlogAuthorPath(author.id, author.displayName);
-  if (`/blog/author/${slug}` !== canonicalPath) {
-    permanentRedirect(`${canonicalPath}${requestedPage > 1 ? `?page=${requestedPage}` : ""}`);
-  }
-  const where = publicBlogPostWhere({ sellerProfileId: author.id });
-  const total = await prisma.blogPost.count({ where });
+  const { where, total } = await getPublicAuthorPostContext(author.id);
 
   if (total === 0) return notFound();
   const totalPages = Math.max(1, Math.ceil(total / AUTHOR_POST_PAGE_SIZE));
   const page = Math.min(requestedPage, totalPages);
+  const canonicalHref = `${canonicalPath}${page > 1 ? `?page=${page}` : ""}`;
+  // Counts can grow again; an out-of-range page is not a permanent redirect.
+  if (requestedPage !== page) redirect(canonicalHref);
+  if (`/blog/author/${slug}` !== canonicalPath) permanentRedirect(canonicalHref);
   const posts = await prisma.blogPost.findMany({
     where,
     orderBy: [{ publishedAt: "desc" }, { id: "desc" }],

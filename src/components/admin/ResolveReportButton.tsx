@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
@@ -8,8 +8,28 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
   const [open, setOpen] = useState(false);
   const [participantRationale, setParticipantRationale] = useState("");
   const [internalNote, setInternalNote] = useState("");
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const rationaleRef = useRef<HTMLTextAreaElement>(null);
+  const focusEditorRef = useRef(false);
+  const restoreTriggerRef = useRef(false);
   const router = useRouter();
   const { toast } = useToast();
+
+  useLayoutEffect(() => {
+    if (open && focusEditorRef.current) {
+      focusEditorRef.current = false;
+      rationaleRef.current?.focus({ preventScroll: true });
+    } else if (!open && !loading && restoreTriggerRef.current) {
+      restoreTriggerRef.current = false;
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, loading]);
+
+  function closeEditor() {
+    restoreTriggerRef.current = panelRef.current?.contains(document.activeElement) ?? false;
+    setOpen(false);
+  }
 
   async function handleResolve() {
     if (loading) return;
@@ -40,7 +60,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
         return;
       }
       toast("Report resolved.", "success");
-      setOpen(false);
+      closeEditor();
       setParticipantRationale("");
       setInternalNote("");
       router.refresh();
@@ -53,13 +73,15 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
 
   if (open) {
     return (
-      <div className="w-full max-w-sm space-y-2 rounded-2xl bg-white p-3 popover-shadow">
+      <div ref={panelRef} className="w-full max-w-sm space-y-2 rounded-2xl bg-white p-3 popover-shadow">
         <label className="block text-xs font-medium text-neutral-700" htmlFor={`resolve-report-${reportId}`}>
           Resolution explanation shown to both people
         </label>
         <textarea
+          ref={rationaleRef}
           id={`resolve-report-${reportId}`}
           value={participantRationale}
+          disabled={loading}
           onChange={(event) => setParticipantRationale(event.target.value)}
           rows={3}
           maxLength={500}
@@ -73,6 +95,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
         <textarea
           id={`resolve-report-internal-${reportId}`}
           value={internalNote}
+          disabled={loading}
           onChange={(event) => setInternalNote(event.target.value)}
           rows={3}
           maxLength={1000}
@@ -83,7 +106,7 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
           <button
             type="button"
             onClick={() => {
-              setOpen(false);
+              closeEditor();
               setParticipantRationale("");
               setInternalNote("");
             }}
@@ -107,8 +130,9 @@ export function ResolveReportButton({ reportId }: { reportId: string }) {
 
   return (
     <button
+      ref={triggerRef}
       type="button"
-      onClick={() => setOpen(true)}
+      onClick={() => { focusEditorRef.current = true; setOpen(true); }}
       disabled={loading}
       className="btn btn-secondary btn-sm shrink-0"
     >

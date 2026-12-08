@@ -10,10 +10,12 @@ import FavoriteButton from "@/components/FavoriteButton";
 import FilterSidebar from "@/components/FilterSidebar";
 import MobileFilterBar from "@/components/MobileFilterBar";
 import SaveSearchButton from "@/components/SaveSearchButton";
-import SegmentedControl from "@/components/SegmentedControl";
+import BrowseViewControl from "@/components/BrowseViewControl";
 import SortMenu from "@/components/SortMenu";
 import ClickTracker from "@/components/ClickTracker";
 import FilterChipLink from "@/components/FilterChipLink";
+import BrowsePendingQuery from "@/components/BrowsePendingQuery";
+import BrowseQueryLink from "@/components/BrowseQueryLink";
 import RollingNumber from "@/components/RollingNumber";
 import { CATEGORY_LABELS, normalizeBrowseCategory } from "@/lib/categories";
 import { Suspense } from "react";
@@ -28,6 +30,7 @@ import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { humanizeSearchTag } from "@/lib/searchSuggestionResults";
 import { normalizeDisplayNameForLookup } from "@/lib/sanitize";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
+import { browsePriceRangeError } from "@/lib/browsePriceInput";
 import {
   firstSearchParams,
   normalizeSearchQueryParameter,
@@ -181,7 +184,9 @@ export default function BrowsePage(props: {
 }) {
   return (
     <Suspense fallback={<BrowseIndexSkeleton />}>
-      <BrowseContent {...props} />
+      <BrowsePendingQuery>
+        <BrowseContent {...props} />
+      </BrowsePendingQuery>
     </Suspense>
   );
 }
@@ -258,12 +263,12 @@ async function BrowseContent({
 
   const minCents = parseMoneyInputToCents(min);
   const maxCents = parseMoneyInputToCents(max);
-  const boundedMinCents = minCents !== null && minCents >= 0
-    ? Math.min(minCents, 50_000_000)
-    : undefined;
-  const boundedMaxCents = maxCents !== null && maxCents >= 0
-    ? Math.min(maxCents, 50_000_000)
-    : undefined;
+  const priceError = browsePriceRangeError(min, max)
+    ?? ((min !== "" && minCents === null) || (max !== "" && maxCents === null)
+      ? "Use plain price amounts like 1250 or 49.99, then apply your price filters."
+      : null);
+  const boundedMinCents = minCents ?? undefined;
+  const boundedMaxCents = maxCents ?? undefined;
 
   // Partial tag matches use cached popular tags instead of per-request unnest.
   let partialTagMatches: string[] = [];
@@ -304,7 +309,7 @@ async function BrowseContent({
   };
 
 
-  const invalidPriceRange = hasInvalidPublicCatalogPriceRange(
+  const invalidPriceRange = Boolean(priceError) || hasInvalidPublicCatalogPriceRange(
     boundedMinCents,
     boundedMaxCents,
   );
@@ -363,24 +368,6 @@ async function BrowseContent({
     return `/browse?${p.toString()}`;
   }
 
-  function viewToggleHref(v: string) {
-    const p = new URLSearchParams(
-      Object.fromEntries(
-        [
-          ["q", q], ["min", min], ["max", max],
-          ["sort", sort !== (q ? "relevant" : "newest") ? sort : ""],
-          ["category", categoryFilter ?? ""], ["type", typeFilter ?? ""],
-          ["ships", shipsFilter ? String(shipsFilter) : ""],
-          ["rating", ratingFilter ? String(ratingFilter) : ""],
-        ].filter(([, val]) => val)
-      )
-    );
-    for (const t of selectedTags) p.append("tag", t);
-    if (hasLocationFilter) { p.set("lat", String(latFilter)); p.set("lng", String(lngFilter)); p.set("radius", String(radiusFilter)); }
-    p.set("view", v);
-    return `/browse?${p.toString()}`;
-  }
-
   // Build removable filters before the empty-results return too; otherwise a
   // visitor can see that filters caused zero results but cannot remove them.
   function currentBrowseParams() {
@@ -419,7 +406,9 @@ async function BrowseContent({
   const appliedMaxLabel = boundedMaxCents !== undefined
     ? formatCurrencyCents(boundedMaxCents, DEFAULT_CURRENCY)
     : null;
-  const priceChipLabel = appliedMinLabel && appliedMaxLabel
+  const priceChipLabel = priceError
+    ? "Price needs adjustment"
+    : appliedMinLabel && appliedMaxLabel
     ? `${appliedMinLabel}–${appliedMaxLabel}`
     : appliedMinLabel
       ? `${appliedMinLabel} and up`
@@ -453,21 +442,20 @@ async function BrowseContent({
       removeTag: tag,
     })),
   ];
-  const clearFiltersHref = browseHrefWithout(
-    ["category", "type", "ships", "rating", "lat", "lng", "radius", "min", "max", "tag"],
-  );
+  const clearFilterKeys = ["category", "type", "ships", "rating", "lat", "lng", "radius", "min", "max", "tag"];
+  const clearFiltersHref = browseHrefWithout(clearFilterKeys);
   const activeFiltersRow = activeFilterChips.length > 0 && (
     <div role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
       {activeFilterChips.map((chip) => (
         <FilterChipLink key={chip.key} href={chip.href} label={chip.label} removeKeys={chip.removeKeys} removeTag={chip.removeTag} />
       ))}
       {activeFilterChips.length > 1 && (
-        <Link
+        <FilterChipLink
           href={clearFiltersHref}
-          className="text-[13.5px] text-neutral-600 underline underline-offset-[3px] hover:text-neutral-900"
-        >
-          Clear all
-        </Link>
+          removeKeys={clearFilterKeys}
+          label="Clear all"
+          variant="clear"
+        />
       )}
     </div>
   );
@@ -501,10 +489,10 @@ async function BrowseContent({
           <div className="flex-1 min-w-0 space-y-8">
             <div className="space-y-2">
               <h1 className="font-display text-2xl font-semibold">
-                {q ? `No pieces found for "${q}"` : "No pieces found"}
+                {priceError ? "Adjust your price filters" : q ? `No pieces found for "${q}"` : "No pieces found"}
               </h1>
-              <p className="text-neutral-500 text-sm">
-                Try broadening your search or browse all makers.
+              <p role={priceError ? "alert" : undefined} className="text-neutral-500 text-sm">
+                {priceError ?? "Try broadening your search or browse all makers."}
               </p>
             </div>
 
@@ -552,7 +540,7 @@ async function BrowseContent({
   const Pager = () => totalPages <= 1 ? null : (
     <nav className="flex items-center gap-2 text-sm">
       {clampedPage > 1 ? (
-        <Link href={makePageHref(clampedPage - 1)} className="btn btn-sm btn-secondary">← Prev</Link>
+        <BrowseQueryLink href={makePageHref(clampedPage - 1)} changes={{ page: String(clampedPage - 1) }} className="btn btn-sm btn-secondary">← Prev</BrowseQueryLink>
       ) : (
         <span aria-disabled="true" className="btn btn-sm btn-secondary pointer-events-none opacity-45">← Prev</span>
       )}
@@ -562,10 +550,10 @@ async function BrowseContent({
         </span>
       )}
       {clampedPage < totalPages ? (
-        <Link href={makePageHref(clampedPage + 1)} className="group inline-flex items-center gap-1 btn btn-sm btn-secondary">
+        <BrowseQueryLink href={makePageHref(clampedPage + 1)} changes={{ page: String(clampedPage + 1) }} className="group inline-flex items-center gap-1 btn btn-sm btn-secondary">
           Next
           <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-        </Link>
+        </BrowseQueryLink>
       ) : (
         <span aria-disabled="true" className="inline-flex items-center gap-1 btn btn-sm btn-secondary pointer-events-none opacity-45">
           Next
@@ -731,15 +719,7 @@ async function BrowseContent({
                   (the control is kept across the navigation and moves as
                   soon as it is clicked). */}
               <div className="flex flex-wrap items-center gap-2">
-                <SegmentedControl
-                  label="View"
-                  size="sm"
-                  value={view === "list" ? "list" : "grid"}
-                  options={[
-                    { value: "grid", label: "Grid", href: viewToggleHref("grid") },
-                    { value: "list", label: "List", href: viewToggleHref("list") },
-                  ]}
-                />
+                <BrowseViewControl />
                 {/* Phones use the bottom pager, so the first products stay high on the screen. */}
                 <div className="hidden md:block">
                   <Pager />

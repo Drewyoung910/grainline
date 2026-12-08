@@ -1,25 +1,40 @@
 // src/components/CoverLightbox.tsx
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { usePhotoViewerMotion } from "@/lib/usePhotoViewerMotion";
+import { useToast } from "@/components/Toast";
 
-export default function CoverLightbox({
-  src,
-  alt,
-  className,
-}: {
+type Props = {
   src: string;
   alt: string;
   className?: string;
-}) {
+};
+
+// A replacement photo starts a fresh viewer instead of inheriting the old
+// URL's failure/open state and in-flight image callbacks.
+export default function CoverLightbox(props: Props) {
+  return <CoverLightboxView key={props.src} {...props} />;
+}
+
+function CoverLightboxView({ src, alt, className }: Props) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const { toast } = useToast();
 
   const photoRef = useRef<HTMLImageElement>(null);
+  const coverImageRef = useRef<HTMLImageElement>(null);
   const coverRef = useRef<HTMLButtonElement>(null);
+  // A server-rendered image can fail before React attaches onError.
+  useEffect(() => {
+    const image = coverImageRef.current;
+    if (image?.complete && image.naturalWidth === 0) {
+      setFailed(true);
+      setOpen(false);
+    }
+  }, []);
   const { closeViewer } = usePhotoViewerMotion({
     open,
     photoRef,
@@ -30,10 +45,14 @@ export default function CoverLightbox({
   useDialogFocus(open, dialogRef, closeViewer);
   useBodyScrollLock(open);
 
-  // Closing as well, so a failed photo can't leave the page scroll-locked.
+  // Only the inline image owns the page-cover fallback.
   const handleFailed = () => {
     setFailed(true);
     setOpen(false);
+  };
+  const handleExpandedFailed = () => {
+    setOpen(false);
+    toast("Couldn’t open this image. Please try again.", "error");
   };
 
   if (failed) {
@@ -54,7 +73,7 @@ export default function CoverLightbox({
         aria-label="Expand image"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt={alt} className={className} onError={handleFailed} />
+        <img ref={coverImageRef} src={src} alt={alt} className={className} onError={handleFailed} />
       </button>
 
       {open && (
@@ -76,7 +95,7 @@ export default function CoverLightbox({
           </button>
           <div onClick={(e) => e.stopPropagation()} className="max-w-5xl max-h-[90dvh] mx-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img ref={photoRef} src={src} alt={alt} className="max-w-full max-h-[90dvh] object-contain" onError={handleFailed} />
+            <img ref={photoRef} src={src} alt={alt} className="max-w-full max-h-[90dvh] object-contain" onError={handleExpandedFailed} />
           </div>
         </div>
       )}

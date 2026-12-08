@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
@@ -15,6 +15,7 @@ export function ReviewListingButtons({
   const [loading, setLoading] = useState<"approve" | "reject" | null>(null);
   const [showRejectReason, setShowRejectReason] = useState(false);
   const [reason, setReason] = useState("");
+  const reasonPanelId = useId();
 
   async function handle(action: "approve" | "reject", rejectReason?: string) {
     const trimmedReason = rejectReason?.trim() ?? null;
@@ -69,7 +70,10 @@ export function ReviewListingButtons({
           {loading === "approve" ? "..." : "Approve"}
         </button>
         <button
+          type="button"
           onClick={() => setShowRejectReason((value) => !value)}
+          aria-expanded={showRejectReason}
+          aria-controls={showRejectReason ? reasonPanelId : undefined}
           disabled={loading !== null}
           className="btn btn-danger btn-sm"
         >
@@ -79,6 +83,7 @@ export function ReviewListingButtons({
 
       {showRejectReason && (
         <form
+          id={reasonPanelId}
           className="space-y-2 rounded border border-red-200 bg-red-50 p-2"
           onSubmit={(event) => {
             event.preventDefault();
@@ -91,10 +96,11 @@ export function ReviewListingButtons({
           <textarea
             id={`reject-reason-${listingId}`}
             value={reason}
+            disabled={loading !== null}
             onChange={(event) => setReason(event.target.value)}
             maxLength={500}
             rows={3}
-            className="w-full rounded border border-red-200 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-red-200"
+            className="w-full rounded border border-red-200 bg-white px-2 py-1 text-sm outline-none transition-colors"
           />
           <div className="flex gap-2">
             <button

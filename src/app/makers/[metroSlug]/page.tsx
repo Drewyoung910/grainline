@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import MediaImage from "@/components/MediaImage";
 import type { Metadata } from "next";
 import { auth } from "@clerk/nextjs/server";
 import GuildBadge from "@/components/GuildBadge";
@@ -166,20 +167,10 @@ export default async function MakersMetroPage({
             return (
               <li key={seller.id} className="card-listing">
                 {/* Cover photo from latest listing */}
-                {coverPhoto ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={coverPhoto} alt="" className="w-full h-36 object-cover" />
-                ) : (
-                  <div className="w-full h-36 bg-stone-100" />
-                )}
+                <MediaImage src={coverPhoto} alt="" loading="lazy" className="w-full h-36 object-cover" fallbackClassName="w-full h-36 bg-stone-100" />
                 <div className="p-4">
                   <div className="flex items-center gap-3 mb-2">
-                    {avatar ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={avatar} alt={seller.displayName} className="w-10 h-10 rounded-full object-cover flex-none" />
-                    ) : (
-                      <div className="w-10 h-10 rounded-full bg-neutral-200 flex-none" />
-                    )}
+                    <MediaImage src={avatar} alt={seller.displayName} loading="lazy" className="w-10 h-10 rounded-full object-cover flex-none" fallbackClassName="w-10 h-10 rounded-full bg-neutral-200 flex-none" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="font-semibold text-sm text-neutral-900 truncate">{seller.displayName}</span>

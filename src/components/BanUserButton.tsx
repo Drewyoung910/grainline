@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
@@ -24,6 +24,7 @@ export function BanUserButton({
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const reasonPanelId = useId();
   const router = useRouter();
   const { toast } = useToast();
 
@@ -63,7 +64,10 @@ export function BanUserButton({
   return (
     <div className="space-y-2">
       <button
+        type="button"
         onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        aria-controls={open ? reasonPanelId : undefined}
         disabled={loading}
         className={`btn btn-sm ${banned ? "btn-success" : "btn-danger"}`}
       >
@@ -72,6 +76,7 @@ export function BanUserButton({
 
       {open && (
         <form
+          id={reasonPanelId}
           className={`space-y-2 rounded border p-2 ${
             banned ? "border-green-200 bg-green-50" : "border-red-200 bg-red-50"
           }`}
@@ -92,10 +97,10 @@ export function BanUserButton({
             onChange={(event) => setReason(event.target.value)}
             maxLength={500}
             rows={3}
-            className={`w-full rounded border bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 ${
+            className={`w-full rounded border bg-white px-2 py-1 text-sm focus:outline-none ${
               banned
-                ? "border-green-200 focus:ring-green-200"
-                : "border-red-200 focus:ring-red-200"
+                ? "border-green-200"
+                : "border-red-200"
             }`}
           />
           <div className="flex gap-2">
