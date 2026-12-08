@@ -225,6 +225,12 @@ the original PR #804 implementation inventory as closure of those reports.
   not patched again. The101-check batch and exact-main controls are recorded
   in the queue. This is controlled lifecycle acceptance, not physical overnight/
   suspended-browser proof, message delivery or an operational release.
+  P43's related customer/workshop/reference viewers now follow stable photo
+  identity, fall back within refreshed collections, release empty-viewer guards
+  and discriminate horizontal swipes. The existing motion hook ignores retired
+  close completions. Its158-check batch, exact-main controls and bounded native
+  reorder/shrink/cleanup proof are in the queue. No viewer redesign; physical
+  touch/zoom, broader overlay cases and draft release gates remain separate.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

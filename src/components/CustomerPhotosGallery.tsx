@@ -19,44 +19,51 @@ type Props = {
 
 export default function CustomerPhotosGallery({ photos }: Props) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
+  // Refreshed review results can reorder or remove the photo being viewed.
+  const photoIds = photos.map((photo) => photo.id);
+  const photosKey = JSON.stringify(photoIds);
+  const [seenPhotos, setSeenPhotos] = useState(() => ({ key: photosKey, ids: photoIds }));
+  if (seenPhotos.key !== photosKey) {
+    const found = photoIds.indexOf(openIndex === null ? "" : (seenPhotos.ids[openIndex] ?? ""));
+    setSeenPhotos({ key: photosKey, ids: photoIds });
+    setOpenIndex(openIndex === null || photoIds.length === 0
+      ? null
+      : found >= 0 ? found : Math.min(openIndex, photoIds.length - 1));
+  }
   const dialogRef = useRef<HTMLDivElement>(null);
   const touchStartX = useRef<number>(0);
-  const touchEndX = useRef<number>(0);
+  const touchStartY = useRef<number>(0);
 
-  const open = openIndex !== null;
+  const activePhoto = openIndex !== null ? photos[openIndex] : null;
+  const open = !!activePhoto;
 
   useDialogFocus(open, dialogRef, () => setOpenIndex(null));
   useBodyScrollLock(open);
 
   useEffect(() => {
+    if (!open) return;
     function handleKey(e: KeyboardEvent) {
-      if (openIndex === null) return;
       if (e.key === "ArrowRight") setOpenIndex((i) => (i === null ? 0 : (i + 1) % photos.length));
       if (e.key === "ArrowLeft") setOpenIndex((i) => (i === null ? 0 : (i - 1 + photos.length) % photos.length));
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [openIndex, photos.length]);
+  }, [open, photos.length]);
 
   if (photos.length === 0) return null;
 
   function handleTouchStart(e: React.TouchEvent) {
     touchStartX.current = e.targetTouches[0].clientX;
-    // A tap has no movement: start the end point where the touch began.
-    touchEndX.current = touchStartX.current;
-  }
-  function handleTouchMove(e: React.TouchEvent) {
-    touchEndX.current = e.targetTouches[0].clientX;
+    touchStartY.current = e.targetTouches[0].clientY;
   }
   function handleTouchEnd(e: React.TouchEvent) {
     if (e.touches.length > 0 || isPageZoomed()) return;
-    const diff = touchStartX.current - touchEndX.current;
-    if (Math.abs(diff) < 50) return;
+    const diff = touchStartX.current - e.changedTouches[0].clientX;
+    const verticalDiff = touchStartY.current - e.changedTouches[0].clientY;
+    if (Math.abs(diff) <= 50 || Math.abs(diff) <= Math.abs(verticalDiff) * 1.5) return;
     if (diff > 0) setOpenIndex((i) => (i === null ? 0 : (i + 1) % photos.length));
     else setOpenIndex((i) => (i === null ? 0 : (i - 1 + photos.length) % photos.length));
   }
-
-  const activePhoto = openIndex !== null ? photos[openIndex] : null;
 
   return (
     <>
@@ -92,7 +99,6 @@ export default function CustomerPhotosGallery({ photos }: Props) {
           className="fixed inset-0 z-[9999] bg-black/90 flex items-center justify-center"
           onClick={() => setOpenIndex(null)}
           onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
         >
           <button

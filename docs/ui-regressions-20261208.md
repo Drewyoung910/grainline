@@ -1594,3 +1594,55 @@ physical Safari acceptance. The existing one-second midnight grace is unchanged.
 No live account, message/read receipt, provider, attachment, payment or email
 operation; message-outbox release remains separate. Draft807 only, totals
 overlap, no broad chain/merge/deploy/Production action or whole-site closure.
+
+## Related photo viewers preserve selection and release retired dialogs
+
+P43's remaining N51/P13 viewer instances are candidate-corrected in customer,
+workshop and reference galleries. Follow the already-accepted listing policy:
+retain the selected customer-photo ID or image URL through refreshed ordering,
+otherwise select a valid remaining photo. Empty collections close the viewer
+and release the existing focus/scroll guards; restoring photos does not silently
+reopen it. Inserting/removing a workshop cover also preserves the viewed URL.
+Existing grids, counter-at-one policy, alt text, review destination and ordinary
+keyboard controls remain; no replacement gallery or overlay framework.
+
+All three touch handlers now use the listing's horizontal-intent test, with
+stationary taps, mostly vertical gestures, zoomed panning and remaining fingers
+left alone. Ordinary horizontal navigation/wrapping remains. The shared motion
+hook fences close completion to the open viewer session, so a shrink finishing
+after empty props retired that viewer cannot close a newly reopened one. Normal
+close serialization and a valid completion during same-session refresh remain.
+Motion geometry, duration and reduced-motion policy are unchanged.
+
+Final **158/158 across eight preflighted files**, about1.26seconds; TypeScript,
+scoped ESLint and diff checks pass. Thirty-one actual component/guard/motion-hook
+controls use explicit commit/DOM/focus/animation ports. Exact-main five-file
+export `.local-proofs/main-related-viewers-08bab89.vIYUMt` gives **15 expected
+assertion failures /16 positive passes**. These are the existing related-viewer
+selection/gesture lifecycle classes, not15 new root findings. Render-phase state
+reconciliation settles before effects commit in the fixture; shared focus and
+wheel guards themselves are actual source, not no-op acceptance.
+
+Native local Next acceptance with artificial inline images verifies customer
+and workshop reorder retention, workshop shrink-to-one, reference reorder and
+keyboard navigation, and empty-collection dismissal across all three. PageDown
+scrolls the page again after customer/reference retirement; final dialogs0 and
+scrollY265, browser warnings/errors empty. A reference-source check used the
+observed DOM attribute after the read-only evaluator lacked decodeURIComponent;
+that tool limitation is not an app failure. Gesture recognition and deliberately
+late animation completion remain controlled-port proof, not physical Safari.
+Disk guard passed at5.7GiB; owned tab22/server20880 closed, no viewport override.
+
+Evidence SHA-256:
+
+- `.local-proofs/related-photo-viewers-main-negative.tap`:
+  `05f75895874ca03285a2b65ee8f1f3e5e1a5474f2c6efd0fd6a4711078ec445d`.
+- `.local-proofs/related-photo-viewers-final.tap`:
+  `c34a8d3c07879e75be681aa34f48268e53ddf4583f6a46afd14233a70ee0eccf`.
+- `.local-proofs/related-photo-viewers-native.jpg` (artificial local reference):
+  `b1b9557f4fd44ad9a58927b8319892c0e7f99d86c778c557ced389ae8f3a3d41`.
+
+No account/media upload/provider change, new dependency/schema, full-chain run,
+merge, deploy or Production operation. Same draft807 release/manual boundaries;
+earlier totals overlap. This does not close every overlay/programmatic-scroll,
+broken-image, native-zoom or physical-device finding in the broader audit.
