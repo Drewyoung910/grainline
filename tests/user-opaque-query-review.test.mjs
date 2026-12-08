@@ -55,13 +55,16 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // Commission preparation removes fifteen reviewed app-side factory calls
   // while AdminAuditLog preparation moves the deletion selector and retry
   // payload behind fixed authorities.
-  assert.equal(report.opaqueShapes.length, 79);
-  assert.equal(reviewedFactories.length, 62);
+  // Linked blog comments (?comment=) add three reads through the reviewed
+  // visibleBlogCommentWhere factory: the linked comment, its top-level
+  // position, and a visibility check on each comment above it.
+  assert.equal(report.opaqueShapes.length, 82);
+  assert.equal(reviewedFactories.length, 65);
   assert.equal(reviewedResidual.length, 17);
   assert.equal(report.opaqueFactoryShapes.length, 11);
   assert.deepEqual(digest(reviewedFactories), {
-    unique: 49,
-    sha256: "929ba84690aa8088780b7996ce397b4a04ee4970d6e11b8fac2eabf65878e4a7",
+    unique: 50,
+    sha256: "10da0574c8136a049c65786b03425fde80f448b17692632cf413b891859b65a7",
   });
   assert.deepEqual(digest(reviewedResidual), {
     unique: 12,

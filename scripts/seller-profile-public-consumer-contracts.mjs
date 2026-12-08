@@ -157,7 +157,9 @@ export function verifySellerProfilePublicConsumerContracts(root) {
       // actor-bound SQL authority without adding SellerProfile access.
       // Email-service least privilege moves four additional reviewed factory
       // calls behind fixed SQL authorities without adding SellerProfile access.
-      || reviewedNonTargetFactoryCalls.length !== 70
+      // Linked blog comments add three non-target visibleBlogCommentWhere
+      // reads (the linked comment, its position, its ancestors' visibility).
+      || reviewedNonTargetFactoryCalls.length !== 73
       // Commission preparation replaces fifteen reviewed app-side factory
       // calls with fixed CommissionRequest/CommissionInterest authorities.
       // Their visibility, actor, and bound contracts are executed separately.
