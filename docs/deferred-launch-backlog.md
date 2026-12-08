@@ -238,6 +238,13 @@ the original PR #804 implementation inventory as closure of those reports.
   batch, exact-main negatives and local keyboard/desktop/mobile-size proof are
   recorded in the queue. Caller markup is AST-guarded, not authenticated-page
   acceptance. Physical Safari/assistive-technology and draft release gates remain.
+  P16 item5 / P41 favorites now roll failed optimistic attempts back to the
+  latest observed same-listing confirmation, with synchronous admission and
+  honest 401 presentation. P10/P32 / P41 Saved/Following markers reset on fresh
+  server arrays even when IDs match, not on ordinary local rerenders. The queue
+  records91 passing focused checks and exact-main controls. No API/authority,
+  visual or synchronization framework change; native/RSC/cross-account and
+  concurrent successful-write ordering are not certified. Draft gates remain.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

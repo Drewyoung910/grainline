@@ -45,10 +45,11 @@ export default function SavedManagementSection({
   );
   // Fresh server data is the truth: once a new list arrives, forget removal
   // markers, or an item restored elsewhere would stay hidden.
-  const itemKeysSignature = itemKeys.join("|");
-  const [seenSignature, setSeenSignature] = React.useState(itemKeysSignature);
-  if (seenSignature !== itemKeysSignature) {
-    setSeenSignature(itemKeysSignature);
+  // Compare the server snapshot, not only its IDs: restoring an item elsewhere
+  // can legitimately return the same IDs as the preceding snapshot.
+  const [seenItemKeys, setSeenItemKeys] = React.useState(itemKeys);
+  if (seenItemKeys !== itemKeys) {
+    setSeenItemKeys(itemKeys);
     setRemovedItemKeys(new Set());
   }
   const currentItemKeys = React.useMemo(() => new Set(itemKeys), [itemKeys]);

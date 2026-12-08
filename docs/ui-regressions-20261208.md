@@ -1703,3 +1703,52 @@ RLS, provider/credential change, real support/message/email/payment action or
 live account mutation. Physical Safari/assistive-technology and broader feedback
 findings remain separate. Draft807's own exact-head CI, parent reconciliation
 and manual/operational release gates remain open; prior totals overlap.
+
+## Favorite rollback and same-ID collection refresh reconciliation
+
+P16 item5 / P41's two-heart rollback residual is candidate-corrected. Each
+FavoriteButton keeps the latest confirmed value received through the existing
+same-listing event or its own success. A refused/network-failed optimistic
+request restores that value, not its stale pre-request inverse. A 401 also
+restores confirmed presentation before the unchanged sign-in redirect. A small
+synchronous ref rejects repeated activation before pending state commits and
+releases admission in finally. Existing request methods/body, safe error/Terms
+redirects, management callbacks, success event, frosted surface and animations
+remain. No shared mutation framework, API or server-authority change.
+
+P10/P32 / P41's same-ID Saved/Following residual is also candidate-corrected.
+The existing server callers create fresh ID arrays for each listing/post/follow
+snapshot. The clients now retire removal markers on that array's identity, not
+only joined IDs. A restored row with the same IDs and total becomes visible;
+ordinary local rerenders keep markers while refresh is pending. Changed-ID
+snapshots, collection arithmetic and existing refresh calls remain unchanged.
+No timestamp/revision service, new server query or subscription is introduced.
+
+Final **91/91 across seven preflighted files**, about0.47seconds; TypeScript,
+changed-file ESLint and diff checks pass. Eighteen actual-component controls use
+explicit React commit, transition, event and deferred HTTP ports. Exact-main
+three-file export `.local-proofs/main-favorite-collection-08bab89.VLAKXr` gives
+**eight expected assertion failures /ten positive passes**. The eight failures
+are save/removal/Terms rollback, same-turn admission, 401 presentation and the
+three collection kinds' same-ID refresh, not eight independent root findings.
+Positive controls preserve ordinary refusal/retry, same-listing success and
+different-listing isolation, a late error body, changed-ID refresh and stable
+local-rerender behavior. The pure feedback/return-path/collection helpers used
+by the fixtures are unchanged from main. The existing pending source guard now
+names the combined transition/ref gate; it is not counted as behavior proof.
+
+Evidence SHA-256:
+
+- `.local-proofs/favorite-collection-main-negative.tap`:
+  `9c3848fe687da830d9e5025fc0082f74e060d5e74393b78e222637e83bcd1f59`.
+- `.local-proofs/favorite-collection-final.tap`:
+  `ed431b1edd2a564603164f1e995121f826a200286d6a5fe4f67659c5b6e72207`.
+
+No fresh native-browser, RSC transport, live relationship/API/database or
+cross-tab/account-switch acceptance is claimed. This does not order concurrent
+successful writes by their database commit time or certify all stale responses;
+it prevents a local failed request overriding an observed confirmed result.
+No visual change, new dependency/schema, full-chain rerun, merge/deploy,
+Production SQL/RLS, provider/credential, real account/message/email/payment
+operation. Draft807's own exact-head CI, parent reconciliation and existing
+manual/operational gates remain outstanding. Earlier totals overlap.
