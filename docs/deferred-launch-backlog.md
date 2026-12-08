@@ -170,6 +170,12 @@ the original PR #804 implementation inventory as closure of those reports.
   real page count. Its 147-check batch is recorded in the queue. Existing public
   eligibility/block rules are unchanged; native viewer/focus, real server-cache
   integration and this draft's own final-head release gates remain distinct.
+  Its next Blog follow-through preserves saved YouTube timing in the actual
+  iframe and makes the existing six-featured-listing cap explicit in the form,
+  both actions and authority instead of silently dropping the seventh choice.
+  The 76-check batch and main-identical source negatives are recorded in the
+  queue. Existing owner/public eligibility is unchanged; provider seek behavior,
+  real writes and the separate rejected-submission quota issue are not closed.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

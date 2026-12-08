@@ -1145,3 +1145,50 @@ Two existing classes corrected as candidates, not six new bugs. Competing
 overlays, physical Safari, protected message release/private attachments and
 real checkout remain separate. No broad suite/build/CI/PG run, new dependency,
 browser/account/provider mutation, merge or deployment.
+
+## Blog video timing and explicit featured-listing capacity
+
+P21 item8 is candidate-corrected: the actual article iframe retains supported
+YouTube `start`/`end` seconds and translates numeric or ordered h/m/s `t` values.
+An explicit valid start takes precedence (including zero); final duplicate keys
+match storage normalization. Invalid/unsafe timing is ignored and an end before
+the start is omitted. End is absolute video time, not an offset from start, per
+the [provider's player parameters](https://developers.google.com/youtube/player_parameters).
+The existing privacy-enhanced host, URL/provider allowlists and iframe permissions
+remain unchanged; unrelated controls/tracking parameters are not forwarded.
+Vimeo playback is unchanged. Both provider frames identify the article by title.
+No player/network or actual seek-precision acceptance is claimed.
+
+P33 item3 is candidate-corrected: the existing checkbox group shows its six-item
+capacity and prevents a seventh selection. Chosen items stay enabled/submittable;
+removing one enables a replacement. Legacy over-limit visible defaults remain
+visible with a recoverable error instead of being truncated. Create and edit
+actions return that error for crafted over-limit sets before any post write;
+the shared authority refuses them defensively rather than slicing to six.
+Maker ACTIVE-owner and staff public-catalog eligibility, ID filtering and all
+other write contracts are unchanged. This is not new access to hidden listings.
+The existing create limiter still runs before field validation; the separate
+rejected-submission quota issue is not closed by this change.
+
+End audit executes actual form handlers, the authority, both server actions and
+the article's real video JSX with explicit React/identity/catalog/media/limiter/
+transaction/redirect ports. Final **76/76 across ten preflighted files**, about
+0.83seconds; TypeScript, scoped lint and diff checks pass. Negative controls:
+**21 expected assertion failures / 7 positives in 28 cases** on affected sources
+identical to current main `08bab89f7075d98d45a2690ce1cc317d43fa7eb3`.
+The read-only fixture checkout is at parent805 `0dcecbc6...`, not main; all eight
+executed source files were independently diff-verified identical to that main.
+An initial test fixture omitted the status enum and stopped actions early; it
+was corrected before these final results. No application failure was hidden.
+Two recorded classes, not 21 new bugs; totals overlap earlier batches.
+
+Evidence SHA-256:
+
+- `.local-proofs/blog-video-featured-main-verified-negative.tap`:
+  `217a64ec4e53a6573f150929757e9565b04b8e86543d7c86ced5293928a27970`.
+- `.local-proofs/blog-video-featured-verified.tap`:
+  `3aab7ed07a9fd28ee237c4240c411dcc8a3de949bfd56d1d8162d2a6c40c524e`.
+
+No native form/browser, real post/provider/DB-policy proof, schema, dependency,
+full suite/build/CI/PG rerun or operational action. Same draft807 release gates;
+not deployed and not full-site closure. Protected checkouts remain untouched.

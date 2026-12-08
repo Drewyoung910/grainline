@@ -30,7 +30,7 @@ import {
 import { sellerPublicRecentlyViewedListings } from "@/lib/sellerProfilePublicAccess";
 
 import { publicBlogAuthorPath, publicListingPath, publicSellerPath } from "@/lib/publicPaths";
-import { extractBlogVideoEmbed } from "@/lib/blogVideo";
+import { blogVideoEmbedSource, extractBlogVideoEmbed } from "@/lib/blogVideo";
 import { formatCurrencyCents } from "@/lib/money";
 import { sellerPublicFollowState } from "@/lib/sellerFollowAccess";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
@@ -470,19 +470,19 @@ export default async function BlogPostPage({
         <div className="mb-8 rounded-2xl overflow-hidden aspect-video bg-black">
           {video.type === "youtube" ? (
             <iframe
-              src={`https://www.youtube-nocookie.com/embed/${video.id}`}
+              src={blogVideoEmbedSource(video)}
               className="w-full h-full"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
-              title="Video"
+              title={`Video: ${post.title}`}
             />
           ) : (
             <iframe
-              src={`https://player.vimeo.com/video/${video.id}`}
+              src={blogVideoEmbedSource(video)}
               className="w-full h-full"
               allow="autoplay; fullscreen; picture-in-picture"
               allowFullScreen
-              title="Video"
+              title={`Video: ${post.title}`}
             />
           )}
         </div>

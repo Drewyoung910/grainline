@@ -2,6 +2,7 @@ import { ListingStatus } from "@prisma/client";
 
 import { listingOwnerSummaryRows } from "@/lib/listingOwnerAccess";
 import { listingPublicCatalogPage } from "@/lib/listingPublicCatalogAccess";
+import { blogFeaturedSelectionError } from "@/lib/blog";
 
 const LISTING_ID = /^[A-Za-z0-9._:-]{1,191}$/u;
 
@@ -14,8 +15,9 @@ export async function verifiedBlogFeaturedListingIds({
   isStaff: boolean;
   listingIds: ReadonlyArray<string>;
 }>) {
+  const selectionError = blogFeaturedSelectionError(listingIds);
+  if (selectionError) throw new RangeError(selectionError);
   const uniqueListingIds = [...new Set(listingIds)]
-    .slice(0, 6)
     .filter((listingId) => LISTING_ID.test(listingId));
   if (uniqueListingIds.length === 0) return [];
 

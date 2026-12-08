@@ -5,7 +5,7 @@ import { after } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
-import { BLOG_BODY_MAX_CHARS, calculateReadingTime } from "@/lib/blog";
+import { BLOG_BODY_MAX_CHARS, blogFeaturedSelectionError, calculateReadingTime } from "@/lib/blog";
 import { BlogPostType } from "@prisma/client";
 import BlogPostForm from "@/components/BlogPostForm";
 import { normalizeBlogCoverImageUrl, normalizeBlogVideoUrl } from "@/lib/blogInput";
@@ -111,6 +111,8 @@ export default async function EditBlogPostPage({
     const tagsRaw = String(formData.get("tags") ?? "").trim();
     const tags = tagsRaw ? normalizeTags(tagsRaw.split(",")) : [];
     const featuredListingIds = formData.getAll("featuredListingIds").map(String).filter(Boolean);
+    const selectionError = blogFeaturedSelectionError(featuredListingIds);
+    if (selectionError) return { ok: false, error: selectionError };
 
     if (!title || !body) return { ok: false, error: "Title and body are required." };
 
