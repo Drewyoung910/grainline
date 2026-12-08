@@ -1332,10 +1332,15 @@ function CartPage() {
       setCurrentPaymentIndex(0);
       clearCompletedCheckoutSessions();
     } catch (e) {
-      setError((e as Error).message);
+      const message = (e as Error).message;
+      setError(message);
       // Each line saves on its own, so some may already be accepted: reload
-      // so the cart shows which, and a retry starts from the rest.
-      if (acceptedAny) await load().catch(() => {});
+      // so the cart shows which, and a retry starts from the rest. The reload
+      // clears errors, so the refusal is shown again after it.
+      if (acceptedAny) {
+        await load().catch(() => {});
+        setError(message);
+      }
     } finally {
       acceptingPricesRef.current = false;
       setAcceptingPrices(false);

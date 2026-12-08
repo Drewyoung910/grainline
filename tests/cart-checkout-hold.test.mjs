@@ -1693,7 +1693,8 @@ test("accepting updated prices runs once at a time and reloads after a partial f
       }
       return { ok: false, json: async () => ({ error: "That item's price changed again." }) };
     },
-    load: async () => { calls.push(["load"]); },
+    // Like the real load, a reload clears any shown error first.
+    load: async () => { calls.push(["load"]); calls.push(["error", null]); },
     notifyCartUpdated() {},
     clearCartSessionStorage() {},
     setSelectedRates() {},
@@ -1712,5 +1713,7 @@ test("accepting updated prices runs once at a time and reloads after a partial f
   await first;
   assert.equal(updates, 2, "a second click while accepting does not start another pass");
   assert.deepEqual(calls.filter(([kind]) => kind !== "error"), [["load"]], "line a was accepted, so the cart reloads");
+  const errors = calls.filter(([kind]) => kind === "error").map(([, value]) => value);
+  assert.equal(errors.at(-1), "That item's price changed again.", "the refusal survives the reload");
   assert.equal(scope.acceptingPricesRef.current, false);
 });
