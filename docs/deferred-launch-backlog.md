@@ -193,6 +193,12 @@ the original PR #804 implementation inventory as closure of those reports.
   batch and local native keyboard/label acceptance are recorded in the queue.
   Queries, financial calculations, tick positions and touch pinning are
   unchanged; physical touch/hover and this draft's release gates remain distinct.
+  The next FAQ/feed follow-through corrects P32 items3–4: over-limit normalized
+  FAQ text is refused with preserved draft/visible limits rather than silently
+  shortened, and an empty linked feed retains its unavailable-update context.
+  Its47-check batch and exact-main negative controls are recorded in the queue.
+  Owner authority, visibility and90-day retention are unchanged; real DB/form/
+  device acceptance and the draft's final-head release gates remain separate.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

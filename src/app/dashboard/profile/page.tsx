@@ -55,6 +55,8 @@ const checkboxClass =
 const primaryButtonClass =
   "rounded-md bg-[#2C1F1A] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-50";
 const SELLER_FAQ_LIMIT = 20;
+const FAQ_QUESTION_MAX_CHARS = 200;
+const FAQ_ANSWER_MAX_CHARS = 2000;
 const SELLER_FEATURED_LISTING_LIMIT = 6;
 const MAX_GIFT_WRAPPING_PRICE_CENTS = 10_000; // $100
 const SELLER_PROFILE_URL_ERROR =
@@ -304,9 +306,15 @@ async function addFaq(_prevState: unknown, formData: FormData): Promise<{ ok: bo
   if (!success) return { ok: false, error: "Too many profile updates. Try again shortly." };
   const { me, seller } = await ensureSeller();
 
-  const question = truncateText(sanitizeText(String(formData.get("question") ?? "")), 200).trim();
-  const answer = truncateText(sanitizeRichText(String(formData.get("answer") ?? "")), 2000).trim();
+  const question = sanitizeText(String(formData.get("question") ?? ""));
+  const answer = sanitizeRichText(String(formData.get("answer") ?? ""));
   if (!question || !answer) return { ok: false, error: "Add both a question and an answer." };
+  if (Array.from(question).length > FAQ_QUESTION_MAX_CHARS) {
+    return { ok: false, error: `Keep the FAQ question to ${FAQ_QUESTION_MAX_CHARS} characters or fewer.` };
+  }
+  if (Array.from(answer).length > FAQ_ANSWER_MAX_CHARS) {
+    return { ok: false, error: `Keep the FAQ answer to ${FAQ_ANSWER_MAX_CHARS.toLocaleString("en-US")} characters or fewer.` };
+  }
   if (containsSlur(`${question}\n${answer}`)) return { ok: false, error: SHOP_TEXT_SLUR_MESSAGE };
 
   const result = await createOwnerSellerFaq(me.id, question, answer);
@@ -832,10 +840,14 @@ export default async function ProfilePage({
                 id="profile-faq-question"
                 name="question"
                 autoComplete="off"
+                aria-describedby="profile-faq-question-limit"
                 required
                 className={inputClass}
                 placeholder="e.g. Can you match an existing finish?"
               />
+              <p id="profile-faq-question-limit" className="mt-1 text-xs text-neutral-500">
+                Up to {FAQ_QUESTION_MAX_CHARS} characters.
+              </p>
             </div>
             <div>
               <label htmlFor="profile-faq-answer" className="block text-xs text-neutral-500 mb-1">Answer</label>
@@ -843,11 +855,15 @@ export default async function ProfilePage({
                 id="profile-faq-answer"
                 name="answer"
                 autoComplete="off"
+                aria-describedby="profile-faq-answer-limit"
                 required
                 rows={3}
                 className={textareaClass}
                 placeholder="Your answer..."
               />
+              <p id="profile-faq-answer-limit" className="mt-1 text-xs text-neutral-500">
+                Up to {FAQ_ANSWER_MAX_CHARS.toLocaleString("en-US")} characters. Longer answers won’t be saved until you shorten them.
+              </p>
             </div>
             <SubmitButton className={primaryButtonClass} pendingLabel="Adding…">
               Add FAQ

@@ -1333,3 +1333,43 @@ Two candidate corrections, no additional stale closures; earlier totals overlap.
 Same draft807 requires its own final-head release gates. Physical Safari,
 authenticated/live-data acceptance and broader site findings remain separate.
 Protected checkouts untouched; no merge, deployment or Production mutation.
+
+## FAQ draft preservation and unavailable linked-feed feedback
+
+P32 items3–4 are candidate-corrected. FAQ creation now refuses normalized text
+over the existing200-character question /2,000-character answer bounds rather
+than saving a shortened prefix and reporting success. Limits count Unicode code
+points, matching the unchanged authority's `char_length` contract. Each field
+has associated visible limit guidance; the existing `preserveOnError` form keeps
+the editable draft. No native UTF-16 `maxLength` was added that would silently
+clip a paste or exclude valid Unicode before server feedback. No new form
+component, editing workflow, limit service, schema or authority change.
+
+An empty linked feed now explains that its requested shop update is unavailable,
+including the existing90-day/no-longer-available distinction and any useful API
+eligibility explanation. Plain empty feeds keep their invitation/window copy.
+Pending target searches, found updates, bounded pagination, Retry and query
+changes retain their existing behavior. The same unavailable explanation serves
+empty/nonempty feeds; no content is fetched outside existing visibility/retention.
+
+Final **47/47 across seven preflighted files**, about1.23seconds; TypeScript,
+scoped ESLint and diff checks pass. Actual profile page/action/sanitizers and
+feed component/effects execute with explicit non-live auth, rate, owner-write,
+cache, hook, HTTP and observer ports. Exact-main08bab89 source exported to
+`.local-proofs/main-faq-feed-08bab89.jIC5ch` gives **12 expected assertion failures
+/12 positive passes across24 controls**. These are two recorded classes and
+their controls, not12 new bugs. The unchanged FAQ SQL bounds were inspected;
+this does not claim fresh database-policy, native form/scroll or live-account
+acceptance. The installed Next Forms guide was read before source changes.
+
+Evidence SHA-256:
+
+- `.local-proofs/faq-feed-main-negative.tap`:
+  `68ded704be7b6b18fbf3dc58029748e3afd606eaea7a968da9a94b217454b355`.
+- `.local-proofs/faq-feed-final.tap`:
+  `548eded2a431a27793fe9f39454399bb086a39e4aa69f25e1586af72db03513e`.
+
+Two candidate corrections, no additional stale closures. Earlier totals overlap.
+Same draft807 still needs its own final-head release gates after normal parent
+reconciliation. Protected checkouts untouched; no full-chain rerun, native/live
+mutation, merge, deployment, workflow or Production operation.

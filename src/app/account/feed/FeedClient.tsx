@@ -113,25 +113,38 @@ export default function FeedClient() {
     loadMore();
   }, [targetBroadcastId, targetFound, initialLoading, loading, error, targetSearchExhausted, loadMore]);
 
+  const unavailableTargetMessage = targetBroadcastId && !targetFound && !loading && targetSearchExhausted
+    ? hasMore
+      ? "That shop update isn't among the latest posts in your feed. Scroll on to look further back."
+      : "That shop update isn't in your feed. It may be more than 90 days old or no longer available."
+    : null;
+
   if (initialLoading) {
     return <FeedSkeleton />;
   }
 
-  if (!initialLoading && !loading && items.length === 0 && !error) {
+  if (!loading && items.length === 0 && !error && (!targetBroadcastId || targetSearchExhausted)) {
     return (
       <div className="max-w-2xl pb-16">
         <div className="card-section p-8 text-center sm:p-10">
-        <h1 className="mb-3 text-2xl font-semibold font-display text-neutral-900">{emptyMessage ? "Nothing new yet" : "Your feed is empty"}</h1>
-        <p className="mx-auto mb-6 max-w-md text-sm text-neutral-500">
-          {emptyMessage ?? "Follow some makers to see their latest listings and posts here."}
-        </p>
-        <Link
-          href="/map"
-          className="group btn btn-primary btn-sm inline-flex items-center justify-center gap-1"
-        >
-          Browse Makers
-          <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-        </Link>
+          <h1 className="mb-3 text-2xl font-semibold font-display text-neutral-900">
+            {unavailableTargetMessage
+              ? hasMore ? "Shop update not found yet" : "Shop update unavailable"
+              : emptyMessage ? "Nothing new yet" : "Your feed is empty"}
+          </h1>
+          <p className="mx-auto mb-6 max-w-md text-sm text-neutral-500">
+            {unavailableTargetMessage ?? emptyMessage ?? "Follow some makers to see their latest listings and posts here."}
+          </p>
+          {unavailableTargetMessage && emptyMessage && (
+            <p className="mx-auto mb-6 max-w-md text-sm text-neutral-500">{emptyMessage}</p>
+          )}
+          <Link
+            href="/map"
+            className="group btn btn-primary btn-sm inline-flex items-center justify-center gap-1"
+          >
+            Browse Makers
+            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
+          </Link>
         </div>
       </div>
     );
@@ -172,11 +185,9 @@ export default function FeedClient() {
           Finding that shop update...
         </p>
       )}
-      {targetBroadcastId && !targetFound && !loading && targetSearchExhausted && (
+      {unavailableTargetMessage && (
         <p role="status" className="mb-4 rounded-xl bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700">
-          {hasMore
-            ? "That shop update isn't among the latest posts in your feed. Scroll on to look further back."
-            : "That shop update isn't in your feed. It may be more than 90 days old or no longer available."}
+          {unavailableTargetMessage}
         </p>
       )}
 
