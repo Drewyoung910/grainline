@@ -10,6 +10,7 @@ import {
 } from "@/lib/customOrderRequestInput";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { parseMoneyInputToCents } from "@/lib/money";
+import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
 
 const TIMELINE_OPTIONS = [
   { value: "no_rush", label: "No rush (2+ months)" },
@@ -26,6 +27,7 @@ type Props = {
   triggerLabel?: React.ReactNode;
   triggerClassName?: string;
   triggerAriaLabel?: string;
+  inboxReturnPath?: string;
 };
 
 export default function CustomOrderRequestForm({
@@ -36,6 +38,7 @@ export default function CustomOrderRequestForm({
   triggerLabel,
   triggerClassName,
   triggerAriaLabel,
+  inboxReturnPath,
 }: Props) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -72,6 +75,9 @@ export default function CustomOrderRequestForm({
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // The disabled state renders after this handler. Two immediate submits
+    // must not create two requests while that render is still pending.
+    if (submittingRef.current) return;
     if (!hasUsefulCustomOrderDescription(description)) {
       setError(
         `Please add at least ${CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH} characters so the maker has enough detail to respond.`,
@@ -102,8 +108,11 @@ export default function CustomOrderRequestForm({
         const data = await res.json().catch(() => ({}));
         throw new Error((data as { error?: string }).error ?? "Something went wrong");
       }
-      const data = await res.json();
-      setConversationId((data as { conversationId?: string }).conversationId ?? null);
+      const data: { conversationId?: unknown } | null = await res.json().catch(() => null);
+      if (typeof data?.conversationId !== "string" || !data.conversationId.trim()) {
+        throw new Error("Couldn't confirm your request. Check Messages before sending again.");
+      }
+      setConversationId(data.conversationId);
       dirtyRef.current = false;
       setSuccess(true);
     } catch (err: unknown) {
@@ -131,7 +140,9 @@ export default function CustomOrderRequestForm({
   function handleViewConversation() {
     if (!conversationId) return;
     handleClose();
-    router.push(`/messages/${conversationId}`);
+    const inbox = messageInboxReturnPath(inboxReturnPath);
+    const thread = `/messages/${encodeURIComponent(conversationId)}`;
+    router.push(inbox === "/messages" ? thread : `${thread}?returnTo=${encodeURIComponent(inbox)}`);
   }
 
   return (

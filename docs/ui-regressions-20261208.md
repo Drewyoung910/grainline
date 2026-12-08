@@ -72,7 +72,8 @@ not a closed checkbox until its relevant behavior/visual control passes.
   the Message back. The function belongs to existing migration
   `20261201020000_enqueue_direct_message_email_outbox`. That migration predates
   PR #804 and is not added by its source diff. **Blocked on a separately authorized
-  protected Production database release and read-only pending-migration inventory.**
+  protected Production database release.** The read-only pending-migration
+  inventory is now complete; its results are recorded below.
   The code correction returns honest failure feedback rather than crashing, but
   is not represented as restoring delivery. Do not bypass the atomic outbox,
   silently drop email delivery, change grants, or run an unbounded migration deploy.
@@ -296,3 +297,61 @@ mode prevents live charges, **not application database, inventory or email side
 effects**. No end-to-end test purchase was performed in Production.
 
 The UI follow-up source remains separate from this live configuration release.
+
+## Code-first message interaction follow-through
+
+The custom-order dialog and report dialog both lacked a synchronous submit
+guard: two invocations before the pending render dispatched two requests. Both
+now guard the in-flight request before dispatch. Successful custom requests must
+return a conversation ID; reports must return the endpoint's `{ok:true}` receipt.
+Malformed success responses keep the draft and show unconfirmed-result feedback,
+not a false success. This is a client interaction correction, not server-side
+idempotency or an automatic retry mechanism.
+
+The thread's custom-order trigger now carries the current bounded inbox context.
+“View conversation” closes the dialog and retains Account/Workshop, tab, query
+and validated pagination rather than ejecting the user from that workspace.
+External and unrecognized return targets remain rejected by the existing helper.
+
+Regression evidence has two deliberately separate targets:
+
+- **Deployed-source negative control:** setting `GRAINLINE_FEEDBACK_BASELINE_ROOT`
+  to the unchanged Claude source checkout makes all six new behavior controls
+  fail on their intended assertions (duplicate dispatch, false success or lost
+  context). This is reproduction, not a failed candidate verification.
+- **Corrected candidate:** with that variable absent, the adjacent batch passes
+  **82/82 tests**, including the expanded **16-test** feedback file. A subsequent
+  explicit `env -u GRAINLINE_FEEDBACK_BASELINE_ROOT` run confirms **16/16 pass**.
+  TypeScript, changed-file lint and diff whitespace checks also pass.
+
+The older source-only custom-order navigation assertion now guards the
+context-aware destination; executable coverage verifies the actual destination
+and dialog closure. No live custom request, report, message, purchase or email
+was sent. None of these checks represents Production message-delivery acceptance.
+
+## Message outage — read-only database reconciliation complete
+
+The inventory at `2026-12-08T08:48:41.172Z` confirmed the message-email function is
+absent and `20261201020000_enqueue_direct_message_email_outbox` has **zero ledger
+attempts**. It is pending, not partially applied. Production PostgreSQL 17 has
+462 successful applied migrations against 467 source directories, with these
+five pending sources:
+
+1. `20261130010000_correct_pending_order_case_eligibility`
+2. `20261201010000_correct_seller_featured_listing_eligibility`
+3. `20261201020000_enqueue_direct_message_email_outbox`
+4. `20261202010000_prepare_order_seller_payout_ledger`
+5. `20261202020000_prepare_user_clerk_lifecycle_sync`
+
+No unresolved failed rows, ledger-only migrations or unreviewed checksum drift
+were found. The one checksum difference matches the existing exact historical
+exception for `20260523223000_schema_numeric_guards_and_indexes`; no allowlist or
+ledger was changed. Catalog/ledger reads used an engine-enforced read-only
+transaction and were rolled back; no application rows were collected.
+
+Sanitized evidence is `.local-proofs/message-email-catalog-readonly-20261208.json`
+(SHA-256 `d1c6fa4fc01120d9ce26eb24d0c3b4fc275b08421859ba4aeef8f5b5cbb9020f`).
+Do not repeat this inventory as unfinished work or run a blanket five-migration
+deploy. The next boundary is a scoped protected database release with separate
+explicit authority; the disabled general Production workflow is not a usable
+repair path. Friendly UI failure does not restore message delivery.

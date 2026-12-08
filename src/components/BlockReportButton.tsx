@@ -208,6 +208,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
   }
 
   async function handleReport() {
+    if (statusRef.current !== "idle") return;
     statusRef.current = "loading";
     setStatus("loading");
     setError(null);
@@ -218,6 +219,10 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
         body: JSON.stringify({ reason: reportReason, details: reportDetails || undefined, ...(targetType ? { targetType } : {}), ...(targetId ? { targetId } : {}) }),
       });
       if (!res.ok) throw new Error(await readApiErrorMessage(res, "Could not submit report."));
+      const result: { ok?: unknown } | null = await res.json().catch(() => null);
+      if (result?.ok !== true) {
+        throw new Error("Couldn't confirm your report. Check with support before sending again.");
+      }
       // Sent: start the next report fresh. A failed send keeps the draft.
       setReportReason("SPAM");
       setReportDetails("");
@@ -287,6 +292,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
                 </button>
                 <button
                   onClick={() => setView("report")}
+                  disabled={status === "loading"}
                   className="w-full rounded-xl px-3 py-2.5 text-left text-sm text-red-700 hover:bg-red-50"
                 >
                   {reportLabel}

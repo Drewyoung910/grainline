@@ -133,9 +133,13 @@ These were finished and are kept here so old references still resolve. Evidence 
 verified causes, locally tested candidate and remaining boundaries. Do not treat
 the original PR #804 implementation inventory as closure of those reports.
 
-- Message delivery: reconcile the missing message-email outbox function against
-  the migration ledger, release it only through an authorized protected database
-  workflow, then verify transactional delivery without bypassing the outbox.
+- Message delivery: read-only reconciliation is complete. The message-email
+  outbox migration has zero ledger attempts and is one of five pending sources;
+  no unreviewed checksum drift or unresolved failed migration was found. Prepare
+  and release the scoped correction only through an authorized protected database
+  workflow, then verify transactional delivery without bypassing the outbox. The
+  queue records the exact pending list; do not repeat inventory or blanket-apply
+  unrelated pending sources.
 - Checkout: Drew authorized opening the gate with Stripe test mode retained on
   December 8. Deployment `dpl_E4n31RsrM7caFqGyHckmWKijAtmW` now serves the enabled
   gate; server/publishable test keys are unchanged and live health/header checks

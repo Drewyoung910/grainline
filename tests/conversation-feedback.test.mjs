@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { messageInboxReturnPath } from "../src/lib/messageInboxNavigation.ts";
+import { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH, hasUsefulCustomOrderDescription } from "../src/lib/customOrderRequestInput.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_FEEDBACK_BASELINE_ROOT || process.cwd(), file);
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
@@ -22,6 +24,7 @@ function hooks() {
         return [slots[index], (next) => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }];
       },
       useRef(initial) { return slots[cursor++] ??= { current: initial }; },
+      useId() { const index = cursor++; return slots[index] ??= `fixture-${index}`; },
       useTransition() { return [false, (action) => transitions.push(action())]; },
       useEffect(action, deps) {
         const index = cursor++;
@@ -115,7 +118,7 @@ function blockFixture(t, response) {
   const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch };
   t.after(() => Object.assign(globalThis, originals));
   const events = [];
-  globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent: (event) => events.push(event.type) };
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent: (event) => events.push(event.type), setTimeout: () => 1, clearTimeout() {} };
   globalThis.document = { body: {} };
   const requests = [];
   globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(options.method); };
@@ -164,6 +167,108 @@ test("failed or malformed block responses offer no inverse and leave the menu cl
   nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props.onClick();
   tree = f.render();
   assert.equal(nodes(tree).find((node) => node.props?.["aria-label"] === "More options").props["aria-expanded"], false);
+});
+
+test("report double clicks send once and leave the dialog open until confirmation", async (t) => {
+  let resolve;
+  const pending = new Promise((done) => { resolve = done; });
+  const f = blockFixture(t, () => pending);
+  nodes(f.render()).find((node) => node.props?.children === "Report Fixture maker").props.onClick();
+  const send = nodes(f.render()).find((node) => node.props?.children === "Send report");
+  const first = send.props.onClick();
+  const second = send.props.onClick();
+  assert.equal(f.requests.length, 1);
+  nodes(f.render()).find((node) => node.props?.["aria-label"] === "More options").props.onClick();
+  assert.equal(nodes(f.render()).some((node) => node.props?.role === "dialog"), true);
+  resolve({ ok: true, json: async () => ({ ok: true }) });
+  await Promise.all([first, second]);
+  assert.equal(nodes(f.render()).some((node) => node.props?.role === "status"), true);
+});
+
+test("unconfirmed report responses preserve the draft rather than thanking the user", async (t) => {
+  const f = blockFixture(t, () => ({ ok: true, json: async () => ({ ok: false }) }));
+  nodes(f.render()).find((node) => node.props?.children === "Report Fixture maker").props.onClick();
+  nodes(f.render()).find((node) => node.type === "textarea").props.onChange({ target: { value: "Keep these report details" } });
+  await nodes(f.render()).find((node) => node.props?.children === "Send report").props.onClick();
+  const tree = f.render();
+  assert.equal(nodes(tree).some((node) => node.props?.role === "status"), false);
+  assert.equal(nodes(tree).find((node) => node.type === "textarea").props.value, "Keep these report details");
+  assert.match(nodes(tree).find((node) => node.props?.role === "alert").props.children, /Couldn't confirm/);
+});
+
+function customRequestFixture(t, response, inboxReturnPath) {
+  const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch, FormData: globalThis.FormData };
+  t.after(() => Object.assign(globalThis, originals));
+  globalThis.window = { confirm: () => true };
+  globalThis.document = { body: {} };
+  const fields = { description: "A small white oak table for the hallway", timeline: "no_rush" };
+  globalThis.FormData = class { get(name) { return fields[name] ?? ""; } };
+  const requests = [];
+  globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(); };
+  const h = hooks();
+  const navigations = [];
+  const Form = loadWithStubs(source("src/components/CustomOrderRequestForm.tsx"), {
+    react: h.react, "react/jsx-runtime": jsx, "react-dom": { createPortal: (tree) => tree },
+    "@/lib/dialogFocus": { useDialogFocus() {}, useBodyScrollLock() {} },
+    "@/lib/customOrderRequestInput": { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH, hasUsefulCustomOrderDescription },
+    "@/lib/messageInboxNavigation": { messageInboxReturnPath },
+    "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href) }) },
+  }).default;
+  const props = { sellerUserId: "fixture-maker", sellerName: "Fixture maker", inboxReturnPath };
+  const render = () => h.render(Form, props);
+  render();
+  nodes(render()).find((node) => node.type === "button").props.onClick();
+  nodes(render()).find((node) => node.type === "textarea").props.onChange({ target: { value: fields.description } });
+  const form = () => nodes(render()).find((node) => node.type === "form");
+  const submit = () => form().props.onSubmit({ preventDefault() {}, currentTarget: {} });
+  return { render, requests, navigations, submit, description: fields.description };
+}
+
+test("custom requests reject duplicate submits before the pending render and retain their draft on failure", async (t) => {
+  let resolve;
+  const pending = new Promise((done) => { resolve = done; });
+  const f = customRequestFixture(t, () => pending);
+  const first = f.submit();
+  const second = f.submit();
+  assert.equal(f.requests.length, 1);
+  const close = nodes(f.render()).find((node) => node.props?.["aria-label"] === "Sending request; close unavailable");
+  close.props.onClick();
+  assert.equal(nodes(f.render()).some((node) => node.props?.role === "dialog"), true);
+  resolve({ ok: false, json: async () => ({ error: "Temporarily unavailable" }) });
+  await Promise.all([first, second]);
+  assert.equal(nodes(f.render()).find((node) => node.type === "textarea").props.value, f.description);
+  assert.match(nodes(f.render()).find((node) => node.props?.role === "alert").props.children, /Temporarily unavailable/);
+  assert.deepEqual(f.navigations, []);
+});
+
+test("custom requests require a confirmed conversation instead of displaying false success", async (t) => {
+  const f = customRequestFixture(t, () => ({ ok: true, json: async () => ({}) }));
+  await f.submit();
+  const tree = f.render();
+  assert.equal(nodes(tree).some((node) => node.props?.role === "status"), false);
+  assert.equal(nodes(tree).find((node) => node.type === "textarea").props.value, f.description);
+  assert.match(nodes(tree).find((node) => node.props?.role === "alert").props.children, /Check Messages before sending again/);
+});
+
+test("opening the confirmed custom request keeps only bounded inbox context and closes its dialog", async (t) => {
+  const f = customRequestFixture(t, () => ({ ok: true, json: async () => ({ conversationId: "fixture-thread" }) }), "/messages?workspace=workshop&tab=unread&q=oak&extra=discard");
+  await f.submit();
+  nodes(f.render()).find((node) => node.props?.children === "View conversation").props.onClick();
+  assert.equal(nodes(f.render()).some((node) => node.props?.role === "dialog"), false);
+  assert.deepEqual(f.navigations, ["/messages/fixture-thread?returnTo=%2Fmessages%3Fworkspace%3Dworkshop%26tab%3Dunread%26q%3Doak"]);
+});
+
+test("the thread custom-order trigger carries its current workspace through the real client wrapper", () => {
+  for (const query of ["returnTo=%2Fmessages%3Fworkspace%3Daccount%26tab%3Dsent", "workspace=workshop"]) {
+    const Button = loadWithStubs(source("src/components/ThreadCustomOrderButton.tsx"), {
+      "react/jsx-runtime": jsx,
+      "next/navigation": { useSearchParams: () => new URLSearchParams(query) },
+      "@/lib/messageInboxNavigation": { messageInboxReturnPath },
+      "@/components/CustomOrderRequestForm": { default: "request-form" },
+    }).default;
+    const tree = Button({ sellerUserId: "fixture-maker", sellerName: "Fixture maker" });
+    assert.equal(tree.props.inboxReturnPath, query.startsWith("returnTo") ? "/messages?workspace=account&tab=sent" : "/messages?workspace=workshop");
+  }
 });
 
 async function serverArchiveFixture() {

@@ -414,7 +414,7 @@ describe("client async guardrails", () => {
   it("dismisses the custom-order success dialog before opening its conversation", () => {
     const customOrder = source("src/components/CustomOrderRequestForm.tsx");
 
-    assert.match(customOrder, /function handleViewConversation\(\) \{[\s\S]*?handleClose\(\);[\s\S]*?router\.push\(`\/messages\/\$\{conversationId\}`\);[\s\S]*?\}/);
+    assert.match(customOrder, /function handleViewConversation\(\) \{[\s\S]*?handleClose\(\);[\s\S]*?messageInboxReturnPath\(inboxReturnPath\)[\s\S]*?router\.push\(/);
     assert.match(customOrder, /onClick=\{handleViewConversation\}/);
     assert.doesNotMatch(customOrder, /onClick=\{\(\) => router\.push\(`\/messages\/\$\{conversationId\}`\)\}/);
   });
