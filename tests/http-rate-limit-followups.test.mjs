@@ -53,8 +53,9 @@ describe("HTTP rate-limit response followups", () => {
     const button = source("src/components/BlockReportButton.tsx");
 
     assert.match(button, /import \{ readApiErrorMessage \} from "@\/lib\/apiError"/);
-    assert.match(button, /readApiErrorMessage\(res, "Could not update block settings\."\)/);
-    assert.match(button, /readApiErrorMessage\(res, "Could not submit report\."\)/);
-    assert.doesNotMatch(button, /await res\.json\(\)\.catch/);
+    // Failure bodies need retry-aware parsing. Successful responses still
+    // need their own JSON receipt validation before announcing a mutation.
+    assert.match(button, /if \(!res\.ok\) throw new Error\(await readApiErrorMessage\(res, "Could not update block settings\."\)\)/);
+    assert.match(button, /if \(!res\.ok\) throw new Error\(await readApiErrorMessage\(res, "Could not submit report\."\)\)/);
   });
 });

@@ -4,6 +4,7 @@ import path from "node:path";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { messageInboxReturnPath } from "../src/lib/messageInboxNavigation.ts";
 import { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH, hasUsefulCustomOrderDescription } from "../src/lib/customOrderRequestInput.ts";
+import { readApiErrorMessage } from "../src/lib/apiError.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_FEEDBACK_BASELINE_ROOT || process.cwd(), file);
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
@@ -114,7 +115,7 @@ test("unarchive offers archive as its inverse and preserves a failed inverse as 
   assert.equal(f.refreshes(), 0);
 });
 
-function blockFixture(t, response) {
+function blockFixture(t, response, errorReader = async () => "Unavailable") {
   const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch };
   t.after(() => Object.assign(globalThis, originals));
   const events = [];
@@ -128,7 +129,7 @@ function blockFixture(t, response) {
   const Button = loadWithStubs(source("src/components/BlockReportButton.tsx"), {
     react: h.react, "react/jsx-runtime": jsx, "react-dom": { createPortal: (tree) => tree },
     "@/lib/dialogFocus": { useDialogFocus() {} },
-    "@/lib/apiError": { readApiErrorMessage: async () => "Unavailable" },
+    "@/lib/apiError": { readApiErrorMessage: errorReader },
     "@/components/Toast": { useToast: () => ({ toast: (...args) => toasts.push(args) }) },
     "next/navigation": { useRouter: () => ({ push: (href) => navigations.push(href), refresh() {} }) },
   }).default;
@@ -195,6 +196,27 @@ test("unconfirmed report responses preserve the draft rather than thanking the u
   assert.equal(nodes(tree).find((node) => node.type === "textarea").props.value, "Keep these report details");
   assert.match(nodes(tree).find((node) => node.props?.role === "alert").props.children, /Couldn't confirm/);
 });
+
+for (const operation of ["block", "report"]) {
+  test(`${operation} shows retry-aware text from an actual 429 response without announcing success`, async (t) => {
+    const f = blockFixture(t, () => new Response("Too many requests", {
+      status: 429,
+      headers: { "content-type": "text/plain", "Retry-After": "120" },
+    }), readApiErrorMessage);
+    if (operation === "block") {
+      await f.block.props.onClick();
+    } else {
+      nodes(f.render()).find((node) => node.props?.children === "Report Fixture maker").props.onClick();
+      await nodes(f.render()).find((node) => node.props?.children === "Send report").props.onClick();
+    }
+    const tree = f.render();
+    assert.equal(nodes(tree).find((node) => node.props?.role === "alert").props.children, "Too many requests Try again in 2 minutes.");
+    assert.deepEqual(f.toasts, []);
+    assert.deepEqual(f.navigations, []);
+    assert.deepEqual(f.events, []);
+    assert.equal(nodes(tree).some((node) => node.props?.role === "status"), false);
+  });
+}
 
 function customRequestFixture(t, response, inboxReturnPath) {
   const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch, FormData: globalThis.FormData };

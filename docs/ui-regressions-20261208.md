@@ -468,3 +468,33 @@ At this pass's start, head `9db32fd7a` had successful PostgreSQL17 parity and
 all four auxiliary workflows; its PostgreSQL16/application gate was still
 running. Those results are not exact-head acceptance for this additional source
 change. The correction remains unmerged/undeployed pending its own acceptance.
+
+### Actionable application CI failure — success receipt versus error parsing
+
+The now-completed predecessor run `48025782034`, PG16/application job
+`147338094103`, failed at Tests on exactly one assertion in
+`tests/http-rate-limit-followups.test.mjs:52`: its blanket ban on
+`await res.json().catch` also prohibited the reviewed successful-report receipt
+validation. Local reproduction of that unchanged file has two passing checks and
+the same one failure. The application still routes both non-OK block/report
+responses through `readApiErrorMessage`; this was not a discovered rate-limit
+bypass or a reason to remove successful-response validation.
+
+The guard now checks the two non-OK branches specifically. Two added behavior
+controls execute actual block/report handlers plus the real error-body helper
+against text/plain HTTP429 responses: Retry-After guidance is visible, with no
+success toast, navigation, block-change event or report-success state. Existing
+malformed-receipt and draft-retention controls remain intact.
+
+All **29 tests in four focused files pass**; changed test lint and diff checks
+pass. Application, Prisma and workflow sources are byte-unchanged from cart
+commit `643d6efdfd695020b2a74fee55cae49c765cab0c`. This test-only correction
+does not repeat the full local chain or inherit remote acceptance for a new head.
+The earlier 168-test cart-loader batch and this overlapping 29-test batch remain
+separate evidence, not an invented unique combined count.
+
+Ignored proof artifacts: `.local-proofs/report-rate-guard-before.tap` (the
+diagnosed one failure), SHA-256
+`e929d6e2a1652c42046d524b1b3bc41b004020ae6c6e1882b6bcedcb305d50c3`;
+`.local-proofs/report-rate-guard-final.tap` (29 pass / 0 fail), SHA-256
+`04ad0884afd9d49c0db291ea83c16c500ebeb704ed41a9969b8d100963a70533`.
