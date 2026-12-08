@@ -410,3 +410,20 @@ The first reporter write was denied by the local checkout's filesystem sandbox;
 the scoped generated-output run succeeded. This was a verification-environment
 write failure, not an application defect. No dependency install, local historical
 database-chain rerun, CI trigger-only commit or Production operation was needed.
+
+### Exact-head CI failure — proof-runner rejection timing
+
+Run `48029186440`, PostgreSQL17 job `147349612578`, applied/proved all 467
+migrations successfully, then failed in the AdminAuditLog competing-Undo proof.
+The database correctly denied the losing request with SQLSTATE `55000`; Node
+exited on its unhandled rejection because `assert.rejects` was attached only
+after awaiting COMMIT. This is proof-runner timing, not a checkout or SQL defect.
+
+The proof now captures result/error immediately (the same pattern already used
+in its deletion-first race), then still requires `55000` and the unchanged
+single-winner catalog assertions. A strict-Node child reproduction fails before
+the correction and passes afterward. All seven focused proof-runner tests pass;
+negative controls still fail the child for a different SQLSTATE or two successful
+Undo requests. No SQL, migration, lock barrier, timeout or privilege changed.
+Fresh exact-head PostgreSQL17 acceptance remains required; the failed gate was
+not waived or declared green on the strength of mocked unit checks.
