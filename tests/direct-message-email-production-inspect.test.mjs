@@ -165,7 +165,7 @@ test("failed postflight and wrong identity/version always roll back without muta
 });
 
 test("standalone CLI refuses absent protected workflow context before opening a database", () => {
-  const child = spawnSync(process.execPath, ["scripts/direct-message-email-production-inspect.mjs", "preflight"],
+  const child = spawnSync(process.execPath, [path.resolve(import.meta.dirname, "../scripts/direct-message-email-production-inspect.mjs"), "preflight"],
     { encoding: "utf8", env: { PATH: process.env.PATH } });
   assert.equal(child.status, 1);
   assert.equal(child.stdout, "");
