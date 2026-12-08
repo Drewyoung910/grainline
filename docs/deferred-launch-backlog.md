@@ -139,6 +139,10 @@ the original PR #804 implementation inventory as closure of those reports.
   acceptance. This is candidate closure only: reconcile the stack and require
   the final exact-head CI/application release before live closure. See the queue
   for exact proof scope; it does not certify all discovery/performance issues.
+  Its later map follow-through corrects the existing P34 maker-map failure
+  lifecycle, truthful fallback copy and deliberate Retry, with 23 actual-source
+  controls in a 250-check focused batch. Live style-provider/GPU/device behavior
+  and this draft's own final-head release acceptance remain distinct.
 
 - Message delivery: read-only reconciliation is complete. The message-email
   outbox migration has zero ledger attempts and is one of five pending sources;

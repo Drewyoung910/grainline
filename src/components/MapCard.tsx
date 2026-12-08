@@ -21,11 +21,12 @@ type Props = {
 };
 
 // A map that failed shows its fallback in place of the map element. New
-// coordinates start a fresh card (key), so it can try again with an
+// coordinates or an explicit Retry start a fresh card (key), with an
 // attached element instead of staying on the fallback.
 export default function MapCard(props: Props) {
+  const [attempt, setAttempt] = useState(0);
   const key = [props.displayLat, props.displayLng, props.radiusMeters ?? "", props.showPinWithRadius ? 1 : 0, props.label ?? ""].join("|");
-  return <MapCardView key={key} {...props} />;
+  return <MapCardView key={`${key}|${attempt}`} {...props} onRetry={() => setAttempt(value => value + 1)} />;
 }
 
 function MapCardView({
@@ -35,18 +36,19 @@ function MapCardView({
   radiusMeters,
   showPinWithRadius = false,
   className,
-}: Props) {
+  onRetry,
+}: Props & { onRetry: () => void }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [mapUnavailable, setMapUnavailable] = useState(false);
+  const [mapFailure, setMapFailure] = useState<"unsupported" | "load" | null>(null);
   const privacyRadiusMeters = typeof radiusMeters === "number" && radiusMeters > 0 ? radiusMeters : null;
   const hasPrivacyRadius = privacyRadiusMeters !== null;
 
   useEffect(() => {
     if (!containerRef.current) return;
-    setMapUnavailable(false);
+    setMapFailure(null);
 
     if (!maplibreSupported(maplibregl)) {
-      setMapUnavailable(true);
+      setMapFailure("unsupported");
       return;
     }
 
@@ -66,7 +68,7 @@ function MapCardView({
         cooperativeGestures: window.matchMedia("(pointer: coarse)").matches,
       });
     } catch {
-      setMapUnavailable(true);
+      setMapFailure("load");
       return;
     }
 
@@ -79,6 +81,7 @@ function MapCardView({
     const dispose = () => {
       if (disposed) return;
       disposed = true;
+      stopWatching();
       clearTimeout(collapseCredit);
       releaseWheelGuard();
       map.remove();
@@ -86,9 +89,9 @@ function MapCardView({
 
     // The style couldn't load: release the map now (its element is about to
     // be replaced by the fallback, so the effect's cleanup won't run).
-    watchInitialMapStyleFailure(map, () => {
+    const stopWatching = watchInitialMapStyleFailure(map, () => {
       dispose();
-      setMapUnavailable(true);
+      setMapFailure("load");
     });
 
     // On a phone MapLibre opens the map credit as a wide pill over the
@@ -152,17 +155,14 @@ function MapCardView({
   }, [lat, lng, privacyRadiusMeters, hasPrivacyRadius, showPinWithRadius, label]);
 
   const resolvedClassName = className ?? "h-48 w-full rounded-xl border border-neutral-200 overflow-hidden";
-  if (mapUnavailable) {
+  if (mapFailure) {
     return (
       <MapFallback
         className={resolvedClassName}
         lat={hasPrivacyRadius ? null : lat}
         lng={hasPrivacyRadius ? null : lng}
-        message={
-          hasPrivacyRadius
-            ? "Map preview is unavailable because WebGL is disabled or unsupported. Exact pickup details are private."
-            : "Map preview is unavailable because WebGL is disabled or unsupported."
-        }
+        onRetry={onRetry}
+        message={`${mapFailure === "unsupported" ? "Interactive maps are not supported on this device." : "The map couldn't load right now. You can try again."}${hasPrivacyRadius ? " Exact pickup details are private." : ""}`}
       />
     );
   }

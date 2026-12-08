@@ -8,6 +8,7 @@ type MapFallbackProps = {
   lat?: number | null;
   lng?: number | null;
   links?: Array<{ href: string; label: string }>;
+  onRetry?: () => void;
 };
 
 export default function MapFallback({
@@ -16,6 +17,7 @@ export default function MapFallback({
   lat,
   lng,
   links = [],
+  onRetry,
 }: MapFallbackProps) {
   const hasCoordinates = typeof lat === "number" && typeof lng === "number";
   const osmHref = hasCoordinates
@@ -30,6 +32,7 @@ export default function MapFallback({
           Approximate coordinates: {lat.toFixed(4)}, {lng.toFixed(4)}
         </p>
       )}
+      {onRetry && <button type="button" onClick={onRetry} className="btn btn-secondary btn-sm w-fit">Retry map</button>}
       <div className="flex flex-wrap gap-3 text-xs">
         {osmHref && (
           <a href={osmHref} target="_blank" rel="noopener noreferrer" className="font-medium text-neutral-900 underline underline-offset-2 hover:text-neutral-600">

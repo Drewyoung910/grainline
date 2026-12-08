@@ -40,6 +40,8 @@ export default function AllSellersMap({
 }: Props) {
   const summaryId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
+  const [mapFailure, setMapFailure] = useState<"unsupported" | "load" | null>(null);
+  const [attempt, setAttempt] = useState(0);
   // Pins drop in the first time each maker appears on screen. Marker instances
   // are retained across source and viewport updates so the drop is not cut off
   // by a resize/moveend rebuild. Pins created while the map is still off screen
@@ -51,7 +53,7 @@ export default function AllSellersMap({
   // the fold); CSS keeps them paused until this attribute appears.
   useEffect(() => {
     const element = containerRef.current;
-    if (!element) return;
+    if (!element || mapFailure) return;
     if (typeof IntersectionObserver === "undefined") {
       element.setAttribute("data-pins-visible", "");
       return;
@@ -66,9 +68,8 @@ export default function AllSellersMap({
     }, { threshold: 0.25 });
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [mapFailure]);
   const cardCache = useMemo<MakerMapCardCache>(() => new Map(), []);
-  const [mapUnavailable, setMapUnavailable] = useState(false);
   // Pin selected for the maker-card overlay (rendered OUTSIDE maplibre,
   // pinned to the map container corner, so it can never be clipped).
   const [selectedPin, setSelectedPin] = useState<{
@@ -80,9 +81,10 @@ export default function AllSellersMap({
 
   useEffect(() => {
     if (!containerRef.current) return;
-    setMapUnavailable(false);
+    setMapFailure(null);
+    setSelectedPin(null);
     if (!maplibreSupported(maplibregl)) {
-      setMapUnavailable(true);
+      setMapFailure("unsupported");
       return;
     }
 
@@ -103,18 +105,16 @@ export default function AllSellersMap({
         center,
         zoom: resolvedInitialZoom,
         // Keep one-finger page scrolling safe on touch devices. On desktop the
-        // wheel guard below lets page scrolling pass until the map is clicked,
-        // while a trackpad pinch zooms immediately.
+        // wheel zoom works immediately without requiring an activation click.
         cooperativeGestures: embedded && window.matchMedia("(pointer: coarse)").matches,
       });
     } catch {
-      setMapUnavailable(true);
+      setMapFailure("load");
       return;
     }
 
     paintGrainlineMapColors(map);
 
-    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
     map.addControl(new maplibregl.NavigationControl(), "top-right");
     const releaseWheelGuard = embedded ? guardEmbeddedMapWheel(map) : undefined;
 
@@ -122,6 +122,7 @@ export default function AllSellersMap({
     // bottom of the map until the first drag. OSM's attribution guideline
     // lets it collapse after five seconds; the "i" button still opens it.
     let collapseCredit: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
     map.once("load", () => {
       collapseCredit = setTimeout(() => {
         map.getContainer().querySelector(".maplibregl-compact-show")?.classList.remove("maplibregl-compact-show");
@@ -183,6 +184,7 @@ export default function AllSellersMap({
         const source = map.getSource("sellers") as maplibregl.GeoJSONSource;
         try {
           const zoom = await source.getClusterExpansionZoom(clusterId);
+          if (disposed) return;
           const coords = (features[0].geometry as GeoJSON.Point).coordinates as [number, number];
           // Land just beyond the first expansion boundary. At the exact
           // boundary MapLibre can remove the cluster a frame before its leaf
@@ -307,7 +309,12 @@ export default function AllSellersMap({
       try { map.resize(); } catch { /* ignore */ }
     }, 250);
 
-    return () => {
+    // Dispose at the fatal transition, not only on dependency/unmount cleanup.
+    // Retain the empty container so Retry and changed points can attach a map.
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      stopWatching();
       ro.disconnect();
       cancelAnimationFrame(raf);
       clearTimeout(settle);
@@ -317,36 +324,34 @@ export default function AllSellersMap({
       releaseWheelGuard?.();
       map.remove();
     };
-  }, [points, initialCenter, initialZoom, mobileInitialZoom, embedded]);
-
-  if (mapUnavailable) {
-    return (
-      <div style={{ height, width: "100%" }}>
-        <MapFallback
-          className="h-full w-full rounded-xl border border-neutral-200"
-          message="Map is unavailable because WebGL is disabled or unsupported."
-          lat={initialCenter?.lat ?? points[0]?.lat}
-          lng={initialCenter?.lng ?? points[0]?.lng}
-          links={points.slice(0, 8).map((point) => ({
-            href: publicSellerPath(point.id, point.name),
-            label: point.name,
-          }))}
-        />
-      </div>
-    );
-  }
+    const stopWatching = watchInitialMapStyleFailure(map, () => {
+      dispose();
+      setSelectedPin(null);
+      setMapFailure("load");
+    });
+    return dispose;
+  }, [points, initialCenter, initialZoom, mobileInitialZoom, embedded, attempt]);
 
   return (
     <>
-      <div className="relative h-full">
+      <div className="relative h-full" style={{ height, width: "100%" }}>
         <div
           ref={containerRef}
+          hidden={mapFailure !== null}
           role="application"
           aria-label="Map of Grainline makers"
           aria-describedby={summaryId}
-          style={{ height, width: "100%" }}
+          style={{ height: "100%", width: "100%" }}
         />
-        {selectedPin && (
+        {mapFailure && <MapFallback
+          className="h-full w-full rounded-xl border border-neutral-200"
+          message={mapFailure === "unsupported" ? "Interactive maps are not supported on this device." : "The map couldn't load right now. You can retry or visit a maker below."}
+          onRetry={() => setAttempt(value => value + 1)}
+          lat={initialCenter?.lat ?? points[0]?.lat}
+          lng={initialCenter?.lng ?? points[0]?.lng}
+          links={points.slice(0, 8).map(point => ({ href: publicSellerPath(point.id, point.name), label: point.name }))}
+        />}
+        {!mapFailure && selectedPin && (
           <div className="absolute inset-x-3 bottom-3 z-10 sm:inset-x-auto sm:left-3 sm:w-64">
             <MakerMapCard
               key={selectedPin.id}

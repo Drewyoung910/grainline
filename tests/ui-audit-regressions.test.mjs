@@ -246,6 +246,7 @@ describe("guards behind the browser checks", () => {
     assert.doesNotMatch(notify, /\{loading \? "…"/);
     assert.match(search, /onBlurCapture=\{\(event\) =>/);
     assert.match(mobileFilters, /onSubmit=\{handleFilterSubmit\}/);
-    assert.match(mobileFilters, /router\.push\(query \? `\/browse\?\$\{query\}` : "\/browse", \{ scroll: false \}\)/);
+    assert.match(mobileFilters, /navigateQuery\(query, \{ scroll: false \}\)/);
+    assert.match(source("src/components/BrowsePendingQuery.tsx"), /router\.push\(browseQueryHref\(next\), options\)/);
   });
 });

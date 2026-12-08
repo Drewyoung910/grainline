@@ -805,3 +805,53 @@ email, upload, provider, Production workflow, merge or deployment action ran.
 PR807 still requires its own exact-head required/auxiliary CI after ordinary
 stack reconciliation. Earlier parent CI and overlapping local totals are not
 inherited or additive acceptance.
+
+## Discovery-map failure recovery — P34 residual, candidate only
+
+Current main `08bab89f7075d98d45a2690ce1cc317d43fa7eb3` still matches all four
+affected map components at the preceding PR807 commit `c3c447320`. `MapCard`
+already disposes a failed map and keys coordinate changes correctly; that part
+of the earlier P34 finding is not reopened. `AllSellersMap` and `SellersMap`
+still retained failed resources and replaced their canvas with a fallback,
+preventing a later coordinate update from attaching another map. All three
+misdiagnosed transient style/initialization failures as unsupported WebGL and
+offered no explicit retry.
+
+The two maker maps now dispose failed maps immediately and exactly once,
+including their owned watcher, markers, wheel guard, resize work and timers.
+The full map's visibility observer also retires when fallback is displayed.
+Their empty map containers remain attached while hidden, so a coordinate change
+or one deliberate Retry can initialize a fresh map. The existing keyed MapCard
+view also supports manual Retry. There is no automatic retry loop or new map
+service. Transient load errors and the capability probe now have different copy;
+existing maker links and private-radius coordinate suppression are preserved.
+Late cluster expansion cannot animate a disposed map.
+
+Actual component/effect and actual failure-watcher controls cover style failure,
+initialization failure, retry, changed coordinates, tile/post-load positive
+controls, unsupported capability and private-radius fallback. React commits,
+timers, observers and MapLibre are explicit ports, not a live GPU/style-provider
+or physical Safari test. The final current-main run produces **14 expected
+assertion failures and 9 positive passes in 23 controls**; these are overlapping
+cases and missing-recovery controls for the existing P34 class, not 14 new bugs.
+
+The batched corrected run passes **250/250 checks across 14 related files**,
+including all 23 map controls and adjacent Browse/appearance/privacy checks.
+TypeScript, changed-file ESLint and diff checks pass. The first batch exposed
+an unnecessary lost `h-full` class and a stale Browse source assertion from the
+previous shared-owner change. The class was retained and the assertion now
+checks the shared navigation call plus its router boundary; no behavior test
+or gate was disabled. A fixture-only cleanup-order error is retained separately
+and is not application failure evidence. Earlier overlapping totals are not
+additive coverage. No full build/test/database/CI chain was rerun.
+
+Ignored evidence:
+
+- `.local-proofs/map-fallback-main-final-negative.tap`, SHA-256
+  `485d45efa59dc2a88dd8ccc606dac1fbe6ceed2e56f8bf790b7debac5a6753ae`.
+- `.local-proofs/map-fallback-final.tap`, SHA-256
+  `57bcc2d09cd436853b09d777da43ffac8e232ccd55a553121a192151272dce50`.
+
+Same draft PR807; exact-head CI and application release remain separate.
+No map-data projection, privacy/consent authority, credential, dependency,
+provider state, live account action, database change, merge or deployment.
