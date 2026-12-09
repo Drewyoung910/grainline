@@ -45,7 +45,7 @@ test("both screens share the explicit stock control; content save cannot submit 
   assert.match(control, /pendingAttempt \|\| !journalReady/);
   assert.match(control, /res.status === 409 && data\?\.mutationNotApplied === true/);
   assert.match(control, /prepareInventoryStockAttempt[\s\S]*await fetch/);
-  for (const path of ["src/app/dashboard/inventory/InventoryRow.tsx", "src/app/dashboard/listings/[id]/edit/page.tsx"]) {
+  for (const path of ["src/app/dashboard/listings/(manage)/page.tsx", "src/app/dashboard/listings/[id]/edit/page.tsx"]) {
     assert.match(readFileSync(path, "utf8"), /InventoryQuantityControl/);
   }
   assert.match(readFileSync("src/app/api/listings/[id]/stock/adjustments/route.ts", "utf8"), /export \{ PATCH \} from "\.\.\/route"/);

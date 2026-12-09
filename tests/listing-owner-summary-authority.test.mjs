@@ -50,8 +50,9 @@ test("owner workshop listing summaries use one actor-bound paged authority", asy
   assert.match(workshopData, /listingOwnerWorkshopSummary/u);
   assert.match(workshopData, /listingOwnerSummaryRows\(actorUserId,[\s\S]*skip:/u);
   assert.match(profile, /listingOwnerSummaryRows\(me\.id,[\s\S]*status: ListingStatus\.ACTIVE/u);
-  assert.match(inventory, /listingOwnerSummaryRows\(me\.id,[\s\S]*listingType: ListingType\.IN_STOCK,[\s\S]*take: 100/u);
-  for (const source of [dashboard, workshopData, profile, inventory]) {
+  assert.match(inventory, /redirect\("\/dashboard\/listings\?status=stock"\)/u);
+  assert.doesNotMatch(inventory, /listingOwnerSummaryRows|take:\s*1000/u);
+  for (const source of [dashboard, workshopData, profile]) {
     assert.doesNotMatch(source, /prisma\.listing\.findMany\(/u);
   }
   assert.match(
