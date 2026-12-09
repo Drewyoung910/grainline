@@ -99,6 +99,19 @@ unfiltered468-source tree. The four focused integration files pass49 tests and
 application behavior or Production state changed. Fresh exact-head CI remains
 required.
 
+Run48201043883 atbfa25311e passed PostgreSQL17 parity and every auxiliary
+workflow, then the restored schema-drift step found that its historical-source
+isolation omitted the held private attachment migration. The guard also did not
+recognize PostgreSQL's default names for inline unnamed foreign-key references,
+so all three MessageAttachment relations appeared absent even though both
+database proofs had created and verified them. The focused correction exposes
+the held migration path only to this source guard, clears it after restoration,
+and teaches the parser PostgreSQL's `table_column_fkey` default for this inline
+form. The schema-drift file passes all7 tests both with the migration present
+and in the exact held-source state; `git diff --check` passes. Migration bytes,
+schema, SQL, privileges, application behavior and Production state are
+unchanged. Fresh exact-head CI remains required.
+
 Release remains no-go until full applicable checks/build, non-public bucket/credential evidence and
 authenticated private upload/send/read/export/deletion smoke are accepted.
 First complete the separately authorized message-email repair: PR#808's narrow
