@@ -148,6 +148,7 @@ jobs:
         run: >-
           psql "$DIRECT_URL"
           --set=ON_ERROR_STOP=on
+          --single-transaction
           --file=prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql
       - name: Record the committed ledger in Prisma migration history
         if: >-

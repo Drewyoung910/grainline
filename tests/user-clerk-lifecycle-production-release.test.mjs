@@ -308,6 +308,8 @@ test("workflow changes only the sealed target through restart-safe psql and reso
   const record = named("Record the committed ledger in Prisma migration history");
   assert.equal(apply.if, "steps.preflight.outputs.state == 'pending'");
   assert.match(apply.run, /psql "\$DIRECT_URL"/u);
+  assert.match(apply.run, /--single-transaction/u);
+  assert.match(apply.run, /--set=ON_ERROR_STOP=on/u);
   assert.match(apply.run, new RegExp(`${USER_CLERK_LIFECYCLE_MIGRATION}/migration\\.sql`, "u"));
   assert.match(record.run, new RegExp(`migrate resolve --applied ${USER_CLERK_LIFECYCLE_MIGRATION}`, "u"));
   assert.doesNotMatch(workflowSource, /prisma migrate deploy|DROP TABLE|DROP FUNCTION/u);
