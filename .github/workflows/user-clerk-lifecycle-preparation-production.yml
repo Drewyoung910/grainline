@@ -1,0 +1,178 @@
+name: User Clerk Lifecycle Preparation Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      main_ci_run_id:
+        description: Successful full push CI run for this exact main commit
+        required: true
+        type: string
+      confirmation:
+        description: Type apply-reviewed-user-clerk-lifecycle-preparation
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: >-
+      github.repository == 'Drewyoung910/grainline' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1 &&
+      inputs.confirmation == 'apply-reviewed-user-clerk-lifecycle-preparation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: Production
+    env:
+      MIGRATION_DB_ROLE: neondb_owner
+      RUNTIME_DB_ROLE: grainline_app_runtime
+      PRODUCTION_MIGRATION_CONFIRM: run-reviewed-production-migrations-from-main
+      PRODUCTION_MIGRATION_RELEASE_COMMIT: ${{ inputs.release_commit }}
+      PRODUCTION_MIGRATION_DIRECT_URL_SHA256: ${{ vars.PRODUCTION_MIGRATION_DIRECT_URL_SHA256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.23.2"
+          architecture: x64
+          check-latest: false
+          package-manager-cache: false
+          token: ""
+      - run: npm ci --ignore-scripts
+      - name: Bind release to exact main and every exact-main push workflow
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          REVIEWED_RELEASE_COMMIT: ${{ inputs.release_commit }}
+          REVIEWED_MAIN_CI_RUN_ID: ${{ inputs.main_ci_run_id }}
+        with:
+          script: |
+            const sha = process.env.REVIEWED_RELEASE_COMMIT;
+            const value = process.env.REVIEWED_MAIN_CI_RUN_ID;
+            if (!/^[0-9a-f]{40}$/.test(sha ?? '') || sha !== context.sha ||
+                !/^[1-9][0-9]{0,19}$/.test(value ?? '') ||
+                !Number.isSafeInteger(Number(value))) {
+              throw new Error('User Clerk lifecycle release binding drifted');
+            }
+            const [{data: main}, {data: ci}] = await Promise.all([
+              github.rest.repos.getBranch({...context.repo, branch: 'main'}),
+              github.rest.actions.getWorkflowRun({...context.repo, run_id: Number(value)}),
+            ]);
+            if (main.commit.sha !== sha || ci.path !== '.github/workflows/ci.yml' ||
+                ci.event !== 'push' || ci.head_branch !== 'main' || ci.head_sha !== sha ||
+                ci.status !== 'completed' || ci.conclusion !== 'success') {
+              throw new Error('User Clerk lifecycle main/CI binding drifted');
+            }
+            const runs = await github.paginate(
+              github.rest.actions.listWorkflowRunsForRepo,
+              {...context.repo, branch: 'main', event: 'push', head_sha: sha, per_page: 100},
+            );
+            const latest = new Map();
+            for (const item of runs) {
+              if (item.head_sha !== sha || item.head_branch !== 'main' || item.event !== 'push') continue;
+              const key = item.path || item.name;
+              if (!latest.has(key) || Number(item.id) > Number(latest.get(key).id)) latest.set(key, item);
+            }
+            for (const path of [
+              '.github/workflows/ci.yml',
+              '.github/workflows/account-deletion-worker-bootstrap-proof.yml',
+              '.github/workflows/conversation-message-force-proof.yml',
+              '.github/workflows/notification-rls-ephemeral-proof.yml',
+              '.github/workflows/order-staff-bootstrap-proof.yml',
+              '.github/workflows/order-paid-repair-lock-proof.yml',
+              '.github/workflows/order-account-deletion-concurrency-proof.yml',
+            ]) {
+              if (!latest.has(path)) throw new Error(`Missing exact-main workflow: ${path}`);
+            }
+            if ([...latest.values()].some(item =>
+              item.status !== 'completed' || item.conclusion !== 'success')) {
+              throw new Error('Exact-main workflows are not all green');
+            }
+      - name: Verify sealed migration and release tests
+        run: |
+          set -euo pipefail
+          echo 'fbfe0de8eba6090a6e4cc2add7fedb4afd0bbfa8d0b17175e585a86785bf27b4  prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql' | sha256sum --check --status
+          node --test \
+            tests/user-clerk-lifecycle-production-release.test.mjs \
+            tests/user-clerk-lifecycle-sync.test.mjs \
+            tests/user-clerk-lifecycle-health.test.mjs
+      - name: Verify owner connection boundary
+        run: node scripts/guard-production-migration-runner.mjs
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Inspect exact restart-safe predecessor
+        id: preflight
+        run: node scripts/user-clerk-lifecycle-production-inspect.mjs preflight
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Require only the four reviewed peers and target pending
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          REVIEWED_PENDING_MIGRATIONS: ${{ steps.preflight.outputs.expected_pending }}
+        run: node scripts/assert-reviewed-pending-migrations.mjs
+      - name: Reconfirm exact main at the owner-write boundary
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          REVIEWED_RELEASE_COMMIT: ${{ inputs.release_commit }}
+        with:
+          script: |
+            const sha = process.env.REVIEWED_RELEASE_COMMIT;
+            const {data: main} = await github.rest.repos.getBranch({
+              ...context.repo,
+              branch: 'main',
+            });
+            if (!/^[0-9a-f]{40}$/.test(sha ?? '') ||
+                sha !== context.sha || main.commit.sha !== sha) {
+              throw new Error('Main advanced before the User Clerk lifecycle owner write');
+            }
+      - name: Apply only the reviewed dormant ledger
+        if: steps.preflight.outputs.state == 'pending'
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          PGSSLROOTCERT: system
+        run: >-
+          psql "$DIRECT_URL"
+          --set=ON_ERROR_STOP=on
+          --file=prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql
+      - name: Record the committed ledger in Prisma migration history
+        if: >-
+          steps.preflight.outputs.state == 'pending' ||
+          steps.preflight.outputs.state == 'applied_unrecorded'
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+        run: >-
+          npx prisma migrate resolve --applied
+          20261202020000_prepare_user_clerk_lifecycle_sync
+      - name: Audit installed runtime grants
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          GRANT_AUDIT_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+        run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
+      - name: Verify exact table, function, ledger and pending-peer state
+        run: node scripts/user-clerk-lifecycle-production-inspect.mjs postflight
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Retain sanitized release evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: user-clerk-lifecycle-${{ github.run_id }}
+          path: ${{ runner.temp }}/user-clerk-lifecycle-*.json
+          if-no-files-found: warn
+          retention-days: 30
+          include-hidden-files: false
