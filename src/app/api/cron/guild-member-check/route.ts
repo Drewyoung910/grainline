@@ -93,16 +93,11 @@ async function checkGuildMemberSeller(
 ): Promise<number> {
   // Listing changes record when a Guild Member drops below five live
   // listings, but that follow-up only logs a failure. Re-sync it here first,
-  // so a missed update still starts the 30-day grace period. The sync keeps
-  // an existing start date, so this never resets a running grace period.
-  try {
-    await syncGuildMemberListingThreshold(seller.id);
-  } catch (error) {
-    Sentry.captureException(error, {
-      level: "warning",
-      tags: { source: "cron_guild_member_threshold_resync", sellerId: seller.id },
-    });
-  }
+  // so a missed update still starts the 30-day grace period. If the sync
+  // fails, let the per-seller runner record the error and skip revocation:
+  // stale threshold history is not safe evidence for an irreversible badge
+  // change. The seller is retried by the next daily run.
+  await syncGuildMemberListingThreshold(seller.id);
   const revocation = await applySellerGuildMemberRevocation(seller.id);
   if (
     !revocation?.applied
