@@ -10,14 +10,17 @@ const migration = readFileSync(migrationPath, "utf8");
 const schema = readFileSync("prisma/schema.prisma", "utf8");
 const worker = readFileSync("src/lib/userClerkLifecycleSync.ts", "utf8");
 const ban = readFileSync("src/lib/ban.ts", "utf8");
+const audit = readFileSync("src/lib/audit.ts", "utf8");
+const repair = readFileSync("src/lib/banSideEffectRepair.ts", "utf8");
 const cron = readFileSync("src/app/api/cron/ban-side-effects/route.ts", "utf8");
+const opsHealth = readFileSync("src/app/api/cron/ops-health/route.ts", "utf8");
 const realRoleProof = readFileSync(
   "tests/user-clerk-lifecycle-sync-postgres.test.mjs",
   "utf8",
 );
 const ci = readFileSync(".github/workflows/ci.yml", "utf8");
 
-test("Clerk lifecycle preparation is private, generation-fenced, and dormant", () => {
+test("Clerk lifecycle sync is private, generation-fenced, and uses one worker", () => {
   assert.match(schema, /model UserClerkLifecycleSync \{/u);
   assert.match(
     migration,
@@ -58,8 +61,29 @@ test("Clerk lifecycle preparation is private, generation-fenced, and dormant", (
   assert.match(worker, /unbanClerkUser\(claim\.clerkId\)/u);
   assert.match(worker, /completeUserClerkLifecycleSync\(claim\)/u);
   assert.match(worker, /failUserClerkLifecycleSync\(claim, error\)/u);
-  assert.doesNotMatch(ban, /userClerkLifecycleSync/u);
-  assert.doesNotMatch(cron, /userClerkLifecycleSync/u);
+  assert.match(worker, /isDefinitiveUserClerkLifecycleProviderRejection/u);
+  assert.match(worker, /claimHeldForReview: !definitiveRejection/u);
+  assert.match(ban, /enqueueUserClerkLifecycleSync/u);
+  assert.match(ban, /processUserClerkLifecycleSyncBatch/u);
+  assert.match(audit, /enqueueUserClerkLifecycleSync/u);
+  assert.match(audit, /sourceAuditLogId: undoAuditLogId/u);
+  assert.ok(
+    audit.indexOf("await userStaffUnbanApply(tx")
+      < audit.indexOf("sourceAuditLogId: undoAuditLogId"),
+    "undo must update the local user before enqueuing the matching provider state",
+  );
+  assert.doesNotMatch(ban, /banClerkUserAndRevokeSessions/u);
+  assert.doesNotMatch(ban, /await unbanClerkUser\(/u);
+  assert.doesNotMatch(audit, /await unbanClerkUser\(/u);
+  assert.doesNotMatch(repair, /banClerkUserAndRevokeSessions/u);
+  assert.match(repair, /enqueueBanRepairUserClerkLifecycleSync/u);
+  assert.match(cron, /processUserClerkLifecycleSyncBatch/u);
+  assert.match(cron, /USER_CLERK_LIFECYCLE_BATCH_SIZE = 10/u);
+  assert.match(cron, /LEGACY_BAN_REPAIR_BATCH_SIZE = 10/u);
+  assert.match(cron, /const failed = lifecycle\.failed \+ legacy\.failed/u);
+  assert.match(opsHealth, /userClerkLifecycleHealthSummary/u);
+  assert.match(opsHealth, /userClerkLifecycleStaleClaimCount/u);
+  assert.match(opsHealth, /userClerkLifecycleOverdueRetryCount/u);
   assert.match(realRoleProof, /session_user AS login/u);
   assert.match(realRoleProof, /new pg\.Client/u);
   assert.match(realRoleProof, /requires isolated staff runtime/u);
@@ -295,7 +319,6 @@ test("elapsed processing claims are never stolen automatically", async () => {
       SELECT * FROM public.grainline_user_clerk_lifecycle_claim('target')
     `);
     assert.equal(unavailable.rows[0].action, "unavailable");
-
     const released = await database.query(`
       SELECT public.grainline_user_clerk_lifecycle_fail(
         'target', 1, $1::uuid, 'worker stopped before provider completion'

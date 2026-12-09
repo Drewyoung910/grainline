@@ -16,6 +16,9 @@ import {
   assertVercelRuntimeDatabaseIsolation,
 } from "./guard-runtime-db-env.mjs";
 import { postgresChannelBindingClientOptions } from "./postgres-url-safety.mjs";
+import {
+  reviewedUserClerkLifecycleSource,
+} from "./user-clerk-lifecycle-production-inspect.mjs";
 
 const { Client } = pg;
 export const PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS = Object.freeze([
@@ -104,10 +107,23 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
   return Object.freeze([...latestByRoleAndIdentity.values()]);
 }
 
+const userClerkLifecycleSource = reviewedUserClerkLifecycleSource(process.cwd());
+export const USER_CLERK_LIFECYCLE_RUNTIME_READINESS_FUNCTIONS = Object.freeze(
+  userClerkLifecycleSource.functions.map((entry) => Object.freeze({
+    identity: entry.signature.replace(/^public\./u, ""),
+    executeRole: entry.role,
+    sourceSha256: entry.sourceSha256,
+    sourceSha256s: Object.freeze([entry.sourceSha256]),
+  })),
+);
+
 export const PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS = Object.freeze(
-  privateTableRuntimeReadinessFunctionsForSelections(
-    PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS,
-  ),
+  [
+    ...privateTableRuntimeReadinessFunctionsForSelections(
+      PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS,
+    ),
+    ...USER_CLERK_LIFECYCLE_RUNTIME_READINESS_FUNCTIONS,
+  ],
 );
 
 const stopped = () => new Error(

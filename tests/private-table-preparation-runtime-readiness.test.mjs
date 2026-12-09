@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
+  functionSourceFromMigration,
   privateTablePreparationReleaseIds,
   verifyPrivateTablePreparationSource,
 } from "../scripts/private-table-preparation-catalog.mjs";
 import {
   PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS,
+  USER_CLERK_LIFECYCLE_RUNTIME_READINESS_FUNCTIONS,
   collectPrivateTableRuntimeReadinessIssues,
   privateTableRuntimeReadinessMigrationOverride,
   verifyPrivateTableRuntimeReadiness,
@@ -15,6 +17,9 @@ import {
 import {
   verifyPrivateTableRlsActivationSource,
 } from "../scripts/private-table-rls-activation-catalog.mjs";
+import {
+  reviewedUserClerkLifecycleSource,
+} from "../scripts/user-clerk-lifecycle-production-inspect.mjs";
 
 const RUNTIME_URL = "postgresql://grainline_app_runtime:runtime-password@ep-plain-river-aaqg8gj4-pooler.westus3.azure.neon.tech:5432/neondb?sslmode=verify-full&channel_binding=require";
 const STAFF_URL = RUNTIME_URL.replace(
@@ -53,6 +58,13 @@ const sourceByIdentity = new Map(
       ]);
     }),
 );
+const userClerkLifecycleSource = reviewedUserClerkLifecycleSource(process.cwd());
+for (const entry of userClerkLifecycleSource.functions) {
+  sourceByIdentity.set(
+    entry.signature.replace(/^public\./u, ""),
+    functionSourceFromMigration(userClerkLifecycleSource.sql, entry.name),
+  );
+}
 const adminAuditActivation = verifyPrivateTableRlsActivationSource(
   "admin_audit_log_v1",
   process.cwd(),
@@ -91,6 +103,40 @@ test("private-table readiness catalog covers the exact reviewed preparation batc
     assert.equal(sha256(sourceByIdentity.get(entry.identity)), entry.sourceSha256);
     assert.ok(["runtime", "staff"].includes(entry.executeRole));
   }
+});
+
+test("runtime readiness blocks the Clerk conversion until its exact preparation is live", () => {
+  assert.deepEqual(
+    USER_CLERK_LIFECYCLE_RUNTIME_READINESS_FUNCTIONS.map((entry) => [
+      entry.identity,
+      entry.executeRole,
+    ]),
+    [
+      ["grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)", "runtime"],
+      ["grainline_user_clerk_lifecycle_repair_enqueue(text,text)", "staff"],
+      ["grainline_user_clerk_lifecycle_claim(text)", "staff"],
+      ["grainline_user_clerk_lifecycle_complete(text,bigint,uuid)", "staff"],
+      ["grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)", "staff"],
+      ["grainline_user_clerk_lifecycle_health(timestamp without time zone)", "staff"],
+    ],
+  );
+  for (const entry of USER_CLERK_LIFECYCLE_RUNTIME_READINESS_FUNCTIONS) {
+    assert.equal(sha256(sourceByIdentity.get(entry.identity)), entry.sourceSha256);
+  }
+  const expected = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter(
+    (entry) => entry.executeRole === "staff",
+  );
+  const missingIdentity = "grainline_user_clerk_lifecycle_claim(text)";
+  assert.match(
+    collectPrivateTableRuntimeReadinessIssues(
+      readyRows(expected, "grainline_staff_read_runtime").filter(
+        (row) => row.function_identity !== missingIdentity,
+      ),
+      expected,
+      "grainline_staff_read_runtime",
+    ).join("\n"),
+    new RegExp(`missing required function ${missingIdentity.replace(/[()]/gu, "\\$&")}`, "u"),
+  );
 });
 
 test("readiness issue collector rejects missing, wrong-role and drifted functions", () => {

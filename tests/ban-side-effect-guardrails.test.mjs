@@ -7,14 +7,16 @@ function source(path) {
 }
 
 describe("ban side-effect guardrails", () => {
-  it("keeps buyer notifications and checkout expiry from blocking Clerk session revocation", () => {
+  it("commits durable Clerk sync before best-effort notifications and processes the target", () => {
     const ban = source("src/lib/ban.ts");
 
     assert.match(ban, /Promise\.allSettled\(/);
     assert.match(ban, /source: 'ban_user_buyer_notification'/);
     assert.match(ban, /try \{\s*const expiryResult = await expireOpenCheckoutSessionsForSeller/s);
     assert.match(ban, /source: 'ban_user_checkout_session_expiry'/);
-    assert.match(ban, /await banClerkUserAndRevokeSessions\(clerkSync\.clerkId\)/);
+    assert.match(ban, /await enqueueUserClerkLifecycleSync\(tx, \{[\s\S]*sourceAuditLogId: banAuditLog\.id,[\s\S]*desiredBanned: true/s);
+    assert.match(ban, /await processUserClerkLifecycleSyncBatch\(\{\s*take: 1,\s*targetUserId: userId,?\s*\}\)/s);
+    assert.doesNotMatch(ban, /banClerkUserAndRevokeSessions/);
   });
 
   it("closes active buyer commissions and restores ban-added order review markers on unban", () => {
@@ -47,23 +49,27 @@ describe("ban side-effect guardrails", () => {
     assert.match(audit, /UNDO_BAN_USER_CLERK_SYNC_FAILED/);
     assert.match(audit, /if \(log\.undone\) \{\s*if \(await retryUndoBanClerkSyncIfPending\(log, adminId\)\) return/s);
     assert.match(audit, /Cannot retry Clerk unban because the account is currently banned/);
+    assert.match(audit, /admin_undo_clerk_retry_lookup/);
+    assert.match(audit, /if \(!hasLogin\) \{[\s\S]*waiting for cleanup/s);
     assert.match(audit, /userStaffUnbanApply\(tx, \{[\s\S]*expectedBannedAt: appliedBannedAt/s);
     assert.match(staffAuthority, /grainline_user_staff_unban_apply/);
-    assert.match(audit, /source: 'undo_ban_user_clerk_sync_retry'/);
-    assert.match(audit, /retry: true/);
+    assert.match(audit, /action: 'UNBAN_USER'[\s\S]*legacyUndoRetry: true/u);
+    assert.match(audit, /sourceAuditLogId: repairAuditLogId[\s\S]*desiredBanned: false/u);
+    assert.match(audit, /processUserClerkLifecycleSyncBatch\(\{/u);
+    assert.match(audit, /result\.completed === 0 && result\.idleAction !== 'done'/u);
+    assert.doesNotMatch(audit, /await unbanClerkUser\(/u);
   });
 
-  it("lets an already-unbanned user converge Clerk without replaying database restoration", () => {
+  it("does not issue an unfenced provider call for an already-unbanned user", () => {
     const ban = source("src/lib/ban.ts");
 
-    assert.match(ban, /async function convergeAlreadyUnbannedClerkTarget/);
-    assert.match(ban, /await unbanClerkUser\(clerkId\)/);
-    assert.match(ban, /idempotentConvergence: true/);
-    assert.match(
-      ban,
-      /if \(!target\.banned\) \{[\s\S]*await convergeAlreadyUnbannedClerkTarget\([\s\S]*return \{ sellerRestoreWarning: null \}[\s\S]*const seller = await sellerStaffOrderabilityState\(staffClient, \{[\s\S]*actorId: adminId,[\s\S]*targetUserId: userId/u,
-    );
-    assert.match(ban, /originalActionId: clerkSync\.unbanAuditLogId/u);
+    assert.doesNotMatch(ban, /async function convergeAlreadyUnbannedClerkTarget/);
+    assert.doesNotMatch(ban, /await unbanClerkUser\(/);
+    assert.match(ban, /if \(!target\.banned\) \{[\s\S]*action: 'UNBAN_USER'[\s\S]*idempotentConvergence: true/u);
+    assert.ok(ban.indexOf("hasLogin = await clerkUserExists(target.clerkId)") < ban.indexOf("if (!target.banned) {"));
+    assert.match(ban, /sourceAuditLogId: convergenceAuditLog\.id,[\s\S]*desiredBanned: false/u);
+    assert.match(ban, /requireImmediateClerkLifecycleConvergence\(/u);
+    assert.match(ban, /sourceAuditLogId: unbanAuditLog\.id,[\s\S]*desiredBanned: false/u);
   });
 
   it("does not create a second ban event when staff retry failed Clerk convergence", () => {
@@ -76,8 +82,9 @@ describe("ban side-effect guardrails", () => {
     const convergence = banFunction.indexOf("convergeAlreadyBannedExternalSideEffects");
     const capability = banFunction.indexOf("mintBanReviewCapability");
     assert.ok(convergence >= 0 && convergence < capability);
-    assert.match(ban, /repairBanUserExternalSideEffects\(\{/);
-    assert.match(ban, /unmatchedHistoricalBan: true/);
+    assert.match(ban, /sourceAuditLogId: matchingBanLog\.id/);
+    assert.match(ban, /desiredBanned: true/);
+    assert.doesNotMatch(ban, /unmatchedHistoricalBan: true/);
     assert.match(banFunction, /userStaffBanApply\(tx, \{/);
   });
 
