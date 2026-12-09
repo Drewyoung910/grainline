@@ -5626,9 +5626,11 @@ WITH user_isolated_staff_private(function_signature) AS (
     ('public."grainline_user_staff_ban_target"(text, text)'),
     ('public."grainline_user_staff_capability_mint"(text, text, text, timestamp without time zone)'),
     ('public."grainline_user_ban_repair_target"(text, text)'),
+    ('public."grainline_user_clerk_lifecycle_repair_enqueue"(text, text)'),
     ('public."grainline_user_clerk_lifecycle_claim"(text)'),
     ('public."grainline_user_clerk_lifecycle_complete"(text, bigint, uuid)'),
     ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)'),
+    ('public."grainline_user_clerk_lifecycle_health"(timestamp without time zone)'),
     ('public."grainline_seller_guild_staff_roster"(text, text)'),
     ('public."grainline_seller_guild_staff_master_pending"(text)'),
     ('public."grainline_seller_guild_staff_transition"(text, text, text, text, text, boolean)'),
@@ -5655,9 +5657,11 @@ SELECT format(
 
 WITH user_clerk_lifecycle_staff(function_signature) AS (
   VALUES
+    ('public."grainline_user_clerk_lifecycle_repair_enqueue"(text, text)'),
     ('public."grainline_user_clerk_lifecycle_claim"(text)'),
     ('public."grainline_user_clerk_lifecycle_complete"(text, bigint, uuid)'),
-    ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)')
+    ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)'),
+    ('public."grainline_user_clerk_lifecycle_health"(timestamp without time zone)')
 )
 SELECT format(
   'GRANT EXECUTE ON FUNCTION %s TO %I',
