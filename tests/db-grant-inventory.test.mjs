@@ -531,6 +531,8 @@ const {
   EMAIL_PROVIDER_ELIGIBILITY_FENCE_MIGRATION_SHA256,
   DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION,
   DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256,
+  PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION,
+  PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_SHA256,
   EMAIL_SERVICE_PREPARATION_MIGRATION,
   EMAIL_SERVICE_PREPARATION_MIGRATION_SHA256,
   EMAIL_SERVICE_PREPARATION_NEW_FUNCTION_NAMES,
@@ -688,6 +690,8 @@ const {
   readEmailProviderDeletionFenceState,
   readEmailProviderEligibilityFenceState,
   readDirectMessageEmailOutboxState,
+  readPrivateMessageAttachmentsState,
+  messageEmailOutboxAuthorityExpected,
   readEmailServicePreparationState,
   readSellerProfileDeauthorizeCompatState,
   readSellerProfilePrivatePreparationState,
@@ -2473,6 +2477,10 @@ describe("database grant inventory guardrails", () => {
       || typeof readDirectMessageEmailOutboxState !== "function"
       || typeof DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION !== "string"
       || typeof DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256 !== "string"
+      || typeof readPrivateMessageAttachmentsState !== "function"
+      || typeof PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION !== "string"
+      || typeof PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_SHA256 !== "string"
+      || typeof messageEmailOutboxAuthorityExpected !== "function"
     ) {
       context.skip("requires the direct-message email outbox grant-audit generation");
       return;
@@ -2551,6 +2559,25 @@ describe("database grant inventory guardrails", () => {
         ],
       },
     );
+
+    const privateAttachmentClient = stateClient([{
+      migration_name: PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION,
+      checksum: PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_SHA256,
+      finished_at: new Date("2026-12-08T00:00:00Z"),
+      rolled_back_at: null,
+      applied_steps_count: "1",
+    }]);
+    assert.deepEqual(
+      await readPrivateMessageAttachmentsState(privateAttachmentClient),
+      { applied: true, issues: [] },
+    );
+    assert.equal(messageEmailOutboxAuthorityExpected(), false);
+    assert.equal(messageEmailOutboxAuthorityExpected({
+      directMessageEmailOutboxApplied: true,
+    }), true);
+    assert.equal(messageEmailOutboxAuthorityExpected({
+      privateMessageAttachmentsApplied: true,
+    }), true);
   });
 
   it("derives Listing functions from the exact preparation ledger state", (context) => {

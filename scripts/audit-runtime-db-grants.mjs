@@ -428,6 +428,10 @@ export const DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION =
   "20261201020000_enqueue_direct_message_email_outbox";
 export const DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256 =
   "b38fd4e618ff03bd4b85540e319d43c2e9d94d7652f7adea8d17a37d5244bfc7";
+export const PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION =
+  "20261208010000_prepare_private_message_attachments";
+export const PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_SHA256 =
+  "bfdc8e15bf04dee9dc6fcf983926bd761c87977b46451ccf655235960b7c2147";
 export const EMAIL_DELIVERY_LEDGER_PREPARATION_FUNCTION_NAMES = Object.freeze([
   "grainline_email_delivery_is_hard_suppressed",
   "grainline_email_outbox_begin_provider_attempt",
@@ -2679,6 +2683,21 @@ export async function readDirectMessageEmailOutboxState(client) {
   });
 }
 
+export async function readPrivateMessageAttachmentsState(client) {
+  return readExactMigrationAppliedState(client, {
+    migration: PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION,
+    checksum: PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_SHA256,
+    label: "private-message attachment preparation",
+  });
+}
+
+export function messageEmailOutboxAuthorityExpected({
+  directMessageEmailOutboxApplied = false,
+  privateMessageAttachmentsApplied = false,
+} = {}) {
+  return directMessageEmailOutboxApplied || privateMessageAttachmentsApplied;
+}
+
 export function collectEmailDeliveryMigrationOrderIssues({
   preparationApplied,
   fenceApplied,
@@ -4501,6 +4520,14 @@ export async function auditLiveDatabase({
   const directMessageEmailOutbox =
     await readDirectMessageEmailOutboxState(client);
   issues.push(...directMessageEmailOutbox.issues);
+  const privateMessageAttachments =
+    await readPrivateMessageAttachmentsState(client);
+  issues.push(...privateMessageAttachments.issues);
+  const messageEmailOutboxAuthorityApplied =
+    messageEmailOutboxAuthorityExpected({
+      directMessageEmailOutboxApplied: directMessageEmailOutbox.applied,
+      privateMessageAttachmentsApplied: privateMessageAttachments.applied,
+    });
   issues.push(...collectSellerProfilePrivateMigrationOrderIssues({
     preparationApplied: sellerProfilePrivatePreparation.applied,
     retirementApplied: sellerProfilePrivatePredecessorRetirement.applied,
@@ -4572,7 +4599,7 @@ export async function auditLiveDatabase({
         ),
         commissionDomainPreparation.applied,
       ),
-      directMessageEmailOutbox.applied,
+      messageEmailOutboxAuthorityApplied,
     ),
     checkoutStockReservationSourceCutoverApplied:
       reservationSourceCutover.applied,
@@ -4600,7 +4627,7 @@ export async function auditLiveDatabase({
     followRlsActivationApplied: followRlsActivation.applied,
     blockPreparationApplied: blockPreparation.applied,
     blockRlsActivationApplied: blockRlsActivation.applied,
-    messageEmailOutboxApplied: directMessageEmailOutbox.applied,
+    messageEmailOutboxApplied: messageEmailOutboxAuthorityApplied,
     userReportRlsActivationApplied: userReportRlsActivation.applied,
     sellerFaqRlsActivationApplied: sellerFaqRlsActivation.applied,
     listingDomainRlsActivationApplied: listingDomainRlsActivation.applied,

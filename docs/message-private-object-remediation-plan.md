@@ -125,6 +125,21 @@ passes51 tests with one expected integration skip; `git diff --check` passes.
 No migration bytes, SQL, schema, privileges, application behavior or Production
 state changed. Fresh exact-head CI remains required.
 
+Run48217088904 ata01cf9ef passed PostgreSQL17 parity and every auxiliary
+workflow, then PostgreSQL16/application verification failed the first audit in
+the final Production-order reconstruction. That disposable state deliberately
+applies the private-message attachment candidate while the older direct-message
+email source is held for its later ordered replay. The candidate migration
+replaces the same enqueue function, but the audit derived that function only
+from the older ledger and therefore reported the live candidate definition as
+untracked. The focused correction pins and reads the exact private-attachment
+ledger too, and expects the shared function when either sealed migration is
+applied. Pending states still filter the function, and partial or checksum-
+drifted candidate ledgers still fail closed. The full grant-inventory file
+passes51 tests with one expected integration skip; `git diff --check` passes.
+Migration bytes, schema, SQL, privileges, application behavior and Production
+state are unchanged. Fresh exact-head CI remains required.
+
 Release remains no-go until full applicable checks/build, non-public bucket/credential evidence and
 authenticated private upload/send/read/export/deletion smoke are accepted.
 First complete the separately authorized message-email repair: PR#808's narrow
