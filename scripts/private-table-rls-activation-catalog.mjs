@@ -583,6 +583,7 @@ const LISTING_DOMAIN_LATER_SOURCES = Object.freeze([
   "20261201020000_enqueue_direct_message_email_outbox",
   "20261202010000_prepare_order_seller_payout_ledger",
   "20261202020000_prepare_user_clerk_lifecycle_sync",
+  "20261208010000_correct_seller_delivery_readiness",
 ]);
 const COMMISSION_DOMAIN_LATER_SOURCES = Object.freeze([
   "20261130010000_correct_pending_order_case_eligibility",
@@ -590,6 +591,7 @@ const COMMISSION_DOMAIN_LATER_SOURCES = Object.freeze([
   "20261201020000_enqueue_direct_message_email_outbox",
   "20261202010000_prepare_order_seller_payout_ledger",
   "20261202020000_prepare_user_clerk_lifecycle_sync",
+  "20261208010000_correct_seller_delivery_readiness",
 ]);
 const ADMIN_AUDIT_LOG_LATER_SOURCES = Object.freeze([
   "20261102050000_prepare_listing_domain_authorities",
