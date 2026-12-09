@@ -27,6 +27,9 @@ export async function proveSellerProfileOwnerDashboardStates({ database, seller 
       FROM pg_catalog.pg_proc AS routine
      WHERE routine.oid IN (
        pg_catalog.to_regprocedure(
+         'public.grainline_seller_delivery_ready(text,text)'
+       ),
+       pg_catalog.to_regprocedure(
          'public.grainline_seller_owner_guild_dashboard_state(text)'
        ),
        pg_catalog.to_regprocedure(
@@ -35,6 +38,15 @@ export async function proveSellerProfileOwnerDashboardStates({ database, seller 
      )
      ORDER BY routine.proname
   `)), [
+    {
+      name: "grainline_seller_delivery_ready",
+      securityDefiner: true,
+      volatility: "s",
+      config: ["search_path=pg_catalog"],
+      runtimeExecute: false,
+      staffExecute: false,
+      publicExecute: false,
+    },
     {
       name: "grainline_seller_owner_guild_dashboard_state",
       securityDefiner: true,
@@ -89,7 +101,8 @@ export async function proveSellerProfileOwnerDashboardStates({ database, seller 
            seller."publicMapOptIn",
            seller."shippingFlatRateCents",
            seller."freeShippingOverCents",
-           seller."allowLocalPickup"
+           seller."allowLocalPickup",
+           seller."allowLocalPickup" AS "deliveryReady"
       FROM public."SellerProfile" AS seller
      WHERE seller.id = $1
   `, [seller.sellerProfileId]));
