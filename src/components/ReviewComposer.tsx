@@ -51,6 +51,7 @@ export default function ReviewComposer(props: {
   const ratingId = React.useId();
   const commentId = React.useId();
   const photoUrlsRef = React.useRef(photoUrls);
+  const remainingPhotoSlots = Math.max(0, MAX_REVIEW_PHOTOS - photoUrls.length);
   React.useEffect(() => {
     photoUrlsRef.current = photoUrls;
   }, [photoUrls]);
@@ -207,6 +208,7 @@ export default function ReviewComposer(props: {
       {/* Visible Add photos button */}
       <UploadButton
         endpoint="reviewPhoto"
+        maxFiles={remainingPhotoSlots}
         onUploadBegin={() => setUploading(true)}
         onClientUploadComplete={(res) => {
           setUploading(false);
@@ -240,7 +242,7 @@ export default function ReviewComposer(props: {
           button: <span>+ Add photos</span>,
           allowedContent: <>Images up to 8MB, max 6</>,
         }}
-        disabled={locked || submitting}
+        disabled={locked || submitting || remainingPhotoSlots === 0}
       />
 
       <div className="text-xs text-neutral-600">
