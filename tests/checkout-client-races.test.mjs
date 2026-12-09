@@ -241,6 +241,68 @@ test("closing Buy Now during creation still rolls back the late session and rele
   assert.equal(f.scope.creatingSessionRef.current, false);
 });
 
+test("browser history invalidates cart creation before it shows the previous step", () => {
+  const file = "src/app/cart/page.tsx";
+  const tree = ts.createSourceFile(file, readFileSync(source(file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let effect;
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(tree) === "React.useEffect"
+      && node.arguments[0]?.getText(tree).includes("lastUrlStepRef.current === urlStep")) {
+      effect = node.arguments[0].getText(tree);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  assert.ok(effect);
+
+  const calls = [];
+  const scope = {
+    lastUrlStepRef: { current: "shipping" },
+    urlStep: "address",
+    step: "shipping",
+    creatingSessionRef: { current: true },
+    checkoutAttemptRef: { current: 4 },
+    completedSessionIds: new Set(),
+    router: { replace: (...args) => calls.push(["replace", ...args]) },
+    handleReturnToShippingFromPayment() {},
+    setStep: (value) => calls.push(["step", value]),
+  };
+  const compiled = ts.transpileModule(`const effect = ${effect};`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  new Function(...Object.keys(scope), `${compiled}; effect();`)(...Object.values(scope));
+
+  assert.equal(scope.checkoutAttemptRef.current, 5);
+  assert.deepEqual(calls, [["step", "address"]]);
+});
+
+test("an invalidated cart creation keeps its lock until late-session rollback settles", async () => {
+  const response = deferred();
+  const rollback = deferred();
+  const f = creationFixture("cart", () => response.promise, {
+    rollbackCheckoutSessions: async (ids) => {
+      f.calls.push(["rollback", ids]);
+      return rollback.promise;
+    },
+  });
+  let finished = false;
+  const pending = f.proceed().then(() => { finished = true; });
+  f.scope.checkoutAttemptRef.current += 1;
+  response.resolve(readySession());
+  await flush();
+  await flush();
+
+  assert.deepEqual(f.calls.filter(([name]) => name === "rollback"), [["rollback", ["cs_fixture"]]]);
+  assert.equal(finished, false);
+  assert.equal(f.scope.creatingSessionRef.current, true);
+
+  rollback.resolve({ ok: true });
+  await pending;
+  assert.equal(finished, true);
+  assert.equal(f.scope.creatingSessionRef.current, false);
+  assert.equal(f.calls.some(([name, step]) => name === "step" && step === "payment"), false);
+});
+
 for (const failure of ["price-change", "broken-response"]) {
   test(`an invalidated cart creation cannot apply a late ${failure} to the next page`, async () => {
     const pending = deferred();

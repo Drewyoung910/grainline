@@ -22,7 +22,10 @@ function load(path, ports = {}, globals = {}) {
   );
   return compiledModule.exports;
 }
-const checkoutState = load("src/lib/checkoutSuccessState.ts");
+const concurrency = await import("../src/lib/concurrency.ts");
+const checkoutState = load("src/lib/checkoutSuccessState.ts", {
+  "./concurrency.ts": concurrency,
+});
 const draftState = load("src/lib/formDraftChange.ts");
 const tagState = await import("../src/lib/tags.ts");
 const variantState = await import("../src/lib/variantEditorState.ts");
@@ -38,6 +41,7 @@ function text(tree) { return nodes(tree).filter((node) => typeof node !== "objec
 // no-network fixtures: receipt authority deliberately knows buyer, not group.
 async function receiptFixture(status) {
   const reads = [];
+  const retrieves = [];
   let returnUrl;
   const orders = {
     cs_primary: { id: "primary", currency: "usd", itemsSubtotalCents: 10000, items: [] },
@@ -48,6 +52,7 @@ async function receiptFixture(status) {
     "next/navigation": { redirect: (url) => { throw new Error(`redirect:${url}`); } },
     "node:timers/promises": { setTimeout: async () => {} },
     "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: async (id) => {
+      retrieves.push(id);
       if (id !== "cs_primary" && status === "unknown") throw new Error("controlled lookup failure");
       return { payment_status: "paid", metadata: { buyerId: status === "other-buyer" && id !== "cs_primary" ? "another-buyer" : "buyer", checkoutGroupId: id === "cs_primary" || status === "same" ? "current" : "older" } };
     } } } } },
@@ -64,9 +69,13 @@ async function receiptFixture(status) {
       reads.push([...ids]);
       return ids.map((id) => orders[id]).filter(Boolean);
     } },
+    "@/lib/ratelimit": {
+      checkoutReceiptRatelimit: {},
+      safeRateLimitOpen: async () => ({ success: status !== "limited", reset: Date.now() + 60_000 }),
+    },
   }).default;
   const tree = await Page({ searchParams: Promise.resolve({ session_id: "cs_primary", session_ids: "cs_other" }) });
-  return { reads, returnUrl, text: text(tree), tree };
+  return { reads, retrieves, returnUrl, text: text(tree), tree };
 }
 test("unknown checkout sessions never count older buyer-owned orders as this purchase", async () => {
   const result = await receiptFixture("unknown");
@@ -86,6 +95,12 @@ test("checkout retains confirmed same-group receipts and rejects other groups or
     assert.deepEqual(result.reads, [["cs_primary"]]);
     assert.doesNotMatch(result.text, /CENTS:60000|couldn’t confirm/);
   }
+});
+test("a spent receipt budget never fans URL-controlled ids out to Stripe", async () => {
+  const result = await receiptFixture("limited");
+  assert.deepEqual(result.retrieves, ["cs_primary"]);
+  assert.deepEqual(result.reads, [["cs_primary"]]);
+  assert.match(result.text, /couldn’t confirm\s+another checkout session/);
 });
 
 // Small explicit hook/DOM ports isolate ActionForm's effects. Actual Next
