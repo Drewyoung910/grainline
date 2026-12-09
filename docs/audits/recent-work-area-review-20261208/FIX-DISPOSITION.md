@@ -152,6 +152,14 @@ bounded:
   are substantive regression tests and neither may be dropped.
 - No other pair among #813-#822 changes the same file.
 
+An automated blob comparison checked all 48 paths owned by exactly one draft,
+including intentional deletions: every path in the synthetic integration is
+byte-identical to its source draft. The overlap check also confirmed the
+combined checkout test file retains all five reviewed cart-invalidation and
+Buy Now rollback cases, while the combined cart page retains both the shared
+stock fallback and the awaited stale-session cleanup. No draft change was
+silently lost during integration.
+
 The least-risk sequence, once merge authority is separately granted, is:
 
 1. Merge the independent code-only drafts #813, #815, #816, #817, #818, #821
