@@ -15,6 +15,9 @@ BEGIN
           'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)'
         ) IS NOT NULL
      OR pg_catalog.to_regprocedure(
+          'public.grainline_user_clerk_lifecycle_health(timestamp without time zone)'
+        ) IS NOT NULL
+     OR pg_catalog.to_regprocedure(
           'public.grainline_user_clerk_lifecycle_complete(text,bigint,uuid)'
         ) IS NOT NULL
      OR pg_catalog.to_regprocedure(
@@ -535,6 +538,49 @@ BEGIN
 END
 $grainline_user_clerk_lifecycle_fail$;
 
+CREATE FUNCTION public.grainline_user_clerk_lifecycle_health(
+  p_stale_before timestamp(3) without time zone
+)
+RETURNS TABLE (
+  "staleClaimCount" integer,
+  "overdueRetryCount" integer
+)
+LANGUAGE plpgsql
+STABLE
+PARALLEL UNSAFE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $grainline_user_clerk_lifecycle_health$
+DECLARE
+  now_utc timestamp(3) without time zone;
+BEGIN
+  IF SESSION_USER <> 'grainline_staff_read_runtime' THEN
+    RAISE EXCEPTION 'User Clerk lifecycle health requires isolated staff runtime'
+      USING ERRCODE = '42501';
+  END IF;
+  now_utc := pg_catalog.statement_timestamp() AT TIME ZONE 'UTC';
+  IF p_stale_before IS NULL
+     OR p_stale_before > now_utc
+     OR p_stale_before < now_utc - interval '7 days' THEN
+    RAISE EXCEPTION 'User Clerk lifecycle health input is invalid'
+      USING ERRCODE = '22023';
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    COUNT(*) FILTER (
+      WHERE sync."claimToken" IS NOT NULL
+        AND sync."processingStartedAt" < p_stale_before
+    )::integer,
+    COUNT(*) FILTER (
+      WHERE sync."claimToken" IS NULL
+        AND sync."desiredGeneration" > sync."appliedGeneration"
+        AND COALESCE(sync."nextAttemptAt", sync."updatedAt") < p_stale_before
+    )::integer
+  FROM public."UserClerkLifecycleSync" AS sync;
+END
+$grainline_user_clerk_lifecycle_health$;
+
 REVOKE ALL ON FUNCTION
   public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
@@ -542,7 +588,8 @@ REVOKE ALL ON FUNCTION
   public.grainline_user_clerk_lifecycle_repair_enqueue(text, text),
   public.grainline_user_clerk_lifecycle_claim(text),
   public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
-  public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text)
+  public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text),
+  public.grainline_user_clerk_lifecycle_health(timestamp without time zone)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
 GRANT EXECUTE ON FUNCTION
@@ -552,7 +599,8 @@ GRANT EXECUTE ON FUNCTION
   public.grainline_user_clerk_lifecycle_repair_enqueue(text, text),
   public.grainline_user_clerk_lifecycle_claim(text),
   public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
-  public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text)
+  public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text),
+  public.grainline_user_clerk_lifecycle_health(timestamp without time zone)
   TO grainline_staff_read_runtime;
 
 DO $grainline_user_clerk_lifecycle_postflight$
@@ -583,7 +631,8 @@ BEGIN
     'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)'::pg_catalog.regprocedure,
     'public.grainline_user_clerk_lifecycle_claim(text)'::pg_catalog.regprocedure,
     'public.grainline_user_clerk_lifecycle_complete(text,bigint,uuid)'::pg_catalog.regprocedure,
-    'public.grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)'::pg_catalog.regprocedure
+    'public.grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)'::pg_catalog.regprocedure,
+    'public.grainline_user_clerk_lifecycle_health(timestamp without time zone)'::pg_catalog.regprocedure
   ] LOOP
     IF NOT (
          SELECT routine.prosecdef FROM pg_catalog.pg_proc AS routine
@@ -616,6 +665,16 @@ BEGIN
      OR NOT pg_catalog.has_function_privilege(
        'grainline_staff_read_runtime',
        'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)',
+       'EXECUTE'
+     )
+     OR pg_catalog.has_function_privilege(
+       'grainline_app_runtime',
+       'public.grainline_user_clerk_lifecycle_health(timestamp without time zone)',
+       'EXECUTE'
+     )
+     OR NOT pg_catalog.has_function_privilege(
+       'grainline_staff_read_runtime',
+       'public.grainline_user_clerk_lifecycle_health(timestamp without time zone)',
        'EXECUTE'
      ) THEN
     RAISE EXCEPTION 'User Clerk lifecycle function role grants are unsafe';

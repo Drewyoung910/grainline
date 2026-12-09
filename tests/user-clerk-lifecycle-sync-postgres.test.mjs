@@ -408,6 +408,15 @@ test(
         [targetId, undoClaim.rows[0].desiredGeneration, undoClaim.rows[0].claimToken],
       );
       assert.equal(undoCompleted.rows[0].result, "completed");
+      const health = await staff.query(
+        `SELECT * FROM public.grainline_user_clerk_lifecycle_health(
+           (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '1 hour'
+         )`,
+      );
+      assert.deepEqual(health.rows[0], {
+        staleClaimCount: 0,
+        overdueRetryCount: 0,
+      });
     } catch (error) {
       testError = error;
     } finally {
