@@ -7,6 +7,22 @@ const migration = readFileSync(
   "prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql",
   "utf8",
 );
+const grantAudit = readFileSync("scripts/audit-runtime-db-grants.mjs", "utf8");
+const runtimeProvision = readFileSync("scripts/provision-runtime-db-role.sql", "utf8");
+const staffProvision = readFileSync("scripts/provision-order-staff-read-role.sql", "utf8");
+
+test("lifecycle repair and health grants survive global grant convergence", () => {
+  for (const functionIdentity of [
+    "grainline_user_clerk_lifecycle_repair_enqueue(text,text)",
+    "grainline_user_clerk_lifecycle_health(timestamp without time zone)",
+  ]) {
+    assert.match(grantAudit, new RegExp(functionIdentity.replace(/[()]/gu, "\\$&"), "u"));
+  }
+  for (const source of [runtimeProvision, staffProvision]) {
+    assert.match(source, /grainline_user_clerk_lifecycle_repair_enqueue"\(text, text\)/u);
+    assert.match(source, /grainline_user_clerk_lifecycle_health"\(timestamp without time zone\)/u);
+  }
+});
 
 test("lifecycle health reports stale claims without exposing the private table", async () => {
   assert.match(
