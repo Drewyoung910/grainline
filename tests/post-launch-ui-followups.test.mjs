@@ -548,7 +548,11 @@ describe("post-launch UI follow-ups", () => {
     assert.ok(textFocus, "text entry retains its shared focus rule");
     assert.match(textFocus, /outline: none;/);
     assert.match(textFocus, /box-shadow: none;/);
-    assert.match(globals, /border-color: #a8a29e;/);
+    assert.match(
+      globals,
+      /border-color: #78716c;/,
+      "the one-pixel field border meets non-text focus contrast without adding a halo",
+    );
     assert.match(globals, /outline: 2px solid #78716c;/, "keyboard focus remains visible without espresso frames");
     assert.match(blogComment, /rounded-md border border-neutral-200 bg-white/);
     assert.doesNotMatch(blogComment, /focus:border|focus:ring/);
