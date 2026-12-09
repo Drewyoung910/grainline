@@ -53,9 +53,9 @@ Both fixes were pushed to draft PR #819. Its exact reviewed head is now
 
 At the latest read-only refresh on 2026-12-09:
 
-- #813-#822 were fully green at the exact heads in the table;
-- #811 had passed PostgreSQL 17 parity at its predecessor head and was rerunning
-  exact-head CI after the staging correction described below;
+- #811 and #813-#822 were fully green at the exact heads in the table;
+- #811's final exact-head CI run `48246693952` passed PostgreSQL 16/application,
+  PostgreSQL 17 parity, restored-source checks and the final Production build;
 - #819 completed at corrected head
   `ad789beef38fbbfc8427933f350aa5f62f4c8733`;
 - #811 initially failed one PostgreSQL 16 source-staging test while PostgreSQL
@@ -71,8 +71,9 @@ At the latest read-only refresh on 2026-12-09:
   workflow environment, teaches the test to consume it, and pins that contract.
   The previously failing access/CI slice now passes locally with 32 passes, and
   the delivery-readiness test passes both normally (4/4) and with the migration
-  physically isolated (4/4). Replacement exact-head CI is running. Both failures
-  were CI isolation defects on the draft branch, not Production database results.
+  physically isolated (4/4). Replacement exact-head CI then passed completely.
+  Both failures were CI isolation defects on the draft branch, not Production
+  database results.
 
 #811 remains blocked independently by its absent protected migration release
 path, so a green rerun alone would not make it mergeable.
