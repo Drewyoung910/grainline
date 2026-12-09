@@ -27,7 +27,11 @@ export async function GET(request: NextRequest) {
     try {
       const lifecycle = await processUserClerkLifecycleSyncBatch({ take: 20 });
       const legacy = await processBanUserExternalSideEffectRepairBatch({ take: 20 });
-      const result = { lifecycle, legacy };
+      // Keep a top-level issue count for the shared 24-hour partial-failure
+      // scanner. The nested payload retains per-worker diagnostics, while the
+      // additive aggregate preserves the predecessor cron's monitoring shape.
+      const failed = lifecycle.failed + legacy.failed;
+      const result = { lifecycle, legacy, failed };
       await completeCronRun(cronRun, result);
       return NextResponse.json(result);
     } catch (error) {

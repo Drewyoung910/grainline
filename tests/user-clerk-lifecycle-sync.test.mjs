@@ -76,6 +76,7 @@ test("Clerk lifecycle sync is private, generation-fenced, and uses one worker", 
   assert.doesNotMatch(repair, /banClerkUserAndRevokeSessions/u);
   assert.match(repair, /enqueueBanRepairUserClerkLifecycleSync/u);
   assert.match(cron, /processUserClerkLifecycleSyncBatch/u);
+  assert.match(cron, /const failed = lifecycle\.failed \+ legacy\.failed/u);
   assert.match(opsHealth, /userClerkLifecycleHealthSummary/u);
   assert.match(opsHealth, /userClerkLifecycleStaleClaimCount/u);
   assert.match(opsHealth, /userClerkLifecycleOverdueRetryCount/u);

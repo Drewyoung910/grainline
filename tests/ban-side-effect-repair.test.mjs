@@ -53,6 +53,8 @@ describe("ban side-effect repair cron guardrails", () => {
     assert.match(route, /beginCronRun\("ban-side-effects", halfHourBucket\(\)\)/);
     assert.match(route, /processUserClerkLifecycleSyncBatch\(\{ take: 20 \}\)/);
     assert.match(route, /processBanUserExternalSideEffectRepairBatch\(\{ take: 20 \}\)/);
+    assert.match(route, /const failed = lifecycle\.failed \+ legacy\.failed/);
+    assert.match(route, /const result = \{ lifecycle, legacy, failed \}/);
     assert.match(vercel, /"path": "\/api\/cron\/ban-side-effects"/);
     assert.match(vercel, /"schedule": "20,50 \* \* \* \*"/);
   });
