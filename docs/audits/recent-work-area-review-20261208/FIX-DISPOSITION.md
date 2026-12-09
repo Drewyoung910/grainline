@@ -10,7 +10,7 @@ this audit/fix pass.
 
 | Finding(s) | Draft PR | Exact reviewed head | Result |
 |---|---:|---|---|
-| RW-14, RW-16 | #811 | `a7159fd6c` | Seller publish/onboarding now requires an effective delivery path; the database helper remains private and the stale CI guard now checks the full completion contract. Historical grant replay now isolates the correction before predecessor audits. **Hold:** the draft has no protected Production release path for its migration. |
+| RW-14, RW-16 | #811 | `c6e86f240` | Seller publish/onboarding now requires an effective delivery path; the database helper remains private and the stale CI guard now checks the full completion contract. Historical grant replay isolates the correction before predecessor audits while preserving the staged migration path for its own tests. **Hold:** the draft has no protected Production release path for its migration. |
 | RW-01 | #813 | `0a379d83a` | A failed Guild-threshold resync cannot trigger an irreversible automatic revocation. |
 | RW-05, RW-06 | #814 | `e1aca9d4d` | Checkout rollback is awaited, BFCache history is invalidated, receipt provider reads are bounded, and the lookup endpoint is rate-limited. |
 | RW-12, RW-13 | #815 | `6f2de2afb` | Embedded maps use cooperative gestures and dispose failed MapLibre instances before fallback. |
@@ -53,20 +53,26 @@ Both fixes were pushed to draft PR #819. Its exact reviewed head is now
 
 At the latest read-only refresh on 2026-12-09:
 
-- #813-#818 and #820-#822 were fully green at the exact heads in the table;
-- #811 and #819 had passed PostgreSQL 17 parity and were still running the
-  long PostgreSQL 16/application job;
-- #819 was running at corrected head
+- #813-#822 were fully green at the exact heads in the table;
+- #811 had passed PostgreSQL 17 parity at its predecessor head and was rerunning
+  exact-head CI after the staging correction described below;
+- #819 completed at corrected head
   `ad789beef38fbbfc8427933f350aa5f62f4c8733`;
 - #811 initially failed one PostgreSQL 16 source-staging test while PostgreSQL
   17 parity passed. The failing test was
   `actual isolation and restoration scripts preserve source bytes while staging
   the follower catalog`: the new delivery-readiness migration is visible to
   `db-grant-inventory.test.mjs` during a historical predecessor replay. Commit
-  `a7159fd6c` adds a dedicated isolate/restore pair and an ordering assertion;
-  the previously failing slice now passes locally with 79 passes and one
-  expected Postgres-only skip. Replacement exact-head CI is running. This was a
-  CI isolation defect on the draft branch, not a Production database result.
+  `a7159fd6c` added a dedicated isolate/restore pair and an ordering assertion.
+  Its next full-chain run then proved a second staging defect: the migration was
+  correctly held outside `prisma/migrations`, but
+  `seller-delivery-readiness.test.mjs` still read only the original path and
+  failed with `ENOENT`. Commit `c6e86f240` exports the held path through the
+  workflow environment, teaches the test to consume it, and pins that contract.
+  The previously failing access/CI slice now passes locally with 32 passes, and
+  the delivery-readiness test passes both normally (4/4) and with the migration
+  physically isolated (4/4). Replacement exact-head CI is running. Both failures
+  were CI isolation defects on the draft branch, not Production database results.
 
 #811 remains blocked independently by its absent protected migration release
 path, so a green rerun alone would not make it mergeable.
