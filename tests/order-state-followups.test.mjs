@@ -105,11 +105,14 @@ describe("order-state audit follow-up guardrails", () => {
     assert.match(text, /MAX_CART_DISTINCT_ITEMS = 50/);
     assert.match(text, /MAX_CART_TOTAL_QUANTITY = 200/);
     assert.match(text, /ownerCartItemStats\(me\.id, cart\.id, tx\)/);
+    assert.match(text, /ownerCartItemListingQuantityStats\([\s\S]*?listingId,[\s\S]*?tx/);
     assert.match(ownerAccess, /_count: \{ id: true \}/);
     assert.match(ownerAccess, /_sum: \{ quantity: true \}/);
     assert.match(text, /projectedDistinctItems > MAX_CART_DISTINCT_ITEMS/);
     assert.match(text, /projectedTotalQuantity > MAX_CART_TOTAL_QUANTITY/);
-    assert.match(text, /projectedItemQuantity > \(listingForCart\.stockQuantity \?\? 0\)/);
+    assert.match(text, /projectCartListingStock\([\s\S]*?listingInCart,[\s\S]*?quantity/);
+    assert.match(text, /listingStock\.exceedsAvailable/);
+    assert.match(text, /lineInCart: existingCartItem\?\.quantity \?\? 0/);
     assert.match(text, /Only \$\{available\} available/);
   });
 

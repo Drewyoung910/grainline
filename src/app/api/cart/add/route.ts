@@ -22,11 +22,12 @@ import {
   incrementOwnerCartItemQuantity,
   lockOwnerCart,
   markOwnerCartItemMadeToOrder,
+  ownerCartItemListingQuantityStats,
   ownerCartItemStats,
   upsertOwnerCart,
   withOwnerCartTransaction,
 } from "@/lib/cartOwnerAccess";
-import { applyCartAddMutation } from "@/lib/cartAddMutation";
+import { applyCartAddMutation, projectCartListingStock } from "@/lib/cartAddMutation";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
 import {
   sellerCheckoutPrivateState,
@@ -46,10 +47,14 @@ export const runtime = "nodejs";
 
 class CartAddError extends Error {
   status: number;
-  /** For a stock refusal: how many more fit, and how many the cart already holds. */
-  stock?: { addable: number; inCart: number };
+  /** For a stock refusal: listing-wide room plus the matching option line. */
+  stock?: { addable: number; inCart: number; lineInCart: number };
 
-  constructor(message: string, status = HTTP_STATUS.BAD_REQUEST, stock?: { addable: number; inCart: number }) {
+  constructor(
+    message: string,
+    status = HTTP_STATUS.BAD_REQUEST,
+    stock?: { addable: number; inCart: number; lineInCart: number },
+  ) {
     super(message);
     this.name = "CartAddError";
     this.status = status;
@@ -187,6 +192,12 @@ export async function POST(req: Request) {
 
         const existingCartItem = await findOwnerCartItemByVariant(me.id, cart.id, listingId, variantKey, tx);
         const cartStats = await ownerCartItemStats(me.id, cart.id, tx);
+        const listingQuantityStats = await ownerCartItemListingQuantityStats(
+          me.id,
+          cart.id,
+          listingId,
+          tx,
+        );
 
         const projectedItemQuantity = listingForCart.listingType === "MADE_TO_ORDER"
           ? 1
@@ -194,9 +205,15 @@ export async function POST(req: Request) {
         if (projectedItemQuantity > 99) {
           throw new CartAddError("Cart quantity cannot exceed 99.");
         }
-        if (listingForCart.listingType === "IN_STOCK" && projectedItemQuantity > (listingForCart.stockQuantity ?? 0)) {
+        const listingInCart = listingQuantityStats._sum.quantity ?? 0;
+        const listingStock = projectCartListingStock(
+          listingForCart.stockQuantity ?? 0,
+          listingInCart,
+          quantity,
+        );
+        if (listingForCart.listingType === "IN_STOCK" && listingStock.exceedsAvailable) {
           const available = listingForCart.stockQuantity ?? 0;
-          const inCart = existingCartItem?.quantity ?? 0;
+          const inCart = listingInCart;
           // Name what the cart already holds, or "Only 3 available" reads as
           // wrong to someone adding 1 with 3 in the cart.
           const message = available <= 0
@@ -207,8 +224,9 @@ export async function POST(req: Request) {
                 ? `Only ${available} available, and ${inCart} ${inCart === 1 ? "is" : "are"} already in your cart.`
                 : `Only ${available} available.`;
           throw new CartAddError(message, HTTP_STATUS.BAD_REQUEST, {
-            addable: Math.max(0, available - inCart),
+            addable: listingStock.addable,
             inCart,
+            lineInCart: existingCartItem?.quantity ?? 0,
           });
         }
         const projectedDistinctItems = cartStats._count.id + (existingCartItem ? 0 : 1);
