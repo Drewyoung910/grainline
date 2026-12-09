@@ -159,6 +159,14 @@ metro, or make the link text explicitly name the browse destination.
 
 ## Deliberately not expanded into code
 
+### RW-04: lifecycle status documentation
+
+Closed in draft audit PR #812. The authoritative RLS matrix and Clerk lifecycle
+convergence document now distinguish merged dormant source from the unapplied
+Production preparation and the still-unwired worker/activation sequence. The
+record pins the merged source to `7d18d654c3792e51c6b6a27d929c5ae7ea9b721d`
+without claiming that the migration, worker or provider behavior is live.
+
 ### RW-09: unavailable-listing review fan-out
 
 The order page can perform up to roughly two fixed-authority calls per
