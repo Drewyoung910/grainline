@@ -10,7 +10,7 @@ this audit/fix pass.
 
 | Finding(s) | Draft PR | Exact reviewed head | Result |
 |---|---:|---|---|
-| RW-01, RW-02 | #811 | `ba24600a4` | Seller publish/onboarding now requires an effective delivery path; the database helper remains private and the stale CI guard now checks the full completion contract. |
+| RW-01, RW-02 | #811 | `ba24600a4` | Seller publish/onboarding now requires an effective delivery path; the database helper remains private and the stale CI guard now checks the full completion contract. **Hold:** the draft has no protected Production release path for its migration. |
 | RW-03 | #813 | `0a379d83a` | A failed Guild-threshold resync cannot trigger an irreversible automatic revocation. |
 | RW-05, RW-06, RW-14 | #814 | `e1aca9d4d` | Checkout rollback is awaited, BFCache history is invalidated, receipt provider reads are bounded, and the lookup endpoint is rate-limited. |
 | RW-12, RW-13 | #815 | `6f2de2afb` | Embedded maps use cooperative gestures and dispose failed MapLibre instances before fallback. |
@@ -54,6 +54,31 @@ a new deployment and rendered-HTML verification, not a second code-level
 marker implementation.
 
 ## Release boundary
+
+### #811 database/application compatibility
+
+The #811 migration is backward-compatible with the currently deployed app: it
+adds a `deliveryReady` result column to
+`grainline_seller_owner_shop_settings_state(text)`, and the old application
+ignores that extra column. The #811 application is not compatible with the old
+database: its row validator requires `deliveryReady` to be a boolean and will
+reject the predecessor function result.
+
+Therefore the database migration must be applied before the compatible app is
+deployed. The draft currently has no workflow or catalog entry that can apply
+`20261208010000_correct_seller_delivery_readiness`; it only teaches older
+release paths to hold that migration as an unrelated pending source. #811 must
+not merge in that state. Add a reviewed, restart-safe release path without
+copying another one-off workflow, then require this order:
+
+1. merge the exact reviewed #811 head to `main` with exact-main CI green while
+   preventing its incompatible app build from becoming live;
+2. apply and read back only the reviewed delivery-readiness migration;
+3. deploy the exact compatible app commit and verify the seller settings and
+   onboarding paths against the migrated database.
+
+This is a release-integrity blocker, not evidence of a defect in the migration
+transaction itself.
 
 Green CI is review evidence only. Merge order must be re-evaluated against the
 then-current `main`, overlapping files, and exact heads. Merging, deploying,
