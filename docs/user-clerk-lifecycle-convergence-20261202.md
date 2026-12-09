@@ -1,9 +1,10 @@
 # User Clerk Lifecycle Convergence
 
 Date: 2026-12-02
-Status: source preparation plus a protected Production release candidate;
-application conversion, deployment and Production execution remain separate
-gates. Nothing in this document authorizes a Production database write.
+Status: source migration is on `main` but is not applied in Production. Separate
+drafts add the real-role proof, undo and legacy-repair contract, a protected
+release, and the application conversion. Deployment and Production execution
+remain separate gates. Nothing in this document authorizes a Production write.
 
 ## Problem
 
@@ -27,15 +28,19 @@ Migration `20261202020000_prepare_user_clerk_lifecycle_sync` adds one private
 The table is policyless `ENABLE` plus `FORCE ROW LEVEL SECURITY`. `PUBLIC`, the
 ordinary runtime and the isolated staff runtime have no direct table access.
 The ordinary runtime can only enqueue a state that matches the locked current
-`User` row, current signed admin context and exact `BAN_USER` or `UNBAN_USER`
-audit record. The isolated staff runtime can only claim and finalize through
-the fixed functions.
+`User` row, current signed admin context and exact `BAN_USER`, `UNBAN_USER` or
+validated `UNDO_BAN_USER` audit record. The isolated staff runtime can only
+claim and finalize through the fixed functions. A separate purpose-bound repair
+enqueue accepts only a still-active, modern predecessor `BAN_USER` audit and
+moves that older repair path onto the same generation fence.
 
-`src/lib/userClerkLifecycleSync.ts` prepares the dormant worker adapter. It
+`src/lib/userClerkLifecycleSync.ts` contains the worker adapter. It
 claims one generation, calls the existing Clerk ban plus session-revocation or
-unban operation, then completes or fails that exact token. It is deliberately
-not imported by the current ban route or cron, so merging this preparation does
-not require an unapplied migration and does not change live behavior.
+unban operation, then completes or fails that exact token. It is absent from the
+deployed ban route today. The held application conversion enqueues ban, unban
+and undo evidence in the same database transaction, removes the competing
+provider calls, and reuses the existing half-hour ban-side-effect cron to drain
+both current and predecessor repairs through this one worker.
 
 ## Ordering Invariant
 
@@ -62,6 +67,11 @@ Focused PGlite behavior proof covers:
 - bounded failure, retry with a new token and final desired/applied equality;
 - rejection of stale completion tokens; and
 - refusal to steal an elapsed claim, followed by explicit token-bound release.
+
+The separate-login PostgreSQL 16/17 proof also exercises ordinary-runtime
+enqueue, isolated-staff claim/finalize, purpose-bound predecessor repair
+enqueue, and a second admin's `UNDO_BAN_USER` generation through the actual
+runtime roles.
 
 The global grant inventory, Prisma schema-drift guard and the real CI
 isolate/restore replay include the new source package. Prisma validation,
@@ -93,14 +103,15 @@ Production authorization.
 
 ## Remaining Activation Sequence
 
-1. Review and merge the dormant source preparation and protected release
-   package with exact-head CI green.
-2. Under separate Production migration authorization, apply the migration and
+1. Finish exact-head review of the real-role, source-contract and protected
+   release drafts with exact-head CI green.
+2. Under separate Production migration authorization, apply the already-merged
+   migration and
    prove the exact policyless FORCE/table/function grant posture.
-3. Convert staff ban and unban workflows so their committed database and audit
-   result enqueues the matching generation; remove direct competing Clerk calls.
-4. Add the isolated worker schedule, stuck-claim alert and controlled repair
-   procedure without granting direct table access.
+3. Review the held application conversion that atomically enqueues ban, unban,
+   undo and predecessor repair state and drains it from the existing cron.
+4. Review the ops-health alert and the owner-only, exact-token break-glass
+   procedure in `docs/user-clerk-lifecycle-abandoned-claim-runbook.md`.
 5. Prove opposing concurrent actions, provider failure, process interruption,
    session revocation and final Clerk state in a non-Production environment.
 6. Deploy and run Production postflight only under its separately authorized

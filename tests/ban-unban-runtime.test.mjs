@@ -12,8 +12,16 @@ function fixture({
   seller = { id: "seller", stripeAccountId: null, chargesEnabled: false, vacationMode: true },
   banMetadata = {},
   stripeFails = false,
+  syncResult = { checked: 1, completed: 1, superseded: 0, failed: 0, idleAction: null },
 } = {}) {
-  const state = { transactions: 0, transitions: [], commissionRestores: [], audits: [] };
+  const state = {
+    transactions: 0,
+    transitions: [],
+    commissionRestores: [],
+    audits: [],
+    enqueues: [],
+    syncRuns: [],
+  };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const tx = {
     adminAuditLog: {
@@ -74,6 +82,16 @@ function fixture({
     "./emailOutboxSanitize": { sanitizeEmailOutboxError: (error) => String(error) },
     "./audit": { sanitizeAdminAuditReason: (reason) => reason },
     "./banSideEffectRepair": { repairBanUserExternalSideEffects: async () => {} },
+    "./userClerkLifecycleSync": {
+      enqueueUserClerkLifecycleSync: async (client, input) => {
+        state.enqueues.push({ client, input });
+        return 1n;
+      },
+      processUserClerkLifecycleSyncBatch: async (input) => {
+        state.syncRuns.push(input);
+        return syncResult;
+      },
+    },
     "./commissionRequestAccess": {
       closeCommissionRequestsForStaffBan: async () => [],
       mintCommissionBanRestoreCapability: async () => "commission-capability",
@@ -151,6 +169,38 @@ test("a maker with no Stripe account does not stay stuck on vacation after an un
   await subject.unban();
   assert.equal(subject.state.transitions[0].next.chargesEnabled, false);
   assert.equal(subject.state.transitions[0].next.vacationMode, false);
+  assert.equal(subject.state.enqueues.length, 1);
+  assert.equal(subject.state.enqueues[0].input.actorId, "admin");
+  assert.equal(subject.state.enqueues[0].input.targetId, "user");
+  assert.equal(subject.state.enqueues[0].input.sourceAuditLogId, "audit");
+  assert.equal(subject.state.enqueues[0].input.desiredBanned, false);
+  assert.equal(subject.state.syncRuns.length, 1);
+  assert.equal(subject.state.syncRuns[0].take, 1);
+  assert.equal(subject.state.syncRuns[0].targetUserId, "user");
+});
+
+test("a failed immediate Clerk sync remains queued and is reported to staff", async () => {
+  const subject = fixture({
+    syncResult: { checked: 1, completed: 0, superseded: 0, failed: 1, idleAction: null },
+  });
+
+  await assert.rejects(subject.unban(), (error) => {
+    assert.equal(error.status, 503);
+    assert.match(error.message, /queued for retry/);
+    return true;
+  });
+  assert.equal(subject.state.transactions, 1);
+  assert.equal(subject.state.enqueues.length, 1);
+  assert.equal(subject.state.syncRuns.length, 1);
+});
+
+test("a concurrently completed Clerk sync counts as converged", async () => {
+  const subject = fixture({
+    syncResult: { checked: 0, completed: 0, superseded: 0, failed: 0, idleAction: "done" },
+  });
+
+  await subject.unban();
+  assert.equal(subject.state.enqueues.length, 1);
 });
 
 test("a maker who chose vacation before the ban stays on vacation", async () => {

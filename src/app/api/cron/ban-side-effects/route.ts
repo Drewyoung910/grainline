@@ -4,6 +4,7 @@ import { verifyCronRequest } from "@/lib/cronAuth";
 import { withSentryCronMonitor } from "@/lib/cronMonitor";
 import { beginCronRun, completeCronRun, failCronRun, skippedCronRunResponse } from "@/lib/cronRun";
 import { processBanUserExternalSideEffectRepairBatch } from "@/lib/banSideEffectRepair";
+import { processUserClerkLifecycleSyncBatch } from "@/lib/userClerkLifecycleSync";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 
 export const runtime = "nodejs";
@@ -24,7 +25,9 @@ export async function GET(request: NextRequest) {
     if (!cronRun.acquired) return NextResponse.json(skippedCronRunResponse(cronRun));
 
     try {
-      const result = await processBanUserExternalSideEffectRepairBatch({ take: 20 });
+      const lifecycle = await processUserClerkLifecycleSyncBatch({ take: 20 });
+      const legacy = await processBanUserExternalSideEffectRepairBatch({ take: 20 });
+      const result = { lifecycle, legacy };
       await completeCronRun(cronRun, result);
       return NextResponse.json(result);
     } catch (error) {

@@ -7,7 +7,7 @@ import {
   restoreBannedSellerOrderReviews,
 } from './orderBanReviewAuthority'
 import { getOrderStaffReadClient } from './orderStaffReadDb'
-import { clerkUserExists, unbanClerkUser } from './clerkUserLifecycle'
+import { clerkUserExists } from './clerkUserLifecycle'
 import { sanitizeText, truncateText } from './sanitize'
 import { invalidateAccountStateCache } from './accountStateCache'
 import { sanitizeEmailOutboxError } from './emailOutboxSanitize'
@@ -39,6 +39,10 @@ import {
   adminAuditLogStaffUndoSource,
   adminAuditLogUndoClaim,
 } from './adminAuditLogAccess'
+import {
+  enqueueUserClerkLifecycleSync,
+  processUserClerkLifecycleSyncBatch,
+} from './userClerkLifecycleSync'
 
 export const UNDOABLE_ADMIN_ACTIONS = ['BAN_USER', 'REMOVE_LISTING', 'HOLD_LISTING'] as const
 
@@ -94,33 +98,32 @@ async function retryUndoBanClerkSyncIfPending(
   }
 
   await invalidateAccountStateCache(clerkUnbanTarget.clerkId, 'admin_undo_ban_account_state_cache_invalidate')
-  try {
-    await unbanClerkUser(clerkUnbanTarget.clerkId)
-    await logAdminAction({
+  await withDbUserContext(adminId, async (tx) => {
+    const repairAuditLogId = await createAdminAuditLog({
+      client: tx,
       adminId,
-      action: 'UNDO_BAN_USER_CLERK_SYNC',
-      targetType: log.targetType,
-      targetId: log.targetId,
-      metadata: { originalActionId: log.id, clerkUserId: clerkUnbanTarget.clerkId, retry: true },
-    })
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: 'undo_ban_user_clerk_sync_retry' },
-      extra: { logId: log.id, adminId, targetId: log.targetId, clerkUserId: clerkUnbanTarget.clerkId },
-    })
-    await logAdminAction({
-      adminId,
-      action: 'UNDO_BAN_USER_CLERK_SYNC_FAILED',
+      action: 'UNBAN_USER',
       targetType: log.targetType,
       targetId: log.targetId,
       metadata: {
         originalActionId: log.id,
-        clerkUserId: clerkUnbanTarget.clerkId,
         retry: true,
-        error: sanitizeEmailOutboxError(error),
+        legacyUndoRetry: true,
       },
     })
-    throw new Error('Database undo already succeeded, but Clerk still could not be unbanned. Retry the undo or contact support.')
+    await enqueueUserClerkLifecycleSync(tx, {
+      actorId: adminId,
+      targetId: log.targetId,
+      sourceAuditLogId: repairAuditLogId,
+      desiredBanned: false,
+    })
+  })
+  const result = await processUserClerkLifecycleSyncBatch({
+    take: 1,
+    targetUserId: log.targetId,
+  })
+  if (result.completed === 0 && result.idleAction !== 'done') {
+    throw new Error('Database undo already succeeded. Clerk synchronization is queued for retry.')
   }
 
   return true
@@ -371,8 +374,9 @@ export async function undoAdminAction({
     // The source-bound authority locks the exact reviewed row, repeats the
     // actor/window/state checks, and writes the one-way undo evidence. All of
     // it rolls back if any domain restoration below fails.
+    let undoAuditLogId: string
     try {
-      await adminAuditLogUndoClaim(tx, {
+      undoAuditLogId = await adminAuditLogUndoClaim(tx, {
         actorId: adminId,
         reason: sanitizedUndoReason,
         source: log,
@@ -439,6 +443,12 @@ export async function undoAdminAction({
             banMetadata.previousCommissionRequests,
           )
         }
+        await enqueueUserClerkLifecycleSync(tx, {
+          actorId: adminId,
+          targetId: log.targetId,
+          sourceAuditLogId: undoAuditLogId,
+          desiredBanned: false,
+        })
         break
       }
       default:
@@ -452,32 +462,9 @@ export async function undoAdminAction({
 
   if (log.action === 'BAN_USER' && clerkUnbanTarget?.clerkId) {
     await invalidateAccountStateCache(clerkUnbanTarget.clerkId, 'admin_undo_ban_account_state_cache_invalidate')
-    try {
-      await unbanClerkUser(clerkUnbanTarget.clerkId)
-      await logAdminAction({
-        adminId,
-        action: 'UNDO_BAN_USER_CLERK_SYNC',
-        targetType: log.targetType,
-        targetId: log.targetId,
-        metadata: { originalActionId: logId, clerkUserId: clerkUnbanTarget.clerkId },
-      })
-    } catch (error) {
-      Sentry.captureException(error, {
-        tags: { source: 'undo_ban_user_clerk_sync' },
-        extra: { logId, adminId, targetId: log.targetId, clerkUserId: clerkUnbanTarget.clerkId },
-      })
-      await logAdminAction({
-        adminId,
-        action: 'UNDO_BAN_USER_CLERK_SYNC_FAILED',
-        targetType: log.targetType,
-        targetId: log.targetId,
-        metadata: {
-          originalActionId: logId,
-          clerkUserId: clerkUnbanTarget.clerkId,
-          error: sanitizeEmailOutboxError(error),
-        },
-      })
-      throw new Error('Database undo succeeded, but Clerk could not be unbanned. Retry the undo or contact support.')
+    const result = await processUserClerkLifecycleSyncBatch({ take: 1, targetUserId: log.targetId })
+    if (result.completed === 0 && result.idleAction !== 'done') {
+      throw new Error('Database undo succeeded, but Clerk synchronization is queued for retry.')
     }
     await refreshRatingSummariesForReviewer(log.targetId)
   }

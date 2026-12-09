@@ -16,9 +16,9 @@ describe("ban side-effect repair cron guardrails", () => {
     assert.match(ban, /const bannedAt = new Date\(\)/);
     assert.match(ban, /appliedBannedAt: bannedAt/);
     assert.match(ban, /banAuditLogId: banAuditLog\.id/);
-    assert.match(ban, /originalActionId: clerkSync\.banAuditLogId/);
+    assert.match(ban, /sourceAuditLogId: banAuditLog\.id/);
+    assert.match(ban, /desiredBanned: true/);
     assert.match(ban, /import \{ sanitizeEmailOutboxError \} from '\.\/emailOutboxSanitize'/);
-    assert.match(ban, /error: sanitizeEmailOutboxError\(error\)/);
     assert.match(ban, /sellerRestoreError = sanitizeEmailOutboxError\(err\)/);
     assert.doesNotMatch(ban, /error: error instanceof Error \? error\.message : String\(error\)/);
     assert.doesNotMatch(ban, /sellerRestoreError = err instanceof Error \? err\.message : String\(err\)/);
@@ -30,7 +30,7 @@ describe("ban side-effect repair cron guardrails", () => {
     assert.match(audit, /User ban state changed before undo could be applied/);
   });
 
-  it("adds a cron that retries missing or failed Clerk ban sync for modern ban logs", () => {
+  it("runs modern and legacy Clerk retries through one generation-fenced worker", () => {
     const repair = source("src/lib/banSideEffectRepair.ts");
     const route = source("src/app/api/cron/ban-side-effects/route.ts");
     const vercel = source("vercel.json");
@@ -44,13 +44,14 @@ describe("ban side-effect repair cron guardrails", () => {
     assert.match(repair, /latestSyncAction === "BAN_USER_CLERK_SYNC"/);
     assert.match(repair, /expireOpenCheckoutSessionsForSeller\(\{/);
     assert.match(repair, /checkoutRepaired = true/);
-    assert.match(repair, /banClerkUserAndRevokeSessions\(target\.clerkId\)/);
+    assert.match(repair, /enqueueBanRepairUserClerkLifecycleSync\(\{/);
+    assert.match(repair, /processUserClerkLifecycleSyncBatch\(\{/);
+    assert.doesNotMatch(repair, /banClerkUserAndRevokeSessions/);
     assert.match(repair, /action: "BAN_USER_CLERK_SYNC_FAILED"/);
-    assert.match(repair, /import \{ sanitizeEmailOutboxError \} from "@\/lib\/emailOutboxSanitize"/);
-    assert.match(repair, /error: sanitizeEmailOutboxError\(error\)/);
-    assert.doesNotMatch(repair, /error: error instanceof Error \? error\.message : String\(error\)/);
+    assert.match(repair, /durableLifecycleSync: true/);
     assert.match(route, /verifyCronRequest\(request\)/);
     assert.match(route, /beginCronRun\("ban-side-effects", halfHourBucket\(\)\)/);
+    assert.match(route, /processUserClerkLifecycleSyncBatch\(\{ take: 20 \}\)/);
     assert.match(route, /processBanUserExternalSideEffectRepairBatch\(\{ take: 20 \}\)/);
     assert.match(vercel, /"path": "\/api\/cron\/ban-side-effects"/);
     assert.match(vercel, /"schedule": "20,50 \* \* \* \*"/);

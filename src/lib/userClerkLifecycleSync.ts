@@ -51,6 +51,58 @@ export async function enqueueUserClerkLifecycleSync(
   return generation;
 }
 
+export async function enqueueBanRepairUserClerkLifecycleSync(
+  input: { sourceAuditLogId: string; targetId: string },
+  client: QueryClient = getOrderStaffReadClient(),
+) {
+  if (!validId(input.sourceAuditLogId) || !validId(input.targetId)) {
+    throw new RangeError("User Clerk lifecycle repair enqueue input is invalid");
+  }
+  const rows = await client.$queryRaw<Array<{ generation: unknown }>>(Prisma.sql`
+    SELECT public.grainline_user_clerk_lifecycle_repair_enqueue(
+      ${input.sourceAuditLogId}::text,
+      ${input.targetId}::text
+    ) AS generation
+  `);
+  const generation = rows[0]?.generation;
+  if (rows.length !== 1 || typeof generation !== "bigint" || generation < 1n) {
+    throw new TypeError("User Clerk lifecycle repair enqueue returned an invalid generation");
+  }
+  return generation;
+}
+
+export async function userClerkLifecycleHealthSummary(
+  staleBefore: Date,
+  client: QueryClient = getOrderStaffReadClient(),
+) {
+  if (!(staleBefore instanceof Date) || !Number.isFinite(staleBefore.getTime())) {
+    throw new RangeError("User Clerk lifecycle health cutoff is invalid");
+  }
+  const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
+    SELECT * FROM public.grainline_user_clerk_lifecycle_health(
+      ${staleBefore}::timestamp
+    )
+  `);
+  const row = rows[0];
+  if (
+    rows.length !== 1
+    || !row
+    || typeof row.staleClaimCount !== "number"
+    || !Number.isSafeInteger(row.staleClaimCount)
+    || row.staleClaimCount < 0
+    || typeof row.overdueRetryCount !== "number"
+    || !Number.isSafeInteger(row.overdueRetryCount)
+    || row.overdueRetryCount < 0
+  ) {
+    throw new TypeError("User Clerk lifecycle health returned an invalid result");
+  }
+  return Object.freeze({
+    staleClaimCount: row.staleClaimCount,
+    overdueRetryCount: row.overdueRetryCount,
+    issueCount: row.staleClaimCount + row.overdueRetryCount,
+  });
+}
+
 export async function claimUserClerkLifecycleSync(
   targetUserId: string | null = null,
   client: QueryClient = getOrderStaffReadClient(),
@@ -160,10 +212,14 @@ export async function processUserClerkLifecycleSyncBatch(
   let completed = 0;
   let superseded = 0;
   let failed = 0;
+  let idleAction: "done" | "missing" | "unavailable" | null = null;
 
   while (checked < take) {
     const result = await claimUserClerkLifecycleSync(targetUserId);
-    if (result.action !== "process") break;
+    if (result.action !== "process") {
+      idleAction = result.action;
+      break;
+    }
     checked += 1;
     const claim = result.claim;
     try {
@@ -192,5 +248,5 @@ export async function processUserClerkLifecycleSyncBatch(
     }
   }
 
-  return Object.freeze({ checked, completed, superseded, failed });
+  return Object.freeze({ checked, completed, superseded, failed, idleAction });
 }
