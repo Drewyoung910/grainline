@@ -4,10 +4,10 @@ import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { workshopAttentionRows, workshopShopStatus } from "../src/lib/workshopQueue.ts";
 
-const migration = readFileSync(
-  "prisma/migrations/20261208010000_correct_seller_delivery_readiness/migration.sql",
-  "utf8",
-);
+const migrationPath =
+  process.env.SELLER_DELIVERY_READINESS_MIGRATION_PATH?.trim()
+  || "prisma/migrations/20261208010000_correct_seller_delivery_readiness/migration.sql";
+const migration = readFileSync(migrationPath, "utf8");
 
 async function createDatabase() {
   const database = new PGlite();

@@ -1963,6 +1963,7 @@ jobs:
           migration=20261208010000_correct_seller_delivery_readiness
           mkdir "$holding"
           mv "prisma/migrations/$migration" "$holding/migration"
+          echo "SELLER_DELIVERY_READINESS_MIGRATION_PATH=$holding/migration/migration.sql" >> "$GITHUB_ENV"
       - name: Verify compatible Order checkout receipt authority release
         run: npm run audit:order-checkout-receipt-authority-release
       - name: Isolate Order checkout receipt authority until snapshot correction passes
@@ -7376,6 +7377,7 @@ jobs:
           migration=20261208010000_correct_seller_delivery_readiness
           mv "$holding/migration" "prisma/migrations/$migration"
           rmdir "$holding"
+          echo "SELLER_DELIVERY_READINESS_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |

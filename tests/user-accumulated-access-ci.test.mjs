@@ -1045,8 +1045,16 @@ test("seller delivery readiness is isolated around historical grant auditors", (
     new RegExp(sellerDeliveryReadinessCorrectionMigration),
   );
   assert.match(
+    step(isolateName),
+    /SELLER_DELIVERY_READINESS_MIGRATION_PATH=/u,
+  );
+  assert.match(
     step(restoreName),
     new RegExp(sellerDeliveryReadinessCorrectionMigration),
+  );
+  assert.match(
+    step(restoreName),
+    /SELLER_DELIVERY_READINESS_MIGRATION_PATH=/u,
   );
   assert.ok(workflow.indexOf(isolateName) < workflow.indexOf(firstHistoricalGuard));
   assert.ok(workflow.indexOf(firstHistoricalGuard) < workflow.indexOf(predecessorReplay));
