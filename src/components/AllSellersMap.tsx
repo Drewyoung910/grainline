@@ -10,7 +10,6 @@ import { createMapPinElement } from "@/lib/mapPinElement";
 import MakerMapCard, { type MakerMapCardCache } from "@/components/MakerMapCard";
 import { formatCityState } from "@/lib/locationDisplay";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
-import { guardEmbeddedMapWheel } from "@/lib/mapWheelGuard";
 
 type Point = {
   id: string;
@@ -104,9 +103,10 @@ export default function AllSellersMap({
         style: "https://tiles.openfreemap.org/styles/liberty",
         center,
         zoom: resolvedInitialZoom,
-        // Keep one-finger page scrolling safe on touch devices. On desktop the
-        // wheel zoom works immediately without requiring an activation click.
-        cooperativeGestures: embedded && window.matchMedia("(pointer: coarse)").matches,
+        // Embedded maps preserve ordinary page scrolling and let MapLibre show
+        // the platform-specific gesture hint. The dedicated full-page map can
+        // retain immediate wheel and one-finger interaction.
+        cooperativeGestures: embedded,
       });
     } catch {
       setMapFailure("load");
@@ -116,8 +116,6 @@ export default function AllSellersMap({
     paintGrainlineMapColors(map);
 
     map.addControl(new maplibregl.NavigationControl(), "top-right");
-    const releaseWheelGuard = embedded ? guardEmbeddedMapWheel(map) : undefined;
-
     // On a phone MapLibre opens the map credit as a wide pill over the
     // bottom of the map until the first drag. OSM's attribution guideline
     // lets it collapse after five seconds; the "i" button still opens it.
@@ -321,7 +319,6 @@ export default function AllSellersMap({
       clearTimeout(collapseCredit);
       markers.forEach((marker) => marker.remove());
       markers.clear();
-      releaseWheelGuard?.();
       map.remove();
     };
     const stopWatching = watchInitialMapStyleFailure(map, () => {

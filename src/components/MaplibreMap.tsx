@@ -44,14 +44,27 @@ export default function MaplibreMap({
 
     paintGrainlineMapColors(map);
 
-    watchInitialMapStyleFailure(map, () => setMapUnavailable(true));
+    let disposed = false;
+    let stopWatching = () => {};
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      stopWatching();
+      map.remove();
+    };
+    stopWatching = watchInitialMapStyleFailure(map, () => {
+      // The fallback replaces the map element without changing this effect's
+      // dependencies, so dispose at the fatal transition itself.
+      dispose();
+      setMapUnavailable(true);
+    });
     new maplibregl.Marker({ element: createMapPinElement(), anchor: "bottom" })
       .setLngLat([lng, lat])
       .addTo(map);
 
     map.addControl(new maplibregl.NavigationControl(), "top-right");
 
-    return () => map.remove();
+    return dispose;
   }, [lat, lng, zoom]);
 
   if (mapUnavailable) {
