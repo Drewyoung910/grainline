@@ -10,7 +10,7 @@ this audit/fix pass.
 
 | Finding(s) | Draft PR | Exact reviewed head | Result |
 |---|---:|---|---|
-| RW-14, RW-16 | #811 | `ba24600a4` | Seller publish/onboarding now requires an effective delivery path; the database helper remains private and the stale CI guard now checks the full completion contract. **Hold:** the draft has no protected Production release path for its migration. |
+| RW-14, RW-16 | #811 | `a7159fd6c` | Seller publish/onboarding now requires an effective delivery path; the database helper remains private and the stale CI guard now checks the full completion contract. Historical grant replay now isolates the correction before predecessor audits. **Hold:** the draft has no protected Production release path for its migration. |
 | RW-01 | #813 | `0a379d83a` | A failed Guild-threshold resync cannot trigger an irreversible automatic revocation. |
 | RW-05, RW-06 | #814 | `e1aca9d4d` | Checkout rollback is awaited, BFCache history is invalidated, receipt provider reads are bounded, and the lookup endpoint is rate-limited. |
 | RW-12, RW-13 | #815 | `6f2de2afb` | Embedded maps use cooperative gestures and dispose failed MapLibre instances before fallback. |
@@ -51,22 +51,35 @@ Both fixes were pushed to draft PR #819. Its exact reviewed head is now
 
 ### Exact-head CI snapshot
 
-At the latest read-only refresh:
+At the latest read-only refresh on 2026-12-09:
 
-- #813, #814, #815 and #821 were fully green at the exact heads in the table;
-- #816-#820 and #822 had passed PostgreSQL 17 parity and were still running the
+- #813-#818 and #820-#822 were fully green at the exact heads in the table;
+- #811 and #819 had passed PostgreSQL 17 parity and were still running the
   long PostgreSQL 16/application job;
 - #819 was running at corrected head
   `ad789beef38fbbfc8427933f350aa5f62f4c8733`;
-- #811 failed one PostgreSQL 16 source-staging test while PostgreSQL 17 parity
-  passed. The failing test is
+- #811 initially failed one PostgreSQL 16 source-staging test while PostgreSQL
+  17 parity passed. The failing test was
   `actual isolation and restoration scripts preserve source bytes while staging
   the follower catalog`: the new delivery-readiness migration is visible to
-  `db-grant-inventory.test.mjs` during a historical predecessor replay. This is
-  a CI isolation defect on the draft branch, not a Production database result.
+  `db-grant-inventory.test.mjs` during a historical predecessor replay. Commit
+  `a7159fd6c` adds a dedicated isolate/restore pair and an ordering assertion;
+  the previously failing slice now passes locally with 79 passes and one
+  expected Postgres-only skip. Replacement exact-head CI is running. This was a
+  CI isolation defect on the draft branch, not a Production database result.
 
 #811 remains blocked independently by its absent protected migration release
 path, so a green rerun alone would not make it mergeable.
+
+The existing shared runners are not a safe shortcut for this correction. The
+disabled `production-migrations.yml` candidate is bound to a fixed Order
+compatible prefix, the privilege runner verifies table-grant transitions, and
+the private-table runners require preparation/activation table state. Treating
+this SellerProfile function-body correction as any of those release kinds
+would weaken their reviewed postflight contracts. The next implementation
+should extend a genuinely generic, restart-safe correction runner or add this
+correction to the next cohesive SellerProfile correction batch; it should not
+copy another one-off workflow merely to make this draft dispatchable.
 
 ## Combined integration verification
 
@@ -96,9 +109,46 @@ launcher repeatedly rejected a valid non-bare worktree after its own setup
 validator accepted the same checkout; no security conclusion relies on that
 failed launcher.
 
+The broad repository suite was also run on both the corrected synthetic
+integration and the reviewed baseline using the same installed dependencies and
+environment:
+
+- reviewed baseline: 7,936 tests, 7,864 passes, 57 failures, 15 skips;
+- corrected integration: 7,955 tests, 7,883 passes, 57 failures, 15 skips.
+
+The integration adds 19 passing tests and does not increase the failure count.
+The 57 failures reproduce on the baseline in the same historical release-test
+families, including Order quote/FORCE, Order zero-direct worker and earlier
+sealed-prefix verifiers. None of the ten code-only drafts changes those release
+files or workflows. This does not convert the pre-existing full-suite failures
+into passes; it demonstrates that they are not regressions introduced by the
+reviewed fixes. The directly affected 254-test set and each completed exact-head
+CI run remain the positive verification for this patch series.
+
 The conflict means #814 and #820 should not be merged independently without
 rebasing the later PR and retaining both checkout race test groups. It does not
 indicate a runtime incompatibility.
+
+## Read-only live acceptance follow-up
+
+After the source review, the public Production site was inspected at phone
+width without submitting forms or changing state. The homepage, Browse,
+listing detail, Commission Room, empty Blog state, maker map, Support and a
+maker profile all rendered without horizontal overflow, console-visible page
+failure, missing primary controls or an accessibility-tree loss of their core
+actions. The mobile listing gallery retained its portrait treatment, the map
+exposed both maker markers and zoom controls, and the Commission and Support
+flows kept meaningful headings and field labels.
+
+One pre-existing location-presentation inconsistency was reproduced outside
+the reviewed recent-work range: Custom-DJ is visibly labeled `Austin, TX`, but
+its listing's linked “Ships from” value, its maker-page “More from” section and
+the resulting catalog route all target `Cedar Park, TX`. The code combines the
+seller's entered city label with a coordinate-derived child-metro link. This is
+not evidence of an RLS or privacy regression, and changing the location model
+on inference could misstate the maker's actual ship-from locality. Keep it as a
+data/taxonomy cleanup: reconcile the seller's displayed city with the assigned
+metro, or make the link text explicitly name the browse destination.
 
 ## Deliberately not expanded into code
 
