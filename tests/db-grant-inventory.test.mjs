@@ -4567,6 +4567,7 @@ describe("database grant inventory guardrails", () => {
     );
     const userClerkLifecycleFunctionNames = [
       "grainline_user_clerk_lifecycle_enqueue",
+      "grainline_user_clerk_lifecycle_unban_convergence_enqueue",
       "grainline_user_clerk_lifecycle_repair_enqueue",
       "grainline_user_clerk_lifecycle_claim",
       "grainline_user_clerk_lifecycle_complete",

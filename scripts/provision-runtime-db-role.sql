@@ -5676,7 +5676,8 @@ WITH user_staff_ban_runtime(function_signature) AS (
   VALUES
     ('public."grainline_user_staff_ban_apply"(text, text, timestamp without time zone, text)'),
     ('public."grainline_user_staff_unban_apply"(text, text, timestamp without time zone)'),
-    ('public."grainline_user_clerk_lifecycle_enqueue"(text, text, text, boolean)')
+    ('public."grainline_user_clerk_lifecycle_enqueue"(text, text, text, boolean)'),
+    ('public."grainline_user_clerk_lifecycle_unban_convergence_enqueue"(text, text)')
 )
 SELECT format(
   'REVOKE ALL ON FUNCTION %s FROM PUBLIC, %I',
@@ -5691,7 +5692,8 @@ WITH user_staff_ban_runtime(function_signature) AS (
   VALUES
     ('public."grainline_user_staff_ban_apply"(text, text, timestamp without time zone, text)'),
     ('public."grainline_user_staff_unban_apply"(text, text, timestamp without time zone)'),
-    ('public."grainline_user_clerk_lifecycle_enqueue"(text, text, text, boolean)')
+    ('public."grainline_user_clerk_lifecycle_enqueue"(text, text, text, boolean)'),
+    ('public."grainline_user_clerk_lifecycle_unban_convergence_enqueue"(text, text)')
 )
 SELECT format(
   'GRANT EXECUTE ON FUNCTION %s TO %I',

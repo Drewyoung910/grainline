@@ -134,6 +134,16 @@ test(
               'EXECUTE'
             ) AS staff_enqueue,
             pg_catalog.has_function_privilege(
+              $1,
+              'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)',
+              'EXECUTE'
+            ) AS runtime_unban_convergence,
+            pg_catalog.has_function_privilege(
+              $2,
+              'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)',
+              'EXECUTE'
+            ) AS staff_unban_convergence,
+            pg_catalog.has_function_privilege(
               $1, 'public.grainline_user_clerk_lifecycle_claim(text)', 'EXECUTE'
             ) AS runtime_claim,
             pg_catalog.has_function_privilege(
@@ -166,6 +176,8 @@ test(
         staff_table: false,
         runtime_enqueue: true,
         staff_enqueue: false,
+        runtime_unban_convergence: true,
+        staff_unban_convergence: false,
         runtime_claim: false,
         staff_claim: true,
         runtime_complete: false,
@@ -408,6 +420,45 @@ test(
         [targetId, undoClaim.rows[0].desiredGeneration, undoClaim.rows[0].claimToken],
       );
       assert.equal(undoCompleted.rows[0].result, "completed");
+      const convergenceEnqueue = await runtime.query(
+        `SELECT public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(
+           $1, $2
+         ) AS generation`,
+        [undoAdminId, targetId],
+      );
+      assert.equal(convergenceEnqueue.rows[0].generation, "3");
+      const convergenceSource = await owner.query(
+        `SELECT action, metadata
+           FROM public."AdminAuditLog"
+          WHERE "targetId" = $1
+            AND action = 'UNBAN_USER_CLERK_SYNC_REQUESTED'
+          ORDER BY "createdAt" DESC, id DESC
+          LIMIT 1`,
+        [targetId],
+      );
+      assert.equal(convergenceSource.rows[0].action, "UNBAN_USER_CLERK_SYNC_REQUESTED");
+      assert.deepEqual(convergenceSource.rows[0].metadata, {
+        actorKind: "staff",
+        desiredBanned: false,
+        idempotentConvergence: true,
+      });
+      const convergenceClaim = await staff.query(
+        "SELECT * FROM public.grainline_user_clerk_lifecycle_claim($1)",
+        [targetId],
+      );
+      assert.equal(convergenceClaim.rows[0].action, "process");
+      assert.equal(convergenceClaim.rows[0].desiredBanned, false);
+      const convergenceCompleted = await staff.query(
+        `SELECT public.grainline_user_clerk_lifecycle_complete(
+           $1, $2, $3::uuid
+         ) AS result`,
+        [
+          targetId,
+          convergenceClaim.rows[0].desiredGeneration,
+          convergenceClaim.rows[0].claimToken,
+        ],
+      );
+      assert.equal(convergenceCompleted.rows[0].result, "completed");
       const health = await staff.query(
         `SELECT * FROM public.grainline_user_clerk_lifecycle_health(
            (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '1 hour'

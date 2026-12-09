@@ -15,6 +15,9 @@ BEGIN
           'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)'
         ) IS NOT NULL
      OR pg_catalog.to_regprocedure(
+          'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)'
+        ) IS NOT NULL
+     OR pg_catalog.to_regprocedure(
           'public.grainline_user_clerk_lifecycle_health(timestamp without time zone)'
         ) IS NOT NULL
      OR pg_catalog.to_regprocedure(
@@ -181,7 +184,13 @@ BEGIN
               AND original_ban."targetType" = 'USER'
               AND original_ban."targetId" = p_target_id
               AND original_ban.undone = true
+           )
          )
+       OR (
+         NOT p_desired_banned
+         AND audit.action = 'UNBAN_USER_CLERK_SYNC_REQUESTED'
+         AND audit.metadata->>'idempotentConvergence' = 'true'
+         AND audit.metadata->'desiredBanned' = 'false'::jsonb
        )
      )
    FOR SHARE OF audit;
@@ -219,6 +228,94 @@ BEGIN
   RETURN result_generation;
 END
 $grainline_user_clerk_lifecycle_enqueue$;
+
+-- An idempotent staff unban still has to converge Clerk, but it has no honest
+-- UNBAN_USER state-transition row to reuse as the durable source. Create a
+-- purpose-specific request record and enqueue it atomically instead of
+-- weakening the general audit authority or inventing previous ban state.
+CREATE FUNCTION public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(
+  p_actor_id text,
+  p_target_id text
+)
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+PARALLEL UNSAFE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $grainline_user_clerk_lifecycle_unban_convergence_enqueue$
+DECLARE
+  session_actor_id text;
+  request_audit_id text := pg_catalog.gen_random_uuid()::text;
+  result_generation bigint;
+  now_utc timestamp(3) without time zone;
+BEGIN
+  IF SESSION_USER <> 'grainline_app_runtime' THEN
+    RAISE EXCEPTION 'User Clerk lifecycle unban convergence requires ordinary runtime'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_actor_id IS NULL OR p_actor_id !~ '^[A-Za-z0-9._:-]{1,191}$'
+     OR p_target_id IS NULL OR p_target_id !~ '^[A-Za-z0-9._:-]{1,191}$'
+     OR p_actor_id = p_target_id THEN
+    RAISE EXCEPTION 'User Clerk lifecycle unban convergence input is invalid'
+      USING ERRCODE = '22023';
+  END IF;
+  session_actor_id := NULLIF(
+    pg_catalog.current_setting('app.user_id', true),
+    ''
+  );
+  IF session_actor_id IS DISTINCT FROM p_actor_id THEN
+    RAISE EXCEPTION 'User Clerk lifecycle unban convergence actor context is invalid'
+      USING ERRCODE = '42501';
+  END IF;
+  PERFORM 1 FROM public."User" AS actor
+   WHERE actor.id = p_actor_id
+     AND actor.role::text = 'ADMIN'
+     AND actor.banned = false
+     AND actor."deletedAt" IS NULL
+   FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'User Clerk lifecycle unban convergence actor is not authorized'
+      USING ERRCODE = '42501';
+  END IF;
+  PERFORM 1 FROM public."User" AS target
+   WHERE target.id = p_target_id
+     AND target.banned = false
+     AND target."deletedAt" IS NULL
+   FOR UPDATE OF target;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'User Clerk lifecycle unban convergence target is invalid'
+      USING ERRCODE = '40001';
+  END IF;
+
+  now_utc := pg_catalog.clock_timestamp() AT TIME ZONE 'UTC';
+  INSERT INTO public."AdminAuditLog" (
+    id, "adminId", action, "targetType", "targetId", metadata,
+    undone, "createdAt"
+  ) VALUES (
+    request_audit_id,
+    p_actor_id,
+    'UNBAN_USER_CLERK_SYNC_REQUESTED',
+    'USER',
+    p_target_id,
+    pg_catalog.jsonb_build_object(
+      'actorKind', 'staff',
+      'idempotentConvergence', true,
+      'desiredBanned', false
+    ),
+    false,
+    now_utc
+  );
+
+  SELECT public.grainline_user_clerk_lifecycle_enqueue(
+    p_actor_id,
+    p_target_id,
+    request_audit_id,
+    false
+  ) INTO result_generation;
+  RETURN result_generation;
+END
+$grainline_user_clerk_lifecycle_unban_convergence_enqueue$;
 
 -- Move predecessor BAN_USER repair onto the same generation fence as new
 -- writes. Lock the source audit before the target so an undo either wins first
@@ -582,7 +679,8 @@ END
 $grainline_user_clerk_lifecycle_health$;
 
 REVOKE ALL ON FUNCTION
-  public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean)
+  public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean),
+  public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text, text)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 REVOKE ALL ON FUNCTION
   public.grainline_user_clerk_lifecycle_repair_enqueue(text, text),
@@ -593,7 +691,8 @@ REVOKE ALL ON FUNCTION
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
 GRANT EXECUTE ON FUNCTION
-  public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean)
+  public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean),
+  public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text, text)
   TO grainline_app_runtime;
 GRANT EXECUTE ON FUNCTION
   public.grainline_user_clerk_lifecycle_repair_enqueue(text, text),
@@ -628,6 +727,7 @@ BEGIN
 
   FOREACH expected IN ARRAY ARRAY[
     'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)'::pg_catalog.regprocedure,
+    'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)'::pg_catalog.regprocedure,
     'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)'::pg_catalog.regprocedure,
     'public.grainline_user_clerk_lifecycle_claim(text)'::pg_catalog.regprocedure,
     'public.grainline_user_clerk_lifecycle_complete(text,bigint,uuid)'::pg_catalog.regprocedure,
@@ -655,6 +755,16 @@ BEGIN
      OR pg_catalog.has_function_privilege(
        'grainline_staff_read_runtime',
        'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)',
+       'EXECUTE'
+     )
+     OR NOT pg_catalog.has_function_privilege(
+       'grainline_app_runtime',
+       'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)',
+       'EXECUTE'
+     )
+     OR pg_catalog.has_function_privilege(
+       'grainline_staff_read_runtime',
+       'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)',
        'EXECUTE'
      )
      OR pg_catalog.has_function_privilege(
