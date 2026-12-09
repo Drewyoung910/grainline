@@ -33,6 +33,15 @@ describe("cart add mutation", () => {
       projectCartListingStock(3, firstOption.projected, secondOption.addable).exceedsAvailable,
       false,
     );
+
+    // Updating one option replaces its old quantity while the other option
+    // lines remain part of the same listing-wide pool.
+    const updatedOption = projectCartListingStock(3, 2 - 1, 3);
+    assert.deepEqual(updatedOption, {
+      projected: 4,
+      addable: 2,
+      exceedsAvailable: true,
+    });
   });
 
   it("creates a new line without running either update path", async () => {

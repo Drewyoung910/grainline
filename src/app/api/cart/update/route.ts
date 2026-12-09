@@ -19,6 +19,7 @@ import {
   lockOwnerCart,
   lockOwnerCartItem,
   ownerCartByUserId,
+  ownerCartItemListingQuantityStats,
   ownerCartItemQuantityStats,
   ownerCartItemsByListing,
   updateOwnerCartItemQuantity,
@@ -27,6 +28,7 @@ import {
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
 import { sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
 import { sellerListingTransactionSource } from "@/lib/sellerTransactionAccess";
+import { projectCartListingStock } from "@/lib/cartAddMutation";
 
 const CartUpdateSchema = z.object({
   cartItemId: z.string().min(1).optional(),
@@ -104,6 +106,7 @@ export async function POST(req: Request) {
 
     let livePriceCents = item.priceCents;
     let livePriceVersion = item.priceVersion;
+    let availableListingStock: number | null = null;
 
     if (quantity > 0) {
       const listing = await sellerListingTransactionSource(me.id, item.listingId);
@@ -145,16 +148,8 @@ export async function POST(req: Request) {
           { status: HTTP_STATUS.BAD_REQUEST },
         );
       }
-      if (listing.listingType === "IN_STOCK" && quantity > (listing.stockQuantity ?? 0)) {
-        const available = listing.stockQuantity ?? 0;
-        return privateJson(
-          {
-            error: available > 0
-              ? `Only ${available} available.`
-              : "This piece is held in a checkout right now. It may come back if that checkout doesn't finish.",
-          },
-          { status: HTTP_STATUS.BAD_REQUEST },
-        );
+      if (listing.listingType === "IN_STOCK") {
+        availableListingStock = listing.stockQuantity ?? 0;
       }
       const variantResolution = resolveListingVariantSelection(listing.variantGroups, item.selectedVariantOptionIds ?? []);
       if (!variantResolution.ok) {
@@ -184,6 +179,30 @@ export async function POST(req: Request) {
       if (quantity === 0) {
         await deleteOwnerCartItem(me.id, lockedItem.cartId, lockedItem.id, tx);
         return { ok: true as const };
+      }
+
+      if (availableListingStock !== null) {
+        const listingQuantityStats = await ownerCartItemListingQuantityStats(
+          me.id,
+          cart.id,
+          item.listingId,
+          tx,
+        );
+        const listingInCart = listingQuantityStats._sum.quantity ?? 0;
+        const listingStock = projectCartListingStock(
+          availableListingStock,
+          Math.max(0, listingInCart - lockedItem.quantity),
+          quantity,
+        );
+        if (listingStock.exceedsAvailable) {
+          return {
+            ok: false as const,
+            error: availableListingStock > 0
+              ? `Only ${availableListingStock} available across all options of this piece.`
+              : "This piece is held in a checkout right now. It may come back if that checkout doesn't finish.",
+            status: HTTP_STATUS.BAD_REQUEST,
+          };
+        }
       }
 
       const cartStats = await ownerCartItemQuantityStats(me.id, cart.id, tx);
