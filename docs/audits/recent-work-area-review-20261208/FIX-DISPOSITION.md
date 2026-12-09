@@ -29,6 +29,27 @@ source-contract assertions; those guards were corrected and passed locally at
 the exact heads above. Their replacement CI runs were still pending when this
 record was written.
 
+## Combined integration verification
+
+The ten code-only drafts (#813-#822, excluding migration-bearing #811) were
+synthetically merged over current `origin/main` in the order shown in the table
+above. Nine merged automatically. #814 and #820 add independent cases at the
+same insertion point in `tests/checkout-client-races.test.mjs`, producing one
+test-only conflict; their runtime files do not overlap. Keeping both test
+blocks resolves it without changing either implementation.
+
+On the resolved combined tree:
+
+- all 24 directly affected test files passed: 254 tests, 0 failures;
+- `npx tsc --noEmit --incremental false` passed;
+- ESLint reported no errors (one pre-existing cart hook dependency warning and
+  one ignored-script warning);
+- `git diff --check` passed.
+
+The conflict means #814 and #820 should not be merged independently without
+rebasing the later PR and retaining both checkout race test groups. It does not
+indicate a runtime incompatibility.
+
 ## Deliberately not expanded into code
 
 ### RW-09: unavailable-listing review fan-out
