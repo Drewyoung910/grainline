@@ -100,10 +100,8 @@ describe("Order ban review authority", () => {
     const unbanFunction = ban.slice(ban.indexOf("export async function unbanUser"));
     assert.match(
       unbanFunction,
-      /const target = await requireBanReviewTarget\(adminId, userId, 'unban'\)[\s\S]*if \(!target\.banned\) \{[\s\S]*await convergeAlreadyUnbannedClerkTarget\([\s\S]*return \{ sellerRestoreWarning: null \}[\s\S]*mintBanReviewCapability\(/u,
+      /const target = await requireBanReviewTarget\(adminId, userId, 'unban'\)[\s\S]*if \(!target\.banned\) \{[\s\S]*appendAdminAuditLog\(tx, \{[\s\S]*action: 'UNBAN_USER'[\s\S]*idempotentConvergence: true[\s\S]*enqueueUserClerkLifecycleSync\(tx, \{[\s\S]*sourceAuditLogId: convergenceAuditLog\.id[\s\S]*desiredBanned: false[\s\S]*processUserClerkLifecycleSyncBatch\(\{[\s\S]*targetUserId: userId[\s\S]*requireImmediateClerkLifecycleConvergence\([\s\S]*return \{ sellerRestoreWarning: null \}[\s\S]*mintBanReviewCapability\(/u,
     );
-    assert.match(ban, /idempotentConvergence: true/u);
-    assert.match(ban, /originalActionId: clerkSync\.unbanAuditLogId/u);
   });
 
   it("converges an already-banned account without replaying the local ban transaction", () => {
@@ -115,8 +113,10 @@ describe("Order ban review authority", () => {
       banFunction,
       /const reviewedTarget = await requireBanReviewTarget\(adminId, userId, 'ban'\)[\s\S]*if \(reviewedTarget\.banned\) \{[\s\S]*convergeAlreadyBannedExternalSideEffects\([\s\S]*return[\s\S]*mintBanReviewCapability\(/u,
     );
-    assert.match(ban, /repairBanUserExternalSideEffects\(\{/u);
-    assert.match(ban, /metadata\.appliedBannedAt === bannedAt\?\.toISOString\(\)/u);
+    assert.match(ban, /metadata\.externalSyncVersion === 1[\s\S]*metadata\.appliedBannedAt === bannedAt\?\.toISOString\(\)/u);
+    assert.match(ban, /sourceAuditLogId: matchingBanLog\.id[\s\S]*desiredBanned: true/u);
+    assert.match(ban, /processUserClerkLifecycleSyncBatch\(\{[\s\S]*targetUserId: userId/u);
+    assert.doesNotMatch(ban, /repairBanUserExternalSideEffects\(/u);
     assert.match(banFunction, /userStaffBanApply\(tx, \{/u);
     assert.match(banFunction, /capabilityId: userBanCapability/u);
     assert.match(userStaffSql, /target_banned[\s\S]*RAISE EXCEPTION 'User ban state changed'/u);
