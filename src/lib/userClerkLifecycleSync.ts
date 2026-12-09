@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/nextjs";
+import { isClerkAPIResponseError } from "@clerk/nextjs/errors";
 import { Prisma } from "@prisma/client";
 import { banClerkUserAndRevokeSessions, unbanClerkUser } from "@/lib/clerkUserLifecycle";
 import { sanitizeEmailOutboxError } from "@/lib/emailOutboxSanitize";
@@ -25,6 +26,21 @@ export type UserClerkLifecycleClaimResult =
 
 function validId(value: unknown): value is string {
   return typeof value === "string" && USER_ID_PATTERN.test(value);
+}
+
+export function isDefinitiveUserClerkLifecycleProviderRejection(
+  error: unknown,
+) {
+  if (!isClerkAPIResponseError(error)
+    || typeof error !== "object"
+    || error === null
+    || !("status" in error)
+    || typeof error.status !== "number") {
+    return false;
+  }
+  return error.status >= 400
+    && error.status < 500
+    && error.status !== 408;
 }
 
 export async function enqueueUserClerkLifecycleSync(
@@ -232,6 +248,8 @@ export async function processUserClerkLifecycleSyncBatch(
       if (completion === "completed") completed += 1;
       else superseded += 1;
     } catch (error) {
+      const definitiveRejection =
+        isDefinitiveUserClerkLifecycleProviderRejection(error);
       Sentry.captureException(error, {
         tags: { source: "user_clerk_lifecycle_sync" },
         extra: {
@@ -240,8 +258,19 @@ export async function processUserClerkLifecycleSyncBatch(
           desiredGeneration: claim.desiredGeneration.toString(),
           sourceAuditLogId: claim.sourceAuditLogId,
           attemptCount: claim.attemptCount,
+          claimHeldForReview: !definitiveRejection,
         },
       });
+      // A network error, provider 5xx or database completion error is
+      // ambiguous: the Clerk mutation may still land after this invocation
+      // returns. Keep the exact claim held so an opposing generation cannot
+      // run until an operator proves the original invocation dead. A Clerk
+      // 4xx is a completed rejection and may safely use bounded retry.
+      if (!definitiveRejection) {
+        failed += 1;
+        idleAction = "unavailable";
+        break;
+      }
       const failure = await failUserClerkLifecycleSync(claim, error);
       if (failure === "superseded") superseded += 1;
       else failed += 1;

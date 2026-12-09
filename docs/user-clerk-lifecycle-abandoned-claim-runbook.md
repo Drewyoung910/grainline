@@ -6,10 +6,11 @@ query, claim release, provider call, deployment or migration.
 ## Why claim age is not a lease
 
 `UserClerkLifecycleSync` deliberately never steals an active claim merely
-because its clock is old. The previous Clerk request may still finish after a
-replacement request and restore the obsolete ban state. The hourly ops-health
-check reports claims older than one hour, but the count is an alert rather than
-permission to retry.
+because its clock is old. It also retains the claim after a network failure,
+provider 5xx or database completion failure because the previous Clerk request
+may still finish after a replacement request and restore the obsolete ban
+state. The hourly ops-health check reports claims older than one hour, but the
+count is an alert rather than permission to retry.
 
 ## Required evidence before release
 

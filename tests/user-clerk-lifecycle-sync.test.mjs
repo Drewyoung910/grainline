@@ -61,6 +61,8 @@ test("Clerk lifecycle sync is private, generation-fenced, and uses one worker", 
   assert.match(worker, /unbanClerkUser\(claim\.clerkId\)/u);
   assert.match(worker, /completeUserClerkLifecycleSync\(claim\)/u);
   assert.match(worker, /failUserClerkLifecycleSync\(claim, error\)/u);
+  assert.match(worker, /isDefinitiveUserClerkLifecycleProviderRejection/u);
+  assert.match(worker, /claimHeldForReview: !definitiveRejection/u);
   assert.match(ban, /enqueueUserClerkLifecycleSync/u);
   assert.match(ban, /processUserClerkLifecycleSyncBatch/u);
   assert.match(audit, /enqueueUserClerkLifecycleSync/u);

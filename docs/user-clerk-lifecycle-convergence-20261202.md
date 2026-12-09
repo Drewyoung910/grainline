@@ -50,10 +50,12 @@ request completed and restore the obsolete state. A newer desired generation
 waits for the active call; when the old token completes, the newer generation
 becomes immediately claimable and is applied last.
 
-Normal provider failures release the token with bounded backoff. A process that
-disappears while it owns a token leaves an explicit unavailable claim. That is
-a visible repair condition, not an automatic concurrent retry. Activation must
-add alerting and a controlled repair procedure that first proves the original
+A definite Clerk 4xx rejection releases the token with bounded backoff. A
+network failure, provider 5xx, database completion failure, or process that
+disappears while it owns a token leaves an explicit unavailable claim: the
+provider mutation may still finish after the worker returns. That is a visible
+repair condition, not an automatic concurrent retry. Activation must add
+alerting and a controlled repair procedure that first proves the original
 worker is gone before releasing or reconciling the claim.
 
 ## Source Evidence
@@ -64,7 +66,10 @@ Focused PGlite behavior proof covers:
 - ban generation claimed before a later unban generation;
 - the newer generation waiting while the old claim is active;
 - superseded completion releasing the newer desired state;
-- bounded failure, retry with a new token and final desired/applied equality;
+- definite rejection, bounded retry with a new token and final desired/applied
+  equality;
+- ambiguous failure retaining the exact claim and blocking an opposing
+  generation;
 - rejection of stale completion tokens; and
 - refusal to steal an elapsed claim, followed by explicit token-bound release.
 
