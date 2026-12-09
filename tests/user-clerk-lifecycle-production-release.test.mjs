@@ -22,6 +22,59 @@ const job = workflow.jobs.apply;
 const steps = job.steps;
 const named = (name) => steps.find((step) => step.name === name);
 const index = (name) => steps.findIndex((step) => step.name === name);
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const requiredWorkflowPaths = [
+  "ci",
+  "account-deletion-worker-bootstrap-proof",
+  "conversation-message-force-proof",
+  "notification-rls-ephemeral-proof",
+  "order-staff-bootstrap-proof",
+  "order-paid-repair-lock-proof",
+  "order-account-deletion-concurrency-proof",
+].map((name) => `.github/workflows/${name}.yml`);
+const reviewedSha = "a".repeat(40);
+const reviewedRun = {
+  id: 12,
+  path: requiredWorkflowPaths[0],
+  head_sha: reviewedSha,
+  head_branch: "main",
+  event: "push",
+  status: "completed",
+  conclusion: "success",
+};
+
+function bindingFixture({
+  branchSha = reviewedSha,
+  ci = {},
+  runs,
+  value = "12",
+  inputSha = reviewedSha,
+} = {}) {
+  const exactRuns = requiredWorkflowPaths.map((workflowPath, offset) => ({
+    ...reviewedRun,
+    id: reviewedRun.id + offset,
+    path: workflowPath,
+  }));
+  return [
+    {
+      rest: {
+        repos: {
+          getBranch: async () => ({ data: { commit: { sha: branchSha } } }),
+        },
+        actions: {
+          getWorkflowRun: async () => ({ data: { ...reviewedRun, ...ci } }),
+          listWorkflowRunsForRepo: Symbol("listWorkflowRunsForRepo"),
+        },
+      },
+      paginate: async () => runs ?? exactRuns,
+    },
+    { sha: reviewedSha, repo: { owner: "Drewyoung910", repo: "grainline" } },
+    { env: {
+      REVIEWED_RELEASE_COMMIT: inputSha,
+      REVIEWED_MAIN_CI_RUN_ID: value,
+    } },
+  ];
+}
 
 test("source and pending scope are exact and keep unrelated candidates pending", () => {
   assert.equal(source.functions.length, 6);
@@ -184,6 +237,45 @@ test("workflow is manual, exact-main, Production-bound and action-pinned", () =>
   }
   assert.equal(steps[0].with["persist-credentials"], false);
   assert.equal(named("Retain sanitized release evidence").if, "always()");
+});
+
+test("workflow binding executes only for exact successful main evidence", async () => {
+  const binding = new AsyncFunction(
+    "github",
+    "context",
+    "process",
+    named("Bind release to exact main and every exact-main push workflow").with.script,
+  );
+  await binding(...bindingFixture());
+  for (const options of [
+    { branchSha: "b".repeat(40) },
+    { ci: { head_sha: "b".repeat(40) } },
+    { ci: { head_branch: "other" } },
+    { ci: { event: "pull_request" } },
+    { ci: { path: ".github/workflows/other.yml" } },
+    { ci: { status: "in_progress" } },
+    { ci: { conclusion: "failure" } },
+    { value: "9007199254740992" },
+    { value: "012" },
+    { inputSha: "bad" },
+  ]) await assert.rejects(binding(...bindingFixture(options)));
+
+  const exactRuns = requiredWorkflowPaths.map((workflowPath, offset) => ({
+    ...reviewedRun,
+    id: reviewedRun.id + offset,
+    path: workflowPath,
+  }));
+  for (const missing of requiredWorkflowPaths) {
+    await assert.rejects(binding(...bindingFixture({
+      runs: exactRuns.filter((item) => item.path !== missing),
+    })));
+  }
+  await assert.rejects(binding(...bindingFixture({
+    runs: [...exactRuns, { ...exactRuns[1], id: 99, conclusion: "failure" }],
+  })));
+  await binding(...bindingFixture({
+    runs: [{ ...exactRuns[1], id: 1, conclusion: "failure" }, ...exactRuns],
+  }));
 });
 
 test("workflow changes only the sealed target through restart-safe psql and resolve", () => {
