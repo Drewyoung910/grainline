@@ -1,8 +1,10 @@
 # User Clerk Lifecycle Convergence
 
 Date: 2026-12-02
-Status: source preparation only; migration, application conversion, worker
-schedule, deployment and Production execution remain separate gates.
+Status: source preparation merged on `main` through
+`7d18d654c3792e51c6b6a27d929c5ae7ea9b721d`; Production migration application,
+application conversion, worker schedule, deployment and Production execution
+remain separate gates.
 
 ## Problem
 
@@ -30,11 +32,11 @@ The ordinary runtime can only enqueue a state that matches the locked current
 audit record. The isolated staff runtime can only claim and finalize through
 the fixed functions.
 
-`src/lib/userClerkLifecycleSync.ts` prepares the dormant worker adapter. It
+`src/lib/userClerkLifecycleSync.ts` contains the dormant worker adapter. It
 claims one generation, calls the existing Clerk ban plus session-revocation or
 unban operation, then completes or fails that exact token. It is deliberately
-not imported by the current ban route or cron, so merging this preparation does
-not require an unapplied migration and does not change live behavior.
+not imported by the current ban route or cron. The merged source does not by
+itself require the unapplied migration and does not change live behavior.
 
 ## Ordering Invariant
 
@@ -68,7 +70,7 @@ targeted lint and TypeScript checking remain required on the exact commit.
 
 ## Remaining Activation Sequence
 
-1. Review and merge the dormant source preparation with exact-head CI green.
+1. **Complete:** the dormant source preparation merged with exact-head CI green.
 2. Under separate Production migration authorization, apply the migration and
    prove the exact policyless FORCE/table/function grant posture.
 3. Convert staff ban and unban workflows so their committed database and audit
