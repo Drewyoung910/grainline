@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import pg from "pg";
+import {
+  assertUserClerkLifecycleCatalog,
+  readUserClerkLifecycleCatalog,
+  reviewedUserClerkLifecycleSource,
+} from "../scripts/user-clerk-lifecycle-production-inspect.mjs";
 
 const databaseUrl =
   process.env.USER_CLERK_LIFECYCLE_REAL_ROLE_PROOF_DATABASE_URL;
@@ -69,6 +74,13 @@ test(
         ).rows[0],
         { actor: "ci", login: "ci", database: "grainline_ci" },
       );
+
+      const reviewedSource = reviewedUserClerkLifecycleSource();
+      const installedCatalog = await readUserClerkLifecycleCatalog(
+        owner,
+        reviewedSource,
+      );
+      assertUserClerkLifecycleCatalog(installedCatalog, reviewedSource, "ci");
 
       // Earlier full-chain proofs may temporarily credential either disposable
       // login. Credential presence is not an authority property; this proof

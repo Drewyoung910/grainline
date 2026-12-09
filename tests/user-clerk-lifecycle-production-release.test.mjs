@@ -1,0 +1,328 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import yaml from "js-yaml";
+import {
+  USER_CLERK_LIFECYCLE_EARLIER_PENDING,
+  USER_CLERK_LIFECYCLE_MIGRATION,
+  USER_CLERK_LIFECYCLE_MIGRATION_SHA256,
+  assertUserClerkLifecycleCatalog,
+  classifyUserClerkLifecycleState,
+  reviewedUserClerkLifecycleSource,
+  userClerkLifecycleExpectedPending,
+} from "../scripts/user-clerk-lifecycle-production-inspect.mjs";
+
+const source = reviewedUserClerkLifecycleSource();
+const workflowSource = readFileSync(
+  ".github/workflows/user-clerk-lifecycle-preparation-production.yml",
+  "utf8",
+);
+const workflow = yaml.load(workflowSource, { schema: yaml.JSON_SCHEMA });
+const job = workflow.jobs.apply;
+const steps = job.steps;
+const named = (name) => steps.find((step) => step.name === name);
+const index = (name) => steps.findIndex((step) => step.name === name);
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const requiredWorkflowPaths = [
+  "ci",
+  "account-deletion-worker-bootstrap-proof",
+  "conversation-message-force-proof",
+  "notification-rls-ephemeral-proof",
+  "order-staff-bootstrap-proof",
+  "order-paid-repair-lock-proof",
+  "order-account-deletion-concurrency-proof",
+].map((name) => `.github/workflows/${name}.yml`);
+const reviewedSha = "a".repeat(40);
+const reviewedRun = {
+  id: 12,
+  path: requiredWorkflowPaths[0],
+  head_sha: reviewedSha,
+  head_branch: "main",
+  event: "push",
+  status: "completed",
+  conclusion: "success",
+};
+
+function bindingFixture({
+  branchSha = reviewedSha,
+  ci = {},
+  runs,
+  value = "12",
+  inputSha = reviewedSha,
+} = {}) {
+  const exactRuns = requiredWorkflowPaths.map((workflowPath, offset) => ({
+    ...reviewedRun,
+    id: reviewedRun.id + offset,
+    path: workflowPath,
+  }));
+  return [
+    {
+      rest: {
+        repos: {
+          getBranch: async () => ({ data: { commit: { sha: branchSha } } }),
+        },
+        actions: {
+          getWorkflowRun: async () => ({ data: { ...reviewedRun, ...ci } }),
+          listWorkflowRunsForRepo: Symbol("listWorkflowRunsForRepo"),
+        },
+      },
+      paginate: async () => runs ?? exactRuns,
+    },
+    { sha: reviewedSha, repo: { owner: "Drewyoung910", repo: "grainline" } },
+    { env: {
+      REVIEWED_RELEASE_COMMIT: inputSha,
+      REVIEWED_MAIN_CI_RUN_ID: value,
+    } },
+  ];
+}
+
+test("source and pending scope are exact and keep unrelated candidates pending", () => {
+  assert.equal(source.functions.length, 6);
+  assert.deepEqual(userClerkLifecycleExpectedPending("pending"), [
+    ...USER_CLERK_LIFECYCLE_EARLIER_PENDING,
+    USER_CLERK_LIFECYCLE_MIGRATION,
+  ]);
+  assert.deepEqual(
+    userClerkLifecycleExpectedPending("applied_unrecorded"),
+    userClerkLifecycleExpectedPending("pending"),
+  );
+  assert.deepEqual(
+    userClerkLifecycleExpectedPending("applied"),
+    USER_CLERK_LIFECYCLE_EARLIER_PENDING,
+  );
+});
+
+test("restart state accepts only absent, exact unrecorded, or exact zero-step ledger", () => {
+  assert.equal(classifyUserClerkLifecycleState({ ledgerRows: [], catalogPresent: false }), "pending");
+  assert.equal(classifyUserClerkLifecycleState({ ledgerRows: [], catalogPresent: true }), "applied_unrecorded");
+  const applied = {
+    migration_name: USER_CLERK_LIFECYCLE_MIGRATION,
+    checksum: USER_CLERK_LIFECYCLE_MIGRATION_SHA256,
+    finished_at: new Date("2026-12-09T00:00:00Z"),
+    rolled_back_at: null,
+    applied_steps_count: 0,
+  };
+  assert.equal(
+    classifyUserClerkLifecycleState({ ledgerRows: [applied], catalogPresent: true }),
+    "applied",
+  );
+  for (const patch of [
+    { checksum: "0".repeat(64) },
+    { finished_at: null },
+    { rolled_back_at: new Date() },
+    { applied_steps_count: 1 },
+  ]) {
+    assert.throws(() => classifyUserClerkLifecycleState({
+      ledgerRows: [{ ...applied, ...patch }],
+      catalogPresent: true,
+    }));
+  }
+  assert.throws(() => classifyUserClerkLifecycleState({
+    ledgerRows: [applied],
+    catalogPresent: false,
+  }));
+  assert.throws(() => classifyUserClerkLifecycleState({
+    ledgerRows: [applied, applied],
+    catalogPresent: true,
+  }));
+});
+
+function exactCatalog() {
+  return {
+    table: {
+      owner: "neondb_owner",
+      relkind: "r",
+      rlsEnabled: true,
+      rlsForced: true,
+      policyCount: 0,
+      triggerCount: 0,
+      invalidAclCount: 0,
+      publicSelect: false,
+      publicInsert: false,
+      publicUpdate: false,
+      publicDelete: false,
+      runtimeSelect: false,
+      runtimeInsert: false,
+      runtimeUpdate: false,
+      runtimeDelete: false,
+      staffSelect: false,
+      staffInsert: false,
+      staffUpdate: false,
+      staffDelete: false,
+    },
+    columns: [
+      ["userId", "character varying", "NO", 191],
+      ["desiredBanned", "boolean", "NO", null],
+      ["desiredGeneration", "bigint", "NO", null],
+      ["appliedGeneration", "bigint", "NO", null],
+      ["appliedBanned", "boolean", "YES", null],
+      ["sourceAuditLogId", "character varying", "NO", 191],
+      ["claimGeneration", "bigint", "YES", null],
+      ["claimDesiredBanned", "boolean", "YES", null],
+      ["claimSourceAuditLogId", "character varying", "YES", 191],
+      ["claimToken", "uuid", "YES", null],
+      ["attemptCount", "integer", "NO", null],
+      ["processingStartedAt", "timestamp without time zone", "YES", null],
+      ["nextAttemptAt", "timestamp without time zone", "YES", null],
+      ["appliedAt", "timestamp without time zone", "YES", null],
+      ["lastError", "character varying", "YES", 1000],
+      ["createdAt", "timestamp without time zone", "NO", null],
+      ["updatedAt", "timestamp without time zone", "NO", null],
+    ],
+    constraints: [
+      ["UserClerkLifecycleSync_applied_check", "c"],
+      ["UserClerkLifecycleSync_claim_check", "c"],
+      ["UserClerkLifecycleSync_generation_check", "c"],
+      ["UserClerkLifecycleSync_pkey", "p"],
+      ["UserClerkLifecycleSync_userId_fkey", "f"],
+    ],
+    indexes: [
+      ["UserClerkLifecycleSync_pending_idx", false, false, ["nextAttemptAt", "desiredGeneration", "appliedGeneration"]],
+      ["UserClerkLifecycleSync_pkey", true, true, ["userId"]],
+      ["UserClerkLifecycleSync_processingStartedAt_idx", false, false, ["processingStartedAt"]],
+      ["UserClerkLifecycleSync_sourceAuditLogId_idx", false, false, ["sourceAuditLogId"]],
+    ],
+    functions: source.functions.map((entry) => ({
+      signature: entry.signature,
+      sourceSha256: entry.sourceSha256,
+      owner: "neondb_owner",
+      language: "plpgsql",
+      kind: "f",
+      securityDefiner: true,
+      volatility: entry.volatility,
+      parallelSafety: "u",
+      leakproof: false,
+      config: ["search_path=pg_catalog"],
+      publicExecute: false,
+      runtimeExecute: entry.role === "runtime",
+      staffExecute: entry.role === "staff",
+      invalidAclCount: 0,
+    })),
+  };
+}
+
+test("catalog pins the born-private table and exact role-separated routines", () => {
+  const catalog = exactCatalog();
+  assert.doesNotThrow(() => assertUserClerkLifecycleCatalog(catalog, source));
+  for (const mutate of [
+    (value) => { value.table.rlsForced = false; },
+    (value) => { value.table.runtimeSelect = true; },
+    (value) => { value.columns.pop(); },
+    (value) => { value.indexes[0][3].pop(); },
+    (value) => { value.functions[0].sourceSha256 = "0".repeat(64); },
+    (value) => { value.functions[0].staffExecute = true; },
+    (value) => { value.functions[1].runtimeExecute = true; },
+  ]) {
+    const changed = structuredClone(catalog);
+    mutate(changed);
+    assert.throws(() => assertUserClerkLifecycleCatalog(changed, source));
+  }
+});
+
+test("workflow is manual, exact-main, Production-bound and action-pinned", () => {
+  assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
+  assert.equal(job.environment, "Production");
+  assert.equal(workflow.concurrency.group, "production-database-migrations");
+  assert.equal(workflow.concurrency["cancel-in-progress"], false);
+  assert.deepEqual(workflow.permissions, { actions: "read", contents: "read" });
+  for (const guard of [
+    "github.repository == 'Drewyoung910/grainline'",
+    "github.ref == 'refs/heads/main'",
+    "github.event_name == 'workflow_dispatch'",
+    "github.run_attempt == 1",
+    "inputs.confirmation == 'apply-reviewed-user-clerk-lifecycle-preparation'",
+  ]) assert.ok(job.if.includes(guard));
+  for (const step of steps.filter((step) => step.uses)) {
+    assert.match(step.uses, /@[0-9a-f]{40}$/u);
+  }
+  assert.equal(steps[0].with["persist-credentials"], false);
+  assert.equal(named("Retain sanitized release evidence").if, "always()");
+});
+
+test("workflow binding executes only for exact successful main evidence", async () => {
+  const binding = new AsyncFunction(
+    "github",
+    "context",
+    "process",
+    named("Bind release to exact main and every exact-main push workflow").with.script,
+  );
+  await binding(...bindingFixture());
+  for (const options of [
+    { branchSha: "b".repeat(40) },
+    { ci: { head_sha: "b".repeat(40) } },
+    { ci: { head_branch: "other" } },
+    { ci: { event: "pull_request" } },
+    { ci: { path: ".github/workflows/other.yml" } },
+    { ci: { status: "in_progress" } },
+    { ci: { conclusion: "failure" } },
+    { value: "9007199254740992" },
+    { value: "012" },
+    { inputSha: "bad" },
+  ]) await assert.rejects(binding(...bindingFixture(options)));
+
+  const exactRuns = requiredWorkflowPaths.map((workflowPath, offset) => ({
+    ...reviewedRun,
+    id: reviewedRun.id + offset,
+    path: workflowPath,
+  }));
+  for (const missing of requiredWorkflowPaths) {
+    await assert.rejects(binding(...bindingFixture({
+      runs: exactRuns.filter((item) => item.path !== missing),
+    })));
+  }
+  await assert.rejects(binding(...bindingFixture({
+    runs: [...exactRuns, { ...exactRuns[1], id: 99, conclusion: "failure" }],
+  })));
+  await binding(...bindingFixture({
+    runs: [{ ...exactRuns[1], id: 1, conclusion: "failure" }, ...exactRuns],
+  }));
+
+  const reconfirm = new AsyncFunction(
+    "github",
+    "context",
+    "process",
+    named("Reconfirm exact main at the owner-write boundary").with.script,
+  );
+  const github = {
+    rest: {
+      repos: {
+        getBranch: async () => ({ data: { commit: { sha: reviewedSha } } }),
+      },
+    },
+  };
+  const context = { sha: reviewedSha, repo: { owner: "Drewyoung910", repo: "grainline" } };
+  await reconfirm(github, context, { env: { REVIEWED_RELEASE_COMMIT: reviewedSha } });
+  await assert.rejects(reconfirm(
+    github,
+    context,
+    { env: { REVIEWED_RELEASE_COMMIT: "b".repeat(40) } },
+  ));
+});
+
+test("workflow changes only the sealed target through restart-safe psql and resolve", () => {
+  const verify = named("Verify sealed migration and release tests").run;
+  assert.ok(verify.includes(
+    `${USER_CLERK_LIFECYCLE_MIGRATION_SHA256}  prisma/migrations/${USER_CLERK_LIFECYCLE_MIGRATION}/migration.sql`,
+  ));
+  const apply = named("Apply only the reviewed dormant ledger");
+  const record = named("Record the committed ledger in Prisma migration history");
+  assert.equal(apply.if, "steps.preflight.outputs.state == 'pending'");
+  assert.match(apply.run, /psql "\$DIRECT_URL"/u);
+  assert.match(apply.run, /--single-transaction/u);
+  assert.match(apply.run, /--set=ON_ERROR_STOP=on/u);
+  assert.match(apply.run, new RegExp(`${USER_CLERK_LIFECYCLE_MIGRATION}/migration\\.sql`, "u"));
+  assert.match(record.run, new RegExp(`migrate resolve --applied ${USER_CLERK_LIFECYCLE_MIGRATION}`, "u"));
+  assert.doesNotMatch(workflowSource, /prisma migrate deploy|DROP TABLE|DROP FUNCTION/u);
+  for (const before of [
+    "Bind release to exact main and every exact-main push workflow",
+    "Verify sealed migration and release tests",
+    "Verify owner connection boundary",
+    "Inspect exact restart-safe predecessor",
+    "Require only the four reviewed peers and target pending",
+    "Reconfirm exact main at the owner-write boundary",
+  ]) assert.ok(index(before) < index(apply.name));
+  assert.ok(index(record.name) > index(apply.name));
+  assert.ok(index("Audit installed runtime grants") > index(record.name));
+  assert.ok(index("Verify exact table, function, ledger and pending-peer state")
+    > index("Audit installed runtime grants"));
+});
