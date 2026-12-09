@@ -12,6 +12,7 @@ type Props = {
   orderTotalCents: number;
   refundState: SellerRefundDisplayState;
   alreadyRefundedCents: number | null;
+  providerRefundPending: boolean;
 };
 
 function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
@@ -24,6 +25,7 @@ export default function SellerRefundPanel({
   orderTotalCents,
   refundState,
   alreadyRefundedCents,
+  providerRefundPending,
 }: Props) {
   const router = useRouter();
   const [confirming, setConfirming] = React.useState(false);
@@ -32,6 +34,17 @@ export default function SellerRefundPanel({
   const [result, setResult] = React.useState<{ refundAmountCents: number } | null>(null);
   const refundProcessing = refundState === "PROCESSING" || refundState === "AMBIGUOUS";
   const refundAmbiguous = refundState === "AMBIGUOUS";
+
+  if (providerRefundPending && !result) {
+    return (
+      <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <div className="font-semibold">Refund processing</div>
+        <div className="mt-1">
+          Stripe has not confirmed this refund yet. It is not final, and no additional refund is needed.
+        </div>
+      </div>
+    );
+  }
 
   if (refundProcessing && !result) {
     return (

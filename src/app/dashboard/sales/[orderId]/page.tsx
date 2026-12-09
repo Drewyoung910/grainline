@@ -192,6 +192,7 @@ export default async function SellerOrderDetailPage({
     providerRefundStatus: externalRefund?.status ?? null,
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
+  const providerRefundPending = refundProcessing && externalRefund != null;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
     status,
@@ -689,6 +690,7 @@ export default async function SellerOrderDetailPage({
           orderTotalCents={orderTotal}
           refundState="NONE"
           alreadyRefundedCents={null}
+          providerRefundPending={false}
         />
       )}
       {sellerRefundState !== "NONE" && (
@@ -698,6 +700,7 @@ export default async function SellerOrderDetailPage({
           orderTotalCents={orderTotal}
           refundState={sellerRefundState}
           alreadyRefundedCents={order.sellerRefundAmountCents ?? null}
+          providerRefundPending={providerRefundPending}
         />
       )}
       {sellerRefundState === "NONE" && externalRefund && (
@@ -707,6 +710,7 @@ export default async function SellerOrderDetailPage({
           orderTotalCents={orderTotal}
           refundState={paymentState === "REFUND_PROCESSING" ? "PROCESSING" : "RECORDED"}
           alreadyRefundedCents={externalRefund.amountCents ?? null}
+          providerRefundPending={providerRefundPending}
         />
       )}
 

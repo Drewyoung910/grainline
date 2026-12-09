@@ -38,6 +38,7 @@ describe("order payment presentation", () => {
   it("keeps pending-refund copy non-final on seller sales surfaces", () => {
     const salesList = readFileSync("src/app/dashboard/sales/page.tsx", "utf8");
     const salesDetail = readFileSync("src/app/dashboard/sales/[orderId]/page.tsx", "utf8");
+    const refundPanel = readFileSync("src/components/SellerRefundPanel.tsx", "utf8");
 
     for (const source of [salesList, salesDetail]) {
       assert.match(source, /refundProcessing = paymentState === "REFUND_PROCESSING"/);
@@ -50,6 +51,23 @@ describe("order payment presentation", () => {
     assert.match(
       salesDetail,
       /refundProcessing[\s\S]*?Stripe is still processing this refund\. It is not final yet\.[\s\S]*?This amount has been deducted from your Stripe balance\./,
+    );
+    assert.match(
+      salesDetail,
+      /const providerRefundPending = refundProcessing && externalRefund != null/,
+    );
+    assert.equal(
+      (salesDetail.match(/providerRefundPending=\{providerRefundPending\}/g) ?? []).length,
+      2,
+    );
+    assert.ok(
+      refundPanel.indexOf("if (providerRefundPending && !result)")
+        < refundPanel.indexOf('if (refundState === "RECORDED" && !result)'),
+      "provider-pending copy must take precedence over locally recorded copy",
+    );
+    assert.match(
+      refundPanel,
+      /Stripe has not confirmed this refund yet\. It is not final, and no additional refund is needed\./,
     );
   });
 
