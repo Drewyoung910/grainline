@@ -10,24 +10,63 @@ this audit/fix pass.
 
 | Finding(s) | Draft PR | Exact reviewed head | Result |
 |---|---:|---|---|
-| RW-01, RW-02 | #811 | `ba24600a4` | Seller publish/onboarding now requires an effective delivery path; the database helper remains private and the stale CI guard now checks the full completion contract. **Hold:** the draft has no protected Production release path for its migration. |
-| RW-03 | #813 | `0a379d83a` | A failed Guild-threshold resync cannot trigger an irreversible automatic revocation. |
-| RW-05, RW-06, RW-14 | #814 | `e1aca9d4d` | Checkout rollback is awaited, BFCache history is invalidated, receipt provider reads are bounded, and the lookup endpoint is rate-limited. |
+| RW-14, RW-16 | #811 | `ba24600a4` | Seller publish/onboarding now requires an effective delivery path; the database helper remains private and the stale CI guard now checks the full completion contract. **Hold:** the draft has no protected Production release path for its migration. |
+| RW-01 | #813 | `0a379d83a` | A failed Guild-threshold resync cannot trigger an irreversible automatic revocation. |
+| RW-05, RW-06 | #814 | `e1aca9d4d` | Checkout rollback is awaited, BFCache history is invalidated, receipt provider reads are bounded, and the lookup endpoint is rate-limited. |
 | RW-12, RW-13 | #815 | `6f2de2afb` | Embedded maps use cooperative gestures and dispose failed MapLibre instances before fallback. |
 | RW-10, RW-11 | #816 | `11cbc1015` | Message length uses code points and review uploads cannot exceed the remaining photo slots. |
 | RW-08 | #817 | `7e160b3ab` | Provider-pending refunds are presented as processing instead of issued. |
 | RW-18, RW-19 | #818 | `930a595fb` | Blog topics no longer paint one list and swap it after first focus; successful commission posting removes the duplicate guard entry from Back history. |
-| RW-07 | #819 | `aa954e878` | Variant lines share one listing-wide stock pool in cart add and anonymous-cart restore. The reviewed query frontier includes the new actor-bound aggregate. |
-| RW-16 | #820 | `e5546c559` | Buy Now resume and replacement-session creation wait for established-session rollback to settle. |
+| RW-07, integration follow-ups | #819 | `ad789beef` | Variant lines share one listing-wide stock pool in cart add, cart update, and anonymous-cart restore. The reviewed query frontier includes the new actor-bound aggregate, and stock-error responses preserve the matching line quantity needed by anonymous restore. |
+| RW-02 | #820 | `e5546c559` | Buy Now resume and replacement-session creation wait for established-session rollback to settle. |
 | RW-15 | #821 | `29aaef832` | Text fields keep the existing one-pixel, no-halo focus style with a neutral color that clears 3:1 contrast on light site surfaces. |
 | RW-17 | #822 | `371336a8c` | The duplicate, silently capped Inventory page redirects to the canonical 30-row paginated Listings stock filter; old links remain useful. |
 
 Focused tests, TypeScript, ESLint and `git diff --check` passed for each change
 before push. GitHub's PostgreSQL 17 parity job passed on #811 and #813-#820.
 The PostgreSQL 16/application jobs for #811 and #819 initially found stale
-source-contract assertions; those guards were corrected and passed locally at
-the exact heads above. Their replacement CI runs were still pending when this
-record was written.
+source-contract assertions; those guards were corrected and passed locally.
+The exact-head replacement CI state is recorded below rather than inferred from
+an earlier commit.
+
+### Integration findings closed on #819
+
+The first combined review found two gaps that the isolated cart-add tests did
+not expose:
+
+1. `CartAddError.stock.lineInCart` was calculated but omitted from the HTTP
+   error response. Anonymous-cart restore therefore parsed the missing field as
+   zero and could discard a valid anonymous line when the same option already
+   existed in the signed-in cart. Commit `b53022404` carries the field through
+   the response and pins the response contract in a guard test.
+2. The listing-wide stock invariant was enforced on add but not on quantity
+   update. A buyer could add two individually valid option lines and then raise
+   one line so their combined quantity exceeded listing stock. Checkout still
+   rejected the cart later, but the cart itself accepted an impossible state.
+   Commit `ad789beef` performs the replacement projection under the existing
+   cart lock and rejects an over-stock total.
+
+Both fixes were pushed to draft PR #819. Its exact reviewed head is now
+`ad789beef38fbbfc8427933f350aa5f62f4c8733`.
+
+### Exact-head CI snapshot
+
+At the latest read-only refresh:
+
+- #813, #814, #815 and #821 were fully green at the exact heads in the table;
+- #816-#820 and #822 had passed PostgreSQL 17 parity and were still running the
+  long PostgreSQL 16/application job;
+- #819 was running at corrected head
+  `ad789beef38fbbfc8427933f350aa5f62f4c8733`;
+- #811 failed one PostgreSQL 16 source-staging test while PostgreSQL 17 parity
+  passed. The failing test is
+  `actual isolation and restoration scripts preserve source bytes while staging
+  the follower catalog`: the new delivery-readiness migration is visible to
+  `db-grant-inventory.test.mjs` during a historical predecessor replay. This is
+  a CI isolation defect on the draft branch, not a Production database result.
+
+#811 remains blocked independently by its absent protected migration release
+path, so a green rerun alone would not make it mergeable.
 
 ## Combined integration verification
 
@@ -38,13 +77,24 @@ same insertion point in `tests/checkout-client-races.test.mjs`, producing one
 test-only conflict; their runtime files do not overlap. Keeping both test
 blocks resolves it without changing either implementation.
 
-On the resolved combined tree:
+The corrected synthetic integration head is `d78f521cc`. On that resolved
+combined tree:
 
 - all 24 directly affected test files passed: 254 tests, 0 failures;
 - `npx tsc --noEmit --incremental false` passed;
 - ESLint reported no errors (one pre-existing cart hook dependency warning and
   one ignored-script warning);
 - `git diff --check` passed.
+
+The direct security review covered every changed runtime file plus the authority
+and lifecycle helpers they rely on: rate limiting, buyer checkout receipts,
+history-guard release, upload file limits, MapLibre failure cleanup, and all
+cart owner/stock projections. No new RLS, payment-authority, privacy, moderation
+or cross-user access regression was found after the #819 corrections. The
+repository scanner could not be used as corroborating evidence because its
+launcher repeatedly rejected a valid non-bare worktree after its own setup
+validator accepted the same checkout; no security conclusion relies on that
+failed launcher.
 
 The conflict means #814 and #820 should not be merged independently without
 rebasing the later PR and retaining both checkout race test groups. It does not
