@@ -1955,6 +1955,14 @@ jobs:
           mkdir "$holding"
           mv "prisma/migrations/$migration" "$holding/migration"
           echo "USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH=$holding/migration/migration.sql" >> "$GITHUB_ENV"
+      - name: Isolate seller delivery-readiness correction until historical release guards pass
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/seller-delivery-readiness-correction"
+          migration=20261208010000_correct_seller_delivery_readiness
+          mkdir "$holding"
+          mv "prisma/migrations/$migration" "$holding/migration"
       - name: Verify compatible Order checkout receipt authority release
         run: npm run audit:order-checkout-receipt-authority-release
       - name: Isolate Order checkout receipt authority until snapshot correction passes
@@ -7360,6 +7368,14 @@ jobs:
           mv "$holding/migration" "prisma/migrations/$migration"
           rmdir "$holding"
           echo "USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore seller delivery-readiness correction after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          holding="$RUNNER_TEMP/seller-delivery-readiness-correction"
+          migration=20261208010000_correct_seller_delivery_readiness
+          mv "$holding/migration" "prisma/migrations/$migration"
+          rmdir "$holding"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |
