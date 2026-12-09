@@ -83,7 +83,21 @@ distinguish the byte-pinned historical auditor from the current private-child
 catalog, while still excluding the child from direct runtime provisioning.
 The three focused staging/workflow/grant files pass82 tests with one conditional
 skip. PR808 is merged as2989f1e18879e931bdf6e59b580ba33ea0527215; its
-exact-main push checks remain pending. The protected migration has not run.
+exact-main push checks are green. The protected migration has not run.
+
+Run48191810422 at5b1453a9 passed PostgreSQL17 parity and every auxiliary
+workflow, then PostgreSQL16/application verification found four stale integration
+expectations: the message-route guard and notification message identifier still
+described the pre-attachment path, the new database-full-chain scenario used
+static loopback proof passwords, and PR808's one-off inspector test saw the
+candidate's468th migration instead of its reviewed467-source repair set. Current
+main was merged into this branch asc5314e797. The focused correction aligns the
+route assertions, generates fresh UUID proof passwords, stages the historical
+467-source set for the one-off inspector, and adds a refusal proof for the
+unfiltered468-source tree. The four focused integration files pass49 tests and
+`git diff --check` passes. No migration bytes, SQL, schema, privileges,
+application behavior or Production state changed. Fresh exact-head CI remains
+required.
 
 Release remains no-go until full applicable checks/build, non-public bucket/credential evidence and
 authenticated private upload/send/read/export/deletion smoke are accepted.

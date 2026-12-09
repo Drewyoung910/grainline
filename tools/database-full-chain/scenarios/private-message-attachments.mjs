@@ -9,9 +9,10 @@ export async function provePrivateMessageAttachments({ connectionString, databas
   assert.equal(version.current_database, "grainline_ci");
   assertDisposablePostgresTarget(connectionString, version.version, { expectedMajor: version.version.split(".")[0] });
   const runtimeUrl = new URL(connectionString);
+  const runtimeProofPassword = randomUUID();
   runtimeUrl.username = "grainline_app_runtime";
-  runtimeUrl.password = "private-message-loopback-proof-only";
-  await database.query("ALTER ROLE grainline_app_runtime PASSWORD 'private-message-loopback-proof-only'");
+  runtimeUrl.password = runtimeProofPassword;
+  await database.query(`ALTER ROLE grainline_app_runtime PASSWORD '${runtimeProofPassword}'`);
   const prefix = `private_${randomUUID().replaceAll("-", "")}`;
   const actor = `${prefix}_a`, recipient = `${prefix}_b`, outsider = `${prefix}_x`, staff = `${prefix}_staff`;
   const conversation = `${prefix}_conversation`, otherConversation = `${prefix}_other`;
@@ -171,9 +172,10 @@ export async function provePrivateMessageAttachments({ connectionString, databas
     }
   });
   await checked("private claim and the real cleanup lease cannot both win the same source", async () => {
+    const cleanupProofPassword = randomUUID();
     const cleanupUrl=new URL(connectionString); cleanupUrl.username="grainline_direct_upload_cleanup_v2";
-    cleanupUrl.password="private-message-cleanup-loopback-only";
-    await database.query("ALTER ROLE grainline_direct_upload_cleanup_v2 PASSWORD 'private-message-cleanup-loopback-only'");
+    cleanupUrl.password=cleanupProofPassword;
+    await database.query(`ALTER ROLE grainline_direct_upload_cleanup_v2 PASSWORD '${cleanupProofPassword}'`);
     async function worker() {
       const client=new pg.Client({connectionString:cleanupUrl.toString()});await client.connect();
       assert.deepEqual((await client.query("SELECT current_user,session_user")).rows,
