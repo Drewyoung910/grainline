@@ -1,0 +1,156 @@
+name: Direct Message Email Production Repair
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      main_ci_run_id:
+        description: Successful full push CI run for this exact main commit
+        required: true
+        type: string
+      confirmation:
+        description: Type apply-reviewed-direct-message-email-repair
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: >-
+      github.repository == 'Drewyoung910/grainline' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1 &&
+      inputs.confirmation == 'apply-reviewed-direct-message-email-repair'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: Production
+    env:
+      MIGRATION_DB_ROLE: neondb_owner
+      RUNTIME_DB_ROLE: grainline_app_runtime
+      PRODUCTION_MIGRATION_CONFIRM: run-reviewed-production-migrations-from-main
+      PRODUCTION_MIGRATION_RELEASE_COMMIT: ${{ inputs.release_commit }}
+      PRODUCTION_MIGRATION_DIRECT_URL_SHA256: ${{ vars.PRODUCTION_MIGRATION_DIRECT_URL_SHA256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.23.2"
+          architecture: x64
+          check-latest: false
+          package-manager-cache: false
+          token: ""
+      - run: npm ci --ignore-scripts
+      - name: Bind repair to exact main and completed push workflows
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          REVIEWED_RELEASE_COMMIT: ${{ inputs.release_commit }}
+          REVIEWED_MAIN_CI_RUN_ID: ${{ inputs.main_ci_run_id }}
+        with:
+          script: |
+            const sha = process.env.REVIEWED_RELEASE_COMMIT;
+            const value = process.env.REVIEWED_MAIN_CI_RUN_ID;
+            if (!/^[0-9a-f]{40}$/.test(sha ?? '') || sha !== context.sha ||
+                !/^[1-9][0-9]{0,19}$/.test(value ?? '') ||
+                !Number.isSafeInteger(Number(value))) throw new Error('Invalid repair binding');
+            const [{data: main}, {data: run}] = await Promise.all([
+              github.rest.repos.getBranch({...context.repo, branch: 'main'}),
+              github.rest.actions.getWorkflowRun({...context.repo, run_id: Number(value)}),
+            ]);
+            if (main.commit.sha !== sha || run.path !== '.github/workflows/ci.yml' ||
+                run.event !== 'push' || run.head_branch !== 'main' || run.head_sha !== sha ||
+                run.status !== 'completed' || run.conclusion !== 'success') {
+              throw new Error('Repair main/CI binding drifted');
+            }
+            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo,
+              {...context.repo, branch: 'main', event: 'push', head_sha: sha, per_page: 100});
+            const latest = new Map();
+            for (const item of runs) {
+              if (item.head_sha !== sha || item.head_branch !== 'main' || item.event !== 'push') continue;
+              if (!latest.has(item.path) || item.id > latest.get(item.path).id) latest.set(item.path, item);
+            }
+            for (const path of [
+              '.github/workflows/ci.yml',
+              '.github/workflows/account-deletion-worker-bootstrap-proof.yml',
+              '.github/workflows/conversation-message-force-proof.yml',
+              '.github/workflows/notification-rls-ephemeral-proof.yml',
+              '.github/workflows/order-staff-bootstrap-proof.yml',
+              '.github/workflows/order-paid-repair-lock-proof.yml',
+              '.github/workflows/order-account-deletion-concurrency-proof.yml',
+            ]) {
+              if (!latest.has(path)) throw new Error(`Missing exact-main workflow: ${path}`);
+            }
+            if ([...latest.values()].some(item => item.status !== 'completed' || item.conclusion !== 'success')) {
+              throw new Error('Exact-main workflows are not all green');
+            }
+      - name: Verify sealed migration and release tests
+        run: |
+          set -euo pipefail
+          echo 'b38fd4e618ff03bd4b85540e319d43c2e9d94d7652f7adea8d17a37d5244bfc7  prisma/migrations/20261201020000_enqueue_direct_message_email_outbox/migration.sql' | sha256sum --check --status
+          node --test tests/direct-message-email-production-inspect.test.mjs tests/direct-message-email-production-workflow.test.mjs
+      - name: Verify owner boundary
+        run: node scripts/guard-production-migration-runner.mjs
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Inspect exact predecessor read-only
+        id: preflight
+        run: node scripts/direct-message-email-production-inspect.mjs preflight
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Hold the four unrelated pending migrations
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/direct-message-held"
+          node --input-type=module - <<'NODE'
+          import { renameSync } from 'node:fs';
+          import { HELD_MIGRATIONS, messageEmailSources } from './scripts/direct-message-email-production-inspect.mjs';
+          messageEmailSources();
+          for (const name of HELD_MIGRATIONS) renameSync(`prisma/migrations/${name}`, `${process.env.RUNNER_TEMP}/direct-message-held/${name}`);
+          NODE
+      - name: Apply only the reviewed message migration
+        if: steps.preflight.outputs.state == 'pending'
+        run: npx prisma migrate deploy
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Audit the exact installed catalog grants
+        run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+          GRANT_AUDIT_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Restore held sources even on failure
+        if: always()
+        run: |
+          node --input-type=module - <<'NODE'
+          import { existsSync, renameSync } from 'node:fs';
+          import { HELD_MIGRATIONS } from './scripts/direct-message-email-production-inspect.mjs';
+          for (const name of HELD_MIGRATIONS) {
+            const held = `${process.env.RUNNER_TEMP}/direct-message-held/${name}`;
+            if (existsSync(held)) renameSync(held, `prisma/migrations/${name}`);
+          }
+          NODE
+      - name: Verify exact function, ledger and unchanged pending peers
+        run: node scripts/direct-message-email-production-inspect.mjs postflight
+        env:
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Retain sanitized release evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: direct-message-email-${{ github.run_id }}
+          path: ${{ runner.temp }}/direct-message-email-*.json
+          if-no-files-found: warn
+          retention-days: 30
+          include-hidden-files: false
