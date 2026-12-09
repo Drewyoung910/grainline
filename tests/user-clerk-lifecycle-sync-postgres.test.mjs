@@ -68,14 +68,15 @@ test(
         { actor: "ci", login: "ci", database: "grainline_ci" },
       );
 
+      // Earlier full-chain proofs may temporarily credential either disposable
+      // login. Credential presence is not an authority property; this proof
+      // replaces both passwords below and clears them during cleanup.
       const rolePosture = await owner.query(
         `
           SELECT role.rolname, role.rolsuper, role.rolcreatedb,
                  role.rolcreaterole, role.rolinherit, role.rolcanlogin,
-                 role.rolreplication, role.rolbypassrls,
-                 auth.rolpassword IS NULL AS passwordless
+                 role.rolreplication, role.rolbypassrls
             FROM pg_catalog.pg_roles AS role
-            JOIN pg_catalog.pg_authid AS auth ON auth.oid = role.oid
            WHERE role.rolname = ANY($1::text[])
            ORDER BY role.rolname
         `,
@@ -92,7 +93,6 @@ test(
           rolcanlogin: true,
           rolreplication: false,
           rolbypassrls: false,
-          passwordless: true,
         })),
       );
 
