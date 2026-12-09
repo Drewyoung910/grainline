@@ -19,10 +19,8 @@ async function renderOnboarding({ allowed, localChargesEnabled = false }) {
       sellerOwnerShopSettingsState: async () => ({
         shippingFlatRateCents: null,
         allowLocalPickup: true,
+        deliveryReady: true,
       }),
-    },
-    "@/lib/sellerDeliveryReadiness": {
-      sellerDeliveryReady: (settings) => settings.allowLocalPickup === true,
     },
     "@/lib/stripe": {
       stripe: { accounts: { retrieve: async () => { stripeCalls += 1; return { charges_enabled: true }; } } },

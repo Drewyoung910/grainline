@@ -17,6 +17,7 @@ import {
   advanceSellerOwnerOnboardingStep,
   completeSellerOwnerOnboarding,
   sellerOwnerOnboardingMutationState,
+  sellerOwnerShopSettingsState,
   updateSellerOwnerOnboardingStepOne,
   updateSellerOwnerOnboardingStepTwo,
 } from "@/lib/sellerOwnerPrivateAccess";
@@ -186,6 +187,13 @@ export async function completeOnboarding(): Promise<ActionResult> {
     }
     if (seller.listingCount < 1) {
       return { ok: false, error: "Create your first listing before completing onboarding." };
+    }
+    const delivery = await sellerOwnerShopSettingsState(seller.id, seller.userId);
+    if (!delivery?.deliveryReady) {
+      return {
+        ok: false,
+        error: "Set up a delivery option buyers can use before completing onboarding.",
+      };
     }
     await completeSellerOwnerOnboarding(prisma, {
       sellerProfileId: seller.id,

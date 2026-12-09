@@ -4706,6 +4706,9 @@ describe("database grant inventory guardrails", () => {
     const sellerProfilePrivateEnableMigrationPresent = existsSync(
       "prisma/migrations/20261015100000_enable_seller_profile_private_rls/migration.sql",
     );
+    const sellerDeliveryReadinessCorrectionPresent = existsSync(
+      "prisma/migrations/20261208010000_correct_seller_delivery_readiness/migration.sql",
+    );
     const sellerProfilePrivateBoundaryFunctionNames =
       sellerProfilePrivateRetirementMigrationPresent
         ? SELLER_PROFILE_PRIVATE_RETIREMENT_FUNCTION_NAMES
@@ -5051,6 +5054,9 @@ describe("database grant inventory guardrails", () => {
         : []),
       ...sellerProfilePrivateAppAuthorityFunctionNames,
       ...sellerProfilePrivateStaffReadFunctionNames,
+      ...(sellerDeliveryReadinessCorrectionPresent
+        ? ["grainline_seller_delivery_ready"]
+        : []),
       ...(listingHideDeleteMigrationPresent
         ? ["grainline_listing_delete_reference_state"]
         : []),
@@ -5302,6 +5308,7 @@ describe("database grant inventory guardrails", () => {
         + (sellerProfilePrivateEnableMigrationPresent ? 1 : 0)
         + sellerProfilePrivateAppAuthorityFunctionNames.length
         + sellerProfilePrivateStaffReadFunctionNames.length
+        + (sellerDeliveryReadinessCorrectionPresent ? 2 : 0)
         + ORDER_REFUND_CLAIM_FUNCTION_NAMES.length
         + ORDER_REFUND_RECORD_PRIVATE_FUNCTION_NAMES.length
         + ORDER_PAYMENT_SIGNED_AUTHORITY_FUNCTION_NAMES.length

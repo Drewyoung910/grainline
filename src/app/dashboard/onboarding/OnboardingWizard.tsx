@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import ProfileAvatarUploader from "@/components/ProfileAvatarUploader";
 import { ChevronRight, Store } from "@/components/icons";
 import { safeStripeRedirectUrl } from "@/lib/stripeRedirect";
+import { sellerOnboardingCanComplete } from "@/lib/sellerOnboardingState";
 import { saveStep1, saveStep2, advanceStep, completeOnboarding } from "./actions";
 
 interface Props {
@@ -76,7 +77,11 @@ export default function OnboardingWizard({
   const progressPct = Math.round((step / TOTAL_STEPS) * 100);
   const hasListing = listingCount > 0 || completed.step4;
   const stripeReady = chargesEnabled || completed.step3;
-  const canComplete = stripeReady && listingCount > 0;
+  const canComplete = sellerOnboardingCanComplete({
+    stripeReady,
+    listingCount,
+    deliveryReady,
+  });
   const latestListingTitle = latestListing?.title?.trim() || "Your latest listing";
 
   useEffect(() => {
@@ -684,12 +689,12 @@ export default function OnboardingWizard({
           <div className="card-section p-8 text-center">
             <div className="flex justify-center mb-4 text-neutral-600"><Store size={48} /></div>
             <h2 className="text-2xl font-semibold font-display mb-2">
-              {canComplete && deliveryReady ? "Your shop is ready!" : "Finish your shop setup"}
+              {canComplete ? "Your shop is ready!" : "Finish your shop setup"}
             </h2>
             <p className="text-neutral-600 mb-6">
-              {canComplete && deliveryReady
+              {canComplete
                 ? "Here's a summary of what you set up:"
-                : canComplete
+                : stripeReady && listingCount > 0
                   ? "One more thing: add a way to get pieces to buyers so they can check out."
                   : "Complete the remaining items below before opening your dashboard."}
             </p>
@@ -747,7 +752,7 @@ export default function OnboardingWizard({
                 <span className="text-sm flex-1">
                   {deliveryReady
                     ? "Delivery options set"
-                    : "Delivery options: buyers can't check out until you add a flat rate, local pickup, or your ship-from address"}
+                    : "Delivery options: add a flat rate, local pickup, or ship-from and package details"}
                 </span>
                 <Link href="/dashboard/seller?section=shipping" className="btn btn-secondary btn-sm shrink-0">
                   {deliveryReady ? "View" : "Set up"}
@@ -817,7 +822,7 @@ export default function OnboardingWizard({
 
             <button
               onClick={handleComplete}
-              disabled={loading || !stripeReady || listingCount < 1}
+              disabled={loading || !canComplete}
               className="group inline-flex items-center justify-center gap-1 btn btn-primary w-full"
             >
               {loading ? "Loading…" : (
