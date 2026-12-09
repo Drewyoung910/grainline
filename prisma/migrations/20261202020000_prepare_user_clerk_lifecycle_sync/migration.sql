@@ -158,7 +158,26 @@ BEGIN
      AND audit."adminId" = p_actor_id
      AND audit."targetType" = 'USER'
      AND audit."targetId" = p_target_id
-     AND audit.action = CASE WHEN p_desired_banned THEN 'BAN_USER' ELSE 'UNBAN_USER' END
+     AND (
+       (p_desired_banned AND audit.action = 'BAN_USER')
+       OR (
+         NOT p_desired_banned
+         AND audit.action = 'UNBAN_USER'
+       )
+       OR (
+         NOT p_desired_banned
+         AND audit.action = 'UNDO_BAN_USER'
+         AND EXISTS (
+           SELECT 1
+             FROM public."AdminAuditLog" AS original_ban
+            WHERE original_ban.id = audit.metadata->>'originalActionId'
+              AND original_ban.action = 'BAN_USER'
+              AND original_ban."targetType" = 'USER'
+              AND original_ban."targetId" = p_target_id
+              AND original_ban.undone = true
+         )
+       )
+     )
    FOR SHARE OF audit;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'User Clerk lifecycle source audit is invalid'
