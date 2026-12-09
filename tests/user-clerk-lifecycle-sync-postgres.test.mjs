@@ -42,6 +42,7 @@ test(
     const safeUrl = validateProofTarget(databaseUrl);
     const suffix = randomUUID().replaceAll("-", "");
     const adminId = `ci_lifecycle_admin_${suffix}`;
+    const undoAdminId = `ci_lifecycle_undo_admin_${suffix}`;
     const targetId = `ci_lifecycle_target_${suffix}`;
     const auditId = `ci_lifecycle_audit_${suffix}`;
     const runtimePassword = `ci_${randomUUID().replaceAll("-", "")}`;
@@ -53,6 +54,7 @@ test(
     let runtime;
     let staff;
     let sourceAuditId = null;
+    let undoAuditId = null;
     let testError = null;
     let cleanupError = null;
 
@@ -132,6 +134,16 @@ test(
               'EXECUTE'
             ) AS staff_enqueue,
             pg_catalog.has_function_privilege(
+              $1,
+              'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)',
+              'EXECUTE'
+            ) AS runtime_unban_convergence,
+            pg_catalog.has_function_privilege(
+              $2,
+              'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)',
+              'EXECUTE'
+            ) AS staff_unban_convergence,
+            pg_catalog.has_function_privilege(
               $1, 'public.grainline_user_clerk_lifecycle_claim(text)', 'EXECUTE'
             ) AS runtime_claim,
             pg_catalog.has_function_privilege(
@@ -164,6 +176,8 @@ test(
         staff_table: false,
         runtime_enqueue: true,
         staff_enqueue: false,
+        runtime_unban_convergence: true,
+        staff_unban_convergence: false,
         runtime_claim: false,
         staff_claim: true,
         runtime_complete: false,
@@ -225,13 +239,17 @@ test(
             "bannedAt", "bannedBy"
           ) VALUES
             ($1, $2, $3, 'ADMIN', CURRENT_TIMESTAMP, false, NULL, NULL),
-            ($4, $5, $6, 'USER', CURRENT_TIMESTAMP, true,
+            ($4, $5, $6, 'ADMIN', CURRENT_TIMESTAMP, false, NULL, NULL),
+            ($7, $8, $9, 'USER', CURRENT_TIMESTAMP, true,
              TIMESTAMP '2026-12-09 12:34:56.789', $1)
         `,
         [
           adminId,
           `clerk_${adminId}`,
           `${adminId}@example.invalid`,
+          undoAdminId,
+          `clerk_${undoAdminId}`,
+          `${undoAdminId}@example.invalid`,
           targetId,
           `clerk_${targetId}`,
           `${targetId}@example.invalid`,
@@ -338,6 +356,118 @@ test(
         [targetId],
       );
       assert.equal(done.rows[0].action, "done");
+      await expectSqlState(
+        runtime.query(
+          `SELECT public.grainline_user_clerk_lifecycle_repair_enqueue(
+             $1, $2
+           )`,
+          [sourceAuditId, targetId],
+        ),
+        "42501",
+      );
+      const repairEnqueue = await staff.query(
+        `SELECT public.grainline_user_clerk_lifecycle_repair_enqueue(
+           $1, $2
+         ) AS generation`,
+        [sourceAuditId, targetId],
+      );
+      assert.equal(repairEnqueue.rows[0].generation, "1");
+
+      await owner.query(
+        `UPDATE public."User" SET banned = false, "bannedAt" = NULL,
+           "bannedBy" = NULL WHERE id = $1`,
+        [targetId],
+      );
+      await owner.query(
+        'UPDATE public."AdminAuditLog" SET undone = true WHERE id = $1',
+        [sourceAuditId],
+      );
+      await runtime.query(
+        "SELECT pg_catalog.set_config('app.user_id', $1, false)",
+        [undoAdminId],
+      );
+      const undoAudit = await runtime.query(
+        `
+          SELECT * FROM public.grainline_admin_audit_append(
+            $1, 'UNDO_BAN_USER', 'USER', $2, 'real-role undo proof',
+            pg_catalog.jsonb_build_object('originalActionId', $3::text)
+          )
+        `,
+        [undoAdminId, targetId, sourceAuditId],
+      );
+      assert.equal(undoAudit.rowCount, 1);
+      undoAuditId = undoAudit.rows[0].id;
+      const undoEnqueue = await runtime.query(
+        `
+          SELECT public.grainline_user_clerk_lifecycle_enqueue(
+            $1, $2, $3, false
+          ) AS generation
+        `,
+        [undoAdminId, targetId, undoAuditId],
+      );
+      assert.equal(undoEnqueue.rows[0].generation, "2");
+      const undoClaim = await staff.query(
+        "SELECT * FROM public.grainline_user_clerk_lifecycle_claim($1)",
+        [targetId],
+      );
+      assert.equal(undoClaim.rows[0].action, "process");
+      assert.equal(undoClaim.rows[0].desiredBanned, false);
+      assert.equal(undoClaim.rows[0].sourceAuditLogId, undoAuditId);
+      const undoCompleted = await staff.query(
+        `SELECT public.grainline_user_clerk_lifecycle_complete(
+           $1, $2, $3::uuid
+         ) AS result`,
+        [targetId, undoClaim.rows[0].desiredGeneration, undoClaim.rows[0].claimToken],
+      );
+      assert.equal(undoCompleted.rows[0].result, "completed");
+      const convergenceEnqueue = await runtime.query(
+        `SELECT public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(
+           $1, $2
+         ) AS generation`,
+        [undoAdminId, targetId],
+      );
+      assert.equal(convergenceEnqueue.rows[0].generation, "3");
+      const convergenceSource = await owner.query(
+        `SELECT action, metadata
+           FROM public."AdminAuditLog"
+          WHERE "targetId" = $1
+            AND action = 'UNBAN_USER_CLERK_SYNC_REQUESTED'
+          ORDER BY "createdAt" DESC, id DESC
+          LIMIT 1`,
+        [targetId],
+      );
+      assert.equal(convergenceSource.rows[0].action, "UNBAN_USER_CLERK_SYNC_REQUESTED");
+      assert.deepEqual(convergenceSource.rows[0].metadata, {
+        actorKind: "staff",
+        desiredBanned: false,
+        idempotentConvergence: true,
+      });
+      const convergenceClaim = await staff.query(
+        "SELECT * FROM public.grainline_user_clerk_lifecycle_claim($1)",
+        [targetId],
+      );
+      assert.equal(convergenceClaim.rows[0].action, "process");
+      assert.equal(convergenceClaim.rows[0].desiredBanned, false);
+      const convergenceCompleted = await staff.query(
+        `SELECT public.grainline_user_clerk_lifecycle_complete(
+           $1, $2, $3::uuid
+         ) AS result`,
+        [
+          targetId,
+          convergenceClaim.rows[0].desiredGeneration,
+          convergenceClaim.rows[0].claimToken,
+        ],
+      );
+      assert.equal(convergenceCompleted.rows[0].result, "completed");
+      const health = await staff.query(
+        `SELECT * FROM public.grainline_user_clerk_lifecycle_health(
+           (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '1 hour'
+         )`,
+      );
+      assert.deepEqual(health.rows[0], {
+        staleClaimCount: 0,
+        overdueRetryCount: 0,
+      });
     } catch (error) {
       testError = error;
     } finally {
@@ -369,15 +499,15 @@ test(
             'DELETE FROM public."UserClerkLifecycleSync" WHERE "userId" = $1',
             [targetId],
           );
-          if (sourceAuditId !== null) {
+          if (sourceAuditId !== null || undoAuditId !== null) {
             await owner.query(
-              'DELETE FROM public."AdminAuditLog" WHERE id = $1',
-              [sourceAuditId],
+              'DELETE FROM public."AdminAuditLog" WHERE id = ANY($1::text[])',
+              [[sourceAuditId, undoAuditId].filter(Boolean)],
             );
           }
           await owner.query(
             'DELETE FROM public."User" WHERE id = ANY($1::text[])',
-            [[adminId, targetId]],
+            [[adminId, undoAdminId, targetId]],
           );
           await owner.query("COMMIT");
         } catch (error) {
@@ -422,15 +552,15 @@ test(
                 (
                   SELECT count(*)::integer
                     FROM public."AdminAuditLog"
-                   WHERE id = $5
+                   WHERE id = ANY($5::text[])
                 ) AS audit_fixtures
             `,
             [
               RUNTIME_ROLE,
               STAFF_ROLE,
               targetId,
-              [adminId, targetId],
-              sourceAuditId ?? auditId,
+              [adminId, undoAdminId, targetId],
+              [sourceAuditId ?? auditId, undoAuditId].filter(Boolean),
             ],
           )
         ).rows[0];

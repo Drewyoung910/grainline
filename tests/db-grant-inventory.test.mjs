@@ -1931,9 +1931,11 @@ describe("database grant inventory guardrails", () => {
         : []),
       ...(userClerkLifecycleAudited
         ? [
+            "grainline_user_clerk_lifecycle_repair_enqueue",
             "grainline_user_clerk_lifecycle_claim",
             "grainline_user_clerk_lifecycle_complete",
             "grainline_user_clerk_lifecycle_fail",
+            "grainline_user_clerk_lifecycle_health",
           ]
         : []),
       "grainline_seller_owner_public_state_bind",
@@ -4565,9 +4567,12 @@ describe("database grant inventory guardrails", () => {
     );
     const userClerkLifecycleFunctionNames = [
       "grainline_user_clerk_lifecycle_enqueue",
+      "grainline_user_clerk_lifecycle_unban_convergence_enqueue",
+      "grainline_user_clerk_lifecycle_repair_enqueue",
       "grainline_user_clerk_lifecycle_claim",
       "grainline_user_clerk_lifecycle_complete",
       "grainline_user_clerk_lifecycle_fail",
+      "grainline_user_clerk_lifecycle_health",
     ];
     const userClerkLifecycleSchemaPresent = inventory.tables.includes(
       "UserClerkLifecycleSync",

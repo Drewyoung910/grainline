@@ -43,6 +43,14 @@ test("Clerk lifecycle preparation is private, generation-fenced, and dormant", (
     migration,
     /SESSION_USER <> 'grainline_staff_read_runtime'/u,
   );
+  assert.match(
+    migration,
+    /grainline_user_clerk_lifecycle_repair_enqueue[\s\S]*audit\.undone = false[\s\S]*externalSyncVersion' = '1'/u,
+  );
+  assert.match(
+    migration,
+    /grainline_user_clerk_lifecycle_unban_convergence_enqueue[\s\S]*UNBAN_USER_CLERK_SYNC_REQUESTED[\s\S]*idempotentConvergence[\s\S]*desiredBanned/u,
+  );
   assert.match(migration, /FOR UPDATE OF sync SKIP LOCKED/u);
   assert.match(migration, /AND sync\."claimToken" IS NULL/u);
   assert.doesNotMatch(
@@ -96,7 +104,9 @@ test("newer desired state waits for the active claim and then wins", async () =>
         "adminId" text NOT NULL,
         action text NOT NULL,
         "targetType" text NOT NULL,
-        "targetId" text NOT NULL
+        "targetId" text NOT NULL,
+        metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+        undone boolean NOT NULL DEFAULT false
       );
       INSERT INTO public."User" (id, "clerkId", role) VALUES
         ('admin', 'clerk_admin', 'ADMIN'),
@@ -115,8 +125,11 @@ test("newer desired state waits for the active claim and then wins", async () =>
     await database.exec(`
       UPDATE public."User" SET banned = true WHERE id = 'target';
       INSERT INTO public."AdminAuditLog" (
-        id, "adminId", action, "targetType", "targetId"
-      ) VALUES ('audit-ban', 'admin', 'BAN_USER', 'USER', 'target');
+        id, "adminId", action, "targetType", "targetId", metadata
+      ) VALUES (
+        'audit-ban', 'admin', 'BAN_USER', 'USER', 'target',
+        '{"externalSyncVersion":1}'::jsonb
+      );
     `);
     const firstEnqueue = await database.query(`
       SELECT public.grainline_user_clerk_lifecycle_enqueue(
@@ -130,6 +143,12 @@ test("newer desired state waits for the active claim and then wins", async () =>
       ) AS generation
     `);
     assert.equal(duplicateEnqueue.rows[0].generation, 1);
+    const repairEnqueue = await database.query(`
+      SELECT public.grainline_user_clerk_lifecycle_repair_enqueue(
+        'audit-ban', 'target'
+      ) AS generation
+    `);
+    assert.equal(repairEnqueue.rows[0].generation, 1);
 
     const firstClaim = await database.query(`
       SELECT * FROM public.grainline_user_clerk_lifecycle_claim('target')
@@ -248,7 +267,9 @@ test("elapsed processing claims are never stolen automatically", async () => {
       );
       CREATE TABLE public."AdminAuditLog" (
         id text PRIMARY KEY, "adminId" text NOT NULL, action text NOT NULL,
-        "targetType" text NOT NULL, "targetId" text NOT NULL
+        "targetType" text NOT NULL, "targetId" text NOT NULL,
+        metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+        undone boolean NOT NULL DEFAULT false
       );
       INSERT INTO public."User" (id, "clerkId", role, banned) VALUES
         ('admin', 'clerk_admin', 'ADMIN', false),
@@ -296,6 +317,139 @@ test("elapsed processing claims are never stolen automatically", async () => {
     assert.equal(retried.rows[0].action, "process");
     assert.equal(retried.rows[0].desiredGeneration, 1);
     assert.notEqual(retried.rows[0].claimToken, first.rows[0].claimToken);
+  } finally {
+    await database.close();
+  }
+});
+
+test("a BAN_USER undo audit can enqueue the matching unban generation", async () => {
+  const database = new PGlite();
+  try {
+    await database.exec(`
+      CREATE ROLE grainline_app_runtime LOGIN NOINHERIT NOBYPASSRLS;
+      CREATE ROLE grainline_staff_read_runtime LOGIN NOINHERIT NOBYPASSRLS;
+      CREATE TYPE public."Role" AS ENUM ('USER', 'EMPLOYEE', 'ADMIN');
+      CREATE TABLE public."User" (
+        id text PRIMARY KEY,
+        "clerkId" text NOT NULL,
+        role public."Role" NOT NULL DEFAULT 'USER',
+        banned boolean NOT NULL DEFAULT false,
+        "deletedAt" timestamp(3)
+      );
+      CREATE TABLE public."AdminAuditLog" (
+        id text PRIMARY KEY,
+        "adminId" text NOT NULL,
+        action text NOT NULL,
+        "targetType" text NOT NULL,
+        "targetId" text NOT NULL,
+        metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+        undone boolean NOT NULL DEFAULT false
+      );
+      INSERT INTO public."User" (id, "clerkId", role, banned) VALUES
+        ('admin', 'clerk_admin', 'ADMIN', false),
+        ('target', 'clerk_target', 'USER', false);
+      INSERT INTO public."AdminAuditLog" (
+        id, "adminId", action, "targetType", "targetId", metadata, undone
+      ) VALUES
+        ('audit-ban', 'other-admin', 'BAN_USER', 'USER', 'target', '{}'::jsonb, true),
+        ('audit-undo', 'admin', 'UNDO_BAN_USER', 'USER', 'target',
+         '{"originalActionId":"audit-ban"}'::jsonb, false);
+      SET app.user_id = 'admin';
+    `);
+    const executableMigration = migration
+      .replaceAll("IF SESSION_USER <> 'grainline_app_runtime' THEN", "IF false THEN")
+      .replaceAll("IF SESSION_USER <> 'grainline_staff_read_runtime' THEN", "IF false THEN");
+    await database.exec(executableMigration);
+
+    const enqueued = await database.query(`
+      SELECT public.grainline_user_clerk_lifecycle_enqueue(
+        'admin', 'target', 'audit-undo', false
+      ) AS generation
+    `);
+    assert.equal(enqueued.rows[0].generation, 1);
+
+    await assert.rejects(
+      database.query(`
+        SELECT public.grainline_user_clerk_lifecycle_enqueue(
+          'admin', 'target', 'audit-ban', false
+        )
+      `),
+      /source audit is invalid/u,
+    );
+    await assert.rejects(
+      database.query(`
+        SELECT public.grainline_user_clerk_lifecycle_repair_enqueue(
+          'audit-ban', 'target'
+        )
+      `),
+      /repair source audit is invalid/u,
+    );
+  } finally {
+    await database.close();
+  }
+});
+
+test("an idempotent unban gets an honest purpose-bound convergence source", async () => {
+  const database = new PGlite();
+  try {
+    await database.exec(`
+      CREATE ROLE grainline_app_runtime LOGIN NOINHERIT NOBYPASSRLS;
+      CREATE ROLE grainline_staff_read_runtime LOGIN NOINHERIT NOBYPASSRLS;
+      CREATE TYPE public."Role" AS ENUM ('USER', 'EMPLOYEE', 'ADMIN');
+      CREATE TABLE public."User" (
+        id text PRIMARY KEY,
+        "clerkId" text NOT NULL,
+        role public."Role" NOT NULL DEFAULT 'USER',
+        banned boolean NOT NULL DEFAULT false,
+        "deletedAt" timestamp(3)
+      );
+      CREATE TABLE public."AdminAuditLog" (
+        id text PRIMARY KEY,
+        "adminId" text NOT NULL,
+        action text NOT NULL,
+        "targetType" text NOT NULL,
+        "targetId" text NOT NULL,
+        metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+        undone boolean NOT NULL DEFAULT false,
+        "createdAt" timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO public."User" (id, "clerkId", role, banned) VALUES
+        ('admin', 'clerk_admin', 'ADMIN', false),
+        ('target', 'clerk_target', 'USER', false);
+      SET app.user_id = 'admin';
+    `);
+    const executableMigration = migration
+      .replaceAll("IF SESSION_USER <> 'grainline_app_runtime' THEN", "IF false THEN")
+      .replaceAll("IF SESSION_USER <> 'grainline_staff_read_runtime' THEN", "IF false THEN");
+    await database.exec(executableMigration);
+
+    const enqueued = await database.query(`
+      SELECT public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(
+        'admin', 'target'
+      ) AS generation
+    `);
+    assert.equal(enqueued.rows[0].generation, 1);
+
+    const request = await database.query(`
+      SELECT id, action, metadata
+        FROM public."AdminAuditLog"
+       WHERE action = 'UNBAN_USER_CLERK_SYNC_REQUESTED'
+    `);
+    assert.equal(request.rows.length, 1);
+    assert.match(request.rows[0].id, /^[0-9a-f-]{36}$/u);
+    assert.equal(request.rows[0].action, "UNBAN_USER_CLERK_SYNC_REQUESTED");
+    assert.deepEqual(request.rows[0].metadata, {
+      actorKind: "staff",
+      desiredBanned: false,
+      idempotentConvergence: true,
+    });
+
+    const claim = await database.query(`
+      SELECT * FROM public.grainline_user_clerk_lifecycle_claim('target')
+    `);
+    assert.equal(claim.rows[0].action, "process");
+    assert.equal(claim.rows[0].desiredBanned, false);
+    assert.equal(claim.rows[0].sourceAuditLogId, request.rows[0].id);
   } finally {
     await database.close();
   }
