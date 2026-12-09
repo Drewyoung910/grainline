@@ -9,6 +9,7 @@ const path = "src/lib/ban.ts";
 // The real unban flow with its ports stubbed. Nothing here exercises the database.
 function fixture({
   clerkLookup = async () => true,
+  targetBanned = true,
   seller = { id: "seller", stripeAccountId: null, chargesEnabled: false, vacationMode: true },
   banMetadata = {},
   stripeFails = false,
@@ -110,7 +111,7 @@ function fixture({
       mintUserStaffCapability: async () => "capability",
       userStaffBanApply: async () => ({}),
       userStaffBanTarget: async () => ({
-        id: "user", role: "USER", banned: true, bannedAt: new Date(1), deletedAt: null, clerkId: "clerk",
+        id: "user", role: "USER", banned: targetBanned, bannedAt: new Date(1), deletedAt: null, clerkId: "clerk",
       }),
       userStaffUnbanApply: async () => ({ clerkId: "clerk", banned: true, bannedAt: new Date(1), banReason: "r", bannedBy: "a" }),
     },
@@ -148,6 +149,21 @@ test("an account deleted in Clerk and waiting for cleanup cannot be unbanned", a
     return true;
   });
   assert.equal(subject.state.transactions, 0);
+});
+
+test("an already-unbanned account with no Clerk identity does not enqueue an endless repair", async () => {
+  const subject = fixture({
+    targetBanned: false,
+    clerkLookup: async () => false,
+  });
+  await assert.rejects(subject.unban(), (error) => {
+    assert.equal(error.status, 409);
+    assert.match(error.message, /deleted/);
+    return true;
+  });
+  assert.equal(subject.state.transactions, 0);
+  assert.equal(subject.state.enqueues.length, 0);
+  assert.equal(subject.state.syncRuns.length, 0);
 });
 
 test("a Clerk outage stops the unban before anything local changes", async () => {

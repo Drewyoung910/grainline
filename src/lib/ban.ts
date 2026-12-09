@@ -407,6 +407,26 @@ export async function unbanUser({ userId, adminId, reason }: {
   userId: string; adminId: string; reason: string
 }) {
   const target = await requireBanReviewTarget(adminId, userId, 'unban')
+  // A person who deleted their Clerk account while orders were open stays banned
+  // here until cleanup. Apply the same fence to idempotent convergence so it
+  // cannot create a permanently retrying job for an identity that no longer
+  // exists at the provider.
+  let hasLogin: boolean
+  try {
+    hasLogin = await clerkUserExists(target.clerkId)
+  } catch (error) {
+    Sentry.captureException(error, {
+      tags: { source: 'unban_user_clerk_lookup' },
+      extra: { userId, adminId },
+    })
+    throw new BanUserExternalSyncError("Clerk could not be reached, so nothing was changed. Try again.")
+  }
+  if (!hasLogin) {
+    throw new BanUserPolicyError(
+      'This person deleted their account and it is waiting for cleanup, so it cannot be unbanned.',
+      409,
+    )
+  }
   if (!target.banned) {
     await withDbUserContext(adminId, async (tx) => {
       const convergenceAuditLog = await appendAdminAuditLog(tx, {
@@ -434,24 +454,6 @@ export async function unbanUser({ userId, adminId, reason }: {
       'User is unbanned locally, but Clerk synchronization is queued for retry.',
     )
     return { sellerRestoreWarning: null }
-  }
-  // A person who deleted their Clerk account while orders were open stays banned
-  // here until cleanup. Unbanning would reopen a buyable shop nobody can sign in to.
-  let hasLogin: boolean
-  try {
-    hasLogin = await clerkUserExists(target.clerkId)
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: 'unban_user_clerk_lookup' },
-      extra: { userId, adminId },
-    })
-    throw new BanUserExternalSyncError("Clerk could not be reached, so nothing was changed. Try again.")
-  }
-  if (!hasLogin) {
-    throw new BanUserPolicyError(
-      'This person deleted their account and it is waiting for cleanup, so it cannot be unbanned.',
-      409,
-    )
   }
   const staffClient = getOrderStaffReadClient()
   const seller = await sellerStaffOrderabilityState(staffClient, {

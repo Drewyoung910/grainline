@@ -97,6 +97,20 @@ async function retryUndoBanClerkSyncIfPending(
     throw new Error('Cannot retry Clerk unban because the account is currently banned')
   }
 
+  let hasLogin: boolean
+  try {
+    hasLogin = await clerkUserExists(clerkUnbanTarget.clerkId)
+  } catch (error) {
+    Sentry.captureException(error, {
+      tags: { source: 'admin_undo_clerk_retry_lookup' },
+      extra: { logId: log.id, adminId },
+    })
+    throw new Error('Clerk could not be reached, so nothing was changed. Try again.')
+  }
+  if (!hasLogin) {
+    throw new Error('This person deleted their account and it is waiting for cleanup, so it cannot be unbanned.')
+  }
+
   await invalidateAccountStateCache(clerkUnbanTarget.clerkId, 'admin_undo_ban_account_state_cache_invalidate')
   await withDbUserContext(adminId, async (tx) => {
     const repairAuditLogId = await createAdminAuditLog({

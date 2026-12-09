@@ -49,6 +49,8 @@ describe("ban side-effect guardrails", () => {
     assert.match(audit, /UNDO_BAN_USER_CLERK_SYNC_FAILED/);
     assert.match(audit, /if \(log\.undone\) \{\s*if \(await retryUndoBanClerkSyncIfPending\(log, adminId\)\) return/s);
     assert.match(audit, /Cannot retry Clerk unban because the account is currently banned/);
+    assert.match(audit, /admin_undo_clerk_retry_lookup/);
+    assert.match(audit, /if \(!hasLogin\) \{[\s\S]*waiting for cleanup/s);
     assert.match(audit, /userStaffUnbanApply\(tx, \{[\s\S]*expectedBannedAt: appliedBannedAt/s);
     assert.match(staffAuthority, /grainline_user_staff_unban_apply/);
     assert.match(audit, /action: 'UNBAN_USER'[\s\S]*legacyUndoRetry: true/u);
@@ -64,6 +66,7 @@ describe("ban side-effect guardrails", () => {
     assert.doesNotMatch(ban, /async function convergeAlreadyUnbannedClerkTarget/);
     assert.doesNotMatch(ban, /await unbanClerkUser\(/);
     assert.match(ban, /if \(!target\.banned\) \{[\s\S]*action: 'UNBAN_USER'[\s\S]*idempotentConvergence: true/u);
+    assert.ok(ban.indexOf("hasLogin = await clerkUserExists(target.clerkId)") < ban.indexOf("if (!target.banned) {"));
     assert.match(ban, /sourceAuditLogId: convergenceAuditLog\.id,[\s\S]*desiredBanned: false/u);
     assert.match(ban, /requireImmediateClerkLifecycleConvergence\(/u);
     assert.match(ban, /sourceAuditLogId: unbanAuditLog\.id,[\s\S]*desiredBanned: false/u);
