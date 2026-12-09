@@ -113,6 +113,11 @@ describe("order-state audit follow-up guardrails", () => {
     assert.match(text, /projectCartListingStock\([\s\S]*?listingInCart,[\s\S]*?quantity/);
     assert.match(text, /listingStock\.exceedsAvailable/);
     assert.match(text, /lineInCart: existingCartItem\?\.quantity \?\? 0/);
+    assert.match(
+      text,
+      /lineInCart: err\.stock\.lineInCart/,
+      "the restore client must receive the matching option quantity",
+    );
     assert.match(text, /Only \$\{available\} available/);
   });
 

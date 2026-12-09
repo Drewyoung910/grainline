@@ -64,7 +64,16 @@ class CartAddError extends Error {
 
 function cartAddErrorResponse(err: CartAddError) {
   return privateJson(
-    { error: err.message, ...(err.stock ? { addable: err.stock.addable, inCart: err.stock.inCart } : {}) },
+    {
+      error: err.message,
+      ...(err.stock
+        ? {
+            addable: err.stock.addable,
+            inCart: err.stock.inCart,
+            lineInCart: err.stock.lineInCart,
+          }
+        : {}),
+    },
     { status: err.status },
   );
 }
