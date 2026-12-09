@@ -10,6 +10,12 @@ import { HTTP_STATUS } from "@/lib/httpStatus";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+// Preserve the predecessor's ceiling of 20 sequential provider-facing repair
+// attempts per invocation. Doubling it when the lifecycle worker was added
+// would make a 60-second timeout—and therefore an abandoned claim—more likely.
+const USER_CLERK_LIFECYCLE_BATCH_SIZE = 10;
+const LEGACY_BAN_REPAIR_BATCH_SIZE = 10;
+
 function halfHourBucket(date = new Date()) {
   const minute = date.getUTCMinutes() < 30 ? "00" : "30";
   return `${date.toISOString().slice(0, 14)}${minute}`;
@@ -25,8 +31,12 @@ export async function GET(request: NextRequest) {
     if (!cronRun.acquired) return NextResponse.json(skippedCronRunResponse(cronRun));
 
     try {
-      const lifecycle = await processUserClerkLifecycleSyncBatch({ take: 20 });
-      const legacy = await processBanUserExternalSideEffectRepairBatch({ take: 20 });
+      const lifecycle = await processUserClerkLifecycleSyncBatch({
+        take: USER_CLERK_LIFECYCLE_BATCH_SIZE,
+      });
+      const legacy = await processBanUserExternalSideEffectRepairBatch({
+        take: LEGACY_BAN_REPAIR_BATCH_SIZE,
+      });
       // Keep a top-level issue count for the shared 24-hour partial-failure
       // scanner. The nested payload retains per-worker diagnostics, while the
       // additive aggregate preserves the predecessor cron's monitoring shape.
