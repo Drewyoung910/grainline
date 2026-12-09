@@ -43,6 +43,10 @@ test("Clerk lifecycle preparation is private, generation-fenced, and dormant", (
     migration,
     /SESSION_USER <> 'grainline_staff_read_runtime'/u,
   );
+  assert.match(
+    migration,
+    /grainline_user_clerk_lifecycle_repair_enqueue[\s\S]*audit\.undone = false[\s\S]*externalSyncVersion' = '1'/u,
+  );
   assert.match(migration, /FOR UPDATE OF sync SKIP LOCKED/u);
   assert.match(migration, /AND sync\."claimToken" IS NULL/u);
   assert.doesNotMatch(
@@ -117,8 +121,11 @@ test("newer desired state waits for the active claim and then wins", async () =>
     await database.exec(`
       UPDATE public."User" SET banned = true WHERE id = 'target';
       INSERT INTO public."AdminAuditLog" (
-        id, "adminId", action, "targetType", "targetId"
-      ) VALUES ('audit-ban', 'admin', 'BAN_USER', 'USER', 'target');
+        id, "adminId", action, "targetType", "targetId", metadata
+      ) VALUES (
+        'audit-ban', 'admin', 'BAN_USER', 'USER', 'target',
+        '{"externalSyncVersion":1}'::jsonb
+      );
     `);
     const firstEnqueue = await database.query(`
       SELECT public.grainline_user_clerk_lifecycle_enqueue(
@@ -132,6 +139,12 @@ test("newer desired state waits for the active claim and then wins", async () =>
       ) AS generation
     `);
     assert.equal(duplicateEnqueue.rows[0].generation, 1);
+    const repairEnqueue = await database.query(`
+      SELECT public.grainline_user_clerk_lifecycle_repair_enqueue(
+        'audit-ban', 'target'
+      ) AS generation
+    `);
+    assert.equal(repairEnqueue.rows[0].generation, 1);
 
     const firstClaim = await database.query(`
       SELECT * FROM public.grainline_user_clerk_lifecycle_claim('target')
@@ -358,6 +371,14 @@ test("a BAN_USER undo audit can enqueue the matching unban generation", async ()
         )
       `),
       /source audit is invalid/u,
+    );
+    await assert.rejects(
+      database.query(`
+        SELECT public.grainline_user_clerk_lifecycle_repair_enqueue(
+          'audit-ban', 'target'
+        )
+      `),
+      /repair source audit is invalid/u,
     );
   } finally {
     await database.close();

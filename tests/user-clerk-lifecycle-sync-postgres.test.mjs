@@ -344,6 +344,22 @@ test(
         [targetId],
       );
       assert.equal(done.rows[0].action, "done");
+      await expectSqlState(
+        runtime.query(
+          `SELECT public.grainline_user_clerk_lifecycle_repair_enqueue(
+             $1, $2
+           )`,
+          [sourceAuditId, targetId],
+        ),
+        "42501",
+      );
+      const repairEnqueue = await staff.query(
+        `SELECT public.grainline_user_clerk_lifecycle_repair_enqueue(
+           $1, $2
+         ) AS generation`,
+        [sourceAuditId, targetId],
+      );
+      assert.equal(repairEnqueue.rows[0].generation, "1");
 
       await owner.query(
         `UPDATE public."User" SET banned = false, "bannedAt" = NULL,

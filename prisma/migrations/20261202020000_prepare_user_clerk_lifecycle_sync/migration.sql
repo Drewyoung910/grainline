@@ -12,6 +12,9 @@ BEGIN
           'public.grainline_user_clerk_lifecycle_claim(text)'
         ) IS NOT NULL
      OR pg_catalog.to_regprocedure(
+          'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)'
+        ) IS NOT NULL
+     OR pg_catalog.to_regprocedure(
           'public.grainline_user_clerk_lifecycle_complete(text,bigint,uuid)'
         ) IS NOT NULL
      OR pg_catalog.to_regprocedure(
@@ -213,6 +216,96 @@ BEGIN
   RETURN result_generation;
 END
 $grainline_user_clerk_lifecycle_enqueue$;
+
+-- Move predecessor BAN_USER repair onto the same generation fence as new
+-- writes. Lock the source audit before the target so an undo either wins first
+-- and invalidates this request, or waits until the durable desired state is
+-- recorded; the provider call happens only after this transaction commits.
+CREATE FUNCTION public.grainline_user_clerk_lifecycle_repair_enqueue(
+  p_source_audit_log_id text,
+  p_target_id text
+)
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+PARALLEL UNSAFE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $grainline_user_clerk_lifecycle_repair_enqueue$
+DECLARE
+  target_banned boolean;
+  target_deleted_at timestamp(3);
+  existing_source_id text;
+  result_generation bigint;
+  now_utc timestamp(3) without time zone;
+BEGIN
+  IF SESSION_USER <> 'grainline_staff_read_runtime' THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair enqueue requires isolated staff runtime'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_source_audit_log_id IS NULL
+     OR p_source_audit_log_id !~ '^[A-Za-z0-9._:-]{1,191}$'
+     OR p_target_id IS NULL
+     OR p_target_id !~ '^[A-Za-z0-9._:-]{1,191}$' THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair enqueue input is invalid'
+      USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM 1 FROM public."AdminAuditLog" AS audit
+   WHERE audit.id = p_source_audit_log_id
+     AND audit.action = 'BAN_USER'
+     AND audit."targetType" = 'USER'
+     AND audit."targetId" = p_target_id
+     AND audit.undone = false
+     AND audit.metadata->>'externalSyncVersion' = '1'
+   FOR SHARE OF audit;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair source audit is invalid'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT target.banned, target."deletedAt"
+    INTO target_banned, target_deleted_at
+    FROM public."User" AS target
+   WHERE target.id = p_target_id
+   FOR UPDATE OF target;
+  IF NOT FOUND OR target_deleted_at IS NOT NULL THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair target was not found'
+      USING ERRCODE = 'P0002';
+  ELSIF target_banned IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair target is no longer banned'
+      USING ERRCODE = '40001';
+  END IF;
+
+  now_utc := pg_catalog.clock_timestamp() AT TIME ZONE 'UTC';
+  SELECT sync."sourceAuditLogId", sync."desiredGeneration"
+    INTO existing_source_id, result_generation
+    FROM public."UserClerkLifecycleSync" AS sync
+   WHERE sync."userId" = p_target_id
+   FOR UPDATE OF sync;
+  IF FOUND AND existing_source_id = p_source_audit_log_id THEN
+    RETURN result_generation;
+  END IF;
+
+  INSERT INTO public."UserClerkLifecycleSync" (
+    "userId", "desiredBanned", "desiredGeneration", "appliedGeneration",
+    "sourceAuditLogId", "attemptCount", "nextAttemptAt", "createdAt", "updatedAt"
+  ) VALUES (
+    p_target_id, true, 1, 0,
+    p_source_audit_log_id, 0, now_utc, now_utc, now_utc
+  )
+  ON CONFLICT ("userId") DO UPDATE
+     SET "desiredBanned" = true,
+         "desiredGeneration" = public."UserClerkLifecycleSync"."desiredGeneration" + 1,
+         "sourceAuditLogId" = EXCLUDED."sourceAuditLogId",
+         "attemptCount" = 0,
+         "nextAttemptAt" = now_utc,
+         "lastError" = NULL,
+         "updatedAt" = now_utc
+  RETURNING "desiredGeneration" INTO result_generation;
+  RETURN result_generation;
+END
+$grainline_user_clerk_lifecycle_repair_enqueue$;
 
 CREATE FUNCTION public.grainline_user_clerk_lifecycle_claim(
   p_target_id text
@@ -446,6 +539,7 @@ REVOKE ALL ON FUNCTION
   public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 REVOKE ALL ON FUNCTION
+  public.grainline_user_clerk_lifecycle_repair_enqueue(text, text),
   public.grainline_user_clerk_lifecycle_claim(text),
   public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
   public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text)
@@ -455,6 +549,7 @@ GRANT EXECUTE ON FUNCTION
   public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean)
   TO grainline_app_runtime;
 GRANT EXECUTE ON FUNCTION
+  public.grainline_user_clerk_lifecycle_repair_enqueue(text, text),
   public.grainline_user_clerk_lifecycle_claim(text),
   public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
   public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text)
@@ -485,6 +580,7 @@ BEGIN
 
   FOREACH expected IN ARRAY ARRAY[
     'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)'::pg_catalog.regprocedure,
+    'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)'::pg_catalog.regprocedure,
     'public.grainline_user_clerk_lifecycle_claim(text)'::pg_catalog.regprocedure,
     'public.grainline_user_clerk_lifecycle_complete(text,bigint,uuid)'::pg_catalog.regprocedure,
     'public.grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)'::pg_catalog.regprocedure
@@ -501,5 +597,28 @@ BEGIN
       RAISE EXCEPTION 'User Clerk lifecycle function posture is unsafe: %', expected;
     END IF;
   END LOOP;
+
+  IF NOT pg_catalog.has_function_privilege(
+       'grainline_app_runtime',
+       'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)',
+       'EXECUTE'
+     )
+     OR pg_catalog.has_function_privilege(
+       'grainline_staff_read_runtime',
+       'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)',
+       'EXECUTE'
+     )
+     OR pg_catalog.has_function_privilege(
+       'grainline_app_runtime',
+       'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)',
+       'EXECUTE'
+     )
+     OR NOT pg_catalog.has_function_privilege(
+       'grainline_staff_read_runtime',
+       'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)',
+       'EXECUTE'
+     ) THEN
+    RAISE EXCEPTION 'User Clerk lifecycle function role grants are unsafe';
+  END IF;
 END
 $grainline_user_clerk_lifecycle_postflight$;
