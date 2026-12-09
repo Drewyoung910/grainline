@@ -276,6 +276,27 @@ test("workflow binding executes only for exact successful main evidence", async 
   await binding(...bindingFixture({
     runs: [{ ...exactRuns[1], id: 1, conclusion: "failure" }, ...exactRuns],
   }));
+
+  const reconfirm = new AsyncFunction(
+    "github",
+    "context",
+    "process",
+    named("Reconfirm exact main at the owner-write boundary").with.script,
+  );
+  const github = {
+    rest: {
+      repos: {
+        getBranch: async () => ({ data: { commit: { sha: reviewedSha } } }),
+      },
+    },
+  };
+  const context = { sha: reviewedSha, repo: { owner: "Drewyoung910", repo: "grainline" } };
+  await reconfirm(github, context, { env: { REVIEWED_RELEASE_COMMIT: reviewedSha } });
+  await assert.rejects(reconfirm(
+    github,
+    context,
+    { env: { REVIEWED_RELEASE_COMMIT: "b".repeat(40) } },
+  ));
 });
 
 test("workflow changes only the sealed target through restart-safe psql and resolve", () => {
