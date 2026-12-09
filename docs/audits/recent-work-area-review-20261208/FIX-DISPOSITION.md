@@ -136,6 +136,47 @@ The conflict means #814 and #820 should not be merged independently without
 rebasing the later PR and retaining both checkout race test groups. It does not
 indicate a runtime incompatibility.
 
+### Integration-ready merge sequence
+
+A read-only refresh on 2026-12-09 confirmed that remote `main` remains
+`2989f1e18879e931bdf6e59b580ba33ea0527215`, every draft head in the table
+above is unchanged, all reported checks are complete and green, and GitHub
+reports each draft clean against `main`. The current file-overlap graph is
+bounded:
+
+- #814 and #819 both change `src/app/cart/page.tsx`, but in separate regions;
+  the three-way result combines without conflict and the synthetic integration
+  already exercised the combined runtime behavior.
+- #814 and #820 both change `tests/checkout-client-races.test.mjs` at the same
+  insertion point. This is the only manual conflict in #813-#822. Both groups
+  are substantive regression tests and neither may be dropped.
+- No other pair among #813-#822 changes the same file.
+
+The least-risk sequence, once merge authority is separately granted, is:
+
+1. Merge the independent code-only drafts #813, #815, #816, #817, #818, #821
+   and #822 after one final exact-head/CI refresh. Their relative order is not
+   material.
+2. Merge #814.
+3. Refresh #819 against the new `main`; its cart-page edits should combine
+   automatically, but rerun its focused cart tests on the actual combined tree
+   before merging it.
+4. Rebase #820 onto the resulting `main`, resolve the single test-file conflict
+   by retaining both #814's cart invalidation/awaited-rollback tests and #820's
+   established Buy Now rollback tests, then rerun the combined checkout slice
+   before merging it.
+
+#812 is documentation-only and can be reviewed independently. #811 is not part
+of this sequence: even with green CI, its application/database compatibility
+requires a database-first protected release path that has not been built or
+reviewed. Creating copied per-table release machinery solely to make #811
+mergeable would fail the necessity/value test; keep it held for a genuinely
+generic restart-safe correction path or the next cohesive SellerProfile
+correction batch.
+
+This sequence is a readiness record, not merge authority. If `main`, any head,
+or CI changes, recompute the overlap and test evidence before acting.
+
 ## Read-only live acceptance follow-up
 
 After the source review, the public Production site was inspected at phone
