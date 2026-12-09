@@ -1147,7 +1147,10 @@ export function withAppliedDirectMessageEmailOutboxAuthority(
   applied,
 ) {
   const functions = applied
-    ? [...(inventory?.functions ?? [])]
+    ? [
+      ...(inventory?.functions ?? []),
+      ...DIRECT_MESSAGE_EMAIL_OUTBOX_FUNCTION_NAME_SET,
+    ]
     : (inventory?.functions ?? []).filter(
       (name) => !DIRECT_MESSAGE_EMAIL_OUTBOX_FUNCTION_NAME_SET.has(name),
     );

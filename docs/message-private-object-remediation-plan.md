@@ -112,6 +112,19 @@ and in the exact held-source state; `git diff --check` passes. Migration bytes,
 schema, SQL, privileges, application behavior and Production state are
 unchanged. Fresh exact-head CI remains required.
 
+Run48209062994 at093d76a9 passed the corrected schema-drift gate,
+PostgreSQL17 parity and every auxiliary workflow, then the final reconstructed
+Production-order grant audit found the already-applied direct-message email
+function as untracked. The exact ledger reader correctly reported that migration
+applied, but its inventory transformer only retained a function already present
+in the source-stage inventory; it did not add the one sealed function when the
+historical inventory intentionally excluded that source. The focused correction
+adds the exact cataloged function only when the checksum-pinned ledger is
+applied and keeps filtering it while pending. The full grant-inventory file
+passes51 tests with one expected integration skip; `git diff --check` passes.
+No migration bytes, SQL, schema, privileges, application behavior or Production
+state changed. Fresh exact-head CI remains required.
+
 Release remains no-go until full applicable checks/build, non-public bucket/credential evidence and
 authenticated private upload/send/read/export/deletion smoke are accepted.
 First complete the separately authorized message-email repair: PR#808's narrow

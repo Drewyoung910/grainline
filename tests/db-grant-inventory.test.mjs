@@ -2479,7 +2479,7 @@ describe("database grant inventory guardrails", () => {
     }
     const functionName = "grainline_conversation_enqueue_message_email";
     const sourceInventory = {
-      functions: ["grainline_existing_function", functionName],
+      functions: ["grainline_existing_function"],
     };
     const pending = withAppliedDirectMessageEmailOutboxAuthority(
       sourceInventory,
