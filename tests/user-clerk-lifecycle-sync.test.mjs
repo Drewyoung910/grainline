@@ -11,6 +11,11 @@ const schema = readFileSync("prisma/schema.prisma", "utf8");
 const worker = readFileSync("src/lib/userClerkLifecycleSync.ts", "utf8");
 const ban = readFileSync("src/lib/ban.ts", "utf8");
 const cron = readFileSync("src/app/api/cron/ban-side-effects/route.ts", "utf8");
+const realRoleProof = readFileSync(
+  "tests/user-clerk-lifecycle-sync-postgres.test.mjs",
+  "utf8",
+);
+const ci = readFileSync(".github/workflows/ci.yml", "utf8");
 
 test("Clerk lifecycle preparation is private, generation-fenced, and dormant", () => {
   assert.match(schema, /model UserClerkLifecycleSync \{/u);
@@ -51,6 +56,25 @@ test("Clerk lifecycle preparation is private, generation-fenced, and dormant", (
   assert.match(worker, /failUserClerkLifecycleSync\(claim, error\)/u);
   assert.doesNotMatch(ban, /userClerkLifecycleSync/u);
   assert.doesNotMatch(cron, /userClerkLifecycleSync/u);
+  assert.match(realRoleProof, /session_user AS login/u);
+  assert.match(realRoleProof, /new pg\.Client/u);
+  assert.match(realRoleProof, /requires isolated staff runtime/u);
+  assert.match(realRoleProof, /requires ordinary runtime/u);
+  assert.equal(
+    [...ci.matchAll(
+      /node --test tests\/user-clerk-lifecycle-sync-postgres\.test\.mjs/gu,
+    )].length,
+    2,
+    "both PostgreSQL 16 and 17 must exercise the separate login proof",
+  );
+  assert.match(
+    ci,
+    /Prove User Clerk lifecycle split through real PostgreSQL 16 logins/u,
+  );
+  assert.match(
+    ci,
+    /Prove User Clerk lifecycle split through real PostgreSQL 17 logins/u,
+  );
 });
 
 test("newer desired state waits for the active claim and then wins", async () => {
