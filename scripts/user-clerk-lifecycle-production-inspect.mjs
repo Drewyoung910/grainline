@@ -248,26 +248,26 @@ export async function readUserClerkLifecycleCatalog(client, source) {
   const constraints = (await client.query(`
     SELECT constraint_name, constraint_type
       FROM (
-        SELECT constraint.conname::text AS constraint_name,
-               constraint.contype::text AS constraint_type
-          FROM pg_catalog.pg_constraint constraint
-         WHERE constraint.conrelid = 'public."UserClerkLifecycleSync"'::pg_catalog.regclass
+        SELECT table_constraint.conname::text AS constraint_name,
+               table_constraint.contype::text AS constraint_type
+          FROM pg_catalog.pg_constraint AS table_constraint
+         WHERE table_constraint.conrelid = 'public."UserClerkLifecycleSync"'::pg_catalog.regclass
       ) catalog
      ORDER BY constraint_name
   `)).rows.map((row) => [row.constraint_name, row.constraint_type]);
   const indexes = (await client.query(`
     SELECT index_class.relname::text AS index_name,
-           index.indisunique AS is_unique,
-           index.indisprimary AS is_primary,
-           pg_catalog.array_agg(attribute.attname::text ORDER BY key.ordinality) AS columns
-      FROM pg_catalog.pg_index index
-      JOIN pg_catalog.pg_class index_class ON index_class.oid = index.indexrelid
-      CROSS JOIN LATERAL pg_catalog.unnest(index.indkey)
-        WITH ORDINALITY AS key(attnum, ordinality)
+           table_index.indisunique AS is_unique,
+           table_index.indisprimary AS is_primary,
+           pg_catalog.array_agg(attribute.attname::text ORDER BY index_key.ordinality) AS columns
+      FROM pg_catalog.pg_index AS table_index
+      JOIN pg_catalog.pg_class index_class ON index_class.oid = table_index.indexrelid
+      CROSS JOIN LATERAL pg_catalog.unnest(table_index.indkey)
+        WITH ORDINALITY AS index_key(attnum, ordinality)
       JOIN pg_catalog.pg_attribute attribute
-        ON attribute.attrelid = index.indrelid AND attribute.attnum = key.attnum
-     WHERE index.indrelid = 'public."UserClerkLifecycleSync"'::pg_catalog.regclass
-     GROUP BY index_class.relname, index.indisunique, index.indisprimary
+        ON attribute.attrelid = table_index.indrelid AND attribute.attnum = index_key.attnum
+     WHERE table_index.indrelid = 'public."UserClerkLifecycleSync"'::pg_catalog.regclass
+     GROUP BY index_class.relname, table_index.indisunique, table_index.indisprimary
      ORDER BY index_class.relname
   `)).rows.map((row) => [row.index_name, row.is_unique, row.is_primary, row.columns]);
   const names = source.functions.map((entry) => entry.name);
