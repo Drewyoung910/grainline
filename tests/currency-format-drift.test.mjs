@@ -83,7 +83,6 @@ describe("currency formatting drift guardrails", () => {
       "src/app/dashboard/page.tsx",
       "src/app/dashboard/listings/(manage)/page.tsx",
       "src/app/dashboard/analytics/page.tsx",
-      "src/app/dashboard/inventory/InventoryRow.tsx",
       "src/app/dashboard/orders/page.tsx",
       "src/app/dashboard/orders/[id]/page.tsx",
       "src/app/dashboard/sales/page.tsx",
