@@ -7809,6 +7809,10 @@ jobs:
             npm run audit:db-grants -- \
               --allow-loopback-ci \
               --staff-read-stage=order-user-combined
+      - name: Prove User Clerk lifecycle split through real PostgreSQL 16 logins
+        run: >-
+          USER_CLERK_LIFECYCLE_REAL_ROLE_PROOF_DATABASE_URL="$DIRECT_URL"
+          node --test tests/user-clerk-lifecycle-sync-postgres.test.mjs
       - name: Production build
         run: npm run build
 
@@ -7845,6 +7849,10 @@ jobs:
         run: npx prisma generate
       - name: Prove full migration chain and behavior on PostgreSQL 17
         run: npm run test:database-full-chain
+      - name: Prove User Clerk lifecycle split through real PostgreSQL 17 logins
+        run: >-
+          USER_CLERK_LIFECYCLE_REAL_ROLE_PROOF_DATABASE_URL="$DATABASE_FULL_CHAIN_PROOF_DATABASE_URL"
+          node --test tests/user-clerk-lifecycle-sync-postgres.test.mjs
       - name: Prove AdminAuditLog account-deletion concurrency on PostgreSQL 17
         env:
           ADMIN_AUDIT_LOG_CONCURRENCY_PROOF_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/grainline_ci
