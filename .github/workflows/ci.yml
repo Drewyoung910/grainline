@@ -7587,6 +7587,12 @@ jobs:
                     'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)'
                   ) IS NULL
                OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)'
+                  ) IS NULL
+               OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)'
+                  ) IS NULL
+               OR pg_catalog.to_regprocedure(
                     'public.grainline_user_clerk_lifecycle_claim(text)'
                   ) IS NULL
                OR pg_catalog.to_regprocedure(
@@ -7594,6 +7600,9 @@ jobs:
                   ) IS NULL
                OR pg_catalog.to_regprocedure(
                     'public.grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)'
+                  ) IS NULL
+               OR pg_catalog.to_regprocedure(
+                    'public.grainline_user_clerk_lifecycle_health(timestamp without time zone)'
                   ) IS NULL THEN
               RAISE EXCEPTION
                 'Disposable Clerk lifecycle tail is incomplete before rewind';
@@ -7606,9 +7615,12 @@ jobs:
           $grainline_preflight_user_clerk_lifecycle_rewind$;
           DROP FUNCTION
             public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean),
+            public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text, text),
+            public.grainline_user_clerk_lifecycle_repair_enqueue(text, text),
             public.grainline_user_clerk_lifecycle_claim(text),
             public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
-            public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text);
+            public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text),
+            public.grainline_user_clerk_lifecycle_health(timestamp without time zone);
           DROP TABLE public."UserClerkLifecycleSync";
           DO $grainline_rewind_user_clerk_lifecycle_ledger$
           DECLARE
