@@ -984,6 +984,12 @@ function CartPage() {
       void handleReturnToShippingFromPayment();
       return;
     }
+    if (step === "shipping" && creatingSessionRef.current) {
+      // Browser Back/Forward bypasses the disabled in-page controls. Retire
+      // the in-flight generation before showing another step so its late
+      // response can only clean up sessions opened for the old address/rates.
+      checkoutAttemptRef.current += 1;
+    }
     setStep(stepFromUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlStep]);
@@ -1862,7 +1868,9 @@ function CartPage() {
 
       if (attempt !== checkoutAttemptRef.current) {
         // The buyer went back while this was being prepared.
-        if (openedSessionIds.length > 0) void rollbackCheckoutSessions(openedSessionIds);
+        // Keep the creation lock until bounded server cleanup settles, so a
+        // replacement checkout cannot race the old sessions' release.
+        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
         return;
       }
       setClientSecrets(secrets);
@@ -1871,7 +1879,7 @@ function CartPage() {
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
       if (attempt !== checkoutAttemptRef.current) {
-        if (openedSessionIds.length > 0) void rollbackCheckoutSessions(openedSessionIds);
+        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
         return;
       }
       const message = (e as Error).message;

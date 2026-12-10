@@ -1,4 +1,9 @@
-export const CHECKOUT_SUCCESS_SESSION_LIMIT = 50;
+import { mapWithConcurrency } from "./concurrency.ts";
+
+// The reservation resume authority and rollback endpoint both cap a checkout
+// group at 20 sessions. Keep receipt URLs on that same reviewed boundary.
+export const CHECKOUT_SUCCESS_SESSION_LIMIT = 20;
+export const CHECKOUT_SUCCESS_STRIPE_CONCURRENCY = 3;
 
 export function checkoutSuccessSessionIds(input: {
   sessionId?: string | null;
@@ -35,6 +40,32 @@ export function checkoutSuccessParams(params: {
 }
 
 export type CheckoutSessionGroupCheck = { id: string; status: "same" | "foreign" | "unknown" };
+
+export async function checkCheckoutSessionGroup(input: {
+  sessionIds: readonly string[];
+  buyerId: string;
+  checkoutGroupId: string;
+  retrieveMetadata: (sessionId: string) => Promise<Record<string, string | undefined>>;
+}): Promise<CheckoutSessionGroupCheck[]> {
+  const results = await mapWithConcurrency(
+    input.sessionIds,
+    CHECKOUT_SUCCESS_STRIPE_CONCURRENCY,
+    async (id) => {
+      const metadata = await input.retrieveMetadata(id);
+      return {
+        id,
+        status: metadata.buyerId === input.buyerId
+          && metadata.checkoutGroupId === input.checkoutGroupId
+          ? "same"
+          : "foreign",
+      } as const;
+    },
+  );
+
+  return results.map((result, index) => result.status === "fulfilled"
+    ? result.value
+    : { id: input.sessionIds[index]!, status: "unknown" });
+}
 
 // Splits the extra sessions from a success link. Only sessions Stripe
 // confirmed as this buyer's same checkout are read into the paid receipt;

@@ -7,11 +7,12 @@ import LocalDate from "@/components/LocalDate";
 import CartCountRefresh from "./CartCountRefresh";
 import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
-import { CHECKOUT_SUCCESS_SESSION_LIMIT, checkoutReceiptSessionGroups, checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
+import { checkCheckoutSessionGroup, checkoutReceiptSessionGroups, checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents as calculateOrderTotalCents } from "@/lib/orderTotals";
 import { readBuyerCheckoutReceipts } from "@/lib/orderCheckoutReceiptAuthority";
+import { checkoutReceiptRatelimit, safeRateLimitOpen } from "@/lib/ratelimit";
 import type { OrderCheckoutReceipt } from "@/lib/orderCheckoutReceiptState";
 import type { Metadata } from "next";
 
@@ -157,19 +158,25 @@ export default async function CheckoutSuccessPage({
   // because Stripe couldn't be asked. Unknown sessions never add an order to
   // the paid total (the receipt read only knows the buyer, not the group);
   // they show as still confirming, and the page keeps checking.
-  const checked = others.length > 0 && primaryGroupId
-    ? await Promise.all(
-        others.slice(0, CHECKOUT_SUCCESS_SESSION_LIMIT - 1).map(async (id) => {
-          try {
-            const other = await stripe.checkout.sessions.retrieve(id);
-            const metadata = (other.metadata ?? {}) as Record<string, string | undefined>;
-            return { id, status: metadata.buyerId === me.id && metadata.checkoutGroupId === primaryGroupId ? "same" : "foreign" } as const;
-          } catch {
-            return { id, status: "unknown" } as const;
-          }
-        }),
-      )
-    : [];
+  const groupCheckAllowed = others.length === 0 || (
+    await safeRateLimitOpen(
+      checkoutReceiptRatelimit,
+      `checkout-success-group:${me.id}`,
+    )
+  ).success;
+  const checked = others.length > 0 && primaryGroupId && groupCheckAllowed
+    ? await checkCheckoutSessionGroup({
+        sessionIds: others,
+        buyerId: me.id,
+        checkoutGroupId: primaryGroupId,
+        retrieveMetadata: async (id) => {
+          const other = await stripe.checkout.sessions.retrieve(id);
+          return (other.metadata ?? {}) as Record<string, string | undefined>;
+        },
+      })
+    : groupCheckAllowed
+      ? []
+      : others.map((id) => ({ id, status: "unknown" as const }));
   const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(sessionId, checked);
 
   // A cart checkout with several makers reads the whole group; a single
