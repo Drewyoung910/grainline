@@ -106,6 +106,7 @@ export default function BuyNowCheckoutModal({
   const [giftWrapping, setGiftWrapping] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
   const [resumingSession, setResumingSession] = useState(false);
+  const [rollingBackSession, setRollingBackSession] = useState(false);
   const [processingSessionId, setProcessingSessionId] = useState<string | null>(
     null,
   );
@@ -120,6 +121,7 @@ export default function BuyNowCheckoutModal({
   const resumeOnlyRef = useRef(resumeOnly);
   const mountedRef = useRef(true);
   const sessionIdRef = useRef<string | null>(null);
+  const rollbackSessionPromiseRef = useRef<Promise<boolean> | null>(null);
 
   // The parent passes an inline state setter. Keep the latest callback without
   // making the checkout-resume effect restart and refetch on every render.
@@ -139,6 +141,25 @@ export default function BuyNowCheckoutModal({
     sessionIdRef.current = sessionId;
   }, [sessionId]);
 
+  const rollbackEstablishedSession = useCallback((currentSessionId: string) => {
+    const existing = rollbackSessionPromiseRef.current;
+    if (existing) return existing;
+
+    setRollingBackSession(true);
+    const rollback = rollbackCheckoutSessions([currentSessionId]);
+    rollbackSessionPromiseRef.current = rollback;
+    void rollback
+      .then((cancelled) => {
+        if (!cancelled) emitToast(ROLLBACK_FAILED_MESSAGE, "error");
+      })
+      .finally(() => {
+        if (rollbackSessionPromiseRef.current !== rollback) return;
+        rollbackSessionPromiseRef.current = null;
+        if (mountedRef.current) setRollingBackSession(false);
+      });
+    return rollback;
+  }, []);
+
   const resetCheckoutState = useCallback(
     ({ rollback }: { rollback: boolean }) => {
       createSessionRequestRef.current += 1;
@@ -146,9 +167,7 @@ export default function BuyNowCheckoutModal({
 
       const currentSessionId = sessionIdRef.current;
       if (rollback && !completedRef.current && currentSessionId) {
-        void rollbackCheckoutSessions([currentSessionId]).then((cancelled) => {
-          if (!cancelled) emitToast(ROLLBACK_FAILED_MESSAGE, "error");
-        });
+        void rollbackEstablishedSession(currentSessionId);
       }
       sessionIdRef.current = null;
 
@@ -166,7 +185,7 @@ export default function BuyNowCheckoutModal({
         currentStep === "payment" ? "shipping" : currentStep,
       );
     },
-    [],
+    [rollbackEstablishedSession],
   );
 
   const handleAddressConfirmed = useCallback(
@@ -222,7 +241,15 @@ export default function BuyNowCheckoutModal({
   useEffect(() => {
     // Reopening while creation is still cancelling must wait for that cleanup;
     // otherwise resume can install the very Session the old answer will void.
-    if (!isOpen || !isSignedIn || creatingSession || clientSecret || processingSessionId) return;
+    if (
+      !isOpen ||
+      !isSignedIn ||
+      creatingSession ||
+      rollingBackSession ||
+      rollbackSessionPromiseRef.current ||
+      clientSecret ||
+      processingSessionId
+    ) return;
 
     const requestId = resumeSessionRequestRef.current + 1;
     resumeSessionRequestRef.current = requestId;
@@ -319,7 +346,16 @@ export default function BuyNowCheckoutModal({
       });
 
     return () => controller.abort();
-  }, [isOpen, isSignedIn, listingId, router, creatingSession, clientSecret, processingSessionId]);
+  }, [
+    isOpen,
+    isSignedIn,
+    listingId,
+    router,
+    creatingSession,
+    rollingBackSession,
+    clientSecret,
+    processingSessionId,
+  ]);
 
   useEffect(() => {
     // Set on every mount: React can run cleanup then mount again (Strict Mode,
@@ -351,7 +387,12 @@ export default function BuyNowCheckoutModal({
   }, []);
 
   async function handleProceedToPayment() {
-    if (!shippingAddress || !selectedRate || creatingSessionRef.current) return;
+    if (
+      !shippingAddress ||
+      !selectedRate ||
+      creatingSessionRef.current ||
+      rollbackSessionPromiseRef.current
+    ) return;
     creatingSessionRef.current = true;
     const requestId = createSessionRequestRef.current + 1;
     createSessionRequestRef.current = requestId;
@@ -509,8 +550,14 @@ export default function BuyNowCheckoutModal({
             </div>
           )}
 
+          {rollingBackSession && (
+            <div className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-600">
+              Closing your earlier checkout...
+            </div>
+          )}
+
           {/* Step 1: Address */}
-          {!resumingSession && step === "address" && (
+          {!resumingSession && !rollingBackSession && step === "address" && (
             <ShippingAddressForm
               isSignedIn={isSignedIn}
               initialAddress={shippingAddress}
@@ -519,7 +566,7 @@ export default function BuyNowCheckoutModal({
           )}
 
           {/* Step 2: Shipping */}
-          {!resumingSession && step === "shipping" && shippingAddress && (
+          {!resumingSession && !rollingBackSession && step === "shipping" && shippingAddress && (
             <div className="space-y-4">
               <div className="flex items-center justify-between p-3 rounded-md bg-white border border-neutral-200 text-sm">
                 <span className="text-neutral-600 truncate mr-3 text-xs">
@@ -656,6 +703,7 @@ export default function BuyNowCheckoutModal({
 
           {/* Step 3: Payment */}
           {!resumingSession &&
+            !rollingBackSession &&
             step === "payment" &&
             clientSecret &&
             sessionId && (
@@ -683,7 +731,7 @@ export default function BuyNowCheckoutModal({
               </>
             )}
 
-          {!resumingSession && step === "payment" && processingSessionId && (
+          {!resumingSession && !rollingBackSession && step === "payment" && processingSessionId && (
             <div
               className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-700"
               role="status"
