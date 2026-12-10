@@ -7,6 +7,7 @@ import {
   messageSearchQuery,
   messageSearchQueryIsWithinBounds,
 } from "../src/lib/messageInputState.ts";
+import { codePointLength } from "../src/lib/textLength.ts";
 import { userRelationshipTargetState } from "../src/lib/userRelationshipAccess.ts";
 
 test("message route ids reject malformed values before an authority call", () => {
@@ -20,6 +21,14 @@ test("message inbox search is bounded by Unicode code points", () => {
   assert.equal(Array.from(messageSearchQuery(`  ${"😀".repeat(250)}  `)).length, 200);
   assert.equal(messageSearchQueryIsWithinBounds("😀".repeat(200)), true);
   assert.equal(messageSearchQueryIsWithinBounds("😀".repeat(201)), false);
+});
+
+test("message composer shares the server's Unicode character boundary", () => {
+  const composer = readFileSync("src/components/MessageComposer.tsx", "utf8");
+  assert.equal(codePointLength("😀".repeat(2000)), 2000);
+  assert.match(composer, /const valueLength = codePointLength\(value\)/);
+  assert.match(composer, /valueLength <= MESSAGE_MAX_LENGTH/);
+  assert.doesNotMatch(composer, /maxLength=\{MESSAGE_MAX_LENGTH\}/);
 });
 
 test("relationship lookup rejects malformed and self targets without querying", async () => {
