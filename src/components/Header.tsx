@@ -532,18 +532,9 @@ export default function Header() {
       }`}
     >
       <SearchParamsListener onChange={setSearchQuery} />
-      {/* Over the photo, a soft dark fade keeps the cream header text
-          readable on the bright parts of the image. */}
-      {isHome && (
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-x-0 top-0 -z-10 h-[150%] bg-gradient-to-b from-[#1c1410]/55 via-[#1c1410]/25 to-transparent ${
-            headerAnimates ? "transition-opacity duration-200" : ""
-          } ${
-            clear ? "opacity-100" : "opacity-0"
-          }`}
-        />
-      )}
+      {/* The photo's dark readability fade belongs to the scrolling hero,
+          not this viewport-attached layer. Safari extends fixed/sticky edge
+          paint into its native toolbar, even when that paint later fades. */}
       {/* Frosted paper lives on its own layer: a backdrop-filter on the
           header itself would trap the menu's fixed click-catcher inside the
           header's box. It fades in as soon as the homepage starts scrolling. */}
