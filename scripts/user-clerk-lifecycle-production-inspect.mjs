@@ -16,13 +16,18 @@ import { functionSourceFromMigration } from "./private-table-preparation-catalog
 export const USER_CLERK_LIFECYCLE_MIGRATION =
   "20261202020000_prepare_user_clerk_lifecycle_sync";
 export const USER_CLERK_LIFECYCLE_MIGRATION_SHA256 =
-  "fbfe0de8eba6090a6e4cc2add7fedb4afd0bbfa8d0b17175e585a86785bf27b4";
+  "61469c531756cfc326b7a1c9a51a8cb8c8e20c68351853dad610c12041b54631";
 export const USER_CLERK_LIFECYCLE_EARLIER_PENDING = Object.freeze([
   "20261130010000_correct_pending_order_case_eligibility",
   "20261201010000_correct_seller_featured_listing_eligibility",
-  "20261201020000_enqueue_direct_message_email_outbox",
   "20261202010000_prepare_order_seller_payout_ledger",
 ]);
+
+// The direct-message email repair is released first (Production messaging
+// needs its function), so this release requires it already applied rather
+// than pending. Its own workflow keeps this migration pending.
+export const USER_CLERK_LIFECYCLE_APPLIED_PREDECESSOR =
+  "20261201020000_enqueue_direct_message_email_outbox";
 
 const TABLE = "UserClerkLifecycleSync";
 const OWNER = "neondb_owner";
@@ -32,6 +37,12 @@ const FUNCTION_SPECS = Object.freeze([
   Object.freeze({
     name: "grainline_user_clerk_lifecycle_enqueue",
     args: "text,text,text,boolean",
+    role: "runtime",
+    volatility: "v",
+  }),
+  Object.freeze({
+    name: "grainline_user_clerk_lifecycle_unban_convergence_enqueue",
+    args: "text,text",
     role: "runtime",
     volatility: "v",
   }),
@@ -364,6 +375,16 @@ export async function inspectUserClerkLifecycleRelease(
        WHERE migration_name = $1
        ORDER BY started_at
     `, [USER_CLERK_LIFECYCLE_MIGRATION])).rows;
+    const predecessorRows = (await client.query(`
+      SELECT finished_at IS NOT NULL AND rolled_back_at IS NULL AS completed
+        FROM public._prisma_migrations
+       WHERE migration_name = $1
+    `, [USER_CLERK_LIFECYCLE_APPLIED_PREDECESSOR])).rows;
+    assert.equal(
+      predecessorRows.filter((row) => row.completed === true).length,
+      1,
+      "direct-message email repair must be applied before the User Clerk lifecycle release",
+    );
     const tableExists = (await client.query(`
       SELECT pg_catalog.to_regclass('public."UserClerkLifecycleSync"') IS NOT NULL AS present
     `)).rows[0].present;

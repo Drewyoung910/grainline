@@ -106,7 +106,7 @@ jobs:
       - name: Verify sealed migration and release tests
         run: |
           set -euo pipefail
-          echo 'fbfe0de8eba6090a6e4cc2add7fedb4afd0bbfa8d0b17175e585a86785bf27b4  prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql' | sha256sum --check --status
+          echo '61469c531756cfc326b7a1c9a51a8cb8c8e20c68351853dad610c12041b54631  prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql' | sha256sum --check --status
           node --test \
             tests/user-clerk-lifecycle-production-release.test.mjs \
             tests/user-clerk-lifecycle-sync.test.mjs \
@@ -120,7 +120,7 @@ jobs:
         run: node scripts/user-clerk-lifecycle-production-inspect.mjs preflight
         env:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
-      - name: Require only the four reviewed peers and target pending
+      - name: Require only the three reviewed peers and target pending
         env:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
           REVIEWED_PENDING_MIGRATIONS: ${{ steps.preflight.outputs.expected_pending }}

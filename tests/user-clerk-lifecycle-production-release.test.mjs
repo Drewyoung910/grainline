@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import yaml from "js-yaml";
 import {
+  USER_CLERK_LIFECYCLE_APPLIED_PREDECESSOR,
   USER_CLERK_LIFECYCLE_EARLIER_PENDING,
   USER_CLERK_LIFECYCLE_MIGRATION,
   USER_CLERK_LIFECYCLE_MIGRATION_SHA256,
@@ -77,7 +78,7 @@ function bindingFixture({
 }
 
 test("source and pending scope are exact and keep unrelated candidates pending", () => {
-  assert.equal(source.functions.length, 6);
+  assert.equal(source.functions.length, 7);
   assert.deepEqual(userClerkLifecycleExpectedPending("pending"), [
     ...USER_CLERK_LIFECYCLE_EARLIER_PENDING,
     USER_CLERK_LIFECYCLE_MIGRATION,
@@ -90,6 +91,18 @@ test("source and pending scope are exact and keep unrelated candidates pending",
     userClerkLifecycleExpectedPending("applied"),
     USER_CLERK_LIFECYCLE_EARLIER_PENDING,
   );
+});
+
+test("runs after the direct-message repair instead of pinning it pending", () => {
+  assert.equal(USER_CLERK_LIFECYCLE_APPLIED_PREDECESSOR, "20261201020000_enqueue_direct_message_email_outbox");
+  assert.equal(USER_CLERK_LIFECYCLE_EARLIER_PENDING.includes(USER_CLERK_LIFECYCLE_APPLIED_PREDECESSOR), false);
+  assert.deepEqual(USER_CLERK_LIFECYCLE_EARLIER_PENDING, [
+    "20261130010000_correct_pending_order_case_eligibility",
+    "20261201010000_correct_seller_featured_listing_eligibility",
+    "20261202010000_prepare_order_seller_payout_ledger",
+  ]);
+  const inspector = readFileSync(new URL("../scripts/user-clerk-lifecycle-production-inspect.mjs", import.meta.url), "utf8");
+  assert.match(inspector, /direct-message email repair must be applied before the User Clerk lifecycle release/);
 });
 
 test("restart state accepts only absent, exact unrecorded, or exact zero-step ledger", () => {
@@ -211,7 +224,9 @@ test("catalog pins the born-private table and exact role-separated routines", ()
     (value) => { value.indexes[0][3].pop(); },
     (value) => { value.functions[0].sourceSha256 = "0".repeat(64); },
     (value) => { value.functions[0].staffExecute = true; },
-    (value) => { value.functions[1].runtimeExecute = true; },
+    // functions[1] is the runtime unban-convergence enqueue; [2] is staff-only repair.
+    (value) => { value.functions[1].staffExecute = true; },
+    (value) => { value.functions[2].runtimeExecute = true; },
   ]) {
     const changed = structuredClone(catalog);
     mutate(changed);
@@ -318,7 +333,7 @@ test("workflow changes only the sealed target through restart-safe psql and reso
     "Verify sealed migration and release tests",
     "Verify owner connection boundary",
     "Inspect exact restart-safe predecessor",
-    "Require only the four reviewed peers and target pending",
+    "Require only the three reviewed peers and target pending",
     "Reconfirm exact main at the owner-write boundary",
   ]) assert.ok(index(before) < index(apply.name));
   assert.ok(index(record.name) > index(apply.name));

@@ -71,12 +71,16 @@ targeted lint and TypeScript checking remain required on the exact commit.
 
 `.github/workflows/user-clerk-lifecycle-preparation-production.yml` prepares a
 manual, exact-main and Production-environment-bound release for this one
-dormant ledger. It deliberately does not run `prisma migrate deploy`: four
+dormant ledger. It deliberately does not run `prisma migrate deploy`: three
 earlier source candidates remain separately pending and are outside this
-release. The workflow instead:
+release. It runs after the direct-message email repair, whose migration
+(`20261201020000`) must already be applied: the two releases each pinned the
+other as pending, so whichever ran second would refuse (corrected 2026-12-10).
+The workflow instead:
 
 - seals the exact migration bytes and focused proofs;
-- requires the reviewed five-migration pending set and a successful exact-main
+- requires the reviewed four-migration pending set, the applied direct-message
+  predecessor, and a successful exact-main
   CI plus auxiliary proof set;
 - inspects the clean predecessor without writing;
 - applies only this transaction with `psql`, then records that committed
