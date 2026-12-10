@@ -25,6 +25,7 @@ export const HELD_MIGRATIONS = Object.freeze([
   "20261201010000_correct_seller_featured_listing_eligibility",
   "20261202010000_prepare_order_seller_payout_ledger",
   "20261202020000_prepare_user_clerk_lifecycle_sync",
+  "20261208010000_correct_seller_delivery_readiness",
 ]);
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const PREPARATION = "20260726022500_prepare_conversation_message_authority";
@@ -39,7 +40,7 @@ const SOURCE_PINS = new Map([
 
 export function messageEmailSources(root = process.cwd()) {
   const artifacts = listMigrationArtifacts(root);
-  assert.equal(artifacts.length, 467, "reviewed migration source set changed");
+  assert.equal(artifacts.length, 468, "reviewed migration source set changed");
   const sources = new Map(artifacts.map((artifact) => [artifact.name, artifact]));
   for (const [name, checksum] of SOURCE_PINS) {
     assert.equal(sources.get(name)?.checksum, checksum, `sealed source drift: ${name}`);

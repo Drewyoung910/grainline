@@ -4512,6 +4512,7 @@ SELECT format(
 FROM (
   VALUES
     ('public."grainline_seller_profile_deauthorize_compat"(text, text)'),
+    ('public."grainline_seller_delivery_ready"(text, text)'),
     ('public."grainline_seller_profile_private_initialize"()'),
     ('public."grainline_seller_profile_private_supported_snapshot_sync"()'),
     ('public."grainline_seller_profile_supported_snapshot_guard"()'),

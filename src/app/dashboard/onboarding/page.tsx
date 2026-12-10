@@ -6,7 +6,6 @@ import { mirrorStripeChargesEnabled } from "@/lib/stripeWebhookMirror";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { safeRateLimit, stripeConnectRatelimit } from "@/lib/ratelimit";
 import type { Metadata } from "next";
-import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerOnboardingState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
 
 export const metadata: Metadata = {
@@ -26,7 +25,7 @@ export default async function OnboardingPage({
     sellerOwnerOnboardingState(seller.id, seller.userId),
     sellerOwnerShopSettingsState(seller.id, seller.userId),
   ]);
-  const deliveryReady = shopSettings ? sellerDeliveryReady(shopSettings) : false;
+  const deliveryReady = shopSettings?.deliveryReady ?? false;
 
   if (!sp || sp.onboardingComplete) {
     redirect("/dashboard");

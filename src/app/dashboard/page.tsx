@@ -18,7 +18,6 @@ import { orderTotalCents } from "@/lib/orderTotals";
 import { publicSellerPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { sellerFacingOrderBuyerLabel } from "@/lib/sellerFacingUser";
 import { sellerOwnerPrivateState, sellerOwnerProfileEditorState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
-import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerDashboardState } from "@/lib/sellerProfileOwnerAccess";
 import { readWorkshopListingAttention, readWorkshopOrderQueue } from "@/lib/workshopData";
 import { orderRefundedAway, workshopAttentionRows, workshopShopStatus, type WorkshopAttentionRow } from "@/lib/workshopQueue";
@@ -83,7 +82,7 @@ async function DashboardPageContent({
   const vacationMode = dashboardSeller.vacationMode;
   const vacationReturnDate = dashboardSeller.vacationReturnDate;
   const chargesEnabled = dashboardSeller.chargesEnabled;
-  const deliveryReady = deliverySettings ? sellerDeliveryReady(deliverySettings) : null;
+  const deliveryReady = deliverySettings?.deliveryReady ?? null;
 
   const attentionRows = workshopAttentionRows({
     ordersToShip: orderQueue?.awaiting.length ?? 0,

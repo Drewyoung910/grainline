@@ -110,7 +110,7 @@ jobs:
         run: node scripts/direct-message-email-production-inspect.mjs preflight
         env:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
-      - name: Hold the four unrelated pending migrations
+      - name: Hold the unrelated pending migrations
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/direct-message-held"

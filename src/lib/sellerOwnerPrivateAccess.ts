@@ -340,6 +340,7 @@ type SellerOwnerShopSettingsStateRow = {
   shippingFlatRateCents: unknown;
   freeShippingOverCents: unknown;
   allowLocalPickup: unknown;
+  deliveryReady: unknown;
 };
 
 type SellerOwnerProfileEditorFaq = {
@@ -775,6 +776,7 @@ export async function sellerOwnerShopSettingsState(
       || !nullableNumber(row.shippingFlatRateCents)
       || !nullableNumber(row.freeShippingOverCents)
       || typeof row.allowLocalPickup !== "boolean"
+      || typeof row.deliveryReady !== "boolean"
     ) {
       throw new Error("Seller owner Shop Settings authority returned an invalid result");
     }
@@ -793,6 +795,7 @@ export async function sellerOwnerShopSettingsState(
       shippingFlatRateCents: row.shippingFlatRateCents as number | null,
       freeShippingOverCents: row.freeShippingOverCents as number | null,
       allowLocalPickup: row.allowLocalPickup,
+      deliveryReady: row.deliveryReady,
       ...privateState,
     } : null;
   });

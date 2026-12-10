@@ -16,7 +16,7 @@ import {
 
 // CI holds later migrations aside while running historical release guards.
 // Read its preserved full source tree without weakening the Production
-// inspector's exact 467-source/checksum binding or changing its default root.
+// inspector's exact 468-source/checksum binding or changing its default root.
 let sourceRoot = process.cwd();
 if (process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR) {
   sourceRoot = mkdtempSync(path.join(tmpdir(), "message-email-inspect-sources-"));
@@ -46,12 +46,12 @@ function catalog(state = "pending", owner = "neondb_owner") {
 const pending = rows();
 const applied = rows("applied");
 
-test("read-only release scope accepts the exact five-pending predecessor and four-pending successor", () => {
+test("read-only release scope accepts the exact six-pending predecessor and five-pending successor", () => {
   const before = assertMessageEmailLedger(pending, sources);
   const after = assertMessageEmailLedger(applied, sources);
-  assert.deepEqual(before, { state: "pending", sourceCount: 467, appliedCount: 462,
+  assert.deepEqual(before, { state: "pending", sourceCount: 468, appliedCount: 462,
     pending: [...HELD_MIGRATIONS, MIGRATION].sort() });
-  assert.deepEqual(after, { state: "applied", sourceCount: 467, appliedCount: 463,
+  assert.deepEqual(after, { state: "applied", sourceCount: 468, appliedCount: 463,
     pending: [...HELD_MIGRATIONS].sort() });
   assert.equal(sources.get(MIGRATION).checksum, MIGRATION_SHA256);
 });

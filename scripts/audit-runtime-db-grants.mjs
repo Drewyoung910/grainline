@@ -826,6 +826,7 @@ const NOTIFICATION_PRIVATE_RPC_FUNCTIONS = new Set([
 // a runtime RPC.
 export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   "grainline_seller_profile_deauthorize_compat",
+  "grainline_seller_delivery_ready",
   ...SELLER_PROFILE_PRIVATE_RETIREMENT_FUNCTION_NAMES,
   ...SELLER_PROFILE_PRIVATE_INVARIANT_FUNCTION_NAMES,
   "grainline_seller_profile_reconciliation_required_compat",

@@ -11,10 +11,11 @@ describe("PR E onboarding summary follow-ups", () => {
     const wizard = source("src/app/dashboard/onboarding/OnboardingWizard.tsx");
 
     assert.match(wizard, /const stripeReady = chargesEnabled \|\| completed\.step3/);
-    assert.match(wizard, /const canComplete = stripeReady && listingCount > 0/);
+    assert.match(wizard, /sellerOnboardingCanComplete\(\{/);
+    assert.match(wizard, /disabled=\{loading \|\| !canComplete\}/);
     // "Ready" also needs a delivery option buyers can choose at checkout.
-    assert.match(wizard, /canComplete && deliveryReady \? "Your shop is ready!" : "Finish your shop setup"/);
-    assert.match(wizard, /add a flat rate, local pickup, or your ship-from address"/);
+    assert.match(wizard, /canComplete \? "Your shop is ready!" : "Finish your shop setup"/);
+    assert.match(wizard, /add a flat rate, local pickup, or ship-from and package details"/);
     assert.match(wizard, /Complete the remaining items below before opening your dashboard/);
   });
 
