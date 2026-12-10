@@ -83,6 +83,7 @@ function fixture(t, initialSearch = "") {
     input, requests, navigations, key,
     get tree() { return tree; },
     options: () => nodes(tree).filter(node => node.props?.role === "option"),
+    statuses: () => nodes(tree).filter(node => node.props?.role === "status"),
     change(value) { input().props.onChange({ target: { value } }); render(); },
     focus() { input().props.onFocus(); render(); },
     clear() { nodes(tree).find(node => node.props?.["aria-label"] === "Clear search").props.onClick(); render(); },
@@ -169,6 +170,25 @@ test("a failed popular-topics HTTP response remains retryable", async t => {
 test("repeated focus coalesces an in-flight popular-topics request", t => {
   const f = fixture(t); f.focus(); f.focus();
   assert.equal(f.requests.length, 1);
+});
+
+test("first focus keeps fallback topics hidden until the owned request settles", async t => {
+  const f = fixture(t);
+  f.focus();
+  assert.equal(f.options().length, 0);
+  assert.deepEqual(f.statuses().map(node => node.props.children), ["Loading topics…"]);
+  await f.respond(0, { tags: ["joinery", "finishing"] });
+  assert.equal(f.statuses().length, 0);
+  assert.match(JSON.stringify(f.options()[0]), /joinery/);
+  assert.match(JSON.stringify(f.options()[1]), /finishing/);
+});
+
+test("failed first focus shows stable local topics instead of swapping visible rows", async t => {
+  const f = fixture(t);
+  f.focus();
+  await f.respond(0, { error: "unavailable" }, 503);
+  assert.equal(f.statuses().length, 0);
+  assert.equal(f.options().length, 4);
 });
 
 test("a late superseded response cannot displace the new query's accepted result", async t => {

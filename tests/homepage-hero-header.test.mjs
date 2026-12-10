@@ -16,6 +16,13 @@ function openingTagWith(text, marker) {
 }
 
 describe("homepage hero and header contracts", () => {
+  it("keeps the dark photo fade in the scrolling hero, outside native chrome sampling", () => {
+    const home = source("src/app/page.tsx");
+    const header = source("src/components/Header.tsx");
+    // A source-layer guard, not acceptance of Safari's native browser chrome.
+    assert.match(home, /h-\[calc\(var\(--site-header-offset\)\*1\.5\)\][^\"]*from-\[#1c1410\]\/55/);
+    assert.doesNotMatch(header, /from-\[#1c1410\]\/55|h-\[150%\]/);
+  });
   it("ships one optimized local cabinet photograph as the decorative hero", () => {
     const home = source("src/app/page.tsx");
     const nextConfig = source("next.config.ts");

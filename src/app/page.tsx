@@ -477,6 +477,10 @@ export default async function HomePage() {
           aria-hidden="true"
         />
 
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[calc(var(--site-header-offset)*1.5)] bg-gradient-to-b from-[#1c1410]/55 via-[#1c1410]/25 to-transparent"
+        />
         <div className="relative z-10 mx-auto flex h-full max-w-[1600px] items-center px-4 pb-14 pt-24 sm:px-6 sm:pb-16 sm:pt-28 lg:px-8">
           <HomeHeroIntro>
             <div className="w-full max-w-[630px] text-left text-[#E5DFD2]">

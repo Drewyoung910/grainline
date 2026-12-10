@@ -3,7 +3,9 @@ import fs from "node:fs";
 import { describe, it } from "node:test";
 
 const {
+  CHECKOUT_SUCCESS_STRIPE_CONCURRENCY,
   CHECKOUT_SUCCESS_SESSION_LIMIT,
+  checkCheckoutSessionGroup,
   checkoutSuccessParams,
   checkoutSuccessSessionIds,
 } = await import("../src/lib/checkoutSuccessState.ts");
@@ -72,6 +74,33 @@ describe("checkout success session parsing", () => {
 
     assert.equal(result.sessionIds.length, CHECKOUT_SUCCESS_SESSION_LIMIT);
     assert.equal(result.truncatedCount, 2);
+  });
+
+  it("bounds provider group checks and preserves same, foreign and unknown outcomes", async () => {
+    const sessionIds = Array.from({ length: 8 }, (_, index) => `cs_${index}`);
+    let active = 0;
+    let peak = 0;
+    const checked = await checkCheckoutSessionGroup({
+      sessionIds,
+      buyerId: "buyer",
+      checkoutGroupId: "group",
+      retrieveMetadata: async (id) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setImmediate(resolve));
+        active -= 1;
+        if (id === "cs_6") throw new Error("controlled provider failure");
+        return {
+          buyerId: id === "cs_7" ? "other" : "buyer",
+          checkoutGroupId: "group",
+        };
+      },
+    });
+
+    assert.ok(peak <= CHECKOUT_SUCCESS_STRIPE_CONCURRENCY);
+    assert.equal(checked.find(({ id }) => id === "cs_6")?.status, "unknown");
+    assert.equal(checked.find(({ id }) => id === "cs_7")?.status, "foreign");
+    assert.equal(checked.find(({ id }) => id === "cs_0")?.status, "same");
   });
 
   it("rejects overlong checkout session ids before the database boundary", () => {

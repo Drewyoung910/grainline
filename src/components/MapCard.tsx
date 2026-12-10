@@ -7,7 +7,6 @@ import MapFallback from "@/components/MapFallback";
 import { maplibreSupported, watchInitialMapStyleFailure } from "@/lib/mapSupport";
 import { createMapPinElement, MAP_PIN_HEIGHT } from "@/lib/mapPinElement";
 import { paintGrainlineMapColors } from "@/lib/grainlineMapStyle";
-import { guardEmbeddedMapWheel } from "@/lib/mapWheelGuard";
 
 type Props = {
   /** Coordinates already reduced to their public precision by the server. */
@@ -62,9 +61,10 @@ function MapCardView({
         style: "https://tiles.openfreemap.org/styles/liberty",
         center: [displayLng, displayLat],
         zoom: privacyRadiusMeters ? Math.max(9, 14 - Math.log2(privacyRadiusMeters / 100)) : 13,
-        // Embedded cards sit inside a scrolling page: require a deliberate
-        // two-finger gesture on touch, while desktop trackpads keep their
-        // ordinary pan/zoom behavior without a Command-key detour.
+        // Drew's R19: a desktop wheel or trackpad zooms at once, with no
+        // click or Command/Ctrl first. On a touch-primary phone a one-finger
+        // swipe must keep scrolling the page, so MapLibre's two-finger
+        // cooperative gesture (and its hint) applies there only.
         cooperativeGestures: window.matchMedia("(pointer: coarse)").matches,
       });
     } catch {
@@ -75,7 +75,6 @@ function MapCardView({
     paintGrainlineMapColors(map);
 
     map.addControl(new maplibregl.NavigationControl(), "top-right");
-    const releaseWheelGuard = guardEmbeddedMapWheel(map);
     let collapseCredit: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
     const dispose = () => {
@@ -83,7 +82,6 @@ function MapCardView({
       disposed = true;
       stopWatching();
       clearTimeout(collapseCredit);
-      releaseWheelGuard();
       map.remove();
     };
 

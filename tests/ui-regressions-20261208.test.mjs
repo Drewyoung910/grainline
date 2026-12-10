@@ -131,21 +131,3 @@ test("a cold footer-city request cannot block the root page and its loading boun
   assert.equal(typeof tree?.then, "undefined");
   assert.equal(reads, 0, "footer read starts in its own Suspense child, not in the root layout");
 });
-
-test("desktop map wheel zoom needs no activation click while touch cooperation is left alone", (t) => {
-  const previous = globalThis.window;
-  t.after(() => { globalThis.window = previous; });
-  let enabled = 0;
-  const { guardEmbeddedMapWheel } = loadWithStubs("src/lib/mapWheelGuard.ts");
-  // The predecessor's listener API is also present, so its red control
-  // fails on zoom remaining disabled, not on an incomplete fixture.
-  const container = { addEventListener() {}, removeEventListener() {} };
-  const map = { getContainer: () => container, scrollZoom: { enable() { enabled += 1; } } };
-  globalThis.window = { matchMedia: () => ({ matches: true }) };
-  const release = guardEmbeddedMapWheel(map);
-  assert.equal(enabled, 1);
-  release();
-  globalThis.window = { matchMedia: () => ({ matches: false }) };
-  guardEmbeddedMapWheel(map)();
-  assert.equal(enabled, 1);
-});

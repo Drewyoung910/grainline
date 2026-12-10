@@ -58,14 +58,17 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // Linked blog comments (?comment=) add three reads through the reviewed
   // visibleBlogCommentWhere factory: the linked comment, its top-level
   // position, and a visibility check on each comment above it.
-  assert.equal(report.opaqueShapes.length, 82);
+  // Listing-wide cart stock adds one more reviewed ownerCartItemWhere use. It
+  // repeats the existing { cartId, listingId } shape, so the unique frontier
+  // and digest remain unchanged.
+  assert.equal(report.opaqueShapes.length, 83);
   // Author pagination shares its exact public predicate/cutoff across metadata
   // count and page slice. Only the author-page frontier changes: two copies of
   // publicBlogPostWhere({ sellerProfileId: author.id }) become one cached
   // publicBlogPostWhere({ sellerProfileId }) plus its returned `where` use.
   // The actual author-page behavior proof pins shared object identity and all
   // published/account-active/seller-orderable restrictions. No User access.
-  assert.equal(reviewedFactories.length, 64);
+  assert.equal(reviewedFactories.length, 65);
   assert.equal(reviewedResidual.length, 18);
   assert.equal(report.opaqueFactoryShapes.length, 11);
   assert.deepEqual(digest(reviewedFactories), {

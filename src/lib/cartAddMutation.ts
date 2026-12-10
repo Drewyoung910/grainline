@@ -2,6 +2,32 @@ export type CartAddMutationResult<T> =
   | { ok: true; item: T | null }
   | { ok: false; reason: "quantity_limit" };
 
+export type CartListingStockProjection = {
+  projected: number;
+  addable: number;
+  exceedsAvailable: boolean;
+};
+
+/**
+ * Project listing-wide stock after adding one cart line.
+ *
+ * Variants choose presentation and price; they do not create independent
+ * stock pools. `inCart` therefore includes every option line for the listing.
+ */
+export function projectCartListingStock(
+  available: number,
+  inCart: number,
+  requested: number,
+): CartListingStockProjection {
+  const addable = Math.max(0, available - inCart);
+  const projected = inCart + requested;
+  return {
+    projected,
+    addable,
+    exceedsAvailable: projected > available,
+  };
+}
+
 type CartAddMutationInput<T> = {
   existingQuantity: number | null;
   madeToOrder: boolean;

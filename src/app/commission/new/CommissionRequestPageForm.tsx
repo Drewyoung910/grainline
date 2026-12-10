@@ -17,7 +17,7 @@ export default function CommissionRequestPageForm({
   const postedRef = React.useRef(false);
   // Same protection as the dialog version: closing the tab, following a link
   // or pressing Back asks first while the request has unsaved text.
-  const { armHistoryGuard } = useUnsavedChangesGuard({
+  const { armHistoryGuard, releaseHistoryGuard } = useUnsavedChangesGuard({
     isDirty: () => dirtyRef.current && !postedRef.current,
     message: DISCARD_PROMPT,
     onDiscard: () => { dirtyRef.current = false; },
@@ -39,7 +39,9 @@ export default function CommissionRequestPageForm({
       onDirtyChange={handleDirtyChange}
       onPosted={() => {
         postedRef.current = true;
-        router.push("/commission");
+        dirtyRef.current = false;
+        if (releaseHistoryGuard()) router.replace("/commission");
+        else router.push("/commission");
       }}
       onCancel={() => {
         if (dirtyRef.current && !window.confirm(DISCARD_PROMPT)) return;

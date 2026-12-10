@@ -34,13 +34,13 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
     }
   });
   const timers = new Map(), frames = new Map(), observers = [], maps = [], slots = [], effects = [], attached = new Set();
-  let cursor = 0, dirty = false, nextId = 0, tree, viewKey, props = initialProps, support = supported, wheelReleases = 0;
+  let cursor = 0, dirty = false, nextId = 0, tree, viewKey, props = initialProps, support = supported;
   let failConstruction = constructorFails;
   globalThis.setTimeout = fn => { const id = ++nextId; timers.set(id, fn); return id; };
   globalThis.clearTimeout = id => timers.delete(id);
   globalThis.requestAnimationFrame = fn => { const id = ++nextId; frames.set(id, fn); return id; };
   globalThis.cancelAnimationFrame = id => frames.delete(id);
-  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  globalThis.window = { matchMedia: (query) => ({ matches: query === "(pointer: coarse)" && initialProps?.__coarse === true }) };
   globalThis.ResizeObserver = class {
     constructor(callback) { this.callback = callback; this.disconnected = false; observers.push(this); }
     observe() {} disconnect() { this.disconnected = true; }
@@ -48,8 +48,9 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
   globalThis.IntersectionObserver = globalThis.ResizeObserver;
   const element = () => ({ style: {}, setAttribute() {}, hasAttribute: () => false, addEventListener() {}, querySelector: () => null });
   class MapPort {
-    constructor() {
+    constructor(options) {
       if (failConstruction) throw new Error("map initialization failed");
+      this.options = options;
       this.handlers = new Map(); this.removals = 0; this.resizes = 0; this.sources = new Map(); maps.push(this);
     }
     on(event, layer, callback) {
@@ -100,7 +101,6 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
     react: hooks, "react/jsx-runtime": jsx,
     "@/lib/maplibreClient": { Map: MapPort, Marker: MarkerPort, NavigationControl: class {}, LngLatBounds: class { extend() { return this; } } },
     "@/lib/mapSupport": { ...actualSupport, maplibreSupported: () => support },
-    "@/lib/mapWheelGuard": { guardEmbeddedMapWheel: () => () => { wheelReleases += 1; } },
     "@/lib/mapPinElement": { createMapPinElement: element },
     "@/lib/publicPaths": { publicSellerPath: id => `/seller/${id}` },
     "@/lib/locationDisplay": { formatCityState: () => "Austin, TX" },
@@ -139,7 +139,6 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
   cleanup = unmount;
   return {
     maps, timers, frames, observers, render, unmount,
-    releases: () => wheelReleases,
     fallback: () => nodes(tree).find(node => node.type === "fallback"),
     change(next) { props = next; render(); },
     retry() {
@@ -162,7 +161,6 @@ for (const [name, props, move] of cases) {
     assert.equal((map.handlers.get("error") ?? []).length, 0);
     assert.equal(f.timers.size, 0); assert.equal(f.frames.size, 0);
     assert.equal(f.observers.every(observer => observer.disconnected), true);
-    if (name !== "SellersMap") assert.equal(f.releases(), 1);
     f.unmount(); assert.equal(map.removals, 1);
   });
   test(`${name}: transient failure is not mislabeled as unsupported WebGL`, t => {
@@ -199,6 +197,36 @@ for (const [name, props, move] of cases) {
     assert.equal(f.fallback(), undefined);
   });
 }
+
+for (const coarse of [false, true]) {
+  test(`embedded maps: desktop wheel zooms at once, phones keep page scroll (coarse=${coarse})`, t => {
+    // The fixture's window reports a coarse pointer only when asked to.
+    const make = (name, props) => fixture(t, name, { ...props, __coarse: coarse });
+    const points = [{ id: "oak", name: "Oak", lat: 30, lng: -97, city: "Austin", state: "TX" }];
+    const card = make("MapCard", { displayLat: 30, displayLng: -97 });
+    const embedded = make("AllSellersMap", { points, embedded: true });
+    const fullPage = make("AllSellersMap", { points, embedded: false });
+    assert.equal(card.maps[0].options.cooperativeGestures, coarse);
+    assert.equal(embedded.maps[0].options.cooperativeGestures, coarse);
+    assert.equal(fullPage.maps[0].options.cooperativeGestures, false);
+    card.unmount();
+    embedded.unmount();
+    fullPage.unmount();
+  });
+}
+
+test("MaplibreMap disposes a failed style instance before rendering its fallback", t => {
+  const f = fixture(t, "MaplibreMap", { lat: 30, lng: -97 });
+  const map = f.maps[0];
+  map.emit("error", { error: new Error("style request unavailable") });
+  assert.equal(map.removals, 1);
+  f.render();
+  assert.ok(f.fallback());
+  assert.equal(map.removals, 1);
+  assert.equal((map.handlers.get("error") ?? []).length, 0);
+  f.unmount();
+  assert.equal(map.removals, 1);
+});
 
 test("MapCard keeps private-radius coordinates out of either failure fallback", t => {
   const props = { displayLat: 30, displayLng: -97, radiusMeters: 10000 };

@@ -133,6 +133,18 @@ export async function ownerCartItemStats(
   });
 }
 
+export async function ownerCartItemListingQuantityStats(
+  userId: string,
+  cartId: string,
+  listingId: string,
+  db: CartOwnerAccessClient,
+) {
+  return db.cartItem.aggregate({
+    where: ownerCartItemWhere(userId, { cartId, listingId }),
+    _sum: { quantity: true },
+  });
+}
+
 export async function ownerCartItemQuantityStats(
   userId: string,
   cartId: string,
