@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { applyCartAddMutation } from "../src/lib/cartAddMutation.ts";
+import {
+  applyCartAddMutation,
+  projectCartListingStock,
+} from "../src/lib/cartAddMutation.ts";
 
 function forbidden(name) {
   return async () => {
@@ -10,6 +13,37 @@ function forbidden(name) {
 }
 
 describe("cart add mutation", () => {
+  it("treats option lines as one listing-wide stock pool", () => {
+    const firstOption = projectCartListingStock(3, 0, 2);
+    assert.deepEqual(firstOption, {
+      projected: 2,
+      addable: 3,
+      exceedsAvailable: false,
+    });
+
+    // The cart row lock serializes a concurrent second option add after the
+    // first. Two more do not fit; the response may offer the one that remains.
+    const secondOption = projectCartListingStock(3, firstOption.projected, 2);
+    assert.deepEqual(secondOption, {
+      projected: 4,
+      addable: 1,
+      exceedsAvailable: true,
+    });
+    assert.equal(
+      projectCartListingStock(3, firstOption.projected, secondOption.addable).exceedsAvailable,
+      false,
+    );
+
+    // Updating one option replaces its old quantity while the other option
+    // lines remain part of the same listing-wide pool.
+    const updatedOption = projectCartListingStock(3, 2 - 1, 3);
+    assert.deepEqual(updatedOption, {
+      projected: 4,
+      addable: 2,
+      exceedsAvailable: true,
+    });
+  });
+
   it("creates a new line without running either update path", async () => {
     const result = await applyCartAddMutation({
       existingQuantity: null,

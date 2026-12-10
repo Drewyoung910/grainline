@@ -105,11 +105,19 @@ describe("order-state audit follow-up guardrails", () => {
     assert.match(text, /MAX_CART_DISTINCT_ITEMS = 50/);
     assert.match(text, /MAX_CART_TOTAL_QUANTITY = 200/);
     assert.match(text, /ownerCartItemStats\(me\.id, cart\.id, tx\)/);
+    assert.match(text, /ownerCartItemListingQuantityStats\([\s\S]*?listingId,[\s\S]*?tx/);
     assert.match(ownerAccess, /_count: \{ id: true \}/);
     assert.match(ownerAccess, /_sum: \{ quantity: true \}/);
     assert.match(text, /projectedDistinctItems > MAX_CART_DISTINCT_ITEMS/);
     assert.match(text, /projectedTotalQuantity > MAX_CART_TOTAL_QUANTITY/);
-    assert.match(text, /projectedItemQuantity > \(listingForCart\.stockQuantity \?\? 0\)/);
+    assert.match(text, /projectCartListingStock\([\s\S]*?listingInCart,[\s\S]*?quantity/);
+    assert.match(text, /listingStock\.exceedsAvailable/);
+    assert.match(text, /lineInCart: existingCartItem\?\.quantity \?\? 0/);
+    assert.match(
+      text,
+      /lineInCart: err\.stock\.lineInCart/,
+      "the restore client must receive the matching option quantity",
+    );
     assert.match(text, /Only \$\{available\} available/);
   });
 
@@ -122,13 +130,20 @@ describe("order-state audit follow-up guardrails", () => {
     assert.doesNotMatch(text, /prisma\.\$transaction\(async \(tx\) =>/);
     assert.match(text, /lockOwnerCart\(me\.id, cart\.id, tx\)/);
     assert.match(text, /const lockedItem = await lockOwnerCartItem\(me\.id, item\.cartId, item\.id, tx\)/);
+    assert.match(
+      text,
+      /ownerCartItemListingQuantityStats\([\s\S]*?item\.listingId,[\s\S]*?tx/,
+    );
+    assert.match(
+      text,
+      /projectCartListingStock\([\s\S]*?listingInCart - lockedItem\.quantity\),[\s\S]*?quantity/,
+    );
+    assert.match(text, /Only \$\{availableListingStock\} available across all options/);
     assert.match(text, /ownerCartItemQuantityStats\(me\.id, cart\.id, tx\)/);
     assert.match(text, /\(cartStats\._sum\.quantity \?\? 0\) - lockedItem\.quantity \+ quantity/);
     assert.match(text, /projectedTotalQuantity > MAX_CART_TOTAL_QUANTITY/);
     assert.match(text, /updateOwnerCartItemQuantity\(\s*me\.id,\s*lockedItem\.cartId,\s*lockedItem\.id,/s);
     assert.match(text, /deleteOwnerCartItem\(me\.id, lockedItem\.cartId, lockedItem\.id, tx\)/);
-    assert.match(text, /quantity > \(listing\.stockQuantity \?\? 0\)/);
-    assert.match(text, /Only \$\{available\} available/);
     assert.match(text, /This piece is held in a checkout right now/);
     assert.match(text, /logServerError\(err, \{[\s\S]*source: "cart_update_route"/);
     assert.doesNotMatch(text, /console\.error\("POST \/api\/cart\/update error:", err\)/);

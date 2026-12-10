@@ -165,7 +165,10 @@ export function verifySellerProfilePublicConsumerContracts(root) {
       // pagination proof requires the SAME predicate object/cutoff for both.
       // User-query digests pin the exact changed file/expressions; no target
       // access, relation, factory body or authority is added.
-      || reviewedNonTargetFactoryCalls.length !== 72
+      // Listing-wide cart stock adds one reviewed ownerCartItemWhere call for
+      // the aggregate over every option line of the same listing. It is still
+      // actor- and cart-bound, and the cart mutation tests execute the check.
+      || reviewedNonTargetFactoryCalls.length !== 73
       // Commission preparation replaces fifteen reviewed app-side factory
       // calls with fixed CommissionRequest/CommissionInterest authorities.
       // Their visibility, actor, and bound contracts are executed separately.

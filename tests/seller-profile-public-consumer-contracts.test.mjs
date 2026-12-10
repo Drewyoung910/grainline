@@ -28,12 +28,13 @@ test("every SellerProfile source consumer has a bounded authority contract", () 
   // AdminAuditLog preparation removes its deletion selector and retry payload
   // construction from the app-side opaque frontier.
   // Linked blog comments add three non-target visibleBlogCommentWhere reads.
-  assert.equal(result.reviewedOpaqueShapes, 82);
+  // Listing-wide cart stock adds one actor-bound ownerCartItemWhere aggregate.
+  assert.equal(result.reviewedOpaqueShapes, 83);
   assert.equal(result.reviewedOpaqueFactoryShapes, 11);
   assert.equal(result.opaqueTargetPredicates, 0);
   // The public author count/slice share a memoized predicate; one existing
   // BlogPost factory use is now the returned `where`, not SellerProfile access.
-  assert.equal(result.opaqueNonTargetFactoryCalls, 72);
+  assert.equal(result.opaqueNonTargetFactoryCalls, 73);
   assert.equal(result.opaqueNonTargetResiduals, 10);
   assert.deepEqual(result.contractCounts, {
     PUBLIC_PROFILE: 0,

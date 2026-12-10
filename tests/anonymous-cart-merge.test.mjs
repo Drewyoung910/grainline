@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 const {
+  addAnonymousCartItemWithStockFallback,
   isRetryableAnonymousCartMergeStatus,
   mergeAnonymousCartItemsToAccount,
 } = await import("../src/lib/anonymousCartMerge.ts");
@@ -23,6 +24,64 @@ function item(lineKey, title = lineKey) {
 }
 
 describe("anonymous cart merge durability", () => {
+  it("restores only the listing-wide stock left after another option line", async () => {
+    const quantities = [];
+    const result = await addAnonymousCartItemWithStockFallback(
+      { ...item("blue"), quantity: 2 },
+      async (quantity) => {
+        quantities.push(quantity);
+        if (quantities.length === 1) {
+          return {
+            ok: false,
+            status: 400,
+            addable: 1,
+            inCart: 2,
+            lineInCart: 0,
+            error: "Only 3 available.",
+          };
+        }
+        return { ok: true, status: 200, addable: null, inCart: 3, lineInCart: 1 };
+      },
+    );
+
+    assert.deepEqual(quantities, [2, 1]);
+    assert.deepEqual(result, { ok: true });
+  });
+
+  it("does not claim a different option was restored when other option lines hold all stock", async () => {
+    const result = await addAnonymousCartItemWithStockFallback(
+      item("blue"),
+      async () => ({
+        ok: false,
+        status: 400,
+        addable: 0,
+        inCart: 3,
+        lineInCart: 0,
+        error: "Your cart already has all 3 available.",
+      }),
+    );
+    assert.deepEqual(result, {
+      ok: false,
+      status: 400,
+      error: "Your cart already has all 3 available.",
+    });
+  });
+
+  it("deduplicates a saved line when the matching option already holds all stock", async () => {
+    const result = await addAnonymousCartItemWithStockFallback(
+      item("blue"),
+      async () => ({
+        ok: false,
+        status: 400,
+        addable: 0,
+        inCart: 3,
+        lineInCart: 3,
+        error: "Already in cart.",
+      }),
+    );
+    assert.deepEqual(result, { ok: true });
+  });
+
   it("classifies auth, rate limit, and server failures as retryable", () => {
     for (const status of [undefined, null, 401, 408, 409, 425, 429, 500, 503, 599]) {
       assert.equal(isRetryableAnonymousCartMergeStatus(status), true, `status ${status} should retry`);

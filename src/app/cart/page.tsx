@@ -26,7 +26,10 @@ import {
   writeCartSessionJson,
 } from "@/lib/cartSessionStorage";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
-import { mergeAnonymousCartItemsToAccount } from "@/lib/anonymousCartMerge";
+import {
+  addAnonymousCartItemWithStockFallback,
+  mergeAnonymousCartItemsToAccount,
+} from "@/lib/anonymousCartMerge";
 import { notifyCartUpdated } from "@/lib/cartEvents";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { publicListingPath } from "@/lib/publicPaths";
@@ -280,25 +283,20 @@ async function mergeAnonymousCartIntoAccount(
         error: typeof data?.error === "string" ? data.error : undefined,
         addable: typeof data?.addable === "number" ? data.addable : null,
         inCart: typeof data?.inCart === "number" ? data.inCart : 0,
+        lineInCart: typeof data?.lineInCart === "number" ? data.lineInCart : 0,
       };
     };
-    const first = await add(item.quantity);
-    if (first.res.ok) return { ok: true };
-    // Short on stock: keep the piece at the quantity that still fits rather
-    // than dropping the whole line. The add route counts what the account
-    // cart already holds, so `addable` is the remainder, not total stock.
-    if (first.res.status === 400 && first.addable !== null) {
-      // The account cart already holds every piece available: merged.
-      if (first.addable === 0 && first.inCart > 0) return { ok: true };
-      if (first.addable > 0 && first.addable < item.quantity) {
-        const retry = await add(first.addable);
-        if (retry.res.ok) return { ok: true };
-        // Stock moved again between the two requests. Report it once; a
-        // retryable status would repeat this on every cart load.
-        return { ok: false, status: retry.res.status, error: retry.error ?? first.error };
-      }
-    }
-    return { ok: false, status: first.res.status, error: first.error };
+    return addAnonymousCartItemWithStockFallback(item, async (quantity) => {
+      const attempt = await add(quantity);
+      return {
+        ok: attempt.res.ok,
+        status: attempt.res.status,
+        error: attempt.error,
+        addable: attempt.addable,
+        inCart: attempt.inCart,
+        lineInCart: attempt.lineInCart,
+      };
+    });
   });
 
   if (result.remainingItems.length > 0) {
