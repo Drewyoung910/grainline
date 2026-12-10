@@ -80,7 +80,7 @@ test("high-friction visual controls use intentional icons and interactions", asy
   assert.match(header, /<CustomWork/);
   assert.doesNotMatch(header, /<Wrench|<Hammer/);
   assert.match(favorite, /favorite-glass/);
-  assert.match(map, /cooperativeGestures:\s*embedded/);
+  assert.match(map, /cooperativeGestures:\s*embedded && window\.matchMedia\("\(pointer: coarse\)"\)\.matches/);
   assert.match(menu, /<MoreHorizontal/);
   assert.match(analytics, /event\.pointerType === "mouse"/);
 });
@@ -123,7 +123,7 @@ test("account security, mobile fades, and embedded maps share the intended inter
   assert.match(tabs, /directChildren/);
   assert.match(fadeRow, /scroll-fade-spacer/);
   assert.match(css, /:not\(\.scroll-fade-direct\) > \*::after/);
-  assert.match(map, /cooperativeGestures:\s*true/);
+  assert.match(map, /cooperativeGestures:\s*window\.matchMedia\("\(pointer: coarse\)"\)\.matches/);
   assert.doesNotMatch(map, /scrollZoom\.disable\(\)/);
   assert.match(legacyMap, /permanentRedirect\("\/map"\)/);
 });

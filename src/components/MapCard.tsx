@@ -61,9 +61,11 @@ function MapCardView({
         style: "https://tiles.openfreemap.org/styles/liberty",
         center: [displayLng, displayLat],
         zoom: privacyRadiusMeters ? Math.max(9, 14 - Math.log2(privacyRadiusMeters / 100)) : 13,
-        // Embedded cards must leave ordinary page scrolling alone. MapLibre
-        // supplies the platform-specific Command/Ctrl or multi-touch hint.
-        cooperativeGestures: true,
+        // Drew's R19: a desktop wheel or trackpad zooms at once, with no
+        // click or Command/Ctrl first. On a touch-primary phone a one-finger
+        // swipe must keep scrolling the page, so MapLibre's two-finger
+        // cooperative gesture (and its hint) applies there only.
+        cooperativeGestures: window.matchMedia("(pointer: coarse)").matches,
       });
     } catch {
       setMapFailure("load");

@@ -40,7 +40,7 @@ function fixture(t, name, initialProps, supported = true, constructorFails = fal
   globalThis.clearTimeout = id => timers.delete(id);
   globalThis.requestAnimationFrame = fn => { const id = ++nextId; frames.set(id, fn); return id; };
   globalThis.cancelAnimationFrame = id => frames.delete(id);
-  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  globalThis.window = { matchMedia: (query) => ({ matches: query === "(pointer: coarse)" && initialProps?.__coarse === true }) };
   globalThis.ResizeObserver = class {
     constructor(callback) { this.callback = callback; this.disconnected = false; observers.push(this); }
     observe() {} disconnect() { this.disconnected = true; }
@@ -198,23 +198,22 @@ for (const [name, props, move] of cases) {
   });
 }
 
-test("embedded maps use MapLibre cooperative gestures while the full-page map stays immediate", t => {
-  const card = fixture(t, "MapCard", { displayLat: 30, displayLng: -97 });
-  const embedded = fixture(t, "AllSellersMap", {
-    points: [{ id: "oak", name: "Oak", lat: 30, lng: -97, city: "Austin", state: "TX" }],
-    embedded: true,
+for (const coarse of [false, true]) {
+  test(`embedded maps: desktop wheel zooms at once, phones keep page scroll (coarse=${coarse})`, t => {
+    // The fixture's window reports a coarse pointer only when asked to.
+    const make = (name, props) => fixture(t, name, { ...props, __coarse: coarse });
+    const points = [{ id: "oak", name: "Oak", lat: 30, lng: -97, city: "Austin", state: "TX" }];
+    const card = make("MapCard", { displayLat: 30, displayLng: -97 });
+    const embedded = make("AllSellersMap", { points, embedded: true });
+    const fullPage = make("AllSellersMap", { points, embedded: false });
+    assert.equal(card.maps[0].options.cooperativeGestures, coarse);
+    assert.equal(embedded.maps[0].options.cooperativeGestures, coarse);
+    assert.equal(fullPage.maps[0].options.cooperativeGestures, false);
+    card.unmount();
+    embedded.unmount();
+    fullPage.unmount();
   });
-  const fullPage = fixture(t, "AllSellersMap", {
-    points: [{ id: "oak", name: "Oak", lat: 30, lng: -97, city: "Austin", state: "TX" }],
-    embedded: false,
-  });
-  assert.equal(card.maps[0].options.cooperativeGestures, true);
-  assert.equal(embedded.maps[0].options.cooperativeGestures, true);
-  assert.equal(fullPage.maps[0].options.cooperativeGestures, false);
-  card.unmount();
-  embedded.unmount();
-  fullPage.unmount();
-});
+}
 
 test("MaplibreMap disposes a failed style instance before rendering its fallback", t => {
   const f = fixture(t, "MaplibreMap", { lat: 30, lng: -97 });

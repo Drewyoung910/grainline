@@ -103,10 +103,11 @@ export default function AllSellersMap({
         style: "https://tiles.openfreemap.org/styles/liberty",
         center,
         zoom: resolvedInitialZoom,
-        // Embedded maps preserve ordinary page scrolling and let MapLibre show
-        // the platform-specific gesture hint. The dedicated full-page map can
-        // retain immediate wheel and one-finger interaction.
-        cooperativeGestures: embedded,
+        // Drew's R19: on desktop the wheel zooms embedded maps at once, with
+        // no click or Command/Ctrl first. On a touch-primary phone a
+        // one-finger swipe over an embedded map keeps scrolling the page.
+        // The dedicated full-page map stays immediate everywhere.
+        cooperativeGestures: embedded && window.matchMedia("(pointer: coarse)").matches,
       });
     } catch {
       setMapFailure("load");
