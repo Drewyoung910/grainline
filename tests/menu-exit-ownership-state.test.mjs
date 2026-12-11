@@ -220,6 +220,6 @@ test("account unmount removes the actual breakpoint subscription, document liste
   assert.equal(f.timers.size, 0); assert.ok([...f.listeners.values()].every(set => set.size === 0));
 });
 test("account sign-out retains its existing shared-helper call without invoking a provider", t => {
-  const f = fixture(t, "avatar"); f.open(); f.pick("Sign Out"); f.advance(160);
+  const f = fixture(t, "avatar"); f.open(); f.pick("Sign out"); f.advance(160);
   assert.equal(f.dialog(), undefined); assert.deepEqual(f.signOutCalls, [[f.provider, "user-avatar-menu"]]);
 });

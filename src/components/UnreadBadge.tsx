@@ -4,6 +4,23 @@ import * as React from "react";
 import { useUser } from "@clerk/nextjs";
 import { usePathname } from "next/navigation";
 
+// The header's badge fetches the count; other places (the phone menu button
+// and its Messages row) read the same number without fetching again.
+let sharedUnreadCount = 0;
+const sharedUnreadListeners = new Set<() => void>();
+function publishUnreadCount(count: number) {
+  if (sharedUnreadCount === count) return;
+  sharedUnreadCount = count;
+  for (const listener of sharedUnreadListeners) listener();
+}
+function subscribeUnreadCount(listener: () => void) {
+  sharedUnreadListeners.add(listener);
+  return () => { sharedUnreadListeners.delete(listener); };
+}
+export function useSharedUnreadMessageCount(): number {
+  return React.useSyncExternalStore(subscribeUnreadCount, () => sharedUnreadCount, () => 0);
+}
+
 export default function UnreadBadge({
   className = "",
   pollMs = 600000,
@@ -30,7 +47,10 @@ export default function UnreadBadge({
       if (!res.ok) return;
       const data = await res.json();
       if (requestId !== requestRef.current || controller.signal.aborted) return;
-      if (typeof data?.count === "number") setCount(data.count);
+      if (typeof data?.count === "number") {
+        setCount(data.count);
+        publishUnreadCount(data.count);
+      }
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
       console.warn("[unread-badge] refresh failed", error);
@@ -44,6 +64,7 @@ export default function UnreadBadge({
     abortRef.current?.abort();
     requestRef.current += 1;
     setCount(0);
+    publishUnreadCount(0);
     if (!activeUserId) {
       return;
     }
