@@ -297,11 +297,19 @@ async function DashboardPageContent({
                         ? "Fully refunded"
                         : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING")}
                     </span>
-                    <span className="shrink-0 text-right font-medium tabular-nums text-neutral-900">
-                      {formatCurrencyCents(
-                        orderTotalCents(order, { itemsSubtotalCents: order.itemsSubtotalCents }),
-                        order.currency ?? DEFAULT_CURRENCY,
-                      )}
+                    <span className="flex shrink-0 flex-col items-end text-right">
+                      <span className="font-medium tabular-nums text-neutral-900">
+                        {formatCurrencyCents(
+                          orderTotalCents(order, { itemsSubtotalCents: order.itemsSubtotalCents }),
+                          order.currency ?? DEFAULT_CURRENCY,
+                        )}
+                      </span>
+                      {/* Below sm the pill is hidden, so keep the status readable. */}
+                      <span className="text-xs text-neutral-500 sm:hidden">
+                        {orderRefundedAway(order, orderQueue.refundOutcomes.get(order.id) ?? null)
+                          ? "Fully refunded"
+                          : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING")}
+                      </span>
                     </span>
                   </Link>
                 </li>
