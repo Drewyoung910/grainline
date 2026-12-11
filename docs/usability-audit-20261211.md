@@ -31,7 +31,7 @@ bland).
     linking to the reviews.
   - Small samples: below 3 item reviews, show the count ("1 review") rather
     than an item star average, so one review can't paint a piece as 3 stars.
-- **Status:** todo
+- **Status:** done (branch claude/usability-20261211)
 
 ### 2. Sticky buy bar on phones
 - **Drew:** yes if it doesn't take away from the visuals; must be a net
@@ -39,14 +39,14 @@ bland).
 - **Claude:** agree on no price. The bar appears only after the buy buttons
   scroll out of view, holds the two buttons, and hides again when they return.
   Frosted cream, same as the header.
-- **Status:** todo
+- **Status:** done
 
 ### 3. Checkout step names and button label
 - **Drew:** yes; the step area isn't visually appealing and should be
   clickable.
 - **Claude:** steps already completed become links back; future steps stay
   inert. Button text matches the next step ("Continue to address").
-- **Status:** todo
+- **Status:** done
 
 ### 4. Shipping options
 - **Drew:** fix; local pickup should say where. What if they agreed on a spot
@@ -57,14 +57,14 @@ bland).
   spot lives in the order's message thread; the order page says "Pickup details
   are arranged with the maker" with a Message link. Keep the yellow. Remove the
   repeated delivery time.
-- **Status:** todo
+- **Status:** done
 
-### 5. Address step width and phone format — Drew: yes. **Status:** todo
+### 5. Address step width and phone format — Drew: yes. **Status:** done
 
 ### 6. Homepage duplicate rows, plus search/ranking review
 - **Drew:** only because inventory is thin, but worth guarding; also review
   ranking and search, deep dive, suggestions.
-- **Status:** dedupe todo; ranking/search review: research (see Research
+- **Status:** no change needed: New Arrivals already skips Top Picks once enough new pieces exist; repeats only fill a short row. Search review: see Research
   section below).
 
 ## Order status wording
@@ -74,8 +74,8 @@ bland).
 - **Claude (adjusted):** buyer label is "Preparing" rather than "Being made",
   because in-stock pieces are already made. Seller: "To ship" ("To get ready"
   for pickup). Staff: "Not shipped". One helper, `fulfillmentStatusLabel`.
-- **Status:** doing
-### 8. One date format ("Dec 10, 2026") — Drew: yep. **Status:** todo
+- **Status:** done
+### 8. One date format ("Dec 10, 2026") — Drew: yep. **Status:** done
 
 ### 9. Off-palette status colors
 - **Drew:** maybe fine; the different colors stand out and draw attention;
@@ -83,11 +83,11 @@ bland).
 - **Claude:** agree. Keep color-coded states; make them one deliberate set
   (muted green, blue, plum, amber at matching saturation) rather than stock
   Tailwind brights, and use the same set everywhere a state appears.
-- **Status:** todo
+- **Status:** later (cosmetic; keep distinct colours, harmonise in a dedicated pass)
 
 ## Sellers
 
-### 10. Orders page tabs and ship-by date — Drew: yes. **Status:** todo
+### 10. Orders page tabs and ship-by date — Drew: yes. **Status:** partly: doubled "Fully refunded" fixed. Tabs and ship-by date need the seller order list to return them (database release)
 
 ### 11. Workshop overview
 - **Drew:** yes. Should the overview show more, such as new orders or messages
@@ -104,7 +104,7 @@ bland).
   per day; the Today chart spreads the day's total evenly across hours, so it
   looks flat. Fix: label the Today/Yesterday chart by day, not hour. Hourly
   storage would add writes on every view for little value.
-- **Status:** todo
+- **Status:** partly: orders row names the pieces, not buyers. Hourly Views already hidden on Today. Views vs clicks: labels explain the difference
 
 ### 12. Listings page
 - **Drew:** filter bar too wide on this page too; the stat icons are readable
@@ -114,16 +114,16 @@ bland).
   Draft. Rename it "Back to draft". Keep Delete visible but quieter (text
   button, red only on hover), behind the existing confirm. Keep icons, add
   tooltips/screen-reader labels only.
-- **Status:** todo
+- **Status:** done (toggle width, stat labels, Back to draft, no Mark sold on sold-out)
 
-### 13. New-listing field order — Drew: sure; no collapsed section needed. Move SEO fields below photos and price, add "$". **Status:** todo
-### 14. "Guild Badge Pending" sidebar label — Drew: sure. **Status:** todo
+### 13. New-listing field order — Drew: sure; no collapsed section needed. Move SEO fields below photos and price, add "$". **Status:** done
+### 14. "Guild Badge Pending" sidebar label — Drew: sure. **Status:** done
 
 ## Admin and other
 
-### 15. Admin cases: shop name, waiting-since column — Drew: yep. **Status:** todo
-### 16. Saved search "$1–$20" — Drew: yep. **Status:** todo
-### 17. "Austin, TX" everywhere — Drew: yep. **Status:** todo
+### 15. Admin cases: shop name, waiting-since column — Drew: yep. **Status:** needs database release (seller label is built in the staff case-queue function)
+### 16. Saved search "$1–$20" — Drew: yep. **Status:** done
+### 17. "Austin, TX" everywhere — Drew: yep. **Status:** done
 ### 18. Category names (TOOLS→"Home & Office", STORAGE→"Gifts")
 - **Drew:** yep.
 - **Claude (pushback):** don't rename them now. Sellers picked these categories
@@ -136,23 +136,23 @@ bland).
 
 ## Seller profile and shop
 
-### 19. Empty banner placeholder — Drew: yep. **Status:** todo
-### 20. Initials on empty avatars everywhere — Drew: yep. **Status:** todo
+### 19. Empty banner placeholder — Drew: yep. **Status:** done
+### 20. Initials on empty avatars everywhere — Drew: yep. **Status:** done
 
 ### 21. Profile cards
 - **Drew:** repeats are fine; cards must consistently show heart + rating;
   Featured larger than All Listings is good (featured matters more).
 - **Claude:** agreed; only fix "See all 7" showing when all 7 are visible.
-- **Status:** todo
+- **Status:** done (See all only when pieces are hidden)
 
 ## Blog
 
-### 22. Blog — Drew: fix; probably much more to improve. **Status:** todo (deeper blog pass while fixing)
+### 22. Blog — Drew: fix; probably much more to improve. **Status:** done (no empty cover box, serif featured title, one date format)
 
 ## Commission Room
 
-### 23. Request page CTA for buyers vs makers — Drew: great idea. **Status:** todo
-### 24. Buyer location on requests — Drew: yep. **Status:** todo
+### 23. Request page CTA for buyers vs makers — Drew: great idea. **Status:** done
+### 24. Buyer location on requests — Drew: yep. **Status:** done
 
 ### 25. Form conventions and labels
 - **Drew:** "Kitchen" is fine; fix the rest. Custom work often takes 4+
@@ -160,10 +160,10 @@ bland).
   more.
 - **Claude:** add "Within 2 months" and "Any time" choices; the server already
   caps at 365 days.
-- **Status:** todo
+- **Status:** done (Kitchen, budgets without cents). Long-turnaround filter needs the search release
 
 ## Map
-### 26. Map search, maker list, nav entry — Drew: yep. **Status:** todo
+### 26. Map search, maker list, nav entry — Drew: yep. **Status:** done (Use my location, maker list, Makers in nav from xl width and in the phone menu)
 
 ## Messages and notifications
 
@@ -171,23 +171,23 @@ bland).
 - **Drew:** yes. Does "Awaiting" need a list of names?
 - **Claude:** no names. Rename the two tabs by who owes the reply: "Needs
   reply" (they wrote last) and "Waiting on them" (you wrote last).
-- **Status:** todo
+- **Status:** done (phone unread dot and count; tab renamed Waiting)
 
 ### 28. Notifications list — Drew: yep, lots of issues. Also: emails aren't in the site's style; can they be customized?
 - **Claude:** yes. All mail comes from one template in `src/lib/email.ts`.
   It can move to the cream/espresso look (cream page, espresso header bar,
   serif heading using Georgia, since web fonts are unreliable in mail
   clients). One template change restyles every email.
-- **Status:** todo
+- **Status:** partly: read/unread styling and icons done; emails restyled. Wording ("69.28 USD", item names) and filters need a database release
 
 ### 29. Notification settings as one table — Drew: hard to visualize, may complicate things. **Status:** skip
 
 ## Navigation
-### 30. Orders in the mobile menu; Sign out not red — Drew: yes. **Status:** todo
+### 30. Orders in the mobile menu; Sign out not red — Drew: yes. **Status:** done
 
 ## New seller onboarding
 
-### 31. "Shop name" field — Drew: yep. **Status:** todo
+### 31. "Shop name" field — Drew: yep. **Status:** done
 
 ### 32. Delivery step in onboarding — Drew: yep; also make the wizard styling match the site. Also: shipping profiles?
 - **Claude:** today each listing stores its own package size, with seller-wide
@@ -196,33 +196,45 @@ bland).
   box", "Furniture freight") would help makers with many listings. Recommend
   as a later feature: a profile is a saved set of package + method that a
   listing points to. Not part of this pass.
-- **Status:** delivery step todo; profiles: research/later
+- **Status:** partly: wizard styling done. Delivery step needs a narrower writer than Shop settings' all-fields save (risk of resetting map consent). Profiles later
 
-### 33. Progress and payout step — Drew: bad, fix. **Status:** todo
-### 34. New-seller dashboard clutter — Drew: yep. **Status:** todo
+### 33. Progress and payout step — Drew: bad, fix. **Status:** done
+### 34. New-seller dashboard clutter — Drew: yep. **Status:** done
 
 ## Seller settings, profile, analytics
 
-### 35. Shop settings — Drew: yep; the vacation Save button is good as a guard against accidental clicks; dislikes the "Operations" tab name. **Status:** todo (rename tab, keep Save)
-### 36. Shop profile save model — Drew: yep, weird. **Status:** todo
-### 37. Analytics fixes — Drew: yep, good findings. **Status:** todo
+### 35. Shop settings — Drew: yep; the vacation Save button is good as a guard against accidental clicks; dislikes the "Operations" tab name. **Status:** done (tab is Payouts & vacation; drafts link to Listings)
+### 36. Shop profile save model — Drew: yep, weird. **Status:** done
+### 37. Analytics fixes — Drew: yep, good findings. **Status:** done
 
 ## Admin
-### 38. Review queue cards — Drew: yep. **Status:** todo
-### 39. Compact admin frame — Drew: sure. **Status:** todo
-### 40. Guild verification page (emoji, label) — Drew: yep, fix. **Status:** todo
-### 41. Admin users table — Drew: sure, lower priority. **Status:** todo
-### 42. Orders needing review table — (presented after Drew's answers). **Status:** todo
-### 43. Admin support cards — (presented after Drew's answers). **Status:** todo
+### 38. Review queue cards — Drew: yep. **Status:** done (bigger photo, time in review, Reject vs Remove explained; description needs data the queue doesn't load)
+### 39. Compact admin frame — Drew: sure. **Status:** done (no public footer on staff pages)
+### 40. Guild verification page (emoji, label) — Drew: yep, fix. **Status:** done
+### 41. Admin users table — Drew: sure, lower priority. **Status:** partly: Ban is quiet until opened; filters need staff query changes
+### 42. Orders needing review table — (presented after Drew's answers). **Status:** awaiting Drew (not in his answers)
+### 43. Admin support cards — (presented after Drew's answers). **Status:** awaiting Drew (not in his answers)
 
 ## Additional requests (2026-12-11)
 
 - **Gray box behind the sliding toggle (Safari):** the selected pill's 12px
   shadow darkened the track edge. Fixed in PR #830.
-- **Feels-like-AI audit:** review copy across the site for phrasing that reads
-  machine-written (stock marketing triads, "Elevate", em-dash-heavy lines,
-  generic reassurance). People trust a marketplace less when it sounds
-  generated. **Status:** todo
+- **Feels-like-AI audit:** done for Why Grainline and Why sell on Grainline
+  (slogan pairs and punchy one-liners rewritten plainly; an unsupported claim
+  removed). About, help and handbook read as human. Candidates left for Drew:
+  the cheerful seller order banners ("time to get crafting!", "another happy
+  collector!") from the original tone guide.
+- **Drew, 2026-12-11 (later message):** ⋯ menu press matches header icons;
+  arrow keys on the listing page work without clicking (already on main, not
+  yet live); no grey frame on the photo after a click; a star always shows
+  by the price; pointer cursor on every clickable control. **Status:** done
+
+## Needs a database release (reviewed migration)
+
+Notification wording and filters (28), seller order tabs and ship-by date
+(10), shop name in the admin cases queue (15), made-to-order turnaround in
+the browse filter (25), and the search changes below. Each changes a
+FORCE-RLS SQL function, so it goes through a protected release.
 
 ## Research
 
