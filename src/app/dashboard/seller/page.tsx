@@ -28,7 +28,6 @@ import {
   sanitizeOptionalE164Phone,
 } from "@/lib/addressFields";
 import { accountAccessPageRedirectPath, ensureUser } from "@/lib/ensureUser";
-import { publicSellerShopPath } from "@/lib/publicPaths";
 import { safeRateLimit, sellerProfileRatelimit } from "@/lib/ratelimit";
 import { revalidateFooterMetrosCache } from "@/lib/footerMetros";
 import { logServerError } from "@/lib/serverErrorLogger";
@@ -318,7 +317,7 @@ export default async function SellerSettingsPage({
             value={section}
             className="shrink-0"
             options={[
-              { value: "operations", label: "Operations", href: "/dashboard/seller?section=operations" },
+              { value: "operations", label: "Payouts & vacation", href: "/dashboard/seller?section=operations" },
               { value: "shipping", label: "Shipping & pickup", href: "/dashboard/seller?section=shipping" },
               { value: "notifications", label: "Notifications", href: "/dashboard/seller?section=notifications" },
             ]}
@@ -355,10 +354,10 @@ export default async function SellerSettingsPage({
                   You have {draftCount} draft {draftCount === 1 ? "listing" : "listings"} ready to activate.
                 </p>
                 <a
-                  href={`${publicSellerShopPath(seller.id, seller.displayName)}?status=DRAFT`}
+                  href="/dashboard/listings?status=draft"
                   className="group inline-flex items-center gap-1 text-sm text-amber-700 hover:underline"
                 >
-                  Go to My Shop to publish
+                  Review your drafts
                   <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                 </a>
               </div>
