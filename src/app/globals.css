@@ -1241,3 +1241,9 @@ input, textarea, select {
 
 /* Messaging keeps its internal thread scroll, but does not erase the page
    footer/canvas that Safari samples behind its floating browser toolbar. */
+
+/* Staff pages are a tool, not a storefront: drop the public footer so the
+   queues get the room. The header stays for getting back to the site. */
+body:has([data-admin-shell]) [data-site-footer] {
+  display: none;
+}
