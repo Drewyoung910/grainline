@@ -311,7 +311,7 @@ export default async function SellerSettingsPage({
         title="Shop settings"
         description="Payouts, shipping and notification preferences."
       >
-        <ScrollFadeRow className="overflow-x-auto pb-1">
+        <ScrollFadeRow directChildren className="flex overflow-x-auto pb-1">
           <SegmentedControl
             label="Shop settings section"
             size="sm"

@@ -158,9 +158,9 @@ export function currentWorkspaceHref(pathname: string, groups: readonly Workspac
   return best?.href ?? null;
 }
 
-// Guild state as the sidebar row names it.
+// The sidebar row names the place; the page itself shows any pending status.
 export function guildNavLabel(input: { guildLevel?: string | null; verificationStatus?: string | null }): string {
   if (input.guildLevel === "GUILD_MASTER") return "Guild Master";
   if (input.guildLevel === "GUILD_MEMBER") return "Guild Member";
-  return input.verificationStatus === "PENDING" ? "Guild Badge Pending" : "Apply for Guild Badge";
+  return "Guild verification";
 }

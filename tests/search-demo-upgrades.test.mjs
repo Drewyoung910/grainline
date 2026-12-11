@@ -345,8 +345,8 @@ describe("workspace sidebar", async () => {
   it("names the Guild row by the seller's state", () => {
     assert.equal(guildNavLabel({ guildLevel: "GUILD_MASTER" }), "Guild Master");
     assert.equal(guildNavLabel({ guildLevel: "GUILD_MEMBER" }), "Guild Member");
-    assert.equal(guildNavLabel({ guildLevel: "NONE", verificationStatus: "PENDING" }), "Guild Badge Pending");
-    assert.equal(guildNavLabel({ guildLevel: "NONE" }), "Apply for Guild Badge");
+    assert.equal(guildNavLabel({ guildLevel: "NONE", verificationStatus: "PENDING" }), "Guild verification");
+    assert.equal(guildNavLabel({ guildLevel: "NONE" }), "Guild verification");
   });
 
   it("carries badge counts and leaves zero or unknown blank", () => {

@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { ensureSeller } from "@/lib/ensureSeller";
 import GuildBadge from "@/components/GuildBadge";
+import { Clock } from "@/components/icons";
 import {
   calculateSellerMetrics,
   getFreshSellerMetrics,
@@ -311,7 +312,7 @@ export default async function VerificationPage() {
         {isMemberPending && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-6 py-4">
             <div className="flex items-center gap-2 text-amber-800 font-semibold">
-              <span>⏳</span>
+              <Clock size={16} />
               <span>Under Review</span>
             </div>
             <p className="text-amber-700 text-sm mt-1">
@@ -650,7 +651,7 @@ export default async function VerificationPage() {
           {isMasterPending && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-6 py-4">
               <div className="flex items-center gap-2 text-amber-800 font-semibold">
-                <span>⏳</span>
+                <Clock size={16} />
                 <span>Under Review</span>
               </div>
               <p className="text-amber-700 text-sm mt-1">

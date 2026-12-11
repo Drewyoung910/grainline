@@ -83,7 +83,7 @@ export default async function AccountSettingsPage({
         title="Account settings"
         description="Notifications, sign-in security and your account data."
       >
-        <ScrollFadeRow className="overflow-x-auto pb-1">
+        <ScrollFadeRow directChildren className="flex overflow-x-auto pb-1">
           <SegmentedControl
             label="Account settings section"
             size="sm"

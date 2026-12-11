@@ -200,7 +200,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
           }}
           className={SHOP_WARNING_ACTION_CLASS}
         >
-          Withdraw
+          Back to draft
         </button>
       )}
 

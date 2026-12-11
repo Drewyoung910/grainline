@@ -115,7 +115,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
       />
 
       {filterCounts.all > 0 && (
-        <ScrollFadeRow className="-mx-4 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
+        <ScrollFadeRow directChildren className="-mx-4 flex overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0">
           <SegmentedControl
             label="Filter listings"
             size="sm"
@@ -196,7 +196,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                       <span className={`rounded-full px-2 py-0.5 font-medium ${pill.className}`}>{pill.label}</span>
                     )}
                     <span className="flex flex-wrap items-center gap-1">
-                      <Eye size={11} className="inline align-middle" /> {l.viewCount} · <MousePointer size={11} className="inline align-middle" /> {l.clickCount} · <Heart size={11} className="inline align-middle" /> {l._count.favorites} · <Bell size={11} className="inline align-middle" /> {l._count.stockNotifications}
+                      <span title="Page views"><Eye size={11} className="inline align-middle" /> {l.viewCount}<span className="sr-only"> views</span></span> · <span title="Clicks from search and browse"><MousePointer size={11} className="inline align-middle" /> {l.clickCount}<span className="sr-only"> clicks</span></span> · <span title="Saves"><Heart size={11} className="inline align-middle" /> {l._count.favorites}<span className="sr-only"> saves</span></span> · <span title="Waiting for restock"><Bell size={11} className="inline align-middle" /> {l._count.stockNotifications}<span className="sr-only"> waiting for restock</span></span>
                     </span>
                   </div>
 
@@ -230,15 +230,16 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                         confirm="Withdraw this listing from review and move it back to drafts?"
                         className={DASHBOARD_WARNING_ACTION_CLASS}
                       >
-                        Withdraw
+                        Back to draft
                       </InlineActionButton>
                     )}
 
                     {/* REJECTED: only Edit + Resubmit + Delete — no Hide/Unhide/Mark sold */}
                     {l.status !== "REJECTED" && l.status !== "PENDING_REVIEW" && (
                       <>
-                        {/* Mark sold only for ACTIVE and SOLD_OUT — not DRAFT or HIDDEN */}
-                        {(l.status === "ACTIVE" || l.status === "SOLD_OUT") && (
+                        {/* Mark sold only for ACTIVE. A sold-out piece already shows as
+                            sold out; restocking is its next step. */}
+                        {l.status === "ACTIVE" && (
                           <InlineActionButton
                             action={setStatus.bind(null, l.id, ListingStatus.SOLD)}
                             className={DASHBOARD_ACTION_CLASS}
