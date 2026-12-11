@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { orderStaffReadRoleProvisionTestPath } from "./helpers/isolated-test-source-paths.mjs";
 
 const migration = readFileSync(
   process.env.USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH?.trim()
@@ -10,7 +11,9 @@ const migration = readFileSync(
 );
 const grantAudit = readFileSync("scripts/audit-runtime-db-grants.mjs", "utf8");
 const runtimeProvision = readFileSync("scripts/provision-runtime-db-role.sql", "utf8");
-const staffProvision = readFileSync("scripts/provision-order-staff-read-role.sql", "utf8");
+// CI swaps in a historical staff script while older release guards run;
+// the current one is then at ORDER_STAFF_READ_ROLE_PROVISION_TEST_PATH.
+const staffProvision = readFileSync(orderStaffReadRoleProvisionTestPath(), "utf8");
 
 test("lifecycle repair and health grants survive global grant convergence", () => {
   for (const functionIdentity of [
