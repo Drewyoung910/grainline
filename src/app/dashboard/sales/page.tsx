@@ -223,7 +223,8 @@ async function SalesContent({
                       </div>
                       <div className="text-neutral-500">
                         <LocalDate date={o.createdAt} />
-                        {` · ${orderPaymentPresentationLabel(paymentState)}`}
+                        {/* The badge already says Fully refunded; don't repeat it. */}
+                        {!suppressActiveFulfillment && ` · ${orderPaymentPresentationLabel(paymentState)}`}
                       </div>
                       <div className="text-xs text-neutral-500">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}

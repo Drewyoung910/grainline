@@ -88,7 +88,8 @@ async function DashboardPageContent({
   const attentionRows = workshopAttentionRows({
     ordersToShip: orderQueue?.awaiting.length ?? 0,
     ordersToShipCapped: orderQueue?.capped ?? false,
-    orderNames: (orderQueue?.awaiting ?? []).map((order) => sellerFacingOrderBuyerLabel(order, "Buyer")),
+    // What to make or pack, not who bought it.
+    orderNames: (orderQueue?.awaiting ?? []).map((order) => order.items[0]?.title ?? sellerFacingOrderBuyerLabel(order, "Buyer")),
     unreadMessages: unreadMessages ?? 0,
     underReview: listingAttention?.underReview ?? 0,
     underReviewTitle: listingAttention?.underReviewTitle ?? null,
