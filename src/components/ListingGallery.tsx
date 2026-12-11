@@ -291,7 +291,12 @@ export default function ListingGallery({
         role="button"
         tabIndex={0}
         aria-label={`Open ${title} photo gallery`}
-        className={`group/gallery relative isolate block ${LISTING_GALLERY_FRAME_HEIGHT} w-full touch-pan-y touch-pinch-zoom rounded-xl bg-[#EFEAE0] cursor-zoom-in outline-none focus-visible:shadow-[inset_0_0_0_2px_rgba(44,31,26,0.25)] lg:flex lg:items-center lg:justify-center lg:bg-transparent lg:[container-type:size]`}
+        // The ring is for Tab focus. After a click, pressing an arrow key makes
+        // browsers treat the focus as keyboard focus and drew a grey frame
+        // around the photo; data-pointer-focus suppresses that.
+        className={`group/gallery relative isolate block ${LISTING_GALLERY_FRAME_HEIGHT} w-full touch-pan-y touch-pinch-zoom rounded-xl select-none bg-[#EFEAE0] cursor-zoom-in outline-none [-webkit-tap-highlight-color:transparent] focus-visible:shadow-[inset_0_0_0_2px_rgba(44,31,26,0.25)] data-[pointer-focus]:focus-visible:shadow-none lg:flex lg:items-center lg:justify-center lg:bg-transparent lg:[container-type:size]`}
+        onPointerDown={(event) => event.currentTarget.setAttribute("data-pointer-focus", "")}
+        onBlur={(event) => event.currentTarget.removeAttribute("data-pointer-focus")}
         onTouchStart={handleMainTouchStart}
         onTouchEnd={handleMainTouchEnd}
         onClick={() => {
@@ -328,6 +333,7 @@ export default function ListingGallery({
                 sizes="(max-width: 1023px) 100vw, 50vw"
                 preload={i === 0}
                 loading={i === 0 ? undefined : "eager"}
+                draggable={false}
                 data-active-photo={isActive ? "true" : "false"}
                 data-fly-to-cart-source={isActive ? "" : undefined}
                 className={`h-full w-full object-cover lg:object-contain ${isActive ? "opacity-100" : "opacity-0"}`}

@@ -174,12 +174,23 @@ export default function ListingPurchasePanel({
             only the count shows. */}
         {ratingCount > 0 && (
           <a href="#reviews" className="group flex items-center gap-1.5 text-sm text-neutral-700">
-            {ratingDisplay && ratingCount >= 3 && (
+            {ratingDisplay && ratingCount >= 3 ? (
               <>
-                <span className="text-amber-500" aria-hidden="true">★</span>
+                <span className="relative inline-block leading-none" role="img" aria-label={`${ratingDisplay} out of 5 stars`}>
+                  <span className="text-neutral-300" aria-hidden="true">★★★★★</span>
+                  <span
+                    className="absolute inset-0 overflow-hidden text-amber-500"
+                    style={{ width: `${Math.min(100, Math.max(0, (Math.round(Number(ratingDisplay) * 4) / 4 / 5) * 100))}%` }}
+                    aria-hidden="true"
+                  >
+                    ★★★★★
+                  </span>
+                </span>
                 <span className="font-medium">{ratingDisplay}</span>
                 <span className="text-neutral-400" aria-hidden="true">·</span>
               </>
+            ) : (
+              <span className="text-amber-500" aria-hidden="true">★</span>
             )}
             <span className="text-neutral-600 group-hover:underline">
               {ratingCount === 1 ? "1 review" : `${ratingCount} reviews`} of this piece
