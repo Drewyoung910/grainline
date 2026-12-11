@@ -1,6 +1,8 @@
 "use client";
 // src/app/dashboard/analytics/page.tsx
 
+import LocalDate from "@/components/LocalDate";
+import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { Bell, ChevronRight, Eye, Heart, MousePointer } from "@/components/icons";
@@ -1132,20 +1134,7 @@ function RecentSales() {
   }, []);
 
   function statusLabel(s: string | null) {
-    switch (s) {
-      case "PENDING":
-        return "Processing";
-      case "READY_FOR_PICKUP":
-        return "Ready";
-      case "PICKED_UP":
-        return "Picked Up";
-      case "SHIPPED":
-        return "Shipped";
-      case "DELIVERED":
-        return "Delivered";
-      default:
-        return "Processing";
-    }
+    return fulfillmentStatusLabel(s, { audience: "seller" });
   }
   function statusColor(s: string | null) {
     switch (s) {
@@ -1207,7 +1196,7 @@ function RecentSales() {
                 return (
                   <tr key={order.id} className="hover:bg-neutral-50">
                     <td className="px-4 py-2 text-neutral-500 whitespace-nowrap">
-                      {new Date(order.createdAt).toLocaleDateString("en-US")}
+                      <LocalDate date={order.createdAt} dateOnly />
                     </td>
                     <td className="px-4 py-2 max-w-[180px] truncate">
                       <Link

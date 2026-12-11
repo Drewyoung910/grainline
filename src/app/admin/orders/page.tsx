@@ -1,3 +1,4 @@
+import LocalDate from "@/components/LocalDate";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { orderTotalCents } from "@/lib/orderTotals";
@@ -98,7 +99,7 @@ export default async function AllOrdersPage({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-xs text-neutral-500 whitespace-nowrap">
-                        {order.createdAt.toLocaleDateString("en-US")}
+                        <LocalDate date={order.createdAt} dateOnly />
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-medium text-neutral-800">{buyer}</div>

@@ -1,4 +1,5 @@
 // src/app/dashboard/seller/page.tsx
+import LocalDate from "@/components/LocalDate";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -340,7 +341,7 @@ export default async function SellerSettingsPage({
               {latestPayoutFailure.failureMessage ??
                 "Stripe could not complete a payout. Review your Stripe account so the payout can be retried."}{" "}
               Last reported{" "}
-              {latestPayoutFailure.createdAt.toLocaleDateString("en-US")}.
+              <LocalDate date={latestPayoutFailure.createdAt} dateOnly />.
             </p>
           </div>
         )}

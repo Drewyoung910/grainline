@@ -295,7 +295,7 @@ async function DashboardPageContent({
                     <span className="hidden shrink-0 rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[12.5px] font-medium text-neutral-700 sm:inline">
                       {orderRefundedAway(order, orderQueue.refundOutcomes.get(order.id) ?? null)
                         ? "Fully refunded"
-                        : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING")}
+                        : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING", { audience: "seller" })}
                     </span>
                     <span className="flex shrink-0 flex-col items-end text-right">
                       <span className="font-medium tabular-nums text-neutral-900">

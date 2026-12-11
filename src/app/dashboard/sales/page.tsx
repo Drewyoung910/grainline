@@ -52,7 +52,7 @@ function StatusBadge({ status }: { status: FulfillmentStatus }) {
   };
   return (
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${styles[status]}`}>
-      {fulfillmentStatusLabel(status)}
+      {fulfillmentStatusLabel(status, { audience: "seller" })}
     </span>
   );
 }

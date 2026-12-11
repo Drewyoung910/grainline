@@ -1,3 +1,4 @@
+import LocalDate from "@/components/LocalDate";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
@@ -160,7 +161,7 @@ export default async function AdminUsersPage({
                     </span>
                   </td>
                   <td className="px-4 py-3 text-neutral-500 text-xs">
-                    {new Date(u.createdAt).toLocaleDateString("en-US")}
+                    <LocalDate date={u.createdAt} dateOnly />
                   </td>
                   <td className="px-4 py-3">
                     {deleted ? (
@@ -168,7 +169,7 @@ export default async function AdminUsersPage({
                         <span className="text-xs text-neutral-700 font-medium">Deleted</span>
                         {u.bannedAt && (
                           <div className="text-xs text-neutral-500">
-                            {new Date(u.bannedAt).toLocaleDateString("en-US")}
+                            <LocalDate date={u.bannedAt} dateOnly />
                           </div>
                         )}
                         {accountState === "deletion_pending" && (
@@ -182,7 +183,7 @@ export default async function AdminUsersPage({
                         <span className="text-xs text-red-700 font-medium">Banned</span>
                         {u.bannedAt && (
                           <div className="text-xs text-neutral-500">
-                            {new Date(u.bannedAt).toLocaleDateString("en-US")}
+                            <LocalDate date={u.bannedAt} dateOnly />
                           </div>
                         )}
                         {u.banReason && (

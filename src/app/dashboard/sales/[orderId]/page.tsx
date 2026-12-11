@@ -225,7 +225,7 @@ export default async function SellerOrderDetailPage({
           <Badge>
             {suppressActiveFulfillment
               ? orderPaymentPresentationLabel(paymentState)
-              : fulfillmentStatusLabel(status)}
+              : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
           </Badge>
           {order.reviewNeeded && <Badge>Review needed</Badge>}
         </div>
@@ -238,9 +238,9 @@ export default async function SellerOrderDetailPage({
         {suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
-          `${fulfillmentStatusLabel(status)}. This order has an open case.`
+          `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}. This order has an open case.`
         ) : order.reviewNeeded ? (
-          `${fulfillmentStatusLabel(status)}.`
+          `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}.`
         ) : (
           <>
             {status === "PENDING" && "New order. Time to get crafting!"}

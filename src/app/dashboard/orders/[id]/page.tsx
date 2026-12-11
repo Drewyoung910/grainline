@@ -313,7 +313,7 @@ export default async function BuyerOrderDetailPage({
           <Badge>
             {suppressActiveFulfillment
               ? orderPaymentPresentationLabel(paymentState)
-              : fulfillmentStatusLabel(status)}
+              : fulfillmentStatusLabel(status, { audience: "buyer" })}
           </Badge>
         </div>
       </header>
@@ -322,7 +322,7 @@ export default async function BuyerOrderDetailPage({
         {suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
-          `${fulfillmentStatusLabel(status)}. This order has an open case.`
+          `${fulfillmentStatusLabel(status, { audience: "buyer" })}. This order has an open case.`
         ) : (
           <>
             {status === "PENDING" && "Your maker is preparing your piece"}

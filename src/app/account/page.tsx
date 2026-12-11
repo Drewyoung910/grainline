@@ -1,4 +1,6 @@
 // src/app/account/page.tsx
+import LocalDate from "@/components/LocalDate";
+import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import Link from "next/link";
 import { savedSearchHref, savedSearchLabel } from "@/lib/savedSearchPresentation";
 import { prisma } from "@/lib/db";
@@ -85,15 +87,7 @@ async function AccountPageContent() {
   }
 
   function formatStatus(status: string | null) {
-    if (!status) return "Pending";
-    switch (status) {
-      case "PENDING": return "Processing";
-      case "READY_FOR_PICKUP": return "Ready for Pickup";
-      case "PICKED_UP": return "Picked Up";
-      case "SHIPPED": return "Shipped";
-      case "DELIVERED": return "Delivered";
-      default: return status;
-    }
+    return fulfillmentStatusLabel(status, { audience: "buyer" });
   }
 
   function statusColor(status: string | null) {
@@ -229,7 +223,7 @@ async function AccountPageContent() {
                         {firstItem?.title ?? "Order"}
                       </p>
                       <p className="mt-0.5 text-xs text-neutral-500">
-                        {new Date(order.createdAt).toLocaleDateString("en-US")} ·{" "}
+                        <LocalDate date={order.createdAt} dateOnly /> ·{" "}
                         {formatCurrencyCents(total, order.currency)}
                       </p>
                     </div>
@@ -324,7 +318,7 @@ async function AccountPageContent() {
                     {savedSearchLabel(search)}
                   </Link>
                   <p className="mt-0.5 text-xs text-neutral-500">
-                    Saved {search.createdAt.toLocaleDateString("en-US")}
+                    Saved <LocalDate date={search.createdAt} dateOnly />
                   </p>
                 </div>
                 <Link

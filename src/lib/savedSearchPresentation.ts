@@ -57,8 +57,11 @@ export function savedSearchLabel(search: SavedSearchSummary): string {
   if (availability.listingType) parts.push(availability.listingType === "IN_STOCK" ? "In stock" : "Made to order");
   if (availability.shipsWithinDays != null) parts.push(`ships within ${availability.shipsWithinDays} days`);
   if (search.minRating != null) parts.push(`${search.minRating}+ stars`);
-  if (search.minPrice != null) parts.push(`${formatCurrencyCents(search.minPrice)}+`);
-  if (search.maxPrice != null) parts.push(`up to ${formatCurrencyCents(search.maxPrice)}`);
+  // Same wording as Browse's price chip; whole dollars drop the ".00".
+  const price = (cents: number) => formatCurrencyCents(cents).replace(/\.00$/u, "");
+  if (search.minPrice != null && search.maxPrice != null) parts.push(`${price(search.minPrice)}–${price(search.maxPrice)}`);
+  else if (search.minPrice != null) parts.push(`${price(search.minPrice)} and up`);
+  else if (search.maxPrice != null) parts.push(`under ${price(search.maxPrice)}`);
   if (search.lat != null && search.lng != null && search.radiusMiles != null) parts.push(`within ${search.radiusMiles} mi`);
   if (search.tags.length > 0) parts.push(search.tags.map((tag) => `#${tag}`).join(" "));
   // Sort is part of what makes two saved searches different, so show it.

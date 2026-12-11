@@ -1,3 +1,4 @@
+import LocalDate from "@/components/LocalDate";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { auth } from "@clerk/nextjs/server";
@@ -69,7 +70,7 @@ export default async function AccountSavedSearchesPage() {
                       {savedSearchLabel(search)}
                     </Link>
                     <p className="mt-1 text-xs text-neutral-500">
-                      Saved {search.createdAt.toLocaleDateString("en-US")}
+                      Saved <LocalDate date={search.createdAt} dateOnly />
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">

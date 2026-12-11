@@ -1,3 +1,4 @@
+import LocalDate from "@/components/LocalDate";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
 import { ReviewListingButtons } from "@/components/ReviewListingButtons";
@@ -107,7 +108,7 @@ export default async function AdminReviewPage() {
                     <div className="text-sm text-neutral-500 mt-0.5">
                       by <Link href={publicSellerPath(seller.id, seller.displayName)} className="underline-offset-4 hover:underline">{seller.displayName}</Link> ·{" "}
                       {formatCurrencyCents(listing.priceCents, listing.currency)} ·{" "}
-                      {new Date(listing.createdAt).toLocaleDateString("en-US")}
+                      <LocalDate date={listing.createdAt} dateOnly />
                     </div>
                     {listing.aiReviewFlags.length > 0 && (
                       <div className="mt-2">

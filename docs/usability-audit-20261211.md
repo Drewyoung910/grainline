@@ -69,7 +69,12 @@ bland).
 
 ## Order status wording
 
-### 7. One name per state — Drew: sounds good. Buyer "Being made", seller "To ship". **Status:** todo
+### 7. One name per state
+- **Drew:** sounds good.
+- **Claude (adjusted):** buyer label is "Preparing" rather than "Being made",
+  because in-stock pieces are already made. Seller: "To ship" ("To get ready"
+  for pickup). Staff: "Not shipped". One helper, `fulfillmentStatusLabel`.
+- **Status:** doing
 ### 8. One date format ("Dec 10, 2026") — Drew: yep. **Status:** todo
 
 ### 9. Off-palette status colors
@@ -119,7 +124,15 @@ bland).
 ### 15. Admin cases: shop name, waiting-since column — Drew: yep. **Status:** todo
 ### 16. Saved search "$1–$20" — Drew: yep. **Status:** todo
 ### 17. "Austin, TX" everywhere — Drew: yep. **Status:** todo
-### 18. Category names (TOOLS→"Home & Office", STORAGE→"Gifts") — Drew: yep. Decide better labels without changing stored enum values. **Status:** todo
+### 18. Category names (TOOLS→"Home & Office", STORAGE→"Gifts")
+- **Drew:** yep.
+- **Claude (pushback):** don't rename them now. Sellers picked these categories
+  by the labels they saw, and smart search already maps "desk organizer" to
+  TOOLS and "gift" to STORAGE. Renaming would mislabel existing listings. A real
+  fix is a category migration (for example a true "Storage" category, with
+  "Gifts" becoming a cross-category collection), done with sellers re-confirming
+  their category. Recorded for later.
+- **Status:** later
 
 ## Seller profile and shop
 
