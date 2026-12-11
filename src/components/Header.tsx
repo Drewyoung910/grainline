@@ -12,7 +12,7 @@ import SearchBar from "@/components/SearchBar";
 import SearchParamsListener from "@/components/SearchParamsListener";
 import NotificationBell from "@/components/NotificationBell";
 import UserAvatarMenu from "@/components/UserAvatarMenu";
-import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, CustomWork, BookOpen, Package } from "@/components/icons";
+import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, CustomWork, BookOpen, Package, MapPin } from "@/components/icons";
 import { anonymousCartCount } from "@/lib/anonymousCart";
 import { subscribeCartUpdated } from "@/lib/cartEvents";
 import { avatarInitial } from "@/lib/avatarInitials";
@@ -582,6 +582,10 @@ export default function Header() {
             <Link href="/commission" aria-current={navLinkCurrent("/commission")} className={navLinkClass("/commission")}>
               Commission Room
             </Link>
+            {/* From xl up: at lg there isn't room beside the search box. */}
+            <Link href="/map" aria-current={navLinkCurrent("/map")} className={navLinkClass("/map").replace("relative inline-flex", "relative hidden xl:inline-flex")}>
+              Makers
+            </Link>
           </div>
 
           <div data-header-actions className="ml-auto flex shrink-0 items-center gap-2">
@@ -823,6 +827,15 @@ export default function Header() {
                 >
                   <CustomWork size={18} className={drawerIconText} />
                   Commission Room
+                </Link>
+
+                <Link
+                  href="/map"
+                  className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
+                  onClick={() => closeDrawer()}
+                >
+                  <MapPin size={18} className={drawerIconText} />
+                  Makers near you
                 </Link>
 
                 <Show when="signed-in">
