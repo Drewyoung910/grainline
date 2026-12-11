@@ -1,4 +1,5 @@
 // src/app/blog/[slug]/page.tsx
+import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import { notFound } from "next/navigation";
@@ -421,7 +422,7 @@ export default async function BlogPostPage({
           // eslint-disable-next-line @next/next/no-img-element
           <img src={authorAvatar} alt={authorName} className="h-10 w-10 rounded-full object-cover" />
         ) : (
-          <div className="h-10 w-10 rounded-full bg-neutral-200" />
+          <InitialsAvatar name={authorName} className="h-10 w-10 text-sm" />
         )}
         <div>
           <div className="font-medium text-sm">
@@ -562,7 +563,7 @@ export default async function BlogPostPage({
                 className="h-14 w-14 shrink-0 rounded-full object-cover ring-1 ring-neutral-200"
               />
             ) : (
-              <div className="h-14 w-14 shrink-0 rounded-full bg-neutral-200 ring-1 ring-neutral-200" />
+              <InitialsAvatar name={authorName} className="h-14 w-14 text-base" />
             )}
             <div className="flex-1 min-w-0">
               <div className="font-display text-lg font-semibold text-neutral-900">
@@ -604,7 +605,7 @@ export default async function BlogPostPage({
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={cAvatarUrl} alt={c.authorName ?? ""} className="h-8 w-8 rounded-full object-cover shrink-0 mt-0.5" />
                   ) : (
-                    <div className="h-8 w-8 rounded-full bg-neutral-200 shrink-0 mt-0.5" />
+                    <InitialsAvatar name={c.authorName} className="mt-0.5 h-8 w-8 text-xs" />
                   )}
                   <div className="flex-1">
                     <div className="flex items-center gap-2">
@@ -690,7 +691,7 @@ export default async function BlogPostPage({
                           // eslint-disable-next-line @next/next/no-img-element
                           <img src={rAvatar} alt={rName} className="h-4 w-4 rounded-full object-cover" />
                         ) : (
-                          <div className="h-4 w-4 rounded-full bg-neutral-200" />
+                          <InitialsAvatar name={rName} className="h-4 w-4 text-[8px]" />
                         )}
                         <span className="text-xs text-neutral-500">{rName}</span>
                       </div>

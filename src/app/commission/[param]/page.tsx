@@ -4,6 +4,7 @@
 //   /commission/[id]        — e.g. /commission/cmabc123   (commission detail page)
 // isMetroSlug() distinguishes the two cases.
 
+import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userClerkCommissionContext, userIdByClerkId } from "@/lib/userIdentityAccess";
 import { notFound } from "next/navigation";
@@ -443,7 +444,7 @@ async function CommissionDetailPage({ id }: { id: string }) {
             // eslint-disable-next-line @next/next/no-img-element
             <img src={request.buyerImageUrl} alt={buyerName} className="w-8 h-8 rounded-full object-cover" />
           ) : (
-            <div className="w-8 h-8 rounded-full bg-neutral-200" />
+            <InitialsAvatar name={buyerName} className="h-8 w-8 text-xs" />
           )}
           <span className="text-sm text-neutral-700">{buyerName}</span>
         </div>
@@ -485,7 +486,7 @@ async function CommissionDetailPage({ id }: { id: string }) {
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={avatar} alt="" className="w-6 h-6 rounded-full object-cover" />
                     ) : (
-                      <div className="w-6 h-6 rounded-full bg-neutral-200" />
+                      <InitialsAvatar name={sp.displayName} className="h-6 w-6 text-[10px]" />
                     )}
                     <span className="text-sm text-neutral-800">{sp.displayName}</span>
                   </Link>

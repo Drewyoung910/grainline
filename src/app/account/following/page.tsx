@@ -1,4 +1,5 @@
 // src/app/account/following/page.tsx
+import InitialsAvatar from "@/components/InitialsAvatar";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -7,7 +8,6 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import FollowButton from "@/components/FollowButton";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
-import { avatarInitial } from "@/lib/avatarInitials";
 import { formatCurrencyCents } from "@/lib/money";
 import { formatCityState } from "@/lib/locationDisplay";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
@@ -114,9 +114,7 @@ export default async function FollowingPage({
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={avatar} alt={s.displayName ?? ""} className="h-14 w-14 rounded-full object-cover" />
                     ) : (
-                      <div className="h-14 w-14 rounded-full bg-neutral-200 flex items-center justify-center text-neutral-500 text-xl font-bold">
-                        {avatarInitial(s.displayName, "?")}
-                      </div>
+                      <InitialsAvatar name={s.displayName} className="h-14 w-14 text-lg" />
                     )}
                   </Link>
                   <div className="min-w-0 flex-1">

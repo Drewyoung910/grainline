@@ -1,4 +1,5 @@
 // src/app/account/saved/page.tsx
+import InitialsAvatar from "@/components/InitialsAvatar";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { accountAccessPageRedirectPath, ensureUserByClerkId } from "@/lib/ensureUser";
@@ -185,7 +186,7 @@ export default async function SavedPage({
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={avatar} alt={name} className="h-5 w-5 rounded-full object-cover" />
                       ) : (
-                        <div className="h-5 w-5 rounded-full bg-neutral-200" />
+                        <InitialsAvatar name={name} className="h-5 w-5 text-[9px]" />
                       )}
                       <span className="text-xs text-neutral-500">{name}</span>
                       {p.publishedAt && (

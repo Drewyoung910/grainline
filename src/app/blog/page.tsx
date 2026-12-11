@@ -1,4 +1,5 @@
 // src/app/blog/page.tsx
+import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import Link from "next/link";
@@ -457,7 +458,7 @@ async function BlogIndexPageContent({
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={avatar} alt={name} className="h-6 w-6 rounded-full object-cover" />
                           ) : (
-                            <div className="h-6 w-6 rounded-full bg-neutral-200" />
+                            <InitialsAvatar name={name} className="h-6 w-6 text-[10px]" />
                           )}
                           <span className="text-xs text-neutral-500">{name}</span>
                         </>
@@ -513,7 +514,7 @@ async function BlogIndexPageContent({
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={avatar} alt={name} className="h-5 w-5 rounded-full object-cover" />
                           ) : (
-                            <div className="h-5 w-5 rounded-full bg-neutral-200" />
+                            <InitialsAvatar name={name} className="h-5 w-5 text-[9px]" />
                           )}
                           <span className="text-xs text-neutral-500">{name}</span>
                           {post.publishedAt && (
