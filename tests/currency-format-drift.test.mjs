@@ -10,10 +10,11 @@ const { formatCommissionBudgetRange } = await import("../src/lib/commissionBudge
 
 describe("currency formatting drift guardrails", () => {
   it("formats commission budget ranges through shared currency helpers", () => {
-    assert.equal(formatCommissionBudgetRange(1000, 2500), "$10.00\u2013$25.00");
-    assert.equal(formatCommissionBudgetRange(1000, null), "From $10.00");
-    assert.equal(formatCommissionBudgetRange(null, 2500), "Up to $25.00");
+    assert.equal(formatCommissionBudgetRange(1000, 2500), "$10\u2013$25");
+    assert.equal(formatCommissionBudgetRange(1000, null), "From $10");
+    assert.equal(formatCommissionBudgetRange(null, 2500), "Up to $25");
     assert.equal(formatCommissionBudgetRange(null, null), null);
+    assert.equal(formatCommissionBudgetRange(1050, 2599), "$10.50\u2013$25.99");
   });
 
   it("uses shared currency formatting for refund and guild money copy", () => {

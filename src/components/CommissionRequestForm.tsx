@@ -2,13 +2,13 @@
 
 import * as React from "react";
 import { COMMISSION_DESCRIPTION_MIN_LENGTH, COMMISSION_TITLE_MIN_LENGTH } from "@/lib/customOrderRequestInput";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CATEGORY_LABELS, CATEGORY_VALUES } from "@/lib/categories";
 import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
 import { uploadedFileUrls } from "@/lib/uploadedFileUrl";
 import { parseMoneyInputToCents } from "@/lib/money";
+import { US_STATES } from "@/lib/usStates";
 
 export default function CommissionRequestForm({
   onPosted,
@@ -33,6 +33,9 @@ export default function CommissionRequestForm({
   const [timeline, setTimeline] = React.useState("");
   const [referenceImageUrls, setReferenceImageUrls] = React.useState<string[]>([]);
   const [scope, setScope] = React.useState<"national" | "local">("national");
+  // Buyers without a saved seller location name their city instead.
+  const [localCity, setLocalCity] = React.useState("");
+  const [localState, setLocalState] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const errorRef = React.useRef<HTMLDivElement>(null);
@@ -69,7 +72,10 @@ export default function CommissionRequestForm({
           budgetMax: parseMoneyInputToCents(budgetMax) != null ? budgetMax : undefined,
           timeline: timeline.trim() || undefined,
           referenceImageUrls,
-          isNational: scope !== "local" || !canPostLocal,
+          isNational: scope !== "local",
+          ...(scope === "local" && !canPostLocal
+            ? { localCity: localCity.trim(), localState }
+            : {}),
         }),
       });
       if (res.status === 401) {
@@ -282,14 +288,13 @@ export default function CommissionRequestForm({
               />
               <span className="text-sm">All makers nationwide</span>
             </label>
-            <label className={`flex items-center gap-2 ${canPostLocal ? "cursor-pointer" : "cursor-not-allowed text-neutral-400"}`}>
+            <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="radio"
                 name="scope"
                 value="local"
                 checked={scope === "local"}
                 onChange={() => setScope("local")}
-                disabled={!canPostLocal}
                 className="accent-[#2C1F1A]"
               />
               <span className="text-sm">Prioritize nearby makers</span>
@@ -299,15 +304,42 @@ export default function CommissionRequestForm({
             <p className="text-xs text-neutral-500 mt-1">
               Nearby requests are highlighted to makers near your saved location. Other makers may still see them.
             </p>
-          ) : (
-            <p className="text-xs text-neutral-500 mt-1">
-              Local requests require a saved location in your seller profile.{" "}
-              <Link href="/dashboard/seller?section=shipping" className="font-medium text-neutral-700 underline underline-offset-2">
-                Add one in Shop settings
-              </Link>
-              .
-            </p>
-          )}
+          ) : scope === "local" ? (
+            <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
+              <div>
+                <label htmlFor={`${fieldPrefix}-city`} className="block text-xs font-medium text-neutral-700 mb-1">Your city</label>
+                <input
+                  id={`${fieldPrefix}-city`}
+                  value={localCity}
+                  onChange={(e) => setLocalCity(e.target.value)}
+                  maxLength={80}
+                  autoComplete="address-level2"
+                  placeholder="Austin"
+                  className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor={`${fieldPrefix}-state`} className="block text-xs font-medium text-neutral-700 mb-1">State</label>
+                <select
+                  id={`${fieldPrefix}-state`}
+                  value={localState}
+                  onChange={(e) => setLocalState(e.target.value)}
+                  autoComplete="address-level1"
+                  className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+                  required
+                >
+                  <option value="">Choose</option>
+                  {US_STATES.map((state) => (
+                    <option key={state.code} value={state.code}>{state.name}</option>
+                  ))}
+                </select>
+              </div>
+              <p className="text-xs text-neutral-500 sm:col-span-2">
+                Only your city is used, and makers see an approximate area, never an address.
+              </p>
+            </div>
+          ) : null}
         </fieldset>
 
         {/* Beside the button that caused it, so it can't be off-screen. */}

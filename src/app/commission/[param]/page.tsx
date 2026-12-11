@@ -397,13 +397,25 @@ async function CommissionDetailPage({ id }: { id: string }) {
             initialInterested={request.alreadyInterested}
           />
         )}
+        {/* Only makers can respond. Visitors get a maker sign-in and, as
+            buyers, a way to post their own request. */}
         {!userId && !readOnly && (
-          <Link
-            href={`/sign-in?redirect_url=/commission/${id}`}
-            rel="nofollow"
-            className="btn btn-primary"
-          >
-            Sign in to Express Interest
+          <div className="flex flex-col items-start gap-2 sm:items-end">
+            <Link
+              href={`/sign-in?redirect_url=/commission/${id}`}
+              rel="nofollow"
+              className="btn btn-primary"
+            >
+              Are you a maker? Sign in to respond
+            </Link>
+            <Link href="/commission/new" rel="nofollow" className="text-sm text-neutral-600 underline-offset-4 hover:text-neutral-900 hover:underline">
+              Want something made? Post your own request
+            </Link>
+          </div>
+        )}
+        {userId && !sellerProfileId && !isOwner && !readOnly && (
+          <Link href="/commission/new" className="btn btn-secondary">
+            Post your own request
           </Link>
         )}
       </div>
@@ -421,6 +433,11 @@ async function CommissionDetailPage({ id }: { id: string }) {
           </span>
         )}
         {request.timeline && <span>Timeline: {request.timeline}</span>}
+        <span>
+          {request.isNational
+            ? "Open to makers anywhere"
+            : `Prefers a nearby maker${formatCityState(request.buyerSellerCity, request.buyerSellerState) ? ` (${formatCityState(request.buyerSellerCity, request.buyerSellerState)})` : ""}`}
+        </span>
         <span>Posted {timeAgo(request.createdAt)}</span>
         <span>{interestedCount} maker{interestedCount !== 1 ? "s" : ""} interested</span>
       </div>
