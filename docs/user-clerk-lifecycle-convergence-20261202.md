@@ -1,8 +1,9 @@
 # User Clerk Lifecycle Convergence
 
 Date: 2026-12-02
-Status: source preparation only; migration, application conversion, worker
-schedule, deployment and Production execution remain separate gates.
+Status: source preparation plus a protected Production release candidate;
+application conversion, deployment and Production execution remain separate
+gates. Nothing in this document authorizes a Production database write.
 
 ## Problem
 
@@ -66,9 +67,38 @@ The global grant inventory, Prisma schema-drift guard and the real CI
 isolate/restore replay include the new source package. Prisma validation,
 targeted lint and TypeScript checking remain required on the exact commit.
 
+## Protected Release Candidate
+
+`.github/workflows/user-clerk-lifecycle-preparation-production.yml` prepares a
+manual, exact-main and Production-environment-bound release for this one
+dormant ledger. It deliberately does not run `prisma migrate deploy`: three
+earlier source candidates remain separately pending and are outside this
+release. It runs after the direct-message email repair, whose migration
+(`20261201020000`) must already be applied: the two releases each pinned the
+other as pending, so whichever ran second would refuse (corrected 2026-12-10).
+The workflow instead:
+
+- seals the exact migration bytes and focused proofs;
+- requires the reviewed four-migration pending set, the applied direct-message
+  predecessor, and a successful exact-main
+  CI plus auxiliary proof set;
+- inspects the clean predecessor without writing;
+- applies only this transaction with `psql`, then records that committed
+  transaction with `prisma migrate resolve --applied`;
+- recovers safely if SQL commits before ledger recording;
+- audits the installed global grants; and
+- independently pins the table shape, indexes, constraints, policyless FORCE
+  posture, function bodies, owners and role-separated execute grants.
+
+The inspector emits sanitized catalog counts and release identity only. It
+does not read or retain user rows. The workflow is source preparation until it
+is merged to exact-main, passes exact-main CI and receives separate explicit
+Production authorization.
+
 ## Remaining Activation Sequence
 
-1. Review and merge the dormant source preparation with exact-head CI green.
+1. Review and merge the dormant source preparation and protected release
+   package with exact-head CI green.
 2. Under separate Production migration authorization, apply the migration and
    prove the exact policyless FORCE/table/function grant posture.
 3. Convert staff ban and unban workflows so their committed database and audit

@@ -234,9 +234,11 @@ WITH required(function_signature) AS (
     ('public."grainline_user_staff_ban_target"(text, text)'),
     ('public."grainline_user_staff_capability_mint"(text, text, text, timestamp without time zone)'),
     ('public."grainline_user_ban_repair_target"(text, text)'),
+    ('public."grainline_user_clerk_lifecycle_repair_enqueue"(text, text)'),
     ('public."grainline_user_clerk_lifecycle_claim"(text)'),
     ('public."grainline_user_clerk_lifecycle_complete"(text, bigint, uuid)'),
     ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)'),
+    ('public."grainline_user_clerk_lifecycle_health"(timestamp without time zone)'),
     ('public."grainline_seller_guild_staff_roster"(text, text)'),
     ('public."grainline_seller_guild_staff_master_pending"(text)'),
     ('public."grainline_seller_guild_staff_transition"(text, text, text, text, text, boolean)'),
@@ -352,9 +354,11 @@ GRANT EXECUTE ON FUNCTION
   public.grainline_user_ban_repair_target(text, text)
   TO :"staff_role";
 GRANT EXECUTE ON FUNCTION
+  public.grainline_user_clerk_lifecycle_repair_enqueue(text, text),
   public.grainline_user_clerk_lifecycle_claim(text),
   public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
-  public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text)
+  public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text),
+  public.grainline_user_clerk_lifecycle_health(timestamp without time zone)
   TO :"staff_role";
 GRANT EXECUTE ON FUNCTION
   public.grainline_seller_guild_staff_roster(text, text)
@@ -511,9 +515,11 @@ WITH table_authority AS (
     ('public."grainline_user_staff_ban_target"(text, text)'),
     ('public."grainline_user_staff_capability_mint"(text, text, text, timestamp without time zone)'),
     ('public."grainline_user_ban_repair_target"(text, text)'),
+    ('public."grainline_user_clerk_lifecycle_repair_enqueue"(text, text)'),
     ('public."grainline_user_clerk_lifecycle_claim"(text)'),
     ('public."grainline_user_clerk_lifecycle_complete"(text, bigint, uuid)'),
     ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)'),
+    ('public."grainline_user_clerk_lifecycle_health"(timestamp without time zone)'),
     ('public."grainline_seller_guild_staff_roster"(text, text)'),
     ('public."grainline_seller_guild_staff_master_pending"(text)'),
     ('public."grainline_seller_guild_staff_transition"(text, text, text, text, text, boolean)'),
