@@ -108,17 +108,27 @@ export default function ListingPurchasePanel({
   // Phones: once the buy buttons scroll above the screen, a bar at the bottom
   // offers them again. Its buttons press the real ones, so sign-in, option
   // reminders and checkout all behave exactly as they do in the panel.
-  const purchaseButtonsRef = useRef<HTMLDivElement>(null);
+  const purchaseButtonsRef = useRef<HTMLDivElement | null>(null);
+  // The buttons can mount after the first render (checkout state settles on
+  // the client), so observe whichever element is current.
+  const [purchaseButtonsElement, setPurchaseButtonsElement] = useState<HTMLDivElement | null>(null);
+  const attachPurchaseButtons = useCallback((element: HTMLDivElement | null) => {
+    purchaseButtonsRef.current = element;
+    setPurchaseButtonsElement(element);
+  }, []);
   const [buyBarVisible, setBuyBarVisible] = useState(false);
   useEffect(() => {
-    const element = purchaseButtonsRef.current;
-    if (!element || typeof IntersectionObserver === "undefined") return;
+    const element = purchaseButtonsElement;
+    if (!element || typeof IntersectionObserver === "undefined") {
+      setBuyBarVisible(false);
+      return;
+    }
     const observer = new IntersectionObserver(([entry]) => {
       setBuyBarVisible(!entry.isIntersecting && entry.boundingClientRect.bottom < 0);
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [purchaseButtonsElement]);
   const pressPurchaseButton = (index: number) => {
     const wrapper = purchaseButtonsRef.current;
     const button = wrapper?.querySelectorAll<HTMLElement>("[data-purchase-action]")[index];
@@ -251,7 +261,7 @@ export default function ListingPurchasePanel({
           clicks inside the Buy now dialog, which renders in this wrapper. */}
       {canPurchase && (
         <div
-          ref={purchaseButtonsRef}
+          ref={attachPurchaseButtons}
           className="flex flex-col gap-2"
           onClickCapture={(event) => {
             if (variantSelectionComplete) return;
