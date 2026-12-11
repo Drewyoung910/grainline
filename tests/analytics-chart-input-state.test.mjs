@@ -48,6 +48,7 @@ function fixture({ metric = "orders", values = [100, 200, 300] } = {}) {
     react, "react/jsx-runtime": jsx, "next/link": {}, "@/components/icons": {}, "@/lib/publicPaths": {},
     "@/lib/orderTotals": {}, "@/lib/money": money, "./chartLayout": layout, "@/lib/metricsState": {},
     "@/components/SegmentedControl": { default: "segmented-control" }, "@/components/PillSelect": {},
+    "@/components/LocalDate": { default: "local-date" }, "@/lib/fulfillmentLabels": {},
   };
   const loaded = { exports: {} };
   new Function("require", "module", "exports", "window", javascript)(name => {
