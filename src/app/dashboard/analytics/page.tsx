@@ -843,8 +843,10 @@ export default function AnalyticsPage() {
               },
               {
                 label: "Clicks per view",
-                value: data.engagement.clickThroughRate !== null ? pct(data.engagement.clickThroughRate) : "—",
-                note: "card clicks ÷ listing page views",
+                value: data.engagement.clickThroughRate !== null && data.engagement.totalViews >= 20
+                  ? pct(data.engagement.clickThroughRate)
+                  : "—",
+                note: data.engagement.totalViews < 20 ? "shown after 20 listing views" : "card clicks ÷ listing page views",
               },
               {
                 label: "Conversion",
