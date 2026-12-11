@@ -17,6 +17,15 @@ type Props = {
 
 type FieldErrors = Partial<Record<keyof ShippingAddress, string>>;
 
+// Saved numbers can arrive as +15125550199. Show US numbers the way people
+// write them; anything else is left exactly as entered.
+export function formatUsPhoneForInput(value: string): string {
+  const digits = value.replace(/\D/gu, "");
+  const national = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  if (national.length !== 10 || !/^[\d\s()+.-]+$/u.test(value.trim())) return value;
+  return `(${national.slice(0, 3)}) ${national.slice(3, 6)}-${national.slice(6)}`;
+}
+
 export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, initialAddress = null }: Props) {
   const [name, setName] = useState(initialAddress?.name ?? "");
   const [line1, setLine1] = useState(initialAddress?.line1 ?? "");
@@ -24,7 +33,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   const [city, setCity] = useState(initialAddress?.city ?? "");
   const [state, setState] = useState(initialAddress?.state ?? "");
   const [postalCode, setPostalCode] = useState(initialAddress?.postalCode ?? "");
-  const [phone, setPhone] = useState(initialAddress?.phone ?? "");
+  const [phone, setPhone] = useState(formatUsPhoneForInput(initialAddress?.phone ?? ""));
   const [saveAddress, setSaveAddress] = useState(true);
   // A failed read is not the same as "no saved address". Say so, offer a
   // retry, and don't default to overwriting an address we couldn't see.
@@ -65,7 +74,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
         [data.city, setCity],
         [data.state, setState],
         [data.postalCode, setPostalCode],
-        [data.phone, setPhone],
+        [typeof data.phone === "string" ? formatUsPhoneForInput(data.phone) : data.phone, setPhone],
       ];
       // With no saved address there is nothing to replace the draft with.
       const hasSaved = fields.some(([value]) => typeof value === "string" && value);
@@ -288,7 +297,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
 
       {/* Phone */}
       <div>
-        <label htmlFor="sa-phone" className="block text-sm font-medium text-neutral-700 mb-1">Phone</label>
+        <label htmlFor="sa-phone" className="block text-sm font-medium text-neutral-700 mb-1">Phone <span className="font-normal text-neutral-500">(optional, for delivery questions)</span></label>
         <input
           id="sa-phone"
           type="tel"

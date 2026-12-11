@@ -17,7 +17,16 @@ type QuoteRate = {
   subjectHash?: string;
   token?: string;
   expiresAt?: number;
+  // Display only (not part of the signed rate): the maker's city for pickup.
+  pickupArea?: string;
 };
+
+// The signed rate name ends with an estimate like " (4d)"; the row shows the
+// estimate separately, so drop it from the name.
+function rateTitle(rate: SelectedShippingRate): string {
+  if (rate.objectId === "pickup") return "Local pickup";
+  return rate.displayName.replace(/\s*\(\d+d\)$/u, "");
+}
 
 type Props = {
   sellerId: string;
@@ -59,6 +68,7 @@ export default function ShippingRateSelector({
   disabled = false,
 }: Props) {
   const [rates, setRates] = useState<SelectedShippingRate[]>([]);
+  const [pickupArea, setPickupArea] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [errorMessage, setErrorMessage] = useState("Unable to get shipping rates. Check the address or try again before continuing.");
@@ -140,6 +150,8 @@ export default function ShippingRateSelector({
           return;
         }
         setRates(mapped);
+        const pickup = quoteRates.find((rate) => rate.objectId === "pickup");
+        setPickupArea(typeof pickup?.pickupArea === "string" ? pickup.pickupArea : null);
         const previousSelection = selectedRateRef.current;
         // A refreshed quote gives every rate a new id, so also match the
         // same carrier and service; otherwise an Express choice would quietly
@@ -245,10 +257,14 @@ export default function ShippingRateSelector({
                 className="radio-spring"
               />
               <span className="text-sm text-neutral-700">
-                {rate.displayName}
-                {rate.estDays != null && (
+                {rateTitle(rate)}
+                {rate.objectId === "pickup" ? (
+                  <span className="block text-xs text-neutral-500">
+                    {pickupArea ? `In ${pickupArea}. ` : ""}You and the maker arrange the exact spot by message.
+                  </span>
+                ) : rate.estDays != null && (
                   <span className="text-xs text-neutral-500 ml-1">
-                    {rate.estDays === 1 ? "1 business day" : `${rate.estDays} business days`}
+                    · {rate.estDays === 1 ? "1 business day" : `${rate.estDays} business days`}
                   </span>
                 )}
               </span>
