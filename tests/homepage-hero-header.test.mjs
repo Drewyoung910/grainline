@@ -322,7 +322,8 @@ describe("homepage hero and header contracts", () => {
     assert.match(header, /rounded-2xl bg-white text-neutral-900 popover-shadow/);
     assert.match(header, /from-\[#F7F5F0\] via-\[#F7F5F0\]\/75/);
     assert.doesNotMatch(header, /fixed inset-0[^\n]*backdrop-blur/);
-    assert.match(bell, /className="text-\[13px\] font-medium leading-tight"/);
+    // Unread rows: bold title and an espresso dot, no tinted background.
+    assert.match(bell, /n\.read \? "font-normal text-neutral-600" : "font-semibold text-neutral-900"/);
     assert.doesNotMatch(bell, /border-amber-200|bg-amber-50\/80|text-amber-700/);
     assert.match(bell, /<span className="sr-only">Unread: <\/span>/);
   });

@@ -72,9 +72,10 @@ function typeIcon(type: NotificationType) {
     case "CUSTOM_ORDER_REQUEST":
     case "CUSTOM_ORDER_LINK":
       return { Icon: CustomWork, color: "text-neutral-600" };
-    case "CASE_OPENED":
     case "CASE_RESOLVED":
     case "REFUND_ISSUED":
+      return { Icon: CheckCircle, color: "text-green-700" };
+    case "CASE_OPENED":
     case "ACCOUNT_WARNING":
     case "LISTING_FLAGGED_BY_USER":
     case "PAYMENT_DISPUTE":
@@ -528,9 +529,6 @@ export default function NotificationBell({
   const notificationRowHoverClass = overlay
     ? "hover:bg-white/20"
     : "hover:bg-[#F7F5F0]";
-  const notificationUnreadClass = overlay
-    ? "bg-[#EFEAE0]/55"
-    : "bg-[#EFEAE0]/50";
   const notificationRowShapeClass = overlay ? "rounded-none" : "";
   const notificationMutedTextClass = overlay
     ? "text-neutral-800"
@@ -618,16 +616,15 @@ export default function NotificationBell({
                   <li key={n.id}>
                     <button
                       onClick={() => markRead(n)}
-                      className={`w-full text-left flex gap-3 px-4 py-3 ${notificationRowShapeClass} ${notificationRowHoverClass} ${
-                        !n.read ? notificationUnreadClass : ""
-                      }`}
+                      className={`w-full text-left flex gap-3 px-4 py-3 ${notificationRowShapeClass} ${notificationRowHoverClass}`}
                     >
-                      <Icon size={16} className={`mt-0.5 shrink-0 ${color}`} />
+                      <Icon size={16} className={`mt-0.5 shrink-0 ${n.read ? "opacity-60 " : ""}${color}`} />
                       <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-medium leading-tight">
-                          {/* Unread rows differ only by tint, so name the state on every page. */}
+                        <p className={`flex items-start gap-1.5 text-[13px] leading-tight ${n.read ? "font-normal text-neutral-600" : "font-semibold text-neutral-900"}`}>
+                          {!n.read && <span aria-hidden="true" className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#2C1F1A]" />}
+                          {/* The dot is visual only, so name the state for screen readers. */}
                           {!n.read && <span className="sr-only">Unread: </span>}
-                          {n.title}
+                          <span className="min-w-0">{n.title}</span>
                         </p>
                         <p className={`mt-0.5 truncate text-xs ${notificationMutedTextClass}`}>
                           {truncateText(n.body, 60)}

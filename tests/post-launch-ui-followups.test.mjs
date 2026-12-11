@@ -751,7 +751,7 @@ describe("post-launch UI follow-ups", () => {
     }
     assert.match(header, /inner span is the 40×40 visible hover circle/);
     assert.match(bell, /"border-b border-\[#2C1F1A\]\/\[0\.08\]"/);
-    assert.match(bell, /notificationUnreadClass[\s\S]*"bg-\[#EFEAE0\]\/50"/);
+    assert.doesNotMatch(bell, /notificationUnreadClass/);
     assert.doesNotMatch(bell, /!n\.read \? "bg-amber-50" : ""/);
   });
 
