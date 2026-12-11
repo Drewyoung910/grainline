@@ -914,7 +914,7 @@ Both routes protected by `Authorization: Bearer CRON_SECRET` header.
 
 ## Email System (complete)
 
-`src/lib/email.ts` — `render*Email` templates and `send*` helpers with a sharp-edged HTML template (off-white `#FAFAF8` background, no `border-radius` anywhere, dark `#1C1C1A` header bar with Grainline wordmark, warm gray `#3D3D3A` body text, footer with an unsubscribe link for optional mail or an email-preferences link for always-on mail). `RESEND_API_KEY` guard: logs a warning and skips send if env var is missing — never crashes the app.
+`src/lib/email.ts` — `render*Email` templates and `send*` helpers with one HTML template in the site's look (2026-12-11): cream `#F7F5F0` page, white rounded card, espresso `#2C1F1A` serif wordmark and headings (Georgia, since mail clients can't load Newsreader), espresso pill buttons with cream text, warm gray `#3D3D3A` body text, and a footer with an unsubscribe link for optional mail or an email-preferences link for always-on mail. `RESEND_API_KEY` guard: logs a warning and skips send if env var is missing — never crashes the app.
 Live email link generation must have an explicit `NEXT_PUBLIC_APP_URL`. `resolveEmailAppUrl()` only falls back to `http://localhost:3000` for non-production, non-sending local renders; if `RESEND_API_KEY` and `EMAIL_FROM` are configured or production is running, missing `NEXT_PUBLIC_APP_URL` is an error. External absolute links for checkout, Stripe Connect, admin email, case email, private-message email, review email, unsubscribe flows, and same-app post-mutation redirects must use `APP_BASE_URL` or `EMAIL_APP_URL`; do not reintroduce `https://thegrainline.com` as a hard-coded fallback or request-origin fallback in render or redirect paths.
 
 ### Email delivery

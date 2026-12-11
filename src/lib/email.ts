@@ -154,7 +154,7 @@ function trackingUrl(carrier: string | null | undefined, trackingNumber: string)
 }
 
 function btn(label: string, url: string): string {
-  return `<p style="margin:20px 0 0;"><a href="${escapeUrlAttribute(url)}" style="display:inline-block;background:#1C1C1A;color:#FFFFFF;text-decoration:none;padding:12px 28px;font-size:14px;font-weight:600;">${esc(label)}</a></p>`;
+  return `<p style="margin:20px 0 0;"><a href="${escapeUrlAttribute(url)}" style="display:inline-block;background:#2C1F1A;color:#FBF8F3;text-decoration:none;padding:12px 28px;border-radius:999px;font-size:14px;font-weight:600;">${esc(label)}</a></p>`;
 }
 
 function baseTemplate(title: string, body: string): string {
@@ -163,22 +163,25 @@ function baseTemplate(title: string, body: string): string {
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title></head>
-<body style="margin:0;padding:0;background:#FAFAF8;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3D3D3A;">
-<table width="100%" cellpadding="0" cellspacing="0" style="background:#1C1C1A;">
-  <tr><td align="center" style="padding:20px 24px;">
-    <a href="${APP_URL}" style="text-decoration:none;font-size:20px;font-weight:700;color:#F5F4F0;letter-spacing:0.04em;">Grainline</a>
+<body style="margin:0;padding:0;background:#F7F5F0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3D3D3A;">
+<!-- The site's look: cream page, white card, espresso accents and a serif
+     wordmark. Georgia stands in for the site's display font, which mail
+     clients can't load. -->
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#F7F5F0;">
+  <tr><td align="center" style="padding:28px 24px 8px;">
+    <a href="${APP_URL}" style="text-decoration:none;font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:600;color:#2C1F1A;letter-spacing:0.06em;">GRAINLINE</a>
   </td></tr>
 </table>
-<table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:0 16px;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;padding:36px 0 24px;">
-    <tr><td style="overflow-wrap:anywhere;">
-      <h1 style="margin:0 0 20px;font-size:20px;font-weight:700;color:#1C1C1A;">${esc(title)}</h1>
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#F7F5F0;"><tr><td align="center" style="padding:12px 16px;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#FFFFFF;border:1px solid #E7E2D8;border-radius:16px;">
+    <tr><td style="overflow-wrap:anywhere;padding:32px 28px 28px;">
+      <h1 style="margin:0 0 20px;font-family:Georgia,'Times New Roman',serif;font-size:24px;font-weight:500;line-height:1.25;color:#2C1F1A;">${esc(title)}</h1>
       ${body}
     </td></tr>
   </table>
 </td></tr></table>
 <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:0 16px;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;border-top:1px solid #E2E0DC;padding:20px 0 48px;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;padding:12px 0 48px;">
     <tr><td style="font-size:11px;color:#6B6A66;line-height:1.6;">
       © ${year} Grainline LLC &nbsp;·&nbsp;
       <a href="${APP_URL}" style="color:#6B6A66;text-decoration:none;">thegrainline.com</a>
@@ -207,9 +210,9 @@ function itemTable(items: { title: string; quantity: number; priceCents: number 
     .join("");
   return `<table width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;">
     <thead><tr>
-      <th style="padding:6px 0 8px;border-bottom:2px solid #1C1C1A;font-size:11px;text-align:left;color:#6B6A66;text-transform:uppercase;letter-spacing:0.05em;">Item</th>
-      <th style="padding:6px 12px 8px;border-bottom:2px solid #1C1C1A;font-size:11px;text-align:center;color:#6B6A66;text-transform:uppercase;letter-spacing:0.05em;">Qty</th>
-      <th style="padding:6px 0 8px;border-bottom:2px solid #1C1C1A;font-size:11px;text-align:right;color:#6B6A66;text-transform:uppercase;letter-spacing:0.05em;">Price</th>
+      <th style="padding:6px 0 8px;border-bottom:2px solid #2C1F1A;font-size:11px;text-align:left;color:#6B6A66;text-transform:uppercase;letter-spacing:0.05em;">Item</th>
+      <th style="padding:6px 12px 8px;border-bottom:2px solid #2C1F1A;font-size:11px;text-align:center;color:#6B6A66;text-transform:uppercase;letter-spacing:0.05em;">Qty</th>
+      <th style="padding:6px 0 8px;border-bottom:2px solid #2C1F1A;font-size:11px;text-align:right;color:#6B6A66;text-transform:uppercase;letter-spacing:0.05em;">Price</th>
     </tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
@@ -240,8 +243,8 @@ function totalsTable(order: {
     ${taxRow}
     ${giftWrappingRow}
     <tr>
-      <td style="font-size:15px;font-weight:700;color:#1C1C1A;padding:10px 0 3px;border-top:1px solid #E2E0DC;">Total</td>
-      <td style="font-size:15px;font-weight:700;color:#1C1C1A;text-align:right;padding:10px 0 3px;border-top:1px solid #E2E0DC;">${fmtCents(total, order.currency)}</td>
+      <td style="font-size:15px;font-weight:700;color:#2C1F1A;padding:10px 0 3px;border-top:1px solid #E2E0DC;">Total</td>
+      <td style="font-size:15px;font-weight:700;color:#2C1F1A;text-align:right;padding:10px 0 3px;border-top:1px solid #E2E0DC;">${fmtCents(total, order.currency)}</td>
     </tr>
   </table>`;
 }
@@ -712,7 +715,7 @@ export function renderCustomOrderReadyEmail(opts: {
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, <strong>${esc(seller)}</strong> has created your custom piece!</p>
     <p style="font-size:16px;font-weight:700;margin:0 0 4px;">${esc(listingTitle)}</p>
-    <p style="font-size:18px;font-weight:700;color:#1C1C1A;margin:0 0 20px;">${fmtCents(priceCents, currency)}</p>
+    <p style="font-size:18px;font-weight:700;color:#2C1F1A;margin:0 0 20px;">${fmtCents(priceCents, currency)}</p>
     ${btn("Purchase your piece", threadUrl)}
   `;
 
@@ -833,7 +836,7 @@ export function renderRefundIssuedEmail(opts: {
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, ${checkoutNotCompleted
       ? "we couldn't complete your order and have refunded you in full. You weren't charged for anything else."
       : "a refund has been issued for your order."}</p>
-    <p style="font-size:28px;font-weight:700;color:#1C1C1A;margin:0 0 8px;">${fmtCents(refundAmountCents, currency)}</p>
+    <p style="font-size:28px;font-weight:700;color:#2C1F1A;margin:0 0 8px;">${fmtCents(refundAmountCents, currency)}</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 20px;">Refunds typically appear within 5–10 business days depending on your bank.</p>
     ${btn("View order", orderUrl)}
   `;
@@ -930,7 +933,7 @@ export function renderFirstListingCongratsEmail(opts: {
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your first piece is live on Grainline!</p>
     <p style="font-size:16px;font-weight:700;margin:0 0 4px;">${esc(listing.title)}</p>
-    <p style="font-size:16px;color:#1C1C1A;margin:0 0 20px;">${fmtCents(listing.priceCents, listing.currency)}</p>
+    <p style="font-size:16px;color:#2C1F1A;margin:0 0 20px;">${fmtCents(listing.priceCents, listing.currency)}</p>
     <p style="font-size:14px;font-weight:600;margin:0 0 8px;">Tips for your first sale:</p>
     <ul style="font-size:14px;line-height:1.8;color:#6B6A66;margin:0 0 20px;padding-left:20px;">
       <li>Add more photos so buyers can see the details</li>
@@ -965,7 +968,7 @@ export function renderFirstSaleCongratsEmail(opts: {
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, you made your first sale! 🎉</p>
     <p style="font-size:14px;line-height:1.6;color:#6B6A66;margin:0 0 8px;">This is just the beginning. Every great shop starts with one happy customer.</p>
-    <p style="font-size:26px;font-weight:700;color:#1C1C1A;margin:16px 0 4px;">${fmtCents(order.itemsSubtotalCents, order.currency)}</p>
+    <p style="font-size:26px;font-weight:700;color:#2C1F1A;margin:16px 0 4px;">${fmtCents(order.itemsSubtotalCents, order.currency)}</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 20px;">Item total, before shipping and tax.</p>
     ${btn("View order details", orderUrl)}
   `;
@@ -1119,7 +1122,7 @@ export function renderNewListingFromFollowedMakerEmail(opts: {
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">${esc(makerName)} just posted a new piece on Grainline.</p>
     <p style="font-size:12px;color:#6B6A66;margin:0 0 16px;">You're receiving this because you follow ${esc(makerName)} on Grainline.</p>
     ${imageSection}
-    <p style="font-size:17px;font-weight:600;color:#1C1C1A;margin:0 0 4px;">${esc(listingTitle)}</p>
+    <p style="font-size:17px;font-weight:600;color:#2C1F1A;margin:0 0 4px;">${esc(listingTitle)}</p>
     <p style="font-size:15px;color:#6B6A66;margin:0 0 20px;">${esc(listingPrice)}</p>
     ${btn("View Listing", listingUrl)}
   `;
