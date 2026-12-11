@@ -113,13 +113,15 @@ const EXPECTED_INDEXES = Object.freeze([
   ["UserClerkLifecycleSync_sourceAuditLogId_idx", false, false, ["sourceAuditLogId"]],
 ]);
 
-export function reviewedUserClerkLifecycleSource(root = process.cwd()) {
-  const migrationPath = path.join(
+export function reviewedUserClerkLifecycleSource(
+  root = process.cwd(),
+  migrationPath = path.join(
     root,
     "prisma/migrations",
     USER_CLERK_LIFECYCLE_MIGRATION,
     "migration.sql",
-  );
+  ),
+) {
   const bytes = readFileSync(migrationPath);
   assert.equal(sha256(bytes), USER_CLERK_LIFECYCLE_MIGRATION_SHA256);
   const sql = bytes.toString("utf8");

@@ -390,8 +390,10 @@ test(
            "bannedBy" = NULL WHERE id = $1`,
         [targetId],
       );
-      await owner.query(
-        'UPDATE public."AdminAuditLog" SET undone = true WHERE id = $1',
+      // Create the UNDO_BAN_USER row the way the app does: the append
+      // writer refuses UNDO_* actions, so go through the undo claim.
+      const sourceAudit = await owner.query(
+        'SELECT metadata FROM public."AdminAuditLog" WHERE id = $1',
         [sourceAuditId],
       );
       await runtime.query(
@@ -400,12 +402,18 @@ test(
       );
       const undoAudit = await runtime.query(
         `
-          SELECT * FROM public.grainline_admin_audit_append(
-            $1, 'UNDO_BAN_USER', 'USER', $2, 'real-role undo proof',
-            pg_catalog.jsonb_build_object('originalActionId', $3::text)
-          )
+          SELECT public.grainline_admin_audit_undo_claim(
+            $1, $2, 'real-role undo proof', $3, 'BAN_USER', 'USER', $4,
+            $5::jsonb
+          ) AS id
         `,
-        [undoAdminId, targetId, sourceAuditId],
+        [
+          undoAdminId,
+          sourceAuditId,
+          adminId,
+          targetId,
+          JSON.stringify(sourceAudit.rows[0].metadata),
+        ],
       );
       assert.equal(undoAudit.rowCount, 1);
       undoAuditId = undoAudit.rows[0].id;

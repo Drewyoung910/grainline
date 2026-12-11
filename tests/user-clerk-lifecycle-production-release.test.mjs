@@ -13,7 +13,11 @@ import {
   userClerkLifecycleExpectedPending,
 } from "../scripts/user-clerk-lifecycle-production-inspect.mjs";
 
-const source = reviewedUserClerkLifecycleSource();
+// CI moves the migration aside while historical release guards run.
+const source = reviewedUserClerkLifecycleSource(
+  process.cwd(),
+  process.env.USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH?.trim() || undefined,
+);
 const workflowSource = readFileSync(
   ".github/workflows/user-clerk-lifecycle-preparation-production.yml",
   "utf8",

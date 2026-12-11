@@ -4,7 +4,8 @@ import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
 const migration = readFileSync(
-  "prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql",
+  process.env.USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH?.trim()
+    || "prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql",
   "utf8",
 );
 const grantAudit = readFileSync("scripts/audit-runtime-db-grants.mjs", "utf8");
