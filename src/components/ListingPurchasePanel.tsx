@@ -119,15 +119,29 @@ export default function ListingPurchasePanel({
   const [buyBarVisible, setBuyBarVisible] = useState(false);
   useEffect(() => {
     const element = purchaseButtonsElement;
-    if (!element || typeof IntersectionObserver === "undefined") {
+    if (!element) {
       setBuyBarVisible(false);
       return;
     }
-    const observer = new IntersectionObserver(([entry]) => {
-      setBuyBarVisible(!entry.isIntersecting && entry.boundingClientRect.bottom < 0);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
+    // A scroll check rather than an IntersectionObserver: the observer only
+    // fires on crossing the screen edge, so a jump past the buttons (an
+    // anchor link, a fast fling) could skip it entirely.
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      setBuyBarVisible(element.getBoundingClientRect().bottom < 0);
+    };
+    const onScroll = () => {
+      if (!frame) frame = window.requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
   }, [purchaseButtonsElement]);
   const pressPurchaseButton = (index: number) => {
     const wrapper = purchaseButtonsRef.current;
