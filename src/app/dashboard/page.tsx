@@ -301,7 +301,7 @@ async function DashboardPageContent({
                       <span className="text-xs text-neutral-500 sm:hidden">
                         {orderRefundedAway(order, orderQueue.refundOutcomes.get(order.id) ?? null)
                           ? "Fully refunded"
-                          : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING")}
+                          : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING", { audience: "seller" })}
                       </span>
                     </span>
                   </Link>
