@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import VariantSelector, { type VariantGroupForSelector } from "./VariantSelector";
 import BuyNowButton from "./BuyNowButton";
@@ -105,6 +105,28 @@ export default function ListingPurchasePanel({
   // An open checkout already has its options; the dialog resumes it as it stands.
   const variantSelectionComplete = checkoutHeld || isListingVariantSelectionComplete(variantGroups, selectedOptionIds);
   const [blockedVariantAttempts, setBlockedVariantAttempts] = useState(0);
+  // Phones: once the buy buttons scroll above the screen, a bar at the bottom
+  // offers them again. Its buttons press the real ones, so sign-in, option
+  // reminders and checkout all behave exactly as they do in the panel.
+  const purchaseButtonsRef = useRef<HTMLDivElement>(null);
+  const [buyBarVisible, setBuyBarVisible] = useState(false);
+  useEffect(() => {
+    const element = purchaseButtonsRef.current;
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setBuyBarVisible(!entry.isIntersecting && entry.boundingClientRect.bottom < 0);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const pressPurchaseButton = (index: number) => {
+    const wrapper = purchaseButtonsRef.current;
+    const button = wrapper?.querySelectorAll<HTMLElement>("[data-purchase-action]")[index];
+    if (!wrapper || !button) return;
+    // A missing option is flagged beside the options, so bring them into view.
+    if (!variantSelectionComplete) wrapper.scrollIntoView({ behavior: "smooth", block: "center" });
+    button.click();
+  };
   const canPurchase = canBuy && sellerAcceptingNewOrders;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
   const selectedVariantLabels = useMemo(() => {
@@ -147,10 +169,20 @@ export default function ListingPurchasePanel({
             </span>
           )}
         </div>
-        {ratingDisplay && ratingCount > 0 && (
-          <a href="#reviews" className="flex items-center gap-1.5 group">
-            <span className="text-sm text-neutral-700 group-hover:underline">
-              {ratingDisplay} <span className="text-neutral-500">({ratingCount})</span>
+        {/* This piece's own reviews. The maker's shop rating sits with the
+            maker card below. Under three reviews an average says little, so
+            only the count shows. */}
+        {ratingCount > 0 && (
+          <a href="#reviews" className="group flex items-center gap-1.5 text-sm text-neutral-700">
+            {ratingDisplay && ratingCount >= 3 && (
+              <>
+                <span className="text-amber-500" aria-hidden="true">★</span>
+                <span className="font-medium">{ratingDisplay}</span>
+                <span className="text-neutral-400" aria-hidden="true">·</span>
+              </>
+            )}
+            <span className="text-neutral-600 group-hover:underline">
+              {ratingCount === 1 ? "1 review" : `${ratingCount} reviews`} of this piece
             </span>
           </a>
         )}
@@ -208,6 +240,7 @@ export default function ListingPurchasePanel({
           clicks inside the Buy now dialog, which renders in this wrapper. */}
       {canPurchase && (
         <div
+          ref={purchaseButtonsRef}
           className="flex flex-col gap-2"
           onClickCapture={(event) => {
             if (variantSelectionComplete) return;
@@ -278,6 +311,27 @@ export default function ListingPurchasePanel({
               className="btn btn-secondary w-full min-h-[50px]"
             />
           )}
+        </div>
+      )}
+
+      {canPurchase && (newCheckoutEnabled || checkoutHeld) && (
+        <div
+          aria-hidden={!buyBarVisible}
+          inert={!buyBarVisible}
+          className={`fixed inset-x-0 bottom-0 z-40 border-t border-stone-200/70 bg-[#F7F5F0]/95 px-4 pt-3 backdrop-blur-md transition-[translate,opacity] duration-300 ease-out [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] motion-reduce:transition-none md:hidden ${
+            buyBarVisible ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-full opacity-0"
+          }`}
+        >
+          <div className="flex gap-2">
+            <button type="button" onClick={() => pressPurchaseButton(0)} className="btn btn-primary min-h-[46px] flex-1">
+              {checkoutHeld ? "Finish checkout" : "Buy now"}
+            </button>
+            {!checkoutHeld && (
+              <button type="button" onClick={() => pressPurchaseButton(1)} className="btn btn-secondary min-h-[46px] flex-1">
+                Add to cart
+              </button>
+            )}
+          </div>
         </div>
       )}
 

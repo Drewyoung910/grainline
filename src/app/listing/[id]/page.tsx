@@ -677,7 +677,7 @@ export default async function ListingPage({
                   <div className="flex items-center gap-1.5 mt-1">
                     <StarDisplay value={sellerStars.quarter} />
                     <span className="text-xs text-neutral-600">
-                      {sellerStars.display.toFixed(1)} ({sellerReviewCount})
+                      {sellerStars.display.toFixed(1)} · {sellerReviewCount === 1 ? "1 shop review" : `${sellerReviewCount} shop reviews`}
                     </span>
                   </div>
                 )}

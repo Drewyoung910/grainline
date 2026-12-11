@@ -246,8 +246,12 @@ function ListingCardTitlePrice({
           {formatCurrencyCents(priceCents, currency)}
         </span>
         {rating && rating.count > 0 && (
-          <span className="flex items-center gap-0.5 text-[13px] text-stone-600">
-            <span className="text-amber-500">★</span>
+          <span
+            className="flex items-center gap-0.5 text-[13px] text-stone-600"
+            title={`Shop rating ${(Math.round(rating.avg * 10) / 10).toFixed(1)} from ${rating.count} ${rating.count === 1 ? "review" : "reviews"}`}
+          >
+            <span className="sr-only">Shop rating </span>
+            <span className="text-amber-500" aria-hidden="true">★</span>
             <span className="font-medium text-neutral-700">{(Math.round(rating.avg * 10) / 10).toFixed(1)}</span>
             <span className="text-stone-500">({rating.count})</span>
           </span>
