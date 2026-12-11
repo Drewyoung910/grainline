@@ -221,7 +221,7 @@ export default function SegmentedControl({
       {thumb && (
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute bottom-1 left-0 top-1 rounded-full bg-white shadow-[0_1px_2px_rgba(44,31,26,0.14),0_4px_12px_-5px_rgba(44,31,26,0.35)] ${
+          className={`pointer-events-none absolute bottom-1 left-0 top-1 rounded-full bg-white shadow-[0_1px_2px_rgba(44,31,26,0.12),0_0_0_0.5px_rgba(44,31,26,0.06)] ${
             thumb.animate
               ? "transition-[translate,width] duration-[420ms] ease-[cubic-bezier(0.34,1.2,0.64,1)] motion-reduce:transition-none"
               : ""
@@ -233,7 +233,7 @@ export default function SegmentedControl({
         const selected = option.value === activeValue;
         // Before the thumb is measured (first paint), the chosen option
         // carries the white fill itself so nothing flashes.
-        const fallbackFill = selected && !thumb ? " bg-white shadow-[0_1px_2px_rgba(44,31,26,0.14),0_4px_12px_-5px_rgba(44,31,26,0.35)]" : "";
+        const fallbackFill = selected && !thumb ? " bg-white shadow-[0_1px_2px_rgba(44,31,26,0.12),0_0_0_0.5px_rgba(44,31,26,0.06)]" : "";
         const optionClass = `relative z-[1] inline-flex ${height} items-center justify-center ${
           fullWidth ? "rounded-full px-2.5 text-center leading-[1.15]" : "whitespace-nowrap rounded-full px-3"
         } ${text} font-medium transition-colors duration-300 focus-visible:outline-offset-[-2px] ${

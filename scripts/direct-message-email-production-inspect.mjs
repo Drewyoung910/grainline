@@ -178,6 +178,14 @@ export async function inspectMessageEmailRelease(client, { root = process.cwd(),
   }
 }
 
+// The failed assertion names the drifted check (a migration name, routine name,
+// role name, version or checksum). Strip anything URL-shaped and keep it short.
+export function inspectionFailureReason(error) {
+  if (!error?.reportableInspection || !(error instanceof assert.AssertionError)) return null;
+  const oneLine = String(error.message ?? "").replace(/\s+/gu, " ").trim();
+  return oneLine.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/giu, "[redacted-url]").slice(0, 300) || null;
+}
+
 async function main() {
   const stage = process.argv[2];
   assert.ok(stage === "preflight" || stage === "postflight");
@@ -190,7 +198,12 @@ async function main() {
     application_name: "grainline-direct-message-email-release" });
   try {
     await client.connect();
-    const result = await inspectMessageEmailRelease(client, { stage });
+    const result = await inspectMessageEmailRelease(client, { stage }).catch((error) => {
+      // Only checks made against the already-open read-only transaction may
+      // explain themselves; environment and connection errors stay generic.
+      if (error instanceof assert.AssertionError) error.reportableInspection = true;
+      throw error;
+    });
     assert.match(process.env.GITHUB_RUN_ID ?? "", /^[1-9][0-9]*$/);
     const artifact = path.join(process.env.RUNNER_TEMP,
       `direct-message-email-${stage}-${process.env.GITHUB_RUN_ID}.json`);
@@ -203,8 +216,10 @@ async function main() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  main().catch(() => {
+  main().catch((error) => {
     process.stderr.write("Direct-message email release inspection stopped; exact scope or catalog drifted.\n");
+    const reason = inspectionFailureReason(error);
+    if (reason) process.stderr.write(`Failed check: ${reason}\n`);
     process.exitCode = 1;
   });
 }

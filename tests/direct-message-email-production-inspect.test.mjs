@@ -172,3 +172,19 @@ test("standalone CLI refuses absent protected workflow context before opening a 
   assert.match(child.stderr, /^Direct-message email release inspection stopped;/);
   assert.doesNotMatch(child.stderr, /postgres(?:ql)?:\/\//);
 });
+
+test("a failed read-only check names itself without leaking connection strings", async () => {
+  const { inspectionFailureReason } = await import("../scripts/direct-message-email-production-inspect.mjs");
+  const named = new assert.AssertionError({ message: "routine ACL drift: grainline_message_send_ordinary" });
+  named.reportableInspection = true;
+  assert.equal(inspectionFailureReason(named), "routine ACL drift: grainline_message_send_ordinary");
+  let generated;
+  try { assert.equal("grainline_app_runtime", "neondb_owner"); } catch (error) { generated = error; }
+  generated.reportableInspection = true;
+  assert.match(inspectionFailureReason(generated), /grainline_app_runtime.*neondb_owner/u);
+  const leaky = new assert.AssertionError({ message: "bad postgresql://user:secret@host/db value" });
+  leaky.reportableInspection = true;
+  assert.doesNotMatch(inspectionFailureReason(leaky), /secret|postgres/u);
+  assert.equal(inspectionFailureReason(new assert.AssertionError({ message: "unmarked" })), null);
+  assert.equal(inspectionFailureReason(new Error("connect ECONNREFUSED")), null);
+});
