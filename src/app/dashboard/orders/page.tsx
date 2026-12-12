@@ -95,7 +95,7 @@ async function OrdersContent() {
               // The bounded summary exposes an amount only after local record
               // finalization; pending provider state comes from refundOutcome.
               refundRecorded: o.sellerRefundAmountCents != null,
-              providerRefundStatus: refundOutcome?.status ?? null,
+              providerRefundStatus: refundOutcome?.status,
             });
             const paymentLabel = orderPaymentPresentationLabel(paymentState);
             const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
@@ -170,9 +170,9 @@ async function OrdersContent() {
 
                 {(refundAmountCents ?? 0) > 0 && (
                   <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
-                    <span className="text-red-600">Refund</span>
+                    <span className="text-red-600">{paymentState === "REFUND_PROCESSING" ? "Pending refund" : "Refund"}</span>
                     <span className="text-red-600">
-                      -{fmtMoney(refundAmountCents!, currency)}
+                      {paymentState === "REFUND_PROCESSING" ? "" : "-"}{fmtMoney(refundAmountCents!, currency)}
                     </span>
                   </div>
                 )}

@@ -21,6 +21,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
+  isFullRefundOnHold,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -252,7 +253,7 @@ export default async function BuyerOrderDetailPage({
     orderTotalCents: total,
     refundAmountCents: refundCents,
     refundRecorded: sellerRefundIssued || hasCaseRefund,
-    providerRefundStatus: externalRefund?.status ?? null,
+    providerRefundStatus: externalRefund?.status,
   });
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
@@ -260,6 +261,7 @@ export default async function BuyerOrderDetailPage({
   );
   // A refund the provider has not confirmed yet is shown as pending and is not
   // taken off the receipt total until it completes.
+  const refundHold = isFullRefundOnHold(paymentState, refundCents, total, status);
   const refundPending = paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
     fulfillmentMethod: method,
@@ -315,7 +317,7 @@ export default async function BuyerOrderDetailPage({
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
-            {suppressActiveFulfillment
+            {refundHold ? "On hold" : suppressActiveFulfillment
               ? orderPaymentPresentationLabel(paymentState)
               : fulfillmentStatusLabel(status, { audience: "buyer" })}
           </Badge>
@@ -323,7 +325,9 @@ export default async function BuyerOrderDetailPage({
       </header>
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
-        {suppressActiveFulfillment ? (
+        {refundHold ? (
+          "Fulfillment is on hold while the full refund is processing."
+        ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
           `${fulfillmentStatusLabel(status, { audience: "buyer" })}. This order has an open case.`

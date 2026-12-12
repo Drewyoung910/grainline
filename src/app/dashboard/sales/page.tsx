@@ -10,6 +10,7 @@ import LocalDate from "@/components/LocalDate";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
+  isFullRefundOnHold,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -182,7 +183,7 @@ async function SalesContent({
     if (!isMissingDatabaseFunction(error)) throw error;
   }
   const requestedGroup: SellerOrderListGroup =
-    typeof rawTab === "string" ? TAB_PARAMS[rawTab] ?? "ALL" : "ALL";
+    typeof rawTab === "string" && Object.hasOwn(TAB_PARAMS, rawTab) ? TAB_PARAMS[rawTab] : "ALL";
   const group: SellerOrderListGroup = groupCounts ? requestedGroup : "ALL";
   const pageInput = {
     actorUserId: me.id,
@@ -268,16 +269,17 @@ async function SalesContent({
                 // The bounded summary exposes an amount only after local record
                 // finalization; pending provider state comes from refundOutcome.
                 refundRecorded: o.sellerRefundAmountCents != null,
-                providerRefundStatus: refundOutcome?.status ?? null,
+                providerRefundStatus: refundOutcome?.status,
               });
               const refundProcessing = paymentState === "REFUND_PROCESSING";
               const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
                 paymentState,
                 status,
               );
+              const refundHold = isFullRefundOnHold(paymentState, refundAmountCents, orderTotal, status);
               // Only unshipped, still-payable orders carry a ship-by promise.
               const shipBy: Date | null =
-                "shipBy" in o && o.shipBy instanceof Date && status === "PENDING" && !suppressActiveFulfillment
+                "shipBy" in o && o.shipBy instanceof Date && status === "PENDING" && !suppressActiveFulfillment && !refundHold
                   ? o.shipBy
                   : null;
               const shipLate = shipBy !== null && shipBy.getTime() < nowMs;
@@ -293,7 +295,9 @@ async function SalesContent({
                         >
                           Order <span className="text-neutral-500">#{o.id.slice(-8)}</span>
                         </Link>
-                        {suppressActiveFulfillment ? <RefundedBadge /> : <StatusBadge status={status} />}
+                        {refundHold ? (
+                          <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">On hold</span>
+                        ) : suppressActiveFulfillment ? <RefundedBadge /> : <StatusBadge status={status} />}
                         {o.sellerNotesPresent && (
                           <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
                             Notes

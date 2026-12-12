@@ -8,8 +8,10 @@ import { ensureUserForPage } from "@/lib/pageAuth";
 import type { Metadata } from "next";
 import ClickTracker from "@/components/ClickTracker";
 import { publicListingPath } from "@/lib/publicPaths";
+import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
+  isFullRefundOnHold,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -66,18 +68,29 @@ async function AccountPageContent() {
   const lookbackOrders = recentOrderPage.rows;
   const recentOrders = lookbackOrders.slice(0, 5);
 
-  // The newest order still on its way gets the progress line at the top.
-  const onItsWay = activeOrder(lookbackOrders, (order) =>
-    suppressActiveFulfillmentForPaymentState(
-      orderPaymentPresentationState({
-        paid: order.paidAt != null,
-        orderTotalCents: orderTotalCents(order),
-        refundAmountCents: order.sellerRefundAmountCents,
-        refundRecorded: order.sellerRefundAmountCents != null,
-      }),
-      order.fulfillmentStatus,
-    ),
-  );
+  const refunds = await buyerRefundOutcomes(me.id, lookbackOrders.map((order) => order.id));
+  function paymentFor(order: (typeof lookbackOrders)[number]) {
+    const provider = refunds.get(order.id);
+    const amount = order.sellerRefundAmountCents ?? provider?.amountCents;
+    const total = orderTotalCents(order);
+    const paymentState = orderPaymentPresentationState({
+      paid: order.paidAt != null,
+      orderTotalCents: total,
+      refundAmountCents: amount,
+      refundRecorded: order.sellerRefundAmountCents != null,
+      providerRefundStatus: provider?.status,
+    });
+    return {
+      paymentState,
+      onHold: isFullRefundOnHold(paymentState, amount, total, order.fulfillmentStatus),
+      settled: suppressActiveFulfillmentForPaymentState(paymentState, order.fulfillmentStatus),
+    };
+  }
+
+  const onItsWay = activeOrder(lookbackOrders, (order) => {
+    const { settled, onHold } = paymentFor(order);
+    return settled || onHold;
+  });
   const onItsWaySteps = onItsWay ? orderProgressSteps(onItsWay) : [];
 
   // Completed order count for sellers
@@ -193,19 +206,7 @@ async function AccountPageContent() {
               const firstItem = order.items[0];
               const thumb = firstItem?.imageUrl;
               const total = orderTotalCents(order);
-              // Same refund-aware label as /account/orders, from the summary's
-              // locally recorded refund (no provider-outcome read on this page).
-              const paymentState = orderPaymentPresentationState({
-                paid: order.paidAt != null,
-                orderTotalCents: total,
-                refundAmountCents: order.sellerRefundAmountCents,
-                refundRecorded: order.sellerRefundAmountCents != null,
-              });
-              const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
-                paymentState,
-                order.fulfillmentStatus,
-              );
-
+              const { paymentState, onHold, settled: suppressActiveFulfillment } = paymentFor(order);
               return (
                 <li key={order.id}>
                   <Link
@@ -233,7 +234,7 @@ async function AccountPageContent() {
                           ? "bg-green-100 text-green-800"
                           : statusColor(order.fulfillmentStatus)
                       }`}>
-                        {suppressActiveFulfillment
+                        {onHold || suppressActiveFulfillment
                           ? orderPaymentPresentationLabel(paymentState)
                           : formatStatus(order.fulfillmentStatus)}
                       </span>
