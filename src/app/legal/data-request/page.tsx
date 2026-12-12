@@ -1,3 +1,4 @@
+import PublicPageHeader from "@/components/PublicPageHeader";
 import type { Metadata } from "next";
 import Link from "next/link";
 import SupportRequestForm from "@/components/SupportRequestForm";
@@ -20,17 +21,13 @@ const DATA_REQUEST_TOPICS = [
 
 export default function DataRequestPage() {
   return (
-    <main className="min-h-[100svh] bg-[#F7F5F0] px-4 py-12 sm:px-6">
-      <div className="mx-auto max-w-3xl space-y-8">
-        <header className="space-y-3">
-          <p className="text-sm font-medium text-neutral-500">Legal</p>
-          <h1 className="font-display text-3xl font-semibold text-neutral-950 sm:text-4xl">
-            Privacy and account data request
-          </h1>
-          <p className="max-w-2xl text-sm leading-6 text-neutral-600">
-            Use this form when you cannot access your account, need a privacy-rights request recorded, or need to appeal an account decision.
-          </p>
-        </header>
+    <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
+      <div className="space-y-8 [&>*:not(header)]:max-w-3xl">
+        <PublicPageHeader
+          eyebrow="Legal"
+          title="Privacy and account data request"
+          description="Use this form when you cannot access your account, need a privacy-rights request recorded, or need to appeal an account decision."
+        />
 
         <SupportRequestForm
           endpoint="/api/legal/data-request"
@@ -41,8 +38,8 @@ export default function DataRequestPage() {
           includeOrderField={false}
         />
 
-        <section className="card-section px-5 py-4 text-sm leading-6 text-neutral-700">
-          <h2 className="font-display mb-2 font-semibold text-neutral-950">Direct legal contact</h2>
+        <section className="card-section p-6 text-base leading-relaxed text-neutral-700">
+          <h2 className="mb-2 font-display text-2xl font-medium text-neutral-900">Direct legal contact</h2>
           <p>
             The form creates a trackable request. You can also contact{" "}
             <a href="mailto:legal@thegrainline.com" className="underline hover:text-neutral-950">

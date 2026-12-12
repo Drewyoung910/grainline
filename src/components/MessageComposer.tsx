@@ -116,7 +116,7 @@ export default function MessageComposer({
           ) : null}
         </div>
       ) : null}
-      <div className="flex w-full min-w-0 items-end gap-2 rounded-[1.4rem] border border-[#2C1F1A]/16 bg-white py-1.5 pl-4 pr-1.5 shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] transition-[border-color,box-shadow] focus-within:border-[#2C1F1A]/28 focus-within:shadow-[0_10px_24px_-15px_rgba(44,31,26,0.6)]">
+      <div className="flex w-full min-w-0 items-end gap-2 rounded-[1.4rem] border border-[#2C1F1A]/16 bg-white py-1.5 pl-4 pr-1.5 shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] transition-colors duration-200 focus-within:border-stone-400">
         <textarea
           ref={taRef}
           name="body"

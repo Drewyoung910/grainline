@@ -24,7 +24,10 @@ describe("support and reporting accessibility", () => {
     assert.match(button, /ref=\{dialogRef\}\s+role="dialog"\s+aria-modal="true"/);
     assert.match(button, /aria-label="Report and block options"\s+tabIndex=\{-1\}/);
     assert.match(button, /onClick=\{open \? handleClose : handleOpen\}/);
-    assert.match(button, /onClick=\{handleClose\}\s+aria-hidden="true"/);
+    // No covering layer: the trigger takes its own second press. Outside
+    // presses close the menu and never click through to the page.
+    assert.doesNotMatch(button, /fixed inset-0/);
+    assert.match(button, /swallowClickOfThisPress\(\);\s+handleClose\(\);/);
     assert.match(button, /ref=\{menuFirstActionRef\}\s+onClick=\{handleBlock\}/);
     assert.match(button, /ref=\{reportReasonRef\}\s+id="report-reason"/);
   });

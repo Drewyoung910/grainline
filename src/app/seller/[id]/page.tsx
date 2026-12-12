@@ -488,6 +488,7 @@ async function SellerPublicContent({
                   initialFollowing={isFollowing}
                   initialCount={followerCount}
                   variant="cream"
+                  size="sm"
                 />
                 <Link
                   href={meId ? `/messages/new?to=${sellerUserId}` : `/sign-in?redirect_url=${encodeURIComponent(`/messages/new?to=${sellerUserId}`)}`}
@@ -545,6 +546,7 @@ async function SellerPublicContent({
                   targetType="SELLER_PROFILE"
                   targetId={seller.id}
                   afterBlockHref="/browse"
+                  appearance="button"
                 />
               </span>
             )}

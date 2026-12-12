@@ -148,11 +148,19 @@ async function proveMixedVersionSerialization({
     )).rows[0]?.pid);
     await beginRuntime(second, actorId);
     await second.query("SET LOCAL statement_timeout = '5s'");
-    const staleReviewerInsert = second.query(
-      `INSERT INTO public."ReviewVote" ("reviewId", "userId", value)
-       VALUES ($1, $2, 1)`,
-      [reviewId, actorId],
+    // Listen for the expected rejection from the start: it can arrive while
+    // the first transaction's COMMIT is still being awaited below, and an
+    // unobserved rejection fails the whole run.
+    const staleReviewerInsertRejected = assert.rejects(
+      second.query(
+        `INSERT INTO public."ReviewVote" ("reviewId", "userId", value)
+         VALUES ($1, $2, 1)`,
+        [reviewId, actorId],
+      ),
+      (error) => error?.code === "23503",
+      "a predecessor insert must reject reviewer state that changed while it waited",
     );
+    staleReviewerInsertRejected.catch(() => {});
     await waitForBackendLock(
       database,
       reviewerRacePid,
@@ -169,11 +177,7 @@ async function proveMixedVersionSerialization({
       [reviewId],
     );
     await first.query("COMMIT");
-    await assert.rejects(
-      staleReviewerInsert,
-      (error) => error?.code === "23503",
-      "a predecessor insert must reject reviewer state that changed while it waited",
-    );
+    await staleReviewerInsertRejected;
     await second.query("ROLLBACK");
     assert.equal(Number(rowsOf(await database.query(
       `SELECT pg_catalog.count(*)::integer AS value

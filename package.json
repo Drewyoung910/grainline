@@ -319,6 +319,7 @@
     "@tiptap/starter-kit": "^3.31.3",
     "@upstash/ratelimit": "^2.0.8",
     "@upstash/redis": "^1.37.0",
+    "@vercel/analytics": "^2.0.1",
     "maplibre-gl": "^6.4.1",
     "marked": "^17.0.6",
     "next": "^16.4.6",

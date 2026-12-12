@@ -733,6 +733,7 @@ export default async function ListingPage({
                   targetType="LISTING"
                   targetId={listing.id}
                   afterBlockHref="/browse"
+                  appearance="button"
                 />
               )}
             </div>

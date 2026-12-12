@@ -492,7 +492,7 @@ export default async function BlogPostPage({
 
       {/* Body (markdown) */}
       <article
-        className="prose prose-neutral max-w-none mb-10 prose-headings:font-semibold prose-h2:font-display prose-h3:font-display prose-a:text-[#2C1F1A] prose-a:underline-offset-4 prose-img:rounded-xl"
+        className="prose prose-neutral max-w-none mb-10 prose-headings:font-medium prose-h2:font-display prose-h3:font-display prose-a:text-[#2C1F1A] prose-a:underline-offset-4 prose-img:rounded-xl"
         dangerouslySetInnerHTML={{ __html: htmlBody }}
       />
 

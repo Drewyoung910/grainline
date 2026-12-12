@@ -1,3 +1,4 @@
+import PublicPageHeader from "@/components/PublicPageHeader";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -9,21 +10,16 @@ export const metadata: Metadata = {
 
 export default function SecurityPage() {
   return (
-    <main className="min-h-[100svh] bg-[#F7F5F0] px-4 py-12 sm:px-6">
-      <div className="mx-auto max-w-3xl space-y-8">
-        <header className="space-y-3">
-          <p className="text-sm font-medium text-neutral-500">Security</p>
-          <h1 className="font-display text-3xl font-semibold text-neutral-950 sm:text-4xl">
-            Report a security issue
-          </h1>
-          <p className="max-w-2xl text-sm leading-6 text-neutral-600">
-            If you believe you have found a vulnerability in Grainline, please send enough detail for us to
-            reproduce and understand the impact. We review security reports separately from normal support.
-          </p>
-        </header>
+    <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
+      <div className="space-y-8 [&>*:not(header)]:max-w-3xl">
+        <PublicPageHeader
+          eyebrow="Security"
+          title="Report a security issue"
+          description="If you believe you have found a vulnerability in Grainline, please send enough detail for us to reproduce and understand the impact. We review security reports separately from normal support."
+        />
 
-        <section className="card-section space-y-4 p-6 text-sm leading-6 text-neutral-700">
-          <h2 className="font-display text-xl font-semibold text-neutral-950">Contact</h2>
+        <section className="card-section space-y-4 p-6 text-base leading-relaxed text-neutral-700">
+          <h2 className="font-display text-2xl font-medium text-neutral-900">Contact</h2>
           <p>
             Email{" "}
             <a href="mailto:security@thegrainline.com" className="font-medium underline hover:text-neutral-950">
@@ -41,8 +37,8 @@ export default function SecurityPage() {
           </p>
         </section>
 
-        <section className="card-section space-y-4 p-6 text-sm leading-6 text-neutral-700">
-          <h2 className="font-display text-xl font-semibold text-neutral-950">Safe testing guidelines</h2>
+        <section className="card-section space-y-4 p-6 text-base leading-relaxed text-neutral-700">
+          <h2 className="font-display text-2xl font-medium text-neutral-900">Safe testing guidelines</h2>
           <ul className="list-disc space-y-2 pl-5">
             <li>Use your own account and test data whenever possible.</li>
             <li>Do not access, modify, delete, or disclose another person&apos;s data.</li>
@@ -52,8 +48,8 @@ export default function SecurityPage() {
           </ul>
         </section>
 
-        <section className="rounded-lg border border-neutral-200 bg-[#EFEAE0] p-6 text-sm leading-6 text-neutral-700">
-          <h2 className="font-display text-xl font-semibold text-neutral-950">Coordinated disclosure</h2>
+        <section className="rounded-lg border border-neutral-200 bg-[#EFEAE0] p-6 text-base leading-relaxed text-neutral-700">
+          <h2 className="font-display text-2xl font-medium text-neutral-900">Coordinated disclosure</h2>
           <p>
             We ask reporters to give Grainline a reasonable opportunity to investigate and fix verified issues
             before public disclosure. We do not currently operate a paid bug bounty program.

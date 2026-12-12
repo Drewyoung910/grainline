@@ -132,7 +132,7 @@ function blockFixture(t, response, errorReader = async () => "Unavailable") {
   t.after(() => Object.assign(globalThis, originals));
   const events = [];
   globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent: (event) => events.push(event.type), setTimeout: () => 1, clearTimeout() {} };
-  globalThis.document = { body: {} };
+  globalThis.document = { body: {}, addEventListener() {}, removeEventListener() {} };
   const requests = [];
   globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(options.method); };
   const h = hooks();
@@ -256,7 +256,7 @@ function customRequestFixture(t, response, inboxReturnPath) {
   const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch, FormData: globalThis.FormData };
   t.after(() => Object.assign(globalThis, originals));
   globalThis.window = { confirm: () => true };
-  globalThis.document = { body: {} };
+  globalThis.document = { body: {}, addEventListener() {}, removeEventListener() {} };
   const fields = { description: "A small white oak table for the hallway", dimensions: "24 by 12 inches", budget: "250", timeline: "no_rush" };
   globalThis.FormData = class { get(name) { return fields[name] ?? ""; } };
   const requests = [];

@@ -140,10 +140,12 @@ export default async function AccountOrdersPage({
               <li key={order.id} className="card-section overflow-hidden">
                 {/* Order header */}
                 <div className="flex flex-col gap-2 border-b border-neutral-100 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="text-sm">
-                    <span className="text-neutral-500 text-xs">Order</span>{" "}
-                    <span className="font-mono text-xs text-neutral-700">{order.id.slice(-8).toUpperCase()}</span>
-                  </div>
+                  <Link
+                    href={`/dashboard/orders/${order.id}`}
+                    className="text-sm font-medium hover:underline"
+                  >
+                    Order <span className="text-neutral-500">#{order.id.slice(-8)}</span>
+                  </Link>
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="text-xs text-neutral-500">
                       <LocalDate date={order.createdAt} />

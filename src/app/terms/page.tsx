@@ -1,4 +1,5 @@
 // src/app/terms/page.tsx
+import PublicPageHeader from "@/components/PublicPageHeader";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -49,15 +50,13 @@ const TOC = [
 
 export default function TermsPage() {
   return (
-    <main className="max-w-3xl mx-auto px-6 py-12 print:py-4">
+    <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16 print:py-4">
 
       {/* Header */}
       <div className="mb-10">
-        <p className="text-sm text-neutral-500 mb-2">Legal</p>
-        <h1 className="font-display text-4xl font-semibold mb-2">Terms of Service</h1>
-        <p className="text-sm text-neutral-500">Last Updated: December 2, 2026</p>
+        <PublicPageHeader eyebrow="Legal" title="Terms of Service" description="Last Updated: December 2, 2026" />
 
-        <div className="mt-6 rounded border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
+        <div className="mt-8 max-w-3xl rounded-lg border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed June 14, 2026. This document
           is a draft and has not been finalized by legal counsel. Do not rely on this document as
           final legal advice. Consult a qualified attorney for legal advice specific to your situation.
@@ -65,7 +64,7 @@ export default function TermsPage() {
       </div>
 
       {/* Table of Contents */}
-      <nav className="card-section mb-12 px-6 py-5 print:hidden">
+      <nav className="card-section mb-12 max-w-3xl px-6 py-5 print:hidden">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-neutral-500 mb-3">Table of Contents</h2>
         <ol className="space-y-1.5">
           {TOC.map((item) => (
@@ -79,11 +78,11 @@ export default function TermsPage() {
       </nav>
 
       {/* Body */}
-      <div className="space-y-12 text-neutral-800 leading-relaxed text-[15px]">
+      <div className="max-w-3xl space-y-12 text-base leading-relaxed text-neutral-700">
 
         {/* 1 */}
         <section id="acceptance">
-          <h2 className="text-xl font-semibold mb-4">1. Acceptance of Terms</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">1. Acceptance of Terms</h2>
           <p>
             Welcome to Grainline. By accessing or using the Grainline website, mobile applications,
             or any related services (collectively, the &quot;Platform&quot;), you agree to be bound by
@@ -112,7 +111,7 @@ export default function TermsPage() {
 
         {/* 2 */}
         <section id="service">
-          <h2 className="text-xl font-semibold mb-4">2. Description of Service</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">2. Description of Service</h2>
           <p>
             Grainline is an online marketplace platform that enables independent makers and craftspeople
             (&quot;Makers&quot;) to list, offer for sale, and sell handmade woodworking and craft items
@@ -144,7 +143,7 @@ export default function TermsPage() {
 
         {/* 3 */}
         <section id="accounts">
-          <h2 className="text-xl font-semibold mb-4">3. User Accounts</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">3. User Accounts</h2>
           <p>
             To access certain features of the Platform, you must register for an account. When
             registering, you agree to provide accurate, current, and complete information and to keep
@@ -182,7 +181,7 @@ export default function TermsPage() {
 
         {/* 4 */}
         <section id="maker-terms">
-          <h2 className="text-xl font-semibold mb-4">4. Maker (Seller) Terms</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">4. Maker (Seller) Terms</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">4.1 Eligibility to Sell</h3>
           <p>
@@ -494,7 +493,7 @@ export default function TermsPage() {
 
         {/* 5 */}
         <section id="buyer-terms">
-          <h2 className="text-xl font-semibold mb-4">5. Buyer Terms</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">5. Buyer Terms</h2>
           <p>
             By purchasing items on Grainline, you agree to the following terms and acknowledge your
             understanding of how the Platform works.
@@ -554,7 +553,7 @@ export default function TermsPage() {
 
         {/* 6 */}
         <section id="payments">
-          <h2 className="text-xl font-semibold mb-4">6. Payments and Fees</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">6. Payments and Fees</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">6.1 Payment Processing</h3>
           <p>
@@ -676,7 +675,7 @@ export default function TermsPage() {
 
         {/* 7 */}
         <section id="shipping">
-          <h2 className="text-xl font-semibold mb-4">7. Shipping and Delivery</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">7. Shipping and Delivery</h2>
           <p>
             Shipping and delivery of items are the sole responsibility of the Maker. Grainline
             provides shipping tools and integrations but is not a carrier and is not responsible for
@@ -770,7 +769,7 @@ export default function TermsPage() {
 
         {/* 8 */}
         <section id="returns">
-          <h2 className="text-xl font-semibold mb-4">8. Returns, Refunds, and Cancellations</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">8. Returns, Refunds, and Cancellations</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">8.1 Maker Return Policies</h3>
           <p>
@@ -856,7 +855,7 @@ export default function TermsPage() {
 
         {/* 9 */}
         <section id="disputes">
-          <h2 className="text-xl font-semibold mb-4">9. Dispute Resolution (Cases)</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">9. Dispute Resolution (Cases)</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">9.1 Grainline Case System</h3>
           <p>
@@ -938,7 +937,7 @@ export default function TermsPage() {
 
         {/* 10 */}
         <section id="prohibited">
-          <h2 className="text-xl font-semibold mb-4">10. Prohibited Activities</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">10. Prohibited Activities</h2>
           <p>
             You agree not to engage in any of the following prohibited activities in connection with
             your use of the Platform:
@@ -979,7 +978,7 @@ export default function TermsPage() {
 
         {/* 11 */}
         <section id="ip">
-          <h2 className="text-xl font-semibold mb-4">11. Intellectual Property</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">11. Intellectual Property</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">11.1 Grainline IP</h3>
           <p>
@@ -1048,7 +1047,7 @@ export default function TermsPage() {
 
         {/* 12 */}
         <section id="privacy">
-          <h2 className="text-xl font-semibold mb-4">12. Privacy</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">12. Privacy</h2>
           <p>
             Your privacy is important to us. Please review our{" "}
             <Link href="/privacy" className="underline hover:text-neutral-600">Privacy Policy</Link>,
@@ -1065,7 +1064,7 @@ export default function TermsPage() {
 
         {/* 13 */}
         <section id="disclaimers">
-          <h2 className="text-xl font-semibold mb-4">13. Disclaimers and Limitation of Liability</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">13. Disclaimers and Limitation of Liability</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">13.1 &quot;As Is&quot; Disclaimer</h3>
           <p>
@@ -1115,7 +1114,7 @@ export default function TermsPage() {
 
         {/* 14 */}
         <section id="indemnification">
-          <h2 className="text-xl font-semibold mb-4">14. Indemnification</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">14. Indemnification</h2>
           <p>
             You agree to defend, indemnify, and hold harmless Grainline and its officers, directors,
             employees, agents, and affiliates from and against any and all claims, damages, losses,
@@ -1142,7 +1141,7 @@ export default function TermsPage() {
 
         {/* 15 */}
         <section id="governing-law">
-          <h2 className="text-xl font-semibold mb-4">15. Governing Law and Dispute Resolution</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">15. Governing Law and Dispute Resolution</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">15.1 Governing Law</h3>
           <p>
@@ -1192,7 +1191,7 @@ export default function TermsPage() {
 
         {/* 16 */}
         <section id="termination">
-          <h2 className="text-xl font-semibold mb-4">16. Termination</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">16. Termination</h2>
           <p>
             <strong>By you.</strong> You may terminate your account at any time by contacting us at{" "}
             <a href="mailto:legal@thegrainline.com" className="underline">legal@thegrainline.com</a>.
@@ -1241,7 +1240,7 @@ export default function TermsPage() {
 
         {/* 17 */}
         <section id="changes">
-          <h2 className="text-xl font-semibold mb-4">17. Changes to Terms</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">17. Changes to Terms</h2>
           <p>
             Grainline reserves the right to modify these Terms at any time. For material changes, we
             will provide at least <strong>30 days&apos; advance notice</strong> by sending an email
@@ -1260,7 +1259,7 @@ export default function TermsPage() {
 
         {/* 18 */}
         <section id="contact">
-          <h2 className="text-xl font-semibold mb-4">18. Contact Information</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">18. Contact Information</h2>
           <p>If you have any questions, concerns, or complaints about these Terms, please contact us:</p>
           <address className="not-italic mt-4 space-y-1 text-neutral-700">
             <p><strong>Grainline</strong></p>
@@ -1279,7 +1278,7 @@ export default function TermsPage() {
 
         {/* 19 */}
         <section id="guild">
-          <h2 className="text-xl font-semibold mb-4">19. Guild Verification Program</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">19. Guild Verification Program</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">19.1 Program Overview</h3>
           <p>
@@ -1348,7 +1347,7 @@ export default function TermsPage() {
 
         {/* 20 */}
         <section id="force-majeure">
-          <h2 className="text-xl font-semibold mb-4">20. Force Majeure</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">20. Force Majeure</h2>
           <p>
             Neither party shall be liable to the other for delays or failures in performance resulting
             from causes beyond their reasonable control, including without limitation: acts of God,
@@ -1369,7 +1368,7 @@ export default function TermsPage() {
 
         {/* 21 */}
         <section id="accessibility">
-          <h2 className="text-xl font-semibold mb-4">21. Accessibility</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">21. Accessibility</h2>
           <p>
             Grainline is committed to making our Platform accessible to users with disabilities. We
             strive to conform to the Web Content Accessibility Guidelines (WCAG) 2.1 Level AA
@@ -1385,7 +1384,7 @@ export default function TermsPage() {
 
         {/* 22 */}
         <section id="commission-room">
-          <h2 className="text-xl font-semibold mb-4">22. Commission Room</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">22. Commission Room</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">22.1 Overview</h3>
           <p>
@@ -1457,7 +1456,7 @@ export default function TermsPage() {
 
         {/* 23 */}
         <section id="following">
-          <h2 className="text-xl font-semibold mb-4">23. Following System and Seller Broadcasts</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">23. Following System and Seller Broadcasts</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">23.1 Following Makers</h3>
           <p>
@@ -1496,7 +1495,7 @@ export default function TermsPage() {
 
         {/* 24 */}
         <section id="blog-content">
-          <h2 className="text-xl font-semibold mb-4">24. Blog and Community Content</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">24. Blog and Community Content</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">24.1 Blog Posts</h3>
           <p>
@@ -1535,7 +1534,7 @@ export default function TermsPage() {
 
         {/* 25 */}
         <section id="ai-review">
-          <h2 className="text-xl font-semibold mb-4">25. Automated Content Review</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">25. Automated Content Review</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">25.1 AI-Assisted Review</h3>
           <p>
@@ -1579,7 +1578,7 @@ export default function TermsPage() {
 
         {/* 26 */}
         <section id="vacation-mode">
-          <h2 className="text-xl font-semibold mb-4">26. Vacation Mode</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">26. Vacation Mode</h2>
           <p>
             Makers may activate Vacation Mode to temporarily hide their listings from the Platform and
             prevent new orders. When Vacation Mode is active:
@@ -1601,7 +1600,7 @@ export default function TermsPage() {
 
         {/* 27 */}
         <section id="reviews-ratings">
-          <h2 className="text-xl font-semibold mb-4">27. Reviews and Ratings</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">27. Reviews and Ratings</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">27.1 Posting Reviews</h3>
           <p>
@@ -1668,7 +1667,7 @@ export default function TermsPage() {
 
         {/* 28 */}
         <section id="messaging">
-          <h2 className="text-xl font-semibold mb-4">28. Messaging</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">28. Messaging</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">28.1 Platform Messaging</h3>
           <p>
@@ -1723,7 +1722,7 @@ export default function TermsPage() {
 
         {/* 29 */}
         <section id="notifications">
-          <h2 className="text-xl font-semibold mb-4">29. Notifications and Communication Preferences</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">29. Notifications and Communication Preferences</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">29.1 In-App Notifications</h3>
           <p>
@@ -1758,7 +1757,7 @@ export default function TermsPage() {
 
         {/* 30 */}
         <section id="algorithmic">
-          <h2 className="text-xl font-semibold mb-4">30. Algorithmic Features and Recommendations</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">30. Algorithmic Features and Recommendations</h2>
           <p>The Platform uses algorithms to personalize your experience, including:</p>
           <ul className="list-disc pl-6 mt-3 space-y-1">
             <li>&quot;Similar Items&quot; recommendations on listing pages based on category, tags, and price range</li>
@@ -1776,7 +1775,7 @@ export default function TermsPage() {
 
         {/* 31 */}
         <section id="geo-restrictions">
-          <h2 className="text-xl font-semibold mb-4">31. Geographic Restrictions</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">31. Geographic Restrictions</h2>
           <p>
             The Platform is currently available to users located in the United States. Access from
             other countries is restricted. Grainline reserves the right to modify geographic
@@ -1787,7 +1786,7 @@ export default function TermsPage() {
 
         {/* 32 */}
         <section id="private-listings">
-          <h2 className="text-xl font-semibold mb-4">32. Private and Reserved Listings</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">32. Private and Reserved Listings</h2>
           <p>
             Makers may create private listings that are visible only to a specific Buyer, typically in
             connection with a custom order arrangement. Private listings do not appear in search,
@@ -1800,7 +1799,7 @@ export default function TermsPage() {
 
         {/* 33 */}
         <section id="general-provisions">
-          <h2 className="text-xl font-semibold mb-4">33. General Provisions</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">33. General Provisions</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">33.1 Severability</h3>
           <p>

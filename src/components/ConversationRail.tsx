@@ -168,7 +168,7 @@ export default function ConversationRail() {
           onQueryChange={changeQuery}
         />
       </div>
-      <div className="min-h-0 overflow-y-auto overscroll-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {conversations === null && !failed && (
         <div aria-hidden="true" className="grid gap-1">
           {Array.from({ length: 6 }).map((_, index) => (
@@ -213,7 +213,7 @@ export default function ConversationRail() {
         </div>
       )}
       {conversations !== null && (
-        <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
+        <ul className="grid grid-cols-[minmax(0,1fr)]">
           {conversations.map((conversation) => {
             const current = conversation.id === currentId;
             return (

@@ -20,8 +20,8 @@ const SUPPORT_TOPICS = [
 
 export default function SupportPage() {
   return (
-    <main className="min-h-[100svh] bg-[#F7F5F0] px-4 py-12 sm:px-6">
-      <div className="mx-auto max-w-3xl space-y-8">
+    <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
+      <div className="space-y-8 [&>*:not(header)]:max-w-3xl">
         <PublicPageHeader
           eyebrow="Support"
           title="Tell us what went sideways."
@@ -36,8 +36,8 @@ export default function SupportPage() {
           successMessage="The support queue has your request. Keep the request ID for follow-up."
         />
 
-        <section className="card-section px-5 py-4 text-sm leading-6 text-neutral-700">
-          <h2 className="font-display mb-2 font-semibold text-neutral-950">Other contacts</h2>
+        <section className="card-section p-6 text-base leading-relaxed text-neutral-700">
+          <h2 className="mb-2 font-display text-2xl font-medium text-neutral-900">Other contacts</h2>
           <p>
             For privacy rights or account access requests, use the{" "}
             <Link href="/legal/data-request" className="underline hover:text-neutral-950">

@@ -519,6 +519,7 @@ export default async function ThreadPage({
                   initialBlocked={viewerBlockedOther}
                   targetType="MESSAGE_THREAD"
                   targetId={id}
+                  appearance="button"
                 />
               )}
             </div>
@@ -620,6 +621,8 @@ export default async function ThreadPage({
           <ActionForm
             id={messageComposerFormId}
             action={sendMessage}
+            // The sent message appearing in the thread is the confirmation.
+            successToast={null}
             className="w-full min-w-0 max-w-full shrink-0"
           >
             <MessageComposer

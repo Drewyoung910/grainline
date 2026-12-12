@@ -17,6 +17,9 @@ type Props = {
    * pages that become inaccessible once the target is blocked (seller
    * profile, listing detail). Defaults to refreshing the current route. */
   afterBlockHref?: string;
+  /** "button" gives the trigger the white pill look of the secondary buttons
+   * beside it (listing page); the default is a quiet icon. */
+  appearance?: "icon" | "button";
 };
 
 const REPORT_REASONS = [
@@ -31,7 +34,26 @@ const MENU_WIDTH = 264;
 const MENU_MARGIN = 8;
 const MENU_MIN_SPACE = 240;
 
-export default function BlockReportButton({ targetUserId, targetName, initialBlocked = false, targetType, targetId, afterBlockHref }: Props) {
+// The press that dismisses the menu must not also open the photo or link
+// underneath it. Cancels only the click that belongs to the current press.
+function swallowClickOfThisPress() {
+  const onClick = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const stop = () => {
+    document.removeEventListener("pointerup", stopSoon, true);
+    document.removeEventListener("pointercancel", stop, true);
+    document.removeEventListener("click", onClick, true);
+  };
+  // The click event follows pointerup in the same task sequence.
+  const stopSoon = () => window.setTimeout(stop, 50);
+  document.addEventListener("click", onClick, true);
+  document.addEventListener("pointerup", stopSoon, true);
+  document.addEventListener("pointercancel", stop, true);
+}
+
+export default function BlockReportButton({ targetUserId, targetName, initialBlocked = false, targetType, targetId, afterBlockHref, appearance = "icon" }: Props) {
   const router = useRouter();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
@@ -128,6 +150,23 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
     recomputeMenuPos();
     setOpen(true);
   }
+
+  // Close on a press outside the menu and its trigger. There is no covering
+  // layer: the trigger must receive its own second click so it can toggle and
+  // play the same press as the header icons.
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (dialogRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      swallowClickOfThisPress();
+      handleClose();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    // handleClose reads live state through refs and setters.
+  }, [open]);
 
   // Reposition on scroll/resize while open.
   useEffect(() => {
@@ -248,7 +287,9 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
       <button
         ref={triggerRef}
         onClick={open ? handleClose : handleOpen}
-        className={`inline-flex min-h-10 min-w-10 items-center justify-center rounded-full text-neutral-500 transition-[background-color,color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-neutral-900/10 hover:text-neutral-800 active:bg-neutral-900/10 motion-safe:active:scale-[0.92] ${open ? "bg-neutral-900/10 text-neutral-800" : ""}`}
+        className={appearance === "button"
+          ? `btn btn-sm btn-secondary size-[38px] p-0! pointer-coarse:size-11 ${open ? "bg-[#F3EEE5]!" : ""}`
+          : `inline-flex min-h-10 min-w-10 items-center justify-center rounded-full text-neutral-500 transition-[background-color,color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-neutral-900/10 hover:text-neutral-800 active:bg-neutral-900/10 motion-safe:active:scale-[0.92] ${open ? "bg-neutral-900/10 text-neutral-800" : ""}`}
         aria-label="More options"
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -258,11 +299,6 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
 
       {open && mounted && createPortal(
         <>
-          <div
-            className="fixed inset-0 z-[9998]"
-            onClick={handleClose}
-            aria-hidden="true"
-          />
           <div
             ref={dialogRef}
             role="dialog"

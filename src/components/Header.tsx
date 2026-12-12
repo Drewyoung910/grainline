@@ -584,7 +584,7 @@ export default function Header() {
             </Link>
             {/* From xl up: at lg there isn't room beside the search box. */}
             <Link href="/map" aria-current={navLinkCurrent("/map")} className={navLinkClass("/map").replace("relative inline-flex", "relative hidden xl:inline-flex")}>
-              Makers
+              Map
             </Link>
           </div>
 
@@ -835,7 +835,7 @@ export default function Header() {
                   onClick={() => closeDrawer()}
                 >
                   <MapPin size={18} className={drawerIconText} />
-                  Makers near you
+                  Map
                 </Link>
 
                 <Show when="signed-in">

@@ -17,7 +17,7 @@ export default function PublicPageHeader({
         <span aria-hidden="true" className="h-px w-8 bg-[#2C1F1A]/35" />
         {eyebrow}
       </p>
-      <h1 className="max-w-4xl font-display text-[clamp(2.4rem,5.2vw,4rem)] font-normal leading-[1.03] tracking-[-0.02em] text-neutral-950">
+      <h1 className="max-w-4xl font-display text-[clamp(2.25rem,5vw,3.75rem)] font-medium leading-[1.03] tracking-[-0.02em] text-neutral-950">
         {title}
       </h1>
       <div className="mt-5 max-w-2xl text-[17px] leading-8 text-neutral-600 sm:text-lg">

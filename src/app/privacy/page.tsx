@@ -1,4 +1,5 @@
 // src/app/privacy/page.tsx
+import PublicPageHeader from "@/components/PublicPageHeader";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -29,15 +30,13 @@ const TOC = [
 
 export default function PrivacyPage() {
   return (
-    <main className="max-w-3xl mx-auto px-6 py-12 print:py-4">
+    <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16 print:py-4">
 
       {/* Header */}
       <div className="mb-10">
-        <p className="text-sm text-neutral-500 mb-2">Legal</p>
-        <h1 className="font-display text-4xl font-semibold mb-2">Privacy Policy</h1>
-        <p className="text-sm text-neutral-500">Last Updated: December 2, 2026</p>
+        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 12, 2026" />
 
-        <div className="mt-6 rounded border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
+        <div className="mt-8 max-w-3xl rounded-lg border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed March 30, 2026. This document
           is a draft and has not been finalized by legal counsel. Do not rely on this document as
           final legal advice. Consult a qualified attorney for legal advice specific to your situation.
@@ -45,7 +44,7 @@ export default function PrivacyPage() {
       </div>
 
       {/* Table of Contents */}
-      <nav className="card-section mb-12 px-6 py-5 print:hidden">
+      <nav className="card-section mb-12 max-w-3xl px-6 py-5 print:hidden">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-neutral-500 mb-3">Table of Contents</h2>
         <ol className="space-y-1.5">
           {TOC.map((item) => (
@@ -59,11 +58,11 @@ export default function PrivacyPage() {
       </nav>
 
       {/* Body */}
-      <div className="space-y-12 text-neutral-800 leading-relaxed text-[15px]">
+      <div className="max-w-3xl space-y-12 text-base leading-relaxed text-neutral-700">
 
         {/* 1 */}
         <section id="introduction">
-          <h2 className="text-xl font-semibold mb-4">1. Introduction</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">1. Introduction</h2>
           <p>
             Grainline (&quot;we,&quot; &quot;us,&quot; or &quot;our&quot;) operates the Grainline
             marketplace platform at thegrainline.com (the &quot;Platform&quot;). We are committed to
@@ -87,7 +86,7 @@ export default function PrivacyPage() {
 
         {/* 2 */}
         <section id="information">
-          <h2 className="text-xl font-semibold mb-4">2. Information We Collect</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">2. Information We Collect</h2>
           <p>
             We collect information you provide to us directly, information generated through your use
             of the Platform, and information from third-party services.
@@ -229,7 +228,7 @@ export default function PrivacyPage() {
 
         {/* 3 */}
         <section id="use">
-          <h2 className="text-xl font-semibold mb-4">3. How We Use Your Information</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">3. How We Use Your Information</h2>
           <p>We use the information we collect for the following purposes:</p>
           <ul className="list-disc pl-6 mt-4 space-y-2">
             <li>
@@ -303,7 +302,7 @@ export default function PrivacyPage() {
 
         {/* 4 */}
         <section id="sharing">
-          <h2 className="text-xl font-semibold mb-4">4. Information We Share</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">4. Information We Share</h2>
 
           <h3 className="text-base font-semibold mt-6 mb-2">4.1 Service Providers</h3>
           <p>
@@ -406,7 +405,10 @@ export default function PrivacyPage() {
             <li>
               <strong>Vercel</strong> — Cloud hosting and infrastructure. The Platform is hosted on
               Vercel&apos;s servers. Vercel processes web requests and may access request data
-              including IP addresses in the course of providing hosting services.{" "}
+              including IP addresses in the course of providing hosting services. We also use
+              Vercel Web Analytics to count visitors and page views. It does not set cookies, and we
+              send it page paths without search terms, order numbers, or conversation identifiers. It
+              is not used on cart, checkout, or staff pages.{" "}
               <a href="https://vercel.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="underline">vercel.com/legal/privacy-policy</a>
             </li>
             <li>
@@ -511,7 +513,7 @@ export default function PrivacyPage() {
 
         {/* 5 */}
         <section id="cookies">
-          <h2 className="text-xl font-semibold mb-4">5. Cookies and Tracking</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">5. Cookies and Tracking</h2>
           <p>
             We use cookies and similar tracking technologies to operate and improve the Platform.
           </p>
@@ -597,7 +599,7 @@ export default function PrivacyPage() {
 
         {/* 6 */}
         <section id="retention">
-          <h2 className="text-xl font-semibold mb-4">6. Data Retention</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">6. Data Retention</h2>
           <ul className="list-disc pl-6 space-y-3">
             <li>
               <strong>Account data.</strong> Retained while your account is active. Upon account
@@ -691,7 +693,7 @@ export default function PrivacyPage() {
 
         {/* 7 */}
         <section id="rights">
-          <h2 className="text-xl font-semibold mb-4">7. Your Rights</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">7. Your Rights</h2>
           <p>
             Depending on your location, you may have certain rights regarding your personal
             information. We honor the following rights for all users regardless of location:
@@ -806,7 +808,7 @@ export default function PrivacyPage() {
 
         {/* 8 */}
         <section id="children">
-          <h2 className="text-xl font-semibold mb-4">8. Children&apos;s Privacy</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">8. Children&apos;s Privacy</h2>
           <p>
             The Platform is not intended for anyone under 18 years of age, and Grainline does not
             offer accounts for minors. We do not knowingly collect personal information from anyone
@@ -823,7 +825,7 @@ export default function PrivacyPage() {
 
         {/* 9 */}
         <section id="security">
-          <h2 className="text-xl font-semibold mb-4">9. Security</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">9. Security</h2>
           <p>
             We implement industry-standard security measures designed to protect your personal
             information against unauthorized access, disclosure, alteration, and destruction:
@@ -866,7 +868,7 @@ export default function PrivacyPage() {
 
         {/* 10 */}
         <section id="transfers">
-          <h2 className="text-xl font-semibold mb-4">10. International Data Transfers</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">10. International Data Transfers</h2>
           <p>
             Grainline is based in the United States. The Platform is intended for use within the
             United States. If you access the Platform from outside the United States, your information
@@ -882,7 +884,7 @@ export default function PrivacyPage() {
 
         {/* 11 */}
         <section id="third-party">
-          <h2 className="text-xl font-semibold mb-4">11. Third-Party Links</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">11. Third-Party Links</h2>
           <p>
             The Platform may contain links to third-party websites, social media platforms, and
             services. These third parties have their own privacy policies, and Grainline is not
@@ -898,7 +900,7 @@ export default function PrivacyPage() {
 
         {/* 12 */}
         <section id="changes">
-          <h2 className="text-xl font-semibold mb-4">12. Changes to This Policy</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">12. Changes to This Policy</h2>
           <p>
             We may update this Privacy Policy from time to time. For material changes, we will
             provide at least <strong>30 days&apos; advance notice</strong> by sending an email to
@@ -917,7 +919,7 @@ export default function PrivacyPage() {
 
         {/* 13 */}
         <section id="contact">
-          <h2 className="text-xl font-semibold mb-4">13. Contact Us</h2>
+          <h2 className="mb-4 font-display text-2xl font-medium text-neutral-900">13. Contact Us</h2>
           <p>
             If you have any questions, concerns, or requests regarding this Privacy Policy or our
             data practices, please contact us:
