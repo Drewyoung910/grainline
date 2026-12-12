@@ -19,6 +19,7 @@ import { orderOpsHealthSummary } from "@/lib/orderOpsHealth";
 import { orderDisputeRecoveryHealthSummary } from "@/lib/orderDisputeRecoveryAuthority";
 import { overdueSupportRequestCount as readOverdueSupportRequestCount } from "@/lib/supportRequestAccess";
 import { emailServiceOpsHealth } from "@/lib/emailServiceAccess";
+import { userClerkLifecycleHealthSummary } from "@/lib/userClerkLifecycleSync";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -27,6 +28,7 @@ const FAILED_CRON_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 const STALE_CRON_RUNNING_MS = 30 * 60 * 1000;
 const STALE_EMAIL_OUTBOX_MS = 30 * 60 * 1000;
 const STALE_SVIX_WEBHOOK_PROCESSING_MS = 5 * 60 * 1000;
+const STALE_USER_CLERK_LIFECYCLE_MS = 60 * 60 * 1000;
 const RECENT_COMPLETED_CRON_RUN_SCAN_LIMIT = 50;
 
 export async function GET(request: Request) {
@@ -45,6 +47,7 @@ export async function GET(request: Request) {
       const staleEmailBefore = new Date(now.getTime() - STALE_EMAIL_OUTBOX_MS);
       const staleSvixWebhookBefore = new Date(now.getTime() - STALE_SVIX_WEBHOOK_PROCESSING_MS);
       const staleAccountDeletionSideEffectBefore = new Date(now.getTime() - ACCOUNT_DELETION_SIDE_EFFECT_STALE_PROCESSING_MS);
+      const staleUserClerkLifecycleBefore = new Date(now.getTime() - STALE_USER_CLERK_LIFECYCLE_MS);
 
       const [
         failedCronRuns,
@@ -58,6 +61,7 @@ export async function GET(request: Request) {
         orderHealth,
         orderDisputeRecoveryHealth,
         savedSearchRlsCanary,
+        userClerkLifecycleHealth,
       ] = await Promise.all([
         prisma.cronRun.findMany({
           where: {
@@ -120,6 +124,7 @@ export async function GET(request: Request) {
         runSavedSearchRlsCanary(process.env, ({ userId, searchId }) =>
           inspectOwnerSavedSearchCanary(userId, searchId, prisma),
         ),
+        userClerkLifecycleHealthSummary(staleUserClerkLifecycleBefore),
       ]);
 
       const partialFailureCronRuns = recentCompletedCronRuns
@@ -174,6 +179,9 @@ export async function GET(request: Request) {
         orderDisputeRecoveryOverdueRetryCount:
           orderDisputeRecoveryHealth.overdueRetryCount,
         savedSearchRlsCanaryIssueCount: savedSearchRlsCanary.issueCount,
+        userClerkLifecycleIssueCount: userClerkLifecycleHealth.issueCount,
+        userClerkLifecycleStaleClaimCount: userClerkLifecycleHealth.staleClaimCount,
+        userClerkLifecycleOverdueRetryCount: userClerkLifecycleHealth.overdueRetryCount,
       };
 
       if (
@@ -190,7 +198,8 @@ export async function GET(request: Request) {
         issues.accountDeletionSideEffectFailureCount > 0 ||
         issues.orderOpsHealthIssueCount > 0 ||
         issues.orderDisputeRecoveryIssueCount > 0 ||
-        issues.savedSearchRlsCanaryIssueCount > 0
+        issues.savedSearchRlsCanaryIssueCount > 0 ||
+        issues.userClerkLifecycleIssueCount > 0
       ) {
         Sentry.captureMessage("Ops health check found actionable issues", {
           level: "warning",

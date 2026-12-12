@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
+
+const path = "src/lib/userClerkLifecycleSync.ts";
+
+function fixture({ definitiveProviderFailure = false, completionFails = false } = {}) {
+  const state = {
+    providerCalls: 0,
+    failureWrites: 0,
+    completions: 0,
+    captures: [],
+  };
+  const providerError = Object.assign(new Error("provider failed"), {
+    definitiveProviderFailure,
+    status: definitiveProviderFailure ? 400 : undefined,
+  });
+  const sql = (strings, ...values) => ({ strings, values });
+  const client = {
+    async $queryRaw(query) {
+      const source = query.strings.join("");
+      if (source.includes("grainline_user_clerk_lifecycle_claim")) {
+        return [{
+          action: "process",
+          userId: "user",
+          clerkId: "clerk_user",
+          desiredBanned: true,
+          desiredGeneration: 1n,
+          sourceAuditLogId: "audit",
+          attemptCount: 1,
+          claimToken: "00000000-0000-4000-8000-000000000001",
+        }];
+      }
+      if (source.includes("grainline_user_clerk_lifecycle_complete")) {
+        state.completions += 1;
+        if (completionFails) throw new Error("completion database unavailable");
+        return [{ result: "completed" }];
+      }
+      if (source.includes("grainline_user_clerk_lifecycle_fail")) {
+        state.failureWrites += 1;
+        return [{ result: "failed" }];
+      }
+      throw new Error("unexpected lifecycle query");
+    },
+  };
+  const dependencies = {
+    "@sentry/nextjs": {
+      captureException: (error, context) => state.captures.push({ error, context }),
+    },
+    "@clerk/nextjs/errors": {
+      isClerkAPIResponseError: (error) => error?.definitiveProviderFailure === true,
+    },
+    "@prisma/client": { Prisma: { sql } },
+    "@/lib/clerkUserLifecycle": {
+      banClerkUserAndRevokeSessions: async () => {
+        state.providerCalls += 1;
+        if (definitiveProviderFailure) throw providerError;
+        return { revokedSessionCount: 0 };
+      },
+      unbanClerkUser: async () => {},
+    },
+    "@/lib/emailOutboxSanitize": {
+      sanitizeEmailOutboxError: (error) => String(error),
+    },
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => client },
+  };
+  if (!definitiveProviderFailure && !completionFails) {
+    dependencies["@/lib/clerkUserLifecycle"].banClerkUserAndRevokeSessions = async () => {
+      state.providerCalls += 1;
+      throw providerError;
+    };
+  }
+  const javascript = ts.transpileModule(readFileSync(path, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(javascript, {
+    exports,
+    require: (name) => dependencies[name],
+    Error,
+    Object,
+    RegExp,
+    Set,
+    String,
+    TypeError,
+    RangeError,
+    Promise,
+  }, { filename: path });
+  return { exports, state };
+}
+
+test("an ambiguous provider failure retains the exact lifecycle claim", async () => {
+  const { exports, state } = fixture();
+  const result = await exports.processUserClerkLifecycleSyncBatch({
+    take: 1,
+    targetUserId: "user",
+  });
+  assert.deepEqual({ ...result }, {
+    checked: 1,
+    completed: 0,
+    superseded: 0,
+    failed: 1,
+    idleAction: "unavailable",
+  });
+  assert.equal(state.providerCalls, 1);
+  assert.equal(state.failureWrites, 0);
+  assert.equal(state.captures[0].context.extra.claimHeldForReview, true);
+});
+
+test("a definite Clerk 4xx rejection uses bounded retry", async () => {
+  const { exports, state } = fixture({ definitiveProviderFailure: true });
+  assert.equal(
+    exports.isDefinitiveUserClerkLifecycleProviderRejection(
+      Object.assign(new Error("validation"), {
+        definitiveProviderFailure: true,
+        status: 422,
+      }),
+    ),
+    true,
+  );
+  for (const status of [408, 500]) {
+    assert.equal(
+      exports.isDefinitiveUserClerkLifecycleProviderRejection(
+        Object.assign(new Error("ambiguous"), {
+          definitiveProviderFailure: true,
+          status,
+        }),
+      ),
+      false,
+    );
+  }
+  const result = await exports.processUserClerkLifecycleSyncBatch({
+    take: 1,
+    targetUserId: "user",
+  });
+  assert.equal(result.failed, 1);
+  assert.equal(result.idleAction, null);
+  assert.equal(state.failureWrites, 1);
+  assert.equal(state.captures[0].context.extra.claimHeldForReview, false);
+});
+
+test("provider success followed by uncertain database completion retains the claim", async () => {
+  const { exports, state } = fixture({ completionFails: true });
+  const result = await exports.processUserClerkLifecycleSyncBatch({
+    take: 1,
+    targetUserId: "user",
+  });
+  assert.equal(result.failed, 1);
+  assert.equal(result.idleAction, "unavailable");
+  assert.equal(state.providerCalls, 1);
+  assert.equal(state.completions, 1);
+  assert.equal(state.failureWrites, 0);
+  assert.equal(state.captures[0].context.extra.claimHeldForReview, true);
+});
+
+test("unban retry binds the acting staff and target in the request-only authority", async () => {
+  const { exports } = fixture();
+  let calls = 0;
+  const input = { actorId: "admin2", targetId: "customer" };
+  const client = {
+    async $queryRaw(query) {
+      calls++;
+      assert.match(query.strings.join(""), /public\.grainline_user_clerk_lifecycle_unban_convergence_enqueue\(/);
+      assert.deepEqual([...query.values], ["admin2", "customer"]);
+      return [{ generation: 5n }];
+    }
+  };
+  assert.equal(await exports.enqueueUnbanConvergence(client, input), 5n);
+  await assert.rejects(exports.enqueueUnbanConvergence(client, { ...input, actorId: input.targetId }), RangeError);
+  assert.equal(calls, 1);
+  for (const rows of [[], [{ generation: 0n }], [{ generation: 2 }], [{ generation: 1n }, { generation: 2n }]]) {
+    await assert.rejects(exports.enqueueUnbanConvergence({ $queryRaw: async () => rows }, input), TypeError);
+  }
+});

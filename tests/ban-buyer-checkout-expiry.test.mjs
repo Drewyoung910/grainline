@@ -106,7 +106,18 @@ test("banning an account sweeps its checkouts as a buyer, even with no shop", as
       }),
     },
     "./banAuditMetadata": { buildBanAuditMetadata: () => ({}) },
-    "./clerkUserLifecycle": { banClerkUserAndRevokeSessions: async () => ({ revokedSessionCount: 1 }) },
+    "./userClerkLifecycleSync": {
+      enqueueUserClerkLifecycleSync: async (_tx, input) => {
+        assert.equal(input.sourceAuditLogId, "audit");
+        assert.equal(input.targetId, "buyer");
+        assert.equal(input.desiredBanned, true);
+        return 1n;
+      },
+      processUserClerkLifecycleSyncBatch: async ({ targetUserId }) => {
+        assert.equal(targetUserId, "buyer");
+        return { completed: 1 };
+      },
+    },
     "./db": { prisma: { adminAuditLog: { create: async () => ({ id: "log" }) } } },
   });
   await exports.banUser({ userId: "buyer", adminId: "admin", reason: "reason" });

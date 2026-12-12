@@ -1,10 +1,12 @@
 import * as Sentry from "@sentry/nextjs";
-import { banClerkUserAndRevokeSessions } from "@/lib/clerkUserLifecycle";
 import { expireOpenCheckoutSessionsForSeller } from "@/lib/checkoutSessionExpiry";
 import { readBanAuditMetadata } from "@/lib/banAuditMetadata";
-import { sanitizeEmailOutboxError } from "@/lib/emailOutboxSanitize";
 import { userBanRepairTarget } from "@/lib/userStaffAccess";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
+import {
+  enqueueBanRepairUserClerkLifecycleSync,
+  processUserClerkLifecycleSyncBatch,
+} from "@/lib/userClerkLifecycleSync";
 import {
   adminAuditLogBanRepairCandidates,
   adminAuditLogBanRepairState,
@@ -98,15 +100,36 @@ export async function repairBanUserExternalSideEffects(input: {
   }
 
   try {
-    const result = await banClerkUserAndRevokeSessions(target.clerkId);
+    await enqueueBanRepairUserClerkLifecycleSync({
+      sourceAuditLogId: input.originalActionId,
+      targetId: input.targetId,
+    }, staffClient);
+    const result = await processUserClerkLifecycleSyncBatch({
+      take: 1,
+      targetUserId: input.targetId,
+    });
+    if (result.failed > 0) {
+      await createBanSideEffectAuditLog({
+        action: "BAN_USER_CLERK_SYNC_FAILED",
+        targetId: input.targetId,
+        originalActionId: input.originalActionId,
+        metadata: {
+          retry: true,
+          durableLifecycleSync: true,
+        },
+      });
+      return { status: "failed" as const };
+    }
+    if (result.completed === 0 && result.idleAction !== "done") {
+      return { status: "skipped_pending" as const };
+    }
     await createBanSideEffectAuditLog({
       action: "BAN_USER_CLERK_SYNC",
       targetId: input.targetId,
       originalActionId: input.originalActionId,
       metadata: {
         retry: true,
-        clerkUserId: target.clerkId,
-        revokedSessionCount: result.revokedSessionCount,
+        durableLifecycleSync: true,
       },
     });
     if (checkoutFailed) return { status: "failed" as const };
@@ -114,17 +137,7 @@ export async function repairBanUserExternalSideEffects(input: {
   } catch (error) {
     Sentry.captureException(error, {
       tags: { source: "ban_user_repair_clerk_sync" },
-      extra: { targetId: input.targetId, originalActionId: input.originalActionId, clerkUserId: target.clerkId },
-    });
-    await createBanSideEffectAuditLog({
-      action: "BAN_USER_CLERK_SYNC_FAILED",
-      targetId: input.targetId,
-      originalActionId: input.originalActionId,
-      metadata: {
-        retry: true,
-        clerkUserId: target.clerkId,
-        error: sanitizeEmailOutboxError(error),
-      },
+      extra: { targetId: input.targetId, originalActionId: input.originalActionId },
     });
     return { status: "failed" as const };
   }
