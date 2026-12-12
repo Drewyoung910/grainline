@@ -4901,6 +4901,21 @@ WHERE to_regclass('public."MessageAttachment"') IS NOT NULL
   AND to_regprocedure('public.grainline_message_attachment_send(text,text,text,text,text)') IS NOT NULL;
 \gexec
 
+-- Usability read projections are absent on historical prefixes. The seller
+-- sales-tab helper stays owner-only; the three bounded reads are callable.
+WITH usability_read_authority(signature, callable) AS (
+  VALUES
+    ('public."grainline_order_seller_list_group"(text)', false),
+    ('public."grainline_order_seller_group_counts"(text)', true),
+    ('public."grainline_order_seller_group_page"(text,text,integer,bigint,text,boolean)', true),
+    ('public."grainline_notification_filtered_page"(text,text,integer,integer)', true)
+)
+SELECT format('REVOKE ALL ON FUNCTION %s FROM PUBLIC; REVOKE ALL ON FUNCTION %s FROM %I;%s',
+  signature, signature, :'runtime_role',
+  CASE WHEN callable THEN format(' GRANT EXECUTE ON FUNCTION %s TO %I', signature, :'runtime_role') ELSE '' END)
+FROM usability_read_authority WHERE to_regprocedure(signature) IS NOT NULL;
+\gexec
+
 -- Emergency rollback durably restores direct indexed writes. Re-grant this
 -- shared helper only for the exact rollback ledger posture, after the generic
 -- Conversation/Message convergence above has restored its owner-only default.

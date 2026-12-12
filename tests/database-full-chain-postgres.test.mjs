@@ -6,6 +6,7 @@ import test from "node:test";
 
 import pg from "pg";
 import { provePrivateMessageAttachments } from "../tools/database-full-chain/scenarios/private-message-attachments.mjs";
+import { proveUsabilityReadProjections } from "../tools/database-full-chain/scenarios/usability-read-projections.mjs";
 
 import {
   assertDisposablePostgresTarget,
@@ -1237,6 +1238,13 @@ test(
         repositoryRoot,
       });
       await provePrivateMessageAttachments({ connectionString: proofDatabaseUrl, database: adapter });
+      // Present only when the applied chain includes the usability release.
+      const usabilityApplied = (await adapter.query(
+        "SELECT pg_catalog.to_regprocedure('public.grainline_order_seller_group_counts(text)') IS NOT NULL AS present",
+      )).rows[0].present;
+      if (usabilityApplied) {
+        await proveUsabilityReadProjections({ connectionString: proofDatabaseUrl, database: adapter });
+      }
       await proveSellerProfileBlockFollowCleanup({
         database: adapter,
         seller: fixture,

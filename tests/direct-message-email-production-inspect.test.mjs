@@ -16,6 +16,11 @@ import {
 
 const PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION =
   "20261208010000_prepare_private_message_attachments";
+// Later successors are outside this sealed one-off repair's source set.
+const LATER_SUCCESSOR_MIGRATIONS = new Set([
+  PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION,
+  "20261212010000_prepare_usability_read_projections",
+]);
 const fullMigrationRoot = path.resolve(
   process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR ?? "prisma/migrations",
 );
@@ -27,7 +32,7 @@ const sourceRoot = mkdtempSync(path.join(tmpdir(), "message-email-inspect-source
 const stagedMigrationRoot = path.join(sourceRoot, "prisma/migrations");
 mkdirSync(stagedMigrationRoot, { recursive: true });
 for (const entry of readdirSync(fullMigrationRoot, { withFileTypes: true })) {
-  if (!entry.isDirectory() || entry.name === PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION) continue;
+  if (!entry.isDirectory() || LATER_SUCCESSOR_MIGRATIONS.has(entry.name)) continue;
   const stagedMigration = path.join(stagedMigrationRoot, entry.name);
   mkdirSync(stagedMigration);
   symlinkSync(

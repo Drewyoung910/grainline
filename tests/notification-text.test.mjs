@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { presentNotificationText } from "../src/lib/notificationText.ts";
+
+test("database money wording renders like the rest of the site", () => {
+  assert.equal(
+    presentNotificationText("Your maker issued a refund of 69.28 USD for your order."),
+    "Your maker issued a refund of $69.28 for your order.",
+  );
+  assert.equal(presentNotificationText("Refund 1234.50 USD issued"), "Refund $1,234.50 issued");
+  assert.equal(presentNotificationText("Paid 10.00 CAD"), "Paid CA$10.00");
+});
+
+test("text without a coded amount is unchanged", () => {
+  for (const text of ["A partial refund of $5.00 has been issued.", "Order 12.5 USD", "USD only", "v1.20 USDT"]) {
+    assert.equal(presentNotificationText(text), text);
+  }
+});

@@ -22,8 +22,16 @@ import { Suspense } from "react";
 import { SalesListSkeleton } from "@/components/CommerceRouteSkeletons";
 import {
   countSellerOrders,
+  readSellerOrderGroupCounts,
+  readSellerOrderGroupPage,
   readSellerOrderSummaryPage,
 } from "@/lib/orderParticipantReadAuthority";
+import type {
+  SellerOrderGroupCounts,
+  SellerOrderListGroup,
+} from "@/lib/orderParticipantReadState";
+import SegmentedControl from "@/components/SegmentedControl";
+import { isMissingDatabaseFunction } from "@/lib/databaseErrors";
 import {
   buildOrderHistoryCursor,
   orderListCursorFromRow,
@@ -37,6 +45,38 @@ import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 const PAGE_SIZE = 25;
+
+// URL value -> database tab. "All" is the bare path.
+const TAB_PARAMS: Record<string, Exclude<SellerOrderListGroup, "ALL">> = {
+  "to-ship": "TO_SHIP",
+  sent: "SENT",
+  done: "DONE",
+};
+const TAB_LABELS: Record<SellerOrderListGroup, string> = {
+  ALL: "All",
+  TO_SHIP: "To ship",
+  SENT: "Sent",
+  DONE: "Done",
+};
+const TAB_EMPTY: Record<SellerOrderListGroup, string> = {
+  ALL: "No orders yet. Every shop starts at zero.",
+  TO_SHIP: "Nothing to ship. Enjoy it while it lasts.",
+  SENT: "Nothing on its way right now.",
+  DONE: "No finished orders yet.",
+};
+
+function tabParam(group: SellerOrderListGroup) {
+  return Object.entries(TAB_PARAMS).find(([, value]) => value === group)?.[0] ?? null;
+}
+
+function salesHref(group: SellerOrderListGroup, cursor?: string) {
+  const params = new URLSearchParams();
+  const tab = tabParam(group);
+  if (tab) params.set("tab", tab);
+  if (cursor) params.set("cursor", cursor);
+  const query = params.toString();
+  return query ? `/dashboard/sales?${query}` : "/dashboard/sales";
+}
 
 function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
   return formatCurrencyCents(cents, currency);
@@ -66,7 +106,7 @@ function RefundedBadge() {
 }
 
 export default function SalesPage(props: {
-  searchParams: Promise<{ cursor?: string | string[] }>;
+  searchParams: Promise<{ cursor?: string | string[]; tab?: string | string[] }>;
 }) {
   return (
     <Suspense fallback={<SalesListSkeleton />}>
@@ -78,7 +118,7 @@ export default function SalesPage(props: {
 async function SalesContent({
   searchParams,
 }: {
-  searchParams: Promise<{ cursor?: string | string[] }>;
+  searchParams: Promise<{ cursor?: string | string[]; tab?: string | string[] }>;
 }) {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/sales");
@@ -130,20 +170,36 @@ async function SalesContent({
     );
   }
 
-  const { cursor: rawCursor } = await searchParams;
+  const { cursor: rawCursor, tab: rawTab } = await searchParams;
   const historyCursor = parseOrderHistoryCursor(rawCursor);
   const page = historyCursor?.page ?? 1;
-  const orderPage = await readSellerOrderSummaryPage({
+  // Tabs need the grouped database functions. Until that release is applied,
+  // show the single list exactly as before.
+  let groupCounts: SellerOrderGroupCounts | null = null;
+  try {
+    groupCounts = await readSellerOrderGroupCounts(me.id);
+  } catch (error) {
+    if (!isMissingDatabaseFunction(error)) throw error;
+  }
+  const requestedGroup: SellerOrderListGroup =
+    typeof rawTab === "string" ? TAB_PARAMS[rawTab] ?? "ALL" : "ALL";
+  const group: SellerOrderListGroup = groupCounts ? requestedGroup : "ALL";
+  const pageInput = {
     actorUserId: me.id,
     limit: PAGE_SIZE,
     cursor: historyCursor?.boundary ?? null,
     direction: historyCursor?.direction ?? "older",
-  });
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  } as const;
+  const orderPage = groupCounts
+    ? await readSellerOrderGroupPage({ ...pageInput, group })
+    : await readSellerOrderSummaryPage(pageInput);
+  const groupTotal = groupCounts ? groupCounts[group] : total;
+  const totalPages = Math.max(1, Math.ceil(groupTotal / PAGE_SIZE));
   const orders = orderPage.rows;
-  if (historyCursor && (page > totalPages || (total > 0 && orders.length === 0))) {
-    redirect("/dashboard/sales");
+  if (historyCursor && (page > totalPages || (groupTotal > 0 && orders.length === 0))) {
+    redirect(salesHref(group));
   }
+  const nowMs = Date.now();
   const refundOutcomes = await sellerRefundOutcomes(
     me.id,
     orders.map((order) => order.id),
@@ -153,27 +209,44 @@ async function SalesContent({
   const previousHref = page <= 1 || !firstOrder
     ? null
     : page === 2
-      ? "/dashboard/sales"
-      : `/dashboard/sales?cursor=${encodeURIComponent(buildOrderHistoryCursor({
+      ? salesHref(group)
+      : salesHref(group, buildOrderHistoryCursor({
           direction: "newer",
           page: page - 1,
           boundary: orderListCursorFromRow(firstOrder),
-        }))}`;
+        }));
   const nextHref = page >= totalPages || !lastOrder
     ? null
-    : `/dashboard/sales?cursor=${encodeURIComponent(buildOrderHistoryCursor({
+    : salesHref(group, buildOrderHistoryCursor({
         direction: "older",
         page: page + 1,
         boundary: orderListCursorFromRow(lastOrder),
-      }))}`;
+      }));
 
   return (
     <main className="mx-auto max-w-7xl p-8 space-y-6">
       <RememberListUrl listPath="/dashboard/sales" />
       <WorkspacePageHeader title="Orders" description="Orders containing your listings." />
 
-      {total === 0 ? (
-        <div className="card-section p-8 text-neutral-600">No orders yet. Every shop starts at zero.</div>
+      {groupCounts && total > 0 && (
+        <div className="-mx-1 overflow-x-auto px-1 pb-1">
+        <SegmentedControl
+          label="Filter orders"
+          value={group}
+          size="sm"
+          linkScroll={false}
+          options={(["TO_SHIP", "SENT", "DONE", "ALL"] as const).map((value) => ({
+            value,
+            href: salesHref(value),
+            label: `${TAB_LABELS[value]} (${groupCounts[value]})`,
+            ariaLabel: `${TAB_LABELS[value]}, ${groupCounts[value]} order${groupCounts[value] === 1 ? "" : "s"}`,
+          }))}
+        />
+        </div>
+      )}
+
+      {groupTotal === 0 ? (
+        <div className="card-section p-8 text-neutral-600">{TAB_EMPTY[group]}</div>
       ) : (
         <>
           <ul className="space-y-4">
@@ -202,6 +275,12 @@ async function SalesContent({
                 paymentState,
                 status,
               );
+              // Only unshipped, still-payable orders carry a ship-by promise.
+              const shipBy: Date | null =
+                "shipBy" in o && o.shipBy instanceof Date && status === "PENDING" && !suppressActiveFulfillment
+                  ? o.shipBy
+                  : null;
+              const shipLate = shipBy !== null && shipBy.getTime() < nowMs;
 
               return (
                 <li key={o.id} className="card-section">
@@ -229,6 +308,12 @@ async function SalesContent({
                       <div className="text-xs text-neutral-500">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}
                       </div>
+                      {shipBy && (
+                        <div className={`text-xs font-medium ${shipLate ? "text-red-700" : "text-neutral-700"}`}>
+                          {shipLate ? "Late: was due " : "Ship by "}
+                          <LocalDate date={shipBy} dateOnly />
+                        </div>
+                      )}
                     </div>
                     <div className="text-sm font-semibold">
                       {fmtMoney(orderTotal, currency)}
@@ -288,7 +373,7 @@ async function SalesContent({
           {/* Pagination */}
           <div className="flex items-center justify-between text-sm text-neutral-500">
             <span>
-              {total} order{total !== 1 ? "s" : ""} · Page {page} of {totalPages}
+              {groupTotal} order{groupTotal !== 1 ? "s" : ""} · Page {page} of {totalPages}
             </span>
             <div className="flex gap-2">
               {previousHref ? (

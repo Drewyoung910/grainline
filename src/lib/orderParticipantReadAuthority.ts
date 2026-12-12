@@ -7,7 +7,11 @@ import {
   orderCountFromRows,
   sellerOrderListPageFromRows,
   sellerOrderSummaryPageFromRows,
+  sellerOrderGroupCountsFromRows,
+  sellerOrderGroupPageFromRows,
+  SELLER_ORDER_LIST_GROUPS,
   type OrderListCursor,
+  type SellerOrderListGroup,
 } from "@/lib/orderParticipantReadState";
 
 type OrderReadClient = Pick<Prisma.TransactionClient, "$queryRaw">;
@@ -184,4 +188,52 @@ export async function readSellerOrderSummaryPage(
       )
   `);
   return sellerOrderSummaryPageFromRows(rows, limit);
+}
+
+export async function readSellerOrderGroupCounts(
+  actorUserIdInput: string,
+  client: OrderReadClient = prisma,
+) {
+  const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
+  const rows = await client.$queryRaw<Array<Record<string, unknown>>>`
+    SELECT * FROM public.grainline_order_seller_group_counts(${actorUserId})
+  `;
+  return sellerOrderGroupCountsFromRows(rows);
+}
+
+export async function readSellerOrderGroupPage(
+  input: {
+    actorUserId: string;
+    group: SellerOrderListGroup;
+    limit: number;
+    cursor?: OrderListCursor | null;
+    direction?: "older" | "newer";
+  },
+  client: OrderReadClient = prisma,
+) {
+  const actorUserId = normalizeDbUserContextUserId(input.actorUserId);
+  if (!(SELLER_ORDER_LIST_GROUPS as readonly string[]).includes(input.group)) {
+    throw new TypeError("Seller Order group is invalid");
+  }
+  const limit = boundedLimit(input.limit);
+  const cursor = normalizedCursor(input.cursor ?? null);
+  const direction = input.direction ?? "older";
+  if (direction !== "older" && direction !== "newer") {
+    throw new TypeError("Order summary direction is invalid");
+  }
+  if (direction === "newer" && cursor === null) {
+    throw new TypeError("Newer Order summary page requires a cursor");
+  }
+  const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
+    SELECT *
+      FROM public.grainline_order_seller_group_page(
+        ${actorUserId},
+        ${input.group},
+        ${limit},
+        ${cursor?.createdAtEpochMillis ?? null},
+        ${cursor?.orderId ?? null},
+        ${direction === "newer"}
+      )
+  `);
+  return sellerOrderGroupPageFromRows(rows, limit, input.group);
 }

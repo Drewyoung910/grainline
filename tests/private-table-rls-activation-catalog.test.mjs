@@ -134,6 +134,7 @@ test("AdminAuditLog separates later repository sources from later pending migrat
     "20261202010000_prepare_order_seller_payout_ledger",
     "20261202020000_prepare_user_clerk_lifecycle_sync",
     "20261208010000_prepare_private_message_attachments",
+    "20261212010000_prepare_usability_read_projections",
   ];
   assert.deepEqual(
     privateTableRlsActivationLaterSourceMigrations("admin_audit_log_v1"),
@@ -149,7 +150,7 @@ test("AdminAuditLog separates later repository sources from later pending migrat
         "20261102020000_activate_admin_audit_log_rls",
       REVIEWED_LATER_MIGRATION_SOURCES: laterSources.join(","),
     })),
-    { releaseMigrationCount: 1, laterMigrationCount: 10 },
+    { releaseMigrationCount: 1, laterMigrationCount: 11 },
   );
   const cliEnvironment = {
     ...process.env,
@@ -183,6 +184,7 @@ test("Commission activation treats later corrections as source-only tail", () =>
       "20261202010000_prepare_order_seller_payout_ledger",
       "20261202020000_prepare_user_clerk_lifecycle_sync",
       "20261208010000_prepare_private_message_attachments",
+      "20261212010000_prepare_usability_read_projections",
     ],
   );
   assert.deepEqual(

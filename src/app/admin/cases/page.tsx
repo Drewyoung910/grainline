@@ -29,6 +29,13 @@ const REASON_LABELS: Record<string, string> = {
   OTHER: "Other",
 };
 
+// How long an unresolved case has been open, in whole days.
+function waitingLabel(createdAt: Date, nowMs: number) {
+  const days = Math.max(0, Math.floor((nowMs - createdAt.getTime()) / 86_400_000));
+  if (days === 0) return "Today";
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
 function CaseStatusBadge({ status }: { status: CaseStatus }) {
   const color =
     status === "OPEN"
@@ -75,6 +82,7 @@ export default async function AdminCasesPage({
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const safePage = queue.safePage;
   const cases = queue.cases;
+  const nowMs = Date.now();
 
   function pagerHref(p: number) {
     const params = new URLSearchParams();
@@ -137,11 +145,11 @@ export default async function AdminCasesPage({
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Case</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Order</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Buyer</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Seller</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Shop</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Reason</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Status</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Msgs</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Opened</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Waiting</th>
                   <th scope="col" className="px-4 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -177,7 +185,13 @@ export default async function AdminCasesPage({
                       {c.messageCount}
                     </td>
                     <td className="px-4 py-3 text-xs text-neutral-500 whitespace-nowrap">
-                      <LocalDate date={c.createdAt} dateOnly />
+                      {c.status === "RESOLVED" || c.status === "CLOSED" ? (
+                        <>Opened <LocalDate date={c.createdAt} dateOnly /></>
+                      ) : (
+                        <span className={nowMs - c.createdAt.getTime() > 3 * 86_400_000 ? "font-medium text-red-700" : ""}>
+                          {waitingLabel(c.createdAt, nowMs)}
+                        </span>
+                      )}
                     </td>
                     <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                       <Link

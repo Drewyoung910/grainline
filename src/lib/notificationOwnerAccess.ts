@@ -179,6 +179,14 @@ export async function markOwnerMessageNotificationsRead(
   return { count: safeRpcCount(rows[0].count, "notification conversation RPC") };
 }
 
+export const NOTIFICATION_PAGE_FILTERS = Object.freeze([
+  "UNREAD",
+  "ORDERS",
+  "MESSAGES",
+  "ACTIVITY",
+] as const);
+export type NotificationPageFilter = (typeof NOTIFICATION_PAGE_FILTERS)[number];
+
 export async function ownerNotificationPageData(
   userId: string,
   { requestedPage, pageSize }: { requestedPage: number; pageSize: number },
@@ -190,6 +198,37 @@ export async function ownerNotificationPageData(
       ${pageSize}::integer
     )
   `;
+  return notificationPageFromRows(rows);
+}
+
+// The filtered page shares the recipient page's row shape; its total counts
+// only matching rows while unreadCount stays the recipient's whole unread count.
+export async function ownerNotificationFilteredPageData(
+  userId: string,
+  {
+    filter,
+    requestedPage,
+    pageSize,
+  }: { filter: NotificationPageFilter; requestedPage: number; pageSize: number },
+) {
+  if (!(NOTIFICATION_PAGE_FILTERS as readonly string[]).includes(filter)) {
+    throw new TypeError("notification filter is invalid");
+  }
+  const rows = await prisma.$queryRaw<NotificationPageRpcRow[]>`
+    SELECT * FROM public.grainline_notification_filtered_page(
+      ${userId}::text,
+      ${filter}::text,
+      ${requestedPage}::integer,
+      ${pageSize}::integer
+    )
+  `;
+  return notificationPageFromRows(rows, filter === "UNREAD" ? "unread" : "subset");
+}
+
+function notificationPageFromRows(
+  rows: NotificationPageRpcRow[],
+  scope: "all" | "subset" | "unread" = "all",
+) {
   if (rows.length === 0) throw new TypeError("notification page RPC returned no summary row");
   const summary = rows[0];
   const page = safeRpcPositiveInteger(summary.page, "notification page RPC page");
@@ -199,7 +238,11 @@ export async function ownerNotificationPageData(
     "notification page RPC total pages",
   );
   const unreadCount = safeRpcCount(summary.unreadCount, "notification page RPC unread");
-  if (page > totalPages || unreadCount > total) {
+  if (
+    page > totalPages
+    || (scope === "all" && unreadCount > total)
+    || (scope === "unread" && total !== unreadCount)
+  ) {
     throw new TypeError("notification page RPC returned an inconsistent summary");
   }
   for (const row of rows) {

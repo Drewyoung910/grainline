@@ -451,8 +451,11 @@ describe("Bucket B Notification RLS inventory", () => {
     const ownerAccess = fs.readFileSync("src/lib/notificationOwnerAccess.ts", "utf8");
     const dashboardPage = fs.readFileSync("src/app/dashboard/notifications/page.tsx", "utf8");
 
-    assert.equal((ownerAccess.match(/^export async function /gm) ?? []).length, 8);
-    assert.equal((ownerAccess.match(/public\.grainline_notification_/g) ?? []).length, 8);
+    // Eight recipient operations plus the filtered page sibling
+    // (20261212010000_prepare_usability_read_projections), also SECURITY INVOKER.
+    assert.equal((ownerAccess.match(/^export async function /gm) ?? []).length, 9);
+    assert.equal((ownerAccess.match(/public\.grainline_notification_/g) ?? []).length, 9);
+    assert.match(ownerAccess, /public\.grainline_notification_filtered_page\(/);
     assert.match(ownerAccess, /from "@\/lib\/db"/);
     assert.doesNotMatch(ownerAccess, /withDbUserContext/);
     assert.doesNotMatch(ownerAccess, /prisma\.notification\./);

@@ -8,8 +8,13 @@ import { prisma } from "@/lib/db";
 import { userClerkGate, userIdByClerkId } from "@/lib/userIdentityAccess";
 import {
   markOwnerNotificationsRead,
+  ownerNotificationFilteredPageData,
   ownerNotificationPageData,
+  type NotificationPageFilter,
 } from "@/lib/notificationOwnerAccess";
+import { isMissingDatabaseFunction } from "@/lib/databaseErrors";
+import { presentNotificationText } from "@/lib/notificationText";
+import SegmentedControl from "@/components/SegmentedControl";
 import { markReadRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { safeNotificationPath } from "@/lib/notificationLinks";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
@@ -36,6 +41,34 @@ import NotificationPageLink from "@/components/NotificationPageLink";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 const PAGE_SIZE = 20;
+
+const FILTER_PARAMS: Record<string, NotificationPageFilter> = {
+  unread: "UNREAD",
+  orders: "ORDERS",
+  messages: "MESSAGES",
+  activity: "ACTIVITY",
+};
+const FILTER_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "unread", label: "Unread" },
+  { value: "orders", label: "Orders" },
+  { value: "messages", label: "Messages" },
+  { value: "activity", label: "Activity" },
+];
+const FILTER_EMPTY: Record<string, string> = {
+  unread: "Nothing unread. You're all caught up.",
+  orders: "No order notifications yet.",
+  messages: "No message notifications yet.",
+  activity: "No follows, favorites or reviews yet.",
+};
+
+function notificationsHref(filter: string, page = 1) {
+  const params = new URLSearchParams();
+  if (filter !== "all") params.set("filter", filter);
+  if (page > 1) params.set("page", String(page));
+  const query = params.toString();
+  return query ? `/dashboard/notifications?${query}` : "/dashboard/notifications";
+}
 
 function typeIcon(type: NotificationType) {
   switch (type) {
@@ -99,7 +132,7 @@ async function markAllRead(): Promise<{ ok: boolean; error?: string }> {
 export default async function NotificationsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; filter?: string }>;
 }) {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/notifications");
@@ -107,13 +140,32 @@ export default async function NotificationsPage({
   const me = await userIdByClerkId(prisma, userId);
   if (!me) redirect("/sign-in");
 
-  const { page: pageStr } = await searchParams;
+  const { page: pageStr, filter: rawFilter } = await searchParams;
   const requestedPage = parseBoundedPositiveIntParam(pageStr, 1, 1000);
+  const requestedFilter =
+    typeof rawFilter === "string" && rawFilter in FILTER_PARAMS ? rawFilter : "all";
 
-  const { notifications, page, totalPages, unreadCount } = await ownerNotificationPageData(me.id, {
-    requestedPage,
-    pageSize: PAGE_SIZE,
-  });
+  // Filters need the filtered database function; before that release is
+  // applied, fall back to the unfiltered list and hide the filter control.
+  let filtersAvailable = true;
+  let data: Awaited<ReturnType<typeof ownerNotificationPageData>>;
+  if (requestedFilter === "all") {
+    data = await ownerNotificationPageData(me.id, { requestedPage, pageSize: PAGE_SIZE });
+  } else {
+    try {
+      data = await ownerNotificationFilteredPageData(me.id, {
+        filter: FILTER_PARAMS[requestedFilter],
+        requestedPage,
+        pageSize: PAGE_SIZE,
+      });
+    } catch (error) {
+      if (!isMissingDatabaseFunction(error)) throw error;
+      filtersAvailable = false;
+      data = await ownerNotificationPageData(me.id, { requestedPage, pageSize: PAGE_SIZE });
+    }
+  }
+  const filter = filtersAvailable ? requestedFilter : "all";
+  const { notifications, page, totalPages, unreadCount } = data;
 
   return (
     <main className="max-w-2xl mx-auto p-8">
@@ -123,9 +175,24 @@ export default async function NotificationsPage({
         actions={unreadCount > 0 ? <MarkAllReadButton action={markAllRead} /> : undefined}
       />
 
+      {filtersAvailable && (
+        <div className="-mx-1 mb-4 overflow-x-auto px-1 pb-1">
+        <SegmentedControl
+          label="Filter notifications"
+          value={filter}
+          size="sm"
+          linkScroll={false}
+          options={FILTER_OPTIONS.map((option) => ({
+            ...option,
+            href: notificationsHref(option.value),
+          }))}
+        />
+        </div>
+      )}
+
       {notifications.length === 0 ? (
         <div className="card-section p-10 text-center text-neutral-500 text-sm">
-          No notifications yet. Check back after your first sale or message.
+          {FILTER_EMPTY[filter] ?? "No notifications yet. Check back after your first sale or message."}
         </div>
       ) : (
         <ul className="divide-y divide-neutral-100 card-section overflow-hidden">
@@ -146,8 +213,8 @@ export default async function NotificationsPage({
                 )}
                 <Icon size={18} className={`mt-0.5 shrink-0 ${n.read ? "opacity-60 " : ""}${color}`} />
                 <div className="min-w-0 flex-1">
-                  <p className={`text-sm leading-tight ${n.read ? "font-normal text-neutral-600" : "font-semibold text-neutral-900"}`}>{n.title}</p>
-                  <p className={`text-sm mt-0.5 ${n.read ? "text-neutral-500" : "text-neutral-700"}`}>{n.body}</p>
+                  <p className={`text-sm leading-tight ${n.read ? "font-normal text-neutral-600" : "font-semibold text-neutral-900"}`}>{presentNotificationText(n.title)}</p>
+                  <p className={`text-sm mt-0.5 ${n.read ? "text-neutral-500" : "text-neutral-700"}`}>{presentNotificationText(n.body)}</p>
                   <p className="text-xs text-neutral-500 mt-1">
                     <LocalDate date={n.createdAt} />
                   </p>
@@ -182,7 +249,7 @@ export default async function NotificationsPage({
         <div className="flex justify-center gap-2 mt-8">
           {page > 1 && (
             <Link
-              href={`/dashboard/notifications?page=${page - 1}`}
+              href={notificationsHref(filter, page - 1)}
               className="btn btn-secondary btn-sm"
             >
               Previous
@@ -193,7 +260,7 @@ export default async function NotificationsPage({
           </span>
           {page < totalPages && (
             <Link
-              href={`/dashboard/notifications?page=${page + 1}`}
+              href={notificationsHref(filter, page + 1)}
               className="btn btn-secondary btn-sm"
             >
               Next
