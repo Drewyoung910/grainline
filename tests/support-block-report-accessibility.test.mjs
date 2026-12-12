@@ -27,7 +27,8 @@ describe("support and reporting accessibility", () => {
     // No covering layer: the trigger takes its own second press. Outside
     // presses close the menu and never click through to the page.
     assert.doesNotMatch(button, /fixed inset-0/);
-    assert.match(button, /swallowClickOfThisPress\(\);\s+handleClose\(\);/);
+    assert.match(button, /document\.addEventListener\("click", outside, capture\)/);
+    assert.match(button, /document\.removeEventListener\("click", outside, capture\)/);
     assert.match(button, /ref=\{menuFirstActionRef\}\s+onClick=\{handleBlock\}/);
     assert.match(button, /ref=\{reportReasonRef\}\s+id="report-reason"/);
   });

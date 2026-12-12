@@ -42,8 +42,12 @@ function hooks() {
       useEffect(action, deps) {
         const index = cursor++;
         const previous = slots[index];
-        if (!previous || !deps || deps.some((value, i) => value !== previous[i])) effects.push(action);
-        slots[index] = deps;
+        if (!previous || !deps || deps.some((value, i) => value !== previous.deps?.[i])) {
+          effects.push(() => {
+            previous?.cleanup?.();
+            slots[index] = { deps, cleanup: action() };
+          });
+        }
       },
     },
     render(component, props) {
@@ -132,7 +136,7 @@ function blockFixture(t, response, errorReader = async () => "Unavailable") {
   t.after(() => Object.assign(globalThis, originals));
   const events = [];
   globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent: (event) => events.push(event.type), setTimeout: () => 1, clearTimeout() {} };
-  globalThis.document = { body: {}, addEventListener() {}, removeEventListener() {} };
+  globalThis.document = Object.assign(new EventTarget(), { body: {} });
   const requests = [];
   globalThis.fetch = async (url, options) => { requests.push({ url, ...options }); return response(options.method); };
   const h = hooks();
@@ -155,6 +159,19 @@ function blockFixture(t, response, errorReader = async () => "Unavailable") {
   assert.ok(block);
   return { ...h, block, render, requests, toasts, navigations, events };
 }
+
+test("dismissing a report consumes the outside click without trapping later input", (t) => {
+  const f = blockFixture(t, () => { throw new Error("should not write"); });
+  const press = () => document.dispatchEvent(new Event("pointerdown", { cancelable: true }));
+  const click = () => document.dispatchEvent(new Event("click", { cancelable: true }));
+  assert.equal(press(), false, "dismissal must not focus an underlying control");
+  // No pointerup is guaranteed. The menu stays until an outside click or Escape.
+  assert.ok(nodes(f.render()).some(node => node.props?.role === "dialog"));
+  assert.equal(click(), false);
+  assert.equal(nodes(f.render()).some(node => node.props?.role === "dialog"), false);
+  assert.equal(click(), true, "another click must not be cancelled");
+  assert.equal(f.requests.length, 0);
+});
 
 test("confirmed block provides an honest Unblock action, not restoration of irreversible side effects", async (t) => {
   const f = blockFixture(t, (method) => ({ ok: true, json: async () => ({ ok: true, blocked: method === "POST" }) }));

@@ -27,7 +27,7 @@ function fixture(t, now, zone = "America/Chicago") {
   const previousTZ = process.env.TZ;
   process.env.TZ = zone;
   t.mock.timers.enable({ apis: ["Date"], now: new Date(now) });
-  const originals = Object.fromEntries(["window", "document", "fetch", "EventSource", "requestAnimationFrame", "setTimeout", "clearTimeout"]
+  const originals = Object.fromEntries(["window", "document", "fetch", "EventSource", "requestAnimationFrame", "ResizeObserver", "setTimeout", "clearTimeout"]
     .map(key => [key, globalThis[key]]));
   const timers = new Map(), hosts = [], streams = [], requests = [];
   let serial = 0, activeHost = null;
@@ -105,7 +105,8 @@ function fixture(t, now, zone = "America/Chicago") {
       scrollHeight: 1600, clientHeight: 500,
       get scrollTop() { return scrollTop; },
       set scrollTop(value) { scrollTop = value; h.scrolls.push(value); },
-      addEventListener() {}, removeEventListener() {},
+      addEventListener(name, fn) { if (name === "scroll") h.scroll = fn; },
+      removeEventListener(name, fn) { if (name === "scroll" && fn === h.scroll) h.scroll = null; },
       scrollTo: options => { scrollTop = options.top; h.scrolls.push(options); },
     };
     h.render = () => {
@@ -155,6 +156,45 @@ function fixture(t, now, zone = "America/Chicago") {
   });
   return f;
 }
+
+test("late images follow the newest message but the opening timer respects an early scroll up", (t) => {
+  const f = fixture(t, "2026-12-08T05:59:30Z");
+  let resized;
+  globalThis.ResizeObserver = class {
+    constructor(update) { resized = update; }
+    observe() {}
+    disconnect() { resized = null; }
+  };
+  const h = f.thread([initialMessage("2026-12-08T05:00:12Z")]);
+  h.box.scrollHeight += 120;
+  resized();
+  assert.equal(h.box.scrollTop, h.box.scrollHeight);
+  h.box.scrollTop = 300;
+  h.scroll();
+  h.box.scrollHeight += 140;
+  resized();
+  assert.equal(h.box.scrollTop, 300);
+  f.advance(510);
+  assert.equal(h.box.scrollTop, 300);
+  h.unmount();
+  assert.equal(resized, null);
+  assert.equal(h.scroll, null);
+});
+
+test("a same-thread server refresh respects scrollback but a different thread opens at the latest", (t) => {
+  const f = fixture(t, "2026-12-08T05:59:30Z");
+  const h = f.thread([initialMessage("2026-12-08T05:00:12Z")], { liveUpdates: false });
+  f.advance(600);
+  h.box.scrollTop = 200;
+  h.scroll();
+  h.props.initial = h.props.initial.map(row => ({ ...row }));
+  h.render();
+  assert.equal(h.box.scrollTop, 200);
+  h.props.convoId = "different";
+  h.props.initial = [initialMessage("2026-12-08T05:01:12Z", "different-message")];
+  h.render();
+  assert.equal(h.box.scrollTop, h.box.scrollHeight);
+});
 
 for (const liveUpdates of [true, false]) {
   test(`${liveUpdates ? "live" : "read-only"} quiet thread updates Today at midnight without a message, read, reconnect or scroll`, t => {
