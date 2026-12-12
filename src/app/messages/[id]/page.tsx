@@ -602,6 +602,7 @@ export default async function ThreadPage({
 
           {/* Scrollable thread */}
           <ThreadMessages
+            key={JSON.stringify([me.id, convo.id])}
             convoId={convo.id}
             meId={me.id}
             initial={messages}
@@ -630,6 +631,7 @@ export default async function ThreadPage({
         {/* Sticky composer at the bottom edge — rounded top on desktop only */}
         {isParticipant && !otherUnavailableReason ? (
           <ActionForm
+            key={JSON.stringify([me.id, convo.id])}
             id={messageComposerFormId}
             action={sendMessage}
             // The sent message appearing in the thread is the confirmation.

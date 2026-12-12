@@ -554,6 +554,7 @@ export default function ThreadMessages({
           setStreamError(null);
         };
         es.onmessage = (ev) => {
+          if (closed || eventSource !== es) return;
           const messages = parseThreadMessagesEvent(ev.data);
           if (messages) apply(messages);
         };

@@ -135,7 +135,11 @@ export default function ActionForm({
     return () => form.removeEventListener(FORM_DRAFT_CHANGE_EVENT, markEdited);
   });
 
+  // Changing a label or id is not another successful submission.
+  const handledResultRef = useRef<typeof state | null>(null);
   useEffect(() => {
+    if (handledResultRef.current === state) return;
+    handledResultRef.current = state;
     if (state?.ok) {
       if (!editedSinceSubmitRef.current) dirtyRef.current = false;
       // A save resets the form's plain fields to their saved values. Bring

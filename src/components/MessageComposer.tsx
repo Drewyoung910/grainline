@@ -76,10 +76,11 @@ export default function MessageComposer({
         if (formId !== successEventFormId) return;
       }
       const sent = submittedRef.current;
+      if (sent === null) return;
       submittedRef.current = null;
       setImages([]);
       const current = taRef.current?.value ?? "";
-      if (sent !== null && current !== sent) {
+      if (current !== sent) {
         // Keep what was typed after sending, minus the part that went out.
         const rest = current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, "") : current;
         setValue(rest);

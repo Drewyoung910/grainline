@@ -148,35 +148,52 @@ function actionFixture() {
     entries() { return this.values.values(); }
   }
   let result = { ok: false };
+  const events = [], toasts = [];
   let guard;
   let tree;
   const timers = [];
   const ActionForm = load("src/components/ActionForm.tsx", {
     react: { ...runtime.react, useActionState: () => [result, () => {}] },
     "react-dom": { useFormStatus: () => ({ pending: false }) },
-    "@/components/Toast": { emitToast() {} },
+    "@/components/Toast": { emitToast: message => toasts.push(message) },
     "@/hooks/useUnsavedChangesGuard": { useUnsavedChangesGuard: (options) => { guard = options; return { armHistoryGuard() {} }; } },
     "@/lib/formDraftChange": draftState,
   }, {
     HTMLInputElement: Input, HTMLSelectElement: Select, FormData: FormDataPort,
     window: { setTimeout: (callback) => timers.push(callback) },
-    document: { dispatchEvent() {}, body: {}, activeElement: {} },
+    document: { dispatchEvent(event) { events.push(event); }, body: {}, activeElement: {} },
   }).default;
-  function render() {
+  function render(props = {}) {
     runtime.begin();
-    tree = ActionForm({ action: async () => result, preserveOnError: true, warnOnUnsavedChanges: true });
+    tree = ActionForm({ action: async () => result, preserveOnError: true, warnOnUnsavedChanges: true, ...props });
     nodes(tree).find((node) => node.type === "form").props.ref.current = form;
     runtime.commit();
   }
   render();
   return {
-    city, title, revision, optedIn,
+    city, title, revision, optedIn, events, toasts, render,
     get dirty() { return guard.isDirty(); },
     submit() { nodes(tree).find((node) => node.type === "form").props.onSubmitCapture({ currentTarget: form }); },
     edited() { form.dispatchEvent(new Event(draftState.FORM_DRAFT_CHANGE_EVENT)); while (timers.length) timers.shift()(); },
     complete(next) { result = next; render(); },
   };
 }
+test("changing form identity or confirmation text cannot replay a previous success", () => {
+  const f = actionFixture();
+  f.submit();
+  f.complete({ ok: true });
+  f.edited();
+  f.render({ id: "next-form", successToast: null });
+  f.render({ id: "next-form", successToast: "Updated" });
+  assert.deepEqual(f.events.map(event => event.type), ["actionform:ok"]);
+  assert.deepEqual(f.toasts, ["Saved"]);
+  assert.equal(f.dirty, true);
+  f.submit();
+  f.complete({ ok: true });
+  assert.equal(f.events.length, 2);
+  assert.equal(f.dirty, false);
+});
+
 test("successful saves retain newer plain-field edits, not stale hidden server revisions", () => {
   const f = actionFixture();
   f.submit();
