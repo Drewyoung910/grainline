@@ -52,9 +52,10 @@ export default function TrustAndSafetyHelpPage() {
 
         <h2>Buyer protection</h2>
         <p>
-          If a piece doesn&apos;t arrive, arrives damaged, or isn&apos;t as described, you can open a
-          case from your order page within 30 days of the delivery date. The seller has 48 hours to
-          respond. If you can&apos;t agree, escalate the case and Grainline staff will decide.
+          If a piece doesn&apos;t arrive, arrives damaged, or isn&apos;t as described, check your
+          order page for &ldquo;Open a Case.&rdquo; The usual deadline is 30 days after the
+          recorded delivery or pickup. If neither is recorded, count from the estimated delivery
+          date. If the button is missing, <Link href="/support">contact support now</Link>.
         </p>
         <p>
           For full details on how disputes work, see our{" "}

@@ -140,7 +140,7 @@ describe("verified audit follow-up guardrails", () => {
   it("allows post-delivery case creation without offering not-received reasons", () => {
     const page = source("src/app/dashboard/orders/[id]/page.tsx");
     const form = source("src/components/OpenCaseForm.tsx");
-    assert.match(page, /isTerminal \|\| \(order\.estimatedDeliveryDate/);
+    assert.match(page, /order\.estimatedDeliveryDate == null \|\| order\.estimatedDeliveryDate <= now/);
     assert.match(page, /!caseWindowClosed/);
     assert.match(page, /!hasRefund/);
     assert.match(page, /allowNotReceived=\{!isTerminal\}/);
@@ -178,7 +178,10 @@ describe("verified audit follow-up guardrails", () => {
     assert.match(identityAccess, /gate\.termsVersion/);
     assert.match(identityAccess, /gate\.ageAttestedAt/);
     assert.match(middleware, /shouldRequireTermsAcceptance\(account\)/);
-    assert.match(middleware, /new URL\("\/accept-terms"/);
+    assert.match(middleware, /return termsRequiredFor\(req, requestId\)/);
+    assert.match(middleware, /new URL\(acceptTermsPathForRedirect\(url\.pathname \+ url\.search\), req\.url\)/);
+    assert.match(middleware, /NextResponse\.redirect\(acceptUrl\)/);
+    assert.match(source("src/lib/internalReturnUrl.ts"), /\/accept-terms\?redirect_url=\$\{encodeURIComponent\(safePath\)\}/);
 
     const acceptRoute = source("src/app/api/account/accept-terms/route.ts");
     assert.match(acceptRoute, /termsAccepted: z\.literal\(true\)/);

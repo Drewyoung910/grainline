@@ -365,30 +365,29 @@ export default function SellerHandbookPage() {
         <section id="disputes">
           <h2>9. Trust, disputes &amp; refunds</h2>
           <p>
-            Grainline handles disputes in-house through the <strong>Cases</strong> system rather than throwing it back
-            to credit card chargebacks (which cost you more and damage your seller account). If a buyer has a problem,
-            they can open a case from their order page within the 30-day case window after
-            delivery, pickup, or the estimated delivery date.
+            Buyers usually need to open a case within the 30-day case window after
+            the recorded delivery or pickup. If neither is recorded, the deadline runs from
+            the estimated delivery date, even when the order has no tracking number.
           </p>
 
           <h3>The case lifecycle</h3>
           <ol>
             <li><strong>Buyer opens a case.</strong> You get 48 hours to respond via the case message thread.</li>
-            <li><strong>You and the buyer talk it out.</strong> Most cases resolve at this stage with a partial refund, replacement, or similar agreement.</li>
+            <li><strong>You and the buyer talk it out.</strong> Discuss a solution in the case thread. Partial refunds require staff review.</li>
             <li><strong>Either party can escalate</strong> to Grainline staff after 48 hours of discussion if you can&apos;t agree.</li>
             <li><strong>Staff resolution.</strong> We review the order, messages, photos, and decide: full refund, partial refund, or dismiss.</li>
           </ol>
 
           <h3>What you control</h3>
           <p>
-            From your sales dashboard you can issue a full refund until you buy a shipping label. For a partial refund,
-            or once a label is bought, contact support. Doing this proactively (within 48 hours of a case) tends to keep
-            buyer reviews positive.
+            If your sales dashboard offers a full refund on an eligible unshipped order,
+            you can issue it there. If a case is open, reply in the case thread. For help with
+            a partial refund or an order with a purchased label, contact support.
           </p>
 
           <h3>Chargebacks</h3>
           <p>
-            If a buyer bypasses our case system and disputes the charge directly with their bank, we&apos;ll work with you
+            If a buyer disputes the charge directly with their bank, we&apos;ll work with you
             to respond. The payment processor may assess a chargeback fee; the amount and responsibility depend on the
             provider terms and Grainline seller terms in effect for the transaction.
           </p>
