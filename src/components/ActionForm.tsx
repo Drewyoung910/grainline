@@ -61,6 +61,7 @@ export default function ActionForm({
   preserveOnError = false,
   warnOnUnsavedChanges = false,
   errorAsToast = false,
+  successToast = "Saved",
 }: {
   action: (prevState: unknown, formData: FormData) => Promise<{ ok: boolean; error?: string }>;
   children: React.ReactNode;
@@ -73,6 +74,9 @@ export default function ActionForm({
   /** Show errors as a toast, for one-button forms in tight spots (a
    * header icon) where an error box would break the layout. */
   errorAsToast?: boolean;
+  /** Toast shown on success; null for forms whose result is already on screen
+   * (a sent message appears in the thread). */
+  successToast?: string | null;
 }) {
   const [state, formAction] = useActionState(action, { ok: false });
   const formRef = useRef<HTMLFormElement>(null);
@@ -151,9 +155,9 @@ export default function ActionForm({
       }));
 
       // The site toast announces it and stacks with any other toast.
-      emitToast("Saved", "success");
+      if (successToast) emitToast(successToast, "success");
     }
-  }, [id, state]);
+  }, [id, state, successToast]);
 
   // Server errors render beside the submit buttons at the end of the form.
   // Bring each new error into view, and give it focus when the disabled

@@ -174,7 +174,7 @@ async function MessagesInbox({
           />
         </div>
 
-        <div className="overflow-hidden border-t border-dashed border-stone-200/80 py-1.5">
+        <div className="overflow-hidden border-t border-dashed border-stone-200/80">
         {list.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-neutral-600">
           {q ? (
@@ -194,7 +194,7 @@ async function MessagesInbox({
           )}
           </div>
         ) : (
-          <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
+          <ul className="grid grid-cols-[minmax(0,1fr)]">
           {list.map(({ c, other, latest, unreadCount, ctxThumb, seller }) => {
             // Prefer seller display name + avatar when the other party is a
             // seller. Falls back to Clerk name/imageUrl for buyer-only users.

@@ -47,7 +47,7 @@ export default async function AboutPage() {
             />
           </div>
           <div>
-            <h2 className="font-display text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.1] text-neutral-950">
+            <h2 className="font-display font-medium text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.1] text-neutral-950">
               Why we started
             </h2>
             <div className="mt-5 space-y-4 text-[17px] leading-8 text-neutral-700">
@@ -67,7 +67,7 @@ export default async function AboutPage() {
 
         {/* Three principles, set as columns rather than cards. */}
         <section className="border-t border-stone-200/80 py-14 sm:py-20">
-          <h2 className="font-display text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.1] text-neutral-950">What we stand for</h2>
+          <h2 className="font-display font-medium text-[clamp(1.9rem,3.4vw,2.6rem)] leading-[1.1] text-neutral-950">What we stand for</h2>
           <div className="mt-10 grid gap-10 md:grid-cols-3 md:gap-12">
             {PRINCIPLES.map((principle, index) => (
               <div key={principle.title} className="border-t border-[#2C1F1A]/15 pt-6">
@@ -87,7 +87,7 @@ export default async function AboutPage() {
               { value: memberCount, label: "members" },
             ].map((stat) => (
               <div key={stat.label} className="min-w-0">
-                <div className="font-display text-4xl text-neutral-950 sm:text-5xl">{stat.value.toLocaleString("en-US")}</div>
+                <div className="font-display font-medium text-4xl text-neutral-950 sm:text-5xl">{stat.value.toLocaleString("en-US")}</div>
                 <div className="mt-1 text-sm text-neutral-500">{stat.label}</div>
               </div>
             ))}
@@ -100,7 +100,7 @@ export default async function AboutPage() {
         <div className="mx-auto grid max-w-6xl gap-12 px-4 py-16 sm:px-6 sm:py-20 md:grid-cols-2 md:gap-16">
           {HOW_IT_WORKS.map((side) => (
             <div key={side.title}>
-              <h2 className="font-display text-3xl text-neutral-950">{side.title}</h2>
+              <h2 className="font-display font-medium text-3xl text-neutral-950">{side.title}</h2>
               <ol className="mt-6 space-y-5">
                 {side.steps.map((step, index) => (
                   <li key={step.title} className="flex gap-4">
@@ -120,7 +120,7 @@ export default async function AboutPage() {
       </section>
 
       <section className="mx-auto max-w-6xl px-4 py-16 text-center sm:px-6 sm:py-20">
-        <h2 className="mx-auto max-w-2xl font-display text-[clamp(2rem,4vw,3rem)] leading-[1.08] text-neutral-950">
+        <h2 className="mx-auto max-w-2xl font-display font-medium text-[clamp(2rem,4vw,3rem)] leading-[1.08] text-neutral-950">
           Based in Texas. Open to makers across the country.
         </h2>
         <p className="mx-auto mt-4 max-w-xl leading-7 text-neutral-600">
@@ -150,7 +150,7 @@ const PRINCIPLES = [
   },
   {
     title: "Fair to both sides",
-    body: "Makers pay one 5% fee on what they sell, with no listing fees or subscription. Buyers get a real case process with our team if an order goes wrong.",
+    body: "Makers pay one 5% fee on what they sell, with no listing fees or subscription. If an order goes wrong, buyers can open a case, and our team can step in.",
   },
 ] as const;
 

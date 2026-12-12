@@ -249,7 +249,7 @@ export default async function WhySellOnGrainlinePage() {
           <div className="grid sm:grid-cols-2 gap-8">
             <div>
               <XCircle size={28} className="text-red-600 mb-3" />
-              <h3 className="font-display font-semibold text-lg text-neutral-900 mb-2">No mandatory ads</h3>
+              <h3 className="font-semibold text-lg text-neutral-900 mb-2">No mandatory ads</h3>
               <p className="text-sm text-neutral-600 leading-relaxed">
                 We don&apos;t run an Offsite Ads program or anything like it. You will never be forced to pay an
                 additional percentage of your sales for ads you didn&apos;t opt into.
@@ -257,7 +257,7 @@ export default async function WhySellOnGrainlinePage() {
             </div>
             <div>
               <XCircle size={28} className="text-red-600 mb-3" />
-              <h3 className="font-display font-semibold text-lg text-neutral-900 mb-2">No listing fees</h3>
+              <h3 className="font-semibold text-lg text-neutral-900 mb-2">No listing fees</h3>
               <p className="text-sm text-neutral-600 leading-relaxed">
                 List 5 pieces or 500. There&apos;s no per-listing charge, no renewal fees, no expiration. You only
                 pay when something sells.
@@ -265,7 +265,7 @@ export default async function WhySellOnGrainlinePage() {
             </div>
             <div>
               <XCircle size={28} className="text-red-600 mb-3" />
-              <h3 className="font-display font-semibold text-lg text-neutral-900 mb-2">No shipping skim</h3>
+              <h3 className="font-semibold text-lg text-neutral-900 mb-2">No shipping skim</h3>
               <p className="text-sm text-neutral-600 leading-relaxed">
                 Our 5% applies to your item price only. Shipping passes through untouched. Buyers pay the live
                 carrier rate, you pay the carrier, we don&apos;t take a cut.
@@ -273,7 +273,7 @@ export default async function WhySellOnGrainlinePage() {
             </div>
             <div>
               <XCircle size={28} className="text-red-600 mb-3" />
-              <h3 className="font-display font-semibold text-lg text-neutral-900 mb-2">No surprise rate changes</h3>
+              <h3 className="font-semibold text-lg text-neutral-900 mb-2">No surprise rate changes</h3>
               <p className="text-sm text-neutral-600 leading-relaxed">
                 New fees apply only to orders placed after the change takes effect, including orders for
                 pieces you have already listed. We&apos;ll never change the rate on an order you already have.
@@ -297,7 +297,7 @@ export default async function WhySellOnGrainlinePage() {
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-8">
           <div>
             <Truck size={24} className="text-[#2C1F1A] mb-3" />
-            <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">Live carrier rates</h3>
+            <h3 className="font-semibold text-base text-neutral-900 mb-2">Live carrier rates</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               USPS, UPS, FedEx, DHL pulled live at checkout. Buy your shipping label directly from your sales
               dashboard, deducted from your payout automatically.
@@ -305,7 +305,7 @@ export default async function WhySellOnGrainlinePage() {
           </div>
           <div>
             <Sparkles size={24} className="text-[#2C1F1A] mb-3" />
-            <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">Direct Stripe payouts</h3>
+            <h3 className="font-semibold text-base text-neutral-900 mb-2">Direct Stripe payouts</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               Connected directly to your bank account. Payouts arrive on Stripe&apos;s standard schedule, typically
               2 to 7 business days after the order is paid.
@@ -313,7 +313,7 @@ export default async function WhySellOnGrainlinePage() {
           </div>
           <div>
             <Shield size={24} className="text-[#2C1F1A] mb-3" />
-            <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">AI listing review</h3>
+            <h3 className="font-semibold text-base text-neutral-900 mb-2">AI listing review</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               Every new listing is scanned for trust and quality. Approved listings go live in seconds. Anything
               flagged goes to staff review so your work isn&apos;t buried next to imports.
@@ -321,14 +321,14 @@ export default async function WhySellOnGrainlinePage() {
           </div>
           <div>
             <BarChart size={24} className="text-[#2C1F1A] mb-3" />
-            <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">Real analytics</h3>
+            <h3 className="font-semibold text-base text-neutral-900 mb-2">Shop analytics</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
-              Views, clicks, favorites, conversion rate, profile visits, top listings, repeat-buyer rate. 
+              Views, clicks, favorites, conversion rate, profile visits, top listings, repeat-buyer rate.
             </p>
           </div>
           <div>
             <Hammer size={24} className="text-[#2C1F1A] mb-3" />
-            <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">Custom orders + commissions</h3>
+            <h3 className="font-semibold text-base text-neutral-900 mb-2">Custom orders + commissions</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               Buyers request custom pieces. You quote, build a private listing reserved for them, they check out
               normally. Buyers also post requests in the Commission Room, and you can reply to the ones you can build.
@@ -336,7 +336,7 @@ export default async function WhySellOnGrainlinePage() {
           </div>
           <div>
             <Edit size={24} className="text-[#2C1F1A] mb-3" />
-            <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">A blog that features makers</h3>
+            <h3 className="font-semibold text-base text-neutral-900 mb-2">A blog that features makers</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
               Maker spotlights, build guides, and behind-the-build stories on the Grainline blog. You can also
               publish your own posts and reach buyers directly.

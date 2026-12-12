@@ -71,13 +71,13 @@ export default function PrivateMessageAttachments({ conversationId, images, onCh
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={image.previewUrl} alt={image.name ?? "Image to send"} className="h-16 w-16 rounded-lg object-cover" />
         <button type="button" disabled={disabled || uploading} onClick={() => onChange(images.filter(item => item.key !== image.key))}
-          aria-label={`Remove ${image.name ?? "image"}`} className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-stone-200 bg-white text-neutral-700">×</button>
+          aria-label={`Remove ${image.name ?? "image"}`} className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-stone-200 bg-white text-neutral-700 transition-colors hover:bg-[#F3EEE5]">×</button>
       </li>)}
     </ul>}
     <input ref={input} type="file" multiple accept={PRIVATE_MESSAGE_IMAGE_TYPES.join(",")} onChange={upload}
       disabled={disabled || uploading || images.length >= PRIVATE_MESSAGE_MAX_ATTACHMENTS} className="sr-only" tabIndex={-1} aria-label="Choose private message images" />
     <button type="button" onClick={() => input.current?.click()} disabled={disabled || uploading || images.length >= PRIVATE_MESSAGE_MAX_ATTACHMENTS}
-      className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-2 text-xs text-neutral-600 hover:bg-stone-100 disabled:opacity-60" aria-busy={uploading}>
+      className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-neutral-600 transition-colors hover:bg-[#F3EEE5] hover:text-neutral-900 disabled:opacity-60 disabled:hover:bg-transparent" aria-busy={uploading}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21 11-8.5 8.5a6 6 0 0 1-8.5-8.5L13.5 1.5a4 4 0 0 1 5.7 5.7L9.7 16.7a2 2 0 0 1-2.8-2.8L15 6" /></svg>
       {uploading ? "Attaching…" : "Attach images"}
     </button>

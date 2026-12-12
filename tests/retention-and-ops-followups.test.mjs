@@ -236,7 +236,7 @@ describe("retention and ops-health follow-ups", () => {
     assert.match(claude, /cheap `HeadBucketCommand` reachability probe only/);
   });
 
-  it("keeps Vercel Analytics and Speed Insights behind an explicit privacy decision", () => {
+  it("keeps approved Vercel Web Analytics disclosed and wrapped, and Speed Insights absent", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8"));
     const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
     const layout = readFileSync("src/app/layout.tsx", "utf8");
@@ -244,10 +244,18 @@ describe("retention and ops-health follow-ups", () => {
     const launch = readFileSync("docs/launch-checklist.md", "utf8");
 
     assert.match(launch, /Confirm production and preview values in Vercel/);
-    assert.doesNotMatch(JSON.stringify(deps), /@vercel\/analytics|@vercel\/speed-insights/);
-    assert.doesNotMatch(layout, /<Analytics\s*\/>|<SpeedInsights\s*\/>/);
-    assert.doesNotMatch(layout, /@vercel\/analytics|@vercel\/speed-insights/);
-    assert.doesNotMatch(privacy, /Vercel Analytics|Speed Insights/);
+    // Drew approved Web Analytics on 2026-12-12. It may only load through the
+    // wrapper that skips payment and staff pages and strips private URL parts.
+    assert.match(JSON.stringify(deps), /@vercel\/analytics/);
+    assert.doesNotMatch(JSON.stringify(deps), /@vercel\/speed-insights/);
+    assert.match(layout, /<SiteAnalytics \/>/);
+    assert.doesNotMatch(layout, /@vercel\/analytics|@vercel\/speed-insights|<SpeedInsights/);
+    assert.match(privacy, /Vercel Web Analytics to count visitors and page views/);
+    assert.doesNotMatch(privacy, /Speed Insights/);
+    assert.match(
+      readFileSync("docs/checkout-script-inventory.md", "utf8"),
+      /Vercel Web Analytics \(`\/_vercel\/insights\/script\.js`, same origin\)/,
+    );
   });
 
   it("keeps verbose health token comparison constant-time", () => {

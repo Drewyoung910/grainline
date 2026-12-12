@@ -1,6 +1,6 @@
 # Grainline Checkout Script Inventory
 
-Last updated: 2026-05-30
+Last updated: 2026-12-12
 
 This document is the launch evidence record for scripts and third-party browser code that can execute on Grainline checkout/payment surfaces. It supports the PCI SAQ A / PCI DSS v4 payment-page control process documented in `docs/security-hardening-plan.md`.
 
@@ -19,6 +19,7 @@ This document is the launch evidence record for scripts and third-party browser 
 | Stripe checkout frames/connect calls | `@stripe/react-stripe-js` `EmbeddedCheckoutProvider` / `EmbeddedCheckout` | `/cart`, Buy Now modal | Hosted payment iframe and payment-status communication | CSP allowlist is explicit in `next.config.ts`: `js.stripe.com`, `hooks.stripe.com`, `checkout.stripe.com`, `api.stripe.com`, and `q.stripe.com` as applicable. |
 | Clerk client runtime | `@clerk/nextjs` provider and auth components | Sitewide, including covered surfaces when signed in | Session state and authenticated checkout eligibility | CSP allowlist is explicit for Clerk domains and the custom Clerk domain. Clerk does not receive raw card data. |
 | Sentry browser runtime | `@sentry/nextjs` | Sitewide, including covered surfaces | Error telemetry and CSP/security monitoring | Browser events are tunneled through `/monitoring`; CSP reports are sent to `/api/csp-report`. Do not add PII to Sentry user context. |
+| Vercel Web Analytics (`/_vercel/insights/script.js`, same origin) | `@vercel/analytics` via `src/components/SiteAnalytics.tsx` | `/listing/[id]`. Not mounted on `/cart` or `/checkout/*`; a visitor who navigates there from another page still has the already-loaded script in memory, and no page view is sent | Count visitors and page views | Approved by Drew 2026-12-12. Served from Grainline's own origin, so CSP is unchanged. Sets no cookies. `beforeSend` drops payment and staff pages, removes query strings and hashes, and removes private ids (`src/lib/analyticsPath.ts`). It cannot read the Stripe payment iframe. |
 
 ## Current Findings
 

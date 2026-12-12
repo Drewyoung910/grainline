@@ -215,6 +215,7 @@ export default function ThreadMessages({
     cursorForMessage(initial?.[initial.length - 1]),
   );
   const atBottomRef = React.useRef(true);
+  const listRef = React.useRef<HTMLUListElement>(null);
   const readRequestRef = React.useRef<{
     conversationId: string;
     requested: number;
@@ -334,9 +335,23 @@ export default function ThreadMessages({
     el.addEventListener("scroll", onScroll, { passive: true });
     requestAnimationFrame(() => scrollToBottom(false));
     const fallbackTimer = setTimeout(() => scrollToBottom(false), 500);
+    // Images, link cards and late layout keep growing the thread after the
+    // first paint. While the reader is at the bottom, follow that growth so
+    // the newest message stays in view; once they scroll up, leave them be.
+    const list = listRef.current;
+    const observer = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(() => {
+          if (atBottomRef.current) el.scrollTop = el.scrollHeight;
+        });
+    if (observer) {
+      observer.observe(el);
+      if (list) observer.observe(list);
+    }
     return () => {
       el.removeEventListener("scroll", onScroll);
       clearTimeout(fallbackTimer);
+      observer?.disconnect();
     };
   }, []);
 
@@ -361,6 +376,8 @@ export default function ThreadMessages({
     setMsgs(initial || []);
     lastCursorRef.current = cursorForMessage(initial?.[initial.length - 1]);
     setHasMoreBefore(initialHasMoreBefore);
+    // A (re)loaded thread opens at its newest message and keeps following it.
+    atBottomRef.current = true;
     requestAnimationFrame(() => scrollToBottom(false));
   }, [convoId, initial, initialHasMoreBefore]);
 
@@ -636,7 +653,7 @@ export default function ThreadMessages({
           </p>
         </div>
       )}
-      <ul className="min-w-0 space-y-1.5 pb-2">
+      <ul ref={listRef} className="min-w-0 space-y-1.5 pb-2">
         {msgs.map((m, index) => {
           const previous = index > 0 ? msgs[index - 1] : null;
           const dayDivider = !previous || dayKey(previous.createdAt, timeZone) !== dayKey(m.createdAt, timeZone)

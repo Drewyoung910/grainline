@@ -549,11 +549,14 @@ describe("post-launch UI follow-ups", () => {
     assert.ok(textFocus, "text entry retains its shared focus rule");
     assert.match(textFocus, /outline: none;/);
     assert.match(textFocus, /box-shadow: none;/);
+    assert.match(messageComposer, /focus-within:border-stone-400/);
+    assert.doesNotMatch(messageComposer, /focus-within:shadow|focus-within:ring/);
     assert.match(
       globals,
-      /border-color: #78716c;/,
-      "the one-pixel field border meets non-text focus contrast without adding a halo",
+      /border-color: #a8a29e;/,
+      "fields use the quiet stone border Drew approved, not a dark keyline",
     );
+    assert.match(globals, /:where\(\[tabindex="-1"\]\):focus \{\s*outline: none;/);
     assert.match(globals, /outline: 2px solid #78716c;/, "keyboard focus remains visible without espresso frames");
     assert.match(blogComment, /rounded-md border border-neutral-200 bg-white/);
     assert.doesNotMatch(blogComment, /focus:border|focus:ring/);
@@ -565,10 +568,8 @@ describe("post-launch UI follow-ups", () => {
     ]) {
       assert.doesNotMatch(source(path), /focus(?:-visible)?:ring/, `${path} inherits the shared quiet field border`);
     }
-    // The composer is a pill: the field is borderless and the pill shows
-    // focus, like the search bars.
-    assert.match(messageComposer, /focus-within:border-\[#2C1F1A\]\/28/);
-    assert.match(messageComposer, /focus-within:shadow-/);
+    // The composer is a pill: the field is borderless and the pill's border
+    // shifts quietly, with no lift shadow (Drew, 2026-12-12).
     assert.doesNotMatch(messageComposer, /focus:border|focus:ring/);
     assert.match(docs, /Blog comment form[\s\S]*inherits the sitewide text-field focus treatment/);
     assert.match(docs, /MessageComposer\.tsx[\s\S]*sitewide field-focus treatment/);

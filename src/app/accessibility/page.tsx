@@ -18,15 +18,15 @@ export default function AccessibilityPage() {
         description="We want Grainline to work for people with different bodies, senses, devices, and ways of navigating the web."
       />
 
-      <section className="space-y-3 text-sm text-neutral-700 leading-relaxed">
-        <h2 className="text-lg font-semibold font-display pt-4">Conformance Status</h2>
+      <section className="max-w-3xl space-y-3 text-base leading-relaxed text-neutral-700">
+        <h2 className="pt-6 font-display text-2xl font-medium text-neutral-900">Conformance Status</h2>
         <p>
           We aim to conform to the Web Content Accessibility Guidelines (WCAG) 2.1 at Level AA.
           These guidelines explain how to make web content more accessible to people with a wide
           range of disabilities.
         </p>
 
-        <h2 className="text-lg font-semibold font-display pt-4">Measures Taken</h2>
+        <h2 className="pt-6 font-display text-2xl font-medium text-neutral-900">Measures Taken</h2>
         <ul className="list-disc pl-5 space-y-1">
           <li>Semantic HTML with proper heading hierarchy and landmark regions</li>
           <li>Skip-to-content keyboard navigation link</li>
@@ -37,14 +37,14 @@ export default function AccessibilityPage() {
           <li>Alt text on product images (AI-assisted with manual override)</li>
         </ul>
 
-        <h2 className="text-lg font-semibold font-display pt-4">Known Limitations</h2>
+        <h2 className="pt-6 font-display text-2xl font-medium text-neutral-900">Known Limitations</h2>
         <ul className="list-disc pl-5 space-y-1">
           <li>Map features require WebGL support and may not be accessible via screen readers</li>
           <li>Some drag-and-drop features (photo reorder) require mouse interaction; arrow button alternatives are provided</li>
           <li>Third-party embeds (Stripe checkout, Clerk authentication) follow their own accessibility standards</li>
         </ul>
 
-        <h2 className="text-lg font-semibold font-display pt-4">Feedback</h2>
+        <h2 className="pt-6 font-display text-2xl font-medium text-neutral-900">Feedback</h2>
         <p>
           We welcome your feedback on the accessibility of Grainline. If you encounter accessibility
           barriers on any part of the site, please contact us:

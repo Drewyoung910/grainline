@@ -32,7 +32,7 @@ export default function ConversationListItem({
     : `/messages/${id}?returnTo=${encodeURIComponent(inboxReturnPath)}`;
 
   return (
-    <li className="border-b border-stone-200/60 last:border-b-0">
+    <li className="border-b border-stone-200/60 py-1 last:border-b-0">
       <Link
         href={threadHref}
         aria-current={current ? "page" : undefined}

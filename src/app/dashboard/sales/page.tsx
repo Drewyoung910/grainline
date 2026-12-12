@@ -235,7 +235,7 @@ async function SalesContent({
           value={group}
           size="sm"
           linkScroll={false}
-          options={(["TO_SHIP", "SENT", "DONE", "ALL"] as const).map((value) => ({
+          options={(["ALL", "TO_SHIP", "SENT", "DONE"] as const).map((value) => ({
             value,
             href: salesHref(value),
             label: `${TAB_LABELS[value]} (${groupCounts[value]})`,

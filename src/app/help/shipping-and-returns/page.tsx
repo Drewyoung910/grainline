@@ -14,58 +14,54 @@ export default function ShippingAndReturnsHelpPage() {
     <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
       <PublicPageHeader
         eyebrow="Help"
-        title="Shipping, returns, and the space between."
-        description="How delivery timing, tracking, pickup, damage, and refunds work when every piece has a real maker behind it."
+        title="Shipping and returns"
+        description="When your order ships, what it costs, and what happens if it shows up broken, late or wrong."
       />
 
-      <div className="prose prose-neutral mt-10 max-w-3xl prose-headings:font-display prose-headings:font-semibold prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:font-medium prose-a:text-[#2C1F1A] prose-a:underline prose-a:decoration-[#2C1F1A]/30 prose-a:underline-offset-4 hover:prose-a:decoration-[#2C1F1A]">
+      <div className="prose prose-neutral mt-10 max-w-3xl prose-headings:font-display prose-headings:font-medium prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:font-medium prose-a:text-[#2C1F1A] prose-a:underline prose-a:decoration-[#2C1F1A]/30 prose-a:underline-offset-4 prose-a:hover:decoration-[#2C1F1A]">
         <h2>When will my order ship?</h2>
         <p>
-          Two things determine when a piece ships: <strong>processing time</strong> (how long the maker
-          takes to prepare or build it) and <strong>shipping time</strong> (carrier transit). The
-          listing shows the processing time, and checkout shows the shipping options and their
-          estimated transit time.
+          Two clocks run: <strong>processing time</strong> (how long the shop takes to prepare or build
+          the piece) and <strong>shipping time</strong> (the carrier&apos;s part). The listing shows
+          processing time; checkout shows the shipping options and their estimated transit.
         </p>
         <ul>
           <li>
-            <strong>In stock</strong> listings ship within the timeframe the maker sets, usually 1 to 3
+            <strong>In stock</strong> pieces ship within the time the shop sets, usually 1 to 3
             business days.
           </li>
           <li>
-            <strong>Made to order</strong> listings show a processing window (for example, &ldquo;ships in
-            2–4 weeks&rdquo;). The maker builds your piece during that window, then ships it.
+            <strong>Made to order</strong> pieces show a window (for example, &ldquo;ships in
+            2–4 weeks&rdquo;). Your piece gets built during that window, then shipped.
           </li>
         </ul>
         <p>
-          Once your maker ships, you&apos;ll get an email with tracking. You can also see status updates
-          on the <Link href="/account/orders">Orders page in My Account</Link>.
+          When it ships, you&apos;ll get an email with tracking. Status updates also show on the{" "}
+          <Link href="/account/orders">Orders page in My Account</Link>.
         </p>
 
         <h2>Local pickup</h2>
         <p>
-          Some makers offer local pickup as a free shipping option. If pickup is available, you&apos;ll
-          see it at checkout. After the maker marks your piece ready, you&apos;ll get an email with
-          pickup instructions and contact details. Coordinate directly through Messages.
+          Some shops offer free local pickup. If one does, you&apos;ll see it at checkout. When your
+          piece is ready, you&apos;ll get an email, and you can arrange a time in Messages.
         </p>
 
         <h2>Shipping costs</h2>
         <p>
-          Makers either set a flat shipping price or use live carrier rates for your address, which are
-          calculated at checkout. You see the price before you pay. If the maker accepts pickup, you can
-          select pickup at no charge.
+          Each shop either sets a flat shipping price or uses live carrier rates for your address,
+          calculated at checkout. Either way, you see the price before you pay.
         </p>
 
         <h2>If something arrives damaged, late, or wrong</h2>
         <p>
           Open a case from your order page. Go to <Link href="/account/orders">Orders in My Account</Link>,
-          open the order, and look for the
-          &ldquo;Open a case&rdquo; button. It appears once enough time has passed for the piece to have
-          been delivered.
+          open the order, and look for the &ldquo;Open a case&rdquo; button. It appears once the piece
+          should have arrived.
         </p>
         <p>
-          The maker has 48 hours to respond. Many cases are settled directly between you and the maker,
-          and the maker can issue a full refund. If you can&apos;t reach agreement, you can escalate the
-          case to Grainline staff, who can decide on a full refund, a partial refund, or no refund.
+          The seller has 48 hours to respond. Plenty of cases end right there, and the seller can
+          refund you in full. If you can&apos;t agree, escalate the case to Grainline staff, who can
+          decide on a full refund, a partial refund, or no refund.
         </p>
 
         <h2>Refunds</h2>
@@ -79,19 +75,19 @@ export default function ShippingAndReturnsHelpPage() {
 
         <h2>Returns</h2>
         <p>
-          Each maker sets their own return policy. You&apos;ll find it on every shop&apos;s public
-          profile under &ldquo;Shop Policies.&rdquo; Many handmade and made-to-order pieces are
-          non-returnable by default, so check before you buy if returns matter to you.
+          Each shop sets its own return policy. You&apos;ll find it on the shop page under
+          &ldquo;Policies &amp; FAQ.&rdquo; Handmade and made-to-order pieces often can&apos;t be
+          returned, so check first if that matters to you.
         </p>
         <p>
-          If the piece arrived damaged or wasn&apos;t as described, you don&apos;t need to rely on the
-          maker&apos;s return policy. Open a case instead.
+          If the piece arrived damaged or isn&apos;t as described, the return policy doesn&apos;t
+          apply. Open a case instead.
         </p>
 
         <h2>Lost or stolen packages</h2>
         <p>
-          If tracking shows the package was delivered but you didn&apos;t receive it, open a case. We
-          take buyer protection seriously and review these claims case by case.
+          If tracking says delivered and you have no package, open a case. Staff look at each one
+          individually.
         </p>
 
         <h2>Still need help?</h2>

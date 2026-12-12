@@ -361,7 +361,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
               <nav
                 id={`${baseId}-category-options`}
                 aria-labelledby={`${baseId}-category`}
-                className={`scrollbar-hidden absolute left-0 right-0 top-[calc(100%+0.5rem)] z-40 max-h-[min(26rem,calc(100dvh-var(--site-header-offset)-4rem))] origin-top overflow-y-auto rounded-lg bg-white p-1.5 popover-shadow motion-reduce:animate-none ${
+                className={`scrollbar-hidden absolute left-0 right-0 top-[calc(100%+0.5rem)] z-40 max-h-[min(26rem,calc(100dvh-var(--site-header-offset)-4rem))] origin-top flex flex-col gap-0.5 overflow-y-auto rounded-2xl bg-white p-1.5 popover-shadow motion-reduce:animate-none ${
                   categoryClosing ? "pointer-events-none animate-menu-out" : "animate-menu-in"
                 }`}
               >
@@ -380,7 +380,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
                         setCategoryClosing(false);
                         setCategoryOpen(false);
                       }}
-                      className={`flex min-h-10 items-center rounded-md px-3 text-[14.5px] transition-colors hover:bg-[#F3EEE5] ${
+                      className={`flex min-h-9 shrink-0 items-center rounded-xl px-3 text-[14.5px] transition-colors hover:bg-[#F3EEE5] ${
                         selected ? "bg-[#EFEAE0] font-semibold text-neutral-900" : "text-neutral-700"
                       }`}
                     >

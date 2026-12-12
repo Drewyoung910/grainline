@@ -141,7 +141,7 @@ describe("local discovery and niche route loading boundaries", () => {
 
     for (const path of ["src/app/privacy/page.tsx", "src/app/terms/page.tsx"]) {
       const legalPage = source(path);
-      assert.match(legalPage, /<nav className="card-section mb-12 px-6 py-5 print:hidden">/);
+      assert.match(legalPage, /<nav className="card-section mb-12 max-w-3xl px-6 py-5 print:hidden">/);
       assert.doesNotMatch(legalPage, /bg-stone-50/);
     }
   });

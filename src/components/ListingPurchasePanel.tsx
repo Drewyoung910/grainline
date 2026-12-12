@@ -353,8 +353,12 @@ export default function ListingPurchasePanel({
         <div
           aria-hidden={!buyBarVisible}
           inert={!buyBarVisible}
-          className={`fixed inset-x-0 bottom-0 z-40 border-t border-stone-200/70 bg-[#F7F5F0]/95 px-4 pt-3 backdrop-blur-md transition-[translate,opacity] duration-300 ease-out [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] motion-reduce:transition-none md:hidden ${
-            buyBarVisible ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-full opacity-0"
+          // A floating pill, never flush with the bottom edge: iOS Safari tints
+          // its toolbar to match any fixed bar touching that edge, which hid
+          // the page behind the toolbar. Hidden means invisible, not just
+          // transparent, for the same reason.
+          className={`fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] bg-white/90 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] ring-1 ring-stone-200/80 backdrop-blur-md transition-[translate,opacity,visibility] duration-300 ease-out motion-reduce:transition-none md:hidden ${
+            buyBarVisible ? "visible translate-y-0 opacity-100" : "pointer-events-none invisible translate-y-[calc(100%+1.5rem)] opacity-0"
           }`}
         >
           <div className="flex gap-2">

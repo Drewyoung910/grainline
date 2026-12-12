@@ -5,7 +5,7 @@ import PublicPageHeader from "@/components/PublicPageHeader";
 export const metadata: Metadata = {
   title: "Trust & Safety",
   description:
-    "How Grainline protects buyers. Verified makers, secure payments, dispute resolution, and reporting tools.",
+    "How Grainline protects buyers: seller checks, secure payments, dispute resolution, and reporting tools.",
   alternates: { canonical: "https://thegrainline.com/help/trust-and-safety" },
 };
 
@@ -14,16 +14,16 @@ export default function TrustAndSafetyHelpPage() {
     <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
       <PublicPageHeader
         eyebrow="Trust & safety"
-        title="Real makers. Clear rules. A way to make things right."
+        title="Clear rules, and a way to make things right."
         description="How Grainline reviews handmade work, handles payments, protects buyers, and gives everyone a direct path to report a problem."
       />
 
-      <div className="prose prose-neutral mt-10 max-w-3xl prose-headings:font-display prose-headings:font-semibold prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:font-medium prose-a:text-[#2C1F1A] prose-a:underline prose-a:decoration-[#2C1F1A]/30 prose-a:underline-offset-4 hover:prose-a:decoration-[#2C1F1A]">
-        <h2>Real handmade work, real makers</h2>
+      <div className="prose prose-neutral mt-10 max-w-3xl prose-headings:font-display prose-headings:font-medium prose-h2:text-2xl prose-h2:mt-10 prose-h2:mb-3 prose-p:leading-relaxed prose-a:font-medium prose-a:text-[#2C1F1A] prose-a:underline prose-a:decoration-[#2C1F1A]/30 prose-a:underline-offset-4 prose-a:hover:decoration-[#2C1F1A]">
+        <h2>Handmade only</h2>
         <p>
-          Every Grainline maker connects a verified Stripe account before they can sell. We don&apos;t
-          allow drop-shipping, mass-produced imports relabeled as handmade, or counterfeit goods. Every
-          new listing is reviewed by our AI moderation system, and human staff review anything flagged.
+          Sellers connect a Stripe account, and Stripe approves it, before they can sell. Drop-shipping,
+          mass-produced imports passed off as handmade, and counterfeits are banned. New listings are
+          screened automatically, and staff review anything flagged.
         </p>
         <p>
           Look for the <strong>Guild badges</strong> on maker profiles and listings:
@@ -43,9 +43,8 @@ export default function TrustAndSafetyHelpPage() {
 
         <h2>Secure payments</h2>
         <p>
-          All payments are processed by Stripe, the same payment provider that powers Shopify, Lyft,
-          and Target. Grainline never sees or stores your card details. Your information goes
-          straight from your browser to Stripe&apos;s servers.
+          Payments are processed by Stripe. Grainline never sees or stores your card details: they go
+          straight from your browser to Stripe.
         </p>
         <p>
           We support Apple Pay, Google Pay, and all major credit cards.
@@ -54,9 +53,8 @@ export default function TrustAndSafetyHelpPage() {
         <h2>Buyer protection</h2>
         <p>
           If a piece doesn&apos;t arrive, arrives damaged, or isn&apos;t as described, you can open a
-          case from your order page within 30 days of the delivery date. The maker has 48 hours to
-          respond. If you can&apos;t reach an agreement, you can escalate to Grainline staff for a
-          binding decision.
+          case from your order page within 30 days of the delivery date. The seller has 48 hours to
+          respond. If you can&apos;t agree, escalate the case and Grainline staff will decide.
         </p>
         <p>
           For full details on how disputes work, see our{" "}

@@ -78,7 +78,7 @@ export default function MarkdownToolbar({
     editorProps: {
       attributes: {
         class:
-          "prose prose-neutral max-w-none prose-headings:font-semibold " +
+          "prose prose-neutral max-w-none prose-headings:font-medium " +
           "prose-a:text-[#2C1F1A] prose-a:underline-offset-4 prose-img:rounded-xl " +
           "p-4 min-h-[300px] focus:outline-none",
         "data-placeholder": placeholder ?? "Write your post...",
