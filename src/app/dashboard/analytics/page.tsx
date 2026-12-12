@@ -36,8 +36,8 @@ type ChartBucket = {
   timestamp: string;
   revenue: number;
   orders: number;
-  views: number;
-  clicks: number;
+  views: number | null;
+  clicks: number | null;
 };
 
 type TopListing = {
@@ -88,6 +88,8 @@ type AnalyticsData = {
     stockNotificationSubs: number;
     favoritesCount: number;
   };
+  totalBuyers: number;
+  repeatBuyers: number;
   repeatBuyerRate: number;
   avgProcessingHours: number | null;
   chartData: ChartBucket[];
@@ -212,7 +214,7 @@ function LineChartSection({
     ...(hourly ? [] : [{ key: "views" as ChartMetric, label: "Views" }]),
   ];
 
-  const values = chartData.map((d) => d[metric] as number);
+  const values = chartData.map((d) => d[metric] ?? 0);
   const rawMax = Math.max(...values, 0);
   const yTicks = getYTicks(rawMax);
   const yMax = yTicks.length > 0 ? yTicks[yTicks.length - 1] : 1;
@@ -232,8 +234,8 @@ function LineChartSection({
   const n = chartData.length;
   const points = chartData.map((d, i) => ({
     x: PAD_L + (n > 1 ? (i / (n - 1)) : 0.5) * CW,
-    y: PAD_T + CH - (hasData && yMax > 0 ? ((d[metric] as number) / yMax) * CH : 0),
-    value: d[metric] as number,
+    y: PAD_T + CH - (hasData && yMax > 0 ? ((d[metric] ?? 0) / yMax) * CH : 0),
+    value: d[metric] ?? 0,
     label: d.label,
   }));
 
@@ -670,7 +672,7 @@ const RANGE_OPTIONS: { key: RangeKey; label: string }[] = [
   { key: "last7", label: "Last 7 days" },
   { key: "month", label: "This month" },
   { key: "last30", label: "Last 30 days" },
-  { key: "last90", label: "Last 3 months" },
+  { key: "last90", label: "Last 90 days" },
   { key: "year", label: "This year" },
   { key: "last365", label: "Last 365 days" },
   { key: "alltime", label: "All time" },
@@ -784,6 +786,14 @@ export default function AnalyticsPage() {
       {/* ── Section A: Overview ── */}
       <section>
         <h2 className="font-display text-xl font-semibold mb-4">Overview</h2>
+        <p className="mb-3 text-sm text-neutral-600">
+          {data && !loading && (
+            <span className="block font-medium">
+              {data.startDate.slice(0, 10)} through {new Date(Date.parse(data.endDate) - (data.range === "yesterday" ? 1 : 0)).toISOString().slice(0, 10)} UTC
+            </span>
+          )}
+          Orders are grouped by creation date. Refunds and payment holds can change earlier totals.
+        </p>
         {/* min-w-0 + phone-sized values keep six-figure totals inside the two-up cards at 375px. */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {loading ? (
@@ -798,12 +808,12 @@ export default function AnalyticsPage() {
               <div className="card-section min-w-0 p-4 sm:p-5">
                 <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{fmt(data.overview.totalRevenueCents)}</p>
                 <p className="text-xs text-neutral-500 mt-0.5">Sales</p>
-                <p className="text-[10px] text-neutral-500">before fees, excluding refunded orders</p>
+                <p className="text-[10px] text-neutral-500">item prices before fees, excluding shipping and tax</p>
               </div>
               <div className="card-section min-w-0 p-4 sm:p-5">
                 <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{data.overview.totalOrders.toLocaleString("en-US")}</p>
                 <p className="text-xs text-neutral-500 mt-0.5">Paid Orders</p>
-                <p className="text-[10px] text-neutral-500">excluding refunded orders</p>
+                <p className="text-[10px] text-neutral-500">excludes orders flagged for refunds or disputes</p>
               </div>
               <div className="card-section min-w-0 p-4 sm:p-5">
                 <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{fmt(data.overview.avgOrderValueCents)}</p>
@@ -811,7 +821,7 @@ export default function AnalyticsPage() {
               </div>
               <div className="card-section min-w-0 p-4 sm:p-5">
                 <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{data.overview.activeListings}</p>
-                <p className="text-xs text-neutral-500 mt-0.5">Active Listings</p>
+                <p className="text-xs text-neutral-500 mt-0.5">Active listings now</p>
               </div>
             </>
           ) : null}
@@ -821,6 +831,11 @@ export default function AnalyticsPage() {
       {/* ── Section B: Engagement ── */}
       <section>
         <h2 className="font-display text-xl font-semibold mb-4">Engagement</h2>
+        {data?.range === "alltime" && (
+          <p className="mb-3 text-sm text-neutral-600">
+            Listing views and clicks cover up to 730 days of available history. Orders can go back further.
+          </p>
+        )}
         {loading ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
             {Array.from({ length: 8 }).map((_, i) => (
@@ -832,8 +847,8 @@ export default function AnalyticsPage() {
             <div className="card-section p-3">
               <p className="text-xl font-bold">{data.engagement.totalViews.toLocaleString("en-US")}</p>
               <p className="text-xs font-medium text-neutral-700 mt-0.5">Listing Views</p>
-              <p className="text-[10px] text-neutral-500">times your listing page was opened</p>
-              <p className="text-[10px] text-neutral-500">each visitor counted once per day · updates daily</p>
+              <p className="text-[10px] text-neutral-500">counted listing page opens</p>
+              <p className="text-[10px] text-neutral-500">repeat opens filtered by browser and network</p>
             </div>
             {[
               {
@@ -842,20 +857,19 @@ export default function AnalyticsPage() {
                 note: "times a listing card was clicked across the site",
               },
               {
-                label: "Clicks per view",
+                label: "Clicks per 100 views",
                 value: data.engagement.clickThroughRate !== null && data.engagement.totalViews >= 20
-                  ? pct(data.engagement.clickThroughRate)
+                  ? data.engagement.clickThroughRate.toFixed(1)
                   : "—",
-                note: data.engagement.totalViews < 20 ? "shown after 20 listing views" : "card clicks ÷ listing page views",
+                note: data.engagement.totalViews < 20 ? "shown after 20 listing views" : "card clicks per 100 counted opens",
               },
               {
-                label: "Conversion",
-                // A rate from a handful of views is noise (1 order from 1 view
-                // reads as 100%).
-                value: data.engagement.conversionRate !== null && data.engagement.totalViews >= 20
-                  ? pct(data.engagement.conversionRate, 2)
+                label: "Orders per 100 views",
+                value: data.range !== "alltime" && data.engagement.conversionRate !== null && data.engagement.totalViews >= 20
+                  ? data.engagement.conversionRate.toFixed(2)
                   : "—",
-                note: data.engagement.totalViews < 20 ? "shown after 20 listing views" : "orders ÷ listing views",
+                note: data.range === "alltime" ? "choose a shorter range to compare"
+                  : data.engagement.totalViews < 20 ? "shown after 20 listing views" : "paid orders per 100 counted opens",
               },
               {
                 label: "Profile Visits",
@@ -863,9 +877,9 @@ export default function AnalyticsPage() {
                 note: data.range === "alltime" ? "all-time total" : "visits this period",
               },
               {
-                label: "Cart Abandoned",
+                label: "Items still in carts after 24h",
                 value: data.engagement.cartAbandonment.toLocaleString("en-US"),
-                note: "current cart items unpurchased for 24+ hours · added in range",
+                note: "added during this period and still unpurchased",
               },
               {
                 label: "Saved",
@@ -879,15 +893,17 @@ export default function AnalyticsPage() {
               },
               {
                 label: "Repeat buyers (all time)",
-                value: pct(data.repeatBuyerRate),
-                note: "buyers who ordered more than once",
+                value: data.totalBuyers > 0 ? pct(data.repeatBuyerRate) : "—",
+                note: data.totalBuyers > 0
+                  ? `${data.repeatBuyers.toLocaleString("en-US")} of ${data.totalBuyers.toLocaleString("en-US")} buyers ordered again`
+                  : "no eligible buyers yet",
               },
               {
                 label: "Avg Processing",
                 value:
                   data.avgProcessingHours != null
                     ? data.avgProcessingHours < 24
-                      ? "Same day"
+                      ? "Under 24h"
                       : `${(data.avgProcessingHours / 24).toFixed(1)} days`
                     : "—",
                 note: "order to shipped · this period",
@@ -930,6 +946,11 @@ export default function AnalyticsPage() {
             <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         </div>
+        {!loading && data?.range === "alltime" && (
+          <p className="mb-3 text-sm text-neutral-600">
+            These cards use lifetime listing counters. They can exceed the daily totals in Engagement.
+          </p>
+        )}
         {loading ? (
           <div className="space-y-3">
             {Array.from({ length: 3 }).map((_, i) => (

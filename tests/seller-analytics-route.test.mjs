@@ -3,7 +3,7 @@ import test from "node:test";
 import { Prisma } from "@prisma/client";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-async function getAnalytics(range, { topListings = [], archivedIds = [], viewGroups = [] } = {}) {
+async function getAnalytics(range, { topListings = [], archivedIds = [], viewGroups = [], views = 0, clicks = 0, orders = 0, totalBuyers = 0, repeatBuyers = 0 } = {}) {
   const emptyAggregate = async () => ({ _sum: {} });
   const route = loadWithStubs("src/app/api/seller/analytics/route.ts", {
     "@prisma/client": { Prisma },
@@ -16,7 +16,7 @@ async function getAnalytics(range, { topListings = [], archivedIds = [], viewGro
           findMany: async () => archivedIds.map((id) => ({ id })),
         },
         listingViewDaily: {
-          aggregate: emptyAggregate,
+          aggregate: async () => ({ _sum: { views, clicks } }),
           groupBy: async () => viewGroups,
           findMany: async () => {
             throw new Error("the chart must not load one row per listing per day");
@@ -36,7 +36,7 @@ async function getAnalytics(range, { topListings = [], archivedIds = [], viewGro
       sellerOwnerPrivateState: async () => ({ onboardingComplete: true, profileViews: 0 }),
     },
     "@/lib/orderSellerAnalyticsAuthority": {
-      readSellerOrderAnalyticsSummary: async () => ({ sellerProfileId: "seller-1", totalRevenueCents: 0, totalOrders: 0 }),
+      readSellerOrderAnalyticsSummary: async () => ({ sellerProfileId: "seller-1", totalRevenueCents: 0, totalOrders: orders, totalBuyers, repeatBuyers }),
       readSellerOrderAnalyticsBuckets: async () => [],
       readSellerOrderTopListings: async () => topListings,
     },
@@ -136,4 +136,36 @@ test("Guild failure explanations round down, so a failing metric never reads as 
   assert.match(page, /floorMetric\(data\.guildMetrics\.averageRating\)/);
   assert.match(page, /pct\(floorMetric\(data\.guildMetrics\.onTimeShippingRate \* 100\)\)/);
   assert.match(page, /pct\(floorMetric\(data\.guildMetrics\.responseRate \* 100\)\)/);
+});
+
+test("seller ratios keep observed counts, suppress missing denominators and avoid mismatched lifetime data", async () => {
+  const activity = { orders: 21, clicks: 25, views: 20 };
+  const month = await getAnalytics("last30", activity);
+  assert.equal(month.engagement.conversionRate, 105);
+  assert.equal(month.engagement.clickThroughRate, 125);
+  const lifetime = await getAnalytics("alltime", activity);
+  assert.equal(lifetime.engagement.conversionRate, null);
+  assert.equal(lifetime.engagement.clickThroughRate, 125);
+  const empty = await getAnalytics("today");
+  assert.equal(empty.engagement.conversionRate, null);
+  assert.equal(empty.engagement.clickThroughRate, null);
+});
+
+test("daily engagement stays in the overview without invented hourly chart values", async () => {
+  const day = new Date();
+  day.setUTCHours(0, 0, 0, 0);
+  const result = await getAnalytics("today", { views: 17, clicks: 4,
+    viewGroups: [{ date: day, _sum: { views: 17, clicks: 4 } }] });
+  assert.equal(result.engagement.totalViews, 17);
+  assert.equal(result.engagement.totalClicks, 4);
+  assert.equal(result.chartData.length, 24);
+  assert.ok(result.chartData.every(hour => hour.views === null && hour.clicks === null && hour.orders === 0));
+});
+
+test("repeat buyers show the shop's actual all-time numerator and denominator, even for one day", async () => {
+  const result = await getAnalytics("yesterday", { orders: 1, totalBuyers: 12, repeatBuyers: 5 });
+  assert.equal(result.totalBuyers, 12);
+  assert.equal(result.repeatBuyers, 5);
+  assert.equal(result.repeatBuyerRate, 41.7);
+  assert.equal((await getAnalytics("last30")).totalBuyers, 0);
 });
