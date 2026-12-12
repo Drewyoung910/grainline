@@ -79,7 +79,7 @@ function RequestCard({
                 overdue
               </span>
             )}
-            <span className="text-xs text-neutral-500">#{request.id}</span>
+            <span className="text-xs text-neutral-500" title={request.id}>#{request.id.slice(-8)}</span>
           </div>
 
           <dl className="grid gap-2 text-sm text-neutral-700 sm:grid-cols-2">
@@ -209,7 +209,7 @@ function RequestCard({
           {request.status !== "CLOSED" && request.kind === "DATA_REQUEST" && (
             <InlineActionButton
               action={setSupportRequestStatus.bind(null, request.id, "CLOSED")}
-              className="btn btn-success btn-sm"
+              className="btn btn-primary btn-sm"
               pendingLabel="Closing..."
               fields={
                 <label className="w-full text-xs font-medium text-neutral-700">
@@ -232,7 +232,7 @@ function RequestCard({
           {request.status !== "CLOSED" && request.kind !== "DATA_REQUEST" && (
             <InlineActionButton
               action={setSupportRequestStatus.bind(null, request.id, "CLOSED")}
-              className="btn btn-success btn-sm"
+              className="btn btn-primary btn-sm"
               pendingLabel="Saving..."
             >
               Close
