@@ -6,6 +6,10 @@
 
 export const REVIEWED_MANUALLY_APPLIED_MIGRATIONS = new Map([
   [
+    "20261202020000_prepare_user_clerk_lifecycle_sync",
+    "61469c531756cfc326b7a1c9a51a8cb8c8e20c68351853dad610c12041b54631",
+  ],
+  [
     "20261023010000_prepare_support_request_authorities",
     "c65e259df2bd476e2d265c8973fabbcf018b5f989b4b01a2ca923bb1013dc384",
   ],

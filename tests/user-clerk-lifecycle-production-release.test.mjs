@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import yaml from "js-yaml";
+import { collectReviewedPendingMigrationIssues } from "../scripts/assert-reviewed-pending-migrations.mjs";
 import {
   USER_CLERK_LIFECYCLE_APPLIED_PREDECESSOR,
   USER_CLERK_LIFECYCLE_EARLIER_PENDING,
@@ -123,6 +124,17 @@ test("restart state accepts only absent, exact unrecorded, or exact zero-step le
     classifyUserClerkLifecycleState({ ledgerRows: [applied], catalogPresent: true }),
     "applied",
   );
+  // A restart reuses the shared pending-set guard *after* classification.
+  const pendingIssues = (rows) => collectReviewedPendingMigrationIssues({
+    directoryNames: userClerkLifecycleExpectedPending("pending"),
+    rows,
+    expectedPending: userClerkLifecycleExpectedPending("applied"),
+  });
+  assert.deepEqual(pendingIssues([applied]), []);
+  assert.ok(pendingIssues([applied, applied]).length);
+  for (const patch of [
+    { checksum: "0".repeat(64) }, { finished_at: null }, { rolled_back_at: new Date() },
+  ]) assert.ok(pendingIssues([{ ...applied, ...patch }]).length);
   for (const patch of [
     { checksum: "0".repeat(64) },
     { finished_at: null },

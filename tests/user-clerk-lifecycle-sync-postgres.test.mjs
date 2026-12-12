@@ -519,12 +519,20 @@ test(
             'DELETE FROM public."UserClerkLifecycleSync" WHERE "userId" = $1',
             [targetId],
           );
-          if (sourceAuditId !== null || undoAuditId !== null) {
-            await owner.query(
-              'DELETE FROM public."AdminAuditLog" WHERE id = ANY($1::text[])',
-              [[sourceAuditId, undoAuditId].filter(Boolean)],
-            );
-          }
+          // The convergence function creates another audit ID internally. Limit
+          // cleanup to this proof's unique target, including a failed assertion
+          // between the committed function call and the read of that ID.
+          await owner.query(
+            `DELETE FROM public."AdminAuditLog"
+              WHERE "targetType" = 'USER' AND "targetId" = $1
+                AND (id = ANY($2::text[]) OR action = 'UNBAN_USER_CLERK_SYNC_REQUESTED')`,
+            [targetId, [sourceAuditId, undoAuditId].filter(Boolean)],
+          );
+          const residue = await owner.query(
+            'SELECT 1 FROM public."AdminAuditLog" WHERE "targetId" = $1 LIMIT 1',
+            [targetId],
+          );
+          assert.equal(residue.rowCount, 0, "unexpected audit residue for synthetic target");
           await owner.query(
             'DELETE FROM public."User" WHERE id = ANY($1::text[])',
             [[adminId, undoAdminId, targetId]],
