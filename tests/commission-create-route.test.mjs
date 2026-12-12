@@ -5,8 +5,9 @@ import { formatCommissionBudgetRange } from "../src/lib/commissionBudget.ts";
 import * as money from "../src/lib/money.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as locationPrivacy from "../src/lib/locationPrivacy.ts";
 
-function loadRoute(sellerProfile = null) {
+function loadRoute(sellerProfile = null, geocode = async () => null) {
   const limiterCalls = [];
   const created = [];
   const route = loadWithStubs("src/app/api/commission/route.ts", {
@@ -50,6 +51,9 @@ function loadRoute(sellerProfile = null) {
     "@/lib/httpStatus": { HTTP_STATUS: { BAD_REQUEST: 400, UNAUTHORIZED: 401, FORBIDDEN: 403, PAYLOAD_TOO_LARGE: 413 } },
     "@/lib/categories": { CATEGORY_VALUES: [] },
     "@/lib/urlValidation": { isFirstPartyMediaUrl: () => true },
+    "@/lib/reverse-geocode": { geocodePublicLocality: geocode },
+    "@/lib/locationPrivacy": locationPrivacy,
+    "@/lib/geo-metro": { findOrCreateMetro: async () => ({ metroId: null, cityMetroId: null }) },
   });
   return { route, limiterCalls, created };
 }
@@ -116,7 +120,36 @@ test("a zero budget is stored as no budget", async () => {
 
 test("a zero budget already saved shows as no budget", () => {
   assert.equal(formatCommissionBudgetRange(0, 0), null);
-  assert.equal(formatCommissionBudgetRange(0, 50_000), "Up to $500.00");
-  assert.equal(formatCommissionBudgetRange(10_000, 0), "From $100.00");
-  assert.equal(formatCommissionBudgetRange(10_000, 50_000), "$100.00\u2013$500.00");
+  assert.equal(formatCommissionBudgetRange(0, 50_000), "Up to $500");
+  assert.equal(formatCommissionBudgetRange(10_000, 0), "From $100");
+  assert.equal(formatCommissionBudgetRange(10_000, 50_000), "$100\u2013$500");
+});
+
+test("a buyer without a seller location can post a local request by city", async () => {
+  const lookups = [];
+  const { route, limiterCalls, created } = loadRoute(null, async (city, state) => {
+    lookups.push([city, state]);
+    return { city, state: "Texas", stateCode: "tx", latitude: 30.2672, longitude: -97.7431 };
+  });
+  const response = await route.POST({ body: { ...valid, isNational: false, localCity: " Austin ", localState: "TX" } });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(lookups, [["Austin", "TX"]]);
+  assert.equal(created[0].isNational, false);
+  assert.equal(typeof created[0].lat, "number");
+  // Stored point is blurred, never the geocoded centre itself.
+  assert.ok(created[0].radiusMeters > 0);
+  assert.deepEqual(limiterCalls, ["attempt", "daily-quota"]);
+});
+
+test("an unknown or missing city refuses before the daily quota", async () => {
+  for (const body of [
+    { ...valid, isNational: false, localCity: "Nowhereville", localState: "TX" },
+    { ...valid, isNational: false, localCity: "", localState: "TX" },
+  ]) {
+    const { route, limiterCalls, created } = loadRoute(null, async () => null);
+    const response = await route.POST({ body });
+    assert.equal(response.status, 400);
+    assert.deepEqual(limiterCalls, ["attempt"]);
+    assert.equal(created.length, 0);
+  }
 });

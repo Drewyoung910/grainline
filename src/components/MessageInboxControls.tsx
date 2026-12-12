@@ -75,10 +75,10 @@ export default function MessageInboxControls({
           {
             value: "sent",
             href: optionHref("sent"),
-            ariaLabel: awaitingReplyTotal > 0 ? `Awaiting reply, ${awaitingReplyTotal}${awaitingReplyMore ? " or more" : ""}` : "Awaiting reply",
+            ariaLabel: awaitingReplyTotal > 0 ? `Waiting on their reply, ${awaitingReplyTotal}${awaitingReplyMore ? " or more" : ""}` : "Waiting on their reply",
             label: (
-              <span className="inline-flex items-center whitespace-nowrap" title="Conversations waiting on the other person's reply">
-                Awaiting
+              <span className="inline-flex items-center whitespace-nowrap" title="You wrote last; waiting on the other person's reply">
+                Waiting
                 {awaitingReplyTotal > 0 && <CountBadge tone="neutral" more={awaitingReplyMore}>{awaitingReplyTotal}</CountBadge>}
               </span>
             ),

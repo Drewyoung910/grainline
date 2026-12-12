@@ -245,7 +245,7 @@ export async function PATCH(
     }
     const notificationBody = listing.status === 'SOLD_OUT'
       ? `Your listing "${listing.title}" has been approved. Add stock to make it available to buyers.`
-      : `Your listing "${listing.title}" has been approved and is now live!`
+      : `Your listing "${listing.title}" has been approved and is now live.`
     await createNotification({
       userId: listing.seller.userId,
       type: 'LISTING_APPROVED',

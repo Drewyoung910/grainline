@@ -664,7 +664,7 @@ export default async function HomePage() {
 
           {newArrivals.length === 0 ? (
             <div className="card-section p-6 text-neutral-600">
-              Nothing listed yet. Check back soon.
+              Nothing listed yet. The makers are still sanding.
             </div>
           ) : (
             <ScrollFadeRow className="overflow-x-auto -mx-4 px-4 sm:-mx-0 sm:px-0">

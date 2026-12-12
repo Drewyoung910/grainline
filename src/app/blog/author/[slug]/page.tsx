@@ -1,3 +1,4 @@
+import InitialsAvatar from "@/components/InitialsAvatar";
 import { auth } from "@clerk/nextjs/server";
 import { Prisma } from "@prisma/client";
 import type { Metadata } from "next";
@@ -204,7 +205,7 @@ export default async function BlogAuthorPage({
               // eslint-disable-next-line @next/next/no-img-element
               <img src={avatar} alt={author.displayName} className="h-16 w-16 rounded-full object-cover" />
             ) : (
-              <div className="h-16 w-16 rounded-full bg-neutral-200" />
+              <InitialsAvatar name={author.displayName} className="h-16 w-16 text-xl" />
             )}
             <div>
               <h1 className="font-display text-3xl font-semibold text-neutral-900 sm:text-4xl">

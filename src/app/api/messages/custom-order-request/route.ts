@@ -149,7 +149,7 @@ export async function POST(req: Request) {
     await createNotification({
       userId: sellerUserId,
       type: "CUSTOM_ORDER_REQUEST",
-      title: `${me.name ?? "A customer"} wants a custom piece!`,
+      title: `${me.name ?? "A customer"} wants something made`,
       body: truncateText(cleanedDescription, 60),
       link: `/messages/${requestMessage.conversationId}`,
       relatedUserId: me.id,

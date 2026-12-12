@@ -88,7 +88,8 @@ async function DashboardPageContent({
   const attentionRows = workshopAttentionRows({
     ordersToShip: orderQueue?.awaiting.length ?? 0,
     ordersToShipCapped: orderQueue?.capped ?? false,
-    orderNames: (orderQueue?.awaiting ?? []).map((order) => sellerFacingOrderBuyerLabel(order, "Buyer")),
+    // What to make or pack, not who bought it.
+    orderNames: (orderQueue?.awaiting ?? []).map((order) => order.items[0]?.title ?? sellerFacingOrderBuyerLabel(order, "Buyer")),
     unreadMessages: unreadMessages ?? 0,
     underReview: listingAttention?.underReview ?? 0,
     underReviewTitle: listingAttention?.underReviewTitle ?? null,
@@ -96,7 +97,8 @@ async function DashboardPageContent({
     lowStock: listingAttention?.lowStock ?? [],
     listingCount: listingAttention?.listingCount ?? null,
     openCases,
-    chargesEnabled,
+    // The setup banner already offers Connect payouts; don't repeat it below.
+    chargesEnabled: !onboardingComplete && !chargesEnabled ? null : chargesEnabled,
     liveListingCount: listingAttention?.liveListingCount ?? null,
     unpublishedCount: listingAttention?.unpublishedCount ?? null,
     deliveryReady,
@@ -132,7 +134,7 @@ async function DashboardPageContent({
             <div className="flex flex-wrap gap-2">
               <Link
                 href="/dashboard/onboarding"
-                className="group inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                className="btn btn-secondary btn-sm group inline-flex items-center gap-1"
               >
                 Continue setup
                 <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
@@ -140,9 +142,9 @@ async function DashboardPageContent({
               {!chargesEnabled && (
                 <Link
                   href="/dashboard/seller"
-                  className="group inline-flex items-center gap-1 rounded-md bg-amber-900 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-800"
+                  className="btn btn-primary btn-sm group inline-flex items-center gap-1"
                 >
-                  Connect Stripe Payouts
+                  Connect payouts
                   <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                 </Link>
               )}
@@ -164,28 +166,19 @@ async function DashboardPageContent({
           <Link href={publicSellerPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
             View profile
           </Link>
-          <Link href={publicSellerShopPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
-            View shop
-          </Link>
+          {(listingAttention?.liveListingCount ?? 1) > 0 && (
+            <Link href={publicSellerShopPath(seller.id, seller.displayName)} className="btn btn-secondary btn-sm">
+              View shop
+            </Link>
+          )}
           <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm">
             New listing
           </Link>
         </div>
       </header>
 
-      {/* Stripe Connect banner */}
-      {!chargesEnabled && onboardingComplete && (
-        <div className="rounded-lg bg-amber-50 border border-amber-200 p-4 flex items-center justify-between">
-          <div>
-            <p className="font-medium text-amber-900 text-sm">Your listings are not visible to buyers yet</p>
-            <p className="text-amber-700 text-xs mt-0.5">Connect Stripe to receive payments and make your listings public</p>
-          </div>
-          <Link href="/dashboard/seller" className="group inline-flex items-center gap-1 text-xs font-medium text-amber-900 whitespace-nowrap ml-4 hover:underline">
-            Connect Stripe
-            <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-          </Link>
-        </div>
-      )}
+      {/* Without payouts the attention list below says so ("Connect payouts
+          to go live"), so there is no second banner here. */}
 
       {/* Vacation mode active banner */}
       {vacationMode && (
@@ -265,7 +258,7 @@ async function DashboardPageContent({
         {!orderQueue ? (
           <p className="py-2 text-sm text-neutral-600">Your recent orders couldn&apos;t load just now.</p>
         ) : orderQueue.recent.length === 0 ? (
-          <p className="py-2 text-sm text-neutral-600">No orders yet. Your first sale is right around the corner.</p>
+          <p className="py-2 text-sm text-neutral-600">No orders yet. Every shop starts at zero.</p>
         ) : (
           <ul className="divide-y divide-neutral-100">
             {orderQueue.recent.map((order) => {
@@ -295,7 +288,7 @@ async function DashboardPageContent({
                     <span className="hidden shrink-0 rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[12.5px] font-medium text-neutral-700 sm:inline">
                       {orderRefundedAway(order, orderQueue.refundOutcomes.get(order.id) ?? null)
                         ? "Fully refunded"
-                        : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING")}
+                        : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING", { audience: "seller" })}
                     </span>
                     <span className="flex shrink-0 flex-col items-end text-right">
                       <span className="font-medium tabular-nums text-neutral-900">
@@ -308,7 +301,7 @@ async function DashboardPageContent({
                       <span className="text-xs text-neutral-500 sm:hidden">
                         {orderRefundedAway(order, orderQueue.refundOutcomes.get(order.id) ?? null)
                           ? "Fully refunded"
-                          : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING")}
+                          : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING", { audience: "seller" })}
                       </span>
                     </span>
                   </Link>

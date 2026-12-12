@@ -73,7 +73,7 @@ async function OrdersContent() {
 
       {orders.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">
-          No orders yet. Find something you love on the browse page.
+          No orders yet. Have a browse; something will catch your eye.
         </div>
       ) : (
         <>

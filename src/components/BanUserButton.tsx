@@ -69,7 +69,9 @@ export function BanUserButton({
         aria-expanded={open}
         aria-controls={open ? reasonPanelId : undefined}
         disabled={loading}
-        className={`btn btn-sm ${banned ? "btn-success" : "btn-danger"}`}
+        // Quiet until opened: a red button on every user row read as a
+        // warning. The confirm step below is still the red one.
+        className={`btn btn-sm ${banned ? "btn-success" : "btn-secondary"}`}
       >
         {banned ? "Unban" : "Ban"}
       </button>

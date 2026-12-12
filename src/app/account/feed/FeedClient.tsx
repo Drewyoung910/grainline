@@ -218,7 +218,7 @@ export default function FeedClient() {
       )}
 
       {!hasMore && items.length > 0 && (
-        <div className="py-8 text-center text-sm text-neutral-500">You&apos;re all caught up!</div>
+        <div className="py-8 text-center text-sm text-neutral-500">You&apos;re all caught up.</div>
       )}
     </div>
   );

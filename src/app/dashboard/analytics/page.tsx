@@ -1,6 +1,8 @@
 "use client";
 // src/app/dashboard/analytics/page.tsx
 
+import LocalDate from "@/components/LocalDate";
+import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { Bell, ChevronRight, Eye, Heart, MousePointer } from "@/components/icons";
@@ -122,19 +124,23 @@ function colorRate(val: number, greenThresh: number, amberThresh: number) {
 
 // ── Y-axis tick calculation ────────────────────────────────────────────────────
 
+// Round steps (1, 2, 2.5, 5 × 10ⁿ) so labels read $250, $500, never $972.5.
 function getYTicks(maxVal: number): number[] {
-  if (maxVal === 0) return [];
-  if (maxVal <= 5) return Array.from({ length: maxVal + 1 }, (_, i) => i);
-  if (maxVal <= 20) {
-    const step = Math.ceil(maxVal / 4);
-    const ticks: number[] = [];
-    for (let i = 0; i <= maxVal; i += step) ticks.push(i);
-    if (ticks[ticks.length - 1] < maxVal) ticks.push(maxVal);
-    return ticks;
-  }
-  const step = Math.ceil(maxVal / 4 / 5) * 5;
+  if (!(maxVal > 0)) return [];
+  const top = Math.ceil(maxVal);
+  if (top <= 5) return Array.from({ length: top + 1 }, (_, i) => i);
+  const rough = top / 4;
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  const normalized = rough / magnitude;
+  // 2.5 only from tens up, so counts (orders, views) keep whole-number steps.
+  const factor = normalized <= 1 ? 1
+    : normalized <= 2 ? 2
+    : normalized <= 2.5 && magnitude >= 10 ? 2.5
+    : normalized <= 5 ? 5 : 10;
+  const step = factor * magnitude;
   const ticks: number[] = [];
-  for (let i = 0; i <= maxVal + step; i += step) ticks.push(i);
+  // One step of headroom above the highest value.
+  for (let i = 0; i <= top + step; i += step) ticks.push(i);
   return ticks;
 }
 
@@ -837,13 +843,19 @@ export default function AnalyticsPage() {
               },
               {
                 label: "Clicks per view",
-                value: data.engagement.clickThroughRate !== null ? pct(data.engagement.clickThroughRate) : "—",
-                note: "card clicks ÷ listing page views",
+                value: data.engagement.clickThroughRate !== null && data.engagement.totalViews >= 20
+                  ? pct(data.engagement.clickThroughRate)
+                  : "—",
+                note: data.engagement.totalViews < 20 ? "shown after 20 listing views" : "card clicks ÷ listing page views",
               },
               {
                 label: "Conversion",
-                value: data.engagement.conversionRate !== null ? pct(data.engagement.conversionRate, 2) : "—",
-                note: "orders ÷ listing views",
+                // A rate from a handful of views is noise (1 order from 1 view
+                // reads as 100%).
+                value: data.engagement.conversionRate !== null && data.engagement.totalViews >= 20
+                  ? pct(data.engagement.conversionRate, 2)
+                  : "—",
+                note: data.engagement.totalViews < 20 ? "shown after 20 listing views" : "orders ÷ listing views",
               },
               {
                 label: "Profile Visits",
@@ -866,17 +878,17 @@ export default function AnalyticsPage() {
                 note: "current watchers added this period",
               },
               {
-                label: "Repeat Buyers",
+                label: "Repeat buyers (all time)",
                 value: pct(data.repeatBuyerRate),
-                note: "buyers who ordered more than once · all time",
+                note: "buyers who ordered more than once",
               },
               {
                 label: "Avg Processing",
                 value:
                   data.avgProcessingHours != null
-                    ? data.avgProcessingHours >= 48
-                      ? `${(data.avgProcessingHours / 24).toFixed(1)} days`
-                      : `${data.avgProcessingHours.toFixed(1)} hrs`
+                    ? data.avgProcessingHours < 24
+                      ? "Same day"
+                      : `${(data.avgProcessingHours / 24).toFixed(1)} days`
                     : "—",
                 note: "order to shipped · this period",
               },
@@ -1042,7 +1054,7 @@ export default function AnalyticsPage() {
             <div className="mt-3">
               {data.guildMasterMet ? (
                 <div className="border border-amber-300 bg-amber-50 px-5 py-3 flex items-center justify-between">
-                  <p className="text-sm text-amber-900 font-medium">You qualify for Guild Master!</p>
+                  <p className="text-sm text-amber-900 font-medium">You qualify for Guild Master.</p>
                   <Link
                     href="/dashboard/verification"
                     className="group inline-flex items-center gap-1 btn btn-secondary btn-sm"
@@ -1132,20 +1144,7 @@ function RecentSales() {
   }, []);
 
   function statusLabel(s: string | null) {
-    switch (s) {
-      case "PENDING":
-        return "Processing";
-      case "READY_FOR_PICKUP":
-        return "Ready";
-      case "PICKED_UP":
-        return "Picked Up";
-      case "SHIPPED":
-        return "Shipped";
-      case "DELIVERED":
-        return "Delivered";
-      default:
-        return "Processing";
-    }
+    return fulfillmentStatusLabel(s, { audience: "seller" });
   }
   function statusColor(s: string | null) {
     switch (s) {
@@ -1207,7 +1206,7 @@ function RecentSales() {
                 return (
                   <tr key={order.id} className="hover:bg-neutral-50">
                     <td className="px-4 py-2 text-neutral-500 whitespace-nowrap">
-                      {new Date(order.createdAt).toLocaleDateString("en-US")}
+                      <LocalDate date={order.createdAt} dateOnly />
                     </td>
                     <td className="px-4 py-2 max-w-[180px] truncate">
                       <Link

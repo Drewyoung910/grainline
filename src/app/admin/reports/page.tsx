@@ -1,3 +1,4 @@
+import LocalDate from "@/components/LocalDate";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
 import { prisma } from "@/lib/db";
@@ -227,7 +228,7 @@ export default async function AdminReportsPage({
                     {r.reason}
                   </span>
                   <span className="text-xs text-neutral-500">
-                    {new Date(r.createdAt).toLocaleDateString("en-US")}
+                    <LocalDate date={r.createdAt} dateOnly />
                   </span>
                 </div>
                 {r.details && (

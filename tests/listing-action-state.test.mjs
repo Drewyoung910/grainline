@@ -130,7 +130,7 @@ describe("listing shop action state", () => {
 
     assert.match(shopUi, /withdrawListingReviewAction/);
     assert.match(shopUi, /status === "PENDING_REVIEW"/);
-    assert.match(shopUi, />\s*Withdraw\s*</);
+    assert.match(shopUi, />\s*Back to draft\s*</);
     assert.match(shopUi, /status !== "PENDING_REVIEW" && \(/);
 
     assert.match(dashboard, /async function withdrawListingReview/);
@@ -139,7 +139,7 @@ describe("listing shop action state", () => {
     assert.match(dashboard, /operation: "WITHDRAW_REVIEW"/);
     assert.match(dashboard, /expectedUpdatedAt: listing\.updatedAt/);
     assert.match(dashboard, /action=\{withdrawListingReview\.bind\(null, l\.id\)\}/);
-    assert.match(dashboard, />\s*Withdraw\s*</);
+    assert.match(dashboard, />\s*Back to draft\s*</);
 
   });
 

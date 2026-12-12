@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import ProfileAvatarUploader from "@/components/ProfileAvatarUploader";
 import { ChevronRight, Store } from "@/components/icons";
 import { safeStripeRedirectUrl } from "@/lib/stripeRedirect";
+import { US_STATES, normalizeUsState } from "@/lib/usStates";
 import { saveStep1, saveStep2, advanceStep, completeOnboarding } from "./actions";
 
 interface Props {
@@ -73,7 +74,8 @@ export default function OnboardingWizard({
     step4: listingCount > 0,
   });
 
-  const progressPct = Math.round((step / TOTAL_STEPS) * 100);
+  // Step 1 of 4 fills a quarter of the bar.
+  const progressPct = Math.round((step / (TOTAL_STEPS - 1)) * 100);
   const hasListing = listingCount > 0 || completed.step4;
   const stripeReady = chargesEnabled || completed.step3;
   const canComplete = stripeReady && listingCount > 0;
@@ -231,10 +233,9 @@ export default function OnboardingWizard({
 
   const inputClass =
     "w-full rounded-md border border-neutral-200 px-3 py-2 text-sm";
-  const btnPrimary =
-    "flex-1 rounded-md bg-[#2C1F1A] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#3A2A24] disabled:opacity-50 min-h-[44px]";
-  const btnSecondary =
-    "flex-1 rounded-md border border-neutral-200 px-4 py-2.5 text-sm text-neutral-600 hover:bg-neutral-50 min-h-[44px] disabled:opacity-50";
+  // The site's pill buttons.
+  const btnPrimary = "btn btn-primary flex-1 min-h-[44px]";
+  const btnSecondary = "btn btn-secondary flex-1 min-h-[44px]";
 
   return (
     <div className="min-h-[100svh] bg-[#F7F5F0] flex flex-col items-center justify-start py-12 px-4">
@@ -251,11 +252,10 @@ export default function OnboardingWizard({
           <div className="mb-6">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-xs text-neutral-500">Step {step} of {TOTAL_STEPS - 1}</span>
-              <span className="text-xs text-neutral-500">{progressPct}%</span>
             </div>
-            <div className="h-1.5 bg-neutral-200 rounded-full overflow-hidden">
+            <div className="h-1.5 bg-[#EAE4D9] rounded-full overflow-hidden">
               <div
-                className="h-full bg-amber-500 transition-[width] duration-500"
+                className="h-full bg-[#2C1F1A] transition-[width] duration-500"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
@@ -269,13 +269,21 @@ export default function OnboardingWizard({
             <h1 className="text-2xl font-semibold font-display mb-2">
               Welcome to Grainline, {displayName}!
             </h1>
-            <p className="text-neutral-600 mb-8">
+            <p className="text-neutral-600 mb-5">
               Let&apos;s get your shop set up. It takes about 5 minutes.
             </p>
+            <ol className="mx-auto mb-8 max-w-xs space-y-2 text-left text-sm text-neutral-700">
+              {["Name your shop and add a photo", "Say where you work and your policies", "Connect payouts with Stripe", "List your first piece"].map((label, index) => (
+                <li key={label} className="flex items-center gap-3">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#EFEAE0] text-xs font-semibold text-[#2C1F1A]">{index + 1}</span>
+                  {label}
+                </li>
+              ))}
+            </ol>
             <button
               onClick={() => advance(1)}
               disabled={loading}
-              className="group inline-flex items-center justify-center gap-1 rounded-md bg-[#2C1F1A] px-8 py-3 font-medium text-white transition-colors hover:bg-[#3A2A24] disabled:opacity-50 min-h-[44px]"
+              className="btn btn-primary group inline-flex items-center justify-center gap-1 px-8 min-h-[44px]"
             >
               {loading ? "Loading…" : (
                 <>
@@ -297,7 +305,7 @@ export default function OnboardingWizard({
             <form onSubmit={handleStep1Submit} className="space-y-5">
               <div>
                 <label className="block text-sm font-medium mb-1" htmlFor="displayName">
-                  Display Name
+                  Shop name
                 </label>
                 <input
                   id="displayName"
@@ -306,9 +314,11 @@ export default function OnboardingWizard({
                   autoComplete="off"
                   defaultValue={displayName}
                   maxLength={100}
+                  required
                   className={inputClass}
-                  placeholder="Your shop or maker name"
+                  placeholder="e.g. Hollis Woodworks"
                 />
+                <p className="mt-1 text-xs text-neutral-500">Buyers see this on your shop and every listing. Your own name works too.</p>
               </div>
 
               <div>
@@ -411,15 +421,18 @@ export default function OnboardingWizard({
                     State{" "}
                     <span className="text-neutral-500 font-normal">(optional)</span>
                   </label>
-                  <input
+                  <select
                     id="state"
                     name="state"
-                    type="text"
                     autoComplete="address-level1"
-                    defaultValue={state ?? ""}
+                    defaultValue={normalizeUsState(state ?? "")}
                     className={inputClass}
-                    placeholder="TX"
-                  />
+                  >
+                    <option value="">Choose</option>
+                    {US_STATES.map((option) => (
+                      <option key={option.code} value={option.code}>{option.name}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -457,6 +470,25 @@ export default function OnboardingWizard({
                   className={inputClass}
                   placeholder="e.g. All sales final. Contact me within 7 days for damaged items."
                 />
+              </div>
+
+              {/* Checkout needs a real delivery option, not just a policy note.
+                  The options live in Shop settings, which also handles map and
+                  address consent, so this links there instead of duplicating it. */}
+              <div className={`rounded-xl px-4 py-3 text-sm ${deliveryReady ? "bg-green-50 text-green-900" : "bg-[#EFEAE0] text-neutral-800"}`}>
+                <p className="font-medium">
+                  {deliveryReady ? "Delivery is set up." : "How will buyers get their order?"}
+                </p>
+                <p className="mt-0.5 text-neutral-600">
+                  {deliveryReady
+                    ? "Buyers will see your options at checkout."
+                    : "Choose at least one: a flat shipping rate, local pickup, or a ship-from address for live carrier rates. Buyers can't check out until you do."}
+                </p>
+                {!deliveryReady && (
+                  <a href="/dashboard/seller?section=shipping" className="mt-2 inline-flex font-medium text-[#2C1F1A] underline underline-offset-4">
+                    Set delivery options
+                  </a>
+                )}
               </div>
 
               <div>
@@ -523,7 +555,9 @@ export default function OnboardingWizard({
             </button>
             <h2 className="text-xl font-semibold font-display mb-1">Get Paid</h2>
             <p className="text-sm text-neutral-500 mb-6">
-              Grainline uses Stripe to send you money when you make a sale. Setup takes 2 minutes.
+              Grainline uses Stripe to send you money when you make a sale. Stripe asks for your legal
+              name, date of birth, address, part or all of your Social Security number, and the bank
+              account for payouts. It takes a few minutes.
             </p>
 
             {stripeReady ? (
@@ -552,7 +586,7 @@ export default function OnboardingWizard({
                 <button
                   onClick={handleConnectStripe}
                   disabled={connectingStripe || loading}
-                  className="group inline-flex w-full items-center justify-center gap-1 rounded-md bg-[#635bff] hover:bg-[#5147e6] text-white font-medium px-6 py-3 min-h-[44px] disabled:opacity-50 transition-colors"
+                  className="btn btn-primary group inline-flex w-full items-center justify-center gap-1 min-h-[44px]"
                 >
                   {connectingStripe ? "Connecting…" : (
                     <>
@@ -568,7 +602,7 @@ export default function OnboardingWizard({
                 <button
                   onClick={handleConnectStripe}
                   disabled={connectingStripe || loading}
-                  className="group inline-flex w-full items-center justify-center gap-1 rounded-md bg-[#635bff] hover:bg-[#5147e6] text-white font-medium px-6 py-3 min-h-[44px] disabled:opacity-50 transition-colors"
+                  className="btn btn-primary group inline-flex w-full items-center justify-center gap-1 min-h-[44px]"
                 >
                   {connectingStripe ? "Connecting…" : (
                     <>
@@ -590,16 +624,11 @@ export default function OnboardingWizard({
               </div>
             )}
 
-            {!stripeReady && (
-              <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                Stripe must be fully connected before onboarding can be completed or listings can publish.
-              </div>
-            )}
 
             <button
               onClick={() => advance(4)}
               disabled={loading}
-              className="group inline-flex w-full items-center justify-center gap-1 rounded-md border border-neutral-200 px-4 py-2.5 text-sm text-neutral-600 hover:bg-neutral-50 min-h-[44px] disabled:opacity-50"
+              className="btn btn-secondary group inline-flex w-full items-center justify-center gap-1 min-h-[44px]"
             >
               {loading
                 ? "Loading…"
@@ -635,7 +664,7 @@ export default function OnboardingWizard({
                 <div className="flex items-center gap-3 rounded-md bg-green-50 border border-green-200 px-4 py-4 mb-6">
                   <span className="text-green-600 text-lg">✓</span>
                   <div>
-                    <p className="font-medium text-green-800">You already have listings!</p>
+                    <p className="font-medium text-green-800">You&apos;ve already listed something.</p>
                     <p className="text-sm text-green-700">
                       {listingCount} listing{listingCount !== 1 ? "s" : ""} in your shop.
                     </p>
@@ -644,7 +673,7 @@ export default function OnboardingWizard({
                 <button
                   onClick={() => advance(5)}
                   disabled={loading}
-                  className="group inline-flex w-full items-center justify-center gap-1 rounded-md border border-neutral-200 px-4 py-2.5 text-sm text-neutral-600 hover:bg-neutral-50 min-h-[44px] disabled:opacity-50"
+                  className="btn btn-secondary group inline-flex w-full items-center justify-center gap-1 min-h-[44px]"
                 >
                   {loading ? "Loading…" : (
                     <>
@@ -661,7 +690,7 @@ export default function OnboardingWizard({
                   onClick={() => {
                     void advanceStep(5);
                   }}
-                  className="group mb-3 inline-flex w-full items-center justify-center gap-1 rounded-md bg-[#2C1F1A] px-6 py-3 text-center font-medium text-white transition-colors hover:bg-[#3A2A24] min-h-[44px]"
+                  className="btn btn-primary group mb-3 inline-flex w-full items-center justify-center gap-1 min-h-[44px]"
                 >
                   Create a Listing
                   <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
@@ -670,7 +699,7 @@ export default function OnboardingWizard({
                   type="button"
                   onClick={() => advance(5)}
                   disabled={loading}
-                  className="w-full rounded-md border border-neutral-200 px-4 py-2.5 text-sm text-neutral-600 hover:bg-neutral-50 min-h-[44px] disabled:opacity-50"
+                  className="btn btn-secondary w-full min-h-[44px]"
                 >
                   {loading ? "Loading…" : "Skip for now"}
                 </button>
@@ -684,7 +713,7 @@ export default function OnboardingWizard({
           <div className="card-section p-8 text-center">
             <div className="flex justify-center mb-4 text-neutral-600"><Store size={48} /></div>
             <h2 className="text-2xl font-semibold font-display mb-2">
-              {canComplete && deliveryReady ? "Your shop is ready!" : "Finish your shop setup"}
+              {canComplete && deliveryReady ? "Your shop is ready" : "Finish your shop setup"}
             </h2>
             <p className="text-neutral-600 mb-6">
               {canComplete && deliveryReady
@@ -703,7 +732,7 @@ export default function OnboardingWizard({
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="rounded-md border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50"
+                  className="btn btn-secondary btn-sm"
                 >
                   Edit
                 </button>
@@ -716,7 +745,7 @@ export default function OnboardingWizard({
                 <button
                   type="button"
                   onClick={() => setStep(2)}
-                  className="rounded-md border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50"
+                  className="btn btn-secondary btn-sm"
                 >
                   Edit
                 </button>
@@ -735,7 +764,7 @@ export default function OnboardingWizard({
                 <button
                   type="button"
                   onClick={() => setStep(3)}
-                  className="rounded-md border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50"
+                  className="btn btn-secondary btn-sm"
                 >
                   {stripeReady ? "View" : "Finish"}
                 </button>
@@ -777,7 +806,7 @@ export default function OnboardingWizard({
                   <button
                     type="button"
                     onClick={() => setStep(4)}
-                    className="rounded-md border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50"
+                    className="btn btn-secondary btn-sm"
                   >
                     Create
                   </button>
@@ -803,7 +832,7 @@ export default function OnboardingWizard({
                   type="button"
                   onClick={handleConnectStripe}
                   disabled={connectingStripe || loading}
-                  className="group mb-3 inline-flex w-full items-center justify-center gap-1 rounded-md bg-[#635bff] hover:bg-[#5147e6] text-white font-medium px-8 py-3 min-h-[44px] disabled:opacity-50 transition-colors"
+                  className="btn btn-primary group mb-3 inline-flex w-full items-center justify-center gap-1 min-h-[44px]"
                 >
                   {connectingStripe ? "Connecting…" : (
                     <>

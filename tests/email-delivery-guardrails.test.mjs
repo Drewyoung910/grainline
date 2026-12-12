@@ -115,7 +115,7 @@ describe("email delivery guardrails", () => {
     assert.match(email, /subject: sellerBroadcastEmailSubject\(makerName\)/);
     assert.match(email, /mailto:\$\{SUPPORT_EMAIL\}/);
     assert.match(email, /const year = new Date\(\)\.getFullYear\(\)/);
-    assert.match(email, /truncateSubjectText\(listingTitle, 50\).* is back in stock!/);
+    assert.match(email, /`Back in stock: \$\{truncateSubjectText\(listingTitle, 50\)\}`/);
     assert.match(email, /Your Guild Master status is at risk - Grainline/);
     assert.match(email, /Guild Master badge update - Grainline/);
     assert.match(email, /Guild Member badge update - Grainline/);

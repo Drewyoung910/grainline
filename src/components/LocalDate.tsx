@@ -14,7 +14,7 @@ const getServerSnapshot = () => false;
 
 function formatDate(parsed: Date, dateOnly: boolean, timeZone?: string) {
   return dateOnly
-    ? parsed.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone })
+    ? parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone })
     : parsed.toLocaleString("en-US", {
         month: "short",
         day: "numeric",

@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import * as money from "../src/lib/money.ts";
 import * as paymentPresentation from "../src/lib/orderPaymentPresentation.ts";
 import { orderTotalCents } from "../src/lib/orderTotals.ts";
+import { fulfillmentStatusLabel } from "../src/lib/fulfillmentLabels.ts";
 
 // Renders the real JSX/logic slices of the buyer order pages (#1256, #1257,
 // #1260) so the displayed status, receipt and case guidance are exercised,
@@ -109,6 +110,7 @@ function orderRowRenderer(path) {
       publicListingPath: (id) => `/listing/${id}`,
       refundOutcomes: new Map(),
       orderTotalCents,
+      fulfillmentStatusLabel,
       formatCurrencyCents: money.formatCurrencyCents,
       ...paymentPresentation,
     },
@@ -125,10 +127,10 @@ describe("My Account recent-order status (#1256)", () => {
   const myAccountRow = orderRowRenderer(ACCOUNT_PAGE);
   const accountOrdersRow = orderRowRenderer(ACCOUNT_ORDERS_PAGE);
 
-  it("labels a fully refunded, unfulfilled order as refunded instead of Processing", () => {
+  it("labels a fully refunded, unfulfilled order as refunded instead of Preparing", () => {
     const html = myAccountRow(summaryOrder({ sellerRefundAmountCents: 10000 }));
     assert.equal(statusBadge(html), "Fully refunded");
-    assert.doesNotMatch(html, /Processing/);
+    assert.doesNotMatch(html, /Preparing/);
   });
 
   it("matches /account/orders for every refund and fulfillment combination it can see", () => {

@@ -45,12 +45,19 @@ describe("status label guardrails", () => {
   });
 
   it("keeps fulfillment status labels centralized across order surfaces", () => {
-    assert.equal(fulfillmentStatusLabel("PENDING"), "Pending");
-    assert.equal(fulfillmentStatusLabel("READY_FOR_PICKUP"), "Ready for Pickup");
-    assert.equal(fulfillmentStatusLabel("PICKED_UP"), "Picked Up");
-    assert.equal(fulfillmentStatusLabel("SHIPPED"), "Shipped");
-    assert.equal(fulfillmentStatusLabel("DELIVERED"), "Delivered");
-    assert.equal(fulfillmentStatusLabel(null), "Pending");
+    assert.equal(fulfillmentStatusLabel("PENDING"), "Not shipped");
+    assert.equal(fulfillmentStatusLabel("PENDING", { audience: "buyer" }), "Preparing");
+    assert.equal(fulfillmentStatusLabel("PENDING", { audience: "seller" }), "To ship");
+    assert.equal(fulfillmentStatusLabel("PENDING", { audience: "seller", pickup: true }), "To get ready");
+    assert.equal(fulfillmentStatusLabel("READY_FOR_PICKUP"), "Ready for pickup");
+    assert.equal(fulfillmentStatusLabel("PICKED_UP"), "Picked up");
+    assert.equal(fulfillmentStatusLabel("SHIPPED", { audience: "buyer" }), "Shipped");
+    assert.equal(fulfillmentStatusLabel("DELIVERED", { audience: "seller" }), "Delivered");
+    assert.equal(fulfillmentStatusLabel(null, { audience: "buyer" }), "Preparing");
+    // "Pending" reads as an unpaid order; no audience sees it.
+    for (const audience of ["buyer", "seller", "staff"]) {
+      assert.notEqual(fulfillmentStatusLabel("PENDING", { audience }), "Pending");
+    }
 
     for (const path of [
       "src/app/admin/orders/page.tsx",

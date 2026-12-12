@@ -34,11 +34,11 @@ export default async function WhySellOnGrainlinePage() {
           For makers
         </p>
         <h1 className="text-4xl sm:text-5xl lg:text-6xl font-display font-bold text-neutral-900 mb-6 leading-tight">
-          Sell handmade.<br />Keep more of it.
+          Sell your woodwork for a flat 5% fee
         </h1>
         <p className="text-lg sm:text-xl text-stone-600 leading-relaxed max-w-2xl mx-auto">
           A flat 5% platform fee on item price only. No listing fees. No mandatory ads. No skim on your shipping.
-          Just a marketplace built for makers who actually make things.
+          
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Link
@@ -60,11 +60,10 @@ export default async function WhySellOnGrainlinePage() {
       <section className="max-w-5xl mx-auto px-4 sm:px-6 py-16">
         <div className="text-center mb-10">
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
-            What you actually pay.
+            What each marketplace charges
           </h2>
           <p className="text-stone-600 max-w-2xl mx-auto">
-            All four major marketplaces, side by side. Real take rates, not headline rates. Your actual mileage
-            depends on your category and shop size, but the gap is consistent.
+            Fees on four marketplaces side by side, including the ones that aren&apos;t in the headline rate. Your own costs depend on your category and shop size.
           </p>
         </div>
 
@@ -144,7 +143,7 @@ export default async function WhySellOnGrainlinePage() {
       <section className="bg-[#EFEAE0]/40 py-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6">
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-6">
-            The Etsy take-rate trap.
+            Where the fees hide on Etsy
           </h2>
           <p className="text-stone-700 leading-relaxed mb-4">
             If you run an Etsy shop today, you already know the headline transaction fee is only part of the math.
@@ -152,13 +151,13 @@ export default async function WhySellOnGrainlinePage() {
             take-home amount.
           </p>
           <p className="text-stone-700 leading-relaxed mb-4">
-            Here&apos;s how it stacks up. Etsy charges 6.5% transaction fee, applied to your item price AND your
+             Etsy charges 6.5% transaction fee, applied to your item price AND your
             shipping. Then payment processing on top of that, also applied to shipping. Offsite Ads can add another
             fee on orders attributed to an ad partner, and Etsy Ads is a separate paid-promotion budget if you choose
             to use it.
           </p>
           <p className="text-stone-700 leading-relaxed mb-4">
-            The math gets ugly fast. On a $50 piece with $15 shipping, every extra fee charged on shipping is pure
+            On a $50 piece with $15 shipping, every extra fee charged on shipping is pure
             seller cost. Buyers paid for shipping; you funded the platform&apos;s cut on it.
           </p>
           <p className="text-stone-700 leading-relaxed">
@@ -173,7 +172,7 @@ export default async function WhySellOnGrainlinePage() {
       <section className="max-w-5xl mx-auto px-4 sm:px-6 py-16">
         <div className="text-center mb-10">
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
-            Founding Maker. 250 spots. Then it&apos;s closed forever.
+            Founding Maker: a numbered badge for the first 250 shops
           </h2>
           <p className="text-stone-600 max-w-2xl mx-auto">
             The first 250 makers who post a public active listing on Grainline get a numbered Founding Maker
@@ -240,10 +239,10 @@ export default async function WhySellOnGrainlinePage() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6">
           <div className="text-center mb-10">
             <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
-              What we don&apos;t do.
+              What we won&apos;t do
             </h2>
             <p className="text-stone-600 max-w-2xl mx-auto">
-              The four things that drive sellers away from other marketplaces. We won&apos;t do any of them.
+              Four things sellers complain about on other marketplaces, and where we stand on each.
             </p>
           </div>
 
@@ -288,7 +287,7 @@ export default async function WhySellOnGrainlinePage() {
       <section className="max-w-5xl mx-auto px-4 sm:px-6 py-16">
         <div className="text-center mb-10">
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
-            What you get.
+            What every shop includes
           </h2>
           <p className="text-stone-600 max-w-2xl mx-auto">
             Built into every shop, no upgrade tier required.
@@ -324,8 +323,7 @@ export default async function WhySellOnGrainlinePage() {
             <BarChart size={24} className="text-[#2C1F1A] mb-3" />
             <h3 className="font-display font-semibold text-base text-neutral-900 mb-2">Real analytics</h3>
             <p className="text-sm text-neutral-600 leading-relaxed">
-              Views, clicks, favorites, conversion rate, profile visits, top listings, repeat-buyer rate. The data
-              you need to actually understand your shop.
+              Views, clicks, favorites, conversion rate, profile visits, top listings, repeat-buyer rate. 
             </p>
           </div>
           <div>
@@ -351,14 +349,14 @@ export default async function WhySellOnGrainlinePage() {
       <section className="bg-[#EFEAE0]/40 py-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-6">
-            Try it. The downside is zero.
+            Listing is free. Selling costs 5%.
           </h2>
           <p className="text-stone-700 leading-relaxed mb-3">
             Listing is free. The 5% fee only applies when a sale actually closes. If nothing sells, you pay
             nothing.
           </p>
           <p className="text-stone-700 leading-relaxed mb-3">
-            Run Grainline alongside your existing shops. Most successful makers use multiple channels. We&apos;re
+            Run Grainline alongside your existing shops. Many makers sell in more than one place. We&apos;re
             offering a second one, not asking you to abandon what works.
           </p>
           <p className="text-stone-700 leading-relaxed">
@@ -371,7 +369,7 @@ export default async function WhySellOnGrainlinePage() {
       <section className="bg-[#2C1F1A] text-white py-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-display font-bold mb-4">
-            Open your shop today.
+            Your bench, your prices, our 5%
           </h2>
           <p className="text-white/80 mb-8">
             Stripe Connect is the only verification step. After that you can list, customize your profile, and

@@ -49,10 +49,10 @@ test("LocalDate server render is a readable date without raw ISO or seconds", ()
   assert.match(dateTime, /dateTime="2026-10-13T00:45:12.000Z"/);
 
   const dateOnly = renderToString(React.createElement(LocalDate, { date: new Date(iso), dateOnly: true }));
-  assert.equal(text(dateOnly), "October 12, 2026");
+  assert.equal(text(dateOnly), "Oct 12, 2026");
 
   const noon = renderToString(React.createElement(LocalDate, { date: "2026-10-20T12:00:00.000Z", dateOnly: true }));
-  assert.equal(text(noon), "October 20, 2026");
+  assert.equal(text(noon), "Oct 20, 2026");
 
   assert.equal(renderToString(React.createElement(LocalDate, { date: "not a date" })), "");
 });

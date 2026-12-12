@@ -1,6 +1,7 @@
 // src/app/seller/[id]/page.tsx
 import { notFound, permanentRedirect } from "next/navigation";
 import Link from "next/link";
+import { avatarInitials } from "@/lib/avatarInitials";
 import { cache } from "react";
 import { Suspense } from "react";
 import type { Metadata } from "next";
@@ -380,7 +381,9 @@ async function SellerPublicContent({
 
       {/* ── Hero: banner + identity ─────────────────────────────────────── */}
       <section>
-        <div className="relative w-full aspect-[3/1] max-h-[28rem]">
+        {/* Without a banner, a short warm strip instead of a tall dark block
+            that reads as a broken image. */}
+        <div className={`relative w-full ${seller.bannerImageUrl ? "aspect-[3/1] max-h-[28rem]" : "h-28 sm:h-36"}`}>
           <div className="absolute inset-0 overflow-hidden">
             {/* Shown exactly as the maker cropped it (no drift or zoom). */}
             <MediaImage
@@ -388,7 +391,7 @@ async function SellerPublicContent({
               alt={`${seller.displayName} banner`}
               fetchPriority="high"
               className="w-full h-full object-cover"
-              fallbackClassName="w-full h-full bg-gradient-to-r from-neutral-800 to-neutral-600"
+              fallbackClassName="w-full h-full bg-gradient-to-br from-[#EFEAE0] via-[#E8E1D3] to-[#DDD3C1]"
             />
           </div>
           <div className="absolute bottom-0 left-4 sm:left-6 lg:left-[max(2rem,calc((100%-1536px)/2))] h-24 w-24 translate-y-1/2 overflow-hidden rounded-full bg-white ring-4 ring-[#F7F5F0] shadow-sm">
@@ -400,7 +403,9 @@ async function SellerPublicContent({
                 className="h-full w-full object-cover"
               />
             ) : (
-              <div className="h-full w-full bg-neutral-300" />
+              <div className="flex h-full w-full items-center justify-center bg-[#2C1F1A] text-2xl font-semibold text-[#FBF8F3]">
+                <span aria-hidden="true">{avatarInitials(seller.displayName, "M")}</span>
+              </div>
             )}
           </div>
         </div>
@@ -632,7 +637,8 @@ async function SellerPublicContent({
             <section>
               <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
                 <h2 className="text-xl sm:text-2xl font-display font-semibold">All Listings</h2>
-                {activePublicListingCount > 0 && (
+                {/* Only when some pieces aren't already shown below. */}
+                {activePublicListingCount > SELLER_PROFILE_LISTING_PREVIEW_SIZE && (
                   <Link
                     href={publicSellerShopPath(seller.id, seller.displayName)}
                     className="group inline-flex items-center gap-1 text-sm font-semibold text-neutral-800 underline-offset-4 hover:underline"

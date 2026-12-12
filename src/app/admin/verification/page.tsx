@@ -1,4 +1,5 @@
 // src/app/admin/verification/page.tsx
+import LocalDate from "@/components/LocalDate";
 import * as Sentry from "@sentry/nextjs";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
@@ -355,7 +356,7 @@ async function approveGuildMember(_prevState: unknown, formData: FormData): Prom
   await createNotification({
     userId: verification.sellerProfile.userId,
     type: "VERIFICATION_APPROVED",
-    title: "You are now a Guild Member!",
+    title: "You're a Guild Member",
     body: "Your Guild Member badge is now live on your profile",
     link: publicSellerPath(verification.sellerProfile.id, verification.sellerProfile.displayName),
     dedupScope: `guild-member-approve:${verificationId}`,
@@ -561,7 +562,7 @@ async function approveGuildMaster(_prevState: unknown, formData: FormData): Prom
   await createNotification({
     userId: verification.sellerProfile.userId,
     type: "VERIFICATION_APPROVED",
-    title: "You are now a Guild Master!",
+    title: "You're a Guild Master",
     body: "Your Guild Master badge is now live on your profile",
     link: publicSellerPath(verification.sellerProfile.id, verification.sellerProfile.displayName),
     dedupScope: `guild-master-approve:${verificationId}`,
@@ -1145,7 +1146,7 @@ export default async function AdminVerificationPage({
                       ))}
                     </div>
                     <p className="text-[10px] text-indigo-500 pt-1">
-                      Metrics calculated {m.calculatedAt.toLocaleDateString("en-US")} · {m.periodMonths}-month period · valid for {Math.round(SELLER_METRICS_MAX_AGE_MS / (24 * 60 * 60 * 1000))} days
+                      Metrics calculated <LocalDate date={m.calculatedAt} dateOnly /> · {m.periodMonths}-month period · valid for {Math.round(SELLER_METRICS_MAX_AGE_MS / (24 * 60 * 60 * 1000))} days
                     </p>
                   </div>
                 ) : (
@@ -1209,7 +1210,7 @@ export default async function AdminVerificationPage({
                   <a href={publicSellerPath(s.id, s.displayName)} className="font-medium text-sm underline-offset-4 hover:underline">{s.displayName}</a>
                   {s.guildMemberApprovedAt && (
                     <div className="text-xs text-neutral-500">
-                      Approved {new Date(s.guildMemberApprovedAt).toLocaleDateString("en-US")}
+                      Approved <LocalDate date={s.guildMemberApprovedAt} dateOnly />
                     </div>
                   )}
                 </div>
@@ -1258,7 +1259,7 @@ export default async function AdminVerificationPage({
                   <a href={publicSellerPath(s.id, s.displayName)} className="font-medium text-sm underline-offset-4 hover:underline">{s.displayName}</a>
                   {s.guildMasterApprovedAt && (
                     <div className="text-xs text-neutral-500">
-                      Approved {new Date(s.guildMasterApprovedAt).toLocaleDateString("en-US")}
+                      Approved <LocalDate date={s.guildMasterApprovedAt} dateOnly />
                     </div>
                   )}
                 </div>
@@ -1306,7 +1307,7 @@ export default async function AdminVerificationPage({
                   <a href={publicSellerPath(s.id, s.displayName)} className="font-medium text-sm underline-offset-4 hover:underline">{s.displayName}</a>
                   {s.guildMemberApprovedAt && (
                     <div className="text-xs text-neutral-500">
-                      Was approved {new Date(s.guildMemberApprovedAt).toLocaleDateString("en-US")}
+                      Was approved <LocalDate date={s.guildMemberApprovedAt} dateOnly />
                     </div>
                   )}
                 </div>

@@ -1,3 +1,4 @@
+import LocalDate from "@/components/LocalDate";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
 import { ReviewListingButtons } from "@/components/ReviewListingButtons";
@@ -83,10 +84,10 @@ export default async function AdminReviewPage() {
                     <img
                       src={thumb}
                       alt=""
-                      className="h-20 w-20 object-cover border border-neutral-200 shrink-0"
+                      className="h-28 w-28 rounded-lg object-cover border border-neutral-200 shrink-0"
                     />
                   ) : (
-                    <div className="h-20 w-20 bg-neutral-100 border border-neutral-200 shrink-0" />
+                    <div className="h-28 w-28 rounded-lg bg-neutral-100 border border-neutral-200 shrink-0" />
                   )}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start gap-2 flex-wrap">
@@ -106,8 +107,9 @@ export default async function AdminReviewPage() {
                     </div>
                     <div className="text-sm text-neutral-500 mt-0.5">
                       by <Link href={publicSellerPath(seller.id, seller.displayName)} className="underline-offset-4 hover:underline">{seller.displayName}</Link> ·{" "}
-                      {formatCurrencyCents(listing.priceCents, listing.currency)} ·{" "}
-                      {new Date(listing.createdAt).toLocaleDateString("en-US")}
+                      {formatCurrencyCents(listing.priceCents, listing.currency)} · created{" "}
+                      <LocalDate date={listing.createdAt} dateOnly /> · in review since{" "}
+                      <LocalDate date={listing.updatedAt} />
                     </div>
                     {listing.aiReviewFlags.length > 0 && (
                       <div className="mt-2">
@@ -144,6 +146,10 @@ export default async function AdminReviewPage() {
                       reviewedAt={listing.updatedAt.toISOString()}
                     />
                   )}
+                  <p className="w-full text-xs text-neutral-500 sm:order-last">
+                    Reject sends it back to the maker with your reason so they can fix it.
+                    {staff.role === "ADMIN" ? " Remove takes it down right away." : ""}
+                  </p>
                   <Link
                     href={`${publicListingPath(listing.id, listing.title)}?preview=admin`}
                     target="_blank"

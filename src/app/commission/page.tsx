@@ -1,4 +1,5 @@
 // src/app/commission/page.tsx
+import InitialsAvatar from "@/components/InitialsAvatar";
 import CommissionPostButton from "@/components/CommissionPostButton";
 import { prisma } from "@/lib/db";
 import { userClerkCommissionContext } from "@/lib/userIdentityAccess";
@@ -308,7 +309,7 @@ async function CommissionPageContent({
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={r.buyer.imageUrl} alt={buyerName} className="size-5 rounded-full object-cover" />
                       ) : (
-                        <span aria-hidden="true" className="size-5 rounded-full bg-neutral-200" />
+                        <InitialsAvatar name={buyerName} className="size-5 text-[9px]" />
                       )}
                       <span className="truncate">{buyerName} · {timeAgo(r.createdAt)}</span>
                       <span aria-hidden="true">·</span>

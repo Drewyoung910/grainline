@@ -525,8 +525,21 @@ export default async function NewListingPage({
         </div>
 
         <div>
+          <p className="block text-sm font-medium text-neutral-700 mb-1">Photos</p>
+          <PhotoManager max={10} />
+        </div>
+
+        <div>
+          <label htmlFor="listing-price" className="block text-sm font-medium text-neutral-700 mb-1">Price</label>
+          <div className="flex items-center rounded-md border border-neutral-200 bg-white focus-within:border-stone-400">
+            <span className="pl-3 text-sm text-neutral-500" aria-hidden="true">$</span>
+            <input id="listing-price" name="price" type="text" inputMode="decimal" pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"} required placeholder="0.00" className="w-full rounded-md border-0 bg-transparent px-2 py-2 text-sm focus-visible:shadow-none focus-visible:outline-none" />
+          </div>
+        </div>
+
+        <div>
           <label htmlFor="listing-description" className="block text-sm font-medium text-neutral-700 mb-1">
-            Description <span className="text-neutral-500 font-normal">(optional)</span>
+            Description
           </label>
           <CharCounter
             id="listing-description"
@@ -535,22 +548,7 @@ export default async function NewListingPage({
             rows={6}
             placeholder="Materials, dimensions, technique, the story behind it"
           />
-        </div>
-
-        <div>
-          <label htmlFor="listing-meta-description" className="block text-sm font-medium text-neutral-700 mb-1">
-            Meta description
-            <span className="text-neutral-500 ml-1 font-normal">
-              helps your listing rank in search results
-            </span>
-          </label>
-          <CharCounter
-            id="listing-meta-description"
-            name="metaDescription"
-            maxLength={160}
-            rows={2}
-            placeholder="Briefly describe your piece for Google search results (160 chars max)"
-          />
+          <p className="mt-1 text-xs text-neutral-500">Listings without a description are held for a manual review before they go live.</p>
         </div>
 
         <div>
@@ -583,18 +581,24 @@ export default async function NewListingPage({
         </fieldset>
 
         <div>
-          <label htmlFor="listing-price" className="block text-sm font-medium text-neutral-700 mb-1">Price (USD)</label>
-          <input id="listing-price" name="price" type="text" inputMode="decimal" pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"} required className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm" />
-        </div>
-
-        <div>
-          <p className="block text-sm mb-1">Photos</p>
-          <PhotoManager max={10} />
-        </div>
-
-        <div>
-          <p className="block text-sm mb-1">Tags</p>
+          <p className="block text-sm font-medium text-neutral-700 mb-1">Tags</p>
           <TagsInput />
+        </div>
+
+        <div>
+          <label htmlFor="listing-meta-description" className="block text-sm font-medium text-neutral-700 mb-1">
+            Search result description
+            <span className="text-neutral-500 ml-1 font-normal">
+              optional; the short text Google shows under your listing
+            </span>
+          </label>
+          <CharCounter
+            id="listing-meta-description"
+            name="metaDescription"
+            maxLength={160}
+            rows={2}
+            placeholder="Briefly describe your piece for Google search results (160 chars max)"
+          />
         </div>
 
         <ListingTypeVariantSection />

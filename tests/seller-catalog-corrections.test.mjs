@@ -70,9 +70,12 @@ test("local commission scope is capability-bound without making the homepage per
   const route = source("src/app/api/commission/route.ts");
 
   assert.match(form, /canPostLocal: boolean/u);
-  assert.match(form, /disabled=\{!canPostLocal\}/u);
-  assert.match(form, /Local requests require a saved location in your seller profile/u);
-  assert.match(form, /isNational: scope !== "local" \|\| !canPostLocal/u);
+  // Buyers without a seller location name a city instead of being sent to
+  // Shop settings (which would create a seller profile).
+  assert.match(form, /isNational: scope !== "local",/u);
+  assert.match(form, /scope === "local" && !canPostLocal\s*\?\s*\{ localCity: localCity\.trim\(\), localState \}/u);
+  assert.doesNotMatch(form, /Add one in Shop settings/u);
+  assert.match(route, /geocodePublicLocality\(city, state\)/u);
   assert.match(button, /<CommissionRequestForm\s+canPostLocal=\{canPostLocal\}/u);
   assert.equal((room.match(/<CommissionPostButton canPostLocal=\{canPostLocal\}/gu) ?? []).length, 2);
   assert.doesNotMatch(directPage, /"use client"/u);
@@ -81,7 +84,7 @@ test("local commission scope is capability-bound without making the homepage per
   assert.match(directForm, /<CommissionRequestForm\s+canPostLocal=\{canPostLocal\}/u);
   assert.match(home, /<Link\s+href="\/commission\/new"/u);
   assert.doesNotMatch(home, /CommissionPostButton/u);
-  assert.match(route, /if \(sellerLat == null \|\| sellerLng == null\)/u);
+  assert.match(route, /if \(sellerLat != null && sellerLng != null\)/u);
 });
 
 test("featured-listing slots prune stale rows and accept only public orderable listings", () => {

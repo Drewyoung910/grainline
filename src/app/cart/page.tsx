@@ -1978,6 +1978,28 @@ function CartPage() {
     0,
     checkoutSteps.findIndex((entry) => entry.key === step),
   );
+  // Finished steps are links back, using the same resets as each step's own
+  // Back button. Payment is excluded: leaving it must go through
+  // rollbackCheckoutSessionsToShipping, so its steps stay plain text.
+  const canRevisitStep = (target: (typeof checkoutSteps)[number]["key"]) =>
+    (step === "address" || step === "shipping")
+    && !creatingSession
+    && checkoutSteps.findIndex((entry) => entry.key === target) < currentStepIndex;
+  const revisitStep = (target: (typeof checkoutSteps)[number]["key"]) => {
+    if (!canRevisitStep(target)) return;
+    if (step === "shipping") {
+      checkoutAttemptRef.current += 1;
+      setSelectedRates({});
+      clearCartSessionStorage();
+    }
+    if (target === "review") {
+      setStep("review");
+      router.push("/cart", { scroll: false });
+    } else {
+      setStep("address");
+      router.push("/cart?step=address", { scroll: false });
+    }
+  };
 
   return (
     <main
@@ -2010,7 +2032,17 @@ function CartPage() {
                 : "text-neutral-600"
             }`}
           >
-            {entry.label}
+            {canRevisitStep(entry.key) ? (
+              <button
+                type="button"
+                onClick={() => revisitStep(entry.key)}
+                className="rounded-md px-1 underline-offset-4 hover:text-neutral-900 hover:underline"
+              >
+                {entry.label}
+              </button>
+            ) : (
+              entry.label
+            )}
           </li>
         ))}
       </ol>
@@ -2161,7 +2193,7 @@ function CartPage() {
               aria-busy={cartBusy || undefined}
               className="group inline-flex items-center justify-center gap-1 btn btn-primary mt-6 w-full sm:w-auto"
             >
-              Continue to shipping
+              Continue to address
               <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </button>
           )}
@@ -2170,7 +2202,7 @@ function CartPage() {
 
       {/* Step 2: Address */}
       {step === "address" && (
-        <div className="max-w-lg mx-auto py-6">
+        <div className="max-w-xl py-2">
           <h2 className="font-display text-2xl text-neutral-900 mb-6">
             Shipping address
           </h2>

@@ -574,10 +574,11 @@ Seven sections with a single `updateSellerProfile` server action for fields A–
 ## Tone & Copy (complete)
 
 - **Sellers → Makers** in all user-facing UI text (map subtitle, listing "Message maker", order pages, pickup coordination text — variable/API/URL names unchanged)
-- **Order status personality banners** — neutral card shown at top of both buyer (`/dashboard/orders/[id]`) and seller (`/dashboard/sales/[orderId]`) order detail pages:
-  - Buyer: "Your maker is preparing your piece" / "Your piece is on its way! 🚚" / "Delivered — enjoy your piece! 🎉" / "Ready for pickup!" / "Picked up — enjoy!"
-  - Seller: "New order — time to get crafting! 🪵" / "Shipped — nice work!" / "Delivered — another happy collector!" / "Ready for pickup!" / "Picked up — great work!"
-- **Empty states with personality** across: browse ("No pieces found…"), dashboard listings ("Your workshop is empty — list your first piece and start selling"), buyer orders ("No orders yet — find something you love in the browse page"), sales ("No orders yet — your first sale is right around the corner 🪵"), saved items ("Nothing saved yet — start hearting pieces you love while browsing"), messages ("No conversations yet — reach out to a maker about their work"), reviews ("No reviews yet — be the first to share your experience")
+- **Voice (2026-12-11, Drew):** clever and dry, not corporate and not cheerleading. Short lines, at most one joke, still useful, no exclamation marks, no slogan pairs ("Real wood. Real workshops."), no stacked puns. Witty is fine; AI-sounding is not.
+- **Order status banners** — neutral card at the top of buyer (`/dashboard/orders/[id]`) and seller (`/dashboard/sales/[orderId]`) order pages:
+  - Buyer: "It's in the workshop. Your maker is on it." / "On its way. It's the carrier's turn now." / "Delivered. Go see it in person." / "Ready for pickup. Message the maker to set a time." / "Picked up. It's officially yours."
+  - Seller: "New order. Someone's waiting on your handiwork." / "Shipped. It's the carrier's problem now." / "Delivered. It survived the trip." / "Ready for pickup. Over to the buyer." / "Picked up. It has left the workshop."
+- **Empty states** follow the same voice, for example "No orders yet. Every shop starts at zero." and "Nothing listed yet. An empty bench doesn't sell much."
 - **Custom 404** (`src/app/not-found.tsx`) — "Looks like this page got sanded down." with "Browse the Workshop" + "Go Home" buttons
 - **Custom error** (`src/app/error.tsx`) — `"use client"`, "Something splintered." with "Try again" (calls `reset`) + "Go Home" buttons
 - **`acceptingNewOrders` indicator** — amber pill "Not accepting new orders" / "Maker currently not accepting new orders" shown on browse cards (grid + list) and listing detail page when `seller.acceptingNewOrders === false`
@@ -914,7 +915,7 @@ Both routes protected by `Authorization: Bearer CRON_SECRET` header.
 
 ## Email System (complete)
 
-`src/lib/email.ts` — `render*Email` templates and `send*` helpers with a sharp-edged HTML template (off-white `#FAFAF8` background, no `border-radius` anywhere, dark `#1C1C1A` header bar with Grainline wordmark, warm gray `#3D3D3A` body text, footer with an unsubscribe link for optional mail or an email-preferences link for always-on mail). `RESEND_API_KEY` guard: logs a warning and skips send if env var is missing — never crashes the app.
+`src/lib/email.ts` — `render*Email` templates and `send*` helpers with one HTML template in the site's look (2026-12-11): cream `#F7F5F0` page, white rounded card, espresso `#2C1F1A` serif wordmark and headings (Georgia, since mail clients can't load Newsreader), espresso pill buttons with cream text, warm gray `#3D3D3A` body text, and a footer with an unsubscribe link for optional mail or an email-preferences link for always-on mail. `RESEND_API_KEY` guard: logs a warning and skips send if env var is missing — never crashes the app.
 Live email link generation must have an explicit `NEXT_PUBLIC_APP_URL`. `resolveEmailAppUrl()` only falls back to `http://localhost:3000` for non-production, non-sending local renders; if `RESEND_API_KEY` and `EMAIL_FROM` are configured or production is running, missing `NEXT_PUBLIC_APP_URL` is an error. External absolute links for checkout, Stripe Connect, admin email, case email, private-message email, review email, unsubscribe flows, and same-app post-mutation redirects must use `APP_BASE_URL` or `EMAIL_APP_URL`; do not reintroduce `https://thegrainline.com` as a hard-coded fallback or request-origin fallback in render or redirect paths.
 
 ### Email delivery

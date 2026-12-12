@@ -1,3 +1,4 @@
+import LocalDate from "@/components/LocalDate";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import AdminOrderActions from "./AdminOrderActions";
@@ -32,7 +33,7 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
 function PurgedBuyerData({ date }: { date: Date }) {
   return (
     <span className="text-neutral-500">
-      Buyer street/contact details purged on {date.toLocaleDateString("en-US")}.
+      Buyer street/contact details purged on <LocalDate date={date} dateOnly />.
     </span>
   );
 }

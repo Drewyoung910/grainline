@@ -6,12 +6,13 @@ import { usePathname } from "next/navigation";
 import { Show, useClerk, useUser } from "@clerk/nextjs";
 import * as React from "react";
 import MessageIconLink from "@/components/MessageIconLink";
+import { useSharedUnreadMessageCount } from "@/components/UnreadBadge";
 import IconHoverTip from "@/components/IconHoverTip";
 import SearchBar from "@/components/SearchBar";
 import SearchParamsListener from "@/components/SearchParamsListener";
 import NotificationBell from "@/components/NotificationBell";
 import UserAvatarMenu from "@/components/UserAvatarMenu";
-import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, CustomWork, BookOpen } from "@/components/icons";
+import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, CustomWork, BookOpen, Package, MapPin } from "@/components/icons";
 import { anonymousCartCount } from "@/lib/anonymousCart";
 import { subscribeCartUpdated } from "@/lib/cartEvents";
 import { avatarInitial } from "@/lib/avatarInitials";
@@ -511,7 +512,7 @@ export default function Header() {
   const iconButtonClass =
     "group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
   const mobileIconButtonClass =
-    "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
+    "relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
   const navLinkClass = (href: string) => {
     const current = pathname === href || pathname.startsWith(`${href}/`);
     return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[scale,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 motion-safe:active:scale-[0.97] ${
@@ -580,6 +581,10 @@ export default function Header() {
             </Link>
             <Link href="/commission" aria-current={navLinkCurrent("/commission")} className={navLinkClass("/commission")}>
               Commission Room
+            </Link>
+            {/* From xl up: at lg there isn't room beside the search box. */}
+            <Link href="/map" aria-current={navLinkCurrent("/map")} className={navLinkClass("/map").replace("relative inline-flex", "relative hidden xl:inline-flex")}>
+              Makers
             </Link>
           </div>
 
@@ -705,6 +710,7 @@ export default function Header() {
             className={mobileIconButtonClass}
           >
             <Menu size={24} />
+            <MobileMenuUnreadDot />
           </button>
         </div>
       </nav>
@@ -823,6 +829,15 @@ export default function Header() {
                   Commission Room
                 </Link>
 
+                <Link
+                  href="/map"
+                  className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
+                  onClick={() => closeDrawer()}
+                >
+                  <MapPin size={18} className={drawerIconText} />
+                  Makers near you
+                </Link>
+
                 <Show when="signed-in">
                   <div className={`px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider ${drawerSectionText}`}>
                     Your account
@@ -837,6 +852,15 @@ export default function Header() {
                     My Account
                   </Link>
 
+                  <Link
+                    href="/account/orders"
+                    className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
+                    onClick={() => closeDrawer()}
+                  >
+                    <Package size={18} className={drawerIconText} />
+                    Orders
+                  </Link>
+
                   {/* Messages — single Link wrapping icon + text */}
                   <Link
                     href="/messages"
@@ -845,6 +869,7 @@ export default function Header() {
                   >
                     <MessageCircle size={18} className={drawerIconText} />
                     Messages
+                    <MobileMenuUnreadCount />
                   </Link>
 
                   {/* Feed */}
@@ -918,7 +943,7 @@ export default function Header() {
               >
                 {/* Avatar + name row — display only */}
                 <div className="flex items-center gap-3 px-3 py-2">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-neutral-200 ring-1 ring-neutral-200">
+                  <div className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full ${(avatarImageUrl ?? imageUrl) ? "bg-neutral-200" : "bg-[#2C1F1A]"}`}>
                     {(avatarImageUrl ?? imageUrl) ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -927,7 +952,7 @@ export default function Header() {
                         className="h-full w-full object-cover"
                       />
                     ) : (
-                      <span className="text-sm font-medium text-neutral-600 select-none">
+                      <span className="text-sm font-semibold text-[#FBF8F3] select-none">
                         {avatarInitial(name, "A")}
                       </span>
                     )}
@@ -941,9 +966,9 @@ export default function Header() {
                   onClick={() => {
                     void handleSignOut();
                   }}
-                  className="flex min-h-[44px] w-full items-center rounded-md px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+                  className={`flex min-h-[44px] w-full items-center rounded-md px-3 py-2 text-sm text-neutral-700 ${drawerItemHover}`}
                 >
-                  Sign Out
+                  Sign out
                 </button>
               </div>
             </Show>
@@ -951,5 +976,28 @@ export default function Header() {
         </>
       )}
     </header>
+  );
+}
+
+// Phones have no envelope icon in the header, so unread messages show as a
+// dot on the menu button and a count on the menu's Messages row.
+function MobileMenuUnreadDot() {
+  const count = useSharedUnreadMessageCount();
+  if (!count) return null;
+  return (
+    <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-red-600 ring-2 ring-[#F7F5F0]">
+      <span className="sr-only">{`${count} unread message${count === 1 ? "" : "s"}`}</span>
+    </span>
+  );
+}
+
+function MobileMenuUnreadCount() {
+  const count = useSharedUnreadMessageCount();
+  if (!count) return null;
+  return (
+    <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-medium text-white">
+      <span className="sr-only">{count} unread</span>
+      <span aria-hidden="true">{count}</span>
+    </span>
   );
 }

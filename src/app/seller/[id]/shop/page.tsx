@@ -404,7 +404,7 @@ export default async function SellerShopPage({
             </div>
           ) : isOwner && !category ? (
             <div>
-              <p>{"Your workshop is empty. List your first piece and start selling."}</p>
+              <p>{"Nothing listed yet. An empty bench doesn't sell much."}</p>
               <Link href="/dashboard/listings/new" className="btn btn-primary btn-sm group mt-4 inline-flex items-center gap-1">
                 Create a listing
                 <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />

@@ -313,7 +313,7 @@ export default async function BuyerOrderDetailPage({
           <Badge>
             {suppressActiveFulfillment
               ? orderPaymentPresentationLabel(paymentState)
-              : fulfillmentStatusLabel(status)}
+              : fulfillmentStatusLabel(status, { audience: "buyer" })}
           </Badge>
         </div>
       </header>
@@ -322,14 +322,14 @@ export default async function BuyerOrderDetailPage({
         {suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
-          `${fulfillmentStatusLabel(status)}. This order has an open case.`
+          `${fulfillmentStatusLabel(status, { audience: "buyer" })}. This order has an open case.`
         ) : (
           <>
-            {status === "PENDING" && "Your maker is preparing your piece"}
-            {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> Your piece is on its way!</span>}
-            {status === "DELIVERED" && "Delivered. Enjoy your piece!"}
-            {status === "READY_FOR_PICKUP" && "Ready for pickup!"}
-            {status === "PICKED_UP" && "Picked up. Enjoy!"}
+            {status === "PENDING" && "It's in the workshop. Your maker is on it."}
+            {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> On its way. It&apos;s the carrier&apos;s turn now.</span>}
+            {status === "DELIVERED" && "Delivered. Go see it in person."}
+            {status === "READY_FOR_PICKUP" && "Ready for pickup. Message the maker to set a time."}
+            {status === "PICKED_UP" && "Picked up. It's officially yours."}
           </>
         )}
       </div>

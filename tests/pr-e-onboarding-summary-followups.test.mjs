@@ -13,7 +13,7 @@ describe("PR E onboarding summary follow-ups", () => {
     assert.match(wizard, /const stripeReady = chargesEnabled \|\| completed\.step3/);
     assert.match(wizard, /const canComplete = stripeReady && listingCount > 0/);
     // "Ready" also needs a delivery option buyers can choose at checkout.
-    assert.match(wizard, /canComplete && deliveryReady \? "Your shop is ready!" : "Finish your shop setup"/);
+    assert.match(wizard, /canComplete && deliveryReady \? "Your shop is ready" : "Finish your shop setup"/);
     assert.match(wizard, /add a flat rate, local pickup, or your ship-from address"/);
     assert.match(wizard, /Complete the remaining items below before opening your dashboard/);
   });

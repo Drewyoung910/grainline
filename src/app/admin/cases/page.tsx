@@ -1,4 +1,5 @@
 // src/app/admin/cases/page.tsx
+import LocalDate from "@/components/LocalDate";
 import Link from "next/link";
 import type { CaseStatus } from "@prisma/client";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
@@ -176,7 +177,7 @@ export default async function AdminCasesPage({
                       {c.messageCount}
                     </td>
                     <td className="px-4 py-3 text-xs text-neutral-500 whitespace-nowrap">
-                      {c.createdAt.toLocaleDateString("en-US")}
+                      <LocalDate date={c.createdAt} dateOnly />
                     </td>
                     <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                       <Link

@@ -32,11 +32,10 @@ export default async function WhyGrainlinePage() {
           Why Grainline
         </p>
         <h1 className="text-4xl sm:text-5xl lg:text-6xl font-display font-bold text-neutral-900 mb-6 leading-tight">
-          Real wood. Real workshops.<br />Real people.
+          Woodwork from the people who made it<br />Real people.
         </h1>
         <p className="text-lg sm:text-xl text-stone-600 leading-relaxed max-w-2xl mx-auto">
-          Grainline is built exclusively for handmade woodworking. Factory imports and resellers are prohibited
-          here. Just craftspeople and the pieces they build by hand.
+          Grainline only lists handmade woodworking. Factory imports and resale are against our rules, and listings that break them are taken down.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Link
@@ -62,8 +61,7 @@ export default async function WhyGrainlinePage() {
           </h2>
           <p className="text-stone-600 max-w-2xl mx-auto">
             On most marketplaces today, the same search for a handmade cutting board returns factory products,
-            relisted Amazon imports, and AI-generated photos of pieces that don&apos;t exist. On Grainline these are
-            against the rules, and listings that break them are removed when we find them.
+            relisted Amazon imports, and AI-generated photos of pieces that don&apos;t exist. On Grainline, all of these are against the ruless, and listings that break them are removed when we find them.
           </p>
         </div>
 
@@ -115,7 +113,7 @@ export default async function WhyGrainlinePage() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6">
           <div className="text-center mb-10">
             <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
-              How we keep it real.
+              How we keep the imports out
             </h2>
             <p className="text-stone-600 max-w-2xl mx-auto">
               What we check, and what happens if something goes wrong.
@@ -146,12 +144,11 @@ export default async function WhyGrainlinePage() {
             <div>
               <Hammer size={28} className="text-[#2C1F1A] mb-3" />
               <h3 className="font-display font-semibold text-lg text-neutral-900 mb-2">
-                Guild badges, earned not paid
+                Guild badges are earned, not bought
               </h3>
               <p className="text-sm text-neutral-600 leading-relaxed">
                 Established makers earn Guild Member status by hitting performance criteria. Top performers earn
-                Guild Master, which is re-evaluated monthly. You can&apos;t buy these badges. They have to be
-                earned and maintained.
+                Guild Master, which is re-evaluated monthly. Nobody can pay for one, and a maker keeps it only while they keep meeting the bar.
               </p>
             </div>
             <div>
@@ -173,10 +170,10 @@ export default async function WhyGrainlinePage() {
       <section className="max-w-5xl mx-auto px-4 sm:px-6 py-16">
         <div className="text-center mb-10">
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
-            Three badges that mean something.
+            Badges you can&apos;t buy
           </h2>
           <p className="text-stone-600 max-w-2xl mx-auto">
-            We don&apos;t hand these out. Each one means a maker has done specific, verifiable work.
+            Each badge has a clear rule behind it, listed below.
           </p>
         </div>
 
@@ -220,7 +217,7 @@ export default async function WhyGrainlinePage() {
             <p className="text-[11px] uppercase tracking-[0.16em] text-[#2C1F1A]/70 font-semibold mb-3">Established makers</p>
             <p className="text-sm text-neutral-600 leading-relaxed">
               5+ active listings, $250+ in completed sales, an account in good standing, and a manual review by
-              Grainline staff. A solid, working-shop signal.
+              Grainline staff. It tells you the shop is up and running.
             </p>
           </div>
           <div className="card-section p-6 text-center bg-white">
@@ -228,7 +225,7 @@ export default async function WhyGrainlinePage() {
               <GuildBadge level="GUILD_MASTER" size={48} />
             </div>
             <h3 className="font-display font-semibold text-lg text-neutral-900 mb-1">Guild Master</h3>
-            <p className="text-[11px] uppercase tracking-[0.16em] text-[#2C1F1A]/70 font-semibold mb-3">Top tier, monthly checked</p>
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[#2C1F1A]/70 font-semibold mb-3">Our top tier, checked every month</p>
             <p className="text-sm text-neutral-600 leading-relaxed">
               4.5+ star rating, 25+ reviews, 95%+ on-time shipping, 90%+ response rate, no open disputes, 180+
               day account age, $1,000+ in sales. Re-evaluated every month.
@@ -241,7 +238,7 @@ export default async function WhyGrainlinePage() {
       <section className="bg-[#EFEAE0]/40 py-16">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center">
           <p className="text-[11px] uppercase tracking-[0.16em] text-[#2C1F1A]/70 mb-3 font-semibold">
-            Made for people who care how a thing came to be.
+            For buyers who want to know who made it
           </p>
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
             Handmade work, with the maker behind it.
@@ -289,7 +286,7 @@ export default async function WhyGrainlinePage() {
             If something goes wrong, open a case.
           </h2>
           <p className="text-stone-600 max-w-2xl mx-auto">
-            Stripe handles the payment. Grainline handles the disputes.
+            Payments go through Stripe, and Grainline staff review disputes.
           </p>
         </div>
 
@@ -355,7 +352,7 @@ export default async function WhyGrainlinePage() {
       <section className="bg-[#2C1F1A] text-white py-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-display font-bold mb-4">
-            Buy from a real maker.
+            Find something with a maker&apos;s name on it
           </h2>
           <p className="text-white/80 mb-8">
             Browse handmade woodworking from independent craftspeople. Find a piece you love, or commission something

@@ -1,4 +1,5 @@
 // src/app/account/orders/page.tsx
+import { fulfillmentStatusLabel } from "@/lib/fulfillmentLabels";
 import Link from "next/link";
 import { RememberListUrl } from "@/components/ListBackLink";
 import { redirect } from "next/navigation";
@@ -81,15 +82,7 @@ export default async function AccountOrdersPage({
       }))}`;
 
   function formatStatus(status: string | null) {
-    if (!status) return "Processing";
-    switch (status) {
-      case "PENDING": return "Processing";
-      case "READY_FOR_PICKUP": return "Ready for Pickup";
-      case "PICKED_UP": return "Picked Up";
-      case "SHIPPED": return "Shipped";
-      case "DELIVERED": return "Delivered";
-      default: return status;
-    }
+    return fulfillmentStatusLabel(status, { audience: "buyer" });
   }
 
   function statusColor(status: string | null) {

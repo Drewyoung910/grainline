@@ -2,7 +2,7 @@ import type { Category } from "@prisma/client";
 
 export const CATEGORY_LABELS: Record<string, string> = {
   FURNITURE: "Furniture",
-  KITCHEN: "Kitchen & Dining",
+  KITCHEN: "Kitchen",
   DECOR: "Decor",
   TOOLS: "Home & Office",
   TOYS: "Toys",

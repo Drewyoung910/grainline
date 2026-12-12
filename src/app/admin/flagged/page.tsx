@@ -17,6 +17,11 @@ function fmtMoney(cents: number | null | undefined, currency = DEFAULT_CURRENCY)
   return formatCurrencyCents(cents, currency);
 }
 
+// Notes written by the payment code say "8335 cents"; staff read dollars.
+function readableReviewNote(note: string, currency?: string | null) {
+  return note.replace(/\b(\d{1,9}) cents\b/gu, (_match, cents: string) => fmtMoney(Number(cents), currency ?? undefined));
+}
+
 export default async function FlaggedOrdersPage({
   searchParams,
 }: {
@@ -60,9 +65,8 @@ export default async function FlaggedOrdersPage({
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Buyer</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Seller</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Total</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Quoted Ship</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Actual Ship</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Mismatch Note</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Shipping</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Reason</th>
                   <th scope="col" className="px-4 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -104,14 +108,16 @@ export default async function FlaggedOrdersPage({
                       <td className="px-4 py-3 text-right tabular-nums font-medium">
                         {fmtMoney(total, order.currency)}
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-neutral-500">
-                        {fmtMoney(order.quotedShippingAmountCents, order.currency)}
-                      </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         {fmtMoney(order.shippingAmountCents, order.currency)}
+                        {/* The quote matters only when it differs from what was charged. */}
+                        {order.quotedShippingAmountCents != null
+                          && order.quotedShippingAmountCents !== order.shippingAmountCents && (
+                          <div className="text-xs text-amber-700">quoted {fmtMoney(order.quotedShippingAmountCents, order.currency)}</div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-neutral-600 max-w-xs">
-                        <span className="line-clamp-2">{order.reviewNote ?? "—"}</span>
+                        <span className="line-clamp-2">{order.reviewNote ? readableReviewNote(order.reviewNote, order.currency) : "—"}</span>
                       </td>
                       <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                         <Link

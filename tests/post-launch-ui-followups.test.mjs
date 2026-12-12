@@ -124,10 +124,11 @@ describe("post-launch UI follow-ups", () => {
     assert.match(source("src/app/dashboard/blog/[id]/edit/page.tsx"), /revalidateBlogSearchCaches/);
   });
 
-  it("uses neutral primary CTAs in the onboarding wizard while keeping amber as an accent", () => {
+  it("uses the site's pill buttons and an espresso progress bar in the onboarding wizard", () => {
     const wizard = source("src/app/dashboard/onboarding/OnboardingWizard.tsx");
-    assert.match(wizard, /bg-\[#2C1F1A\]/);
-    assert.match(wizard, /h-full bg-amber-500/);
+    assert.match(wizard, /btn btn-primary/);
+    assert.match(wizard, /h-full bg-\[#2C1F1A\]/);
+    assert.doesNotMatch(wizard, /bg-\[#635bff\]/);
     assert.doesNotMatch(wizard, /bg-amber-500 hover:bg-amber-600/);
   });
 
@@ -751,7 +752,7 @@ describe("post-launch UI follow-ups", () => {
     }
     assert.match(header, /inner span is the 40×40 visible hover circle/);
     assert.match(bell, /"border-b border-\[#2C1F1A\]\/\[0\.08\]"/);
-    assert.match(bell, /notificationUnreadClass[\s\S]*"bg-\[#EFEAE0\]\/50"/);
+    assert.doesNotMatch(bell, /notificationUnreadClass/);
     assert.doesNotMatch(bell, /!n\.read \? "bg-amber-50" : ""/);
   });
 

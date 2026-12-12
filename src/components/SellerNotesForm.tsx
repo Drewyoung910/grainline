@@ -127,7 +127,7 @@ export default function SellerNotesForm({
           </button>
         )}
         {saved && (
-          <span className="text-sm text-green-600 font-medium">Saved!</span>
+          <span className="text-sm text-green-600 font-medium">Saved</span>
         )}
         {error && (
           <span className="text-sm text-red-600">{error}</span>

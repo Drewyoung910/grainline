@@ -17,8 +17,10 @@ describe("onboarding-incomplete dashboard access", () => {
     assert.match(dashboard, /forceSetupBanner = params\.setup === "required"/);
     assert.match(dashboard, /Finish setup to start selling/);
     assert.match(dashboard, /Continue setup[\s\S]*<ChevronRight size=\{14\}/);
-    assert.match(dashboard, /Connect Stripe Payouts[\s\S]*<ChevronRight size=\{14\}/);
-    assert.match(dashboard, /!chargesEnabled && onboardingComplete/);
+    assert.match(dashboard, /Connect payouts[\s\S]*<ChevronRight size=\{14\}/);
+    // After setup, missing payouts show once, as an attention row.
+    assert.doesNotMatch(dashboard, /Your listings are not visible to buyers yet/);
+    assert.match(dashboard, /chargesEnabled: !onboardingComplete && !chargesEnabled \? null : chargesEnabled/);
   });
 
   it("does not add onboarding redirects to read and draft dashboard surfaces", () => {

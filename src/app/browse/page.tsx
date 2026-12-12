@@ -24,6 +24,7 @@ import RecentlyViewed from "@/components/RecentlyViewed";
 import GuildBadge from "@/components/GuildBadge";
 import ListingCard from "@/components/ListingCard";
 import { publicListingWhere } from "@/lib/listingVisibility";
+import { formatCityState } from "@/lib/locationDisplay";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
@@ -799,7 +800,7 @@ async function BrowseByCity() {
                 href={`/browse/${major.slug}`}
                 className="text-sm font-medium text-neutral-900 hover:underline"
               >
-                {major.name}, {major.state}
+                {formatCityState(major.name, major.state)}
               </Link>
               {subs.length > 0 && (
                 <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1">

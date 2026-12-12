@@ -345,8 +345,8 @@ describe("workspace sidebar", async () => {
   it("names the Guild row by the seller's state", () => {
     assert.equal(guildNavLabel({ guildLevel: "GUILD_MASTER" }), "Guild Master");
     assert.equal(guildNavLabel({ guildLevel: "GUILD_MEMBER" }), "Guild Member");
-    assert.equal(guildNavLabel({ guildLevel: "NONE", verificationStatus: "PENDING" }), "Guild Badge Pending");
-    assert.equal(guildNavLabel({ guildLevel: "NONE" }), "Apply for Guild Badge");
+    assert.equal(guildNavLabel({ guildLevel: "NONE", verificationStatus: "PENDING" }), "Guild verification");
+    assert.equal(guildNavLabel({ guildLevel: "NONE" }), "Guild verification");
   });
 
   it("carries badge counts and leaves zero or unknown blank", () => {
@@ -448,20 +448,20 @@ describe("buyer order progress", async () => {
   const states = (input) => orderProgressSteps(input).map((step) => `${step.label}:${step.state}`);
 
   it("follows a shipped order", () => {
-    assert.deepEqual(states({ fulfillmentStatus: "PENDING" }), ["Ordered:done", "Being made:current", "Shipped:upcoming", "Delivered:upcoming"]);
-    assert.deepEqual(states({ fulfillmentStatus: "SHIPPED" }), ["Ordered:done", "Being made:done", "Shipped:current", "Delivered:upcoming"]);
-    assert.deepEqual(states({ fulfillmentStatus: "DELIVERED" }), ["Ordered:done", "Being made:done", "Shipped:done", "Delivered:current"]);
+    assert.deepEqual(states({ fulfillmentStatus: "PENDING" }), ["Ordered:done", "Preparing:current", "Shipped:upcoming", "Delivered:upcoming"]);
+    assert.deepEqual(states({ fulfillmentStatus: "SHIPPED" }), ["Ordered:done", "Preparing:done", "Shipped:current", "Delivered:upcoming"]);
+    assert.deepEqual(states({ fulfillmentStatus: "DELIVERED" }), ["Ordered:done", "Preparing:done", "Shipped:done", "Delivered:current"]);
   });
 
   it("uses pickup wording for pickup orders, even before they are ready", () => {
     assert.equal(orderIsPickup({ shippingTitle: "Local Pickup (Free)", fulfillmentStatus: "PENDING" }), true);
-    assert.deepEqual(states({ fulfillmentStatus: "READY_FOR_PICKUP" }), ["Ordered:done", "Being made:done", "Ready for pickup:current", "Picked up:upcoming"]);
+    assert.deepEqual(states({ fulfillmentStatus: "READY_FOR_PICKUP" }), ["Ordered:done", "Preparing:done", "Ready for pickup:current", "Picked up:upcoming"]);
     assert.equal(orderIsPickup({ shippingTitle: "UPS Ground", fulfillmentStatus: "PENDING" }), false);
   });
 
   it("treats a missing or unknown status as still being made", () => {
-    assert.equal(states({})[1], "Being made:current");
-    assert.equal(states({ fulfillmentStatus: "SOMETHING_NEW" })[1], "Being made:current");
+    assert.equal(states({})[1], "Preparing:current");
+    assert.equal(states({ fulfillmentStatus: "SOMETHING_NEW" })[1], "Preparing:current");
   });
 
   it("fills the line to the current step", () => {

@@ -2,6 +2,8 @@
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import AllSellersMap from "@/components/AllSellersMap";
+import { publicSellerPath } from "@/lib/publicPaths";
+import MapNearMeButton from "@/components/MapNearMeButton";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import type { Metadata } from "next";
@@ -35,6 +37,8 @@ type Point = {
 };
 
 const MAP_SELLER_POINT_LIMIT = 500;
+
+const MAP_MAKER_LIST_LIMIT = 60;
 
 export default async function AllSellersMapPage({
   searchParams,
@@ -90,13 +94,14 @@ export default async function AllSellersMapPage({
 
   return (
     <main className="max-w-[1600px] mx-auto px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-      <header className="flex items-end justify-between">
+      <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold font-display">Makers near you</h1>
           <p className="text-sm text-neutral-500 mt-1">
             Showing {points.length} maker{points.length === 1 ? "" : "s"}.
           </p>
         </div>
+        <MapNearMeButton />
       </header>
 
       <section className="rounded-lg border border-stone-200/60 overflow-hidden">
@@ -107,6 +112,33 @@ export default async function AllSellersMapPage({
           initialZoom={initialZoom}
         />
       </section>
+
+      {/* The same makers as a list, for anyone who'd rather read than pan. */}
+      {points.length > 0 && (
+        <section className="border-t border-neutral-100 pt-6">
+          <h2 className="text-sm font-semibold text-neutral-700 mb-4">Makers on the map</h2>
+          <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
+            {[...points]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .slice(0, MAP_MAKER_LIST_LIMIT)
+              .map((point) => (
+                <li key={point.id} className="min-w-0 text-sm">
+                  <Link href={publicSellerPath(point.id, point.name)} className="font-medium text-neutral-800 underline-offset-4 hover:underline">
+                    {point.name}
+                  </Link>
+                  {formatCityState(point.city, point.state) && (
+                    <span className="text-neutral-500"> · {formatCityState(point.city, point.state)}</span>
+                  )}
+                </li>
+              ))}
+          </ul>
+          {points.length > MAP_MAKER_LIST_LIMIT && (
+            <p className="mt-3 text-xs text-neutral-500">
+              And {points.length - MAP_MAKER_LIST_LIMIT} more. Zoom the map or pick a city below.
+            </p>
+          )}
+        </section>
+      )}
 
       {majorMetros.length > 0 && (
         <section className="border-t border-neutral-100 pt-6">

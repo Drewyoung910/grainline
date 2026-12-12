@@ -4,6 +4,7 @@
 //   /commission/[id]        — e.g. /commission/cmabc123   (commission detail page)
 // isMetroSlug() distinguishes the two cases.
 
+import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userClerkCommissionContext, userIdByClerkId } from "@/lib/userIdentityAccess";
 import { notFound } from "next/navigation";
@@ -396,13 +397,25 @@ async function CommissionDetailPage({ id }: { id: string }) {
             initialInterested={request.alreadyInterested}
           />
         )}
+        {/* Only makers can respond. Visitors get a maker sign-in and, as
+            buyers, a way to post their own request. */}
         {!userId && !readOnly && (
-          <Link
-            href={`/sign-in?redirect_url=/commission/${id}`}
-            rel="nofollow"
-            className="btn btn-primary"
-          >
-            Sign in to Express Interest
+          <div className="flex flex-col items-start gap-2 sm:items-end">
+            <Link
+              href={`/sign-in?redirect_url=/commission/${id}`}
+              rel="nofollow"
+              className="btn btn-primary"
+            >
+              Are you a maker? Sign in to respond
+            </Link>
+            <Link href="/commission/new" rel="nofollow" className="text-sm text-neutral-600 underline-offset-4 hover:text-neutral-900 hover:underline">
+              Want something made? Post your own request
+            </Link>
+          </div>
+        )}
+        {userId && !sellerProfileId && !isOwner && !readOnly && (
+          <Link href="/commission/new" className="btn btn-secondary">
+            Post your own request
           </Link>
         )}
       </div>
@@ -420,6 +433,11 @@ async function CommissionDetailPage({ id }: { id: string }) {
           </span>
         )}
         {request.timeline && <span>Timeline: {request.timeline}</span>}
+        <span>
+          {request.isNational
+            ? "Open to makers anywhere"
+            : `Prefers a nearby maker${formatCityState(request.buyerSellerCity, request.buyerSellerState) ? ` (${formatCityState(request.buyerSellerCity, request.buyerSellerState)})` : ""}`}
+        </span>
         <span>Posted {timeAgo(request.createdAt)}</span>
         <span>{interestedCount} maker{interestedCount !== 1 ? "s" : ""} interested</span>
       </div>
@@ -443,7 +461,7 @@ async function CommissionDetailPage({ id }: { id: string }) {
             // eslint-disable-next-line @next/next/no-img-element
             <img src={request.buyerImageUrl} alt={buyerName} className="w-8 h-8 rounded-full object-cover" />
           ) : (
-            <div className="w-8 h-8 rounded-full bg-neutral-200" />
+            <InitialsAvatar name={buyerName} className="h-8 w-8 text-xs" />
           )}
           <span className="text-sm text-neutral-700">{buyerName}</span>
         </div>
@@ -485,7 +503,7 @@ async function CommissionDetailPage({ id }: { id: string }) {
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={avatar} alt="" className="w-6 h-6 rounded-full object-cover" />
                     ) : (
-                      <div className="w-6 h-6 rounded-full bg-neutral-200" />
+                      <InitialsAvatar name={sp.displayName} className="h-6 w-6 text-[10px]" />
                     )}
                     <span className="text-sm text-neutral-800">{sp.displayName}</span>
                   </Link>

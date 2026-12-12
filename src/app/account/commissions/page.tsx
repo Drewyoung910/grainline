@@ -1,4 +1,5 @@
 // src/app/account/commissions/page.tsx
+import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import { auth } from "@clerk/nextjs/server";
@@ -136,7 +137,7 @@ export default async function MyCommissionsPage() {
                           className="h-6 w-6 rounded-full object-cover ring-1 ring-neutral-200 shadow-sm"
                         />
                       ) : (
-                        <div key={interest.id} className="h-6 w-6 rounded-full bg-neutral-200 ring-1 ring-neutral-200 shadow-sm" />
+                        <span key={interest.id} className="rounded-full ring-1 ring-[#F7F5F0]"><InitialsAvatar name={sp?.displayName} className="h-6 w-6 text-[10px]" /></span>
                       );
                     })}
                   </div>

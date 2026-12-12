@@ -51,9 +51,11 @@ function typeIcon(type: NotificationType) {
     case "CUSTOM_ORDER_REQUEST":
     case "CUSTOM_ORDER_LINK":
       return { Icon: CustomWork, color: "text-amber-700" };
-    case "CASE_OPENED":
+    // Good news shouldn't wear a warning sign.
     case "CASE_RESOLVED":
     case "REFUND_ISSUED":
+      return { Icon: CheckCircle, color: "text-green-700" };
+    case "CASE_OPENED":
     case "ACCOUNT_WARNING":
     case "LISTING_FLAGGED_BY_USER":
     case "PAYMENT_DISPUTE":
@@ -132,14 +134,20 @@ export default async function NotificationsPage({
             const path = safeNotificationPath(n.link);
             const rowContent = (
               <>
-                {!n.read && (
-                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+                {/* Unread: espresso dot and bold title. Read rows step back
+                    (muted text) rather than the unread ones getting a tint
+                    that made read rows look brighter. */}
+                {!n.read ? (
+                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#2C1F1A]">
+                    <span className="sr-only">Unread</span>
+                  </span>
+                ) : (
+                  <span className="mt-1.5 h-2 w-2 shrink-0" />
                 )}
-                {n.read && <span className="mt-1.5 h-2 w-2 shrink-0" />}
-                <Icon size={18} className={`mt-0.5 shrink-0 ${color}`} />
+                <Icon size={18} className={`mt-0.5 shrink-0 ${n.read ? "opacity-60 " : ""}${color}`} />
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium leading-tight">{n.title}</p>
-                  <p className="text-sm text-neutral-600 mt-0.5">{n.body}</p>
+                  <p className={`text-sm leading-tight ${n.read ? "font-normal text-neutral-600" : "font-semibold text-neutral-900"}`}>{n.title}</p>
+                  <p className={`text-sm mt-0.5 ${n.read ? "text-neutral-500" : "text-neutral-700"}`}>{n.body}</p>
                   <p className="text-xs text-neutral-500 mt-1">
                     <LocalDate date={n.createdAt} />
                   </p>
@@ -150,7 +158,7 @@ export default async function NotificationsPage({
             return (
               <li
                 key={n.id}
-                className={!n.read ? "bg-[#EFEAE0]/50" : "bg-white"}
+                className="bg-white"
               >
                 {path ? (
                   <NotificationPageLink

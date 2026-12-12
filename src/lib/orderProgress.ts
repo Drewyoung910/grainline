@@ -1,8 +1,8 @@
 // The four-step progress line on the buyer's My account overview.
 export type OrderProgressStep = Readonly<{ label: string; state: "done" | "current" | "upcoming" }>;
 
-const SHIPPING_STEPS = ["Ordered", "Being made", "Shipped", "Delivered"] as const;
-const PICKUP_STEPS = ["Ordered", "Being made", "Ready for pickup", "Picked up"] as const;
+const SHIPPING_STEPS = ["Ordered", "Preparing", "Shipped", "Delivered"] as const;
+const PICKUP_STEPS = ["Ordered", "Preparing", "Ready for pickup", "Picked up"] as const;
 
 const STATUS_INDEX: Record<string, number> = {
   PENDING: 1,

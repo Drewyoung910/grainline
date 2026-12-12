@@ -220,7 +220,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       key: "first-listing",
       icon: "tag",
       title: "List your first piece",
-      detail: "Your workshop is empty. Add a listing to start selling",
+      detail: "Nothing listed yet. An empty bench doesn't sell much",
       href: "/dashboard/listings/new",
     });
   }

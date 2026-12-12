@@ -42,7 +42,7 @@ describe("names with an ampersand or apostrophe", () => {
     );
     assert.equal(
       email.renderWelcomeSellerEmail({ seller: { email: "a@example.com" } }).subject,
-      "Welcome to Grainline - let's set up your shop!",
+      "Welcome to Grainline - let's set up your shop",
     );
   });
 

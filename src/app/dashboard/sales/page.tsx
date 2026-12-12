@@ -52,7 +52,7 @@ function StatusBadge({ status }: { status: FulfillmentStatus }) {
   };
   return (
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${styles[status]}`}>
-      {fulfillmentStatusLabel(status)}
+      {fulfillmentStatusLabel(status, { audience: "seller" })}
     </span>
   );
 }
@@ -173,7 +173,7 @@ async function SalesContent({
       <WorkspacePageHeader title="Orders" description="Orders containing your listings." />
 
       {total === 0 ? (
-        <div className="card-section p-8 text-neutral-600">No orders yet. Your first sale is right around the corner.</div>
+        <div className="card-section p-8 text-neutral-600">No orders yet. Every shop starts at zero.</div>
       ) : (
         <>
           <ul className="space-y-4">
@@ -223,7 +223,8 @@ async function SalesContent({
                       </div>
                       <div className="text-neutral-500">
                         <LocalDate date={o.createdAt} />
-                        {` · ${orderPaymentPresentationLabel(paymentState)}`}
+                        {/* The badge already says Fully refunded; don't repeat it. */}
+                        {!suppressActiveFulfillment && ` · ${orderPaymentPresentationLabel(paymentState)}`}
                       </div>
                       <div className="text-xs text-neutral-500">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}

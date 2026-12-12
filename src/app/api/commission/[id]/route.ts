@@ -137,7 +137,7 @@ export async function PATCH(
             type: "COMMISSION_INTEREST",
             title: isFulfilled ? "Commission request fulfilled" : "Commission request closed",
             body: isFulfilled
-              ? `The request "${transition.title}" has been fulfilled. Thanks for your interest!`
+              ? `The request "${transition.title}" has been fulfilled. Thanks for raising your hand.`
               : `The request "${transition.title}" has been closed by the buyer.`,
             link: isFulfilled ? `/commission/${id}` : `/commission`,
             dedupScope: id,

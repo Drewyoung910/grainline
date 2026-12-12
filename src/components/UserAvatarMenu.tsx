@@ -262,7 +262,7 @@ export default function UserAvatarMenu({
               }}
               className={`flex w-full items-center rounded-xl px-3 py-2.5 text-sm text-neutral-800 ${accountItemHoverClass}`}
             >
-              Sign Out
+              Sign out
             </button>
           </div>
         </div>

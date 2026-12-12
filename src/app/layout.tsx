@@ -183,7 +183,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               {/* Bottom bar — copyright + trust note */}
               <div className="border-t border-stone-300/60 pt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-neutral-500">
                 <p>&copy; {new Date().getFullYear()} Grainline LLC. All rights reserved.</p>
-                <p>Made by hand. Chosen with care. Kept for years.</p>
+                <p>Woodwork with a maker&apos;s name on it.</p>
               </div>
             </div>
           </footer>

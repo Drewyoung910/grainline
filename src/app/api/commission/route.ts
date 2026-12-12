@@ -1,4 +1,5 @@
 // src/app/api/commission/route.ts
+import { geocodePublicLocality } from "@/lib/reverse-geocode";
 import { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
@@ -58,6 +59,10 @@ const CommissionCreateSchema = z.object({
     { message: "Invalid image URL" }
   )).max(3).optional(),
   isNational: z.boolean().optional(),
+  // Buyers without a seller profile say where they are instead. Only a city
+  // and state, geocoded to the town's center, then blurred like any location.
+  localCity: z.string().max(80).optional().nullable(),
+  localState: z.string().max(40).optional().nullable(),
 });
 const COMMISSION_CREATE_BODY_MAX_BYTES = 24 * 1024;
 
@@ -135,7 +140,7 @@ export async function POST(req: NextRequest) {
     }
     throw e;
   }
-  const { title, description, category, budgetMin, budgetMax, timeline, referenceImageUrls, isNational } = parsed;
+  const { title, description, category, budgetMin, budgetMax, timeline, referenceImageUrls, isNational, localCity, localState } = parsed;
 
   if (containsSlur([title, description, timeline].join("\n"))) {
     return privateJson({ error: SHOP_TEXT_SLUR_MESSAGE }, { status: HTTP_STATUS.BAD_REQUEST });
@@ -178,14 +183,28 @@ export async function POST(req: NextRequest) {
   if (wantsLocal) {
     const sellerLat = me.sellerProfile?.lat;
     const sellerLng = me.sellerProfile?.lng;
-    if (sellerLat == null || sellerLng == null) {
-      return privateJson(
-        { error: "Please set your location in your seller profile before posting a local request" },
-        { status: HTTP_STATUS.BAD_REQUEST }
-      );
+    if (sellerLat != null && sellerLng != null) {
+      metroSourceLat = Number(sellerLat);
+      metroSourceLng = Number(sellerLng);
+    } else {
+      const city = sanitizeText(localCity?.trim() ?? "");
+      const state = localState?.trim() ?? "";
+      if (!city || !state) {
+        return privateJson(
+          { error: "Add your city and state so nearby makers can find this request." },
+          { status: HTTP_STATUS.BAD_REQUEST },
+        );
+      }
+      const place = await geocodePublicLocality(city, state);
+      if (!place) {
+        return privateJson(
+          { error: "We couldn't find that city. Check the spelling, or post it to all makers." },
+          { status: HTTP_STATUS.BAD_REQUEST },
+        );
+      }
+      metroSourceLat = place.latitude;
+      metroSourceLng = place.longitude;
     }
-    metroSourceLat = Number(sellerLat);
-    metroSourceLng = Number(sellerLng);
     if (!isSupportedLocationPoint(metroSourceLat, metroSourceLng)) {
       return privateJson(
         { error: "Please update your seller profile with a valid location before posting a local request" },

@@ -1,4 +1,5 @@
 // src/app/listing/[id]/page.tsx
+import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import Link from "next/link";
@@ -34,7 +35,6 @@ import { canViewListingDetail, isPublicListingDetail } from "@/lib/listingVisibi
 import { extractRouteId, publicListingPath, publicSellerPath, publicTagPath, routeSegmentWithSlug } from "@/lib/publicPaths";
 import { truncateText } from "@/lib/sanitize";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
-import { avatarInitials } from "@/lib/avatarInitials";
 import { publicReviewerName } from "@/lib/reviewAuthorPrivacy";
 import { DEFAULT_CURRENCY, formatCurrencyCents, formatCurrencyMinorUnitAmount } from "@/lib/money";
 import { ADMIN_PIN_COOKIE_NAME, verifyAdminPinCookieValue } from "@/lib/adminPin";
@@ -360,7 +360,6 @@ export default async function ListingPage({
 
   const sellerUserId = listing.seller.userId;
 
-  const initials = avatarInitials(sellerName, "S");
 
   const cityState = formatCityState(listing.seller.city, listing.seller.state);
   const shipsFromMetro = listing.cityMetro ?? listing.metro;
@@ -652,9 +651,7 @@ export default async function ListingPage({
                     className="h-14 w-14 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="h-14 w-14 rounded-full bg-neutral-200 flex items-center justify-center">
-                    <span className="text-sm font-medium text-neutral-700">{initials}</span>
-                  </div>
+                  <InitialsAvatar name={sellerName} className="h-14 w-14 text-sm" />
                 )}
               </Link>
               <div className="min-w-0 flex-1">
@@ -677,7 +674,7 @@ export default async function ListingPage({
                   <div className="flex items-center gap-1.5 mt-1">
                     <StarDisplay value={sellerStars.quarter} />
                     <span className="text-xs text-neutral-600">
-                      {sellerStars.display.toFixed(1)} ({sellerReviewCount})
+                      {sellerStars.display.toFixed(1)} · {sellerReviewCount === 1 ? "1 shop review" : `${sellerReviewCount} shop reviews`}
                     </span>
                   </div>
                 )}

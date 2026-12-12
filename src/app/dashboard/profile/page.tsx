@@ -7,6 +7,7 @@ import Link from "next/link";
 import { ensureSeller } from "@/lib/ensureSeller";
 import ProfileBannerUploader from "@/components/ProfileBannerUploader";
 import ProfileAvatarUploader from "@/components/ProfileAvatarUploader";
+import InitialsAvatar from "@/components/InitialsAvatar";
 import ProfileWorkshopUploader from "@/components/ProfileWorkshopUploader";
 import GalleryUploader from "@/components/GalleryUploader";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
@@ -500,17 +501,20 @@ export default async function ProfilePage({
                 <RemoveAvatarButton action={removeSellerAvatar} />
               </div>
             )}
+            {/* The account photo matters only while there's no shop photo. */}
+            {!fullSeller.avatarImageUrl && (
             <div className="mt-3 flex items-center gap-3">
               {me.imageUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={me.imageUrl} alt="Manage Account photo" className="h-10 w-10 rounded-full object-cover border border-neutral-200" />
               ) : (
-                <div className="h-10 w-10 rounded-full bg-neutral-200 border border-neutral-200 shrink-0" />
+                <InitialsAvatar name={fullSeller.displayName} className="h-10 w-10 text-xs" />
               )}
               <p className="text-xs text-neutral-500">
-                <span className="font-medium">Current photo from Manage Account</span>, used as a fallback if no custom photo is uploaded above.
+                <span className="font-medium">Your account photo</span> shows until you upload a shop photo above.
               </p>
             </div>
+            )}
           </div>
 
           <div>
@@ -787,7 +791,9 @@ export default async function ProfilePage({
           </div>
         </section>
 
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#2C1F1A]/10 bg-[#F7F5F0]/95 px-4 py-3 shadow-[0_-10px_24px_-20px_rgba(44,31,26,0.7)] backdrop-blur-md [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:static sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:shadow-none sm:backdrop-blur-none">
+        {/* Pinned on every size, so a long page never hides the only Save. */}
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#2C1F1A]/10 bg-[#F7F5F0]/95 px-4 py-3 shadow-[0_-10px_24px_-20px_rgba(44,31,26,0.7)] backdrop-blur-md [padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))] sm:sticky sm:bottom-4 sm:flex sm:items-center sm:justify-between sm:gap-4 sm:rounded-2xl sm:border sm:px-4">
+          <p className="hidden text-sm text-neutral-600 sm:block">Changes above save when you press Save profile.</p>
           <button
             type="submit"
             className={`${primaryButtonClass} w-full sm:w-auto`}

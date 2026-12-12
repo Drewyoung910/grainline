@@ -1,7 +1,9 @@
 // src/app/blog/page.tsx
+import InitialsAvatar from "@/components/InitialsAvatar";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import Link from "next/link";
+import LocalDate from "@/components/LocalDate";
 import SegmentedControl from "@/components/SegmentedControl";
 import type { Metadata } from "next";
 import { BLOG_TYPE_LABELS, BLOG_TYPE_COLORS } from "@/lib/blog";
@@ -416,7 +418,10 @@ async function BlogIndexPageContent({
         <>
           {/* Featured post (only on first page, no search, no tag filter) */}
           {featured && (
-            <div className="mb-10 md:flex md:items-center md:gap-8">
+            <div className={`mb-10 md:flex md:items-center md:gap-8 ${featured.coverImageUrl ? "" : "card-section p-6 sm:p-8"}`}>
+              {/* Without a cover, the story stands on its own instead of
+                  beside an empty coloured box. */}
+              {featured.coverImageUrl ? (
               <div className="photo-save-surface group/photo relative aspect-[16/9] overflow-hidden rounded-xl bg-neutral-100 md:w-1/2">
                 <Link href={`/blog/${featured.slug}`} aria-label={featured.title} className="block h-full w-full">
                   <MediaImage
@@ -430,7 +435,8 @@ async function BlogIndexPageContent({
                   <SaveBlogButton slug={featured.slug} initialSaved={savedSet.has(featured.id)} />
                 </div>
               </div>
-              <Link href={`/blog/${featured.slug}`} className="group flex flex-col justify-center space-y-3 pt-4 md:w-1/2 md:pt-0">
+              ) : null}
+              <Link href={`/blog/${featured.slug}`} className={`group flex flex-col justify-center space-y-3 ${featured.coverImageUrl ? "pt-4 md:w-1/2 md:pt-0" : "w-full"}`}>
                   <div className="flex items-center gap-2">
                     <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-xs font-semibold">
                       Featured
@@ -442,7 +448,7 @@ async function BlogIndexPageContent({
                       <span className="text-xs text-neutral-500">{featured.readingTimeMinutes} min read</span>
                     )}
                   </div>
-                  <h2 className="text-2xl font-bold text-neutral-900 group-hover:underline underline-offset-2">
+                  <h2 className="font-display text-2xl font-semibold text-neutral-900 group-hover:underline underline-offset-2 sm:text-3xl">
                     {featured.title}
                   </h2>
                   {featured.excerpt && (
@@ -457,7 +463,7 @@ async function BlogIndexPageContent({
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={avatar} alt={name} className="h-6 w-6 rounded-full object-cover" />
                           ) : (
-                            <div className="h-6 w-6 rounded-full bg-neutral-200" />
+                            <InitialsAvatar name={name} className="h-6 w-6 text-[10px]" />
                           )}
                           <span className="text-xs text-neutral-500">{name}</span>
                         </>
@@ -465,9 +471,7 @@ async function BlogIndexPageContent({
                     })()}
                     {featured.publishedAt && (
                       <span className="text-xs text-neutral-500 ml-auto">
-                        {new Date(featured.publishedAt).toLocaleDateString("en-US", {
-                          month: "short", day: "numeric", year: "numeric",
-                        })}
+                        <LocalDate date={featured.publishedAt} dateOnly />
                       </span>
                     )}
                   </div>
@@ -489,7 +493,8 @@ async function BlogIndexPageContent({
                           src={post.coverImageUrl}
                           alt={post.title}
                           className="h-full w-full object-cover transition-transform duration-[600ms] ease-[cubic-bezier(0.2,0.7,0.2,1)] motion-safe:group-hover/photo:scale-[1.035]"
-                          fallbackClassName="w-full h-full bg-gradient-to-br from-amber-50 to-stone-100"
+                          fallbackClassName="flex h-full w-full items-center justify-center bg-[#EFEAE0] p-4 text-center"
+                          fallbackContent={<span className="font-display text-lg text-[#2C1F1A]/70">{BLOG_TYPE_LABELS[post.type]}</span>}
                         />
                       </Link>
                       <div className="absolute right-0 top-0 z-10">
@@ -513,14 +518,12 @@ async function BlogIndexPageContent({
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={avatar} alt={name} className="h-5 w-5 rounded-full object-cover" />
                           ) : (
-                            <div className="h-5 w-5 rounded-full bg-neutral-200" />
+                            <InitialsAvatar name={name} className="h-5 w-5 text-[9px]" />
                           )}
                           <span className="text-xs text-neutral-500">{name}</span>
                           {post.publishedAt && (
                             <span className="text-xs text-neutral-500 ml-auto">
-                              {new Date(post.publishedAt).toLocaleDateString("en-US", {
-                                month: "short", day: "numeric",
-                              })}
+                              <LocalDate date={post.publishedAt} dateOnly />
                             </span>
                           )}
                         </div>

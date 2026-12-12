@@ -118,7 +118,7 @@ export default function ReviewComposer(props: {
       }
 
       // After creating: clear the form, refresh, confirm.
-      toast("Review posted. Thanks for the feedback!", "success");
+      toast("Review posted. Thanks for taking the time.", "success");
       setComment("");
       setRatingX2(8);
       setPhotoUrls([]);
