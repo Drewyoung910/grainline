@@ -240,5 +240,34 @@ export async function proveUsabilityReadProjections({ connectionString, database
     assert.equal(rows[0].total, "0");
   });
 
+  await checked("a full refund in flight stays visible until the provider confirms it", async () => {
+    const orderId = prefix + "_o_pending";
+    const suffix = prefix.replaceAll("_", "");
+    await database.query(
+      `UPDATE public."Order" SET "stripePaymentIntentId"=$2,"stripeChargeId"=$3,
+         "stripeTransferId"=$4 WHERE id=$1`,
+      [orderId, "pi_" + suffix, "ch_" + suffix, "tr_" + suffix],
+    );
+    const [{ claim }] = await runtime(seller,
+      "SELECT public.grainline_seller_refund_claim($1,$2) AS claim", [seller, orderId]);
+    assert.equal(claim.action, "claimed");
+    const [{ result }] = await runtime(seller,
+      "SELECT public.grainline_seller_refund_record($1,$2,$3,'re_'||$4,'pending','trr_'||$4,1150) AS result",
+      [seller, claim.claimId, claim.claimGeneration, suffix]);
+    assert.equal(result.action, "recorded");
+    assert.equal(result.refundAmountCents, 1200);
+    const outcomes = (who) => runtime(who,
+      "SELECT status FROM public.grainline_order_payment_seller_refund_outcomes($1,ARRAY[$2]::text[])",
+      [who, orderId]);
+    assert.deepEqual(await outcomes(seller), [{ status: "pending" }]);
+    assert.deepEqual(await outcomes(otherSeller), []);
+    const groups = await runtime(seller,
+      "SELECT list_group FROM public.grainline_order_seller_group_page($1,'ALL',50,NULL,NULL,false) WHERE order_id=$2",
+      [seller, orderId]);
+    assert.deepEqual(groups, [{ list_group: "TO_SHIP" }]);
+    assert.deepEqual(await runtime(seller, "SELECT * FROM public.grainline_order_seller_group_counts($1)", [seller]),
+      [{ all_count: "6", to_ship_count: "2", sent_count: "2", done_count: "2" }]);
+  });
+
   return { checks };
 }

@@ -20,6 +20,7 @@ const PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION =
 const LATER_SUCCESSOR_MIGRATIONS = new Set([
   PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION,
   "20261212010000_prepare_usability_read_projections",
+  "20261212020000_correct_seller_refund_queue",
 ]);
 const fullMigrationRoot = path.resolve(
   process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR ?? "prisma/migrations",

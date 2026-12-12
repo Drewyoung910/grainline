@@ -36,7 +36,7 @@ test("release cannot run on push, a PR, another ref/repository, or a workflow re
   assert.deepEqual(workflow.permissions, { actions: "read", contents: "read" });
   for (const guard of ["github.repository == 'Drewyoung910/grainline'", "github.ref == 'refs/heads/main'",
     "github.event_name == 'workflow_dispatch'", "github.run_attempt == 1",
-    "inputs.confirmation == 'apply-reviewed-usability-read-projections'"]) assert.ok(job.if.includes(guard));
+    "inputs.confirmation == 'apply-reviewed-seller-refund-queue'"]) assert.ok(job.if.includes(guard));
   for (const step of steps.filter(step => step.uses)) assert.match(step.uses, /@[0-9a-f]{40}$/);
   assert.equal(steps[0].with["persist-credentials"], false);
   assert.ok(!Object.hasOwn(job.env, "DIRECT_URL"));
@@ -64,7 +64,7 @@ test("binding executes successfully only for reviewed exact-main push CI and all
 
 test("only the sealed target is executable, after read-only predecessor and owner gates", () => {
   assert.ok(named("Verify sealed migration and release tests").run.includes(`${MIGRATION_SHA256}  prisma/migrations/${MIGRATION}/migration.sql`));
-  const apply = named("Apply only the reviewed usability read-projection migration");
+  const apply = named("Apply only the reviewed refund queue correction");
   assert.equal(apply.run, "npx prisma migrate deploy");
   assert.equal(apply.if, "steps.preflight.outputs.state == 'pending'");
   for (const before of ["Bind release to exact main and completed push workflows", "Verify sealed migration and release tests",
@@ -78,10 +78,15 @@ test("only the sealed target is executable, after read-only predecessor and owne
 });
 
 test("installed-scope grant audit and source restoration precede exact postflight", () => {
+  const before = named("Check predecessor grants before changing the queue");
+  assert.ok(index(before.name) > index("Hold the four unrelated pending migrations"));
+  assert.ok(index(before.name) < index("Apply only the reviewed refund queue correction"));
   const audit = named("Audit the exact installed catalog grants");
+  assert.equal(before.run, audit.run);
+  assert.deepEqual(before.env, audit.env);
   assert.doesNotMatch(audit.run, /staff-read-stage|allow-loopback|temporarily-absent/);
   assert.ok(audit.run.includes("--require-direct-url"));
-  assert.ok(index(audit.name) > index("Apply only the reviewed usability read-projection migration"));
+  assert.ok(index(audit.name) > index("Apply only the reviewed refund queue correction"));
   const restore = named("Restore held sources even on failure");
   assert.equal(restore.if, "always()");
   assert.ok(index(restore.name) > index(audit.name));
