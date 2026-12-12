@@ -20,17 +20,29 @@ const listing = {
 };
 
 for (const mode of ["cart", "single"]) {
-  for (const scenario of ["flat", "carrier down", "disabled", "blocked", "signed out"]) {
+  for (const scenario of [
+    "flat", "carrier down", "disabled", "blocked", "signed out", "free fallback", "missing height",
+    ...(mode === "cart" ? ["mixed weight", "mixed dimension", "mixed pickup", "mixed defaults"] : []),
+  ]) {
     test(`pickup locality stays private for ${mode} when ${scenario}`, async () => {
-      const calculated = scenario === "carrier down";
+      const mixed = scenario.startsWith("mixed");
+      const incomplete = scenario === "missing height" || scenario === "free fallback" || mixed;
+      const calculated = scenario === "carrier down" || incomplete;
+      const selected = incomplete ? { ...listing, packagedHeightCm: null } : listing;
       const seller = {
         shipFromCity: "Originville", shipFromName: "PrivateDemoName",
         shipFromLine1: "100 ExampleOrigin Street", shipFromState: "Texas",
         shipFromCountry: "US", shipFromPostal: "77777", city: "Publicville",
-        allowLocalPickup: scenario !== "disabled", shippingFlatRateCents: calculated ? null : 750,
+        allowLocalPickup: incomplete ? scenario === "mixed pickup" : scenario !== "disabled",
+        shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated ? null : 750,
+        defaultPkgHeightCm: scenario === "mixed defaults" ? 9 : null,
         freeShippingOverCents: null, useCalculatedShipping: calculated,
       };
-      const cart = async () => ({ id: "cart", items: [{ id: "i", priceCents: 24000, quantity: 1, listing }] });
+      const primary = scenario === "mixed weight" ? { ...listing, packagedWeightGrams: null } : selected;
+      const cart = async () => ({ id: "cart", items: [
+        { id: "i", priceCents: 24000, quantity: 1, listing: primary },
+        ...(mixed ? [{ id: "j", priceCents: 24000, quantity: 1, listing: { ...listing, id: "second" } }] : []),
+      ] });
       let outage = false;
       const signed = [];
       const { POST } = loadWithStubs("src/app/api/shipping/quote/route.ts", {
@@ -40,7 +52,7 @@ for (const mode of ["cart", "single"]) {
         "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
         "@/lib/cartOwnerAccess": { ownerCartForShippingQuote: cart, ownerCartForShippingQuoteById: cart },
         "@/lib/checkoutBlockState": { checkoutPairIsBlocked: async () => scenario === "blocked" },
-        "@/lib/sellerTransactionAccess": { sellerListingTransactionSource: async () => listing },
+        "@/lib/sellerTransactionAccess": { sellerListingTransactionSource: async () => selected },
         "@/lib/sellerShippingPrivateAccess": { sellerShippingQuoteState: async () => seller },
         "@/lib/money": { DEFAULT_CURRENCY: "usd" },
         "@/lib/shipping-token": {
@@ -64,7 +76,17 @@ for (const mode of ["cart", "single"]) {
         assert.equal(pickup.token, "signature");
         assert.ok(signed.some((rate) => rate.objectId === "pickup" && rate.buyerId === "buyer"));
       }
-      assert.equal(outage, calculated);
+      assert.equal(outage, scenario === "carrier down" || scenario === "mixed defaults",
+        "only request a carrier rate for a complete parcel");
+      if (scenario === "free fallback") {
+        assert.deepEqual(data.rates.map((rate) => rate.amountCents), [0]);
+        assert.equal(signed[0]?.objectId, "quote-only:seller-flat");
+      }
+      if (["missing height", "mixed weight", "mixed dimension"].includes(scenario)) {
+        assert.deepEqual(data.rates, []);
+        assert.equal(signed.length, 0);
+      }
+      if (scenario === "mixed pickup") assert.equal(data.pickupOnly, true);
       assert.doesNotMatch(JSON.stringify({ data, signed }), /pickupArea|Originville|Publicville|ExampleOrigin|PrivateDemoName|77777/);
     });
   }
