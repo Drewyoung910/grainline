@@ -215,6 +215,7 @@ export default function ThreadMessages({
     cursorForMessage(initial?.[initial.length - 1]),
   );
   const atBottomRef = React.useRef(true);
+  const openedThreadRef = React.useRef(convoId);
   const listRef = React.useRef<HTMLUListElement>(null);
   const readRequestRef = React.useRef<{
     conversationId: string;
@@ -333,8 +334,9 @@ export default function ThreadMessages({
         el.scrollTop + el.clientHeight >= el.scrollHeight - 80;
     };
     el.addEventListener("scroll", onScroll, { passive: true });
-    requestAnimationFrame(() => scrollToBottom(false));
-    const fallbackTimer = setTimeout(() => scrollToBottom(false), 500);
+    const fallbackTimer = setTimeout(() => {
+      if (atBottomRef.current) scrollToBottom(false);
+    }, 500);
     // Images, link cards and late layout keep growing the thread after the
     // first paint. While the reader is at the bottom, follow that growth so
     // the newest message stays in view; once they scroll up, leave them be.
@@ -376,9 +378,18 @@ export default function ThreadMessages({
     setMsgs(initial || []);
     lastCursorRef.current = cursorForMessage(initial?.[initial.length - 1]);
     setHasMoreBefore(initialHasMoreBefore);
-    // A (re)loaded thread opens at its newest message and keeps following it.
-    atBottomRef.current = true;
-    requestAnimationFrame(() => scrollToBottom(false));
+    // Server refreshes can replace the array without changing conversations.
+    // Only a new conversation should override a reader's scroll position.
+    if (openedThreadRef.current !== convoId) {
+      openedThreadRef.current = convoId;
+      atBottomRef.current = true;
+    }
+    pendingAnchorRef.current = null;
+    let active = true;
+    requestAnimationFrame(() => {
+      if (active && atBottomRef.current) scrollToBottom(false);
+    });
+    return () => { active = false; };
   }, [convoId, initial, initialHasMoreBefore]);
 
   const loadEarlier = async () => {
@@ -413,6 +424,9 @@ export default function ThreadMessages({
         const anchorId = msgs[0].id;
         const anchor = box?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(anchorId)}"]`) ?? null;
         if (anchor && box) {
+          // Even a short first page can fit entirely in the viewport. An
+          // explicit history request takes precedence over following resizes.
+          atBottomRef.current = false;
           pendingAnchorRef.current = {
             id: anchorId,
             offset: anchor.getBoundingClientRect().top - box.getBoundingClientRect().top,
@@ -503,8 +517,10 @@ export default function ThreadMessages({
       setMsgs((prev) => {
         const merged = mergeThreadMessages(prev, fresh);
         lastCursorRef.current = cursorForMessage(merged[merged.length - 1]);
-        if (atBottomRef.current) requestAnimationFrame(() => scrollToBottom(true));
         return merged;
+      });
+      if (atBottomRef.current) requestAnimationFrame(() => {
+        if (!closed && atBottomRef.current) scrollToBottom(true);
       });
     };
 
