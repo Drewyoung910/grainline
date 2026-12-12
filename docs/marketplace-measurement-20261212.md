@@ -52,6 +52,27 @@ Start with existing authorized totals. Keep unavailable cells blank with a reaso
 
 **Example of an actionable cohort.** In an illustrative week 20 shops start. Fourteen have been observed for a full seven days and six of those were ready by day seven. Show 6/14 (43%), with six still maturing. If five of the eight eligible dropouts lack package dimensions, prioritize that setup step. Do not divide by all 20 or claim the other six failed. Keep an “unknown” column when an event cannot be observed.
 
+## Decisions on the earlier metrics conversation
+
+The ten broad areas are useful. The earlier conversation also proposed an individual history,
+visit duration, device and referral detail, identity and fraud signals, service integrations and
+a staff dashboard. The measurement dictionary above covers 19 questions. These choices specify
+where to draw the boundaries.
+
+| Proposal | Product decision for this candidate | How to evaluate it |
+|---|---|---|
+| Per-person activity timeline and trust score | Leave out. Retain the separate, restricted transaction and support histories. | Measure onboarding completion, verified channels, delivery outcomes and disputes separately. An active visit, a VPN or a connected payment account alone does not establish trustworthiness. |
+| Visits, time spent, device and browser | Limit the optional pilot to approved public page counts. Keep the switch off. | Prefer time to finish a task, failures by release, repeat purchase occasions and days to a first order. Time in a background tab would distort a duration measure. |
+| Login provider, referral domain, landing page and campaign | Compare coarse acquisition channels in aggregate, subject to provider and notice review. | Report unknown sources. Keep signup totals separate from page views. Avoid connecting traffic logs to account history. |
+| Cloudflare, Clerk, Stripe and hosting | Verify actual settings and contracted exports first. Keep abuse records apart from growth reports. | Reconcile provider counts with local totals over aligned windows. Explain retries, dropped records and bot filtering. Avoid copying raw network logs into the marketplace. |
+| Extra analytics, VPN intelligence or replay vendors | No new vendor or tracking identifier in this candidate. | Require a specific unanswered question, incremental cost, data inventory, written retention limit and a tested deletion path. The earlier price estimates are unverified. |
+| Staff overview | Start with the restricted summary in stage 2 below. | Show sample sizes, age of the data and a link to the authorized operational queue. Suppress small slices and prevent comparisons that reconstruct suppressed counts. |
+
+The first weekly report should separate new shop starts, shops currently able to sell, first paid
+orders, and orders still awaiting resolution. Include a separate count of missing or late records.
+New-shop activation rates need a full observation period. Keep exact financial exceptions in the
+operational queue even when a small public or reporting slice would be suppressed.
+
 ## Delivery order and access controls
 
 | Stage | Deliverable and decision | Database and RLS consequence |
