@@ -89,11 +89,15 @@ export async function POST(req: Request) {
     try {
       const account = await stripe.accounts.retrieve(accountId);
       const chargesEnabled = account.charges_enabled ?? false;
-      await mirrorStripeChargesEnabled({
+      const result = await mirrorStripeChargesEnabled({
         accountId,
         chargesEnabled,
+        expectedSellerId: seller.id,
         route: "/api/stripe/connect/create",
       });
+      if (!result.matched || result.sellerId !== seller.id) {
+        return privateJson({ error: "Your connection changed. Refresh and try again." }, { status: HTTP_STATUS.CONFLICT });
+      }
     } catch (error) {
       logServerError(error, {
         source: "stripe_connect_create_status_refresh",
@@ -104,6 +108,13 @@ export async function POST(req: Request) {
       });
       // Non-fatal — continue to return the account link
     }
+  }
+
+  // A provider request can outlive an unlink or a change to the local binding.
+  const current = await sellerStripeOwnerState(me.id);
+  if (!current || current.id !== seller.id || current.stripeAccountId !== accountId
+    || !isSupportedStripeConnectAccountVersion(current.stripeAccountVersion)) {
+    return privateJson({ error: "Your connection changed. Refresh and try again." }, { status: HTTP_STATUS.CONFLICT });
   }
 
   const refreshUrl = new URL("/dashboard/seller", APP_URL).toString();

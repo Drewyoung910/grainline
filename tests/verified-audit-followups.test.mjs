@@ -178,7 +178,8 @@ describe("verified audit follow-up guardrails", () => {
     assert.match(identityAccess, /gate\.termsVersion/);
     assert.match(identityAccess, /gate\.ageAttestedAt/);
     assert.match(middleware, /shouldRequireTermsAcceptance\(account\)/);
-    assert.match(middleware, /new URL\("\/accept-terms"/);
+    assert.match(middleware, /new URL\(acceptTermsPathForRedirect\(url\.pathname \+ url\.search\), req\.url\)/);
+    assert.match(source("src/lib/internalReturnUrl.ts"), /return .\/accept-terms\?redirect_url=\$\{encodeURIComponent\(safePath\)\}/);
 
     const acceptRoute = source("src/app/api/account/accept-terms/route.ts");
     assert.match(acceptRoute, /termsAccepted: z\.literal\(true\)/);
@@ -198,7 +199,7 @@ describe("verified audit follow-up guardrails", () => {
     assert.match(wizard, /Connect Stripe Payouts/);
     assert.match(wizard, /onClick=\{handleConnectStripe\}/);
     assert.match(wizard, /body: JSON\.stringify\(\{ returnUrl: "\/dashboard\/onboarding\?stripe_return=1" \}\)/);
-    assert.match(wizard, /disabled=\{loading \|\| !stripeReady \|\| listingCount < 1\}/);
+    assert.match(wizard, /disabled=\{loading \|\| !canComplete\}/);
     assert.doesNotMatch(wizard, /bg-stone-50/);
     assert.match(wizard, /className="card-section p-8/);
     assert.match(wizard, /font-display/);

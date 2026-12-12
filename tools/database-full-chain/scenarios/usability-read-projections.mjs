@@ -269,5 +269,86 @@ export async function proveUsabilityReadProjections({ connectionString, database
       [{ all_count: "6", to_ship_count: "2", sent_count: "2", done_count: "2" }]);
   });
 
+  await checked("delivery readiness and completion agree for the same owner and package", async () => {
+    const settings = async (assignments) => database.query(
+      'UPDATE public."SellerProfilePrivate" SET ' + assignments + ' WHERE "sellerProfileId"=$1', [sellerProfile]);
+    const shop = async (assignments) => database.query(
+      'UPDATE public."SellerProfile" SET ' + assignments + ' WHERE id=$1', [sellerProfile]);
+    const item = async (assignments) => database.query(
+      'UPDATE public."Listing" SET ' + assignments + ' WHERE id=$1', [listings[sellerProfile]]);
+    const read = (actor = seller) => runtime(actor,
+      "SELECT * FROM public.grainline_seller_owner_delivery_state($1)", [sellerProfile]);
+    const complete = async (actor = seller, user = seller) => (await runtime(actor,
+      "SELECT public.grainline_seller_owner_onboarding_complete($1,$2) AS ok", [user, sellerProfile]))[0].ok;
+    const ready = async (expected, hasListing = true, hasPublicStock = true) => {
+      assert.deepEqual(await read(), [{ deliveryReady: expected, hasListing, hasPublicStock }]);
+    };
+
+    await settings(`"onboardingStep"=5, "stripeAccountId"='acct_' || $1, "shipFromCity"='Austin',
+      "shipFromState"='TX', "shipFromPostal"='78701', "shipFromLine1"='1 Example St', "shipFromCountry"=NULL`);
+    await shop('"shippingFlatRateCents"=NULL,"freeShippingOverCents"=100,"allowLocalPickup"=false');
+    assert.equal(await complete(), false, "an address and standalone free threshold cannot price a parcel");
+    await ready(false);
+    await item('"packagedWeightGrams"=800, "packagedWidthCm"=20, "packagedLengthCm"=25');
+    await ready(false);
+    await settings('"defaultPkgHeightCm"=8');
+    await ready(true);
+    await settings(`"shipFromPostal"=' \t '`);
+    await ready(false);
+    await settings(`"shipFromPostal"='78701'`);
+    await database.query(
+      `INSERT INTO public."Listing"
+        (id,"sellerId",title,description,"priceCents",status,"listingType","stockQuantity","updatedAt")
+       VALUES ($1,$2,'Second piece','Fixture',1200,'ACTIVE','IN_STOCK',5,now())`, [prefix + "_second", sellerProfile]);
+    await ready(false);
+    await settings('"defaultPkgLengthCm"=25, "defaultPkgWidthCm"=20, "defaultPkgWeightGrams"=900');
+    await ready(true);
+    await item('"packagedWeightGrams"=0');
+    await ready(false);
+    await settings('"useCalculatedShipping"=true');
+    await shop('"shippingFlatRateCents"=0');
+    await ready(true);
+    await shop('"shippingFlatRateCents"=500000');
+    await ready(true);
+    await shop('"shippingFlatRateCents"=NULL, "allowLocalPickup"=true');
+    await ready(true);
+    assert.deepEqual(await read(otherSeller), []);
+    assert.deepEqual(await read(null), []);
+    assert.equal(await complete(otherSeller), false);
+    assert.equal(await complete(null), false);
+    assert.equal(await complete(seller, otherSeller), false);
+    await shop('"chargesEnabled"=false');
+    assert.equal(await complete(), false);
+    await shop('"chargesEnabled"=true');
+    await settings('"stripeAccountId"=NULL');
+    assert.equal(await complete(), false);
+    await settings(`"stripeAccountId"='acct_' || $1, "onboardingStep"=4`);
+    assert.equal(await complete(), false);
+    await settings('"onboardingStep"=5');
+    await database.query(`UPDATE public."Listing" SET status='DRAFT' WHERE "sellerId"=$1`, [sellerProfile]);
+    await ready(true, true, false);
+    await database.query('UPDATE public."Listing" SET "archivedAt"=now() WHERE "sellerId"=$1', [sellerProfile]);
+    await ready(true, false, false);
+    assert.equal(await complete(), false);
+    const summary = async () => (await runtime(seller,
+      'SELECT "totalListingCount", "latestListingId" FROM public.grainline_seller_owner_onboarding_state($1)',
+      [sellerProfile]))[0];
+    assert.deepEqual(await summary(), { totalListingCount: "0", latestListingId: null });
+    await item('"archivedAt"=NULL');
+    await database.query('UPDATE public."Listing" SET "createdAt"=now()+interval \'1 day\' WHERE id=$1', [prefix + "_second"]);
+    assert.deepEqual(await summary(), { totalListingCount: "1", latestListingId: listings[sellerProfile] });
+    await database.query('UPDATE public."User" SET banned=true WHERE id=$1', [seller]);
+    assert.deepEqual(await read(), []);
+    assert.equal(await complete(), false);
+    await database.query('UPDATE public."User" SET banned=false WHERE id=$1', [seller]);
+    await shop('"ownerAccountActive"=true, "chargesEnabled"=true');
+    const stored = async () => (await database.query(
+      'SELECT "onboardingComplete" AS done FROM public."SellerProfilePrivate" WHERE "sellerProfileId"=$1',
+      [sellerProfile])).rows[0].done;
+    assert.equal(await stored(), false);
+    assert.equal(await complete(), true, "setup can finish with a saved draft, without claiming it is public");
+    assert.equal(await stored(), true);
+  });
+
   return { checks };
 }

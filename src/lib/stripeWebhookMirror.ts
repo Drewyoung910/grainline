@@ -19,16 +19,20 @@ export async function mirrorStripeChargesEnabled({
   route = "/api/stripe/webhook",
   actorType,
   actorId,
+  expectedSellerId,
 }: {
   accountId: string;
   chargesEnabled: boolean;
   route?: string;
   actorType?: StripeAccountMirrorActorType;
   actorId?: string | null;
+  expectedSellerId?: string;
 }) {
   const seller = await sellerStripeMirrorState(accountId);
 
-  if (!seller) return { matched: false as const };
+  if (!seller || (expectedSellerId !== undefined && seller.id !== expectedSellerId)) {
+    return { matched: false as const };
+  }
 
   const localAccountActive = seller.ownerAccountActive === true;
   const effectiveChargesEnabled = chargesEnabled && localAccountActive;

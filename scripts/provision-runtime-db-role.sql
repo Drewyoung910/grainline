@@ -4902,10 +4902,11 @@ WHERE to_regclass('public."MessageAttachment"') IS NOT NULL
 \gexec
 
 -- Usability read projections are absent on historical prefixes. The seller
--- sales-tab helper stays owner-only; the three bounded reads are callable.
+-- sales-tab helper stays owner-only; the bounded reads are callable.
 WITH usability_read_authority(signature, callable) AS (
   VALUES
     ('public."grainline_order_seller_list_group"(text)', false),
+    ('public."grainline_seller_owner_delivery_state"(text)', true),
     ('public."grainline_order_seller_group_counts"(text)', true),
     ('public."grainline_order_seller_group_page"(text,text,integer,bigint,text,boolean)', true),
     ('public."grainline_notification_filtered_page"(text,text,integer,integer)', true)

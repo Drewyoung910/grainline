@@ -16,7 +16,7 @@ import {
 
 // CI moves some migrations aside while historical guards run; it keeps the
 // complete source set at DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR. Stage that
-// set (or the live tree) so the sealed 470-source count is what's checked.
+// set (or the live tree) so the sealed 471-source count is what's checked.
 const fullMigrationRoot = path.resolve(
   process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR ?? "prisma/migrations",
 );
@@ -55,11 +55,13 @@ const applied = rows("applied");
 function catalog(state, owner = "neondb_owner") {
   return expectedUsabilityRoutines(sources, state).map((row) => ({
     ...row, owner_name: owner, function_kind: "f", leakproof: false,
-    config: ["search_path=pg_catalog"], public_execute: false,
+    config: ["search_path=pg_catalog"], public_execute: false, staff_execute: false,
+    result_type: row.name === "grainline_seller_owner_delivery_state"
+      ? 'TABLE("deliveryReady" boolean, "hasListing" boolean, "hasPublicStock" boolean)' : "boolean",
   }));
 }
 
-test("sources are the reviewed 470 with this migration sealed", () => {
+test("sources are the reviewed 471 with this migration sealed", () => {
   assert.equal(sources.size, EXPECTED_SOURCE_COUNT);
   assert.equal(sources.get(MIGRATION).checksum, MIGRATION_SHA256);
   assert.equal(HELD_MIGRATIONS.length, 4);
@@ -67,11 +69,17 @@ test("sources are the reviewed 470 with this migration sealed", () => {
 
 test("ledger accepts the exact pending predecessor and applied successor", () => {
   assert.deepEqual(assertUsabilityLedger(pending, sources), {
-    state: "pending", sourceCount: 470, appliedCount: 465, pending: [...HELD_MIGRATIONS, MIGRATION].sort(),
+    state: "pending", sourceCount: 471, appliedCount: 466, pending: [...HELD_MIGRATIONS, MIGRATION].sort(),
   });
   assert.deepEqual(assertUsabilityLedger(applied, sources), {
-    state: "applied", sourceCount: 470, appliedCount: 466, pending: [...HELD_MIGRATIONS].sort(),
+    state: "applied", sourceCount: 471, appliedCount: 467, pending: [...HELD_MIGRATIONS].sort(),
   });
+});
+
+test("the refund correction is a required predecessor", () => {
+  assert.throws(() => assertUsabilityLedger(
+    pending.filter((row) => row.migration_name !== "20261212020000_correct_seller_refund_queue"), sources,
+  ), /peer migration is not applied exactly once: 20261212020000/u);
 });
 
 test("the private-message release must already be live", () => {
@@ -96,13 +104,17 @@ test("a held release, a changed target or an unknown applied row stops the relea
   );
 });
 
-test("catalog: both states pin all five functions and only grouping may change", () => {
+test("catalog pins the five reads and both generations of seller setup", () => {
   assertUsabilityCatalog(catalog("pending"), sources, "pending");
   assertUsabilityCatalog(catalog("applied"), sources, "applied");
   // The predecessor body is not accepted after release, nor the successor before.
   assert.throws(() => assertUsabilityCatalog(catalog("pending"), sources, "applied"));
   assert.throws(() => assertUsabilityCatalog(catalog("applied"), sources, "pending"));
   for (const [name, patch] of [
+    ["grainline_seller_owner_onboarding_state", { source_sha256: catalog("pending")[1].source_sha256 }],
+    ["grainline_seller_owner_delivery_state", { staff_execute: true }],
+    ["grainline_seller_owner_delivery_state", { result_type: "text" }],
+    ["grainline_seller_owner_onboarding_complete", { source_sha256: catalog("pending")[0].source_sha256 }],
     ["grainline_order_seller_list_group", { runtime_execute: true }],
     ["grainline_order_seller_group_page", { runtime_execute: false }],
     ["grainline_order_seller_group_counts", { public_execute: true }],

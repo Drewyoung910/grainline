@@ -155,6 +155,7 @@ test("catalog byte-seals the reviewed reusable privilege release", () => {
     "20261208010000_prepare_private_message_attachments",
     "20261212010000_prepare_usability_read_projections",
     "20261212020000_correct_seller_refund_queue",
+    "20261212030000_correct_seller_delivery_readiness",
   ]);
   assert.equal(
     release.minimumCompatibleAppCommit,
@@ -210,6 +211,7 @@ test("catalog byte-seals the reviewed email-service activation boundary", () => 
     "20261208010000_prepare_private_message_attachments",
     "20261212010000_prepare_usability_read_projections",
     "20261212020000_correct_seller_refund_queue",
+    "20261212030000_correct_seller_delivery_readiness",
   ]);
   assert.deepEqual(emailRelease.ownerOnlyFunctions, [
     "public.grainline_account_deletion_email_key_core(text)",

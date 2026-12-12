@@ -56,6 +56,7 @@ export function workshopShopStatus(input: Readonly<{
   chargesEnabled: boolean;
   acceptingNewOrders: boolean | null;
   liveListingCount: number | null;
+  hasPublicStock?: boolean | null;
   // Null means unknown (read failed): the pill says the status is unavailable
   // rather than open or closed. Leaving it out skips the delivery check.
   deliveryReady?: boolean | null;
@@ -64,10 +65,11 @@ export function workshopShopStatus(input: Readonly<{
   if (!input.chargesEnabled) return { label: "Payouts not connected", open: false };
   if (input.acceptingNewOrders === false) return { label: "Not taking orders", open: false };
   if (input.liveListingCount === 0) return { label: "No live listings", open: false };
-  if (input.deliveryReady === false) return { label: "No delivery option", open: false };
+  if (input.hasPublicStock === false) return { label: "No available pieces", open: false };
+  if (input.deliveryReady === false) return { label: "Check delivery settings", open: false };
   // A setting that decides the status failed to load: say so rather than
   // claim the shop is open or closed.
-  if (input.acceptingNewOrders === null || input.liveListingCount === null || input.deliveryReady === null) {
+  if (input.acceptingNewOrders === null || input.liveListingCount === null || input.deliveryReady === null || input.hasPublicStock === null) {
     return { label: "Status unavailable", open: false, unknown: true };
   }
   return { label: "Shop open", open: true };
@@ -191,8 +193,8 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
     rows.push({
       key: "delivery",
       icon: "alert",
-      title: "Add a way to deliver",
-      detail: "Buyers can't check out until you set a flat rate, local pickup, or your ship-from address",
+      title: "Check delivery settings",
+      detail: "Set a flat rate or pickup, or check the ship-from address, weight and dimensions for each piece",
       href: "/dashboard/seller?section=shipping",
     });
   }
