@@ -525,9 +525,11 @@ export default function TermsPage() {
               displayed on each listing and Maker&apos;s shop profile.
             </li>
             <li>
-              <strong>Chargebacks and payment disputes.</strong> See Section 9 for help with an
-              order and Section 5.8 for information about payment disputes. Your payment provider
-              may have separate deadlines.
+              <strong>Chargebacks and payment disputes.</strong> You agree to attempt resolution
+              through the Case System (Section 9) before initiating a chargeback. See Section 5.8 for
+              details on your rights under applicable consumer protection law. Initiating a chargeback
+              without first attempting resolution through the Case System may result in account
+              suspension.
             </li>
           </ul>
 
@@ -541,11 +543,11 @@ export default function TermsPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">5.8 Chargeback Rights</h3>
           <p>
-            You may contact your bank or card issuer directly to dispute a charge. Check its
-            deadlines and instructions promptly, even if a Grainline case is open. You do not
-            need to wait for a Grainline decision. Nothing in these Terms limits or waives any
-            rights you may have under the Fair Credit Billing Act (FCBA) or other applicable
-            federal or state consumer protection laws.
+            You agree to attempt resolution of transaction disputes through the Case System (Section 9)
+            before initiating a chargeback with your bank or credit card issuer. However, nothing in
+            these Terms limits or waives any rights you may have under the Fair Credit Billing Act
+            (FCBA) or other applicable federal or state consumer protection laws, including the right
+            to dispute charges directly with your card issuer at any time.
           </p>
         </section>
 
@@ -805,11 +807,13 @@ export default function TermsPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">8.4 Chargebacks</h3>
           <p>
-            Grainline may respond to chargebacks with relevant transaction records. A good-faith
-            dispute with a payment provider is permitted even if the Buyer disagrees with a
-            Grainline case decision. Knowingly submitting false information to obtain a refund
-            may result in account termination and referral to appropriate authorities.
-            The payment processor may assess fees when a chargeback is filed. Any
+            Buyers agree to contact Grainline through the Case System before initiating a chargeback
+            with their payment provider. Initiating a chargeback without first attempting resolution
+            through the Case System may result in account suspension. Fraudulent chargebacks —
+            including chargebacks initiated after a Case System resolution in Grainline&apos;s favor —
+            may result in permanent account termination and referral to appropriate authorities.
+            Grainline reserves the right to contest chargebacks where the Case System was not used
+            in good faith. The payment processor may assess fees when a chargeback is filed. Any
             allocation of those fees will follow the seller terms and disclosures in effect for the
             transaction and applicable law. Nothing in this section limits Buyers&apos; rights under
             applicable federal or state consumer protection laws, including the Fair Credit Billing
@@ -855,9 +859,9 @@ export default function TermsPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">9.1 Grainline Case System</h3>
           <p>
-            Buyers and Makers can use the Case System to resolve order problems. If the form is
-            unavailable, <Link href="/support">contact support</Link> promptly. A payment dispute
-            with your provider is separate (Section 5.8).
+            Grainline provides a Case System for resolving disputes between Buyers and Makers. The
+            Case System is the <strong>required first step</strong> for any transaction dispute before
+            escalation to Grainline staff or initiation of a chargeback.
           </p>
 
           <h3 className="text-base font-semibold mt-6 mb-2">9.2 Opening a Case</h3>
@@ -869,18 +873,16 @@ export default function TermsPage() {
             <li>The wrong item was received</li>
           </ul>
           <p className="mt-3">
-            The usual deadline is <strong>30 days</strong> after the recorded delivery or pickup.
-            If neither is recorded, open a case within <strong>30 days</strong> of the estimated delivery date.
-            A missing tracking number does not change this rule. Some orders qualify for earlier
-            help, including when the Maker is unavailable. If a date is missing, your order arrives
-            early, or the form is unavailable, <Link href="/support">contact support</Link> right
-            away. Contacting support does not open a case or extend the deadline.
+            Buyers must open cases within <strong>30 days</strong> of the estimated delivery date.
+            Cases opened after this window may be rejected at Grainline&apos;s discretion. If the
+            Maker did not provide tracking information, the 30-day window begins from the order date
+            rather than the estimated delivery date.
           </p>
 
           <h3 className="text-base font-semibold mt-6 mb-2">9.3 Case Process</h3>
           <p>Upon case opening:</p>
           <ul className="list-disc pl-6 mt-3 space-y-2">
-            <li>The Maker has <strong>48 hours</strong> to respond. If the Maker does not respond, the case goes to staff for review.</li>
+            <li>The Maker has <strong>48 hours</strong> to respond. Failure to respond may result in an automatic finding in favor of the Buyer.</li>
             <li>Both parties enter the &quot;IN_DISCUSSION&quot; phase and have the opportunity to resolve the matter directly.</li>
             <li>If unresolved after the discussion period (48 hours after discussion begins), either party may escalate to Grainline staff.</li>
             <li>Escalated cases are reviewed by Grainline staff. Review and determination are typically completed within <strong>3–5 business days</strong>.</li>
@@ -898,8 +900,8 @@ export default function TermsPage() {
             Grainline&apos;s case decisions are <strong>final</strong>. Either party may request a
             one-time re-review of a case decision by emailing legal@thegrainline.com within 7 calendar
             days of the decision, providing new evidence or information not previously considered.
-            Grainline will respond within 14 calendar days. The re-review decision ends the
-            internal case process. It does not limit the rights described in Section 5.8.
+            Grainline will respond within 14 calendar days. The re-review decision is final and binding
+            on both parties.
           </p>
 
           <h3 className="text-base font-semibold mt-6 mb-2">9.5 Case Abuse</h3>
@@ -951,7 +953,7 @@ export default function TermsPage() {
             <li>Creating, soliciting, or posting fake, incentivized, or misleading reviews</li>
             <li>Manipulating review scores or offering incentives for positive reviews</li>
             <li>Sending spam, unsolicited commercial messages, or chain messages through the Platform</li>
-            <li>Knowingly submitting false information in a refund request, case, or payment dispute</li>
+            <li>Circumventing the Case System by initiating chargebacks without good faith use of the Case System first</li>
             <li>Scraping, crawling, or using automated tools to access Platform data without Grainline&apos;s express written permission</li>
             <li>Interfering with or disrupting Platform security, servers, or networks</li>
             <li>Using the Platform to facilitate money laundering, tax evasion, or any other illegal financial activity</li>
