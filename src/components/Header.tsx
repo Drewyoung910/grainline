@@ -943,7 +943,7 @@ export default function Header() {
               >
                 {/* Avatar + name row — display only */}
                 <div className="flex items-center gap-3 px-3 py-2">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-neutral-200 ring-1 ring-neutral-200">
+                  <div className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full ${(avatarImageUrl ?? imageUrl) ? "bg-neutral-200" : "bg-[#2C1F1A]"}`}>
                     {(avatarImageUrl ?? imageUrl) ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -952,7 +952,7 @@ export default function Header() {
                         className="h-full w-full object-cover"
                       />
                     ) : (
-                      <span className="text-sm font-medium text-neutral-600 select-none">
+                      <span className="text-sm font-semibold text-[#FBF8F3] select-none">
                         {avatarInitial(name, "A")}
                       </span>
                     )}
