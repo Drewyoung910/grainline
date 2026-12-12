@@ -494,8 +494,8 @@ async function updateSellerOwnerOnboardingStep(
   return rows[0].updated;
 }
 
-async function completeSellerOwnerOnboardingState(
-  client: Pick<Prisma.TransactionClient, "$queryRaw">,
+export async function completeSellerOwnerOnboarding(
+  client: DbUserContextTransactionClient,
   input: { sellerProfileId: string; userId: string },
 ) {
   const rows = await client.$queryRaw<Array<{ completed: boolean }>>`
@@ -600,14 +600,6 @@ export async function advanceSellerOwnerOnboardingStep(
 ) {
   const updated = await updateSellerOwnerOnboardingStep(client, input);
   return { count: updated ? 1 : 0 };
-}
-
-export async function completeSellerOwnerOnboarding(
-  client: SellerOwnerPrivateClient,
-  input: { sellerProfileId: string; userId: string },
-) {
-  const completed = await completeSellerOwnerOnboardingState(client, input);
-  if (!completed) throw new Error("Seller owner onboarding completion prerequisites changed");
 }
 
 export async function sellerOwnerGuildDashboardState(
