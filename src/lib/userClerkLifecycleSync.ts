@@ -22,7 +22,8 @@ export type UserClerkLifecycleClaim = Readonly<{
 
 export type UserClerkLifecycleClaimResult =
   | Readonly<{ action: "process"; claim: UserClerkLifecycleClaim }>
-  | Readonly<{ action: "done" | "missing" | "unavailable" }>;
+  | Readonly<{ action: "done"; desiredGeneration: bigint }>
+  | Readonly<{ action: "missing" | "unavailable" }>;
 
 function validId(value: unknown): value is string {
   return typeof value === "string" && USER_ID_PATTERN.test(value);
@@ -155,11 +156,17 @@ export async function claimUserClerkLifecycleSync(
     throw new TypeError("User Clerk lifecycle claim returned an invalid result");
   }
   if (row.action !== "process") {
-    if (!new Set(["done", "missing", "unavailable"]).has(row.action)) {
+    if (row.action === "done") {
+      if (typeof row.desiredGeneration !== "bigint" || row.desiredGeneration < 1n) {
+        throw new TypeError("Completed lifecycle claim has no valid generation");
+      }
+      return Object.freeze({ action: "done" as const, desiredGeneration: row.desiredGeneration });
+    }
+    if (!new Set(["missing", "unavailable"]).has(row.action)) {
       throw new TypeError("User Clerk lifecycle claim returned an unknown action");
     }
     return Object.freeze({
-      action: row.action as "done" | "missing" | "unavailable",
+      action: row.action as "missing" | "unavailable",
     });
   }
   if (
@@ -237,13 +244,22 @@ export async function failUserClerkLifecycleSync(
 }
 
 export async function processUserClerkLifecycleSyncBatch(
-  { take = 20, targetUserId = null }: { take?: number; targetUserId?: string | null } = {},
+  { take = 20, targetUserId = null, expectedGeneration }: {
+    take?: number;
+    targetUserId?: string | null;
+    expectedGeneration?: bigint;
+  } = {},
 ) {
   if (!Number.isSafeInteger(take) || take < 1 || take > 100) {
     throw new RangeError("User Clerk lifecycle batch size is invalid");
   }
   if (targetUserId !== null && !validId(targetUserId)) {
     throw new RangeError("User Clerk lifecycle target is invalid");
+  }
+
+  if (expectedGeneration !== undefined && (take !== 1 || !targetUserId
+    || typeof expectedGeneration !== "bigint" || expectedGeneration < 1n)) {
+    throw new RangeError("Expected generation requires one targeted sync");
   }
 
   let checked = 0;
@@ -255,11 +271,19 @@ export async function processUserClerkLifecycleSyncBatch(
   while (checked < take) {
     const result = await claimUserClerkLifecycleSync(targetUserId);
     if (result.action !== "process") {
+      if (result.action === "done" && expectedGeneration !== undefined
+        && result.desiredGeneration !== expectedGeneration) {
+        superseded += 1;
+        break;
+      }
       idleAction = result.action;
       break;
     }
     checked += 1;
     const claim = result.claim;
+    // Finish any claim we acquired. Only credit the requesting action if
+    // this was the generation it enqueued, including a concurrent drain.
+    const matchesRequest = expectedGeneration === undefined || expectedGeneration === claim.desiredGeneration;
     try {
       if (claim.desiredBanned) {
         await banClerkUserAndRevokeSessions(claim.clerkId);
@@ -267,7 +291,7 @@ export async function processUserClerkLifecycleSyncBatch(
         await unbanClerkUser(claim.clerkId);
       }
       const completion = await completeUserClerkLifecycleSync(claim);
-      if (completion === "completed") completed += 1;
+      if (matchesRequest && completion === "completed") completed += 1;
       else superseded += 1;
     } catch (error) {
       const definitiveRejection =
@@ -289,12 +313,13 @@ export async function processUserClerkLifecycleSyncBatch(
       // run until an operator proves the original invocation dead. A Clerk
       // 4xx is a completed rejection and may safely use bounded retry.
       if (!definitiveRejection) {
-        failed += 1;
+        if (matchesRequest) failed += 1;
+        else superseded += 1;
         idleAction = "unavailable";
         break;
       }
       const failure = await failUserClerkLifecycleSync(claim, error);
-      if (failure === "superseded") superseded += 1;
+      if (!matchesRequest || failure === "superseded") superseded += 1;
       else failed += 1;
     }
   }

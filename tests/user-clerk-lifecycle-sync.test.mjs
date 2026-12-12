@@ -121,6 +121,7 @@ test("newer desired state waits for the active claim and then wins", async () =>
         "clerkId" text NOT NULL,
         role public."Role" NOT NULL DEFAULT 'USER',
         banned boolean NOT NULL DEFAULT false,
+        "bannedBy" text, "bannedAt" timestamp(3),
         "deletedAt" timestamp(3)
       );
       CREATE TABLE public."AdminAuditLog" (
@@ -147,12 +148,13 @@ test("newer desired state waits for the active claim and then wins", async () =>
     await database.exec(executableMigration);
 
     await database.exec(`
-      UPDATE public."User" SET banned = true WHERE id = 'target';
+      UPDATE public."User" SET banned = true, "bannedBy" = 'admin',
+        "bannedAt" = timestamp '2026-12-09 12:34:56.789' WHERE id = 'target';
       INSERT INTO public."AdminAuditLog" (
         id, "adminId", action, "targetType", "targetId", metadata
       ) VALUES (
         'audit-ban', 'admin', 'BAN_USER', 'USER', 'target',
-        '{"externalSyncVersion":1}'::jsonb
+        '{"externalSyncVersion":1,"appliedBannedAt":"2026-12-09T12:34:56.789Z"}'::jsonb
       );
     `);
     const firstEnqueue = await database.query(`
@@ -287,7 +289,8 @@ test("elapsed processing claims are never stolen automatically", async () => {
       CREATE TABLE public."User" (
         id text PRIMARY KEY, "clerkId" text NOT NULL,
         role public."Role" NOT NULL DEFAULT 'USER',
-        banned boolean NOT NULL DEFAULT false, "deletedAt" timestamp(3)
+        banned boolean NOT NULL DEFAULT false,
+        "bannedBy" text, "bannedAt" timestamp(3), "deletedAt" timestamp(3)
       );
       CREATE TABLE public."AdminAuditLog" (
         id text PRIMARY KEY, "adminId" text NOT NULL, action text NOT NULL,
@@ -298,8 +301,13 @@ test("elapsed processing claims are never stolen automatically", async () => {
       INSERT INTO public."User" (id, "clerkId", role, banned) VALUES
         ('admin', 'clerk_admin', 'ADMIN', false),
         ('target', 'clerk_target', 'USER', true);
+      UPDATE public."User" SET "bannedBy" = 'admin', "bannedAt" = timestamp '2026-12-09 12:34:56.789'
+        WHERE id = 'target';
       INSERT INTO public."AdminAuditLog" VALUES
         ('audit-ban', 'admin', 'BAN_USER', 'USER', 'target');
+      UPDATE public."AdminAuditLog" SET metadata =
+        '{"externalSyncVersion":1,"appliedBannedAt":"2026-12-09T12:34:56.789Z"}'::jsonb
+        WHERE id = 'audit-ban';
       SET app.user_id = 'admin';
     `);
     const executableMigration = migration
@@ -357,6 +365,7 @@ test("a BAN_USER undo audit can enqueue the matching unban generation", async ()
         "clerkId" text NOT NULL,
         role public."Role" NOT NULL DEFAULT 'USER',
         banned boolean NOT NULL DEFAULT false,
+        "bannedBy" text, "bannedAt" timestamp(3),
         "deletedAt" timestamp(3)
       );
       CREATE TABLE public."AdminAuditLog" (
@@ -424,6 +433,7 @@ test("an idempotent unban gets an honest purpose-bound convergence source", asyn
         "clerkId" text NOT NULL,
         role public."Role" NOT NULL DEFAULT 'USER',
         banned boolean NOT NULL DEFAULT false,
+        "bannedBy" text, "bannedAt" timestamp(3),
         "deletedAt" timestamp(3)
       );
       CREATE TABLE public."AdminAuditLog" (

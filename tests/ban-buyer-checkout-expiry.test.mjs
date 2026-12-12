@@ -113,7 +113,8 @@ test("banning an account sweeps its checkouts as a buyer, even with no shop", as
         assert.equal(input.desiredBanned, true);
         return 1n;
       },
-      processUserClerkLifecycleSyncBatch: async ({ targetUserId }) => {
+      processUserClerkLifecycleSyncBatch: async ({ targetUserId, expectedGeneration }) => {
+        assert.equal(expectedGeneration, 1n);
         assert.equal(targetUserId, "buyer");
         return { completed: 1 };
       },

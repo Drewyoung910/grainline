@@ -15,7 +15,7 @@ describe("ban side-effect guardrails", () => {
     assert.match(ban, /try \{\s*const expiryResult = await expireOpenCheckoutSessionsForSeller/s);
     assert.match(ban, /source: 'ban_user_checkout_session_expiry'/);
     assert.match(ban, /await enqueueUserClerkLifecycleSync\(tx, \{[\s\S]*sourceAuditLogId: banAuditLog\.id,[\s\S]*desiredBanned: true/s);
-    assert.match(ban, /await processUserClerkLifecycleSyncBatch\(\{\s*take: 1,\s*targetUserId: userId,?\s*\}\)/s);
+    assert.match(ban, /await processUserClerkLifecycleSyncBatch\(\{\s*take: 1,\s*targetUserId: userId,\s*expectedGeneration: clerkSync\.expectedGeneration,?\s*\}\)/s);
     assert.doesNotMatch(ban, /banClerkUserAndRevokeSessions/);
   });
 

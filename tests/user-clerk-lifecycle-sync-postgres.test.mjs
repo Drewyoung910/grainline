@@ -384,6 +384,41 @@ test(
         [sourceAuditId, targetId],
       );
       assert.equal(repairEnqueue.rows[0].generation, "1");
+      // An undo can hold the audit row before it locks the user. An ordinary
+      // enqueue already holds the user. Refuse to wait for that source.
+      await owner.query("BEGIN");
+      try {
+        await owner.query('SELECT 1 FROM public."AdminAuditLog" WHERE id = $1 FOR UPDATE', [sourceAuditId]);
+        await runtime.query("SET statement_timeout = '2s'");
+        await expectSqlState(
+          runtime.query("SELECT public.grainline_user_clerk_lifecycle_enqueue($1,$2,$3,true)", [adminId, targetId, sourceAuditId]),
+          "55P03",
+          /could not obtain lock/,
+        );
+      } finally {
+        await owner.query("ROLLBACK");
+        await runtime.query("RESET statement_timeout");
+      }
+      // Simulate a later ban by the same staff member. The previous audit
+      // still exists but cannot become this ban's repair evidence.
+      await owner.query(
+        'UPDATE public."User" SET "bannedAt" = "bannedAt" + interval \'1 second\' WHERE id = $1',
+        [targetId],
+      );
+      await expectSqlState(
+        staff.query("SELECT public.grainline_user_clerk_lifecycle_repair_enqueue($1,$2)", [sourceAuditId, targetId]),
+        "40001",
+      );
+      await expectSqlState(
+        runtime.query("SELECT public.grainline_user_clerk_lifecycle_enqueue($1,$2,$3,true)", [adminId, targetId, sourceAuditId]),
+        "42501",
+      );
+      assert.equal(done.rows[0].desiredGeneration, "1");
+      const unchanged = await owner.query(
+        'SELECT "desiredGeneration", "sourceAuditLogId" FROM public."UserClerkLifecycleSync" WHERE "userId" = $1',
+        [targetId],
+      );
+      assert.deepEqual(unchanged.rows, [{ desiredGeneration: "1", sourceAuditLogId: sourceAuditId }]);
 
       await owner.query(
         `UPDATE public."User" SET banned = false, "bannedAt" = NULL,

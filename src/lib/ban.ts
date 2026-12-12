@@ -70,6 +70,9 @@ function requireImmediateClerkLifecycleConvergence(
   message: string,
 ) {
   if (result.completed > 0 || result.idleAction === 'done') return
+  if (result.superseded > 0) {
+    throw new BanUserPolicyError('A newer account action took precedence. Refresh before retrying.', 409)
+  }
   throw new BanUserExternalSyncError(message)
 }
 
@@ -149,13 +152,14 @@ async function convergeAlreadyBannedExternalSideEffects({
   if (matchingBanLog) {
     // Staff may repair a different admin's decision. Keep the original
     // source, and record the actual requester only on the sync result.
-    await enqueueBanRepairUserClerkLifecycleSync({
+    const expectedGeneration = await enqueueBanRepairUserClerkLifecycleSync({
       targetId: userId,
       sourceAuditLogId: matchingBanLog.id,
     }, getOrderStaffReadClient())
     const result = await processUserClerkLifecycleSyncBatch({
       take: 1,
       targetUserId: userId,
+      expectedGeneration,
     })
     if (result.completed > 0 || result.idleAction === 'done' || result.failed > 0) {
       await logClerkSyncResult({
@@ -348,13 +352,14 @@ export async function banUser({ userId, adminId, reason }: {
         removedCommissionInterestRequestIds,
       }
     })
-    await enqueueUserClerkLifecycleSync(tx, {
+    const expectedGeneration = await enqueueUserClerkLifecycleSync(tx, {
       actorId: adminId,
       targetId: userId,
       sourceAuditLogId: banAuditLog.id,
       desiredBanned: true,
     })
     return {
+      expectedGeneration,
       clerkId: target.clerkId,
       banAuditLogId: banAuditLog.id,
       sellerCheckoutExpiry: sellerProfile?.stripeAccountId
@@ -407,6 +412,7 @@ export async function banUser({ userId, adminId, reason }: {
   const lifecycleResult = await processUserClerkLifecycleSyncBatch({
     take: 1,
     targetUserId: userId,
+    expectedGeneration: clerkSync.expectedGeneration,
   })
   requireImmediateClerkLifecycleConvergence(
     lifecycleResult,
@@ -441,7 +447,7 @@ export async function unbanUser({ userId, adminId, reason }: {
     )
   }
   if (!target.banned) {
-    await withDbUserContext(adminId, (tx) => enqueueUnbanConvergence(tx, {
+    const expectedGeneration = await withDbUserContext(adminId, (tx) => enqueueUnbanConvergence(tx, {
       actorId: adminId,
       targetId: userId,
     }))
@@ -449,6 +455,7 @@ export async function unbanUser({ userId, adminId, reason }: {
     const lifecycleResult = await processUserClerkLifecycleSyncBatch({
       take: 1,
       targetUserId: userId,
+      expectedGeneration,
     })
     requireImmediateClerkLifecycleConvergence(
       lifecycleResult,
@@ -583,13 +590,14 @@ export async function unbanUser({ userId, adminId, reason }: {
         sellerRestoreError,
       }
     })
-    await enqueueUserClerkLifecycleSync(tx, {
+    const expectedGeneration = await enqueueUserClerkLifecycleSync(tx, {
       actorId: adminId,
       targetId: userId,
       sourceAuditLogId: unbanAuditLog.id,
       desiredBanned: false,
     })
     return {
+      expectedGeneration,
       clerkId: previousUser.clerkId,
       sellerRestoreWarning,
     }
@@ -601,6 +609,7 @@ export async function unbanUser({ userId, adminId, reason }: {
   const lifecycleResult = await processUserClerkLifecycleSyncBatch({
     take: 1,
     targetUserId: userId,
+    expectedGeneration: clerkSync.expectedGeneration,
   })
   requireImmediateClerkLifecycleConvergence(
     lifecycleResult,

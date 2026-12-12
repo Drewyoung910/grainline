@@ -113,14 +113,16 @@ async function retryUndoBanClerkSyncIfPending(
   }
 
   await invalidateAccountStateCache(clerkUnbanTarget.clerkId, 'admin_undo_ban_account_state_cache_invalidate')
-  await withDbUserContext(adminId, (tx) => enqueueUnbanConvergence(tx, {
+  const expectedGeneration = await withDbUserContext(adminId, (tx) => enqueueUnbanConvergence(tx, {
     actorId: adminId,
     targetId: log.targetId,
   }))
   const result = await processUserClerkLifecycleSyncBatch({
     take: 1,
     targetUserId: log.targetId,
+    expectedGeneration,
   })
+  if (result.superseded > 0) throw new Error('A newer account action took precedence. Refresh before retrying.')
   if (result.completed === 0 && result.idleAction !== 'done') {
     throw new Error('Database undo already succeeded. Clerk synchronization is queued for retry.')
   }
@@ -377,7 +379,7 @@ export async function undoAdminAction({
       })
     : null
 
-  await withDbUserContext(adminId, async (tx) => {
+  const undoGeneration = await withDbUserContext(adminId, async (tx) => {
     // The source-bound authority locks the exact reviewed row, repeats the
     // actor/window/state checks, and writes the one-way undo evidence. All of
     // it rolls back if any domain restoration below fails.
@@ -450,13 +452,12 @@ export async function undoAdminAction({
             banMetadata.previousCommissionRequests,
           )
         }
-        await enqueueUserClerkLifecycleSync(tx, {
+        return enqueueUserClerkLifecycleSync(tx, {
           actorId: adminId,
           targetId: log.targetId,
           sourceAuditLogId: undoAuditLogId,
           desiredBanned: false,
         })
-        break
       }
       default:
         throw new Error(`Action '${log.action}' cannot be undone`)
@@ -469,7 +470,10 @@ export async function undoAdminAction({
 
   if (log.action === 'BAN_USER' && clerkUnbanTarget?.clerkId) {
     await invalidateAccountStateCache(clerkUnbanTarget.clerkId, 'admin_undo_ban_account_state_cache_invalidate')
-    const result = await processUserClerkLifecycleSyncBatch({ take: 1, targetUserId: log.targetId })
+    const result = await processUserClerkLifecycleSyncBatch({
+      take: 1, targetUserId: log.targetId, expectedGeneration: undoGeneration,
+    })
+    if (result.superseded > 0) throw new Error('A newer account action took precedence. Refresh before retrying.')
     if (result.completed === 0 && result.idleAction !== 'done') {
       throw new Error('Database undo succeeded, but Clerk synchronization is queued for retry.')
     }

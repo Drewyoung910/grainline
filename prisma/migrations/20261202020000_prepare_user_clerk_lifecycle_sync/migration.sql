@@ -114,6 +114,8 @@ AS $grainline_user_clerk_lifecycle_enqueue$
 DECLARE
   session_actor_id text;
   target_banned boolean;
+  target_banned_at timestamp(3);
+  target_banned_by text;
   target_deleted_at timestamp(3);
   existing_source_id text;
   result_generation bigint;
@@ -150,8 +152,8 @@ BEGIN
     RAISE EXCEPTION 'User Clerk lifecycle actor is not authorized'
       USING ERRCODE = '42501';
   END IF;
-  SELECT target.banned, target."deletedAt"
-    INTO target_banned, target_deleted_at
+  SELECT target.banned, target."deletedAt", target."bannedAt", target."bannedBy"
+    INTO target_banned, target_deleted_at, target_banned_at, target_banned_by
     FROM public."User" AS target
    WHERE target.id = p_target_id
    FOR UPDATE OF target;
@@ -168,7 +170,12 @@ BEGIN
      AND audit."targetType" = 'USER'
      AND audit."targetId" = p_target_id
      AND (
-       (p_desired_banned AND audit.action = 'BAN_USER')
+       (p_desired_banned AND audit.action = 'BAN_USER' AND NOT audit.undone
+          AND target_banned_by = audit."adminId"
+          AND audit.metadata->>'externalSyncVersion' = '1'
+          AND audit.metadata->>'appliedBannedAt' = pg_catalog.to_char(
+            target_banned_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+          ))
        OR (
          NOT p_desired_banned
          AND audit.action = 'UNBAN_USER'
@@ -193,7 +200,8 @@ BEGIN
          AND audit.metadata->'desiredBanned' = 'false'::jsonb
        )
      )
-   FOR SHARE OF audit;
+   -- An undo may be waiting for this target while holding the source.
+   FOR SHARE OF audit NOWAIT;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'User Clerk lifecycle source audit is invalid'
       USING ERRCODE = '42501';
@@ -333,7 +341,11 @@ SECURITY DEFINER
 SET search_path = pg_catalog
 AS $grainline_user_clerk_lifecycle_repair_enqueue$
 DECLARE
+  source_actor text;
+  source_banned_at text;
   target_banned boolean;
+  target_banned_at timestamp(3);
+  target_banned_by text;
   target_deleted_at timestamp(3);
   existing_source_id text;
   result_generation bigint;
@@ -351,7 +363,9 @@ BEGIN
       USING ERRCODE = '22023';
   END IF;
 
-  PERFORM 1 FROM public."AdminAuditLog" AS audit
+  SELECT audit."adminId", audit.metadata->>'appliedBannedAt'
+    INTO source_actor, source_banned_at
+    FROM public."AdminAuditLog" AS audit
    WHERE audit.id = p_source_audit_log_id
      AND audit.action = 'BAN_USER'
      AND audit."targetType" = 'USER'
@@ -364,16 +378,20 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
-  SELECT target.banned, target."deletedAt"
-    INTO target_banned, target_deleted_at
+  SELECT target.banned, target."deletedAt", target."bannedAt", target."bannedBy"
+    INTO target_banned, target_deleted_at, target_banned_at, target_banned_by
     FROM public."User" AS target
    WHERE target.id = p_target_id
    FOR UPDATE OF target;
   IF NOT FOUND OR target_deleted_at IS NOT NULL THEN
     RAISE EXCEPTION 'User Clerk lifecycle repair target was not found'
       USING ERRCODE = 'P0002';
-  ELSIF target_banned IS DISTINCT FROM true THEN
-    RAISE EXCEPTION 'User Clerk lifecycle repair target is no longer banned'
+  ELSIF target_banned IS DISTINCT FROM true OR target_banned_at IS NULL
+        OR target_banned_by IS DISTINCT FROM source_actor
+        OR source_banned_at IS DISTINCT FROM pg_catalog.to_char(
+          target_banned_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+        ) THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair target has no matching active ban'
       USING ERRCODE = '40001';
   END IF;
 
@@ -467,16 +485,18 @@ BEGIN
        ) THEN
       RETURN QUERY SELECT 'missing'::text, NULL::text, NULL::text, NULL::boolean,
                           NULL::bigint, NULL::text, NULL::integer, NULL::uuid;
-    ELSIF p_target_id IS NOT NULL
-          AND EXISTS (
-            SELECT 1 FROM public."UserClerkLifecycleSync" AS source
-             WHERE source."userId" = p_target_id
-               AND source."desiredGeneration" = source."appliedGeneration"
-               AND source."claimToken" IS NULL
-          ) THEN
-      RETURN QUERY SELECT 'done'::text, NULL::text, NULL::text, NULL::boolean,
-                          NULL::bigint, NULL::text, NULL::integer, NULL::uuid;
     ELSE
+      -- Scope concurrent completion to its exact generation. A later action
+      -- can already have completed by the time the caller drains this job.
+      RETURN QUERY
+        SELECT 'done'::text, NULL::text, NULL::text, NULL::boolean,
+               source."desiredGeneration", NULL::text, NULL::integer, NULL::uuid
+          FROM public."UserClerkLifecycleSync" AS source
+         WHERE source."userId" = p_target_id
+           AND source."desiredGeneration" = source."appliedGeneration"
+           AND source."desiredBanned" = source."appliedBanned"
+           AND source."claimToken" IS NULL;
+      IF FOUND THEN RETURN; END IF;
       RETURN QUERY SELECT 'unavailable'::text, NULL::text, NULL::text, NULL::boolean,
                           NULL::bigint, NULL::text, NULL::integer, NULL::uuid;
     END IF;

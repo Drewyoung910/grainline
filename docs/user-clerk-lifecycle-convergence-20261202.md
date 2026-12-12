@@ -53,9 +53,13 @@ evidence. A queued change must not be presented as provider success.
 
 Keep this candidate isolated from main. Its migration bytes differ under a
 shared migration name. Check deployment history and use a forward correction
-if an older version ran. Before release, verify stale ban generations and
-concurrent lock ordering in SQL, exercise provider failures against a test
-tenant and rehearse the [abandoned claim procedure](user-clerk-lifecycle-abandoned-claim-runbook.md).
+if an older version ran. The local draft pins a single new SQL digest,
+7368da305f3489c42cc27092b4fc1ffde96cf698681eb3736d04d5774c82cdb8.
+Source checks compare the ban time and original admin with the locked user.
+An ordinary enqueue aborts on a conflicting source lock. Targeted workers
+finish any acquired job but credit only the requested generation, including
+the already-completed response. Review concurrent undo and re-ban end to
+end, exercise provider failures against a test tenant and rehearse the [abandoned claim procedure](user-clerk-lifecycle-abandoned-claim-runbook.md).
 Local worker tests use a provider double.
 
 ## Ordering Invariant

@@ -47,7 +47,8 @@ test("lifecycle health reports stale claims without exposing the private table",
       CREATE TABLE public."User" (
         id text PRIMARY KEY, "clerkId" text NOT NULL,
         role public."Role" NOT NULL DEFAULT 'USER',
-        banned boolean NOT NULL DEFAULT false, "deletedAt" timestamp(3)
+        banned boolean NOT NULL DEFAULT false,
+        "bannedBy" text, "bannedAt" timestamp(3), "deletedAt" timestamp(3)
       );
       CREATE TABLE public."AdminAuditLog" (
         id text PRIMARY KEY, "adminId" text NOT NULL, action text NOT NULL,
@@ -58,9 +59,14 @@ test("lifecycle health reports stale claims without exposing the private table",
       INSERT INTO public."User" (id, "clerkId", role, banned) VALUES
         ('admin', 'clerk_admin', 'ADMIN', false),
         ('target', 'clerk_target', 'USER', true);
+      UPDATE public."User" SET "bannedBy" = 'admin', "bannedAt" = timestamp '2026-12-09 12:34:56.789'
+        WHERE id = 'target';
       INSERT INTO public."AdminAuditLog" (
         id, "adminId", action, "targetType", "targetId"
       ) VALUES ('audit-ban', 'admin', 'BAN_USER', 'USER', 'target');
+      UPDATE public."AdminAuditLog" SET metadata =
+        '{"externalSyncVersion":1,"appliedBannedAt":"2026-12-09T12:34:56.789Z"}'::jsonb
+        WHERE id = 'audit-ban';
       SET app.user_id = 'admin';
     `);
     const executableMigration = migration

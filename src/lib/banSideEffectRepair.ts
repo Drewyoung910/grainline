@@ -100,13 +100,14 @@ export async function repairBanUserExternalSideEffects(input: {
   }
 
   try {
-    await enqueueBanRepairUserClerkLifecycleSync({
+    const expectedGeneration = await enqueueBanRepairUserClerkLifecycleSync({
       sourceAuditLogId: input.originalActionId,
       targetId: input.targetId,
     }, staffClient);
     const result = await processUserClerkLifecycleSyncBatch({
       take: 1,
       targetUserId: input.targetId,
+      expectedGeneration,
     });
     if (result.failed > 0) {
       await createBanSideEffectAuditLog({

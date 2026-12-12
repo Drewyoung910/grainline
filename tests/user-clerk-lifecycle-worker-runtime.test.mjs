@@ -6,7 +6,7 @@ import ts from "typescript";
 
 const path = "src/lib/userClerkLifecycleSync.ts";
 
-function fixture({ definitiveProviderFailure = false, completionFails = false } = {}) {
+function fixture({ definitiveProviderFailure = false, completionFails = false, done = false, successful = false } = {}) {
   const state = {
     providerCalls: 0,
     failureWrites: 0,
@@ -22,6 +22,7 @@ function fixture({ definitiveProviderFailure = false, completionFails = false } 
     async $queryRaw(query) {
       const source = query.strings.join("");
       if (source.includes("grainline_user_clerk_lifecycle_claim")) {
+        if (done) return [{ action: "done", desiredGeneration: 2n }];
         return [{
           action: "process",
           userId: "user",
@@ -66,7 +67,7 @@ function fixture({ definitiveProviderFailure = false, completionFails = false } 
     },
     "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => client },
   };
-  if (!definitiveProviderFailure && !completionFails) {
+  if (!definitiveProviderFailure && !completionFails && !successful) {
     dependencies["@/lib/clerkUserLifecycle"].banClerkUserAndRevokeSessions = async () => {
       state.providerCalls += 1;
       throw providerError;
@@ -173,4 +174,30 @@ test("unban retry binds the acting staff and target in the request-only authorit
   for (const rows of [[], [{ generation: 0n }], [{ generation: 2 }], [{ generation: 1n }, { generation: 2n }]]) {
     await assert.rejects(exports.enqueueUnbanConvergence({ $queryRaw: async () => rows }, input), TypeError);
   }
+});
+
+test("another generation cannot confirm the initiating action, even after a concurrent drain", async () => {
+  for (const done of [true, false]) {
+    for (const same of [true, false]) {
+      const { exports, state } = fixture({ done, successful: true });
+      const result = await exports.processUserClerkLifecycleSyncBatch({
+        take: 1, targetUserId: "user", expectedGeneration: same ? (done ? 2n : 1n) : 7n,
+      });
+      assert.equal(result.completed > 0 || result.idleAction === "done", same);
+      assert.equal(result.superseded, same ? 0 : 1);
+      assert.equal(state.providerCalls, done ? 0 : 1);
+      assert.equal(state.completions, done ? 0 : 1);
+    }
+  }
+});
+
+test("a failure processing someone else's newer generation is not attributed to this request", async () => {
+  const { exports, state } = fixture({ definitiveProviderFailure: true });
+  const result = await exports.processUserClerkLifecycleSyncBatch({
+    take: 1, targetUserId: "user", expectedGeneration: 2n,
+  });
+  assert.equal(result.failed, 0);
+  assert.equal(result.superseded, 1);
+  assert.equal(state.failureWrites, 1);
+  await assert.rejects(exports.processUserClerkLifecycleSyncBatch({ expectedGeneration: 2n }), RangeError);
 });

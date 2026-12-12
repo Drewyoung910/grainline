@@ -101,6 +101,7 @@ function fixture({
         return 1n;
       },
       processUserClerkLifecycleSyncBatch: async (input) => {
+        assert.equal(input.expectedGeneration, 1n);
         state.syncRuns.push(input);
         return syncResult;
       },
@@ -289,4 +290,16 @@ test("denied staff and stale ban evidence cannot start a repair", async () => {
     assert.equal(subject.state.enqueues.length, 0);
     assert.equal(subject.state.syncRuns.length, 0);
   }
+});
+
+test("a superseded retry does not attribute the newer change to the old ban", async () => {
+  const subject = fixture({
+    banMetadata: { externalSyncVersion: 1, appliedBannedAt: new Date(1).toISOString() },
+    syncResult: { checked: 1, completed: 0, superseded: 1, failed: 0, idleAction: null },
+  });
+  await assert.rejects(
+    subject.exports.banUser({ userId: "user", adminId: "second-admin", reason: "retry" }),
+    (error) => error.status === 409 && /newer account action/.test(error.message),
+  );
+  assert.equal(subject.state.audits.length, 0);
 });

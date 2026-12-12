@@ -106,7 +106,7 @@ jobs:
       - name: Verify sealed migration and release tests
         run: |
           set -euo pipefail
-          echo '61469c531756cfc326b7a1c9a51a8cb8c8e20c68351853dad610c12041b54631  prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql' | sha256sum --check --status
+          echo '7368da305f3489c42cc27092b4fc1ffde96cf698681eb3736d04d5774c82cdb8  prisma/migrations/20261202020000_prepare_user_clerk_lifecycle_sync/migration.sql' | sha256sum --check --status
           node --test \
             tests/user-clerk-lifecycle-production-release.test.mjs \
             tests/user-clerk-lifecycle-sync.test.mjs \
