@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-// Read-only preflight and postflight for the usability read-projection release.
-// It pins the ledger (only this migration may move), the exact function bodies,
-// owners, modes and runtime EXECUTE flags of the replaced staff Case queue and
-// the four new functions. The global grant audit, run by the workflow after
-// the apply, covers every other role and object.
+// Reuse the read-projection release for one forward-only correction.
+// Compare all five routines in both states. Only the owner helper may change.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
@@ -23,9 +20,9 @@ import {
 } from "./order-refund-immutable-event-production-ledger.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 
-export const MIGRATION = "20261212010000_prepare_usability_read_projections";
-export const MIGRATION_SHA256 = "b8483910b1b6dd1cf6ee758b5c8cae3ef54bd78d798b3056b9e4c31d95459347";
-export const EXPECTED_SOURCE_COUNT = 469;
+export const MIGRATION = "20261212020000_correct_seller_refund_queue";
+export const MIGRATION_SHA256 = "eb1fd63c70378b791de32f1981c3496d6ef2bcc0326ee3c3cc233cf1100a1b20";
+export const EXPECTED_SOURCE_COUNT = 470;
 // Reviewed later releases that must stay pending and untouched here.
 export const HELD_MIGRATIONS = Object.freeze([
   "20261130010000_correct_pending_order_case_eligibility",
@@ -33,11 +30,11 @@ export const HELD_MIGRATIONS = Object.freeze([
   "20261202010000_prepare_order_seller_payout_ledger",
   "20261202020000_prepare_user_clerk_lifecycle_sync",
 ]);
-const CASE_QUEUE = "20260729056000_prepare_case_staff_queue_authority";
+const PREDECESSOR = "20261212010000_prepare_usability_read_projections";
 const PRIVATE_MESSAGE = "20261208010000_prepare_private_message_attachments";
 const SOURCE_PINS = new Map([
   [MIGRATION, MIGRATION_SHA256],
-  [CASE_QUEUE, "5c45a05271d31dcba0feaa23019314ab2af900fbafa9d2ddd9258755e83b6a9e"],
+  [PREDECESSOR, "b8483910b1b6dd1cf6ee758b5c8cae3ef54bd78d798b3056b9e4c31d95459347"],
   [PRIVATE_MESSAGE, "bfdc8e15bf04dee9dc6fcf983926bd761c87977b46451ccf655235960b7c2147"],
 ]);
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
@@ -129,18 +126,15 @@ export function expectedUsabilityRoutines(sources, state) {
   });
   const applied = state === "applied";
   return [
-    routine("grainline_case_staff_queue", "text,text,integer,integer",
-      applied ? MIGRATION : CASE_QUEUE, { runtime: true }),
-    ...(applied ? [
-      routine("grainline_order_seller_list_group", "text", MIGRATION,
-        { runtime: false, volatility: "s", parallel: "s", language: "sql" }),
-      routine("grainline_order_seller_group_counts", "text", MIGRATION,
-        { runtime: true, volatility: "s", parallel: "s" }),
-      routine("grainline_order_seller_group_page", "text,text,integer,bigint,text,boolean", MIGRATION,
-        { runtime: true, volatility: "s", parallel: "s" }),
-      routine("grainline_notification_filtered_page", "text,text,integer,integer", MIGRATION,
-        { runtime: true, definer: false }),
-    ] : []),
+    routine("grainline_case_staff_queue", "text,text,integer,integer", PREDECESSOR, { runtime: true }),
+    routine("grainline_order_seller_list_group", "text", applied ? MIGRATION : PREDECESSOR,
+      { runtime: false, volatility: "s", parallel: "s", language: "sql" }),
+    routine("grainline_order_seller_group_counts", "text", PREDECESSOR,
+      { runtime: true, volatility: "s", parallel: "s" }),
+    routine("grainline_order_seller_group_page", "text,text,integer,bigint,text,boolean", PREDECESSOR,
+      { runtime: true, volatility: "s", parallel: "s" }),
+    routine("grainline_notification_filtered_page", "text,text,integer,integer", PREDECESSOR,
+      { runtime: true, definer: false }),
   ];
 }
 

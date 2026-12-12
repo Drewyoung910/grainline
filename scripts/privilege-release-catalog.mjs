@@ -42,6 +42,7 @@ export const PRIVILEGE_RELEASES = Object.freeze({
       "20261202020000_prepare_user_clerk_lifecycle_sync",
       "20261208010000_prepare_private_message_attachments",
       "20261212010000_prepare_usability_read_projections",
+      "20261212020000_correct_seller_refund_queue",
     ]),
     laterPendingMigrations: Object.freeze([]),
     tables: Object.freeze({
@@ -113,6 +114,7 @@ export const PRIVILEGE_RELEASES = Object.freeze({
       "20261202020000_prepare_user_clerk_lifecycle_sync",
       "20261208010000_prepare_private_message_attachments",
       "20261212010000_prepare_usability_read_projections",
+      "20261212020000_correct_seller_refund_queue",
     ]),
     laterPendingMigrations: Object.freeze([
       "20261101080000_prepare_email_service_least_privilege",

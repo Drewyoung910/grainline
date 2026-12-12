@@ -143,6 +143,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mv prisma/migrations/20261212020000_correct_seller_refund_queue "$RUNNER_TEMP/seller-refund-queue"
           mv prisma/migrations/20261212010000_prepare_usability_read_projections \
             "$RUNNER_TEMP/usability-read-projections"
       - name: Prove pending-order Case eligibility correction source package
@@ -7377,6 +7378,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mv "$RUNNER_TEMP/seller-refund-queue" prisma/migrations/20261212020000_correct_seller_refund_queue
           mv "$RUNNER_TEMP/usability-read-projections" \
             prisma/migrations/20261212010000_prepare_usability_read_projections
       - name: Restore private message attachments after historical release guards
