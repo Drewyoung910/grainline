@@ -17,6 +17,14 @@ decision, or a written non-launch acceptance decision. If a deferred item proves
 to be a source defect during execution, fix it and add focused tests instead of
 leaving it in this file.
 
+## December 12 repair candidates
+
+See the [review record](review-repairs-20261212.md) for branch boundaries, database rehearsal limits and acceptance conditions for refund grouping, seller delivery readiness, private images, Clerk retries, Case dates and mobile behavior. Keep these gates open until verified on the release tree.
+
+## Measurement follow-up · December 12, 2026
+
+The [reporting plan](marketplace-measurement-20261212.md) records the remaining aggregate, consent, deletion, vendor and versioning work. Before publishing the revised notice, reconcile the [legal readiness record](prelaunch-legal-readiness-20261202.md) with the actual release. Track these as launch gates separately from seller dashboard improvements.
+
 ## Working Rules
 
 September 7 broad-review additions and the resumed Order sequence are indexed in

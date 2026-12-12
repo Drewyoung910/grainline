@@ -4,6 +4,8 @@ Operational notes and strategic direction. `CLAUDE.md` is the codebase contract 
 
 ## Immediate priorities
 
+Follow the [marketplace measurement plan](docs/marketplace-measurement-20261212.md). Start with seller readiness, payment exceptions and mature cohorts. Use existing records first. Defer any new cross-shop authority or optional collection until there is a demonstrated gap, privacy review and tested access boundary.
+
 ### Owner/social RLS compatible sequence (updated 2026-10-30)
 
 Favorite, Follow, ReviewVote and MakerVerification compatible preparations were

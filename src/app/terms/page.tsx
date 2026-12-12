@@ -55,7 +55,7 @@ export default function TermsPage() {
       <div className="mb-10">
         <p className="text-sm text-neutral-500 mb-2">Legal</p>
         <h1 className="font-display text-4xl font-semibold mb-2">Terms of Service</h1>
-        <p className="text-sm text-neutral-500">Last Updated: December 2, 2026</p>
+        <p className="text-sm text-neutral-500">Last Updated: December 12, 2026</p>
 
         <div className="mt-6 rounded border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed June 14, 2026. This document
@@ -1321,7 +1321,12 @@ export default function TermsPage() {
           </p>
 
           <h3 className="text-base font-semibold mt-6 mb-2">19.4 Badge Maintenance and Revocation</h3>
-          <p>Verification badges are subject to periodic review. Badges may be revoked if:</p>
+          <p>
+            We periodically check badge eligibility. Automated checks of listing activity and shop
+            performance can remove a badge without prior staff review. Staff can also revoke badges.
+            If you believe a check was incorrect, contact <a href="/support" className="underline">support</a>.
+            Reasons for revocation include the following.
+          </p>
           <ul className="list-disc pl-6 mt-3 space-y-1">
             <li>Maker no longer meets the criteria for the badge</li>
             <li>Maker violates Grainline&apos;s Terms of Service</li>

@@ -6,6 +6,10 @@ Completed audit/fix pass history lives in `CLOSED_AUDIT_HISTORY.md`. Keep curren
 
 Strategic roadmap, recruitment playbooks, referral system phasing, and "things not to do" live in `STRATEGY.md`. CLAUDE.md is the codebase contract; STRATEGY.md is what hasn't been built yet and why. Update STRATEGY.md after any session that produces a strategic decision.
 
+## Measurement and reporting
+
+Use the [measurement dictionary](docs/marketplace-measurement-20261212.md) for time windows, privacy review and role limits. Keep ranking counters distinct from unique people and paid cohorts. Preserve missing-data states and keep the reporting patch separate from any approval to collect additional data.
+
 ## Codex Operating Discipline
 
 These rules exist to survive context compaction and multi-agent handoffs. Read this section before long audit, security, or launch-hardening work.
