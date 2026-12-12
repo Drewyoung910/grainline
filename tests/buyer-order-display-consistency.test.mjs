@@ -258,6 +258,24 @@ describe("buyer order detail early Case access (#1224)", () => {
   });
 });
 
+describe("buyer case submission help", () => {
+  it("keeps the unsent report open and passes no purchase data in the support link", () => {
+    const form = parse("src/components/OpenCaseForm.tsx");
+    const guidance = smallest(
+      form,
+      (node) => ts.isJsxElement(node) && node.openingElement.tagName.getText(form) === "p"
+        && node.getText(form).includes('href="/support"'),
+      "submission help",
+    );
+    const html = renderToStaticMarkup(run("const __result = (" + guidance + ");", {
+      Link: (props) => React.createElement("a", props),
+    }));
+    assert.match(html, /href="\/support" target="_blank" rel="noopener noreferrer"/);
+    assert.match(html, /new tab/);
+    assert.match(html, /does not open a case or extend the deadline/);
+  });
+});
+
 describe("buyer order detail refund presentation (#1257)", () => {
   const sf = parse(BUYER_ORDER_PAGE);
   const receiptSummary = smallest(
