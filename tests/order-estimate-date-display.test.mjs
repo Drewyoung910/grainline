@@ -46,7 +46,7 @@ function order(overrides = {}) {
 // Execute both actual participant pages and their actual timeline with explicit
 // identity/read/no-case ports. This proves display composition, not database
 // authority, a real shipment, Next hydration or a live label operation.
-async function detail(kind, fixtureOrder, onEstimateCheck) {
+async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
   const checks = [], reads = [];
   const estimateModule = {
     deliveryEstimatePassed(estimate, reference) {
@@ -75,7 +75,8 @@ async function detail(kind, fixtureOrder, onEstimateCheck) {
       readSellerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },
     },
     "@/lib/orderPaymentEventReadAuthority": {
-      buyerRefundOutcomes: async () => new Map(), sellerRefundOutcomes: async () => new Map(),
+      buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
+      sellerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
     },
     "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => null },
     "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
@@ -226,4 +227,21 @@ test("default label purchase affordance remains unactivated and unchanged", () =
 
 test("non-purchased terminal labels still do not offer purchase", () => {
   assert.equal(labelHtml(null, false, null, "DELIVERED"), "");
+});
+
+test("both participants see the pending full refund without premature fulfillment prompts", async () => {
+  for (const kind of ["seller", "buyer"]) {
+    const fixture = order({
+      fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+      sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500,
+      processingDeadline: new Date("2026-11-02T12:00:00Z"),
+    });
+    const pending = await detail(kind, fixture, undefined, { amountCents: 5500, status: "pending" });
+    assert.match(pending.html, /On hold/);
+    assert.match(pending.html, /Refund processing/);
+    assert.doesNotMatch(pending.html, /Fully refunded|Overdue:|Fulfillment actions|Your maker is on it/);
+    const done = await detail(kind, fixture, undefined, { amountCents: 5500, status: "succeeded" });
+    assert.match(done.html, /Fully refunded/);
+    assert.doesNotMatch(done.html, /On hold|Fulfillment actions/);
+  }
 });

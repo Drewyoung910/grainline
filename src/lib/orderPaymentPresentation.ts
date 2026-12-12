@@ -16,20 +16,18 @@ export function orderPaymentPresentationState(input: {
   orderTotalCents: number;
   refundAmountCents: number | null | undefined;
   refundRecorded: boolean;
+  // Missing row (undefined) allows the legacy local record. A provider
+  // row with no status (null) is still unconfirmed.
   providerRefundStatus?: string | null;
 }): OrderPaymentPresentationState {
   if (!input.paid) return "UNPAID";
 
   const refundAmountCents = input.refundAmountCents ?? 0;
-  // Stripe's own status wins when it says the refund is still on its way:
-  // a locally recorded refund that is "pending" or "requires_action" has not
-  // reached the buyer yet, so it must not read as refunded.
-  const providerStatus = (input.providerRefundStatus ?? "").toLowerCase();
-  const providerStillProcessing = providerStatus === "pending" || providerStatus === "requires_action";
-  const refundFinal = !providerStillProcessing
-    && (input.refundRecorded || isFinalRefundStatus(input.providerRefundStatus));
+  const refundFinal = input.providerRefundStatus === undefined
+    ? input.refundRecorded
+    : isFinalRefundStatus(input.providerRefundStatus);
   const hasRefundSignal = input.refundRecorded
-    || input.providerRefundStatus != null
+    || input.providerRefundStatus !== undefined
     || refundAmountCents > 0;
 
   if (!hasRefundSignal) return "PAID";
@@ -57,4 +55,17 @@ export function suppressActiveFulfillmentForPaymentState(
   return state === "FULLY_REFUNDED"
     && fulfillmentStatus !== "DELIVERED"
     && fulfillmentStatus !== "PICKED_UP";
+}
+
+// A pending full refund needs attention, but is neither a completed refund
+// nor permission to ship. Preserve tracking for items already in transit.
+export function isFullRefundOnHold(
+  state: OrderPaymentPresentationState,
+  refundCents: number | null | undefined,
+  totalCents: number,
+  fulfillmentStatus: string | null | undefined,
+) {
+  return state === "REFUND_PROCESSING" && totalCents > 0
+    && (refundCents ?? 0) >= totalCents
+    && ((fulfillmentStatus ?? "PENDING") === "PENDING" || fulfillmentStatus === "READY_FOR_PICKUP");
 }

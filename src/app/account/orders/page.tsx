@@ -129,7 +129,7 @@ export default async function AccountOrdersPage({
               // The bounded summary exposes an amount only after local record
               // finalization; pending provider state comes from refundOutcome.
               refundRecorded: order.sellerRefundAmountCents != null,
-              providerRefundStatus: refundOutcome?.status ?? null,
+              providerRefundStatus: refundOutcome?.status,
             });
             const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
               paymentState,
@@ -153,7 +153,7 @@ export default async function AccountOrdersPage({
                         ? "bg-green-100 text-green-800"
                         : statusColor(order.fulfillmentStatus)
                     }`}>
-                      {suppressActiveFulfillment
+                      {paymentState === "REFUND_PROCESSING" || suppressActiveFulfillment
                         ? orderPaymentPresentationLabel(paymentState)
                         : formatStatus(order.fulfillmentStatus)}
                     </span>
@@ -203,7 +203,7 @@ export default async function AccountOrdersPage({
                     </span>
                     {(refundAmountCents ?? 0) > 0 && (
                       <span className="text-sm text-red-600 ml-2">
-                        (Refund: -{formatCurrencyCents(refundAmountCents!, order.currency)})
+                        ({paymentState === "REFUND_PROCESSING" ? "Pending refund " : "Refund: -"}{formatCurrencyCents(refundAmountCents!, order.currency)})
                       </span>
                     )}
                   </div>

@@ -143,7 +143,7 @@ export default async function NotificationsPage({
   const { page: pageStr, filter: rawFilter } = await searchParams;
   const requestedPage = parseBoundedPositiveIntParam(pageStr, 1, 1000);
   const requestedFilter =
-    typeof rawFilter === "string" && rawFilter in FILTER_PARAMS ? rawFilter : "all";
+    typeof rawFilter === "string" && Object.hasOwn(FILTER_PARAMS, rawFilter) ? rawFilter : "all";
 
   // Filters need the filtered database function; before that release is
   // applied, fall back to the unfiltered list and hide the filter control.
