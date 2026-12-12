@@ -472,6 +472,25 @@ export default function OnboardingWizard({
                 />
               </div>
 
+              {/* Checkout needs a real delivery option, not just a policy note.
+                  The options live in Shop settings, which also handles map and
+                  address consent, so this links there instead of duplicating it. */}
+              <div className={`rounded-xl px-4 py-3 text-sm ${deliveryReady ? "bg-green-50 text-green-900" : "bg-[#EFEAE0] text-neutral-800"}`}>
+                <p className="font-medium">
+                  {deliveryReady ? "Delivery is set up." : "How will buyers get their order?"}
+                </p>
+                <p className="mt-0.5 text-neutral-600">
+                  {deliveryReady
+                    ? "Buyers will see your options at checkout."
+                    : "Choose at least one: a flat shipping rate, local pickup, or a ship-from address for live carrier rates. Buyers can't check out until you do."}
+                </p>
+                {!deliveryReady && (
+                  <a href="/dashboard/seller?section=shipping" className="mt-2 inline-flex font-medium text-[#2C1F1A] underline underline-offset-4">
+                    Set delivery options
+                  </a>
+                )}
+              </div>
+
               <div>
                 <label className="block text-sm font-medium mb-1" htmlFor="shippingPolicy">
                   Shipping Policy{" "}
