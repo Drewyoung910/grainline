@@ -99,3 +99,18 @@ describe("safe internal auth redirect paths", () => {
     );
   });
 });
+
+it("auth and terms links retain search intent without carrying device location", () => {
+  for (const build of [signInPathForRedirect, signUpPathForRedirect, acceptTermsPathForRedirect]) {
+    for (const [from, expected] of [
+      ["/browse?q=oak&lat=30&lng=-96&radius=10&tag=chair&lat=31&tag=bench", "/browse?q=oak&tag=chair&tag=bench"],
+      ["/map?near=29.344,-96.777&zoom=8", "/map?zoom=8"],
+      ["/accept-terms?redirect_url=%2Fmap%3Fnear%3D30%2C-90", "/map"],
+    ]) {
+      const landing = new URL(build(from), "https://thegrainline.com");
+      const path = landing.searchParams.get("redirect_url");
+      const parsed = new URL(path, landing);
+      assert.equal(parsed.pathname === "/accept-terms" ? parsed.searchParams.get("redirect_url") : path, expected);
+    }
+  }
+});

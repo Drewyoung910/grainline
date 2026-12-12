@@ -114,8 +114,8 @@ export async function POST(req: NextRequest) {
   const availability = normalizeListingAvailability(listingType, requestedShips);
   const normalizedShips = availability.shipsWithinDays;
   const normalizedRating = typeof minRating === "number" && Number.isFinite(minRating) ? minRating : null;
-  const normalizedLat = typeof lat === "number" && Number.isFinite(lat) ? Number(lat.toFixed(5)) : null;
-  const normalizedLng = typeof lng === "number" && Number.isFinite(lng) ? Number(lng.toFixed(5)) : null;
+  const normalizedLat = savedSearchCoordinateForTransport(lat ?? null);
+  const normalizedLng = savedSearchCoordinateForTransport(lng ?? null);
   const normalizedRadius = typeof radiusMiles === "number" && Number.isFinite(radiusMiles) ? radiusMiles : null;
   const normalizedSort = sort ?? null;
 

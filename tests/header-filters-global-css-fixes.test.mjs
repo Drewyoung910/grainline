@@ -111,7 +111,7 @@ describe("mobile filter and sort sheets (UI-17 / #1234)", () => {
 
   it("gives phone filters the same finished controls as desktop", () => {
     assert.doesNotMatch(sheets, /<select/);
-    assert.match(sheets, /aria-controls=\{`\$\{baseId\}-mobile-category-options`\}/);
+    assert.match(sheets, /aria-controls=\{categoryOpen \? `\$\{baseId\}-mobile-category-options` : undefined\}/);
     assert.match(sheets, /const SHIPS_WITHIN_OPTIONS = \["3", "7", "14", "30"\]/);
     assert.match(sheets, /const RATING_OPTIONS = \["4", "3", "2"\]/);
     assert.match(sheets, /const RADIUS_OPTIONS = \["10", "25", "50", "100"\]/);

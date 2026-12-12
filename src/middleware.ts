@@ -7,7 +7,7 @@ import { ADMIN_PIN_COOKIE_NAME, verifyAdminPinCookieValue } from "@/lib/adminPin
 import { prisma } from "@/lib/db";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import { verifyCronRequest } from "@/lib/cronAuth";
-import { signInPathForRedirect } from "@/lib/internalReturnUrl";
+import { acceptTermsPathForRedirect, signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { normalizeRequestId, requestHeadersWithRequestId, REQUEST_ID_HEADER } from "@/lib/requestId";
 import { shouldRequireTermsAcceptance } from "@/lib/termsAcceptance";
 import { getCachedAccountStateForMiddleware } from "@/lib/accountStateCache";
@@ -184,8 +184,7 @@ function termsRequiredFor(req: Request, requestId: string) {
     );
   }
 
-  const acceptUrl = new URL("/accept-terms", req.url);
-  acceptUrl.searchParams.set("redirect_url", `${url.pathname}${url.search}`);
+  const acceptUrl = new URL(acceptTermsPathForRedirect(url.pathname + url.search), req.url);
   return withRequestId(NextResponse.redirect(acceptUrl), requestId);
 }
 

@@ -57,18 +57,38 @@ export function safeInternalPath(
   }
 }
 
+// Apply only at the authentication boundary. In-app map and listing links
+// still need the distance filter. Sign-up can nest a terms redirect.
+function authReturnPath(
+  value: string | string[] | null | undefined,
+  fallback: string,
+  depth = 0,
+): string {
+  const path = safeInternalPath(value, fallback);
+  const parsed = new URL(path, "https://thegrainline.com");
+  for (const field of ["lat", "lng", "radius", "near"]) {
+    if (parsed.searchParams.has(field)) parsed.searchParams.delete(field);
+  }
+  const nested = parsed.searchParams.get("redirect_url");
+  if (nested !== null) {
+    if (depth >= 2) parsed.searchParams.delete("redirect_url");
+    else parsed.searchParams.set("redirect_url", authReturnPath(nested, "/", depth + 1));
+  }
+  return parsed.pathname + parsed.search + parsed.hash;
+}
+
 export function signInPathForRedirect(returnUrl: string | string[] | null | undefined, fallback = "/") {
-  const safePath = safeInternalPath(returnUrl, fallback);
+  const safePath = authReturnPath(returnUrl, fallback);
   return `/sign-in?redirect_url=${encodeURIComponent(safePath)}`;
 }
 
 export function signUpPathForRedirect(returnUrl: string | string[] | null | undefined, fallback = "/") {
-  const safePath = safeInternalPath(returnUrl, fallback);
+  const safePath = authReturnPath(returnUrl, fallback);
   return `/sign-up?redirect_url=${encodeURIComponent(safePath)}`;
 }
 
 export function acceptTermsPathForRedirect(returnUrl: string | string[] | null | undefined, fallback = "/") {
-  const safePath = safeInternalPath(returnUrl, fallback);
+  const safePath = authReturnPath(returnUrl, fallback);
   if (safePath === "/accept-terms" || safePath.startsWith("/accept-terms?")) {
     return safePath;
   }
