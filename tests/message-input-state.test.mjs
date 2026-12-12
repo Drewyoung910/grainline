@@ -19,6 +19,7 @@ test("message route ids reject malformed values before an authority call", () =>
 
 test("message inbox search is bounded by Unicode code points", () => {
   assert.equal(Array.from(messageSearchQuery(`  ${"😀".repeat(250)}  `)).length, 200);
+  assert.equal(messageSearchQuery(" o\u0000ak \u00bd "), "oak 1⁄2");
   assert.equal(messageSearchQueryIsWithinBounds("😀".repeat(200)), true);
   assert.equal(messageSearchQueryIsWithinBounds("😀".repeat(201)), false);
 });

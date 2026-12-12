@@ -37,6 +37,29 @@ export function messageInboxReturnPath(value: unknown): string {
   return suffix ? `/messages?${suffix}` : "/messages";
 }
 
+// The cursor belongs to the unfiltered page. A user may have no visible
+// matches on that page and still need a way to reach the next one.
+export function messageInboxNextCursor(last: { updatedAt: Date; id: string } | undefined) {
+  return last ? { before: String(last.updatedAt.getTime()), beforeId: last.id } : null;
+}
+
+export function messageInboxPagePath(value: string, cursor: null): string;
+export function messageInboxPagePath(value: string, cursor: unknown): string | null;
+export function messageInboxPagePath(value: string, cursor: unknown): string | null {
+  const url = new URL(messageInboxReturnPath(value), "https://grainline.invalid");
+  url.searchParams.delete("before");
+  url.searchParams.delete("beforeId");
+  if (cursor !== null) {
+    if (!cursor || typeof cursor !== "object" || !("before" in cursor) || !("beforeId" in cursor)
+      || typeof cursor.before !== "string" || typeof cursor.beforeId !== "string") return null;
+    const parsed = parseMessageCursor(cursor.before, cursor.beforeId, { requireId: true });
+    if (!parsed?.id) return null;
+    url.searchParams.set("before", String(parsed.createdAt.getTime()));
+    url.searchParams.set("beforeId", parsed.id);
+  }
+  return url.pathname + url.search;
+}
+
 export function messageInboxActionPath(value: unknown, archived: boolean): string {
   const url = new URL(messageInboxReturnPath(value), "https://grainline.invalid");
   url.searchParams.delete("before");

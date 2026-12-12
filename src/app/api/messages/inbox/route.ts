@@ -5,6 +5,7 @@ import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { countActorUnreadMessages, listActorConversationInbox } from "@/lib/conversationMessageAuthority";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { parseMessageCursor } from "@/lib/messageCursor";
+import { messageInboxNextCursor } from "@/lib/messageInboxNavigation";
 import { messageSearchQuery } from "@/lib/messageInputState";
 import { formatSnippet } from "@/lib/messageSnippet";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
@@ -78,10 +79,10 @@ export async function GET(request: Request) {
   const sellerByUserId = new Map(sellers.map((seller) => [seller.userId, seller]));
 
   return privateJson({
-    // Keep the path to the full inbox whenever this compact read was
-    // truncated. A tab may have no matches among the newest conversations
-    // even though older matching conversations exist.
     hasMore: conversations.length > RAIL_CONVERSATIONS,
+    nextCursor: conversations.length > RAIL_CONVERSATIONS
+      ? messageInboxNextCursor(pageConversations.at(-1))
+      : null,
     unreadTotal,
     awaitingReplyTotal: summaryConversations.filter(
       (conversation) => conversation.latestMessage?.senderId === me.id,

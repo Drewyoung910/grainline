@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
-import { messageInboxReturnPath } from "../src/lib/messageInboxNavigation.ts";
+import { firstSearchParams } from "../src/lib/queryParams.ts";
+import { messageRouteId, messageSearchQuery } from "../src/lib/messageInputState.ts";
+import { parseMessageCursor } from "../src/lib/messageCursor.ts";
+import * as navigation from "../src/lib/messageInboxNavigation.ts";
 import { CUSTOM_ORDER_REQUEST_DESCRIPTION_MIN_LENGTH, hasUsefulCustomOrderDescription } from "../src/lib/customOrderRequestInput.ts";
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
 import { parseMoneyInputToCents } from "../src/lib/money.ts";
 
+const { messageInboxReturnPath } = navigation;
 const source = (file) => path.join(process.env.GRAINLINE_FEEDBACK_BASELINE_ROOT || process.cwd(), file);
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
 const nodes = (tree) => !tree || typeof tree !== "object" ? [] : Array.isArray(tree)
@@ -369,10 +373,15 @@ test("the thread custom-order trigger carries its current workspace through the 
   }
 });
 
-async function serverArchiveFixture() {
+async function serverArchiveFixture(search = { returnTo: "/messages?workspace=workshop" }) {
   const actor = { id: "actor", name: "Person", banned: false, deletedAt: null };
   const state = { allowed: true, writable: true, writes: [], refreshes: [] };
   const Page = loadWithStubs(source("src/app/messages/[id]/page.tsx"), {
+    "@/lib/queryParams": { firstSearchParams },
+    "@/lib/messageInputState": { messageRouteId },
+    "@/lib/sellerProfilePublicAccess": {
+      sellerParticipantConversationListingTarget: async (...args) => { state.listing = args; return null; },
+    },
     "react/jsx-runtime": jsx,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
     "next/navigation": { redirect: (href) => { throw new Error(`REDIRECT:${href}`); } },
@@ -394,11 +403,53 @@ async function serverArchiveFixture() {
     },
     "@/components/ConversationArchiveButton": { default: "archive-button" },
   }).default;
-  const tree = await Page({ params: Promise.resolve({ id: "thread" }), searchParams: Promise.resolve({ returnTo: "/messages?workspace=workshop" }) });
+  const tree = await Page({ params: Promise.resolve({ id: "thread" }), searchParams: Promise.resolve(search) });
   const button = nodes(tree).find((node) => node.type === "archive-button");
   assert.ok(button, "thread exposes its protected archive and unarchive actions to the feedback control");
   return { ...state, state, actor, ...button.props };
 }
+
+test("repeated thread parameters use only the first listing and inbox", async () => {
+  const f = await serverArchiveFixture({ listing: ["oak", "ash"], returnTo: ["/messages?workspace=account", "/wrong"] });
+  assert.deepEqual(f.state.listing, ["actor", "other", "oak"]);
+  assert.equal((await f.archiveAction(null, new FormData())).href, "/messages?workspace=account&tab=archived");
+});
+
+test("mobile inbox keeps the first cursor, search and workspace even on an empty filtered page", async () => {
+  const reads = [];
+  const Page = loadWithStubs(source("src/app/messages/page.tsx"), {
+    "react/jsx-runtime": jsx,
+    "next/link": { default: "link" },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
+    "@/lib/queryParams": { firstSearchParams },
+    "@/lib/messageInputState": { messageSearchQuery },
+    "@/lib/messageCursor": { parseMessageCursor },
+    "@/lib/messageInboxNavigation": navigation,
+    "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "actor" }) },
+    "@/lib/sellerProfileParticipantAccess": { sellerConversationParticipantCards: async () => [] },
+    "@/lib/conversationMessageAuthority": {
+      listActorConversationInbox: async (_, options) => {
+        reads.push(options);
+        return Array.from({ length: 51 }, (_, i) => ({
+          id: "thread-" + (99 - i), userAId: "actor", userB: { id: "other" },
+          updatedAt: new Date(1710000000000), unreadCount: i === 50 ? 1 : 0,
+        }));
+      },
+      countActorUnreadMessages: async () => 1,
+    },
+  }).default;
+  const child = Page({ searchParams: Promise.resolve({
+    tab: ["unread", "sent"], workspace: ["account", "workshop"], q: ["oak", "ash"],
+    before: ["1720000000000", "1"], beforeId: ["first", "second"],
+  }) }).props.children;
+  const tree = await child.type(child.props);
+  assert.equal(reads[0].cursor.id, "first");
+  assert.equal(reads[0].query, "oak");
+  assert.equal(reads[0].archived, false);
+  const base = "/messages?workspace=account&tab=unread&q=oak";
+  assert.deepEqual(nodes(tree).filter(n => n.type === "link").map(n => n.props.href),
+    [base, base + "&before=1710000000000&beforeId=thread-50"]);
+});
 
 test("thread actions return confirmed destinations only after the existing actor-bound write", async () => {
   const f = await serverArchiveFixture();

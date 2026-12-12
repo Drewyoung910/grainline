@@ -1,6 +1,7 @@
 // src/app/messages/[id]/page.tsx
 import { auth } from "@clerk/nextjs/server";
 import { messageInboxReturnPath, messageInboxActionPath } from "@/lib/messageInboxNavigation";
+import { firstSearchParams } from "@/lib/queryParams";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect, notFound } from "next/navigation";
@@ -62,9 +63,11 @@ export default async function ThreadPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ listing?: string; returnTo?: string }>;
+  searchParams: Promise<{ listing?: string | string[]; returnTo?: string | string[] }>;
 }) {
-  const [{ id }, { listing: requestedListingParam, returnTo: requestedReturnTo }] = await Promise.all([params, searchParams]);
+  const [{ id }, queryParams] = await Promise.all([params, searchParams]);
+  const { listing: requestedListingParam, returnTo: requestedReturnTo } = firstSearchParams(queryParams);
+  if (!messageRouteId(id) || id === "." || id === "..") return notFound();
 
   const { userId, sessionId } = await auth();
   if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
