@@ -279,8 +279,6 @@ test("disposable PostgreSQL proves the corrected eligibility and all retained fe
       VALUES ('refund-event-row', 'refund-event', 'REFUND', 'succeeded');
     `);
 
-    await database.exec(migration);
-
     const open = (orderId, reason = "NOT_RECEIVED") =>
       database.query(
         `SELECT public.grainline_case_open(
@@ -290,6 +288,11 @@ test("disposable PostgreSQL proves the corrected eligibility and all retained fe
         [orderId, reason],
       );
 
+    // The last documented deployment held this correction. Keep the same
+    // overdue order on both sides of the change and verify the refusal is clean.
+    await assert.rejects(open("past"), /Case-open Order has not shipped/u);
+    assert.equal((await database.query('SELECT id FROM public."Case"')).rows.length, 0);
+    await database.exec(migration);
     assert.equal((await open("shipped-no-date")).rows[0].result.action, "created");
     assert.equal((await open("ready-no-date", "OTHER")).rows[0].result.action, "created");
     assert.equal((await open("delivered-recent", "DAMAGED")).rows[0].result.action, "created");
