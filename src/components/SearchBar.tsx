@@ -958,7 +958,7 @@ export default function SearchBar({
               refreshSuggestionsForOpen();
               openDropdown();
             }}
-            placeholder="Search pieces, shops, and more…"
+            placeholder="Search pieces & shops"
             className="min-w-0 flex-1 bg-transparent py-2.5 pl-0 pr-2 text-[15px] text-current placeholder:text-current placeholder:opacity-70 focus:outline-none focus-visible:outline-none focus-visible:shadow-none"
             autoComplete="off"
             enterKeyHint="search"

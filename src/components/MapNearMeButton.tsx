@@ -30,7 +30,7 @@ export default function MapNearMeButton() {
       ({ coords }) => {
         window.clearTimeout(giveUp);
         const url = new URL("/map", window.location.origin);
-        url.searchParams.set("near", `${coords.latitude.toFixed(3)},${coords.longitude.toFixed(3)}`);
+        url.searchParams.set("near", `${coords.latitude.toFixed(2)},${coords.longitude.toFixed(2)}`);
         url.searchParams.set("zoom", "10");
         router.push(`${url.pathname}${url.search}`);
         busyRef.current = false;
@@ -52,6 +52,7 @@ export default function MapNearMeButton() {
         <MapPin size={15} className={locating ? "motion-safe:animate-pulse" : ""} />
         {locating ? "Finding you…" : "Use my location"}
       </button>
+      <p className="text-xs text-neutral-600">Using your location adds an approximate point to the map link.</p>
       {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
     </div>
   );

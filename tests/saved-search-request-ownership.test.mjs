@@ -211,3 +211,14 @@ for (const outcome of ["success", "refusal", "network failure", "401"]) {
     assert.equal(f.requests[0].options.signal, undefined, "retirement is not a write rollback or automatic replay");
   });
 }
+
+test("guest and expired sessions return to filters without passing a location to sign-in", async t => {
+  for (const signedIn of [false, true]) {
+    const f = fixture(t, "q=oak&lat=36.98765&lng=-96.12345&radius=25&tag=desk&tag=chair&lat=0", signedIn);
+    const click = f.click();
+    if (signedIn) f.requests[0].resolve({ ok: false, status: 401 });
+    await click;
+    const url = new URL(f.location.href, "https://grainline.local");
+    assert.equal(url.searchParams.get("redirect_url"), "/browse?q=oak&tag=desk&tag=chair");
+  }
+});

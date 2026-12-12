@@ -107,13 +107,6 @@ function generateHourBuckets(startDate: Date): { label: string; timestamp: strin
   return buckets;
 }
 
-function distributeCountEvenly(total: number, bucketCount: number, index: number) {
-  if (bucketCount <= 0 || index < 0 || index >= bucketCount) return 0;
-  const previous = Math.round((total * index) / bucketCount);
-  const next = Math.round((total * (index + 1)) / bucketCount);
-  return next - previous;
-}
-
 // For "week" range: always 7 days Mon-Sun with day-of-week labels
 function generateWeekBuckets(weekStart: Date): { label: string; timestamp: string }[] {
   const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -251,7 +244,7 @@ export async function GET(req: Request) {
     );
     // One row per day, summed in the database: the table has one row per
     // listing per day, which is too many to load for a long range.
-    const dailyViewDataPromise = prisma.listingViewDaily.groupBy({
+    const dailyViewDataPromise = chartGrouping === "hour" ? Promise.resolve([]) : prisma.listingViewDaily.groupBy({
       by: ["date"],
       where: { sellerProfileId: sellerId, date: dailyRowDateRange },
       _sum: { views: true, clicks: true },
@@ -318,18 +311,12 @@ export async function GET(req: Request) {
     const totalClicks = rangeViewAgg._sum.clicks ?? 0;
     const profileVisits =
       range === "alltime" ? sellerPrivate.profileViews : profileViewAgg._sum.views ?? 0;
-    // Conversion rate: null when no view data but orders exist (ListingViewDaily tracking wasn't active yet)
-    // Cap at 100% to handle edge cases. Returns 0 when both are 0.
-    const conversionRate: number | null =
-      totalViews === 0
-        ? totalOrders === 0 ? 0 : null
-        : Math.min((totalOrders / totalViews) * 100, 100);
-    // Click-through rate: card clicks divided by listing views. This is not
-    // impression-based CTR because Grainline does not store card impressions yet.
-    const clickThroughRate: number | null =
-      totalViews === 0
-        ? totalClicks === 0 ? 0 : null
-        : Math.min((totalClicks / totalViews) * 100, 100);
+    // Keep the wire keys for existing clients. These are ratios of independent
+    // counts per 100 opens. A click and an order need not follow a counted view.
+    // Lifetime orders cannot be compared with the shorter daily view history.
+    const conversionRate = totalViews > 0 && range !== "alltime"
+      ? (totalOrders / totalViews) * 100 : null;
+    const clickThroughRate = totalViews > 0 ? (totalClicks / totalViews) * 100 : null;
 
     const cartAbandonment = orderSummary.cartAbandonment;
 
@@ -354,8 +341,8 @@ export async function GET(req: Request) {
       timestamp: string;
       revenue: number;
       orders: number;
-      views: number;
-      clicks: number;
+      views: number | null;
+      clicks: number | null;
     }> = [];
 
     if (chartGrouping === "hour") {
@@ -364,20 +351,10 @@ export async function GET(req: Request) {
       for (const r of dbRows) {
         byHour.set(r.bucket.getUTCHours(), { revenue: r.revenue, orders: r.orders });
       }
-      // Distribute daily views/clicks evenly across elapsed hours
-      const currentHour = new Date().getUTCHours(); // 0-23
-      const isToday = range === "today";
-      const hoursElapsed = isToday ? currentHour + 1 : 24;
-      const dayKey = startDate.toISOString().slice(0, 10);
-      const dayViews = dailyMap.get(dayKey) ?? { views: 0, clicks: 0 };
-      const buckets = generateHourBuckets(startDate);
-      chartData = buckets.map((b, i) => {
-        const ts = new Date(b.timestamp);
-        const h = ts.getUTCHours();
-        const d = byHour.get(h) ?? { revenue: 0, orders: 0 };
-        const views = i < hoursElapsed ? distributeCountEvenly(dayViews.views, hoursElapsed, i) : 0;
-        const clicks = i < hoursElapsed ? distributeCountEvenly(dayViews.clicks, hoursElapsed, i) : 0;
-        return { ...b, revenue: d.revenue, orders: d.orders, views, clicks };
+      // Only order events have an hour. Keep daily engagement in the overview.
+      chartData = generateHourBuckets(startDate).map((bucket) => {
+        const activity = byHour.get(new Date(bucket.timestamp).getUTCHours());
+        return { ...bucket, revenue: activity?.revenue ?? 0, orders: activity?.orders ?? 0, views: null, clicks: null };
       });
     } else if (chartGrouping === "day") {
       const dbRows: SellerOrderAnalyticsBucket[] = chartOrderRows;
@@ -522,6 +499,8 @@ export async function GET(req: Request) {
         favoritesCount,
       },
 
+      totalBuyers,
+      repeatBuyers,
       repeatBuyerRate: Math.round(repeatBuyerRate * 10) / 10,
       avgProcessingHours,
 
