@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import MessageInboxControls, { messageInboxHref, type MessageInboxTab } from "@/components/MessageInboxControls";
 import ConversationListItem from "@/components/ConversationListItem";
-import { messageInboxReturnPath } from "@/lib/messageInboxNavigation";
+import { messageInboxPagePath, messageInboxReturnPath } from "@/lib/messageInboxNavigation";
 
 type RailConversation = {
   id: string;
@@ -43,9 +43,13 @@ const REFRESH_AFTER_SEND_MS = 500;
 export default function ConversationRail() {
   const pathname = usePathname();
   const searchQuery = useSearchParams().toString();
-  const [conversations, setConversations] = React.useState<RailConversation[] | null>(null);
-  const [failed, setFailed] = React.useState(false);
-  const [hasMore, setHasMore] = React.useState(false);
+  const router = useRouter();
+  const [page, setPage] = React.useState<{
+    path: string;
+    conversations: RailConversation[];
+    olderPath: string | null;
+  } | null>(null);
+  const [failedPath, setFailedPath] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<MessageInboxTab>("inbox");
   const [query, setQuery] = React.useState("");
   const [inboxReturnPath, setInboxReturnPath] = React.useState("/messages");
@@ -53,15 +57,18 @@ export default function ConversationRail() {
   const [unreadTotal, setUnreadTotal] = React.useState(0);
   const [awaitingReplyTotal, setAwaitingReplyTotal] = React.useState(0);
   const [awaitingReplyMore, setAwaitingReplyMore] = React.useState(false);
+  const changedDesktopInbox = React.useRef(false);
   const controllerRef = React.useRef<AbortController | null>(null);
 
   React.useLayoutEffect(() => {
     const params = new URLSearchParams(searchQuery);
-    const returnPath = messageInboxReturnPath(params.get("returnTo") ?? (pathname === "/messages" ? `${pathname}?${searchQuery}` : null));
+    const returnPath = messageInboxReturnPath(pathname === "/messages" ? "/messages?" + searchQuery : params.get("returnTo"));
     const returnUrl = new URL(returnPath, window.location.origin);
     const nextTab = returnUrl.searchParams.get("tab");
     setTab(nextTab === "unread" || nextTab === "sent" || nextTab === "archived" ? nextTab : "inbox");
-    setQuery(returnUrl.searchParams.get("q") ?? "");
+    const nextQuery = returnUrl.searchParams.get("q") ?? "";
+    // Leave room for the next word while the URL stores a trimmed search.
+    setQuery(draft => draft.trim().normalize("NFKC") === nextQuery ? draft : nextQuery);
     setInboxReturnPath(returnPath);
     setContextReady(true);
   }, [pathname, searchQuery]);
@@ -72,38 +79,33 @@ export default function ConversationRail() {
     const controller = new AbortController();
     controllerRef.current = controller;
     try {
-      const params = new URLSearchParams();
-      if (tab !== "inbox") params.set("tab", tab);
-      if (query.trim()) params.set("q", query.trim());
-      const returnUrl = new URL(inboxReturnPath, window.location.origin);
-      const before = returnUrl.searchParams.get("before");
-      const beforeId = returnUrl.searchParams.get("beforeId");
-      if (before && beforeId) {
-        params.set("before", before);
-        params.set("beforeId", beforeId);
-      }
+      const params = new URL(inboxReturnPath, window.location.origin).searchParams;
+      params.delete("workspace");
       const suffix = params.toString();
       const res = await fetch(`/api/messages/inbox${suffix ? `?${suffix}` : ""}`, { cache: "no-store", signal: controller.signal });
       if (!res.ok) throw new Error(`Inbox failed (${res.status})`);
       const data: {
         conversations?: unknown;
         hasMore?: unknown;
+        nextCursor?: unknown;
         unreadTotal?: unknown;
         awaitingReplyTotal?: unknown;
         awaitingReplyMore?: unknown;
       } = await res.json();
       if (controller.signal.aborted) return;
-      setConversations(parseConversations(data.conversations));
-      setHasMore(data.hasMore === true);
+      const olderPath = data.hasMore === true ? messageInboxPagePath(inboxReturnPath, data.nextCursor) : null;
+      if (!Array.isArray(data.conversations) || (data.hasMore && (!olderPath || olderPath === inboxReturnPath))) {
+        throw new Error("Invalid inbox page");
+      }
+      setPage({ path: inboxReturnPath, conversations: parseConversations(data.conversations), olderPath });
       setUnreadTotal(typeof data.unreadTotal === "number" ? data.unreadTotal : 0);
       setAwaitingReplyTotal(typeof data.awaitingReplyTotal === "number" ? data.awaitingReplyTotal : 0);
       setAwaitingReplyMore(data.awaitingReplyMore === true);
-      setFailed(false);
+      setFailedPath(null);
     } catch {
-      // Keep whatever is already on screen; the thread itself still works.
-      if (!controller.signal.aborted) setFailed(true);
+      if (!controller.signal.aborted) setFailedPath(inboxReturnPath);
     }
-  }, [contextReady, inboxReturnPath, query, tab]);
+  }, [contextReady, inboxReturnPath]);
 
   React.useEffect(() => {
     const delay = query ? 220 : 0;
@@ -119,7 +121,14 @@ export default function ConversationRail() {
     };
     const onFocus = () => void load();
     const media = window.matchMedia(DESKTOP);
-    const onMedia = () => { if (media.matches) void load(); };
+    const onMedia = () => {
+      if (media.matches) void load();
+      else if (changedDesktopInbox.current && window.location.pathname === "/messages") {
+        // Refresh the server-rendered phone list on resize, not on every keystroke.
+        changedDesktopInbox.current = false;
+        router.refresh();
+      }
+    };
     document.addEventListener("actionform:ok", afterSend);
     window.addEventListener("focus", onFocus);
     media.addEventListener("change", onMedia);
@@ -130,11 +139,23 @@ export default function ConversationRail() {
       media.removeEventListener("change", onMedia);
       controllerRef.current?.abort();
     };
-  }, [load]);
+  }, [load, router]);
 
+  // Keep rows during a same-page refresh only. Never show a previous
+  // filter's rows or next cursor while the new request is pending.
+  const conversations = page?.path === inboxReturnPath ? page.conversations : null;
+  const olderPath = page?.path === inboxReturnPath ? page.olderPath : null;
+  const failed = failedPath === inboxReturnPath;
+  const newestPath = messageInboxPagePath(inboxReturnPath, null);
   const currentId = pathname.split("/")[2] ?? null;
   const replaceInboxReturnPath = (nextPath: string) => {
+    nextPath = messageInboxReturnPath(nextPath);
     setInboxReturnPath(nextPath);
+    if (pathname === "/messages") {
+      changedDesktopInbox.current = true;
+      window.history.replaceState(null, "", nextPath);
+      return;
+    }
     const url = new URL(window.location.href);
     if (nextPath === "/messages") url.searchParams.delete("returnTo");
     else url.searchParams.set("returnTo", nextPath);
@@ -168,7 +189,7 @@ export default function ConversationRail() {
           onQueryChange={changeQuery}
         />
       </div>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div key={inboxReturnPath} aria-busy={conversations === null && !failed} className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {conversations === null && !failed && (
         <div aria-hidden="true" className="grid gap-1">
           {Array.from({ length: 6 }).map((_, index) => (
@@ -183,8 +204,6 @@ export default function ConversationRail() {
         </div>
       )}
       {conversations !== null && failed && (
-        // Earlier results stay visible, but say they may not match the
-        // current search or tab.
         <p role="status" className="mx-1 mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
           Couldn&apos;t refresh this list.{" "}
           <button type="button" onClick={() => void load()} className="font-medium underline underline-offset-2">
@@ -194,17 +213,19 @@ export default function ConversationRail() {
       )}
       {conversations === null && failed && (
         <p role="status" className="px-2.5 py-3 text-sm text-neutral-600">
-          Couldn&apos;t load your conversations. <Link href="/messages" className="underline underline-offset-2">Open the inbox</Link>
+          Couldn&apos;t load your conversations.{" "}
+          <button type="button" onClick={() => void load()} className="font-medium underline underline-offset-2">Try again</button>
+          {currentId && <> or <Link href={inboxReturnPath} className="underline underline-offset-2">open the inbox</Link></>}
         </p>
       )}
       {conversations !== null && conversations.length === 0 && (
         <div role="status" className="px-4 py-8 text-center text-sm text-neutral-600">
-          {query.trim()
-            ? "No conversations match that search."
-            : tab === "archived"
-              ? "No archived conversations."
-              : hasMore
-                ? "None among your newest conversations."
+          {olderPath || newestPath !== inboxReturnPath
+            ? "No matching conversations on this page."
+            : query.trim()
+              ? "No conversations match that search."
+              : tab === "archived"
+                ? "No archived conversations."
                 : tab === "unread"
                   ? "You’re all caught up."
                   : tab === "sent"
@@ -233,11 +254,18 @@ export default function ConversationRail() {
           })}
         </ul>
       )}
-      {hasMore && (
-        <div className="px-2.5 pb-2 pt-3 text-center">
-          <Link href={inboxReturnPath} className="text-sm font-medium text-neutral-700 underline-offset-4 hover:underline">
-            Older conversations
-          </Link>
+      {(olderPath || newestPath !== inboxReturnPath) && (
+        <div className="flex flex-wrap justify-center gap-x-4 px-2.5 py-2 text-sm font-medium text-neutral-700">
+          {newestPath !== inboxReturnPath && (
+            <button type="button" className="min-h-11 underline-offset-4 hover:underline" onClick={() => replaceInboxReturnPath(newestPath)}>
+              Newest
+            </button>
+          )}
+          {olderPath && (
+            <button type="button" className="min-h-11 underline-offset-4 hover:underline" onClick={() => replaceInboxReturnPath(olderPath)}>
+              Older conversations
+            </button>
+          )}
         </div>
       )}
       </div>

@@ -52,7 +52,9 @@ describe("message UI consistency", () => {
     assert.match(route, /url\.searchParams\.get\("q"\)/);
     assert.match(route, /countActorUnreadMessages\(me\.id\)/);
     assert.match(rail, /Older conversations/);
-    assert.match(rail, /href=\{inboxReturnPath\}/);
+    assert.match(rail, /messageInboxPagePath\(inboxReturnPath, data\.nextCursor\)/);
+    assert.match(rail, /replaceInboxReturnPath\(olderPath\)/);
+    assert.match(rail, /replaceInboxReturnPath\(newestPath\)/);
   });
 
   it("preserves inbox filters and pagination when a thread opens", () => {
@@ -65,12 +67,13 @@ describe("message UI consistency", () => {
     const navigation = source("src/lib/messageInboxNavigation.ts");
     assert.match(inbox, /inboxReturnPath=\{currentInboxPath\}/);
     assert.match(item, /returnTo=\$\{encodeURIComponent\(inboxReturnPath\)\}/);
-    assert.match(rail, /messageInboxReturnPath\(params\.get\("returnTo"\) \?\?/);
+    assert.match(rail, /messageInboxReturnPath\(pathname === "\/messages" \? "\/messages\?" \+ searchQuery : params\.get\("returnTo"\)\)/);
     assert.match(thread, /<MessageThreadBackLink staffReview=\{isStaffReviewMode\}/);
     assert.match(backLink, /useSearchParams\(\)/);
     assert.match(backLink, /messageInboxReturnPath\(searchParams\.get\("returnTo"\)\)/);
     assert.match(rail, /window\.history\.replaceState\(null/);
-    assert.match(rail, /params\.set\("before", before\)/);
+    assert.match(rail, /new URL\(inboxReturnPath, window\.location\.origin\)\.searchParams/);
+    assert.match(rail, /params\.delete\("workspace"\)/);
     assert.match(route, /parseMessageCursor\(/);
     assert.match(route, /cursor,\s*limit: RAIL_CONVERSATIONS \+ 1/);
     assert.match(navigation, /parseMessageCursor/);

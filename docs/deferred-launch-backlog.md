@@ -127,6 +127,14 @@ These were finished and are kept here so old references still resolve. Evidence 
 5. RLS execution path: continue one table at a time with route tests and rollback
    evidence; `docs/rls-coverage-matrix.md` tracks status.
 
+## December 12 inbox follow-up
+
+The desktop list repeated its current page when older conversations existed.
+The local correction keeps the open thread, filters and workspace while paging.
+Recheck with signed-in buyers and makers on desktop and phone, with at least
+51 conversations and an empty filtered first page, before closing the live issue.
+See the [review record](analytics-review-20261212.md).
+
 ## December 8 Production UI regression acceptance
 
 [The correction queue](ui-regressions-20261208.md) records the 38 user reports,
