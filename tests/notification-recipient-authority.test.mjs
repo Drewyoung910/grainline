@@ -67,7 +67,9 @@ describe("Notification recipient RLS authority candidate", () => {
     for (const functionName of functions) {
       assert.match(ownerAccess, new RegExp(`public\\.${functionName}\\(`));
     }
-    assert.equal((ownerAccess.match(/prisma\.\$queryRaw/g) ?? []).length, 8);
+    // Eight recipient operations plus the filtered page sibling.
+    assert.equal((ownerAccess.match(/prisma\.\$queryRaw/g) ?? []).length, 9);
+    assert.match(ownerAccess, /public\.grainline_notification_filtered_page\(/);
     assert.doesNotMatch(ownerAccess, /withDbUserContext|prisma\.notification\./);
     assert.match(ownerAccess, /ARRAY\[\$\{Prisma\.join\(notificationIds\)\}\]::text\[\]/);
     assert.match(ownerAccess, /Number\.isSafeInteger\(count\)/);

@@ -539,8 +539,9 @@ describe("RLS feasibility plan guardrails", () => {
     assert.match(ownerAccess, /export async function markOwnerNotificationsRead/);
     assert.match(ownerAccess, /export async function ownerNotificationPageData/);
     assert.match(ownerAccess, /export async function ownerNotificationExportRows/);
-    assert.equal((ownerAccess.match(/public\.grainline_notification_/g) ?? []).length, 8);
-    assert.equal((ownerAccess.match(/prisma\.\$queryRaw/g) ?? []).length, 8);
+    // Eight recipient operations plus the filtered page sibling.
+    assert.equal((ownerAccess.match(/public\.grainline_notification_/g) ?? []).length, 9);
+    assert.equal((ownerAccess.match(/prisma\.\$queryRaw/g) ?? []).length, 9);
     assert.match(ownerAccess, /grainline_notification_bell/);
     assert.match(ownerAccess, /grainline_notification_page/);
     assert.match(ownerAccess, /grainline_notification_mark_one_read/);

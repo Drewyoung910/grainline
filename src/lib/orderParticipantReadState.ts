@@ -284,3 +284,57 @@ export function orderCountFromRows(values: unknown[], label: string) {
   }
   return safeInteger(values[0].value, `${label} count`, 0, MAX_CENTS);
 }
+
+export const SELLER_ORDER_LIST_GROUPS = Object.freeze(["ALL", "TO_SHIP", "SENT", "DONE"] as const);
+export type SellerOrderListGroup = (typeof SELLER_ORDER_LIST_GROUPS)[number];
+
+export type SellerOrderGroupRow = SellerOrderSummaryRow & Readonly<{
+  shipBy: Date | null;
+  listGroup: Exclude<SellerOrderListGroup, "ALL">;
+}>;
+
+export type SellerOrderGroupCounts = Readonly<Record<SellerOrderListGroup, number>>;
+
+export function sellerOrderGroupPageFromRows(
+  values: unknown[],
+  requestedLimit: number,
+  group: SellerOrderListGroup,
+): OrderListPage<SellerOrderGroupRow> {
+  const page = sellerOrderSummaryPageFromRows(values, requestedLimit);
+  return {
+    rows: page.rows.map((row, index) => {
+      const value = values[index];
+      if (!isRecord(value)) throw new TypeError("Seller Order group row is invalid");
+      const listGroup = value.list_group;
+      if (listGroup !== "TO_SHIP" && listGroup !== "SENT" && listGroup !== "DONE") {
+        throw new TypeError("Seller Order group is invalid");
+      }
+      if (group !== "ALL" && listGroup !== group) {
+        throw new TypeError("Seller Order group page drifted");
+      }
+      return {
+        ...row,
+        shipBy: optionalDateFromEpochMillis(value.processing_deadline_epoch_millis, "ship-by time"),
+        listGroup,
+      };
+    }),
+    cursor: page.cursor,
+  };
+}
+
+export function sellerOrderGroupCountsFromRows(values: unknown[]): SellerOrderGroupCounts {
+  if (values.length !== 1 || !isRecord(values[0])) {
+    throw new TypeError("Seller Order group-count row is invalid");
+  }
+  const row = values[0];
+  const counts = {
+    ALL: safeInteger(row.all_count, "all count", 0, MAX_CENTS),
+    TO_SHIP: safeInteger(row.to_ship_count, "to-ship count", 0, MAX_CENTS),
+    SENT: safeInteger(row.sent_count, "sent count", 0, MAX_CENTS),
+    DONE: safeInteger(row.done_count, "done count", 0, MAX_CENTS),
+  };
+  if (counts.TO_SHIP + counts.SENT + counts.DONE !== counts.ALL) {
+    throw new TypeError("Seller Order group counts are inconsistent");
+  }
+  return counts;
+}

@@ -3,6 +3,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { isMissingDatabaseFunction } from "../src/lib/databaseErrors.ts";
 
 const common = {
   "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-1" }) },
@@ -11,6 +12,12 @@ const common = {
     redirect: (path) => { throw new Error(`redirect:${path}`); },
   },
   "next/link": { __esModule: true, default: ({ href, children }) => React.createElement("a", { href }, children) },
+  "@/lib/databaseErrors": { isMissingDatabaseFunction },
+  "@/components/SegmentedControl": {
+    __esModule: true,
+    default: ({ options }) => React.createElement("nav", null,
+      options.map((option) => React.createElement("a", { key: option.value, href: option.href }, option.label))),
+  },
   "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: "user-1" }) },
   "@/lib/sellerProfileOwnerAccess": {
     sellerOwnerCore: async () => ({ sellerProfileId: "seller-1", chargesEnabled: true }),
@@ -28,6 +35,10 @@ async function renderSalesList(total, chargesEnabled = false) {
     },
     "@/lib/orderParticipantReadAuthority": {
       countSellerOrders: async () => total,
+      // Before the tab release is applied the database lacks the function.
+      readSellerOrderGroupCounts: async () => {
+        throw Object.assign(new Error("missing"), { code: "42883" });
+      },
       readSellerOrderSummaryPage: async () => ({ rows: [] }),
     },
     "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => new Map() },
@@ -55,4 +66,68 @@ test("the order page does not send a maker in setup away from a real order", asy
     "@/lib/orderParticipantReadAuthority": { readSellerOrderDetail: async () => null },
   });
   await assert.rejects(page.default({ params: Promise.resolve({ orderId: "order-1" }), searchParams: Promise.resolve({}) }), /not found/);
+});
+
+function orderRow(overrides = {}) {
+  return {
+    id: "order_abcdefgh1",
+    createdAt: new Date("2026-12-01T12:00:00Z"),
+    paidAt: new Date("2026-12-01T12:00:00Z"),
+    currency: "usd",
+    itemsSubtotalCents: 1000,
+    shippingTitle: "Ground",
+    shippingAmountCents: 200,
+    taxAmountCents: 0,
+    giftWrappingPriceCents: null,
+    sellerRefundAmountCents: null,
+    fulfillmentStatus: "PENDING",
+    sellerNotesPresent: false,
+    buyerName: "Bo",
+    buyerEmail: "bo@example.test",
+    buyerDataPurgedAt: null,
+    buyerDeletedAt: null,
+    itemCount: 1,
+    items: [{ id: "item_1", listingId: "listing_1", priceCents: 1000, quantity: 1, title: "Walnut box", imageUrl: null, sellerName: "Oak" }],
+    shipBy: new Date("2026-12-03T12:00:00Z"),
+    listGroup: "TO_SHIP",
+    ...overrides,
+  };
+}
+
+async function renderTabbedSales({ tab, rows, counts = { ALL: 3, TO_SHIP: 1, SENT: 1, DONE: 1 } }) {
+  const calls = [];
+  const page = loadWithStubs("src/app/dashboard/sales/page.tsx", {
+    ...common,
+    "@/lib/orderParticipantReadAuthority": {
+      countSellerOrders: async () => counts.ALL,
+      readSellerOrderGroupCounts: async () => counts,
+      readSellerOrderGroupPage: async (input) => { calls.push(input); return { rows }; },
+      readSellerOrderSummaryPage: async () => { throw new Error("predecessor list must not be used"); },
+    },
+    "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => new Map() },
+    "@/lib/orderHistoryCursor": { parseOrderHistoryCursor: () => null },
+  });
+  const content = page.default({ searchParams: Promise.resolve(tab ? { tab } : {}) }).props.children;
+  return { html: renderToStaticMarkup(await content.type(content.props)), calls };
+}
+
+test("tabs show their counts and the requested tab is read from the database", async () => {
+  const { html, calls } = await renderTabbedSales({ tab: "to-ship", rows: [orderRow()] });
+  assert.equal(calls[0].group, "TO_SHIP");
+  assert.match(html, /To ship \(1\)/);
+  assert.match(html, /Sent \(1\)/);
+  assert.match(html, /href="\/dashboard\/sales\?tab=done"/);
+  assert.match(html, /Late: was due/);
+});
+
+test("an unknown tab falls back to all orders", async () => {
+  const { calls } = await renderTabbedSales({ tab: "bogus", rows: [orderRow()] });
+  assert.equal(calls[0].group, "ALL");
+});
+
+test("a shipped order shows no ship-by line, and an empty tab says so", async () => {
+  const shipped = await renderTabbedSales({ tab: "sent", rows: [orderRow({ fulfillmentStatus: "SHIPPED", listGroup: "SENT" })] });
+  assert.doesNotMatch(shipped.html, /Ship by|Late:/);
+  const empty = await renderTabbedSales({ tab: "to-ship", rows: [], counts: { ALL: 2, TO_SHIP: 0, SENT: 1, DONE: 1 } });
+  assert.match(empty.html, /Nothing to ship/);
 });

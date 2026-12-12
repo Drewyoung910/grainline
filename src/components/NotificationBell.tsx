@@ -21,6 +21,7 @@ import {
 import { safeNotificationPath } from "@/lib/notificationLinks";
 import IconHoverTip from "@/components/IconHoverTip";
 import { truncateText } from "@/lib/sanitize";
+import { presentNotificationText } from "@/lib/notificationText";
 
 type NotificationItem = {
   id: string;
@@ -624,10 +625,10 @@ export default function NotificationBell({
                           {!n.read && <span aria-hidden="true" className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#2C1F1A]" />}
                           {/* The dot is visual only, so name the state for screen readers. */}
                           {!n.read && <span className="sr-only">Unread: </span>}
-                          <span className="min-w-0">{n.title}</span>
+                          <span className="min-w-0">{presentNotificationText(n.title)}</span>
                         </p>
                         <p className={`mt-0.5 truncate text-xs ${notificationMutedTextClass}`}>
-                          {truncateText(n.body, 60)}
+                          {truncateText(presentNotificationText(n.body), 60)}
                         </p>
                         <p className={`mt-0.5 text-[11px] ${notificationMutedTextClass}`}>
                           {timeAgo(n.createdAt)}

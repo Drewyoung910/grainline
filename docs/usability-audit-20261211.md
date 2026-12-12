@@ -87,7 +87,7 @@ bland).
 
 ## Sellers
 
-### 10. Orders page tabs and ship-by date — Drew: yes. **Status:** partly: doubled "Fully refunded" fixed. Tabs and ship-by date need the seller order list to return them (database release)
+### 10. Orders page tabs and ship-by date — Drew: yes. **Status:** built, awaiting its database release (`20261212010000`): To ship / Sent / Done / All tabs with counts, a ship-by date and a Late warning on unshipped orders. Only a single refund that covers the whole order moves it to Done, so partly refunded orders stay under To ship
 
 ### 11. Workshop overview
 - **Drew:** yes. Should the overview show more, such as new orders or messages
@@ -121,7 +121,7 @@ bland).
 
 ## Admin and other
 
-### 15. Admin cases: shop name, waiting-since column — Drew: yep. **Status:** needs database release (seller label is built in the staff case-queue function)
+### 15. Admin cases: shop name, waiting-since column — Drew: yep. **Status:** built, awaiting its database release (`20261212010000`): the Shop column shows the shop name (falls back to the account name). Open cases show days waiting, in red after 3 days
 ### 16. Saved search "$1–$20" — Drew: yep. **Status:** done
 ### 17. "Austin, TX" everywhere — Drew: yep. **Status:** done
 ### 18. Category names (TOOLS→"Home & Office", STORAGE→"Gifts")
@@ -178,7 +178,7 @@ bland).
   It can move to the cream/espresso look (cream page, espresso header bar,
   serif heading using Georgia, since web fonts are unreliable in mail
   clients). One template change restyles every email.
-- **Status:** partly: read/unread styling and icons done; emails restyled. Wording ("69.28 USD", item names) and filters need a database release
+- **Status:** mostly done. Amounts like "69.28 USD" now display as "$69.28" (display-time, no database change). Filters (All / Unread / Orders / Messages / Activity) are built and wait for the `20261212010000` database release. Item names in money notifications are still left: they need the refund and dispute functions rewritten, which isn't worth the risk for wording alone
 
 ### 29. Notification settings as one table — Drew: hard to visualize, may complicate things. **Status:** skip
 
@@ -235,6 +235,21 @@ Notification wording and filters (28), seller order tabs and ship-by date
 (10), shop name in the admin cases queue (15), made-to-order turnaround in
 the browse filter (25), and the search changes below. Each changes a
 FORCE-RLS SQL function, so it goes through a protected release.
+
+**First release built (2026-12-12):** `20261212010000_prepare_usability_read_projections`
+covers 10, 15 and the filter half of 28. It replaces only the staff Case
+queue body (same signature and row shape) and adds four functions: a
+seller order tab helper (owner-only), seller tab counts, a seller tab page,
+and a filtered notification page (SECURITY INVOKER under the existing owner
+policy). No table, grant or RLS change. The app falls back to the old
+behavior while the functions are missing, so deploy order cannot break a
+page. Proof: the full PostgreSQL 17 chain applies it, and a scenario run as
+the real runtime role checks tabs, refunds, cursors, rejected input, the
+owner-only helper, the shop label and its fallback, and notification
+filters including cross-user isolation. Release path: workflow
+`usability-read-projections-production.yml` with a read-only inspector
+(`scripts/usability-read-projections-production-inspect.mjs`).
+Remaining for a second release: the turnaround filter (25) and search.
 
 ## Research
 

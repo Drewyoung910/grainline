@@ -911,6 +911,7 @@ export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   ...CONVERSATION_MESSAGE_PRIVATE_FUNCTION_NAMES,
   "grainline_message_attachment_release",
   "grainline_message_attachment_redact",
+  "grainline_order_seller_list_group",
   ...NOTIFICATION_PRIVATE_RPC_FUNCTIONS,
   ...ORDER_REFUND_RECORD_PRIVATE_FUNCTION_NAMES,
   ...ORDER_REFUND_RECONCILIATION_PRIVATE_FUNCTION_NAMES,

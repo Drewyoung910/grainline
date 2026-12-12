@@ -23,8 +23,13 @@ const fullMigrationRoot = path.resolve(
 const sourceRoot = mkdtempSync(path.join(tmpdir(), "private-message-inspect-sources-"));
 const stagedMigrationRoot = path.join(sourceRoot, "prisma/migrations");
 mkdirSync(stagedMigrationRoot, { recursive: true });
+// Later successors (usability read projections) are outside this sealed
+// release's source set, as this release was outside the message-email one.
+const LATER_SUCCESSOR_MIGRATIONS = new Set([
+  "20261212010000_prepare_usability_read_projections",
+]);
 for (const entry of readdirSync(fullMigrationRoot, { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue;
+  if (!entry.isDirectory() || LATER_SUCCESSOR_MIGRATIONS.has(entry.name)) continue;
   mkdirSync(path.join(stagedMigrationRoot, entry.name));
   symlinkSync(path.join(fullMigrationRoot, entry.name, "migration.sql"),
     path.join(stagedMigrationRoot, entry.name, "migration.sql"), "file");
