@@ -33,7 +33,7 @@ describe("public security configuration guardrails", () => {
       ["X-DNS-Prefetch-Control", "on"],
       ["X-Frame-Options", "SAMEORIGIN"],
       ["X-Content-Type-Options", "nosniff"],
-      ["Referrer-Policy", "strict-origin-when-cross-origin"],
+      ["Referrer-Policy", "strict-origin"],
       ["Cross-Origin-Opener-Policy", "same-origin-allow-popups"],
       ["Cross-Origin-Resource-Policy", "same-site"],
       ["Permissions-Policy", "camera=(), microphone=(), geolocation=(self)"],

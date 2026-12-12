@@ -166,6 +166,8 @@ Closure evidence for any allowed high-risk category:
 
 ### L0-8 — Privacy promises require provider-side proof
 
+Keep optional Web Analytics disabled until the [provider traffic, retention and withdrawal checks](analytics-review-20261212.md) and legal review are complete.
+
 The application has substantial account export/deletion and retention controls, but provider copies
 and legacy media remain an acknowledged launch gap. The prior Privacy text also inaccurately described
 Clerk passwords as collected by Grainline, Sentry data as anonymous, and California breach reporting as

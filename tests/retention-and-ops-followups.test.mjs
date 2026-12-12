@@ -245,13 +245,17 @@ describe("retention and ops-health follow-ups", () => {
 
     assert.match(launch, /Confirm production and preview values in Vercel/);
     // Drew approved Web Analytics on 2026-12-12. It may only load through the
-    // wrapper that skips payment and staff pages and strips private URL parts.
+    // wrapper that checks opt-in and approved public URLs.
     assert.match(JSON.stringify(deps), /@vercel\/analytics/);
     assert.doesNotMatch(JSON.stringify(deps), /@vercel\/speed-insights/);
     assert.match(layout, /<SiteAnalytics \/>/);
     assert.doesNotMatch(layout, /@vercel\/analytics|@vercel\/speed-insights|<SpeedInsights/);
     assert.match(privacy, /Vercel Web Analytics to count visitors and page views/);
     assert.doesNotMatch(privacy, /Speed Insights/);
+    assert.match(layout, /href="\/privacy#analytics-choice"/);
+    assert.match(privacy, /<AnalyticsPreference \/>/);
+    assert.match(privacy, /off by default/);
+    assert.match(privacy, /Global Privacy Control/);
     assert.match(
       readFileSync("docs/checkout-script-inventory.md", "utf8"),
       /Vercel Web Analytics \(`\/_vercel\/insights\/script\.js`, same origin\)/,

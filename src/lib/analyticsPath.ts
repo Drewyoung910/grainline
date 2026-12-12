@@ -1,25 +1,17 @@
-// What a page view may tell Vercel Web Analytics: the path, and only the part
-// of it that names a page rather than a person's order, case or conversation.
-const PAYMENT_OR_STAFF = /^\/(?:cart|checkout|admin)(?:\/|$)/;
+// New routes, dynamic names and the listing page (Buy Now) are excluded by default.
+const PUBLIC_PAGES = new Set([
+  "/", "/browse", "/blog", "/about", "/why-grainline", "/why-sell-on-grainline",
+  "/seller-handbook", "/become-a-maker",
+]);
 
-/** The path to report, or null when the page must not be reported at all. */
+export const ANALYTICS_ORIGIN = "https://thegrainline.com";
+
 export function analyticsPath(pathname: string): string | null {
-  if (!pathname.startsWith("/") || PAYMENT_OR_STAFF.test(pathname)) return null;
-  const segments = pathname.split("/").filter(Boolean);
-  if (segments[0] === "messages") return "/messages";
-  if (segments[0] === "account" || segments[0] === "dashboard") {
-    return `/${segments.slice(0, 2).join("/")}`;
-  }
-  return pathname;
+  return PUBLIC_PAGES.has(pathname) ? pathname : null;
 }
 
-/** A page-view URL without its query string or hash, which can carry tokens. */
+// Exact match also rejects credentials, previews, URL normalization, and empty ? or #.
 export function analyticsUrl(rawUrl: string): string | null {
-  try {
-    const url = new URL(rawUrl);
-    const path = analyticsPath(url.pathname);
-    return path === null ? null : `${url.origin}${path}`;
-  } catch {
-    return null;
-  }
+  if (typeof rawUrl !== "string" || !rawUrl.startsWith(ANALYTICS_ORIGIN)) return null;
+  return analyticsPath(rawUrl.slice(ANALYTICS_ORIGIN.length)) ? rawUrl : null;
 }

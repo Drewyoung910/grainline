@@ -1,4 +1,5 @@
 // src/app/privacy/page.tsx
+import AnalyticsPreference from "@/components/AnalyticsPreference";
 import PublicPageHeader from "@/components/PublicPageHeader";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -405,10 +406,12 @@ export default function PrivacyPage() {
             <li>
               <strong>Vercel</strong> — Cloud hosting and infrastructure. The Platform is hosted on
               Vercel&apos;s servers. Vercel processes web requests and may access request data
-              including IP addresses in the course of providing hosting services. We also use
-              Vercel Web Analytics to count visitors and page views. It does not set cookies, and we
-              send it page paths without search terms, order numbers, or conversation identifiers. It
-              is not used on cart, checkout, or staff pages.{" "}
+              including IP addresses in the course of providing hosting services. With your permission, we may use
+              Vercel Web Analytics to count visitors and page views on selected public pages.
+              This can include the page path, referring site, browser, device type and approximate
+              location inferred from network information. We exclude searches with query parameters,
+              individual listings, checkout, sign-in, account, messaging and staff pages from these
+              counts. You can change your <a className="underline" href="#analytics-choice">privacy choices</a> below.{" "}
               <a href="https://vercel.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="underline">vercel.com/legal/privacy-policy</a>
             </li>
             <li>
@@ -518,6 +521,8 @@ export default function PrivacyPage() {
             We use cookies and similar tracking technologies to operate and improve the Platform.
           </p>
 
+          <AnalyticsPreference />
+
           <h3 className="text-base font-semibold mt-6 mb-2">5.1 Types of Cookies We Use</h3>
           <ul className="list-disc pl-6 mt-3 space-y-2">
             <li>
@@ -530,9 +535,10 @@ export default function PrivacyPage() {
               recently viewed listings (stored as a client-side cookie) and notification preferences.
             </li>
             <li>
-              <strong>Analytics cookies.</strong> Help us understand how users interact with the
-              Platform. We use this data in aggregate to improve our features. These cookies are
-              optional.
+              <strong>Optional analytics.</strong> Vercel Web Analytics does not use cookies.
+              It is off by default. If you opt in, we save that permission in this browser’s local
+              storage until you withdraw it or clear site data. It contains no account ID.
+              Clearing permission stops future optional page counts and does not erase earlier reports.
             </li>
             <li>
               <strong>Rate limiting cookies.</strong> We use httpOnly cookies to prevent abuse of view
@@ -562,7 +568,7 @@ export default function PrivacyPage() {
             <li><strong>Stripe cookies:</strong> Set by Stripe&apos;s client-side library (Stripe.js) on pages with payment functionality for fraud prevention and payment processing. Governed by Stripe&apos;s Cookie Policy.</li>
             <li><strong>Grainline rate-limiting cookies:</strong> httpOnly cookies that store up to 50 recently viewed or clicked listing IDs to prevent duplicate tracking counts. Expire within 24 hours.</li>
             <li><strong>Grainline recent-search history:</strong> Up to 5 of your recent searches, kept in your browser&apos;s local storage so the search box can offer them again. The list stays on your device and is cleared when you sign out or clear it from the search box.</li>
-            <li><strong>Grainline recently-viewed cookie:</strong> Client-side cookie containing listing IDs (up to 10) for your browsing history display. Expires after 30 days. Contains only listing identifiers — no personal information.</li>
+            <li><strong>Grainline recently-viewed cookie:</strong> Client-side cookie containing listing IDs (up to 10) for your browsing history display. Expires after 30 days. Contains listing identifiers that can reveal your browsing history.</li>
           </ul>
           <p className="mt-3">
             This list may change as we add or remove features. We will update this policy to reflect
@@ -584,12 +590,9 @@ export default function PrivacyPage() {
             currently respond to DNT signals.
           </p>
           <p className="mt-3">
-            Global Privacy Control (GPC) is a separate browser signal recognized by certain state
-            privacy laws. Grainline does not sell personal information, share personal information for
-            cross-context behavioral advertising, or run third-party behavioral advertising, so the
-            current Platform does not require a separate sale/sharing opt-out toggle for GPC to change.
-            If Grainline adds any feature that would involve sale or sharing of personal information,
-            we will honor applicable GPC opt-out requirements before enabling that feature.
+            When your browser signals Global Privacy Control (GPC) to our page, optional
+            Vercel page counts stay off even if you previously allowed them. GPC does not delete
+            an earlier permission. You can clear it in the privacy choices above.
           </p>
           <p className="mt-3">
             Regardless of DNT or GPC settings, we do not engage in cross-site tracking, third-party
