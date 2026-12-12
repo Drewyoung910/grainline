@@ -179,7 +179,7 @@ export async function completeOnboarding(): Promise<ActionResult> {
   try {
     const seller = await getSeller();
     if (seller.onboardingStep < 5) {
-      return { ok: false, error: "Finish onboarding before opening your dashboard." };
+      return { ok: false, error: "Finish the current step before completing setup." };
     }
     if (!seller.chargesEnabled) {
       return { ok: false, error: "Connect Stripe before completing onboarding." };
@@ -187,10 +187,15 @@ export async function completeOnboarding(): Promise<ActionResult> {
     if (seller.listingCount < 1) {
       return { ok: false, error: "Create your first listing before completing onboarding." };
     }
-    await completeSellerOwnerOnboarding(prisma, {
-      sellerProfileId: seller.id,
-      userId: seller.userId,
-    });
+    const completed = await withDbUserContext(seller.userId, (tx) =>
+      completeSellerOwnerOnboarding(tx, { sellerProfileId: seller.id, userId: seller.userId }),
+    );
+    if (!completed) {
+      return {
+        ok: false,
+        error: "Refresh and check your payment connection, listing and delivery options before finishing setup.",
+      };
+    }
   } catch (error) {
     return actionError(error);
   }
