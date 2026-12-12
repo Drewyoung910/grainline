@@ -329,9 +329,15 @@ export default function ThreadMessages({
   React.useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
+    let lastBottom = Math.max(0, el.scrollHeight - el.clientHeight);
     const onScroll = () => {
-      atBottomRef.current =
-        el.scrollTop + el.clientHeight >= el.scrollHeight - 80;
+      // A queued scroll can run after content growth but before the resize
+      // callback. The previous bottom is still the end the reader scrolled to.
+      const bottom = Math.max(0, el.scrollHeight - el.clientHeight);
+      const atPreviousEnd = (lastBottom > 0 || atBottomRef.current) &&
+        Math.abs(el.scrollTop - lastBottom) <= 1;
+      atBottomRef.current = el.scrollTop >= bottom - 80 || (bottom > lastBottom && atPreviousEnd);
+      if (!observer) lastBottom = bottom;
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     const fallbackTimer = setTimeout(() => {
@@ -344,6 +350,7 @@ export default function ThreadMessages({
     const observer = typeof ResizeObserver === "undefined"
       ? null
       : new ResizeObserver(() => {
+          lastBottom = Math.max(0, el.scrollHeight - el.clientHeight);
           if (atBottomRef.current) el.scrollTop = el.scrollHeight;
         });
     if (observer) {

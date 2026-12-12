@@ -176,6 +176,22 @@ test("late images follow the newest message but the opening timer respects an ea
   assert.equal(h.box.scrollTop, 300);
   f.advance(510);
   assert.equal(h.box.scrollTop, 300);
+  h.box.scrollTop = h.box.scrollHeight - h.box.clientHeight;
+  h.scroll();
+  // A scroll already queued by the browser can run after a photo grows but
+  // before ResizeObserver. The old bottom position is still the reader's intent.
+  h.box.scrollHeight += 210;
+  h.scroll();
+  resized();
+  assert.equal(h.box.scrollTop, h.box.scrollHeight);
+  // Same race when returning from older messages with no intermediate event.
+  h.box.scrollTop = 200;
+  h.scroll();
+  h.box.scrollTop = h.box.scrollHeight - h.box.clientHeight;
+  h.box.scrollHeight += 180;
+  h.scroll();
+  resized();
+  assert.equal(h.box.scrollTop, h.box.scrollHeight);
   h.unmount();
   assert.equal(resized, null);
   assert.equal(h.scroll, null);
