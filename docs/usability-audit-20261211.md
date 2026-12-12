@@ -87,7 +87,7 @@ bland).
 
 ## Sellers
 
-### 10. Orders page tabs and ship-by date — Drew: yes. **Status:** built, awaiting its database release (`20261212010000`): To ship / Sent / Done / All tabs with counts, a ship-by date and a Late warning on unshipped orders. Only a single refund that covers the whole order moves it to Done, so partly refunded orders stay under To ship
+### 10. Orders page tabs and ship-by date — Drew: yes. **Status:** live 2026-12-12: To ship / Sent / Done / All tabs with counts, a ship-by date and a Late warning on unshipped orders. Only a single refund that covers the whole order moves it to Done, so partly refunded orders stay under To ship
 
 ### 11. Workshop overview
 - **Drew:** yes. Should the overview show more, such as new orders or messages
@@ -121,7 +121,7 @@ bland).
 
 ## Admin and other
 
-### 15. Admin cases: shop name, waiting-since column — Drew: yep. **Status:** built, awaiting its database release (`20261212010000`): the Shop column shows the shop name (falls back to the account name). Open cases show days waiting, in red after 3 days
+### 15. Admin cases: shop name, waiting-since column — Drew: yep. **Status:** live 2026-12-12: the Shop column shows the shop name (falls back to the account name). Open cases show days waiting, in red after 3 days
 ### 16. Saved search "$1–$20" — Drew: yep. **Status:** done
 ### 17. "Austin, TX" everywhere — Drew: yep. **Status:** done
 ### 18. Category names (TOOLS→"Home & Office", STORAGE→"Gifts")
@@ -178,7 +178,7 @@ bland).
   It can move to the cream/espresso look (cream page, espresso header bar,
   serif heading using Georgia, since web fonts are unreliable in mail
   clients). One template change restyles every email.
-- **Status:** mostly done. Amounts like "69.28 USD" now display as "$69.28" (display-time, no database change). Filters (All / Unread / Orders / Messages / Activity) are built and wait for the `20261212010000` database release. Item names in money notifications are still left: they need the refund and dispute functions rewritten, which isn't worth the risk for wording alone
+- **Status:** mostly done. Amounts like "69.28 USD" now display as "$69.28" (display-time, no database change). Filters (All / Unread / Orders / Messages / Activity) are live (2026-12-12). Item names in money notifications are still left: they need the refund and dispute functions rewritten, which isn't worth the risk for wording alone
 
 ### 29. Notification settings as one table — Drew: hard to visualize, may complicate things. **Status:** skip
 
@@ -249,6 +249,16 @@ owner-only helper, the shop label and its fallback, and notification
 filters including cross-user isolation. Release path: workflow
 `usability-read-projections-production.yml` with a read-only inspector
 (`scripts/usability-read-projections-production-inspect.mjs`).
+**Released 2026-12-12:** protected run `49001371426` at exact main
+`1e2e55a02` (CI `48996506016`, all six auxiliary proofs green). Preflight
+accepted it as pending; it applied only this migration; the Production grant
+audit passed; postflight accepted it as applied with the same four unrelated
+migrations still pending. App deployment `dpl_FW9XJRsvGYwSBF48nFsuaGcD2YK2`
+promoted to thegrainline.com; rollback target is
+`grainline-psr42g7hc-drew-youngs-projects.vercel.app`. The pages fall back to
+their old reads if the functions are ever absent, so an app rollback alone is
+safe.
+
 Remaining for a second release: the turnaround filter (25) and search.
 
 ## Research
