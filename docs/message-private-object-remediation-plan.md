@@ -437,3 +437,15 @@ or PostgreSQL authority proof.
 No CM-A20 completion or production byte-confidentiality claim is allowed until
 the private provider smoke, legacy disposition and public-object retirement
 state are recorded with exact evidence.
+
+## Production release (2026-12-12)
+
+The direct-message email repair was applied first (run `48938249611`, exact
+main `25208d671`). The private attachment migration was then applied by the
+protected workflow (run `48942981374`, exact main `b535f81b5`, CI
+`48938424197`); preflight and postflight were accepted, with four unrelated
+migrations still held. `MESSAGE_PRIVATE_ATTACHMENTS_ENABLED=true` was set in
+Vercel Production and the exact commit was deployed and promoted. Live smoke
+checks passed. An authenticated participant send has not yet been exercised
+on Production; the full upload/read/deny flow passed in the local lab against
+the same commit. Rollback: unset the flag and redeploy.
