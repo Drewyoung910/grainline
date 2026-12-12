@@ -268,6 +268,7 @@ export async function POST(req: Request) {
     let sellerFreeShippingOverCents: number | null = null;
     let itemsSubtotalCents = 0;
     let totalWeightGrams = 0;
+    let packagesComplete = true;
     let lengthCm: number | null = null;
     let widthCm: number | null = null;
     let heightCm: number | null = null;
@@ -438,6 +439,11 @@ export async function POST(req: Request) {
         const wi = L.packagedWidthCm ?? seller.defaultPkgWidthCm ?? 0;
         const h = L.packagedHeightCm ?? seller.defaultPkgHeightCm ?? 0;
 
+        // Summing weights and taking the largest dimensions can mask a missing
+        // value on another piece. Never price only the known part of a cart.
+        if (![w, l, wi, h].every((value) => Number.isFinite(value) && value > 0)) {
+          packagesComplete = false;
+        }
         totalWeightGrams += w * qty;
         lengthCm = Math.max(lengthCm ?? 0, l);
         widthCm = Math.max(widthCm ?? 0, wi);
@@ -540,6 +546,7 @@ export async function POST(req: Request) {
       const wi = listing.packagedWidthCm ?? seller.defaultPkgWidthCm ?? 0;
       const h = listing.packagedHeightCm ?? seller.defaultPkgHeightCm ?? 0;
 
+      packagesComplete = [w, l, wi, h].every((value) => Number.isFinite(value) && value > 0);
       totalWeightGrams = w * qty;
       lengthCm = l;
       widthCm = wi;
@@ -617,11 +624,11 @@ export async function POST(req: Request) {
     // Need a valid ship-from + nonzero package for shippable rates. Pickup-only
     // sellers can still produce a signed pickup option, but it must be explicit.
     if (
-      !shipFrom?.line1 ||
-      !shipFrom.city ||
-      !shipFrom.state ||
-      !shipFrom.postal ||
-      !shipFrom.country
+      !shipFrom?.line1?.trim() ||
+      !shipFrom.city?.trim() ||
+      !shipFrom.state?.trim() ||
+      !shipFrom.postal?.trim() ||
+      !shipFrom.country?.trim()
     ) {
       const configuredRates = configuredAndPickupRates();
       if (configuredRates.length > 0) {
@@ -637,7 +644,7 @@ export async function POST(req: Request) {
       }
       return privateJson({ rates: [] });
     }
-    if (!totalWeightGrams || !lengthCm || !widthCm || !heightCm) {
+    if (!packagesComplete || !totalWeightGrams || !lengthCm || !widthCm || !heightCm) {
       const configuredRates = configuredAndPickupRates();
       if (configuredRates.length > 0) {
         return privateJson({
