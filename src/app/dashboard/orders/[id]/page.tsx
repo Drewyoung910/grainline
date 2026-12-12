@@ -326,7 +326,7 @@ export default async function BuyerOrderDetailPage({
         ) : (
           <>
             {status === "PENDING" && "It's in the workshop. Your maker is on it."}
-            {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> On its way. It's the carrier's turn now.</span>}
+            {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> On its way. It&apos;s the carrier&apos;s turn now.</span>}
             {status === "DELIVERED" && "Delivered. Go see it in person."}
             {status === "READY_FOR_PICKUP" && "Ready for pickup. Message the maker to set a time."}
             {status === "PICKED_UP" && "Picked up. It's officially yours."}

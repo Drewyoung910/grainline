@@ -188,7 +188,7 @@ async function MessagesInbox({
           ) : tab === "unread" ? (
             <>No unread messages.</>
           ) : tab === "sent" ? (
-            <>Nothing is waiting on the other person's reply.</>
+            <>Nothing is waiting on the other person&apos;s reply.</>
           ) : (
             <>No conversations yet. Ask a maker about a piece; most of them love talking shop.</>
           )}
