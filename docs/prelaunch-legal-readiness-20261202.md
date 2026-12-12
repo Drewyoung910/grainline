@@ -280,6 +280,32 @@ are ready.
 - [ADA web accessibility guidance](https://www.ada.gov/resources/web-guidance/)
 - [OFAC framework for risk-based sanctions compliance](https://ofac.treasury.gov/media/16331/download?inline)
 
+## December 12 addendum for review before publication
+
+The local Terms, handbook and Help copy propose changes to payment disputes and case timing.
+Review Sections 5.6, 5.8, 8.4, 9 and 10 as a single decision with marketplace counsel. The
+earlier text simultaneously required Grainline review first, threatened suspension for skipping
+it and described a dispute following an adverse decision as fraudulent. The draft separates
+intentional misrepresentation from a good-faith payment dispute. Verify provider deadlines,
+buyer notices, staff procedures, fee allocation, appeal handling, the proposed review timelines
+and all remedies before committing to a policy. The [FTC’s credit card billing guidance](https://consumer.ftc.gov/articles/what-do-if-youre-billed-things-you-never-got-or-you-get-unordered-products)
+explains why waiting for an internal decision could jeopardize an independent deadline.
+Different payment methods have different procedures.
+
+The application uses the recorded delivery or pickup timestamp, falling back to the estimate,
+for the normal 30-day deadline. The function still checks a future estimate even after handoff.
+For an early delivery the time to file can shrink to zero. There is no automatic extension for
+contacting support. Establish staff handling for these reports, for missing dates, and for
+a refund awaiting confirmation. An order without a reference time has no computable deadline.
+Pending orders with a deauthorized seller have a specific deadline exception. Verify notice
+timing against real operating procedures. The guidance is an interim measure pending CASE-04.
+The maker response window and the discussion period use different starting events.
+
+Keep publication, notice, effective dates and any acceptance-version change together in a
+separately authorized release. The application still uses the existing acceptance version.
+Do not publish new obligations under an old assent record. Verify the privacy checklist and
+[optional measurement limits](analytics-review-20261212.md) in the same review.
+
 ## Release Rule
 
 The launch owner must attach evidence for every L0 closure to one dated release record. Counsel or an

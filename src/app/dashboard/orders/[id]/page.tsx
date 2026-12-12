@@ -226,12 +226,16 @@ export default async function BuyerOrderDetailPage({
     order.deauthorizedCaseAccess && status === "PENDING";
   const caseWindowClosed =
     !deauthorizedPendingCaseAccess && isOrderCaseWindowClosed(order, now);
-  const deliveryPassed =
-    isTerminal || (order.estimatedDeliveryDate != null && order.estimatedDeliveryDate < now);
-  // The database opens a Case early when the maker can no longer act. The order
-  // detail reports no maker user id exactly when that account is banned or deleted.
+  // Mirror grainline_case_open until CASE-04 ships. A recorded handoff starts
+  // the closing clock, but the current function still checks a future estimate.
+  const deliveryPassed = status === "PENDING"
+    ? order.estimatedDeliveryDate != null && order.estimatedDeliveryDate < now
+    : order.estimatedDeliveryDate == null || order.estimatedDeliveryDate <= now;
+  // A null maker user id here means the account is banned or deleted.
   const canOpenCase =
-    (deliveryPassed || order.deauthorizedCaseAccess || order.sellerUserId === null) &&
+    (deliveryPassed || order.deauthorizedCaseAccess || order.sellerUserId === null || order.reviewNeeded) &&
+    order.paidAt != null &&
+    order.sellerRefundState === "NONE" &&
     !order.caseOpenLabelBlocked &&
     !caseWindowClosed &&
     !activeCase &&
@@ -376,7 +380,7 @@ export default async function BuyerOrderDetailPage({
 
       {order.reviewNeeded && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Your order is being reviewed by Grainline support. No action needed.
+          Grainline support is reviewing this order.
         </div>
       )}
 
@@ -761,16 +765,19 @@ export default async function BuyerOrderDetailPage({
         <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
           {caseWindowClosedMessage(caseWindowClosedAt)}
         </div>
-      ) : !isTerminal ? (
-        // Any refund blocks a new case, so don't promise one after delivery.
-        deliveryInFuture && !hasRefund ? (
+      ) : order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS" ? (
+        <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
+          A refund is awaiting confirmation. If you need help with this order,{" "}
+          <Link href="/support" className="underline hover:text-neutral-900">contact support</Link>.
+        </div>
+      ) : !isTerminal || deliveryInFuture ? (
+        deliveryInFuture && !hasRefund && order.paidAt != null && !order.caseOpenLabelBlocked ? (
           <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
-            You can open a case if there&apos;s an issue with your order after the estimated
-            delivery date of{" "}
+            You can open a case on eligible orders after the estimated delivery date of{" "}
             <span className="font-medium">
               <LocalDate date={order.estimatedDeliveryDate!} />
-            </span>
-            .
+            </span>. If you need help sooner,{" "}
+            <Link href="/support" className="underline hover:text-neutral-900">contact support now</Link>.
           </div>
         ) : messageHref ? (
           <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">

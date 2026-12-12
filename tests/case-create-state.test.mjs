@@ -14,6 +14,18 @@ const route = readFileSync("src/app/api/cases/route.ts", "utf8");
 const buyerOrderPage = readFileSync("src/app/dashboard/orders/[id]/page.tsx", "utf8");
 
 describe("case create state", () => {
+  it("keeps the case deadline and payment dispute guidance consistent across public pages", () => {
+    const terms = readFileSync("src/app/terms/page.tsx", "utf8");
+    for (const file of ["terms", "help/shipping-and-returns", "help/trust-and-safety", "seller-handbook"]) {
+      const copy = readFileSync("src/app/" + file + "/page.tsx", "utf8")
+        .replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+      assert.match(copy, /30(?: days|-day case window) after (?:the )?recorded delivery or pickup/i, file);
+      assert.match(copy, /If neither is recorded, [^.]*estimated delivery date/i, file);
+    }
+    assert.doesNotMatch(terms, /window begins from the order date|automatic finding in favor|chargebacks initiated after a Case System resolution|before initiating a chargeback/iu);
+    assert.match(terms, /You do not\s+need to wait for a Grainline decision/u);
+  });
+
   it("includes the estimated delivery date in early case-block errors", () => {
     assert.equal(
       caseEstimatedDeliveryBlockMessage(new Date("2026-05-12T16:30:00.000Z")),
@@ -84,7 +96,7 @@ describe("case create state", () => {
       buyerOrderPage,
       /const caseWindowClosed =\s*!deauthorizedPendingCaseAccess && isOrderCaseWindowClosed\(order, now\)/,
     );
-    assert.match(buyerOrderPage, /\(deliveryPassed \|\| order\.deauthorizedCaseAccess \|\| order\.sellerUserId === null\)/);
+    assert.match(buyerOrderPage, /\(deliveryPassed \|\| order\.deauthorizedCaseAccess \|\| order\.sellerUserId === null \|\| order\.reviewNeeded\)/);
     assert.match(buyerOrderPage, /!caseWindowClosed/);
     assert.match(buyerOrderPage, /!hasRefund/);
     assert.match(buyerOrderPage, /caseWindowClosedMessage\(caseWindowClosedAt\)/);
