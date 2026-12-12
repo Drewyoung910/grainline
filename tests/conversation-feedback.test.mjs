@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import { sanitizeText } from "../src/lib/sanitize.ts";
+import { codePointLength } from "../src/lib/textLength.ts";
+import { parsePendingPrivateMessageAttachments } from "../src/lib/privateMessageAttachmentInput.ts";
 import { firstSearchParams } from "../src/lib/queryParams.ts";
 import { messageRouteId, messageSearchQuery } from "../src/lib/messageInputState.ts";
 import { parseMessageCursor } from "../src/lib/messageCursor.ts";
@@ -375,10 +378,25 @@ test("the thread custom-order trigger carries its current workspace through the 
 
 async function serverArchiveFixture(search = { returnTo: "/messages?workspace=workshop" }) {
   const actor = { id: "actor", name: "Person", banned: false, deletedAt: null };
-  const state = { allowed: true, writable: true, writes: [], refreshes: [] };
+  const state = { allowed: true, writable: true, writes: [], refreshes: [], sends: [], signedIn: true };
   const Page = loadWithStubs(source("src/app/messages/[id]/page.tsx"), {
     "@/lib/queryParams": { firstSearchParams },
     "@/lib/messageInputState": { messageRouteId },
+    "@/lib/textLength": { codePointLength },
+    "@/lib/profanity": { containsProfanity: () => ({ flagged: false }) },
+    "@/lib/sanitize": { sanitizeText },
+    "@/lib/privateMessageAttachmentInput": { parsePendingPrivateMessageAttachments },
+    "@/lib/privateMessageAttachments": {
+      privateMessageAttachmentsEnabled: () => true,
+      verifyPrivateMessageUpload: () => "upload",
+      sendPrivateMessageAttachment: async () => {
+        state.sends.push("image");
+        return { messageId: "image", recipientId: "other" };
+      },
+    },
+    "@/lib/db": { prisma: { $transaction: async (fn) => fn({}) } },
+    "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { MESSAGE: "MESSAGE" } },
+    "@/components/ActionForm": { default: "send-form" },
     "@/lib/sellerProfilePublicAccess": {
       sellerParticipantConversationListingTarget: async (...args) => { state.listing = args; return null; },
     },
@@ -386,8 +404,12 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
     "next/navigation": { redirect: (href) => { throw new Error(`REDIRECT:${href}`); } },
     "next/cache": { revalidatePath: (...args) => state.refreshes.push(args) },
-    "@/lib/userIdentityAccess": { userClerkGate: async () => actor },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => actor, userClerkActor: async () => state.signedIn ? actor : null },
     "@/lib/conversationMessageAuthority": {
+      sendActorOrdinaryMessage: async (_actor, _thread, { body }) => {
+        state.sends.push(body);
+        return { messageId: "sent", recipientId: "other" };
+      },
       getActorConversation: async () => ({ id: "thread", userAId: "actor", userBId: "other", contextListingId: null }),
       listLatestActorMessages: async () => [],
       setActorConversationArchived: async (...args) => { state.writes.push(args); return state.writable; },
@@ -406,8 +428,34 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
   const tree = await Page({ params: Promise.resolve({ id: "thread" }), searchParams: Promise.resolve(search) });
   const button = nodes(tree).find((node) => node.type === "archive-button");
   assert.ok(button, "thread exposes its protected archive and unarchive actions to the feedback control");
-  return { ...state, state, actor, ...button.props };
+  const send = nodes(tree).find(node => node.type === "send-form")?.props.action;
+  return { ...state, state, actor, send, ...button.props };
 }
+
+test("no clipped or missing message leaves the composer with an image", async () => {
+  const f = await serverArchiveFixture();
+  const data = new FormData();
+  data.set("attachments", JSON.stringify([{ key: "messagePrivateImage/clerk/thread/photo.jpg" }]));
+  for (const body of ["½".repeat(800), "<b></b>", "x".repeat(2001)]) {
+    data.set("body", body);
+    const result = await f.send(null, data);
+    assert.equal(result.ok, false);
+    assert.ok(result.error);
+    assert.deepEqual(f.sends, []);
+  }
+  data.set("body", "😀".repeat(2000));
+  assert.equal((await f.send(null, data)).ok, true);
+  assert.deepEqual(f.sends, [data.get("body"), "image"]);
+});
+
+test("losing account access before submit produces visible feedback", async () => {
+  const f = await serverArchiveFixture();
+  f.state.signedIn = false;
+  const result = await f.send(null, new FormData());
+  assert.equal(result.ok, false);
+  assert.ok(result.error);
+  assert.deepEqual(f.sends, []);
+});
 
 test("repeated thread parameters use only the first listing and inbox", async () => {
   const f = await serverArchiveFixture({ listing: ["oak", "ash"], returnTo: ["/messages?workspace=account", "/wrong"] });

@@ -55,7 +55,7 @@ export default function PrivateMessageAttachments({ conversationId, images, onCh
         const previewUrl = URL.createObjectURL(file);
         // Own the URL immediately, including an unmount before React commits.
         previews.current.add(previewUrl);
-        next.push({ key: result.key, name: file.name.slice(0, 200), previewUrl });
+        next.push({ key: result.key, name: Array.from(file.name).slice(0, 200).join(""), previewUrl });
         onChange([...next]);
       }
     } catch (cause) {

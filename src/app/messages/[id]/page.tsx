@@ -28,7 +28,8 @@ import BlockReportButton from "@/components/BlockReportButton";
 import MessageThreadBackLink from "@/components/MessageThreadBackLink";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
 import { messagingUnavailableReason } from "@/lib/messageRecipientState";
-import { sanitizeText, truncateText } from "@/lib/sanitize";
+import { sanitizeText } from "@/lib/sanitize";
+import { codePointLength } from "@/lib/textLength";
 import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { logServerError } from "@/lib/serverErrorLogger";
@@ -67,7 +68,7 @@ export default async function ThreadPage({
 }) {
   const [{ id }, queryParams] = await Promise.all([params, searchParams]);
   const { listing: requestedListingParam, returnTo: requestedReturnTo } = firstSearchParams(queryParams);
-  if (!messageRouteId(id) || id === "." || id === "..") return notFound();
+  if (!messageRouteId(id)) return notFound();
 
   const { userId, sessionId } = await auth();
   if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
@@ -185,10 +186,10 @@ export default async function ThreadPage({
     "use server";
 
     const { userId } = await auth();
-    if (!userId) return { ok: false };
+    if (!userId) return { ok: false, error: "Sign in again to send your message." };
 
     const me = await userClerkActor(prisma, userId);
-    if (!me) return { ok: false };
+    if (!me) return { ok: false, error: "We couldn’t verify your account. Your message was not sent." };
     if (me.banned || me.deletedAt) return { ok: false, error: "Your account has been suspended." };
 
     // Rate limit: 30 messages per 5 minutes
@@ -198,12 +199,19 @@ export default async function ThreadPage({
 
     const rawBody = String(formData.get("body") ?? "").trim();
     // Never shorten a message silently: say so and let the sender trim it.
-    if (Array.from(rawBody).length > 2000) {
+    if (codePointLength(rawBody) > 2000) {
       return { ok: false, error: "Messages can be up to 2,000 characters. Please shorten it and try again." };
     }
-    const body = truncateText(sanitizeText(rawBody), 2000);
+    const body = sanitizeText(rawBody);
+    // A single glyph such as ½ can expand to several characters on save.
+    if (codePointLength(body) > 2000) {
+      return { ok: false, error: "Some symbols expand when saved. Please shorten your message to fit 2,000 characters." };
+    }
+    if (rawBody && !body) {
+      return { ok: false, error: "Your text couldn’t be saved. Edit or clear it before sending." };
+    }
     const submittedContextListingId = String(formData.get("contextListingId") ?? "").trim();
-    if (submittedContextListingId.length > 191) {
+    if (submittedContextListingId && !messageRouteId(submittedContextListingId)) {
       return { ok: false, error: "The listing context is invalid." };
     }
     const attachments = parsePendingPrivateMessageAttachments(String(formData.get("attachments") ?? ""));
@@ -235,7 +243,7 @@ export default async function ThreadPage({
     if (
       !c
       || (c.userAId !== me.id && c.userBId !== me.id)
-    ) return { ok: false };
+    ) return { ok: false, error: "This conversation is unavailable. Your message was not sent." };
 
     const recipientId = c.userAId === me.id ? c.userBId : c.userAId;
     const currentParticipants = await userConversationParticipants(prisma, {
@@ -248,7 +256,7 @@ export default async function ThreadPage({
 
     // Block check — reject if either user has blocked the other
     if (await userBlockPairIsBlocked(me.id, recipientId)) {
-      return { ok: false, error: "blocked" };
+      return { ok: false, error: "Messaging is unavailable for this conversation." };
     }
 
     const verifiedUploads: Array<{ id: string; name: string | null }> = [];

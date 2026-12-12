@@ -77,6 +77,24 @@ function optionalCleanNullableString(value: unknown, maxLength: number): string 
   return cleaned || null;
 }
 
+function cleanMessageText(text: string): string {
+  // A thread renders with pre-wrap. Keep line breaks and tabs, unlike labels.
+  return truncateText(
+    sanitizeText(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ""),
+    MAX_STRUCTURED_MESSAGE_BODY_LENGTH,
+  ).trim();
+}
+
+function streamMessageBody(body: string, kind: unknown): string {
+  // The same field-level parsers handle cards on first render, poll and stream.
+  // Cleaning a serialized JSON envelope first can change escaped text or URLs.
+  if (kind === "commission_interest_card" || kind === "custom_order_request" || kind === "custom_order_link") {
+    return parseJsonRecord(body) ? body : "";
+  }
+  if (body.trimStart().startsWith("{") && parseFileMessageBody(body)) return body;
+  return cleanMessageText(body);
+}
+
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
@@ -126,7 +144,7 @@ export function parseCustomOrderRequestMessageBody(raw: string): CustomOrderRequ
   const obj = parseJsonRecord(raw);
   if (!obj) return {};
   return {
-    description: optionalCleanNullableString(obj.description, MAX_STRUCTURED_MESSAGE_BODY_LENGTH) ?? undefined,
+    description: typeof obj.description === "string" ? cleanMessageText(obj.description) || undefined : undefined,
     dimensions: optionalCleanNullableString(obj.dimensions, MAX_STRUCTURED_MESSAGE_SHORT_TEXT_LENGTH),
     budget: optionalNullableNumber(obj.budget),
     timelineLabel: optionalCleanNullableString(obj.timelineLabel, MAX_STRUCTURED_MESSAGE_SHORT_TEXT_LENGTH),
@@ -161,7 +179,7 @@ function parseThreadMessage(value: unknown): ThreadMessageEventMessage | null {
     id: obj.id,
     senderId: obj.senderId,
     recipientId: obj.recipientId,
-    body: optionalCleanNullableString(obj.body, MAX_STRUCTURED_MESSAGE_BODY_LENGTH) ?? "",
+    body: streamMessageBody(obj.body, obj.kind),
     kind: typeof obj.kind === "string" || obj.kind === null ? obj.kind : undefined,
     isSystemMessage: typeof obj.isSystemMessage === "boolean" || obj.isSystemMessage === null
       ? obj.isSystemMessage

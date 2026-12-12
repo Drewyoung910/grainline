@@ -31,3 +31,13 @@ test("stream messages preserve only validated private image metadata", () => {
   message.attachment = { ...metadata, messageId: "other" };
   assert.equal(parseThreadMessagesEvent(JSON.stringify({ type: "messages", messages: [message] }))[0].attachment, undefined);
 });
+
+test("incoming and outgoing image names respect the database character limit after cleaning", () => {
+  const name = "😀".repeat(196) + ".jpg";
+  const parse = name => parsePendingPrivateMessageAttachments(JSON.stringify([{ key, name }]));
+  assert.deepEqual(parse(name), [{ key, name }]);
+  assert.equal(parsePrivateMessageAttachment({ ...metadata, originalName: name }, "message_1")?.originalName, name);
+  assert.equal(parsePrivateMessageAttachment({ ...metadata, originalName: name + "x" }, "message_1"), undefined);
+  assert.equal(Array.from(parse("½".repeat(120))[0].name).length, 200);
+  assert.equal(parse("x\uD83D.jpg")[0].name, "x�.jpg");
+});
