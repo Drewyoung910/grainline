@@ -32,8 +32,8 @@ export function savedSearchHref(search: SavedSearchSummary): string {
   if (availability.shipsWithinDays != null) params.set("ships", String(availability.shipsWithinDays));
   if (search.minRating != null) params.set("rating", String(search.minRating));
   if (search.lat != null && search.lng != null && search.radiusMiles != null) {
-    params.set("lat", String(search.lat));
-    params.set("lng", String(search.lng));
+    params.set("lat", String(Number(search.lat.toFixed(2))));
+    params.set("lng", String(Number(search.lng.toFixed(2))));
     params.set("radius", String(search.radiusMiles));
   }
   if (search.sort) params.set("sort", search.sort);

@@ -14,7 +14,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 import { favoriteErrorMessage } from "@/lib/favoriteFeedback";
-import { acceptTermsPathForRedirect } from "@/lib/internalReturnUrl";
+import { acceptTermsPathForRedirect, signInPathForRedirect } from "@/lib/internalReturnUrl";
 
 // Burst dot end positions (px from the heart's center), one ring of eight.
 const HEART_BURST_OFFSETS: ReadonlyArray<readonly [number, number]> = [
@@ -96,11 +96,8 @@ export default function FavoriteButton({
 
         if (res.status === 401) {
           setSaved(confirmedSaved.current);
-          // send to sign-in and preserve location
           const url = new URL(window.location.href);
-          router.push(`/sign-in?redirect_url=${encodeURIComponent(
-            url.pathname + url.search
-          )}`);
+          router.push(signInPathForRedirect(url.pathname + url.search));
           return;
         }
 

@@ -173,15 +173,30 @@ describe("SavedSearch exact RLS policy guardrails", () => {
   });
 
   it("derives every promoted exact-policy table from migration source", () => {
+    // CI also runs this during the historical replay, with later migrations
+    // held out. Pin the exact promoted set for either source tree.
+    const stages = [
+      ["20261011180000_enable_account_deletion_side_effect_rls", "AccountDeletionSideEffect"],
+      ["20261023070000_activate_saved_blog_post_rls", "SavedBlogPost"],
+      ["20261023080000_activate_cart_cart_item_rls", "Cart", "CartItem"],
+      ["20261027040000_activate_stock_notification_rls", "StockNotification"],
+      ["20261028050000_activate_favorite_rls", "Favorite"],
+      ["20261028070000_activate_review_vote_rls", "ReviewVote"],
+      ["20261102020000_activate_admin_audit_log_rls", "AccountDeletionSideEffect"],
+      ["20261102060000_activate_listing_domain_rls", "Listing", "ListingVariantGroup", "ListingVariantOption", "Photo"],
+    ];
+    const later = stages.flatMap(([directory, ...tables]) =>
+      existsSync(`prisma/migrations/${directory}/migration.sql`) ? tables : []);
     assert.deepEqual(
       deriveGrantInventory().rlsPolicyTables,
       [
+        ...new Set(later),
         ...(existsSync(CONVERSATION_MESSAGE_RLS_MIGRATION_PATH)
           ? ["Conversation", "Message"]
           : []),
         ...(existsSync(NOTIFICATION_RLS_MIGRATION_PATH) ? ["Notification"] : []),
         ...(existsSync(RLS_MIGRATION_PATH) ? ["SavedSearch"] : []),
-      ],
+      ].sort(),
     );
   });
 

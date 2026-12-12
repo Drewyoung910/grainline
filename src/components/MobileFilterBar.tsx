@@ -59,7 +59,14 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   const filterSheetRef = React.useRef<HTMLDivElement>(null);
   const sortSheetRef = React.useRef<HTMLDivElement>(null);
 
-  useDialogFocus(mobileOpen, filterSheetRef, () => setMobileOpen(false), { initialFocus: "container" });
+  useDialogFocus(mobileOpen, filterSheetRef, () => {
+    if (categoryOpen) {
+      setCategoryOpen(false);
+      categoryTriggerRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    setMobileOpen(false);
+  }, { initialFocus: "container" });
   useDialogFocus(sortOpen, sortSheetRef, () => setSortOpen(false), { initialFocus: "container" });
   useBodyScrollLock(mobileOpen || sortOpen);
 
@@ -98,8 +105,8 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         if (geoRequest !== geoRequestRef.current) return;
-        setGeoLat(pos.coords.latitude.toFixed(5));
-        setGeoLng(pos.coords.longitude.toFixed(5));
+        setGeoLat(pos.coords.latitude.toFixed(2));
+        setGeoLng(pos.coords.longitude.toFixed(2));
         setLocating(false);
       },
       (error) => {
@@ -283,14 +290,14 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
         <button
           ref={categoryTriggerRef}
           type="button"
-          aria-labelledby={`${baseId}-mobile-category-label`}
+          aria-labelledby={`${baseId}-mobile-category-label ${baseId}-mobile-category-value`}
           aria-expanded={categoryOpen}
-          aria-controls={`${baseId}-mobile-category-options`}
+          aria-controls={categoryOpen ? `${baseId}-mobile-category-options` : undefined}
           onPointerUp={(event) => event.currentTarget.blur()}
           onClick={() => setCategoryOpen((open) => !open)}
           className="flex min-h-11 w-full items-center justify-between rounded-md border border-neutral-200 bg-white px-3.5 text-left text-[15px] font-medium text-neutral-900 shadow-[0_5px_18px_-14px_rgba(44,31,26,0.8)] transition-[background-color,box-shadow] hover:bg-[#F3EEE5]"
         >
-          <span className="truncate">{draftCategory ? CATEGORY_LABELS[draftCategory] : "All categories"}</span>
+          <span id={`${baseId}-mobile-category-value`} className="truncate">{draftCategory ? CATEGORY_LABELS[draftCategory] : "All categories"}</span>
           <ChevronDown
             aria-hidden="true"
             size={17}
@@ -338,6 +345,63 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
           </div>
         )}
       </div>
+
+      {/* Location */}
+      <fieldset>
+        <legend className={filterLegendClass}>Near location</legend>
+        <p className="mb-2 text-xs text-neutral-600">Your approximate location appears in the link and is stored if you save this search. After sign-in, choose it again.</p>
+        <div className="space-y-2.5">
+          {!(geoLat && geoLng) ? (
+            <button
+              type="button"
+              onPointerUp={(event) => event.currentTarget.blur()}
+              onClick={detectLocation}
+              disabled={locating}
+              className="btn btn-sm btn-secondary"
+            >
+              {locating ? "Finding you…" : "Use my location"}
+            </button>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Distance from you">
+                {RADIUS_OPTIONS.map((miles) => (
+                  <button
+                    key={miles}
+                    type="button"
+                    aria-pressed={draftRadius === miles}
+                    onPointerUp={(event) => event.currentTarget.blur()}
+                    onClick={() => setDraftRadius(miles)}
+                    className={choicePillClass(draftRadius === miles)}
+                  >
+                    {miles} mi
+                  </button>
+                ))}
+                {draftRadius && !RADIUS_OPTIONS.includes(draftRadius) && (
+                  <span aria-current="true" className={choicePillClass(true)}>{draftRadius} mi</span>
+                )}
+              </div>
+              {!draftRadius && <p className="text-xs text-neutral-600">Choose a distance from you.</p>}
+              <button
+                type="button"
+                onPointerUp={(event) => event.currentTarget.blur()}
+                onClick={() => {
+                  setGeoLat("");
+                  setGeoLng("");
+                  setDraftRadius("");
+                }}
+                className="min-h-11 text-xs text-neutral-500 underline underline-offset-2 hover:text-neutral-800"
+              >
+                Clear location
+              </button>
+            </>
+          )}
+          {geoError && (
+            <div role="alert" className="text-xs text-red-600">
+              {geoError}
+            </div>
+          )}
+        </div>
+      </fieldset>
 
       {/* Availability (sliding toggle, submitted with the form) */}
       <fieldset>
@@ -443,62 +507,6 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
           />
         </div>
         {priceError && <p id={`${baseId}-price-error`} role="alert" className="mt-2 text-xs text-red-700">{priceError}</p>}
-      </fieldset>
-
-      {/* Location */}
-      <fieldset>
-        <legend className={filterLegendClass}>Near location</legend>
-        <div className="space-y-2.5">
-          {!(geoLat && geoLng) ? (
-            <button
-              type="button"
-              onPointerUp={(event) => event.currentTarget.blur()}
-              onClick={detectLocation}
-              disabled={locating}
-              className="btn btn-sm btn-secondary"
-            >
-              {locating ? "Finding you…" : "Use my location"}
-            </button>
-          ) : (
-            <>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="Distance from you">
-                {RADIUS_OPTIONS.map((miles) => (
-                  <button
-                    key={miles}
-                    type="button"
-                    aria-pressed={draftRadius === miles}
-                    onPointerUp={(event) => event.currentTarget.blur()}
-                    onClick={() => setDraftRadius(miles)}
-                    className={choicePillClass(draftRadius === miles)}
-                  >
-                    {miles} mi
-                  </button>
-                ))}
-                {draftRadius && !RADIUS_OPTIONS.includes(draftRadius) && (
-                  <span aria-current="true" className={choicePillClass(true)}>{draftRadius} mi</span>
-                )}
-              </div>
-              {!draftRadius && <p className="text-xs text-neutral-600">Choose a distance from you.</p>}
-              <button
-                type="button"
-                onPointerUp={(event) => event.currentTarget.blur()}
-                onClick={() => {
-                  setGeoLat("");
-                  setGeoLng("");
-                  setDraftRadius("");
-                }}
-                className="min-h-11 text-xs text-neutral-500 underline underline-offset-2 hover:text-neutral-800"
-              >
-                Clear location
-              </button>
-            </>
-          )}
-          {geoError && (
-            <div role="alert" className="text-xs text-red-600">
-              {geoError}
-            </div>
-          )}
-        </div>
       </fieldset>
     </form>
   );

@@ -102,7 +102,7 @@ export default function MakersMapSection({
       ({ coords }) => {
         if (token !== locateTokenRef.current) return;
         const url = new URL("/map", window.location.origin);
-        url.searchParams.set("near", `${coords.latitude.toFixed(6)},${coords.longitude.toFixed(6)}`);
+        url.searchParams.set("near", `${coords.latitude.toFixed(2)},${coords.longitude.toFixed(2)}`);
         url.searchParams.set("zoom", "12");
         router.push(url.toString());
       },
@@ -142,6 +142,7 @@ export default function MakersMapSection({
               <span className="sm:hidden">Full map</span><span className="hidden sm:inline">Explore the full map</span>
             </a>
           </div>
+          <p className="text-xs text-neutral-600">Using your location adds an approximate point to the map link.</p>
           {geoErr && <div role="alert" className="mt-2 text-xs text-red-600">{geoErr}</div>}
         </div>
 
