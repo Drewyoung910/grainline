@@ -26,7 +26,7 @@ export default function ResubmitButton({
               } else if (result.warning) {
                 setMessage(result.warning);
               } else if (result.status === "ACTIVE") {
-                setMessage("Published!");
+                setMessage("Published.");
               } else {
                 setMessage("Resubmitted for review.");
               }

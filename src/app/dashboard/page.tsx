@@ -258,7 +258,7 @@ async function DashboardPageContent({
         {!orderQueue ? (
           <p className="py-2 text-sm text-neutral-600">Your recent orders couldn&apos;t load just now.</p>
         ) : orderQueue.recent.length === 0 ? (
-          <p className="py-2 text-sm text-neutral-600">No orders yet. Your first sale is right around the corner.</p>
+          <p className="py-2 text-sm text-neutral-600">No orders yet. Every shop starts at zero.</p>
         ) : (
           <ul className="divide-y divide-neutral-100">
             {orderQueue.recent.map((order) => {

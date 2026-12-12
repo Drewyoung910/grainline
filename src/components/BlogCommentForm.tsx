@@ -44,7 +44,7 @@ export default function BlogCommentForm({
   if (status === "success") {
     return (
       <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 flex items-center justify-between gap-3">
-        <span>{parentId ? "Reply submitted! It will appear after moderation." : "Comment submitted! It will appear after moderation."}</span>
+        <span>{parentId ? "Thanks. Your reply shows up once a moderator has a look." : "Thanks. Your comment shows up once a moderator has a look."}</span>
         {onCancel && (
           <button type="button" onClick={onCancel} className="text-green-700 hover:text-green-900 text-xs underline shrink-0">
             Close

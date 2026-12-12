@@ -81,7 +81,7 @@ export default async function SavedPage({
           itemKeys={favorites.flatMap(({ listing }) => (
             listing ? [`listing:${listing.id}`] : []
           ))}
-          emptyMessage="Nothing saved yet. Tap the heart on pieces you love while browsing."
+          emptyMessage="Nothing saved yet. Tap the heart on anything you'd put in your house."
           listClassName="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4"
           pagination={<Pagination page={listingPage} totalPages={totalPages} baseHref={tabHref("listings")} />}
         >

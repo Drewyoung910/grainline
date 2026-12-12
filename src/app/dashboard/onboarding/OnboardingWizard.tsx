@@ -645,7 +645,7 @@ export default function OnboardingWizard({
                 <div className="flex items-center gap-3 rounded-md bg-green-50 border border-green-200 px-4 py-4 mb-6">
                   <span className="text-green-600 text-lg">✓</span>
                   <div>
-                    <p className="font-medium text-green-800">You already have listings!</p>
+                    <p className="font-medium text-green-800">You&apos;ve already listed something.</p>
                     <p className="text-sm text-green-700">
                       {listingCount} listing{listingCount !== 1 ? "s" : ""} in your shop.
                     </p>
@@ -694,7 +694,7 @@ export default function OnboardingWizard({
           <div className="card-section p-8 text-center">
             <div className="flex justify-center mb-4 text-neutral-600"><Store size={48} /></div>
             <h2 className="text-2xl font-semibold font-display mb-2">
-              {canComplete && deliveryReady ? "Your shop is ready!" : "Finish your shop setup"}
+              {canComplete && deliveryReady ? "Your shop is ready" : "Finish your shop setup"}
             </h2>
             <p className="text-neutral-600 mb-6">
               {canComplete && deliveryReady

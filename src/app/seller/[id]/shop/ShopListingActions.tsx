@@ -64,7 +64,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
                 } else if (result.warning) {
                   showToast(result.warning);
                 } else if (result.status === "ACTIVE") {
-                  showToast("Published!");
+                  showToast("Published.");
                 } else {
                   showToast("Sent for review. We'll let you know once it's approved.");
                 }
@@ -172,7 +172,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
                 } else if (result.warning) {
                   showToast(result.warning);
                 } else if (result.status === "ACTIVE") {
-                  showToast("Published!");
+                  showToast("Published.");
                 } else {
                   showToast("Resubmitted for review.");
                 }

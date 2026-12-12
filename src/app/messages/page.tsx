@@ -190,7 +190,7 @@ async function MessagesInbox({
           ) : tab === "sent" ? (
             <>Nothing is waiting on the other person's reply.</>
           ) : (
-            <>No conversations yet. Reach out to a maker about their work.</>
+            <>No conversations yet. Ask a maker about a piece; most of them love talking shop.</>
           )}
           </div>
         ) : (

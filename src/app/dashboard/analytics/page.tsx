@@ -1054,7 +1054,7 @@ export default function AnalyticsPage() {
             <div className="mt-3">
               {data.guildMasterMet ? (
                 <div className="border border-amber-300 bg-amber-50 px-5 py-3 flex items-center justify-between">
-                  <p className="text-sm text-amber-900 font-medium">You qualify for Guild Master!</p>
+                  <p className="text-sm text-amber-900 font-medium">You qualify for Guild Master.</p>
                   <Link
                     href="/dashboard/verification"
                     className="group inline-flex items-center gap-1 btn btn-secondary btn-sm"

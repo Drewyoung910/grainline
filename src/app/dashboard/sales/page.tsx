@@ -173,7 +173,7 @@ async function SalesContent({
       <WorkspacePageHeader title="Orders" description="Orders containing your listings." />
 
       {total === 0 ? (
-        <div className="card-section p-8 text-neutral-600">No orders yet. Your first sale is right around the corner.</div>
+        <div className="card-section p-8 text-neutral-600">No orders yet. Every shop starts at zero.</div>
       ) : (
         <>
           <ul className="space-y-4">

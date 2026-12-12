@@ -356,7 +356,7 @@ async function approveGuildMember(_prevState: unknown, formData: FormData): Prom
   await createNotification({
     userId: verification.sellerProfile.userId,
     type: "VERIFICATION_APPROVED",
-    title: "You are now a Guild Member!",
+    title: "You're a Guild Member",
     body: "Your Guild Member badge is now live on your profile",
     link: publicSellerPath(verification.sellerProfile.id, verification.sellerProfile.displayName),
     dedupScope: `guild-member-approve:${verificationId}`,
@@ -562,7 +562,7 @@ async function approveGuildMaster(_prevState: unknown, formData: FormData): Prom
   await createNotification({
     userId: verification.sellerProfile.userId,
     type: "VERIFICATION_APPROVED",
-    title: "You are now a Guild Master!",
+    title: "You're a Guild Master",
     body: "Your Guild Master badge is now live on your profile",
     link: publicSellerPath(verification.sellerProfile.id, verification.sellerProfile.displayName),
     dedupScope: `guild-master-approve:${verificationId}`,

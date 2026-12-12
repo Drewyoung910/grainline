@@ -149,7 +149,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
       {listings.length === 0 ? (
         <div className="card-section p-8 text-neutral-600">
           {filterCounts.all === 0 ? (
-            <>Your workshop is empty. List your first piece and start selling.</>
+            <>Nothing listed yet. An empty bench doesn&apos;t sell much.</>
           ) : (
             <>Nothing here right now. <Link href="/dashboard/listings" className="underline underline-offset-2">See all listings</Link></>
           )}

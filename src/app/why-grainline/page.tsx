@@ -113,7 +113,7 @@ export default async function WhyGrainlinePage() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6">
           <div className="text-center mb-10">
             <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
-              How we check makers and listings
+              How we keep the imports out
             </h2>
             <p className="text-stone-600 max-w-2xl mx-auto">
               What we check, and what happens if something goes wrong.
@@ -170,7 +170,7 @@ export default async function WhyGrainlinePage() {
       <section className="max-w-5xl mx-auto px-4 sm:px-6 py-16">
         <div className="text-center mb-10">
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-4">
-            What the badges mean
+            Badges you can&apos;t buy
           </h2>
           <p className="text-stone-600 max-w-2xl mx-auto">
             Each badge has a clear rule behind it, listed below.
@@ -352,7 +352,7 @@ export default async function WhyGrainlinePage() {
       <section className="bg-[#2C1F1A] text-white py-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-display font-bold mb-4">
-            Find something made by hand
+            Find something with a maker&apos;s name on it
           </h2>
           <p className="text-white/80 mb-8">
             Browse handmade woodworking from independent craftspeople. Find a piece you love, or commission something

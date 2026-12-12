@@ -143,7 +143,7 @@ export default async function WhySellOnGrainlinePage() {
       <section className="bg-[#EFEAE0]/40 py-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6">
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-6">
-            Where Etsy&apos;s fees add up
+            Where the fees hide on Etsy
           </h2>
           <p className="text-stone-700 leading-relaxed mb-4">
             If you run an Etsy shop today, you already know the headline transaction fee is only part of the math.
@@ -349,7 +349,7 @@ export default async function WhySellOnGrainlinePage() {
       <section className="bg-[#EFEAE0]/40 py-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-display font-bold text-neutral-900 mb-6">
-            Trying it costs nothing
+            Listing is free. Selling costs 5%.
           </h2>
           <p className="text-stone-700 leading-relaxed mb-3">
             Listing is free. The 5% fee only applies when a sale actually closes. If nothing sells, you pay
@@ -369,7 +369,7 @@ export default async function WhySellOnGrainlinePage() {
       <section className="bg-[#2C1F1A] text-white py-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-display font-bold mb-4">
-            Ready to open a shop?
+            Your bench, your prices, our 5%
           </h2>
           <p className="text-white/80 mb-8">
             Stripe Connect is the only verification step. After that you can list, customize your profile, and

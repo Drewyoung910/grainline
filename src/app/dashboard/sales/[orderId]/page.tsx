@@ -243,11 +243,11 @@ export default async function SellerOrderDetailPage({
           `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}.`
         ) : (
           <>
-            {status === "PENDING" && "New order. Time to get crafting!"}
-            {status === "SHIPPED" && "Shipped. Nice work!"}
-            {status === "DELIVERED" && "Delivered. Another happy buyer!"}
-            {status === "READY_FOR_PICKUP" && "Ready for pickup!"}
-            {status === "PICKED_UP" && "Picked up. Great work!"}
+            {status === "PENDING" && "New order. Someone's waiting on your handiwork."}
+            {status === "SHIPPED" && "Shipped. It's the carrier's problem now."}
+            {status === "DELIVERED" && "Delivered. It survived the trip."}
+            {status === "READY_FOR_PICKUP" && "Ready for pickup. Over to the buyer."}
+            {status === "PICKED_UP" && "Picked up. It has left the workshop."}
           </>
         )}
       </div>

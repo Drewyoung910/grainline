@@ -507,7 +507,7 @@ export function renderOrderConfirmedSellerEmail(opts: {
   return {
     to: seller.email,
     subject: `New sale on Grainline${orderSubjectSuffix(order.id)}`,
-    html: baseTemplate("New Sale!", body),
+    html: baseTemplate("You sold something", body),
   };
 }
 
@@ -529,7 +529,7 @@ export function renderOrderShippedEmail(opts: {
       : "";
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order has been shipped!</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order is on its way.</p>
     ${trackingSection}
     ${order.estimatedDeliveryDate && !deliveryEstimatePassed(order.estimatedDeliveryDate, new Date()) ? `<p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}
     <p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;">When it arrives, please confirm delivery on your order page.</p>
@@ -554,7 +554,7 @@ export function renderReadyForPickupEmail(opts: {
   const orderUrl = `${APP_URL}/dashboard/orders/${order.id}`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order from <strong>${esc(sellerName)}</strong> is ready to be picked up!</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order from <strong>${esc(sellerName)}</strong> is ready to pick up.</p>
     <p style="font-size:14px;line-height:1.6;color:#6B6A66;margin:0 0 16px;">Message ${esc(sellerName)} to arrange a time. You can start from your order page.</p>
     ${btn("View order details", orderUrl)}
   `;
@@ -684,14 +684,14 @@ export async function sendCustomOrderRequest(opts: {
   const convoUrl = `${APP_URL}/messages/${conversationId}`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(sellerName)}, <strong>${esc(buyer)}</strong> wants a custom piece!</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(sellerName)}, <strong>${esc(buyer)}</strong> wants something made.</p>
     <p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">The request details are available in Messages so replies and any private listing stay in one thread.</p>
     ${btn("View request", convoUrl)}
   `;
 
   await send(
     seller.email,
-    `${safeSubject(buyer)} wants a custom piece!`,
+    `${safeSubject(buyer)} wants something made`,
     baseTemplate("New Custom Order Request", body),
     { preferenceKey: "EMAIL_CUSTOM_ORDER" },
   );
@@ -713,7 +713,7 @@ export function renderCustomOrderReadyEmail(opts: {
   const threadUrl = `${APP_URL}/messages/${conversationId}`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, <strong>${esc(seller)}</strong> has created your custom piece!</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, <strong>${esc(seller)}</strong> made a listing just for you.</p>
     <p style="font-size:16px;font-weight:700;margin:0 0 4px;">${esc(listingTitle)}</p>
     <p style="font-size:18px;font-weight:700;color:#2C1F1A;margin:0 0 20px;">${fmtCents(priceCents, currency)}</p>
     ${btn("Purchase your piece", threadUrl)}
@@ -740,14 +740,14 @@ export function renderBackInStockEmail(opts: {
   const listingUrl = `${APP_URL}${publicListingPath(listingId, listingTitle)}`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, good news: a piece you asked us to watch is back in stock!</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, good news: a piece you were watching is back in stock.</p>
     <p style="font-size:16px;font-weight:700;margin:0 0 20px;">${esc(listingTitle)}</p>
     ${btn("Shop now", listingUrl)}
   `;
 
   return {
     to: buyer.email,
-    subject: `${truncateSubjectText(listingTitle, 50)} is back in stock!`,
+    subject: `Back in stock: ${truncateSubjectText(listingTitle, 50)}`,
     html: baseTemplate("Back in Stock", body),
   };
 }
@@ -858,7 +858,7 @@ export function renderWelcomeBuyerEmail(opts: {
   const mapUrl = `${APP_URL}/map`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, welcome to Grainline!</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, welcome to Grainline.</p>
     <p style="font-size:14px;line-height:1.6;color:#6B6A66;margin:0 0 20px;">We connect you with makers who craft one-of-a-kind woodworking pieces in your neighborhood.</p>
     <p style="font-size:14px;font-weight:600;margin:0 0 8px;">Three things to get started:</p>
     <ol style="font-size:14px;line-height:1.8;color:#6B6A66;margin:0 0 20px;padding-left:20px;">
@@ -871,7 +871,7 @@ export function renderWelcomeBuyerEmail(opts: {
 
   return {
     to: user.email,
-    subject: "Welcome to Grainline!",
+    subject: "Welcome to Grainline",
     html: baseTemplate("Welcome to Grainline", body),
   };
 }
@@ -884,7 +884,7 @@ export function renderWelcomeSellerEmail(opts: {
   const profileUrl = `${APP_URL}/dashboard/profile`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, welcome to Grainline! Let's get your shop set up.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, welcome to Grainline. Let's get your shop set up.</p>
     <p style="font-size:14px;font-weight:600;margin:0 0 8px;">Your quick-start checklist:</p>
     <ol style="font-size:14px;line-height:1.8;color:#6B6A66;margin:0 0 20px;padding-left:20px;">
       <li>Add a banner photo to your profile</li>
@@ -896,8 +896,8 @@ export function renderWelcomeSellerEmail(opts: {
 
   return {
     to: seller.email,
-    subject: "Welcome to Grainline - let's set up your shop!",
-    html: baseTemplate("Welcome, Maker!", body),
+    subject: "Welcome to Grainline - let's set up your shop",
+    html: baseTemplate("Welcome to the workshop", body),
   };
 }
 
@@ -931,7 +931,7 @@ export function renderFirstListingCongratsEmail(opts: {
   const listingUrl = `${APP_URL}${publicListingPath(listing.id, listing.title)}`;
 
   const body = `
-    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your first piece is live on Grainline!</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your first piece is live. Buyers can find it now.</p>
     <p style="font-size:16px;font-weight:700;margin:0 0 4px;">${esc(listing.title)}</p>
     <p style="font-size:16px;color:#2C1F1A;margin:0 0 20px;">${fmtCents(listing.priceCents, listing.currency)}</p>
     <p style="font-size:14px;font-weight:600;margin:0 0 8px;">Tips for your first sale:</p>
@@ -945,8 +945,8 @@ export function renderFirstListingCongratsEmail(opts: {
 
   return {
     to: seller.email,
-    subject: "Your first piece is live on Grainline!",
-    html: baseTemplate("You're Live!", body),
+    subject: "Your first piece is live on Grainline",
+    html: baseTemplate("You're live", body),
   };
 }
 
@@ -975,8 +975,8 @@ export function renderFirstSaleCongratsEmail(opts: {
 
   return {
     to: seller.email,
-    subject: "You made your first sale!",
-    html: baseTemplate("First Sale!", body),
+    subject: "You made your first sale",
+    html: baseTemplate("First sale", body),
   };
 }
 
