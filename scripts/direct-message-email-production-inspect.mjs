@@ -51,7 +51,16 @@ export function messageEmailSources(root = process.cwd()) {
 export function assertMessageEmailLedger(rows, sources, { historicalNumericGuard = true } = {}) {
   const byName = new Map();
   for (const row of rows) {
-    assert.ok(sources.has(row.migration_name), "ledger-only migration found");
+    if (!sources.has(row.migration_name)) {
+      // A rolled-back zero-step attempt left no schema behind (for example a
+      // migration later renamed). Anything else outside the source tree stops
+      // the release and names itself.
+      const terminalRolledBackAttempt = row.finished_at === null
+        && row.rolled_back_at != null
+        && Number(row.applied_steps_count) === 0;
+      assert.ok(terminalRolledBackAttempt, `ledger-only migration found: ${row.migration_name}`);
+      continue;
+    }
     const named = byName.get(row.migration_name) ?? [];
     named.push(row);
     byName.set(row.migration_name, named);

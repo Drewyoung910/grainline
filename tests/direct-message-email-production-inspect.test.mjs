@@ -188,3 +188,17 @@ test("a failed read-only check names itself without leaking connection strings",
   assert.equal(inspectionFailureReason(new assert.AssertionError({ message: "unmarked" })), null);
   assert.equal(inspectionFailureReason(new Error("connect ECONNREFUSED")), null);
 });
+
+test("an unknown rolled-back zero-step attempt is harmless; an unknown applied row names itself", () => {
+  const renamed = {
+    migration_name: "20261029010000_renamed_before_merge",
+    checksum: "a".repeat(64), finished_at: null, rolled_back_at: new Date(), applied_steps_count: 0,
+  };
+  assert.equal(assertMessageEmailLedger([...pending, renamed], sources).state, "pending");
+  for (const patch of [{ applied_steps_count: 1 }, { rolled_back_at: null }, { finished_at: new Date() }]) {
+    assert.throws(
+      () => assertMessageEmailLedger([...pending, { ...renamed, ...patch }], sources),
+      /ledger-only migration found: 20261029010000_renamed_before_merge/u,
+    );
+  }
+});
