@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import LocalDate from "@/components/LocalDate";
 import { auth } from "@clerk/nextjs/server";
 import type { Metadata } from "next";
 import type { Prisma } from "@prisma/client";
@@ -405,7 +406,7 @@ export default async function BlogPostPage({
         )}
         {post.publishedAt && (
           <span className="text-xs text-neutral-500">
-            {new Date(post.publishedAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}
+            <LocalDate date={post.publishedAt} dateOnly />
           </span>
         )}
       </div>
@@ -491,7 +492,7 @@ export default async function BlogPostPage({
 
       {/* Body (markdown) */}
       <article
-        className="prose prose-neutral max-w-none mb-10 prose-headings:font-semibold prose-a:text-[#2C1F1A] prose-a:underline-offset-4 prose-img:rounded-xl"
+        className="prose prose-neutral max-w-none mb-10 prose-headings:font-semibold prose-h2:font-display prose-h3:font-display prose-a:text-[#2C1F1A] prose-a:underline-offset-4 prose-img:rounded-xl"
         dangerouslySetInnerHTML={{ __html: htmlBody }}
       />
 
@@ -567,7 +568,7 @@ export default async function BlogPostPage({
             )}
             <div className="flex-1 min-w-0">
               <div className="font-display text-lg font-semibold text-neutral-900">
-                More from {authorName}&rsquo;s workshop
+                More from the {authorName} workshop
               </div>
               <p className="text-sm text-neutral-600 mt-0.5">
                 Follow {authorName} to get new stories and pieces in your feed.
@@ -611,7 +612,7 @@ export default async function BlogPostPage({
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium">{c.authorName ?? "User"}</span>
                       <span className="text-xs text-neutral-500">
-                        {new Date(c.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                        <LocalDate date={c.createdAt} dateOnly />
                       </span>
                       {meId && meId !== c.authorId && (
                         <span className="ml-auto">
