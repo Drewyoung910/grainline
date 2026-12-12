@@ -11,6 +11,149 @@ Case compatibility branch only to reuse reviewed private-bucket and
 storage-class primitives. It remains a separate pull request, migration,
 legacy-data decision, provider proof and production release.
 
+## Current implementation checkpoint — 2026-12-08
+
+The design below is historical; its original public uploader and CM-A21
+status are not current. Main `02e4ad878` rejects new public message uploads and
+URL submissions, but lacked the private replacement. DirectUpload's separate
+FORCE/fixed-lifecycle rollout is accepted; no activation is bundled here.
+The current domain/principal matrix and explicit preparation-only go/no-go are
+in the dated supplement to `conversation-message-pre-rls-audit.md`.
+
+Isolated branch `codex/private-message-attachments-20261208` adds a policyless
+ENABLE/FORCE child with zero direct grants, three bounded send/metadata/read
+functions, the two owner-only cleanup/redaction triggers, and the exact
+previously withheld private-message recorder grant. Upload, composer, history,
+stream, export and deletion reuse the existing authorities/lifecycle. Metadata
+is projected through an allowlist; no durable key/URL is added to Message rows.
+The existing atomic optional-email operation also admits a fixed private file
+only when its matching claimed lifecycle link exists, so image-only sends do
+not silently lose email intent. Normal ordinary text eligibility is unchanged.
+
+Input images are limited to4MiB for the deployed multipart ceiling, re-encoded
+without metadata and capped at8MiB in storage; six per send. PDFs remain
+explicitly unsupported, not silently sent through the public bucket. Separate
+image-read limiting avoids spending the thread polling/history budget. CSP
+permits only the exact R2 account image origin, and only with the feature gate.
+`MESSAGE_PRIVATE_ATTACHMENTS_ENABLED` remains unset/false; no live enablement,
+provider write or credential setting has occurred.
+
+Verification so far: all468 source migrations applied on disposable PostgreSQL
+17; the exact467-main prefix refused the missing private-send API (42883).
+Independent LOGIN sessions as grainline_app_runtime passed12 behavior groups:
+atomic source-derived claim, participant reads, foreign/wrong-thread denial,
+bounded key-free metadata, current reported-staff visibility, direct table and
+internal-function denial, replay/foreign-source rollback, concurrent single
+claim, image-only atomic email/rollback, both real block/send lock winner orders,
+both real cleanup-lease/private-claim winner orders, invalid image/inactive-recipient
+denial and real claim-bound account-deletion release. The repository's global
+grant-audit API returned zero issues in a read-only transaction against that
+same guarded loopback database. A forbidden child SELECT grant was detected and
+rolled back, then the clean global audit passed. Final role convergence passed.
+Prisma validation, typecheck and focused lint pass. The cohesive61 focused
+message/parser/route/picker/CSP checks and68 grant/catalog checks pass. The raw
+local all-repository batch was stopped after reproducing historical verifier
+failures on unchanged main: those guards require CI's staged source isolation.
+They were not weakened. The new migration follows that existing CI hold/restore
+pattern; the untouched full source copy still includes it for PostgreSQL proof.
+This is not a claim that every exact-head release check/build is green.
+
+The first source CI run (48180783317 at0635017b) passed the full PostgreSQL16
+and17 migration behavior proofs and every auxiliary workflow, then failed three
+source assertions in the service/reference package: two expected source-tail
+arrays omitted this new migration, and the schema/matrix snapshot still counted
+73 rather than74 models. The focused two-file run reproduced those three
+failures. The correction adds only the exact reviewed later-source entry and
+updates the candidate count (34 retained live tables,40 without live activation);
+it does not change pending targets, privileges, SQL, or Production state. Full
+exact-head checks remain required after this correction. Focused service/reference,
+grant-inventory, matrix and activation-catalog verification passes82 tests with
+one pre-existing conditional skip; `git diff --check` passes.
+
+The successor run48188881475 passed those source assertions and both database
+proofs, then its accumulated-User staging behavior test failed because the
+historical-auditor wrapper still pinned the pre-attachment current schema blob.
+The focused staging test reproduced that failure. Its entry/exit pins now name
+the exact candidate schema4046ad7366a52db084d17988ca790b336ba30035; the
+historical schema/staff-script pins, scope and restoration trap are unchanged.
+No current schema, SQL or Production authority is changed by this CI repair.
+The full local staging fixture also now exercises the private migration's actual
+hold/restore steps and verifies its bytes are preserved. Its nested grant tests
+distinguish the byte-pinned historical auditor from the current private-child
+catalog, while still excluding the child from direct runtime provisioning.
+The three focused staging/workflow/grant files pass82 tests with one conditional
+skip. PR808 is merged as2989f1e18879e931bdf6e59b580ba33ea0527215; its
+exact-main push checks are green. The protected migration has not run.
+
+Run48191810422 at5b1453a9 passed PostgreSQL17 parity and every auxiliary
+workflow, then PostgreSQL16/application verification found four stale integration
+expectations: the message-route guard and notification message identifier still
+described the pre-attachment path, the new database-full-chain scenario used
+static loopback proof passwords, and PR808's one-off inspector test saw the
+candidate's468th migration instead of its reviewed467-source repair set. Current
+main was merged into this branch asc5314e797. The focused correction aligns the
+route assertions, generates fresh UUID proof passwords, stages the historical
+467-source set for the one-off inspector, and adds a refusal proof for the
+unfiltered468-source tree. The four focused integration files pass49 tests and
+`git diff --check` passes. No migration bytes, SQL, schema, privileges,
+application behavior or Production state changed. Fresh exact-head CI remains
+required.
+
+Run48201043883 atbfa25311e passed PostgreSQL17 parity and every auxiliary
+workflow, then the restored schema-drift step found that its historical-source
+isolation omitted the held private attachment migration. The guard also did not
+recognize PostgreSQL's default names for inline unnamed foreign-key references,
+so all three MessageAttachment relations appeared absent even though both
+database proofs had created and verified them. The focused correction exposes
+the held migration path only to this source guard, clears it after restoration,
+and teaches the parser PostgreSQL's `table_column_fkey` default for this inline
+form. The schema-drift file passes all7 tests both with the migration present
+and in the exact held-source state; `git diff --check` passes. Migration bytes,
+schema, SQL, privileges, application behavior and Production state are
+unchanged. Fresh exact-head CI remains required.
+
+Run48209062994 at093d76a9 passed the corrected schema-drift gate,
+PostgreSQL17 parity and every auxiliary workflow, then the final reconstructed
+Production-order grant audit found the already-applied direct-message email
+function as untracked. The exact ledger reader correctly reported that migration
+applied, but its inventory transformer only retained a function already present
+in the source-stage inventory; it did not add the one sealed function when the
+historical inventory intentionally excluded that source. The focused correction
+adds the exact cataloged function only when the checksum-pinned ledger is
+applied and keeps filtering it while pending. The full grant-inventory file
+passes51 tests with one expected integration skip; `git diff --check` passes.
+No migration bytes, SQL, schema, privileges, application behavior or Production
+state changed. Fresh exact-head CI remains required.
+
+Run48217088904 ata01cf9ef passed PostgreSQL17 parity and every auxiliary
+workflow, then PostgreSQL16/application verification failed the first audit in
+the final Production-order reconstruction. That disposable state deliberately
+applies the private-message attachment candidate while the older direct-message
+email source is held for its later ordered replay. The candidate migration
+replaces the same enqueue function, but the audit derived that function only
+from the older ledger and therefore reported the live candidate definition as
+untracked. The focused correction pins and reads the exact private-attachment
+ledger too, and expects the shared function when either sealed migration is
+applied. Pending states still filter the function, and partial or checksum-
+drifted candidate ledgers still fail closed. The full grant-inventory file
+passes51 tests with one expected integration skip; `git diff --check` passes.
+Migration bytes, schema, SQL, privileges, application behavior and Production
+state are unchanged. Fresh exact-head CI remains required.
+
+Release remains no-go until full applicable checks/build, non-public bucket/credential evidence and
+authenticated private upload/send/read/export/deletion smoke are accepted.
+First complete the separately authorized message-email repair: PR#808's narrow
+inspector is pinned to467 sources and its original function body. Do not merge
+this468th migration first or treat that one-off repair workflow as an attachment
+release workflow. The later private catalog must explicitly supersede/retire
+that inspector contract through its own reviewed protected release. No
+Production migration execution is authorized by this checkpoint.
+
+The task-owned local app server and PostgreSQL container/VM were stopped after
+verification. Only synthetic test data was discarded; source/proof scenarios
+remain in the isolated checkout. Legacy public-object classification,
+copy/retirement and the physical-device/provider gates below remain open.
+
 ## What is and is not broken
 
 Conversation/Message RLS correctly limits database rows. It does not mediate a

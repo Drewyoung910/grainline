@@ -30,8 +30,8 @@ describe("site-wide RLS coverage matrix", () => {
     const rows = matrixRows();
     const documentedModels = rows.map((row) => row.model).sort();
 
-    assert.equal(models.length, 73, "review the snapshot count when the schema changes");
-    assert.match(matrix, /Candidate-source snapshot scope: 73 Prisma models\./);
+    assert.equal(models.length, 74, "review the snapshot count when the schema changes");
+    assert.match(matrix, /Candidate-source snapshot scope: 74 Prisma models\./);
     assert.equal(rows.length, models.length, "matrix must have exactly one row per model");
     assert.deepEqual(documentedModels, models);
     assert.equal(new Set(documentedModels).size, documentedModels.length);
@@ -152,7 +152,7 @@ describe("site-wide RLS coverage matrix", () => {
     );
     assert.match(
       matrix,
-      /Current candidate source contains 73 Prisma models\.[\s\S]*thirty-four with retained Production FORCE evidence[\s\S]*thirty-nine without a\s+live RLS activation/,
+      /Current candidate source contains 74 Prisma models\.[\s\S]*thirty-four with retained Production FORCE evidence[\s\S]*forty without a\s+live RLS activation/,
     );
     assert.match(
       matrix,

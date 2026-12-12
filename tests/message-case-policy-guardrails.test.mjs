@@ -136,7 +136,7 @@ describe("message and case policy guardrails", () => {
     assert.match(ordinaryFunction, /"recipientId" := CASE/);
     assert.match(threadPage, /createdText\.recipientId !== recipientId/);
     assert.match(threadPage, /userEmailDeliveryRecipient\(tx, \{[\s\S]*userId: recipientId,[\s\S]*preferenceKey: "EMAIL_NEW_MESSAGE"/);
-    assert.match(threadPage, /enqueueActorConversationMessageEmail\([\s\S]*createdText\.messageId[\s\S]*recipientEmail: renderedEmail\.to[\s\S]*tx,/);
+    assert.match(threadPage, /enqueueActorConversationMessageEmail\([\s\S]*notificationMessageId[\s\S]*recipientEmail: renderedEmail\.to[\s\S]*tx,/);
   });
 
   it("cuts off public ordinary-message attachments at every new-write boundary", () => {
@@ -146,9 +146,9 @@ describe("message and case policy guardrails", () => {
     const presign = source("src/app/api/upload/presign/route.ts");
     const verify = source("src/app/api/upload/verify/route.ts");
 
-    assert.match(threadPage, /submittedAttachments[\s\S]*Private message attachments are temporarily unavailable/);
+    assert.match(threadPage, /parsePendingPrivateMessageAttachments[\s\S]*Private message attachments are temporarily unavailable/);
     assert.doesNotMatch(threadPage, /kind: "file"/);
-    assert.doesNotMatch(composer, /messageAny|name="attachments"|Attach files/);
+    assert.doesNotMatch(composer, /messageAny|UploadButton|Attach files/);
     for (const route of [image, presign, verify]) {
       assert.match(route, /publicUploadEndpointIsDisabled/);
       assert.match(route, /PUBLIC_ORDINARY_MESSAGE_ATTACHMENTS_DISABLED_MESSAGE/);

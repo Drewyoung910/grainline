@@ -531,6 +531,8 @@ const {
   EMAIL_PROVIDER_ELIGIBILITY_FENCE_MIGRATION_SHA256,
   DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION,
   DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256,
+  PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION,
+  PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_SHA256,
   EMAIL_SERVICE_PREPARATION_MIGRATION,
   EMAIL_SERVICE_PREPARATION_MIGRATION_SHA256,
   EMAIL_SERVICE_PREPARATION_NEW_FUNCTION_NAMES,
@@ -688,6 +690,8 @@ const {
   readEmailProviderDeletionFenceState,
   readEmailProviderEligibilityFenceState,
   readDirectMessageEmailOutboxState,
+  readPrivateMessageAttachmentsState,
+  messageEmailOutboxAuthorityExpected,
   readEmailServicePreparationState,
   readSellerProfileDeauthorizeCompatState,
   readSellerProfilePrivatePreparationState,
@@ -1278,7 +1282,11 @@ describe("database grant inventory guardrails", () => {
     const userClerkLifecycleAudited = source(
       "scripts/audit-runtime-db-grants.mjs",
     ).includes('"UserClerkLifecycleSync"');
+    const privateMessageAttachmentsAudited = source(
+      "scripts/audit-runtime-db-grants.mjs",
+    ).includes('"MessageAttachment"');
     assert.deepEqual(RUNTIME_PRIVATE_TABLES, [
+      ...(privateMessageAttachmentsAudited ? ["MessageAttachment"] : []),
       "CaseResolutionClaim",
       "CaseStripeDisputeApplication",
       "CaseSellerRefundApplication",
@@ -1298,6 +1306,7 @@ describe("database grant inventory guardrails", () => {
       ...(userClerkLifecycleAudited ? ["UserClerkLifecycleSync"] : []),
     ]);
     assert.deepEqual(POLICYLESS_SERVICE_RLS_TABLES, [
+      ...(privateMessageAttachmentsAudited ? ["MessageAttachment"] : []),
       "CaseResolutionClaim",
       "CaseStripeDisputeApplication",
       "CaseSellerRefundApplication",
@@ -1853,6 +1862,7 @@ describe("database grant inventory guardrails", () => {
     assert.deepEqual(
       policylessServiceRlsTableNames(directUploadActivationInventory),
       [
+        ...(privateMessageAttachmentsAudited ? ["MessageAttachment"] : []),
         "CaseResolutionClaim",
         "CaseStripeDisputeApplication",
         "CaseSellerRefundApplication",
@@ -1872,6 +1882,7 @@ describe("database grant inventory guardrails", () => {
     assert.deepEqual(
       policylessServiceRlsTableNames(caseActivationInventory),
       [
+        ...(privateMessageAttachmentsAudited ? ["MessageAttachment"] : []),
         "CaseResolutionClaim",
         "CaseStripeDisputeApplication",
         "CaseSellerRefundApplication",
@@ -2466,13 +2477,17 @@ describe("database grant inventory guardrails", () => {
       || typeof readDirectMessageEmailOutboxState !== "function"
       || typeof DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION !== "string"
       || typeof DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256 !== "string"
+      || typeof readPrivateMessageAttachmentsState !== "function"
+      || typeof PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION !== "string"
+      || typeof PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_SHA256 !== "string"
+      || typeof messageEmailOutboxAuthorityExpected !== "function"
     ) {
       context.skip("requires the direct-message email outbox grant-audit generation");
       return;
     }
     const functionName = "grainline_conversation_enqueue_message_email";
     const sourceInventory = {
-      functions: ["grainline_existing_function", functionName],
+      functions: ["grainline_existing_function"],
     };
     const pending = withAppliedDirectMessageEmailOutboxAuthority(
       sourceInventory,
@@ -2544,6 +2559,25 @@ describe("database grant inventory guardrails", () => {
         ],
       },
     );
+
+    const privateAttachmentClient = stateClient([{
+      migration_name: PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION,
+      checksum: PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_SHA256,
+      finished_at: new Date("2026-12-08T00:00:00Z"),
+      rolled_back_at: null,
+      applied_steps_count: "1",
+    }]);
+    assert.deepEqual(
+      await readPrivateMessageAttachmentsState(privateAttachmentClient),
+      { applied: true, issues: [] },
+    );
+    assert.equal(messageEmailOutboxAuthorityExpected(), false);
+    assert.equal(messageEmailOutboxAuthorityExpected({
+      directMessageEmailOutboxApplied: true,
+    }), true);
+    assert.equal(messageEmailOutboxAuthorityExpected({
+      privateMessageAttachmentsApplied: true,
+    }), true);
   });
 
   it("derives Listing functions from the exact preparation ledger state", (context) => {
@@ -4441,6 +4475,13 @@ describe("database grant inventory guardrails", () => {
 
   it("derives the current runtime grant surface from schema and migrations", () => {
     const inventory = deriveGrantInventory();
+    const privateMessageAttachmentsPrepared = existsSync(
+      "prisma/migrations/20261208010000_prepare_private_message_attachments/migration.sql",
+    );
+    const privateMessageAttachmentFunctions = [
+      "grainline_message_attachment_send", "grainline_message_attachment_metadata",
+      "grainline_message_attachment_read", "grainline_message_attachment_release", "grainline_message_attachment_redact",
+    ];
     const supportRequestRlsEnabled =
       typeof supportRequestRlsActivationExpected === "function"
       && supportRequestRlsActivationExpected(inventory);
@@ -4898,7 +4939,8 @@ describe("database grant inventory guardrails", () => {
       inventory.tables.length,
       (disputeRecoveryMigrationPresent ? 70 : 69)
         + (orderSellerPayoutSchemaPresent ? 2 : 0)
-        + (userClerkLifecycleSchemaPresent ? 1 : 0),
+        + (userClerkLifecycleSchemaPresent ? 1 : 0)
+        + Number(inventory.tables.includes("MessageAttachment")),
     );
     assert.equal(
       inventory.enums.length,
@@ -4906,6 +4948,7 @@ describe("database grant inventory guardrails", () => {
         + (orderSellerPayoutSchemaPresent ? 2 : 0),
     );
     assert.deepEqual(inventory.functions, [...new Set([
+      ...(privateMessageAttachmentsPrepared ? privateMessageAttachmentFunctions : []),
       ...(accountDeletionClaimFencePrepared
         ? accountDeletionClaimFenceFunctionNames
         : []),
@@ -5160,6 +5203,7 @@ describe("database grant inventory guardrails", () => {
     assert.equal(
       inventory.publicRevokes.length,
       157 // historical-prefix baseline before the currently staged successors
+        + (privateMessageAttachmentsPrepared ? 2 : 0) // child plus grouped function PUBLIC revokes
         + (orderItemQuoteRuntimeLockMigrationPresent ? 1 : 0)
         + (serviceReferenceLeastPrivilegeMigrationPresent ? 1 : 0)
         + (emailServiceLeastPrivilegePrepared
@@ -5754,6 +5798,7 @@ describe("database grant inventory guardrails", () => {
           : []),
         ...(makerVerificationActivationPresent ? ["MakerVerification"] : []),
         "Message",
+        ...(privateMessageAttachmentsPrepared ? ["MessageAttachment"] : []),
         "Notification",
         ...(coreOrderRlsActivationExpected(inventory) ? ["Order"] : []),
         ...(disputeRecoveryMigrationPresent ? ["OrderDisputeRecovery"] : []),
@@ -5836,6 +5881,7 @@ describe("database grant inventory guardrails", () => {
           : []),
         ...(makerVerificationActivationPresent ? ["MakerVerification"] : []),
         "Message",
+        ...(privateMessageAttachmentsPrepared ? ["MessageAttachment"] : []),
         "Notification",
         ...(coreOrderRlsForceExpected(inventory) ? ["Order"] : []),
         ...(disputeRecoveryMigrationPresent ? ["OrderDisputeRecovery"] : []),
@@ -8012,6 +8058,9 @@ describe("database grant inventory guardrails", () => {
     assert.doesNotMatch(provision, /GRANT\s+[^;]*ON\s+ALL\s+SEQUENCES\s+IN\s+SCHEMA\s+public\s+TO/i);
 
     const runtimePrivateTablesForProvision = new Set(RUNTIME_PRIVATE_TABLES);
+    // Historical auditors predate this at-birth private child; it must never
+    // become a direct runtime grant simply because the current schema sees it.
+    runtimePrivateTablesForProvision.add("MessageAttachment");
     if (!sellerProfilePublicProvisioningPresent) {
       runtimePrivateTablesForProvision.add("SellerExactMapConsentEvent");
     }

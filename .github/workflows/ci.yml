@@ -132,6 +132,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/database-full-chain-source"
           cp -R prisma/migrations "$RUNNER_TEMP/database-full-chain-source/migrations"
+      - name: Isolate private message attachments from historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv prisma/migrations/20261208010000_prepare_private_message_attachments \
+            "$RUNNER_TEMP/private-message-attachments"
+          echo "PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_PATH=$RUNNER_TEMP/private-message-attachments/migration.sql" >> "$GITHUB_ENV"
       - name: Prove pending-order Case eligibility correction source package
         run: node --test tests/pending-order-case-eligibility-postgres.test.mjs
       - name: Prove direct-message durable email source package
@@ -5525,7 +5532,7 @@ jobs:
           predecessor=e92b7a329cf3f7c1d45e8c2857e26b336d26ff65
           predecessor_schema_blob=8a28e26d614771b9ce0a2febf8bc8a717b3ed1b9
           predecessor_staff_blob=43e85a986eb4790e222482e81a00afbfcc91dce5
-          current_schema_blob=8ea879f5c0b2bdcef32a2ff629500069da2d5042
+          current_schema_blob=4046ad7366a52db084d17988ca790b336ba30035
           git cat-file -e "$predecessor^{commit}"
           git merge-base --is-ancestor "$predecessor" HEAD
           test "$(git hash-object prisma/schema.prisma)" = "$current_schema_blob"
@@ -5545,11 +5552,11 @@ jobs:
           schema="$root/prisma/schema.prisma"
           current="$holding/current-schema.$$.prisma"
           test ! -e "$current"
-          test "$(git hash-object "$schema")" = 8ea879f5c0b2bdcef32a2ff629500069da2d5042
+          test "$(git hash-object "$schema")" = 4046ad7366a52db084d17988ca790b336ba30035
           cp "$schema" "$current"
           cleanup() {
             mv "$current" "$schema"
-            test "$(git hash-object "$schema")" = 8ea879f5c0b2bdcef32a2ff629500069da2d5042
+            test "$(git hash-object "$schema")" = 4046ad7366a52db084d17988ca790b336ba30035
           }
           trap cleanup EXIT
           cp "$holding/predecessor-schema.prisma" "$schema"
@@ -7360,6 +7367,13 @@ jobs:
           mv "$holding/migration" "prisma/migrations/$migration"
           rmdir "$holding"
           echo "USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH=" >> "$GITHUB_ENV"
+      - name: Restore private message attachments after historical release guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/private-message-attachments" \
+            prisma/migrations/20261208010000_prepare_private_message_attachments
+          echo "PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_PATH=" >> "$GITHUB_ENV"
       - name: Restore Commission domain source packages after historical release guards
         shell: bash
         run: |

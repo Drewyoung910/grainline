@@ -61,7 +61,7 @@ describe("direct-message email outbox", () => {
 
     assert.ok(transaction >= 0 && transaction < message);
     assert.ok(message < enqueue && enqueue < commitBoundary && commitBoundary < immediate);
-    assert.match(page.slice(enqueue, commitBoundary), /createdText\.messageId/);
+    assert.match(page.slice(enqueue, commitBoundary), /notificationMessageId/);
     assert.match(page.slice(enqueue, commitBoundary), /tx,/);
     assert.doesNotMatch(page, /await sendNewMessageEmail/);
   });

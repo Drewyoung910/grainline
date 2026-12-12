@@ -80,6 +80,7 @@ model User {
   conversationsAsB Conversation[] @relation("ConvoB")
   messagesSent     Message[]      @relation("MessagesFromUser")
   messagesReceived Message[]      @relation("MessagesToUser")
+  messageAttachments MessageAttachment[]
 
   sellerProfile  SellerProfile?
   favorites      Favorite[]
@@ -579,6 +580,7 @@ model Message {
   isSystemMessage  Boolean      @default(false)
   readAt           DateTime?
   createdAt        DateTime     @default(now())
+  attachment       MessageAttachment?
 
   // Raw-managed triggers require the exact opposing Conversation participants,
   // make routing immutable, and monotonically bump/unarchive the parent thread.
@@ -592,6 +594,23 @@ model Message {
   @@index([contextListingId])
   @@index([senderId])
   @@index([recipientId, readAt])
+}
+
+// The storage key stays in the private DirectUpload lifecycle, never in body.
+model MessageAttachment {
+  id             String       @id @default(cuid())
+  messageId      String       @unique
+  message        Message      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  uploaderId     String
+  uploader       User         @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
+  directUploadId String       @unique
+  directUpload   DirectUpload @relation(fields: [directUploadId], references: [id], onDelete: Restrict)
+  originalName   String?      @db.VarChar(200)
+  contentType    String       @db.VarChar(100)
+  byteSize       Int
+  createdAt      DateTime     @default(now())
+
+  @@index([uploaderId])
 }
 
 model ReviewPhoto {
@@ -1683,6 +1702,7 @@ model DirectUpload {
   updatedAt             DateTime                @updatedAt
   references            DirectUploadReference[]
   caseMessageAttachment CaseMessageAttachment?
+  messageAttachment     MessageAttachment?
 
   @@index([status, cleanupAfter])
   @@index([userId, endpoint])

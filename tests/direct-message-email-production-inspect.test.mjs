@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
@@ -14,17 +14,29 @@ import {
   SCHEMA_NUMERIC_GUARDS_HISTORICAL_LEDGER_SHA256,
 } from "../scripts/order-refund-immutable-event-production-ledger.mjs";
 
-// CI holds later migrations aside while running historical release guards.
-// Read its preserved full source tree without weakening the Production
-// inspector's exact 467-source/checksum binding or changing its default root.
-let sourceRoot = process.cwd();
-if (process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR) {
-  sourceRoot = mkdtempSync(path.join(tmpdir(), "message-email-inspect-sources-"));
-  mkdirSync(path.join(sourceRoot, "prisma"));
-  symlinkSync(path.resolve(process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR),
-    path.join(sourceRoot, "prisma/migrations"), "dir");
-  after(() => rmSync(sourceRoot, { recursive: true, force: true }));
+const PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION =
+  "20261208010000_prepare_private_message_attachments";
+const fullMigrationRoot = path.resolve(
+  process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR ?? "prisma/migrations",
+);
+
+// This one-off repair is intentionally sealed to the 467-source predecessor.
+// Stage that historical source set even after the private-image successor is
+// present, while proving below that the inspector refuses the unfiltered tree.
+const sourceRoot = mkdtempSync(path.join(tmpdir(), "message-email-inspect-sources-"));
+const stagedMigrationRoot = path.join(sourceRoot, "prisma/migrations");
+mkdirSync(stagedMigrationRoot, { recursive: true });
+for (const entry of readdirSync(fullMigrationRoot, { withFileTypes: true })) {
+  if (!entry.isDirectory() || entry.name === PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION) continue;
+  const stagedMigration = path.join(stagedMigrationRoot, entry.name);
+  mkdirSync(stagedMigration);
+  symlinkSync(
+    path.join(fullMigrationRoot, entry.name, "migration.sql"),
+    path.join(stagedMigration, "migration.sql"),
+    "file",
+  );
 }
+after(() => rmSync(sourceRoot, { recursive: true, force: true }));
 const sources = messageEmailSources(sourceRoot);
 const clone = (value) => structuredClone(value);
 function rows(state = "pending") {
@@ -45,6 +57,19 @@ function catalog(state = "pending", owner = "neondb_owner") {
 }
 const pending = rows();
 const applied = rows("applied");
+
+if (existsSync(path.join(fullMigrationRoot, PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION))) {
+  test("one-off repair inspector refuses the private-image successor source set", () => {
+    const fullRoot = mkdtempSync(path.join(tmpdir(), "message-email-unfiltered-sources-"));
+    mkdirSync(path.join(fullRoot, "prisma"));
+    symlinkSync(fullMigrationRoot, path.join(fullRoot, "prisma/migrations"), "dir");
+    try {
+      assert.throws(() => messageEmailSources(fullRoot), /reviewed migration source set changed/);
+    } finally {
+      rmSync(fullRoot, { recursive: true, force: true });
+    }
+  });
+}
 
 test("read-only release scope accepts the exact five-pending predecessor and four-pending successor", () => {
   const before = assertMessageEmailLedger(pending, sources);

@@ -7,6 +7,8 @@ import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
 import { messageSearchQueryIsWithinBounds } from "@/lib/messageInputState";
 import { commissionInterestCreatedIdsMatch } from "@/lib/commissionInterestRowState";
 import { isLegacyPublicAttachmentMessageBody } from "@/lib/messageBodies";
+import { privateMessageAttachmentsEnabled, privateMessageAttachmentMetadata } from "@/lib/privateMessageAttachments";
+import type { PrivateMessageAttachmentMetadata } from "@/lib/privateMessageAttachmentInput";
 
 export type ConversationMessageAuthorityClient = Pick<
   Prisma.TransactionClient,
@@ -38,6 +40,7 @@ export type ActorMessage = {
   } | null;
   createdAt: Date;
   readAt: Date | null;
+  attachment?: PrivateMessageAttachmentMetadata;
 };
 
 export type ActorMessageExport = {
@@ -50,6 +53,7 @@ export type ActorMessageExport = {
   isSystemMessage: boolean;
   readAt: Date | null;
   createdAt: Date;
+  attachment?: PrivateMessageAttachmentMetadata;
 };
 
 export type ActorSentMessageBody = {
@@ -482,7 +486,11 @@ export async function listActorMessages(
         ${limit}::integer
       )
   `;
-  return rows.map((row) => validateMessageRow(row, conversationId));
+  const messages = rows.map((row) => validateMessageRow(row, conversationId));
+  const fileIds = messages.filter(message => message.kind === "file" && message.body === "Sent an attachment").map(message => message.id);
+  if (!privateMessageAttachmentsEnabled() || fileIds.length === 0) return messages;
+  const attachments = new Map((await privateMessageAttachmentMetadata(db, actorId, conversationId, fileIds)).map(row => [row.messageId, row]));
+  return messages.map(message => attachments.has(message.id) ? { ...message, attachment: attachments.get(message.id)! } : message);
 }
 
 export async function listLatestActorMessages(
@@ -794,7 +802,20 @@ export async function exportActorMessages(
         ${actorId}::text
       )
   `;
-  return rows.map((row) => validateMessageExportRow(row, actorId));
+  const messages = rows.map((row) => validateMessageExportRow(row, actorId));
+  if (!privateMessageAttachmentsEnabled()) return messages;
+  const groups = new Map<string, string[]>();
+  for (const message of messages) {
+    if (message.kind !== "file" || message.body !== "Sent an attachment") continue;
+    const ids = groups.get(message.conversationId) ?? [];
+    ids.push(message.id);
+    groups.set(message.conversationId, ids);
+  }
+  const attachments = new Map<string, PrivateMessageAttachmentMetadata>();
+  for (const [conversationId, ids] of groups) for (let offset = 0; offset < ids.length; offset += 201) {
+    for (const row of await privateMessageAttachmentMetadata(db, actorId, conversationId, ids.slice(offset, offset + 201))) attachments.set(row.messageId, row);
+  }
+  return messages.map(message => attachments.has(message.id) ? { ...message, attachment: attachments.get(message.id)! } : message);
 }
 
 export async function listActorSentMessageBodiesForDeletion(

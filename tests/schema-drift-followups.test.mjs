@@ -64,6 +64,21 @@ function migrationFiles() {
     });
   }
 
+  const privateMessageAttachmentsMigrationName =
+    "20261208010000_prepare_private_message_attachments";
+  const isolatedPrivateMessageAttachmentsPath =
+    process.env.PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_PATH;
+  if (
+    isolatedPrivateMessageAttachmentsPath
+    && !migrations.some(({ name }) => name === privateMessageAttachmentsMigrationName)
+    && fs.existsSync(isolatedPrivateMessageAttachmentsPath)
+  ) {
+    migrations.push({
+      name: privateMessageAttachmentsMigrationName,
+      sql: fs.readFileSync(isolatedPrivateMessageAttachmentsPath, "utf8"),
+    });
+  }
+
   const sellerPrivateBoundaryMigrationName =
     "20261013120000_prepare_seller_profile_private_boundary";
   const sellerPrivateBoundaryIsolated =
@@ -133,6 +148,18 @@ function finalMigrationForeignKeys() {
           table: createTable[1],
           field: inline[2],
           onDelete: normalizeOnDelete(inline[5]),
+          migration: name,
+        });
+      }
+
+      const unnamedInlineReferencePattern =
+        /(?:^|\n)\s*"([^"]+)"[^,\n]*\bREFERENCES\s+(?:(?:"public"|public)\.)?"([^"]+)"\s*\(\s*"?([A-Za-z_][A-Za-z0-9_]*)"?\s*\)\s+ON DELETE\s+(CASCADE|RESTRICT|SET NULL|NO ACTION)/gi;
+      for (const inline of statement.matchAll(unnamedInlineReferencePattern)) {
+        const constraint = `${createTable[1]}_${inline[1]}_fkey`;
+        constraints.set(constraint, {
+          table: createTable[1],
+          field: inline[1],
+          onDelete: normalizeOnDelete(inline[4]),
           migration: name,
         });
       }

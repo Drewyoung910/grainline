@@ -126,17 +126,18 @@ describe("custom-order and staff-thread audit follow-ups", () => {
   it("rejects empty thread messages before writes and keeps email recovery durable", () => {
     const threadPage = source("src/app/messages/[id]/page.tsx");
 
-    assert.match(threadPage, /if \(!body\) \{/);
-    assert.match(threadPage, /Write a message\./);
+    const emptyMessageGuard = "if (!body && attachments.length === 0)";
+    assert.match(threadPage, /if \(!body && attachments\.length === 0\) \{/);
+    assert.match(threadPage, /Write a message or attach an image\./);
     assert.ok(
-      threadPage.indexOf("if (!body)") <
+      threadPage.indexOf(emptyMessageGuard) <
         threadPage.indexOf("const c = await getActorConversation(me.id, id)"),
-      "empty message guard should run before conversation lookup/update work",
+      "empty text-and-attachment guard should run before conversation lookup/update work",
     );
     assert.ok(
-      threadPage.indexOf("if (!body)") <
-        threadPage.indexOf("const createdText = await sendActorOrdinaryMessage"),
-      "empty message guard should run before fixed message/thread writes",
+      threadPage.indexOf(emptyMessageGuard) <
+        threadPage.indexOf("const createdText = body ? await sendActorOrdinaryMessage"),
+      "empty text-and-attachment guard should run before fixed message/thread writes",
     );
     assert.match(threadPage, /source: "message_thread_email_sender_name"/);
     assert.match(threadPage, /processNewlyEnqueuedEmailOutboxJob\(\s*committedEmailOutbox,\s*processEmailOutboxJobById/s);
@@ -155,7 +156,7 @@ describe("custom-order and staff-thread audit follow-ups", () => {
 
     assert.match(schema, /lastMessageEmailSentAt\s+DateTime\?/);
     assert.doesNotMatch(threadPage, /const recentReply = await prisma\.message\.findFirst/);
-    assert.match(threadPage, /enqueueActorConversationMessageEmail\(\s*me\.id,\s*createdText\.messageId/s);
+    assert.match(threadPage, /enqueueActorConversationMessageEmail\(\s*me\.id,\s*notificationMessageId/s);
     assert.match(authority, /public\.grainline_conversation_enqueue_message_email/);
     assert.match(emailFunction, /message\."senderId" = p_actor_id/);
     assert.match(emailFunction, /source_message\."createdAt" - interval '5 minutes'/);

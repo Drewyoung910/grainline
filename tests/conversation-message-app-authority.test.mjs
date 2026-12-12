@@ -95,7 +95,9 @@ describe("Conversation and Message application authority conversion", () => {
     assert.match(page, /isolationLevel: "ReadCommitted"/);
     assert.match(page, /getPrismaRawSqlState\(error\)/);
     assert.match(page, /sqlState === "40001"/);
-    assert.match(page, /enqueueActorConversationMessageEmail\(\s*me\.id,\s*createdText\.messageId,[\s\S]*tx,/);
+    assert.match(page, /let notificationMessageId = createdText\?\.messageId \?\? null/);
+    assert.match(page, /notificationMessageId \?\?= sent\.messageId/);
+    assert.match(page, /enqueueActorConversationMessageEmail\(\s*me\.id,\s*notificationMessageId,[\s\S]*tx,/);
     assert.match(page, /processNewlyEnqueuedEmailOutboxJob\(\s*committedEmailOutbox,\s*processEmailOutboxJobById/s);
     assert.equal(
       (page.match(/setActorConversationArchived\(me\.id, id, (?:true|false)\)/g) ?? []).length,

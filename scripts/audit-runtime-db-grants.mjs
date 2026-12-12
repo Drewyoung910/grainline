@@ -428,6 +428,10 @@ export const DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION =
   "20261201020000_enqueue_direct_message_email_outbox";
 export const DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256 =
   "b38fd4e618ff03bd4b85540e319d43c2e9d94d7652f7adea8d17a37d5244bfc7";
+export const PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION =
+  "20261208010000_prepare_private_message_attachments";
+export const PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_SHA256 =
+  "bfdc8e15bf04dee9dc6fcf983926bd761c87977b46451ccf655235960b7c2147";
 export const EMAIL_DELIVERY_LEDGER_PREPARATION_FUNCTION_NAMES = Object.freeze([
   "grainline_email_delivery_is_hard_suppressed",
   "grainline_email_outbox_begin_provider_attempt",
@@ -483,6 +487,7 @@ export const ORDER_SELLER_EMAIL_PROJECTION_RETIRED_RUNTIME_FUNCTION_NAMES =
     "grainline_order_seller_recent_sales",
   ]);
 export const RUNTIME_PRIVATE_TABLES = Object.freeze([
+  "MessageAttachment",
   "CaseResolutionClaim",
   "CaseStripeDisputeApplication",
   "CaseSellerRefundApplication",
@@ -499,6 +504,7 @@ export const RUNTIME_PRIVATE_TABLES = Object.freeze([
   "UserClerkLifecycleSync",
 ]);
 export const POLICYLESS_SERVICE_RLS_TABLES = Object.freeze([
+  "MessageAttachment",
   "CaseResolutionClaim",
   "CaseStripeDisputeApplication",
   "CaseSellerRefundApplication",
@@ -903,6 +909,8 @@ export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   ...CHECKOUT_STOCK_RESERVATION_PRIVATE_FUNCTION_NAMES,
   ...DIRECT_UPLOAD_PRIVATE_FUNCTION_NAMES,
   ...CONVERSATION_MESSAGE_PRIVATE_FUNCTION_NAMES,
+  "grainline_message_attachment_release",
+  "grainline_message_attachment_redact",
   ...NOTIFICATION_PRIVATE_RPC_FUNCTIONS,
   ...ORDER_REFUND_RECORD_PRIVATE_FUNCTION_NAMES,
   ...ORDER_REFUND_RECONCILIATION_PRIVATE_FUNCTION_NAMES,
@@ -1143,7 +1151,10 @@ export function withAppliedDirectMessageEmailOutboxAuthority(
   applied,
 ) {
   const functions = applied
-    ? [...(inventory?.functions ?? [])]
+    ? [
+      ...(inventory?.functions ?? []),
+      ...DIRECT_MESSAGE_EMAIL_OUTBOX_FUNCTION_NAME_SET,
+    ]
     : (inventory?.functions ?? []).filter(
       (name) => !DIRECT_MESSAGE_EMAIL_OUTBOX_FUNCTION_NAME_SET.has(name),
     );
@@ -2131,7 +2142,11 @@ export function runtimePrivateFunctionNames(inventory) {
     ...RUNTIME_PRIVATE_FUNCTIONS,
     ...(directUploadActivated
       ? DIRECT_UPLOAD_ACTIVATION_FUNCTIONS
-        .filter((entry) => !entry.runtimeExecute)
+        .filter((entry) => !entry.runtimeExecute && !(
+          entry.name === "grainline_direct_upload_record_private_message"
+          && (inventory?.functions ?? []).includes("grainline_message_attachment_send")
+          && (inventory?.tables ?? []).includes("MessageAttachment")
+        ))
         .map((entry) => entry.name)
       : []),
     ...(reservationSourceCutoverApplied
@@ -2666,6 +2681,21 @@ export async function readDirectMessageEmailOutboxState(client) {
     checksum: DIRECT_MESSAGE_EMAIL_OUTBOX_MIGRATION_SHA256,
     label: "direct-message email outbox",
   });
+}
+
+export async function readPrivateMessageAttachmentsState(client) {
+  return readExactMigrationAppliedState(client, {
+    migration: PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION,
+    checksum: PRIVATE_MESSAGE_ATTACHMENTS_MIGRATION_SHA256,
+    label: "private-message attachment preparation",
+  });
+}
+
+export function messageEmailOutboxAuthorityExpected({
+  directMessageEmailOutboxApplied = false,
+  privateMessageAttachmentsApplied = false,
+} = {}) {
+  return directMessageEmailOutboxApplied || privateMessageAttachmentsApplied;
 }
 
 export function collectEmailDeliveryMigrationOrderIssues({
@@ -3618,6 +3648,9 @@ export function deriveGrantInventory(rootDir = ROOT_DIR) {
       'CREATE TABLE public."UserClerkLifecycleSync"',
     );
   const tables = sortedUnique(schemaTables.filter(
+    (tableName) => tableName !== "MessageAttachment"
+      || migrationSql.includes('CREATE TABLE public."MessageAttachment"'),
+  ).filter(
     (tableName) => tableName !== "OrderRefundReconciliation"
       || refundReconciliationMigrationPresent,
   ).filter(
@@ -4487,6 +4520,14 @@ export async function auditLiveDatabase({
   const directMessageEmailOutbox =
     await readDirectMessageEmailOutboxState(client);
   issues.push(...directMessageEmailOutbox.issues);
+  const privateMessageAttachments =
+    await readPrivateMessageAttachmentsState(client);
+  issues.push(...privateMessageAttachments.issues);
+  const messageEmailOutboxAuthorityApplied =
+    messageEmailOutboxAuthorityExpected({
+      directMessageEmailOutboxApplied: directMessageEmailOutbox.applied,
+      privateMessageAttachmentsApplied: privateMessageAttachments.applied,
+    });
   issues.push(...collectSellerProfilePrivateMigrationOrderIssues({
     preparationApplied: sellerProfilePrivatePreparation.applied,
     retirementApplied: sellerProfilePrivatePredecessorRetirement.applied,
@@ -4558,7 +4599,7 @@ export async function auditLiveDatabase({
         ),
         commissionDomainPreparation.applied,
       ),
-      directMessageEmailOutbox.applied,
+      messageEmailOutboxAuthorityApplied,
     ),
     checkoutStockReservationSourceCutoverApplied:
       reservationSourceCutover.applied,
@@ -4586,7 +4627,7 @@ export async function auditLiveDatabase({
     followRlsActivationApplied: followRlsActivation.applied,
     blockPreparationApplied: blockPreparation.applied,
     blockRlsActivationApplied: blockRlsActivation.applied,
-    messageEmailOutboxApplied: directMessageEmailOutbox.applied,
+    messageEmailOutboxApplied: messageEmailOutboxAuthorityApplied,
     userReportRlsActivationApplied: userReportRlsActivation.applied,
     sellerFaqRlsActivationApplied: sellerFaqRlsActivation.applied,
     listingDomainRlsActivationApplied: listingDomainRlsActivation.applied,

@@ -1,5 +1,6 @@
 import { sanitizeText, truncateText } from "./sanitize.ts";
 import { isR2PublicUrl } from "./urlValidation.ts";
+import { parsePrivateMessageAttachment, type PrivateMessageAttachmentMetadata } from "./privateMessageAttachmentInput.ts";
 
 export type FileMessageBody = {
   kind: "file";
@@ -42,6 +43,7 @@ export type ThreadMessageEventMessage = {
   contextListing?: { id: string; title: string } | null;
   createdAt: string;
   readAt?: string | null;
+  attachment?: PrivateMessageAttachmentMetadata;
 };
 
 const MAX_FILE_MESSAGE_URL_LENGTH = 1000;
@@ -167,6 +169,7 @@ function parseThreadMessage(value: unknown): ThreadMessageEventMessage | null {
     contextListing: parseContextListing(obj.contextListing),
     createdAt: obj.createdAt,
     readAt: typeof obj.readAt === "string" || obj.readAt === null ? obj.readAt : undefined,
+    attachment: parsePrivateMessageAttachment(obj.attachment, obj.id),
   };
 }
 
