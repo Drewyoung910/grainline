@@ -15,6 +15,13 @@ function rowsOf(result) {
   return Array.isArray(result) ? result : (result?.rows ?? []);
 }
 
+function observeOutcome(promise) {
+  return promise.then(
+    (value) => ({ status: "fulfilled", value }),
+    (error) => ({ status: "rejected", error }),
+  );
+}
+
 async function runtimeQuery(database, actorId, sql, params = []) {
   await database.query("BEGIN");
   try {
@@ -148,11 +155,11 @@ async function proveMixedVersionSerialization({
     )).rows[0]?.pid);
     await beginRuntime(second, actorId);
     await second.query("SET LOCAL statement_timeout = '5s'");
-    const staleReviewerInsert = second.query(
+    const staleReviewerInsert = observeOutcome(second.query(
       `INSERT INTO public."ReviewVote" ("reviewId", "userId", value)
        VALUES ($1, $2, 1)`,
       [reviewId, actorId],
-    );
+    ));
     await waitForBackendLock(
       database,
       reviewerRacePid,
@@ -169,11 +176,13 @@ async function proveMixedVersionSerialization({
       [reviewId],
     );
     await first.query("COMMIT");
-    await assert.rejects(
-      staleReviewerInsert,
-      (error) => error?.code === "23503",
+    const staleReviewerOutcome = await staleReviewerInsert;
+    assert.equal(
+      staleReviewerOutcome.status,
+      "rejected",
       "a predecessor insert must reject reviewer state that changed while it waited",
     );
+    assert.equal(staleReviewerOutcome.error?.code, "23503");
     await second.query("ROLLBACK");
     assert.equal(Number(rowsOf(await database.query(
       `SELECT pg_catalog.count(*)::integer AS value
@@ -206,11 +215,11 @@ async function proveMixedVersionSerialization({
     )).rows[0]?.pid);
     await beginRuntime(second, actorId);
     await second.query("SET LOCAL statement_timeout = '5s'");
-    const insertBehindDeletion = second.query(
+    const insertBehindDeletion = observeOutcome(second.query(
       `INSERT INTO public."ReviewVote" ("reviewId", "userId", value)
        VALUES ($1, $2, 1)`,
       [reviewId, actorId],
-    );
+    ));
     await waitForBackendLock(
       database,
       deletionRacePid,
@@ -223,7 +232,10 @@ async function proveMixedVersionSerialization({
       [sellerProfileId],
     );
     await first.query("COMMIT");
-    await insertBehindDeletion;
+    const insertBehindDeletionOutcome = await insertBehindDeletion;
+    if (insertBehindDeletionOutcome.status === "rejected") {
+      throw insertBehindDeletionOutcome.error;
+    }
     await second.query("ROLLBACK");
     assert.equal(Number(rowsOf(await database.query(
       `SELECT pg_catalog.count(*)::integer AS value

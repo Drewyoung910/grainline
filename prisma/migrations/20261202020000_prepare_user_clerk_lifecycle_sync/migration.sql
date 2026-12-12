@@ -12,6 +12,15 @@ BEGIN
           'public.grainline_user_clerk_lifecycle_claim(text)'
         ) IS NOT NULL
      OR pg_catalog.to_regprocedure(
+          'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)'
+        ) IS NOT NULL
+     OR pg_catalog.to_regprocedure(
+          'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)'
+        ) IS NOT NULL
+     OR pg_catalog.to_regprocedure(
+          'public.grainline_user_clerk_lifecycle_health(timestamp without time zone)'
+        ) IS NOT NULL
+     OR pg_catalog.to_regprocedure(
           'public.grainline_user_clerk_lifecycle_complete(text,bigint,uuid)'
         ) IS NOT NULL
      OR pg_catalog.to_regprocedure(
@@ -158,7 +167,32 @@ BEGIN
      AND audit."adminId" = p_actor_id
      AND audit."targetType" = 'USER'
      AND audit."targetId" = p_target_id
-     AND audit.action = CASE WHEN p_desired_banned THEN 'BAN_USER' ELSE 'UNBAN_USER' END
+     AND (
+       (p_desired_banned AND audit.action = 'BAN_USER')
+       OR (
+         NOT p_desired_banned
+         AND audit.action = 'UNBAN_USER'
+       )
+       OR (
+         NOT p_desired_banned
+         AND audit.action = 'UNDO_BAN_USER'
+         AND EXISTS (
+           SELECT 1
+             FROM public."AdminAuditLog" AS original_ban
+            WHERE original_ban.id = audit.metadata->>'originalActionId'
+              AND original_ban.action = 'BAN_USER'
+              AND original_ban."targetType" = 'USER'
+              AND original_ban."targetId" = p_target_id
+              AND original_ban.undone = true
+           )
+         )
+       OR (
+         NOT p_desired_banned
+         AND audit.action = 'UNBAN_USER_CLERK_SYNC_REQUESTED'
+         AND audit.metadata->>'idempotentConvergence' = 'true'
+         AND audit.metadata->'desiredBanned' = 'false'::jsonb
+       )
+     )
    FOR SHARE OF audit;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'User Clerk lifecycle source audit is invalid'
@@ -194,6 +228,184 @@ BEGIN
   RETURN result_generation;
 END
 $grainline_user_clerk_lifecycle_enqueue$;
+
+-- An idempotent staff unban still has to converge Clerk, but it has no honest
+-- UNBAN_USER state-transition row to reuse as the durable source. Create a
+-- purpose-specific request record and enqueue it atomically instead of
+-- weakening the general audit authority or inventing previous ban state.
+CREATE FUNCTION public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(
+  p_actor_id text,
+  p_target_id text
+)
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+PARALLEL UNSAFE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $grainline_user_clerk_lifecycle_unban_convergence_enqueue$
+DECLARE
+  session_actor_id text;
+  request_audit_id text := pg_catalog.gen_random_uuid()::text;
+  result_generation bigint;
+  now_utc timestamp(3) without time zone;
+BEGIN
+  IF SESSION_USER <> 'grainline_app_runtime' THEN
+    RAISE EXCEPTION 'User Clerk lifecycle unban convergence requires ordinary runtime'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_actor_id IS NULL OR p_actor_id !~ '^[A-Za-z0-9._:-]{1,191}$'
+     OR p_target_id IS NULL OR p_target_id !~ '^[A-Za-z0-9._:-]{1,191}$'
+     OR p_actor_id = p_target_id THEN
+    RAISE EXCEPTION 'User Clerk lifecycle unban convergence input is invalid'
+      USING ERRCODE = '22023';
+  END IF;
+  session_actor_id := NULLIF(
+    pg_catalog.current_setting('app.user_id', true),
+    ''
+  );
+  IF session_actor_id IS DISTINCT FROM p_actor_id THEN
+    RAISE EXCEPTION 'User Clerk lifecycle unban convergence actor context is invalid'
+      USING ERRCODE = '42501';
+  END IF;
+  PERFORM 1 FROM public."User" AS actor
+   WHERE actor.id = p_actor_id
+     AND actor.role::text = 'ADMIN'
+     AND actor.banned = false
+     AND actor."deletedAt" IS NULL
+   FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'User Clerk lifecycle unban convergence actor is not authorized'
+      USING ERRCODE = '42501';
+  END IF;
+  PERFORM 1 FROM public."User" AS target
+   WHERE target.id = p_target_id
+     AND target.banned = false
+     AND target."deletedAt" IS NULL
+   FOR UPDATE OF target;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'User Clerk lifecycle unban convergence target is invalid'
+      USING ERRCODE = '40001';
+  END IF;
+
+  now_utc := pg_catalog.clock_timestamp() AT TIME ZONE 'UTC';
+  INSERT INTO public."AdminAuditLog" (
+    id, "adminId", action, "targetType", "targetId", metadata,
+    undone, "createdAt"
+  ) VALUES (
+    request_audit_id,
+    p_actor_id,
+    'UNBAN_USER_CLERK_SYNC_REQUESTED',
+    'USER',
+    p_target_id,
+    pg_catalog.jsonb_build_object(
+      'actorKind', 'staff',
+      'idempotentConvergence', true,
+      'desiredBanned', false
+    ),
+    false,
+    now_utc
+  );
+
+  SELECT public.grainline_user_clerk_lifecycle_enqueue(
+    p_actor_id,
+    p_target_id,
+    request_audit_id,
+    false
+  ) INTO result_generation;
+  RETURN result_generation;
+END
+$grainline_user_clerk_lifecycle_unban_convergence_enqueue$;
+
+-- Move predecessor BAN_USER repair onto the same generation fence as new
+-- writes. Lock the source audit before the target so an undo either wins first
+-- and invalidates this request, or waits until the durable desired state is
+-- recorded; the provider call happens only after this transaction commits.
+CREATE FUNCTION public.grainline_user_clerk_lifecycle_repair_enqueue(
+  p_source_audit_log_id text,
+  p_target_id text
+)
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+PARALLEL UNSAFE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $grainline_user_clerk_lifecycle_repair_enqueue$
+DECLARE
+  target_banned boolean;
+  target_deleted_at timestamp(3);
+  existing_source_id text;
+  result_generation bigint;
+  now_utc timestamp(3) without time zone;
+BEGIN
+  IF SESSION_USER <> 'grainline_staff_read_runtime' THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair enqueue requires isolated staff runtime'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_source_audit_log_id IS NULL
+     OR p_source_audit_log_id !~ '^[A-Za-z0-9._:-]{1,191}$'
+     OR p_target_id IS NULL
+     OR p_target_id !~ '^[A-Za-z0-9._:-]{1,191}$' THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair enqueue input is invalid'
+      USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM 1 FROM public."AdminAuditLog" AS audit
+   WHERE audit.id = p_source_audit_log_id
+     AND audit.action = 'BAN_USER'
+     AND audit."targetType" = 'USER'
+     AND audit."targetId" = p_target_id
+     AND audit.undone = false
+     AND audit.metadata->>'externalSyncVersion' = '1'
+   FOR SHARE OF audit;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair source audit is invalid'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT target.banned, target."deletedAt"
+    INTO target_banned, target_deleted_at
+    FROM public."User" AS target
+   WHERE target.id = p_target_id
+   FOR UPDATE OF target;
+  IF NOT FOUND OR target_deleted_at IS NOT NULL THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair target was not found'
+      USING ERRCODE = 'P0002';
+  ELSIF target_banned IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'User Clerk lifecycle repair target is no longer banned'
+      USING ERRCODE = '40001';
+  END IF;
+
+  now_utc := pg_catalog.clock_timestamp() AT TIME ZONE 'UTC';
+  SELECT sync."sourceAuditLogId", sync."desiredGeneration"
+    INTO existing_source_id, result_generation
+    FROM public."UserClerkLifecycleSync" AS sync
+   WHERE sync."userId" = p_target_id
+   FOR UPDATE OF sync;
+  IF FOUND AND existing_source_id = p_source_audit_log_id THEN
+    RETURN result_generation;
+  END IF;
+
+  INSERT INTO public."UserClerkLifecycleSync" (
+    "userId", "desiredBanned", "desiredGeneration", "appliedGeneration",
+    "sourceAuditLogId", "attemptCount", "nextAttemptAt", "createdAt", "updatedAt"
+  ) VALUES (
+    p_target_id, true, 1, 0,
+    p_source_audit_log_id, 0, now_utc, now_utc, now_utc
+  )
+  ON CONFLICT ("userId") DO UPDATE
+     SET "desiredBanned" = true,
+         "desiredGeneration" = public."UserClerkLifecycleSync"."desiredGeneration" + 1,
+         "sourceAuditLogId" = EXCLUDED."sourceAuditLogId",
+         "attemptCount" = 0,
+         "nextAttemptAt" = now_utc,
+         "lastError" = NULL,
+         "updatedAt" = now_utc
+  RETURNING "desiredGeneration" INTO result_generation;
+  RETURN result_generation;
+END
+$grainline_user_clerk_lifecycle_repair_enqueue$;
 
 CREATE FUNCTION public.grainline_user_clerk_lifecycle_claim(
   p_target_id text
@@ -423,22 +635,71 @@ BEGIN
 END
 $grainline_user_clerk_lifecycle_fail$;
 
+CREATE FUNCTION public.grainline_user_clerk_lifecycle_health(
+  p_stale_before timestamp(3) without time zone
+)
+RETURNS TABLE (
+  "staleClaimCount" integer,
+  "overdueRetryCount" integer
+)
+LANGUAGE plpgsql
+STABLE
+PARALLEL UNSAFE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $grainline_user_clerk_lifecycle_health$
+DECLARE
+  now_utc timestamp(3) without time zone;
+BEGIN
+  IF SESSION_USER <> 'grainline_staff_read_runtime' THEN
+    RAISE EXCEPTION 'User Clerk lifecycle health requires isolated staff runtime'
+      USING ERRCODE = '42501';
+  END IF;
+  now_utc := pg_catalog.statement_timestamp() AT TIME ZONE 'UTC';
+  IF p_stale_before IS NULL
+     OR p_stale_before > now_utc
+     OR p_stale_before < now_utc - interval '7 days' THEN
+    RAISE EXCEPTION 'User Clerk lifecycle health input is invalid'
+      USING ERRCODE = '22023';
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    COUNT(*) FILTER (
+      WHERE sync."claimToken" IS NOT NULL
+        AND sync."processingStartedAt" < p_stale_before
+    )::integer,
+    COUNT(*) FILTER (
+      WHERE sync."claimToken" IS NULL
+        AND sync."desiredGeneration" > sync."appliedGeneration"
+        AND COALESCE(sync."nextAttemptAt", sync."updatedAt") < p_stale_before
+    )::integer
+  FROM public."UserClerkLifecycleSync" AS sync;
+END
+$grainline_user_clerk_lifecycle_health$;
+
 REVOKE ALL ON FUNCTION
-  public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean)
+  public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean),
+  public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text, text)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 REVOKE ALL ON FUNCTION
+  public.grainline_user_clerk_lifecycle_repair_enqueue(text, text),
   public.grainline_user_clerk_lifecycle_claim(text),
   public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
-  public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text)
+  public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text),
+  public.grainline_user_clerk_lifecycle_health(timestamp without time zone)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
 GRANT EXECUTE ON FUNCTION
-  public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean)
+  public.grainline_user_clerk_lifecycle_enqueue(text, text, text, boolean),
+  public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text, text)
   TO grainline_app_runtime;
 GRANT EXECUTE ON FUNCTION
+  public.grainline_user_clerk_lifecycle_repair_enqueue(text, text),
   public.grainline_user_clerk_lifecycle_claim(text),
   public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
-  public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text)
+  public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text),
+  public.grainline_user_clerk_lifecycle_health(timestamp without time zone)
   TO grainline_staff_read_runtime;
 
 DO $grainline_user_clerk_lifecycle_postflight$
@@ -466,9 +727,12 @@ BEGIN
 
   FOREACH expected IN ARRAY ARRAY[
     'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)'::pg_catalog.regprocedure,
+    'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)'::pg_catalog.regprocedure,
+    'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)'::pg_catalog.regprocedure,
     'public.grainline_user_clerk_lifecycle_claim(text)'::pg_catalog.regprocedure,
     'public.grainline_user_clerk_lifecycle_complete(text,bigint,uuid)'::pg_catalog.regprocedure,
-    'public.grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)'::pg_catalog.regprocedure
+    'public.grainline_user_clerk_lifecycle_fail(text,bigint,uuid,text)'::pg_catalog.regprocedure,
+    'public.grainline_user_clerk_lifecycle_health(timestamp without time zone)'::pg_catalog.regprocedure
   ] LOOP
     IF NOT (
          SELECT routine.prosecdef FROM pg_catalog.pg_proc AS routine
@@ -482,5 +746,48 @@ BEGIN
       RAISE EXCEPTION 'User Clerk lifecycle function posture is unsafe: %', expected;
     END IF;
   END LOOP;
+
+  IF NOT pg_catalog.has_function_privilege(
+       'grainline_app_runtime',
+       'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)',
+       'EXECUTE'
+     )
+     OR pg_catalog.has_function_privilege(
+       'grainline_staff_read_runtime',
+       'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)',
+       'EXECUTE'
+     )
+     OR NOT pg_catalog.has_function_privilege(
+       'grainline_app_runtime',
+       'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)',
+       'EXECUTE'
+     )
+     OR pg_catalog.has_function_privilege(
+       'grainline_staff_read_runtime',
+       'public.grainline_user_clerk_lifecycle_unban_convergence_enqueue(text,text)',
+       'EXECUTE'
+     )
+     OR pg_catalog.has_function_privilege(
+       'grainline_app_runtime',
+       'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)',
+       'EXECUTE'
+     )
+     OR NOT pg_catalog.has_function_privilege(
+       'grainline_staff_read_runtime',
+       'public.grainline_user_clerk_lifecycle_repair_enqueue(text,text)',
+       'EXECUTE'
+     )
+     OR pg_catalog.has_function_privilege(
+       'grainline_app_runtime',
+       'public.grainline_user_clerk_lifecycle_health(timestamp without time zone)',
+       'EXECUTE'
+     )
+     OR NOT pg_catalog.has_function_privilege(
+       'grainline_staff_read_runtime',
+       'public.grainline_user_clerk_lifecycle_health(timestamp without time zone)',
+       'EXECUTE'
+     ) THEN
+    RAISE EXCEPTION 'User Clerk lifecycle function role grants are unsafe';
+  END IF;
 END
 $grainline_user_clerk_lifecycle_postflight$;
