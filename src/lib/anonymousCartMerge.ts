@@ -7,6 +7,15 @@ export type AnonymousCartAddResult =
   | { ok: true }
   | { ok: false; status?: number | null; error?: string | null };
 
+export type AnonymousCartStockAddResult = {
+  ok: boolean;
+  status: number;
+  error?: string;
+  addable: number | null;
+  inCart: number;
+  lineInCart: number;
+};
+
 export type AnonymousCartMergeResult = {
   mergedCount: number;
   rejectedCount: number;
@@ -32,6 +41,30 @@ function rejectedMessage(item: AnonymousCartItem, error: string | null | undefin
 
 function displayErrors(errors: string[]): string[] {
   return [...new Set(errors.map((error) => error.trim()).filter(Boolean))].slice(0, 3);
+}
+
+/**
+ * Restore one anonymous line without discarding the quantity that still fits.
+ * The server's `inCart` and `addable` values are listing-wide, so this works
+ * when the signed-in cart already contains another option of the same piece.
+ */
+export async function addAnonymousCartItemWithStockFallback(
+  item: AnonymousCartItem,
+  add: (quantity: number) => Promise<AnonymousCartStockAddResult>,
+): Promise<AnonymousCartAddResult> {
+  const first = await add(item.quantity);
+  if (first.ok) return { ok: true };
+
+  if (first.status === 400 && first.addable !== null) {
+    if (first.addable === 0 && first.lineInCart > 0) return { ok: true };
+    if (first.addable > 0 && first.addable < item.quantity) {
+      const retry = await add(first.addable);
+      if (retry.ok) return { ok: true };
+      return { ok: false, status: retry.status, error: retry.error ?? first.error };
+    }
+  }
+
+  return { ok: false, status: first.status, error: first.error };
 }
 
 export async function mergeAnonymousCartItemsToAccount(

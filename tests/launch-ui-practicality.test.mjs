@@ -80,7 +80,7 @@ test("high-friction visual controls use intentional icons and interactions", asy
   assert.match(header, /<CustomWork/);
   assert.doesNotMatch(header, /<Wrench|<Hammer/);
   assert.match(favorite, /favorite-glass/);
-  assert.match(map, /matchMedia\("\(pointer: coarse\)"\)/);
+  assert.match(map, /cooperativeGestures:\s*embedded && window\.matchMedia\("\(pointer: coarse\)"\)\.matches/);
   assert.match(menu, /<MoreHorizontal/);
   assert.match(analytics, /event\.pointerType === "mouse"/);
 });

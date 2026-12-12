@@ -57,6 +57,16 @@ export const checkoutRatelimit = new Ratelimit({
   prefix: "rl:checkout",
 });
 
+// Receipt refreshes may verify a bounded multi-maker Stripe session group.
+// Keep that provider-read budget separate from checkout creation so the
+// normal processing-page backoff cannot lock a buyer out of creating orders.
+export const checkoutReceiptRatelimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(12, "60 s"),
+  analytics: true,
+  prefix: "rl:checkout-receipt",
+});
+
 export const cartMutationRatelimit = new Ratelimit({
   redis,
   limiter: Ratelimit.slidingWindow(60, "10 m"),
@@ -621,8 +631,9 @@ export async function safeRateLimit(
 /**
  * Fail OPEN — if Redis is down, allow the request.
  * Use ONLY for: view tracking, click tracking, profile view dedup, health/CSP
- * diagnostics, and other telemetry-only routes that should not block user
- * flows during a Redis outage.
+ * diagnostics, or read-only provider confirmation that already has a strict
+ * per-request bound and must stay available during a Redis outage. Never use
+ * this helper for mutations or an unbounded provider/database read.
  */
 export async function safeRateLimitOpen(
   limiter: Ratelimit,

@@ -78,7 +78,7 @@ describe("motion stability guardrails", () => {
     // avatar's width otherwise, so the nav doesn't sit off to the left.
     assert.match(header, /inline-flex shrink-0 justify-end \$\{isLoaded && !isSignedIn \? "w-\[84px\] pl-1" : "w-10"\}/);
     assert.match(header, /fallback=\{[\s\S]*isLoaded \? \(/);
-    assert.match(map, /cooperativeGestures: embedded/);
+    assert.match(map, /cooperativeGestures: embedded && window\.matchMedia/);
     assert.match(mapSection, /<AllSellersMap embedded/);
     assert.match(mapSection, /w-full min-w-0 lg:flex-1/);
     assert.doesNotMatch(mapSection, /w-full min-w-0 flex-1/);

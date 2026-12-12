@@ -477,6 +477,10 @@ export default async function HomePage() {
           aria-hidden="true"
         />
 
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[calc(var(--site-header-offset)*1.5)] bg-gradient-to-b from-[#1c1410]/55 via-[#1c1410]/25 to-transparent"
+        />
         <div className="relative z-10 mx-auto flex h-full max-w-[1600px] items-center px-4 pb-14 pt-24 sm:px-6 sm:pb-16 sm:pt-28 lg:px-8">
           <HomeHeroIntro>
             <div className="w-full max-w-[630px] text-left text-[#E5DFD2]">
@@ -810,9 +814,11 @@ export default async function HomePage() {
                 {/* Story side */}
                 <div className="flex flex-col p-6 sm:p-8 lg:p-10">
                   <div className="mb-3 flex flex-wrap items-center gap-2">
+                    {/* The spotlight card is #EFEAE0, so a cream fallback disappeared
+                        and left a bare initial. Use the sidebar's espresso avatar. */}
                     <MediaImage src={spotlightAvatar} alt="" loading="lazy" width={40} height={40}
                       className="h-10 w-10 rounded-full object-cover"
-                      fallbackClassName="flex h-10 w-10 items-center justify-center rounded-full bg-[#EFEAE0] text-sm font-semibold text-neutral-700"
+                      fallbackClassName="flex h-10 w-10 items-center justify-center rounded-full bg-[#2C1F1A] text-sm font-semibold text-[#FBF8F3]"
                       fallbackContent={avatarInitial(spotlight.displayName, "M")} />
                     <h3 className="font-display text-2xl font-semibold text-neutral-900 sm:text-3xl">
                       {spotlight.displayName}

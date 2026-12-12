@@ -451,7 +451,7 @@ input, textarea, select {
    colours yet still loses to an explicit focus-visible:border-* on a field. */
 @layer utilities {
   :where(input, textarea, select):where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])):focus-visible {
-    border-color: #a8a29e; /* stone-400: visible without a dark outline */
+    border-color: #78716c; /* stone-500: 3:1+ on the site's light fields */
   }
   @media (forced-colors: active) {
     :where(input, textarea, select, [contenteditable="true"]):focus-visible {

@@ -419,7 +419,7 @@ export default function ListingGallery({
 
       {/* Thumbnails */}
       {photos.length > 1 && (
-        <ScrollFadeRow scrollRef={thumbnailListRef as MutableRefObject<HTMLDivElement | null>} directChildren className="relative mt-2 flex gap-2 overflow-x-auto pb-1">
+        <ScrollFadeRow scrollRef={thumbnailListRef as MutableRefObject<HTMLDivElement | null>} directChildren className="relative mt-2 flex gap-2 overflow-x-auto pb-1 lg:justify-center-safe">
           {thumbnailIndicator && (
             <span
               aria-hidden="true"

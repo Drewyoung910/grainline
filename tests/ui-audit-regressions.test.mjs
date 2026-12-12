@@ -220,8 +220,8 @@ describe("guards behind the browser checks", () => {
     const page = source("src/app/dashboard/listings/(manage)/page.tsx");
     const inventory = source("src/app/dashboard/inventory/page.tsx");
     assert.match(page, /listing=\{\{ id: l\.id, stockQuantity: l\.stockQuantity \}\}/);
-    assert.match(inventory, /listingOwnerSummaryRows\(me\.id, \{/);
-    assert.match(inventory, /includeArchived: false/);
+    assert.match(inventory, /redirect\("\/dashboard\/listings\?status=stock"\)/);
+    assert.doesNotMatch(inventory, /listingOwnerSummaryRows|take:\s*1000/);
     assert.doesNotMatch(inventory, /prisma\.listing\./);
   });
 

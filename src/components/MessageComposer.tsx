@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useFormStatus } from "react-dom";
 import { SubmitButton } from "@/components/ActionForm";
 import PrivateMessageAttachments, { type ComposerPrivateImage } from "@/components/PrivateMessageAttachments";
+import { codePointLength } from "@/lib/textLength";
 
 // Matches the server action's message length limit.
 const MESSAGE_MAX_LENGTH = 2000;
@@ -32,8 +33,9 @@ export default function MessageComposer({
   // cleared, so anything typed while it was sending stays in the box.
   const submittedRef = React.useRef<string | null>(null);
   const { pending } = useFormStatus();
-  const canSend = (value.trim().length > 0 || images.length > 0) && value.length <= MESSAGE_MAX_LENGTH && !uploading;
-  const nearLimit = value.length > MESSAGE_MAX_LENGTH - 200;
+  const valueLength = codePointLength(value);
+  const canSend = (value.trim().length > 0 || images.length > 0) && valueLength <= MESSAGE_MAX_LENGTH && !uploading;
+  const nearLimit = valueLength > MESSAGE_MAX_LENGTH - 200;
 
   React.useEffect(() => {
     const form = taRef.current?.form;
@@ -120,7 +122,6 @@ export default function MessageComposer({
           name="body"
           aria-label="Message"
           aria-describedby={nearLimit ? "message-length" : undefined}
-          maxLength={MESSAGE_MAX_LENGTH}
           rows={1}
           value={value}
           onChange={(e) => {
@@ -159,7 +160,7 @@ export default function MessageComposer({
 
       {nearLimit ? (
         <p id="message-length" aria-live="polite" className="mt-1.5 px-2 text-right text-xs tabular-nums text-neutral-500">
-          {value.length.toLocaleString("en-US")} / {MESSAGE_MAX_LENGTH.toLocaleString("en-US")}
+          {valueLength.toLocaleString("en-US")} / {MESSAGE_MAX_LENGTH.toLocaleString("en-US")}
         </p>
       ) : null}
       <input

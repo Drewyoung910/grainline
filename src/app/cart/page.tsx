@@ -26,7 +26,10 @@ import {
   writeCartSessionJson,
 } from "@/lib/cartSessionStorage";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
-import { mergeAnonymousCartItemsToAccount } from "@/lib/anonymousCartMerge";
+import {
+  addAnonymousCartItemWithStockFallback,
+  mergeAnonymousCartItemsToAccount,
+} from "@/lib/anonymousCartMerge";
 import { notifyCartUpdated } from "@/lib/cartEvents";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { publicListingPath } from "@/lib/publicPaths";
@@ -280,25 +283,20 @@ async function mergeAnonymousCartIntoAccount(
         error: typeof data?.error === "string" ? data.error : undefined,
         addable: typeof data?.addable === "number" ? data.addable : null,
         inCart: typeof data?.inCart === "number" ? data.inCart : 0,
+        lineInCart: typeof data?.lineInCart === "number" ? data.lineInCart : 0,
       };
     };
-    const first = await add(item.quantity);
-    if (first.res.ok) return { ok: true };
-    // Short on stock: keep the piece at the quantity that still fits rather
-    // than dropping the whole line. The add route counts what the account
-    // cart already holds, so `addable` is the remainder, not total stock.
-    if (first.res.status === 400 && first.addable !== null) {
-      // The account cart already holds every piece available: merged.
-      if (first.addable === 0 && first.inCart > 0) return { ok: true };
-      if (first.addable > 0 && first.addable < item.quantity) {
-        const retry = await add(first.addable);
-        if (retry.res.ok) return { ok: true };
-        // Stock moved again between the two requests. Report it once; a
-        // retryable status would repeat this on every cart load.
-        return { ok: false, status: retry.res.status, error: retry.error ?? first.error };
-      }
-    }
-    return { ok: false, status: first.res.status, error: first.error };
+    return addAnonymousCartItemWithStockFallback(item, async (quantity) => {
+      const attempt = await add(quantity);
+      return {
+        ok: attempt.res.ok,
+        status: attempt.res.status,
+        error: attempt.error,
+        addable: attempt.addable,
+        inCart: attempt.inCart,
+        lineInCart: attempt.lineInCart,
+      };
+    });
   });
 
   if (result.remainingItems.length > 0) {
@@ -983,6 +981,12 @@ function CartPage() {
         router.replace("/cart?step=payment", { scroll: false });
       void handleReturnToShippingFromPayment();
       return;
+    }
+    if (step === "shipping" && creatingSessionRef.current) {
+      // Browser Back/Forward bypasses the disabled in-page controls. Retire
+      // the in-flight generation before showing another step so its late
+      // response can only clean up sessions opened for the old address/rates.
+      checkoutAttemptRef.current += 1;
     }
     setStep(stepFromUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1862,7 +1866,9 @@ function CartPage() {
 
       if (attempt !== checkoutAttemptRef.current) {
         // The buyer went back while this was being prepared.
-        if (openedSessionIds.length > 0) void rollbackCheckoutSessions(openedSessionIds);
+        // Keep the creation lock until bounded server cleanup settles, so a
+        // replacement checkout cannot race the old sessions' release.
+        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
         return;
       }
       setClientSecrets(secrets);
@@ -1871,7 +1877,7 @@ function CartPage() {
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
       if (attempt !== checkoutAttemptRef.current) {
-        if (openedSessionIds.length > 0) void rollbackCheckoutSessions(openedSessionIds);
+        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
         return;
       }
       const message = (e as Error).message;

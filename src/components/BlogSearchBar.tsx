@@ -33,6 +33,8 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   const [activeIndex, setActiveIndex] = React.useState(-1);
   const [popularTags, setPopularTags] = React.useState<string[]>([]);
   const [popularLoaded, setPopularLoaded] = React.useState(false);
+  const [popularLoading, setPopularLoading] = React.useState(false);
+  const [popularFailed, setPopularFailed] = React.useState(false);
   const popularLoadingRef = React.useRef(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const debounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -97,6 +99,8 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
   async function loadPopularTags() {
     if (popularLoaded || popularLoadingRef.current) return;
     popularLoadingRef.current = true;
+    setPopularLoading(true);
+    setPopularFailed(false);
     try {
       const res = await fetch("/api/search/popular-blog-tags");
       if (!res.ok) throw new Error(`Blog topics failed (${res.status})`);
@@ -104,9 +108,11 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
       setPopularTags(data.tags ?? []);
       setPopularLoaded(true);
     } catch {
-      // Keep the local topics and let the next opening retry.
+      // Fall back only after the owned request fails; the next opening retries.
+      setPopularFailed(true);
     } finally {
       popularLoadingRef.current = false;
+      setPopularLoading(false);
     }
   }
 
@@ -188,8 +194,13 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
     if (q.length >= 2 && resolvedQuery !== q) requestSuggestions(q);
   }
 
-  const visiblePopularTags = popularTags.length > 0 ? popularTags : FALLBACK_BLOG_TOPICS;
+  const visiblePopularTags = React.useMemo(() => (
+    popularLoaded
+      ? (popularTags.length > 0 ? popularTags : FALLBACK_BLOG_TOPICS)
+      : (popularFailed ? FALLBACK_BLOG_TOPICS : [])
+  ), [popularFailed, popularLoaded, popularTags]);
   const showPopular = open && value.length === 0 && visiblePopularTags.length > 0;
+  const showPopularLoading = open && value.length === 0 && popularLoading && !popularLoaded;
   const showSuggestions = open && resolvedQuery === normalizeBlogSearchQuery(value) && suggestions.length > 0;
   const options = React.useMemo<BlogSearchOption[]>(() => {
     if (showPopular) {
@@ -353,7 +364,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
               maxLength={MAX_BLOG_SEARCH_QUERY_LENGTH}
               role="combobox"
               aria-autocomplete="list"
-              aria-expanded={open && !closing && options.length > 0}
+              aria-expanded={open && !closing && (showPopularLoading || options.length > 0)}
               aria-controls={blogSearchListboxId}
               aria-activedescendant={activeOptionId}
             />
@@ -375,7 +386,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
         </div>
       </form>
 
-      {options.length > 0 && (
+      {(showPopularLoading || options.length > 0) && (
         <ul
           id={blogSearchListboxId}
           role="listbox"
@@ -383,6 +394,11 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
             closing ? "animate-search-pop-out pointer-events-none" : "animate-search-pop-in"
           }`}
         >
+          {showPopularLoading ? (
+            <li role="presentation" className="px-4 py-3 text-sm text-neutral-500">
+              <span role="status">Loading topics…</span>
+            </li>
+          ) : null}
           {options.map((option, index) => (
             <React.Fragment key={option.key}>
               {(index === 0 || options[index - 1].section !== option.section) && (

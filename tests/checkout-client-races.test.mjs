@@ -33,6 +33,27 @@ function bindSourceFunction(file, name, scope) {
   return new Function(...Object.keys(scope), `${compiled}; return ${name};`)(...Object.values(scope));
 }
 
+function bindSourceCallback(file, name, scope) {
+  const text = readFileSync(source(file), "utf8");
+  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let callback;
+  const visit = (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      node.name.getText(tree) === name &&
+      ts.isCallExpression(node.initializer) &&
+      node.initializer.arguments[0]
+    ) callback = node.initializer.arguments[0].getText(tree);
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  assert.ok(callback);
+  const compiled = ts.transpileModule(`const callback = ${callback};`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  return new Function(...Object.keys(scope), `${compiled}; return callback;`)(...Object.values(scope));
+}
+
 function creationFixture(kind, response, ports = {}) {
   const file = kind === "single" ? "src/components/BuyNowCheckoutModal.tsx" : "src/app/cart/page.tsx";
   const calls = [];
@@ -42,6 +63,7 @@ function creationFixture(kind, response, ports = {}) {
     selectedRate: { objectId: "fixture-rate", token: "fixture-token" },
     listingId: "fixture-piece", quantity: 1, giftNote: "", giftWrapping: false, selectedVariantOptionIds: [],
     creatingSessionRef: { current: false }, createSessionRequestRef: { current: 0 },
+    rollbackSessionPromiseRef: { current: null },
     mountedRef: { current: true }, isOpenRef: { current: true }, sessionIdRef: { current: null },
     setCreatingSession: record("creating"), setError: record("error"), setClientSecret: record("secret"),
     setSessionId: record("session"), setStep: record("step"),
@@ -241,6 +263,76 @@ test("closing Buy Now during creation still rolls back the late session and rele
   assert.equal(f.scope.creatingSessionRef.current, false);
 });
 
+test("browser history invalidates cart creation before it shows the previous step", () => {
+  const file = "src/app/cart/page.tsx";
+  const tree = ts.createSourceFile(file, readFileSync(source(file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let effect;
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(tree) === "React.useEffect"
+      && node.arguments[0]?.getText(tree).includes("lastUrlStepRef.current === urlStep")) {
+      effect = node.arguments[0].getText(tree);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  assert.ok(effect);
+
+  const calls = [];
+  const scope = {
+    lastUrlStepRef: { current: "shipping" },
+    urlStep: "address",
+    step: "shipping",
+    creatingSessionRef: { current: true },
+    checkoutAttemptRef: { current: 4 },
+    completedSessionIds: new Set(),
+    router: { replace: (...args) => calls.push(["replace", ...args]) },
+    handleReturnToShippingFromPayment() {},
+    setStep: (value) => calls.push(["step", value]),
+  };
+  const compiled = ts.transpileModule(`const effect = ${effect};`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  new Function(...Object.keys(scope), `${compiled}; effect();`)(...Object.values(scope));
+
+  assert.equal(scope.checkoutAttemptRef.current, 5);
+  assert.deepEqual(calls, [["step", "address"]]);
+});
+
+test("an invalidated cart creation keeps its lock until late-session rollback settles", async () => {
+  const response = deferred();
+  const rollback = deferred();
+  const f = creationFixture("cart", () => response.promise, {
+    rollbackCheckoutSessions: async (ids) => {
+      f.calls.push(["rollback", ids]);
+      return rollback.promise;
+    },
+  });
+  let finished = false;
+  const pending = f.proceed().then(() => { finished = true; });
+  f.scope.checkoutAttemptRef.current += 1;
+  response.resolve(readySession());
+  await flush();
+  await flush();
+
+  assert.deepEqual(f.calls.filter(([name]) => name === "rollback"), [["rollback", ["cs_fixture"]]]);
+  assert.equal(finished, false);
+  assert.equal(f.scope.creatingSessionRef.current, true);
+
+  rollback.resolve({ ok: true });
+  await pending;
+  assert.equal(finished, true);
+  assert.equal(f.scope.creatingSessionRef.current, false);
+  assert.equal(f.calls.some(([name, step]) => name === "step" && step === "payment"), false);
+});
+
+test("Buy Now cannot create a replacement session while established-session rollback is pending", async () => {
+  const f = creationFixture("single", readySession, {
+    rollbackSessionPromiseRef: { current: Promise.resolve(true) },
+  });
+  await f.proceed();
+  assert.equal(f.calls.some(([name]) => name === "fetch"), false);
+});
+
 for (const failure of ["price-change", "broken-response"]) {
   test(`an invalidated cart creation cannot apply a late ${failure} to the next page`, async () => {
     const pending = deferred();
@@ -329,9 +421,11 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const requests = [];
   const errors = [];
   const scope = {
-    isOpen: true, isSignedIn: true, creatingSession: false, clientSecret: null, processingSessionId: null,
+    isOpen: true, isSignedIn: true, creatingSession: false, rollingBackSession: false,
+    clientSecret: null, processingSessionId: null,
     listingId: "fixture-piece", router: {}, resumeSessionRequestRef: { current: 0 },
-    mountedRef: { current: true }, isOpenRef: { current: true }, sessionIdRef: { current: null }, resumeOnlyRef: { current: false },
+    mountedRef: { current: true }, isOpenRef: { current: true }, sessionIdRef: { current: null },
+    rollbackSessionPromiseRef: { current: null }, resumeOnlyRef: { current: false },
     setError: (error) => errors.push(error), setClientSecret() {}, setSessionId() {}, setResumedEarlierSession() {},
     setProcessingSessionId() {}, setStep() {}, setResumingSession() {},
     fetch: (url, options) => { requests.push({ url, ...options }); return response(); },
@@ -347,6 +441,49 @@ test("Buy Now cannot resume a session while its invalidated creation still owns 
   f.cleanup?.();
   assert.equal(f.requests.length, 0);
   assert.match(f.dependencies, /creatingSession/, "a reopened modal rechecks after creation cleanup settles");
+});
+
+test("Buy Now cannot reinstall an established session while close rollback is pending", () => {
+  const f = resumeFixture({ rollingBackSession: true });
+  f.cleanup?.();
+  assert.equal(f.requests.length, 0);
+  assert.match(f.dependencies, /rollingBackSession/, "reopening rechecks after established-session rollback settles");
+});
+
+test("Buy Now tracks and coalesces established-session rollback until it settles", async () => {
+  const pending = deferred();
+  const states = [];
+  const rollbacks = [];
+  const toasts = [];
+  const scope = {
+    rollbackSessionPromiseRef: { current: null },
+    setRollingBackSession: (value) => states.push(value),
+    rollbackCheckoutSessions: async (ids) => {
+      rollbacks.push(ids);
+      return pending.promise;
+    },
+    emitToast: (...args) => toasts.push(args),
+    ROLLBACK_FAILED_MESSAGE: "rollback failed",
+    mountedRef: { current: true },
+  };
+  const rollback = bindSourceCallback(
+    "src/components/BuyNowCheckoutModal.tsx",
+    "rollbackEstablishedSession",
+    scope,
+  );
+
+  const first = rollback("cs_first");
+  const second = rollback("cs_second");
+  assert.equal(first, second);
+  assert.deepEqual(rollbacks, [["cs_first"]]);
+  assert.deepEqual(states, [true]);
+
+  pending.resolve(true);
+  await first;
+  await flush();
+  assert.deepEqual(states, [true, false]);
+  assert.equal(scope.rollbackSessionPromiseRef.current, null);
+  assert.deepEqual(toasts, []);
 });
 
 test("a current payable or processing session does not trigger another resume lookup", () => {

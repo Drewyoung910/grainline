@@ -53,7 +53,7 @@ describe("search UI regression guardrails", () => {
     assert.match(blogSearch, /focus-visible:outline-none focus-visible:shadow-none/);
     assert.match(blogSearch, /const \[closing, setClosing\] = React\.useState\(false\)/);
     assert.match(blogSearch, /closing \? "animate-search-pop-out pointer-events-none" : "animate-search-pop-in"/);
-    assert.match(blogSearch, /aria-expanded=\{open && !closing && options\.length > 0\}/);
+    assert.match(blogSearch, /aria-expanded=\{open && !closing && \(showPopularLoading \|\| options\.length > 0\)\}/);
   });
 
   it("never presents stale suggestion results for a newer visible query", () => {
