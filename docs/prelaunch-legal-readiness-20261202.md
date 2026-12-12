@@ -33,8 +33,10 @@ business better than broad public claims.
 
 ### L0-1 — Accepted legal version does not identify the displayed text
 
-- `/terms` and `/privacy` now say `Last Updated: December 2, 2026`; their displayed text had already
-  changed after the accepted version was frozen.
+- The December 12 working drafts of /terms and /privacy revise the December 2 copy on
+  location, storage, activity counts and Guild decisions. The previous display already differed
+  from the accepted package. This does not establish which text any particular user saw.
+  Review the [measurement and release checklist](marketplace-measurement-20261212.md) before publication.
 - `CURRENT_TERMS_VERSION`, the owner mutation function, and provenance inspection all identify the
   accepted package as `2026-06-14`.
 - The acceptance record stores a version and timestamp, but not a digest or immutable snapshot of the
