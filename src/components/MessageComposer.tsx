@@ -2,8 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useFormStatus } from "react-dom";
-import { SubmitButton } from "@/components/ActionForm";
+import { SubmitButton, useActionFormPending } from "@/components/ActionForm";
 import PrivateMessageAttachments, { type ComposerPrivateImage } from "@/components/PrivateMessageAttachments";
 import { codePointLength } from "@/lib/textLength";
 
@@ -32,7 +31,7 @@ export default function MessageComposer({
   // The text that was actually sent. After a successful send only that text is
   // cleared, so anything typed while it was sending stays in the box.
   const submittedRef = React.useRef<string | null>(null);
-  const { pending } = useFormStatus();
+  const pending = useActionFormPending();
   const valueLength = codePointLength(value);
   const canSend = (value.trim().length > 0 || images.length > 0) && valueLength <= MESSAGE_MAX_LENGTH && !uploading;
   const nearLimit = valueLength > MESSAGE_MAX_LENGTH - 200;
@@ -44,6 +43,17 @@ export default function MessageComposer({
     form.addEventListener("submit", onSubmit);
     return () => form.removeEventListener("submit", onSubmit);
   }, []);
+
+  // Keep fast sends quiet. A pending reply is not proof of delivery.
+  const [sendingSlowly, setSendingSlowly] = React.useState(false);
+  React.useEffect(() => {
+    if (!pending) {
+      setSendingSlowly(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSendingSlowly(true), 600);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
 
   // Grow with the text up to 160px. Measured after every value change,
   // including the ones a send makes, and whenever the field's width changes
@@ -159,6 +169,9 @@ export default function MessageComposer({
         )}
       </div>
 
+      <p role="status" className={pending && sendingSlowly ? "mt-1.5 px-2 text-xs text-neutral-600" : "sr-only"}>
+        {pending && sendingSlowly ? "Sending…" : ""}
+      </p>
       {nearLimit ? (
         <p id="message-length" aria-live="polite" className="mt-1.5 px-2 text-right text-xs tabular-nums text-neutral-500">
           {valueLength.toLocaleString("en-US")} / {MESSAGE_MAX_LENGTH.toLocaleString("en-US")}

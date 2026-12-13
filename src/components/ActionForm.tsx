@@ -1,10 +1,18 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { createContext, useActionState, useContext, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
+import { unstable_rethrow } from "next/navigation";
 import { emitToast } from "@/components/Toast";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { FORM_DRAFT_CHANGE_EVENT, namesEditedSinceSubmit } from "@/lib/formDraftChange";
+
+// A controlled field update can clear the descendant form status before
+// the action settles. Keep the action's own pending flag through that gap.
+const PendingAction = createContext(false);
+export function useActionFormPending() {
+  return useContext(PendingAction);
+}
 
 export function SubmitButton({
   children,
@@ -32,9 +40,10 @@ export function SubmitButton({
   // the button that submitted it shows its pending label. React adds the
   // submitter's name/value to the pending FormData; a submission without a
   // recorded submitter (for example requestSubmit()) falls back to all buttons.
-  const isDisabled = disabled || pending;
+  const actionPending = useActionFormPending();
+  const isDisabled = disabled || pending || actionPending;
   const showPending =
-    pending && (!name || !data?.has(name) || data.getAll(name).includes(value ?? ""));
+    (!name && actionPending) || (pending && (!name || !data?.has(name) || data.getAll(name).includes(value ?? "")));
   return (
     <button
       type="submit"
@@ -62,6 +71,7 @@ export default function ActionForm({
   warnOnUnsavedChanges = false,
   errorAsToast = false,
   successToast = "Saved",
+  connectionErrorMessage,
 }: {
   action: (prevState: unknown, formData: FormData) => Promise<{ ok: boolean; error?: string }>;
   children: React.ReactNode;
@@ -77,8 +87,21 @@ export default function ActionForm({
   /** Toast shown on success; null for forms whose result is already on screen
    * (a sent message appears in the thread). */
   successToast?: string | null;
+  /** For controlled drafts only. A lost response does not prove the write failed. */
+  connectionErrorMessage?: { offline: string; unconfirmed: string };
 }) {
-  const [state, formAction] = useActionState(action, { ok: false });
+  const submit: typeof action = connectionErrorMessage
+    ? async (previous, formData) => {
+        try {
+          return await action(previous, formData);
+        } catch (error) {
+          unstable_rethrow(error);
+          const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+          return { ok: false, error: offline ? connectionErrorMessage.offline : connectionErrorMessage.unconfirmed };
+        }
+      }
+    : action;
+  const [state, formAction, actionPending] = useActionState(submit, { ok: false });
   const formRef = useRef<HTMLFormElement>(null);
   // Photo uploads inside this form report when they start and finish; Save
   // waits for them, or it would send the image that was there before.
@@ -200,6 +223,11 @@ export default function ActionForm({
   }, [uploadWaitMessage]);
 
   function handleSubmitCapture(event: React.FormEvent<HTMLFormElement>) {
+    if (actionPending) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (busyUploadsRef.current.size > 0) {
       event.preventDefault();
       event.stopPropagation();
@@ -223,7 +251,7 @@ export default function ActionForm({
   }
 
   return (
-    <>
+    <PendingAction.Provider value={actionPending}>
       <form
         ref={formRef}
         action={formAction}
@@ -249,7 +277,7 @@ export default function ActionForm({
           </div>
         )}
       </form>
-    </>
+    </PendingAction.Provider>
   );
 }
 

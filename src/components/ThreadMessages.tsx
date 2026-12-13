@@ -637,6 +637,11 @@ export default function ThreadMessages({
     return result;
   }, [msgs]);
 
+  // Only server rows count. Do not imply delivery, a read receipt or staff authorship.
+  const lastOwnMessageId = reviewParticipants ? null : msgs.findLast(
+    (message) => message.senderId === meId && !message.isSystemMessage,
+  )?.id;
+
   const otherAvatar = otherUser?.avatarImageUrl ?? otherUser?.imageUrl ?? null;
   const hydrated = useMessageDay() !== "";
   const timeZone = hydrated ? undefined : SERVER_TIME_ZONE;
@@ -979,9 +984,10 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                 } ${bubbleClass}`}>
                   {bubble}
                 </div>
-                {isLastInRun && (
+                {(isLastInRun || m.id === lastOwnMessageId) && (
                   <div className="mt-1 px-1 text-[11px] text-neutral-500">
                     {formatMessageTime(m.createdAt, timeZone)}
+                    {m.id === lastOwnMessageId && <> · Sent</>}
                   </div>
                 )}
               </div>

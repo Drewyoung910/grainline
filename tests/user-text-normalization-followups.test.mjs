@@ -18,7 +18,9 @@ describe("user text normalization followups", () => {
     const caseMessages = source("src/app/api/cases/[id]/messages/route.ts");
     const customOrder = source("src/app/api/messages/custom-order-request/route.ts");
 
-    assert.match(messages, /const body = truncateText\(sanitizeText/);
+    assert.match(messages, /const body = sanitizeText\(rawBody\);/);
+    assert.match(messages, /codePointLength\(body\) > 2000/);
+    assert.doesNotMatch(messages, /const body = truncateText/);
     assert.match(caseCreate, /const normalizedDescription = normalizeCaseDescriptionBody\(parsed\.description\)/);
     assert.match(caseMessages, /const normalizedMessageBody = normalizeCaseMessageBody\(parsed\.body\)/);
     assert.match(customOrder, /const cleanedDescription = truncateText\(sanitizeText/);

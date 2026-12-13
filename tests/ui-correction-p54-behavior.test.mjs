@@ -152,8 +152,10 @@ function actionFixture() {
   let guard;
   let tree;
   const timers = [];
+  let pending = false;
   const ActionForm = load("src/components/ActionForm.tsx", {
-    react: { ...runtime.react, useActionState: () => [result, () => {}] },
+    "next/navigation": {},
+    react: { ...runtime.react, createContext: () => ({ Provider: "provider" }), useActionState: () => [result, () => {}, pending] },
     "react-dom": { useFormStatus: () => ({ pending: false }) },
     "@/components/Toast": { emitToast: message => toasts.push(message) },
     "@/hooks/useUnsavedChangesGuard": { useUnsavedChangesGuard: (options) => { guard = options; return { armHistoryGuard() {} }; } },
@@ -175,6 +177,7 @@ function actionFixture() {
   return {
     city, title, revision, optedIn, events, toasts, render,
     get dirty() { return guard.isDirty(); },
+    pending(value) { pending = value; render(); },
     busy(busy) { form.dispatchEvent(new CustomEvent("grainline:upload-busy", { detail: { id: "photo", busy } })); },
     trySave() {
       let allowed = true;
@@ -188,6 +191,16 @@ function actionFixture() {
     complete(next) { result = next; render(); },
   };
 }
+test("an edit during a pending action cannot submit the form again until settlement", () => {
+  const f = actionFixture();
+  assert.equal(f.trySave(), true);
+  f.pending(true);
+  f.edited();
+  assert.equal(f.trySave(), false);
+  f.pending(false);
+  assert.equal(f.trySave(), true);
+});
+
 test("changing form identity or confirmation text cannot replay a previous success", () => {
   const f = actionFixture();
   f.submit();

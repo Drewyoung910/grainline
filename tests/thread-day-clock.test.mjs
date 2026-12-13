@@ -197,6 +197,25 @@ test("late images follow the newest message but the opening timer respects an ea
   assert.equal(h.scroll, null);
 });
 
+test("only the newest saved own message has a Sent label, including after stream updates", t => {
+  const f = fixture(t, "2026-12-08T05:59:30Z");
+  const mine = { ...initialMessage("2026-12-08T05:00:12Z", "first"), senderId: "buyer", recipientId: "maker" };
+  const h = f.thread([mine, initialMessage("2026-12-08T05:03:12Z", "reply")]);
+  const sent = () => nodes(h.tree).filter(n => n.props?.["data-message-id"] && text(n).includes("· Sent"))
+    .map(n => n.props["data-message-id"]);
+  assert.deepEqual(sent(), ["first"]);
+  const fresh = [
+    { ...mine, id: "second", createdAt: "2026-12-08T05:04:12Z" },
+    { ...mine, id: "system", createdAt: "2026-12-08T05:04:13Z", isSystemMessage: true },
+  ];
+  f.streams[0].onmessage({ data: JSON.stringify({ type: "messages", messages: fresh }) });
+  h.render();
+  assert.deepEqual(sent(), ["second"]);
+  h.props.reviewParticipants = [{ id: "buyer", name: "Buyer" }, { id: "maker", name: "Maker" }];
+  h.render();
+  assert.deepEqual(sent(), [], "staff review must not suggest the reviewer sent a message");
+});
+
 test("an event queued on a closed stream cannot enter a different thread", t => {
   const f = fixture(t, "2026-12-08T05:59:30Z");
   const h = f.thread([initialMessage("2026-12-08T05:00:12Z")]);

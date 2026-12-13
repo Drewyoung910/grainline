@@ -636,6 +636,10 @@ export default async function ThreadPage({
             action={sendMessage}
             // The sent message appearing in the thread is the confirmation.
             successToast={null}
+            connectionErrorMessage={{
+              offline: "You’re offline. We couldn’t confirm the send. When you reconnect, check the conversation before sending again.",
+              unconfirmed: "We couldn’t confirm the send. Check the conversation before sending again.",
+            }}
             className="w-full min-w-0 max-w-full shrink-0"
           >
             <MessageComposer

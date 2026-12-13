@@ -429,8 +429,25 @@ async function serverArchiveFixture(search = { returnTo: "/messages?workspace=wo
   const button = nodes(tree).find((node) => node.type === "archive-button");
   assert.ok(button, "thread exposes its protected archive and unarchive actions to the feedback control");
   const send = nodes(tree).find(node => node.type === "send-form")?.props.action;
-  return { ...state, state, actor, send, ...button.props };
+  const copy = nodes(tree).find(node => node.type === "send-form")?.props.connectionErrorMessage;
+  return { ...state, state, actor, send, copy, ...button.props };
 }
+
+test("the composer warns an unanswered send may already be saved, even if now offline", async () => {
+  const f = await serverArchiveFixture();
+  for (const copy of [f.copy?.offline, f.copy?.unconfirmed]) {
+    assert.match(copy, /confirm/i);
+    assert.match(copy, /check the conversation/i);
+  }
+});
+
+test("ordinary messages save visible plain text and keep the original ampersand", async () => {
+  const f = await serverArchiveFixture();
+  const data = new FormData();
+  data.set("body", " <b>Oak</b> & Iron ");
+  assert.equal((await f.send(null, data)).ok, true);
+  assert.deepEqual(f.sends, ["Oak & Iron"]);
+});
 
 test("no clipped or missing message leaves the composer with an image", async () => {
   const f = await serverArchiveFixture();
