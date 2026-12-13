@@ -631,10 +631,10 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh } = {}) {
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
   }).default;
-  const render = (postalCode, selectedRate = null) => {
+  const render = (postalCode, selectedRate = null, disabled = false) => {
     cursor = 0;
     effects = [];
-    const tree = Selector({ sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
+    const tree = Selector({ disabled, sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
       quoteBodyExtra: mode === "single" ? { mode, listingId: "fixture", quantity: 1 } : undefined });
     for (const effect of effects) effect();
     return tree;
@@ -657,6 +657,67 @@ function findRadio(node) {
 }
 
 for (const mode of ["cart", "single"]) {
+  const original = { label: "Ground", objectId: "rate", carrier: "UPS", currency: "usd",
+    estDays: 4, amountCents: 750, subjectHash: "basket", token: "first", expiresAt: 2_000_000_000 };
+  const offer = rate => ({ ok: true, json: async () => ({ rates: [rate] }) });
+
+  for (const [reason, changes] of Object.entries({
+    price: { amountCents: 1750 },
+    service: { label: "Economy", objectId: "other" },
+    carrier: { carrier: "FedEx" },
+    delivery: { estDays: 8 },
+    currency: { currency: "cad" },
+    items: { subjectHash: "different" },
+  })) {
+    test(`${mode} requires a new choice after a change to ${reason} even after a second refresh`, async t => {
+      const replacement = { ...original, ...changes, token: "new" };
+      const f = shippingFixture(t, offer(original), { mode, refresh: offer(replacement) });
+      f.render("78701");
+      await flush();
+      const chosen = f.selections.at(-1);
+      assert.equal(chosen.token, "first");
+      f.render("78701", chosen);
+      for (const selection of [chosen, null]) {
+        f.timers.values().next().value();
+        f.render("78701", selection);
+        await flush();
+        assert.equal(f.selections.at(-1), null);
+        const tree = f.render("78701");
+        assert.equal(findRadio(tree).props.checked, false);
+        assert.match(JSON.stringify(tree), /choose a delivery option again/i);
+      }
+      findRadio(f.render("78701")).props.onChange();
+      const accepted = f.selections.at(-1);
+      assert.equal(accepted.token, "new");
+      const current = f.render("78701", accepted);
+      assert.equal(findRadio(current).props.checked, true);
+      assert.doesNotMatch(JSON.stringify(current), /choose a delivery option again/i);
+    });
+  }
+
+  test(`${mode} keeps a late replacement out of the locked checkout and checks again on unlock`, async t => {
+    const body = deferred();
+    const changed = { ...original, amountCents: 1200, token: "changed" };
+    const f = shippingFixture(t, offer(original), { mode, refresh: { ok: true, json: () => body.promise } });
+    f.render("78701");
+    await flush();
+    const chosen = f.selections.at(-1);
+    f.render("78701", chosen);
+    f.timers.values().next().value();
+    f.render("78701", chosen);
+    await flush();
+    f.render("78701", chosen, true);
+    body.resolve({ rates: [changed] });
+    await flush();
+    assert.equal(f.selections.at(-1), chosen);
+    assert.equal(findRadio(f.render("78701", chosen, true)), undefined);
+    f.render("78701", chosen, false);
+    f.render("78701", chosen, false);
+    await flush();
+    assert.equal(f.requests.length, 3);
+    assert.equal(f.selections.at(-1), null);
+  });
+
   test(`${mode} pickup requires a buyer choice and refresh preserves that choice`, async t => {
     const f = shippingFixture(t, pickupQuote("initial"), { mode, refresh: pickupQuote("renewed") });
     f.render("78701");
@@ -713,7 +774,7 @@ test("a refreshed carrier ID preserves the buyer's express choice over cheaper s
   const ground = { label: "Ground", objectId: "ground", carrier: "fixture", amountCents: 750, token: "ship", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
   const express = { ...ground, label: "Express", objectId: "new", amountCents: 1300, token: "new" };
   const f = shippingFixture(t, { ok: true, json: async () => ({ rates: [ground, express] }) });
-  f.render("78701", { ...express, objectId: "old", displayName: "Express", token: "old" });
+  f.render("78701", { ...express, objectId: "old", displayName: "Express", currency: "usd", subjectHash: "", token: "old" });
   await flush();
   assert.equal(f.selections.at(-1).token, "new");
 });

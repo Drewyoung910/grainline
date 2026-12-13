@@ -72,11 +72,15 @@ export default function ShippingRateSelector({
   const [warningMessage, setWarningMessage] = useState("");
   const [requestRevision, setRequestRevision] = useState(0);
   const selectedRateRef = useRef<SelectedShippingRate | null>(selectedRate);
+  // Once the buyer has seen a selection, a retry with a cleared selection
+  // must not behave like the first quote and choose a new service for them.
+  const [hadSelection, setHadSelection] = useState(selectedRate !== null);
 
   const quoteBodyStr = JSON.stringify(quoteBodyExtra ?? null);
 
   useEffect(() => {
     selectedRateRef.current = selectedRate;
+    if (selectedRate) setHadSelection(true);
   }, [selectedRate]);
 
   const disabledRef = useRef(disabled);
@@ -94,13 +98,13 @@ export default function ShippingRateSelector({
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     // While checkout is being prepared with the chosen rate, a quote that
     // arrives late must not swap that choice; look again once unlocked.
-    const selectFromQuote = (rate: SelectedShippingRate | null) => {
-      if (ac.signal.aborted) return;
-      if (disabledRef.current) {
-        refreshDueRef.current = true;
-        return;
-      }
-      onSelect(rate);
+    const ignoreReply = () => {
+      if (ac.signal.aborted) return true;
+      if (!disabledRef.current) return false;
+      // Defer the visible response too. A reused ID could make the new
+      // price appear selected while payment still holds the original.
+      refreshDueRef.current = true;
+      return true;
     };
     async function fetchRates() {
       setLoading(true);
@@ -123,7 +127,7 @@ export default function ShippingRateSelector({
             toCountry: "US",
           }),
         });
-        if (ac.signal.aborted) return;
+        if (ignoreReply()) return;
         if (!res.ok) {
           throw new Error(await readApiErrorMessage(
             res,
@@ -131,35 +135,37 @@ export default function ShippingRateSelector({
           ));
         }
         const data = await res.json();
-        if (ac.signal.aborted) return;
+        if (ignoreReply()) return;
         const quoteRates: QuoteRate[] = data.rates ?? [];
         if (quoteRates.length === 0) {
           if (typeof data.error === "string") setErrorMessage(data.error);
-          selectFromQuote(null);
+          onSelect(null);
           setError(true);
           return;
         }
         if (typeof data.warning === "string") setWarningMessage(data.warning);
         const mapped = quoteRates.map(toSelectedRate).filter((rate) => rate.objectId && rate.token);
         if (mapped.length === 0) {
-          selectFromQuote(null);
+          onSelect(null);
           setError(true);
           return;
         }
         setRates(mapped);
         const previousSelection = selectedRateRef.current;
-        // Pickup is an explicit choice. Renew its token only if still offered.
-        if (previousSelection?.objectId === "pickup") {
-          selectFromQuote(mapped.find((rate) => rate.objectId === "pickup") ?? null);
+        if (previousSelection) {
+          // A provider can rotate IDs or reuse an ID for a changed quote.
+          // Only renew the same delivery terms for the same checkout.
+          const matches = mapped.filter(rate =>
+            (rate.objectId === "pickup") === (previousSelection.objectId === "pickup") &&
+            rate.amountCents === previousSelection.amountCents &&
+            rate.currency === previousSelection.currency &&
+            rate.carrier === previousSelection.carrier &&
+            rate.displayName === previousSelection.displayName &&
+            rate.estDays === previousSelection.estDays &&
+            rate.subjectHash === previousSelection.subjectHash);
+          onSelect(matches.find(rate => rate.objectId === previousSelection.objectId) ?? matches[0] ?? null);
         } else {
-          // Carrier IDs can change on refresh. Keep the chosen service if possible.
-          const matchingFreshRate = previousSelection
-            ? mapped.find((rate) => rate.objectId === previousSelection.objectId)
-              ?? mapped.find((rate) =>
-                rate.objectId !== "pickup" && rate.carrier === previousSelection.carrier
-                && rate.displayName === previousSelection.displayName)
-            : null;
-          selectFromQuote(matchingFreshRate ?? preferredAutomaticShippingRate(mapped));
+          onSelect(hadSelection ? null : preferredAutomaticShippingRate(mapped));
         }
 
         // Refresh one minute before the first signed rate expires. A buyer can
@@ -176,12 +182,12 @@ export default function ShippingRateSelector({
           else setRequestRevision((revision) => revision + 1);
         }, refreshDelayMs);
       } catch (e) {
-        if (ac.signal.aborted || (e as Error).name === "AbortError") return;
+        if (ignoreReply() || (e as Error).name === "AbortError") return;
         if ((e as Error).message) setErrorMessage((e as Error).message);
-        selectFromQuote(null);
+        onSelect(null);
         setError(true);
       } finally {
-        if (!ac.signal.aborted) setLoading(false);
+        if (!ignoreReply()) setLoading(false);
       }
     }
     fetchRates();
@@ -230,6 +236,11 @@ export default function ShippingRateSelector({
   return (
     <fieldset className="space-y-2" disabled={disabled} aria-busy={disabled || undefined}>
       <legend className="text-sm font-medium text-neutral-500">Shipping from {sellerDisplayName}</legend>
+      {hadSelection && !selectedRate && (
+        <p role="status" className="text-sm font-medium text-neutral-800">
+          Shipping was updated. Please choose a delivery option again.
+        </p>
+      )}
       {warningMessage && (
         <div role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           {warningMessage}
