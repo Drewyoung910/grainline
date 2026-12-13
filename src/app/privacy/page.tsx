@@ -290,9 +290,12 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Marketplace reporting.</strong> Our administrators can review totals
-              from existing account, shop, listing and order records to understand how the
-              marketplace is growing and how often new shops make a sale. This reporting
-              works independently of optional page counts.
+              from existing account, shop, listing and order records to understand shop setup
+              and how often new shops make a sale. For example, we may check whether a shop
+              has connected payments, has available items and has entered the information
+              needed for shipping or pickup. The shop setup report shows group counts and
+              excludes names, addresses and payment identifiers. This reporting works
+              independently of optional page counts.
             </li>
             <li>
               <strong>Personalization.</strong> To personalize your experience, including showing

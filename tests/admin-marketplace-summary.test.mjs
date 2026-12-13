@@ -22,6 +22,7 @@ function fixture(t) {
     return {
       week_start: new Date(start).toISOString().slice(0, 10),
       shops_started: 25,
+      setup_now: i === 2 ? { payment: 10 } : null,
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
     };
@@ -73,6 +74,14 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
     { shops_started: null }, { shops_started: 19 }, { paid_in_30_days: 9 },
     { paid_in_30_days: 16 }, { paid_in_30_days: 11.5 }, { paid_in_30_days: "10" },
     { shop_id: "never-visible" },
+    { setup_now: {} }, { setup_now: [] }, { setup_now: null, seller: "hidden" },
+    { setup_now: { shipping: 9 } }, { setup_now: { shipping: 16 } },
+    { setup_now: { shipping: 10, pickup: 10 } },
+    { setup_now: { shipping: 10, unknown: 10 }, shops_started: 50 },
+    { setup_now: { shipping: 12, pickup: 10 }, shops_started: 31 },
+    { setup_now: { shipping: Number.MAX_SAFE_INTEGER, pickup: 10 } },
+    { setup_now: { payment: "10" } }, { setup_now: { pickup: 10.5 } },
+    { setup_now: { shipping: 10 }, shops_started: null, paid_in_30_days: null },
   ]) {
     const row = rows[4];
     rows[4] = { ...row, ...change };
@@ -135,6 +144,30 @@ test("admin report keeps zero, unknown, withheld and immature results distinct",
     assert.ok(html.includes(part), part);
   }
   assert.doesNotMatch(html, /admin-private|<script|>-1</);
+  assert.match(html, /Payment setup/);
+  assert.match(html, /Current setup/);
+});
+
+test("show only disclosed setup groups and keep the week and current state distinct", async (t) => {
+  const { rows, read } = fixture(t);
+  rows[2].setup_now = null;
+  rows[0].shops_started = 70;
+  rows[0].setup_now = { shipping: 25, pickup: 10, delivery: 15, inventory: 10 };
+  const { html } = await render({ read });
+  assert.match(html, /Shipping configured/);
+  assert.match(html, /Pickup only/);
+  assert.match(html, /Delivery setup/);
+  assert.match(html, /where shops stand today/);
+  assert.match(html, /one unit at a time/);
+  assert.match(html, /missing group doesn’t mean zero/);
+  assert.match(html, /Stock, options or price/);
+  assert.doesNotMatch(html, /Payment setup|No public listing/);
+  assert.match(html, /In progress/);
+  assert.match(html, /10 \(40%\)/);
+  rows[0].setup_now = null;
+  const suppressed = await render({ read });
+  assert.doesNotMatch(suppressed.html, /Shipping configured|Pickup only|<details/);
+  assert.match(suppressed.html, /Withheld/);
 });
 
 test("a missing staff connection and a failed totals read never fabricate zeros or show private errors", async () => {

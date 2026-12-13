@@ -313,6 +313,14 @@ separately authorized release. The application still uses the existing acceptanc
 Do not publish new obligations under an old assent record. Verify the privacy checklist and
 [optional measurement limits](analytics-review-20261212.md) in the same review.
 
+## December 12 candidate for internal shop reporting
+
+Keep the weekly report disabled pending review. The [measurement specification](marketplace-measurement-20261212.md) describes the draft. No new cookie, persistent customer identifier, provider request or table is needed for this report. The SQL reads existing personal information before returning group counts. Treat that processing as a separate purpose to evaluate.
+
+- Document the business question for each input. Verify whether the original notices and provider terms cover reuse of account status, payment connection and paid order references, listings and delivery setup. Origin fields may include a home address. The query tests completeness without returning addresses, coordinates, payment identifiers or account IDs. Confirm the necessity of every field and whether an existing lower-detail flag suffices.
+- Review coverage for each relevant jurisdiction, affected sellers and account holders, collection dates, rights and exceptions. Determine whether prior records must be excluded, a new notice or affirmative choice is required, and how an objection or deletion propagates. An optional public page-count preference does not authorize this use. Review [California purpose and proportionality guidance](https://cppa.ca.gov/faq.html) and the [FTC guide on data minimization and retention](https://www.ftc.gov/business-guidance/resources/protecting-personal-information-guide-business).
+- Check small-group reconstruction across updates and other reports, restricted staff access, logs and backups, retention, incident handling and misuse. Verify the final output and data routes against the signed-off notice. Keep historical acceptance versions unchanged until the publication decision. Record the decision, reviewers, product commit, date and any geographic limits.
+
 ## Release Rule
 
 The launch owner must attach evidence for every L0 closure to one dated release record. Counsel or an

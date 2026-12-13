@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
+import { calculateCheckoutAmounts } from "../../src/lib/checkoutAmounts.ts";
+import { resolveListingVariantSelection } from "../../src/lib/listingVariants.ts";
+import { resolveSellerCheckoutShippingPolicy } from "../../src/lib/shippingQuoteState.ts";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
@@ -91,7 +94,10 @@ try {
     await assert.rejects(staff.query(sql, [actor]), { code: "42501" });
   }
   await staff.query("SET TIME ZONE 'America/Los_Angeles'");
+  const settings = "SELECT current_setting('jit') AS jit, current_setting('plan_cache_mode') AS mode";
+  const before = (await staff.query(settings)).rows;
   const rows = (await staff.query(sql, ["mx_admin"])).rows;
+  assert.deepEqual((await staff.query(settings)).rows, before);
   assert.equal(rows.length, 12);
   const at = (week) => {
     const { mature, shops_started, paid_in_30_days } = rows[week-1];
@@ -103,12 +109,186 @@ try {
   assert.deepEqual(at(8), [true,21,null]);
   assert.deepEqual(at(9), [true,null,null]);
   assert.deepEqual(at(12), [true,23,12]);
+  assert.ok(rows.every((row) => row.setup_now === null), "A single setup group stays private");
+  // A second, mature week with no orders. Keep it independent of the sale sample.
+  await owner.query(`
+    BEGIN;
+    SET LOCAL TIME ZONE 'UTC';
+    CREATE TEMP TABLE setup_sample AS
+      SELECT 'setup_' || n AS k, n, date_trunc('week',now() AT TIME ZONE 'UTC') - interval '70 days' AS started
+      FROM generate_series(1,80) n;
+    INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+      SELECT k,k,k||'@example.test','Maker','USER',false,started,started FROM setup_sample;
+    INSERT INTO public."SellerProfile" (id,"userId","displayName","displayNameNormalized",
+      "createdAt","updatedAt","chargesEnabled","allowLocalPickup","shippingFlatRateCents","acceptingNewOrders")
+      SELECT k,k,k,k,started,started,n > 10,n BETWEEN 41 AND 50,
+        CASE WHEN n >= 51 THEN 0 END,n <= 70 FROM setup_sample;
+    UPDATE public."SellerProfilePrivate" p SET "stripeAccountId"='acct_'||s.k
+      FROM setup_sample s WHERE p."sellerProfileId" = s.k AND s.n > 10;
+    INSERT INTO public."Listing" (id,"sellerId",title,description,"priceCents",currency,status,
+      "listingType","stockQuantity","isPrivate","createdAt","updatedAt")
+      SELECT k,k,'Proof','Example',1000,'usd','ACTIVE','IN_STOCK',
+        CASE WHEN n BETWEEN 21 AND 30 THEN 0 ELSE 1 END,n BETWEEN 11 AND 20,started,started
+      FROM setup_sample;
+    COMMIT;`);
+  const snapshot = async () => (await staff.query(sql, ["mx_admin"])).rows[9];
+  const breakdown = async () => (await snapshot()).setup_now;
+  const initial = await snapshot();
+  assert.equal(initial.shops_started, 80);
+  assert.equal(initial.paid_in_30_days, null);
+  const expected = { inventory: 10, listing: 10, payment: 10, delivery: 10, pickup: 10, shipping: 20 };
+  assert.deepEqual(initial.setup_now, expected);
+  // When one shop moves, hiding only the pickup count would leave nine
+  // visible by subtraction. Keep an extra group out of this response.
+  await owner.query('UPDATE public."SellerProfile" SET "allowLocalPickup"=false WHERE id=$1', ["setup_41"]);
+  assert.deepEqual(await breakdown(), { inventory: 10, listing: 10, payment: 10, delivery: 11, shipping: 20 });
+  await owner.query('UPDATE public."SellerProfile" SET "allowLocalPickup"=true WHERE id=$1', ["setup_41"]);
+  assert.deepEqual(await breakdown(), expected);
+  // Use the ordinary app connection for checkout, never the database owner.
+  async function checkoutEligible(id) {
+    return (await app.query(`SELECT 1 FROM public.grainline_seller_checkout_private_state(
+      'mx_buyer', $1, NULL, $1)`, [id])).rowCount;
+  }
+  assert.equal(await checkoutEligible("setup_51"), 1);
+  assert.equal(await checkoutEligible("setup_71"), 0);
+  assert.equal(await checkoutEligible("setup_11"), 0);
+
+  const withOwnerSetup = (await owner.query(
+    "SELECT to_regprocedure('public.grainline_seller_owner_delivery_state(text)') IS NOT NULL AS present"
+  )).rows[0].present;
+  async function verifyShift(change, group, ready) {
+    await owner.query(change);
+    const counts = await breakdown();
+    if (group === "shipping") assert.deepEqual(counts, expected);
+    else {
+      assert.equal(counts.shipping, 19, change);
+      assert.equal(counts[group], 11, change);
+    }
+    if (withOwnerSetup && ready !== undefined) {
+      await app.query("BEGIN");
+      try {
+        await app.query("SELECT set_config('app.user_id', 'setup_51', true)");
+        const result = await app.query("SELECT * FROM public.grainline_seller_owner_delivery_state('setup_51')");
+        assert.equal(result.rows[0]?.deliveryReady, ready, change);
+      } finally {
+        await app.query("ROLLBACK");
+      }
+    }
+  }
+
+  assert.equal(resolveSellerCheckoutShippingPolicy({
+    useCalculatedShipping: false, flatRateCents: null, freeShippingOverCents: 100, itemsSubtotalCents: 1000,
+  }).ignoredStandaloneFreeThreshold, true);
+  await verifyShift(`
+    UPDATE public."SellerProfilePrivate" SET "shipFromLine1"='1 Example St', "shipFromCity"='Austin',
+      "shipFromState"='TX', "shipFromPostal"='78701', "shipFromCountry"=NULL WHERE "sellerProfileId"='setup_51';
+    UPDATE public."SellerProfile" SET "shippingFlatRateCents"=NULL, "freeShippingOverCents"=100 WHERE id='setup_51'
+  `, "delivery", false);
+  await verifyShift(`UPDATE public."SellerProfilePrivate" SET "defaultPkgWeightGrams"=500,
+    "defaultPkgLengthCm"=20, "defaultPkgWidthCm"=20, "defaultPkgHeightCm"=10
+    WHERE "sellerProfileId"='setup_51'`, "shipping", true);
+  await verifyShift(`UPDATE public."Listing" SET "packagedWeightGrams"=0 WHERE id='setup_51'`, "delivery", false);
+  // A different, sold-out piece cannot supply the missing dimensions.
+  await verifyShift(`INSERT INTO public."Listing" (id,"sellerId",title,description,"priceCents",currency,status,
+      "listingType","stockQuantity","updatedAt")
+    VALUES ('s_second','setup_51','Other','Proof',1200,'usd','ACTIVE','IN_STOCK',0,now())`, "delivery", false);
+  // One shippable item suffices for this report. Owner setup requires coverage of all active pieces.
+  await verifyShift(`UPDATE public."Listing" SET "stockQuantity"=5 WHERE id='s_second'`, "shipping", false);
+  await verifyShift(`UPDATE public."Listing" SET "archivedAt"=now() WHERE id='s_second'`, "delivery", false);
+  await verifyShift(`UPDATE public."SellerProfile" SET "allowLocalPickup"=true WHERE id='setup_51'`, "pickup", true);
+  await verifyShift(`UPDATE public."SellerProfile" SET "allowLocalPickup"=false, "shippingFlatRateCents"=0
+    WHERE id='setup_51'`, "shipping", true);
+  await verifyShift(`UPDATE public."SellerProfile" SET "vacationMode"=true WHERE id='setup_51'`, "inactive");
+  assert.equal(await checkoutEligible("setup_51"), 0);
+  await verifyShift(`UPDATE public."SellerProfile" SET "vacationMode"=false WHERE id='setup_51';
+    UPDATE public."SellerProfilePrivate" SET "stripeAccountId"=NULL WHERE "sellerProfileId"='setup_51'`, "payment");
+  assert.equal(await checkoutEligible("setup_51"), 0);
+  await verifyShift(`UPDATE public."SellerProfilePrivate" SET "stripeAccountId"='acct_setup_51'
+    WHERE "sellerProfileId"='setup_51'`, "shipping");
+  const belowMinimum = (itemsSubtotalCents) => calculateCheckoutAmounts({
+    itemsSubtotalCents, shippingAmountCents: 0, giftWrapCents: 0,
+  }).belowMinimumSellerTransfer;
+  assert.ok(belowMinimum(104));
+  await verifyShift(`UPDATE public."Listing" SET "priceCents"=104 WHERE id='setup_51'`, "inventory");
+  await verifyShift(`
+    INSERT INTO public."ListingVariantGroup" (id,"listingId",name,"sortOrder")
+      VALUES ('g1','setup_51','Size',0), ('g2','setup_51','Finish',1);
+    INSERT INTO public."ListingVariantOption" (id,"groupId",label,"priceAdjustCents","sortOrder","inStock")
+      VALUES ('o1','g1','Large',1,0,true), ('o2','g2','Oil',0,0,false), ('o3','g1','Small',0,1,true)
+  `, "inventory");
+  const selection = (inStock) => resolveListingVariantSelection([
+    { id: "g1", name: "Size", options: [
+      { id: "o1", label: "Large", priceAdjustCents: 1, inStock: true },
+      { id: "o3", label: "Small", priceAdjustCents: 0, inStock: true },
+    ] },
+    { id: "g2", name: "Finish", options: [{ id: "o2", label: "Oil", priceAdjustCents: 0, inStock }] },
+  ], ["o1", "o2"]);
+  assert.equal(selection(false).ok, false);
+  assert.equal(selection(true).ok, true);
+  assert.equal(belowMinimum(104 + selection(true).variantAdjustCents), false);
+  await verifyShift(`UPDATE public."ListingVariantOption" SET "inStock"=true WHERE id='o2'`, "shipping");
+  await verifyShift(`UPDATE public."Listing" SET "listingType"='MADE_TO_ORDER', "stockQuantity"=0
+    WHERE id='setup_51'`, "shipping");
+
   process.env.ADMIN_MARKETPLACE_COHORT_ENABLED = "true";
   const { readShopCohorts } = loadWithStubs("src/lib/adminMarketplaceSummary.ts", {
     "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => client },
   });
-  assert.deepEqual(await readShopCohorts("mx_admin"), { state: "available", rows });
+  assert.deepEqual(await readShopCohorts("mx_admin"), { state: "available", rows: (await staff.query(sql, ["mx_admin"])).rows });
   assert.deepEqual(await readShopCohorts("mx_buyer"), { state: "unavailable" });
+  // Optional local cost check. Time the actual Prisma read through a reused
+  // connection. Let the app deadline apply instead of baking in laptop timings.
+  if (process.argv.includes("--scale")) {
+    const beginLoad = performance.now();
+    await owner.query(/*SQL*/ `
+      BEGIN;
+      SET LOCAL statement_timeout = '60s';
+      SET LOCAL TIME ZONE 'UTC';
+      CREATE TEMP TABLE scale_sample AS
+        SELECT 'scale_' || n AS k, n, date_trunc('week',now() AT TIME ZONE 'UTC') - (6 + n % 6)* interval '7 days' AS started
+        FROM generate_series(1,3000) n;
+      INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+        SELECT k,k,k||'@example.test','Maker','USER',false,started,started FROM scale_sample;
+      INSERT INTO public."SellerProfile" (id,"userId","displayName","displayNameNormalized",
+        "createdAt","updatedAt","chargesEnabled","allowLocalPickup","shippingFlatRateCents","acceptingNewOrders")
+        SELECT k,k,k,k,started,started,true,(n/6)%4=2,
+          CASE WHEN (n/6)%4 IN (0,1) THEN 0 END,true FROM scale_sample;
+      UPDATE public."SellerProfilePrivate" p SET "stripeAccountId"='acct_'||s.k
+        FROM scale_sample s WHERE p."sellerProfileId" = s.k;
+      INSERT INTO public."Listing" (id,"sellerId",title,description,"priceCents",currency,status,
+        "listingType","stockQuantity","isPrivate","createdAt","updatedAt")
+        SELECT k||'_'||i,k,'Example','Fixture',1000,'usd','ACTIVE','IN_STOCK',1,false,started,started
+          FROM scale_sample CROSS JOIN generate_series(1,4) AS i;
+      INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt","stripeSessionId",
+        currency,"chargedTotalCents","itemsSubtotalCents","shippingAmountCents","taxAmountCents",
+        "fulfillmentMethod","fulfillmentStatus")
+        SELECT k||'_'||attempt,'mx_buyer',k,started,started + attempt * interval '1 day',
+           'cs_'||k||'_'||attempt,'usd',1200,1000,200,0,'SHIPPING','PENDING'
+         FROM scale_sample CROSS JOIN generate_series(1,4) attempt WHERE (n/6)%2=0;
+      INSERT INTO public."OrderItem" (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
+        SELECT o.id,o.id,s.k||'_1',s.k,1,1000,s.started FROM scale_sample s JOIN public."Order" o ON o."sellerProfileId"=s.k;
+      ANALYZE public."Listing"; ANALYZE public."Order"; ANALYZE public."SellerProfilePrivate";
+      ANALYZE public."SellerProfile"; ANALYZE public."User";
+      COMMIT;
+    `);
+    console.log("Seeded scale sample in ms", Math.round(performance.now() - beginLoad));
+    const reference = (await staff.query(sql, ["mx_admin"])).rows;
+    for (let i = 0; i < 12; i += 1) {
+      const started = performance.now();
+      const scaled = await readShopCohorts("mx_admin");
+      console.log("Read", i + 1, Math.round(performance.now() - started), "ms", scaled.state);
+      assert.equal(scaled.state, "available");
+      assert.deepEqual(scaled.rows, reference);
+      assert.equal(scaled.rows[9].shops_started, 580);
+      assert.equal(scaled.rows[9].paid_in_30_days, 250);
+    }
+    const results = await Promise.all(Array.from({ length: 4 }, () => readShopCohorts("mx_admin")));
+    for (const result of results) assert.deepEqual(result, { state: "available", rows: reference });
+    console.log("Four concurrent reads matched");
+  }
+  await owner.query(`UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_admin'`);
+  assert.deepEqual(await readShopCohorts("mx_admin"), { state: "unavailable" });
+  console.log("Owner delivery comparison enabled", withOwnerSetup);
   console.log("PG17 marketplace draft passed: session and role isolation, UTC, mature weeks, duplicate and late payments, both suppressed groups, real Prisma read");
 } finally {
   await Promise.allSettled([client.$disconnect(), staff.end(), app.end(), owner.end()]);

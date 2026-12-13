@@ -1,7 +1,11 @@
 import "server-only";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 
+const setupGroups = ["inactive", "payment", "listing", "inventory", "delivery", "pickup", "shipping"] as const;
+type SetupCounts = Partial<Record<typeof setupGroups[number], number>>;
+
 type Cohort = {
+  setup_now: SetupCounts | null;
   week_start: string;
   shops_started: number | null;
   paid_in_30_days: number | null;
@@ -12,6 +16,22 @@ const day = 86400000;
 const count = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 10;
 
+// All groups are mutually exclusive. Reported cells and their combined
+// complement must each contain at least ten shops, even after subtraction.
+function validSetup(groups: SetupCounts | null, starts: number | null) {
+  if (groups === null) return true;
+  if (!count(starts) || !groups || typeof groups !== "object" || Array.isArray(groups)) return false;
+  const entries = Object.entries(groups);
+  if (!entries.length || entries.length >= setupGroups.length) return false;
+  let visible = 0;
+  for (const [name, size] of entries) {
+    if (!setupGroups.some((key) => key === name) || !count(size)) return false;
+    visible += size;
+    if (!Number.isSafeInteger(visible)) return false;
+  }
+  return starts - visible >= 10;
+}
+
 function valid(rows: Cohort[], now: number) {
   const today = new Date(now);
   const monday = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())
@@ -19,11 +39,12 @@ function valid(rows: Cohort[], now: number) {
   if (!Array.isArray(rows) || rows.length !== 12) return false;
   return rows.every((row, index) => {
     const start = monday - (index + 1) * 7 * day;
-    if (!row || Object.keys(row).length !== 4 ||
+    if (!row || Object.keys(row).length !== 5 ||
         row.week_start !== new Date(start).toISOString().slice(0, 10) ||
         row.mature !== (start + 37 * day <= now)) return false;
     const { shops_started: total, paid_in_30_days: paid } = row;
     if (total !== null && !count(total)) return false;
+    if (!validSetup(row.setup_now, total)) return false;
     return paid === null || (row.mature && count(total) && count(paid) && total - paid >= 10);
   });
 }
@@ -36,7 +57,7 @@ export async function readShopCohorts(actorId: string) {
     const rows = await getOrderStaffReadClient().$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_catalog.set_config('statement_timeout', '2000', true)`;
       return tx.$queryRaw<Cohort[]>`
-        SELECT week_start, shops_started, paid_in_30_days, mature
+        SELECT week_start, shops_started, paid_in_30_days, mature, setup_now
         FROM public.grainline_staff_marketplace_summary(${actorId}::text)
         ORDER BY week_start DESC
       `;

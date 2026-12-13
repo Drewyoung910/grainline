@@ -54,6 +54,16 @@ function Snapshot({ stats }: { stats: HomepageStats | null }) {
   );
 }
 
+const setupLabels = {
+  inactive: "Paused or inactive",
+  payment: "Payment setup",
+  listing: "No public listing",
+  inventory: "Stock, options or price",
+  delivery: "Delivery setup",
+  pickup: "Pickup only",
+  shipping: "Shipping configured",
+} as const;
+
 function NewShops({ data }: { data: Awaited<ReturnType<typeof readShopCohorts>> }) {
   if (data.state === "disabled") return null;
   return (
@@ -90,6 +100,40 @@ function NewShops({ data }: { data: Awaited<ReturnType<typeof readShopCohorts>> 
             In progress means some shops have had less than 30 days. We withhold weeks with fewer
             than 10 starts, including zero, and results unless at least 10 shops made a sale and at least 10 did not.
           </p>
+          <h3 className="mt-6 text-lg font-semibold">Current setup by start week</h3>
+          <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+            This shows where shops stand today. Each shop counts once, under the first issue found
+            or the best available delivery option. We check one unit at a time, excluding shipping
+            and gift wrap from the minimum payout check.
+          </p>
+          <p className="mt-2 max-w-3xl text-sm text-neutral-600">
+            Shipping means at least one eligible public piece has a flat rate or enough information
+            to request a quote. A carrier may still decline a destination. We hide small groups and
+            some additional counts to protect privacy. A missing group doesn’t mean zero.
+          </p>
+          {data.rows.some((row) => row.setup_now) ? (
+            <div className="mt-3 divide-y divide-neutral-200 rounded-2xl bg-white px-4">
+              {data.rows.map(({ week_start, setup_now }) => setup_now && (
+                <details key={week_start} className="py-3 text-sm">
+                  <summary className="cursor-pointer font-medium">
+                    Week of <time dateTime={week_start}>{date.format(Date.parse(week_start))}</time>
+                  </summary>
+                  <dl className="mt-3 grid gap-x-8 gap-y-2 sm:grid-cols-2">
+                    {(Object.keys(setupLabels) as (keyof typeof setupLabels)[]).map((key) => {
+                      const size = setup_now[key];
+                      if (size === undefined) return null;
+                      return (
+                        <div key={key} className="flex items-baseline justify-between gap-2">
+                          <dt>{setupLabels[key]}</dt>
+                          <dd className="font-medium tabular-nums">{number.format(size)}</dd>
+                        </div>
+                      );
+                    })}
+                  </dl>
+                </details>
+              ))}
+            </div>
+          ) : <p className="mt-3 text-sm">No weeks have enough shops for a setup breakdown.</p>}
         </>
       )}
     </section>
