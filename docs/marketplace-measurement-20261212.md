@@ -299,6 +299,8 @@ A true reconciliation still needs a separately authorized provider inventory, ma
 
 ## Finance reporting hold
 
+The [restricted refund inventory](order-refund-648-historical-inventory.md) is an operational check on stored payments and claims. Keep its unsuppressed counts and historical peaks out of Admin Metrics, revenue and margin. It uses existing records and adds no customer event, cookie or analytics store.
+
 Keep [seller and blocked checkout amount conflicts](analytics-review-20261212.md#december-13-seller-and-blocked-checkout-refund-amounts) out of settled refund figures pending reconciliation. A missing local receipt can coexist with a provider refund. Never infer zero refunded, a completed full refund or net proceeds from a claim, a calculated participant total or a staff review decision.
 
 A [Case refund amount conflict](analytics-review-20261212.md#december-13-case-refund-totals) can leave a recorded payment and an open case. Keep it in operational review. Count neither an inspection nor a resolution as an additional refund. No reported refund total can be inferred from the Case status alone.

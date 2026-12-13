@@ -21,6 +21,7 @@ import { staffPaymentView } from "../../tests/helpers/staff-payment-view.mjs";
 import * as paymentState from "../../src/lib/orderPaymentEventReadState.ts";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
 import * as context from "../../src/lib/dbUserContextState.ts";
+import { executeOrderRefund648Inventory } from "../../scripts/order-refund-648-production-inventory.mjs";
 import * as checkoutReview from "../../src/lib/orderCheckoutRefundReviewState.ts";
 import * as participantState from "../../src/lib/orderParticipantDetailState.ts";
 import { orderTotalCents } from "../../src/lib/orderTotals.ts";
@@ -558,6 +559,39 @@ async function priorRetry(id) {
   return prior;
 }
 
+async function refundInventory() {
+  await owner.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  try {
+    return await executeOrderRefund648Inventory(owner, process.cwd());
+  } finally {
+    await owner.query("ROLLBACK");
+  }
+}
+
+async function proveHistoricalInventory() {
+  const id = "splitreceipt";
+  await order(id);
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id WHERE id=$1`, [id]);
+  const { claimSellerOrderRefund } = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", {
+    "@/lib/db": { prisma: app }, "@prisma/client": { Prisma },
+  });
+  const claim = await claimSellerOrderRefund({ actorUserId: "maker", orderId: id,
+    currency: "usd", amountCents: 12999, intent: "START" });
+  assert.equal(claim.refundAmountCents, 12999);
+  // A full charge snapshot with a $4 latest refund does not identify a
+  // $129.99 provider effect belonging to this particular seller claim.
+  await observe(id, "part", now, 12999, 400);
+  const { claimSummary, amountSummary } = await refundInventory();
+  assert.equal(claimSummary.length, 1);
+  assert.equal(claimSummary[0].repair_class, "REVIEW_CUMULATIVE_ONLY");
+  assert.equal(Number(amountSummary[0].active_seller_claims), 1);
+  assert.equal(Number(amountSummary[0].unmatched_success_orders), 1);
+  await observe(id, "full", now + 1, 12999, 12999);
+  const next = await refundInventory();
+  assert.equal(next.claimSummary[0].repair_class, "REVIEW_INDIVIDUAL_SUCCESS");
+  assert.equal(Number(next.amountSummary[0].unmatched_success_orders), 1);
+}
+
 async function proveOrderAmounts(fixed) {
   const modules = { "@/lib/db": { prisma: app }, "@prisma/client": { Prisma },
     "@/lib/dbUserContextState": context, "@/lib/orderParticipantDetailState": participantState };
@@ -857,10 +891,14 @@ async function proveConcurrentReconciliation(fixed) {
         await assert.rejects(record(), err => sqlErrors.getPrismaRawSqlState(err) === "G1301");
         assert.deepEqual(await snapshot(), before);
       }
+      const [interrupted] = (await refundInventory()).amountSummary;
+      assert.ok(Number(interrupted.confirmed_active_claims) > 0);
       // Reset only this fixture, then exercise a matching receipt and its replay.
       await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999, "taxAmountCents"=2000 WHERE id=$1`, [id]);
       assert.equal((await record()).action, "recorded");
       assert.equal((await record()).action, "replay");
+      const [resumed] = (await refundInventory()).amountSummary;
+      assert.equal(Number(resumed.confirmed_active_claims), Number(interrupted.confirmed_active_claims) - 1);
       const { rows: [held] } = await owner.query(`SELECT "reviewNeeded", public.grainline_refund_needs_review(id) AS held
         FROM public."Order" WHERE id=$1`, [id]);
       assert.deepEqual(held, { reviewNeeded: true, held: mode === "ambiguous" });
@@ -1590,7 +1628,11 @@ async function proveCaseAmounts(lifecycle, staffClient) {
   });
   const prepare = cases.prepareCaseStaffResolution;
   const old = await openAmountCase("casedrift", 13999);
+  const [beforeClaim] = (await refundInventory()).amountSummary;
   const claim = await prepare(old);
+  const [pending] = (await refundInventory()).amountSummary;
+  assert.equal(Number(pending.active_case_claims), Number(beforeClaim.active_case_claims) + 1);
+  assert.equal(Number(pending.conflict_active_claims), Number(beforeClaim.conflict_active_claims) + 1);
   assert.equal((await readStaffOrderDetail("admin", "casedrift", staffClient)).chargedTotalCents, 13999);
   assert.equal(claim.refundAmountCents, 12999);
 
@@ -1638,6 +1680,8 @@ async function proveCaseAmounts(lifecycle, staffClient) {
   const recorded = await cases.loadCaseStaffResolutionProviderRecovery(old);
   assert.equal(recorded.status, "PROVIDER_RECORDED");
   assert.equal(recorded.claimId, found.claimId);
+  const [held] = (await refundInventory()).amountSummary;
+  assert.equal(Number(held.case_recorded_unfinished), Number(pending.case_recorded_unfinished) + 1);
   const detail = await readStaffOrderDetail("admin", "casedrift", staffClient);
   assert.equal(detail.sellerRefundId, refund.id);
   assert.equal(detail.sellerRefundAmountCents, 12999);
@@ -1645,6 +1689,8 @@ async function proveCaseAmounts(lifecycle, staffClient) {
   await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999 WHERE id='casedrift'`);
   assert.equal((await finish()).status, "FINALIZED");
   assert.equal((await finish()).action, "replay");
+  const [finalized] = (await refundInventory()).amountSummary;
+  assert.equal(finalized.case_recorded_unfinished, pending.case_recorded_unfinished);
 
   for (const [id, charged, subtotal] of [["casehigher", 13999], ["caselower", 11999],
     ["casezero", 0], ["casenosub", null, 0]]) {
@@ -1907,7 +1953,14 @@ try {
   await permissions();
   await owner.query(`INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
     VALUES ('second','second','second@example.test','Second','ADMIN',false,now(),now())`);
+  await proveHistoricalInventory();
   await proveOrderAmounts(false);
+  const [baseline] = (await refundInventory()).amountSummary;
+  for (const [key, expected] of Object.entries({
+    paid_orders: 3, amount_conflicts: 2, conflict_active_claims: 2, matching_totals: 1,
+    active_seller_claims: 2, active_blocked_claims: 1, outstanding_blocked: 1, missing_review_marker: 1,
+  })) assert.equal(Number(baseline[key]), expected, key);
+  console.log("Inventory separates conflicts, missing review markers and unmatched partial refunds.");
   await proveConcurrentReconciliation(false);
   await order("reviewstale");
   const staffUrl = new URL(url);
@@ -1916,6 +1969,10 @@ try {
   await owner.query("ALTER ROLE grainline_staff_read_runtime PASSWORD '" + staffUrl.password + "'");
   staff = new pg.Client({ connectionString: staffUrl.href });
   await staff.connect();
+  await assert.rejects(staff.query('SELECT 1 FROM public."OrderPaymentEvent" LIMIT 1'),
+    error => error.code === "42501");
+  await assert.rejects(app.$queryRaw`SELECT 1 FROM public."OrderPaymentEvent" LIMIT 1`,
+    error => sqlErrors.getPrismaRawSqlState(error) === "42501");
   staffClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: staffUrl.href }) });
   await proveExternalReviewNotes(false);
   await proveStaleReview(staff, staffClient, false);
@@ -2104,6 +2161,9 @@ try {
   await proveRestartWithPartialRefunds(staff, staffClient);
   await proveClaimRecovery(false);
   await proveClaimRecovery(true);
+  const [end] = (await refundInventory()).amountSummary;
+  assert.ok(Number(end.missing_total) > 0 && Number(end.missing_subtotal) > 0);
+  console.log("Inventory includes legacy payments and unfinished Case recordings.");
   await permissions();
   console.log("Matched audit and ledger, replay, timestamp ties, forward updates and separate runtime grants");
 } finally {

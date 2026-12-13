@@ -129,9 +129,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "2277394d0359f2068bede7b93fb3b62b4b4e1c72b5f2ec53091c948082099294  scripts/order-refund-648-production-inventory.sql" \
+          echo "445337c0d62ad6c597c29ee6fbc8d619863bf436f22e2a1fed99241a8e636248  scripts/order-refund-648-production-inventory.sql" \
             | sha256sum --check --status
-          echo "713729682c04242cc5d1659170500a183471fbdde9e266a5bb460fb019788743  scripts/order-refund-648-production-inventory.mjs" \
+          echo "8eac08ff202f6812f46bfa21347cfeaf82fee964ebffa611fc4827ae83b21fd9  scripts/order-refund-648-production-inventory.mjs" \
             | sha256sum --check --status
           node --test tests/order-refund-648-production-inventory.test.mjs
       - name: Verify owner connection boundary
