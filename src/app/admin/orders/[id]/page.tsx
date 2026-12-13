@@ -490,6 +490,10 @@ export default async function AdminOrderDetailPage({
           orderId={order.id}
           reviewNeeded={order.reviewNeeded}
           reviewVersion={order.reviewVersion}
+          canInspectClosedRefund={
+            process.env.ADMIN_REFUND_COMPARISON === "test" && staff.role === "ADMIN"
+            && order.reviewNeeded && !order.reviewVersion && order.refundClaimState === null
+          }
           labelStatus={order.labelStatus ?? null}
           labelClawbackStatus={order.labelClawbackStatus ?? null}
           canReconcileRefundClaim={

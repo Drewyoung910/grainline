@@ -4,7 +4,7 @@ import { calculateCheckoutAmounts } from "./checkoutAmounts.ts";
 type RefundResolution = "FULL" | "PARTIAL" | "REFUND_FULL" | "REFUND_PARTIAL";
 type CreatedRefund = Pick<Stripe.Refund,
   "id" | "status" | "payment_intent" | "currency" | "amount" | "transfer_reversal"
->;
+> & Partial<Pick<Stripe.Refund, "failure_balance_transaction" | "failure_reason" | "source_transfer_reversal">>;
 type RefundCreator = (
   params: Stripe.RefundCreateParams,
   requestOptions: { idempotencyKey: string },
@@ -156,6 +156,10 @@ function assertCreatedRefundUsable(refund: CreatedRefund, opts: MarketplaceRefun
     throw new StripeRefundTerminalStatusError(
       `Stripe refund ${refund.id} returned ${refund.status} status.`,
     );
+  }
+  if (refund.failure_balance_transaction != null || refund.failure_reason != null
+    || refund.source_transfer_reversal != null) {
+    throw new StripeRefundEvidenceError("Stripe refund requires balance or account reconciliation.");
   }
   if (refund.status != null && !["pending", "requires_action", "succeeded"].includes(refund.status)) {
     throw new StripeRefundEvidenceError("Stripe returned an unsupported refund status.");

@@ -17,6 +17,7 @@ import { workshopPaymentState, ordersAwaitingFulfillment } from "../../src/lib/w
 import { latestSuccessfulRefund } from "../../src/lib/stripeWebhookState.ts";
 import { applySignedRefundWebhook, observeSignedRefund } from "../../src/lib/orderPaymentSignedWebhook.ts";
 import { isFullRefundOnHold, orderPaymentPresentationState } from "../../src/lib/orderPaymentPresentation.ts";
+import { compareRefundCharge } from "../../src/lib/refundChargeComparison.ts";
 import { proveCaseRefundRecoveryFindings } from "./scenarios/case-refund-recovery.mjs";
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
 
@@ -397,6 +398,49 @@ async function proveLateUpdates(staff, staffClient) {
   assert.notEqual(next.reviewVersion, partial.reviewVersion);
   const held = await readStaffOrderDetail("admin", "later", staffClient);
   assert.equal(held.reviewVersion, null);
+  await assert.rejects(app.$queryRaw`SELECT public.grainline_order_staff_refund_snapshot('admin','later')`, /permission denied/);
+  await owner.query(`UPDATE public."User" SET banned=false WHERE id='reviewer'`);
+  for (const actor of ["reviewer", "buyer", "missing"]) {
+    await assert.rejects(staff.query("SELECT public.grainline_order_staff_refund_snapshot($1,'later')", [actor]),
+      error => error.code === "42501");
+  }
+  const evidence = (await staff.query("SELECT public.grainline_order_staff_refund_snapshot('admin','later') AS data")).rows[0].data;
+  assert.equal(evidence.history.length, 5);
+  assert.equal(evidence.history.filter(r => r.status === "failed").length, 1);
+  assert.doesNotMatch(JSON.stringify(evidence), /Preserve evidence|reviewNote|example.test|metadata/);
+  let calls = 0;
+  const provider = {
+    charges: { retrieve: async () => {
+      calls++;
+      return { object: "charge", id: "ch_later", payment_intent: "pi_later", currency: "usd",
+        livemode: false, paid: true, captured: true, status: "succeeded", amount_captured: 12999,
+        amount: 12999, amount_refunded: 12999, refunded: true, disputed: false,
+        source_transfer: null, transfer_data: null };
+    } },
+    refunds: { list: async () => ({ object: "list", has_more: false, data: [
+      { ...refund, status: "succeeded", source_transfer_reversal: null, transfer_reversal: null },
+    ] }) },
+    disputes: { list: async () => ({ object: "list", has_more: false, data: [] }) },
+  };
+  const compare = target => compareRefundCharge(staffClient, provider, "admin", target);
+  assert.equal(await compare("missing"), "incomplete");
+  assert.equal(calls, 0);
+  assert.equal(await compare(id), "difference");
+  assert.equal(calls, 2);
+  assert.deepEqual(await snapshot(), before);
+  assert.equal((await readStaffOrderDetail("admin", id, staffClient)).reviewNote, flags.reviewNote);
+  const original = provider.refunds.list;
+  provider.refunds.list = async () => {
+    const newer = { ...event, id: "evt_duringinspection", created: now + 3 };
+    const lease = await reserve(newer);
+    await apply(newer, lease.claimGeneration);
+    await finish(newer, lease.claimGeneration);
+    return original();
+  };
+  assert.equal(await compare(id), "changed");
+  assert.deepEqual(await snapshot(), before);
+  assert.equal((await read()).status, "needs_review");
+  console.log("Admin-only snapshot, comparison without mutation and concurrent refund notice passed");
   console.log("Staff Prisma read and mutation, unchanged Order with new payment evidence, and blocked display passed");
   {
     const readStaff = async () => (await staff.query(`SELECT review_needed,review_note

@@ -275,4 +275,48 @@ REVOKE ALL ON FUNCTION public.grainline_order_staff_review_version(text,text),
 GRANT EXECUTE ON FUNCTION public.grainline_order_staff_review_version(text,text),
   public.grainline_order_staff_mark_reviewed_v2(text,text,text)
   TO grainline_staff_read_runtime;
+-- Read-only comparison for a flagged payment after the claim has closed.
+-- Never expose notes, buyer details or arbitrary provider metadata here.
+CREATE FUNCTION public.grainline_order_staff_refund_snapshot(p_actor text, p_order text)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $snapshot$
+BEGIN
+  IF session_user <> 'grainline_staff_read_runtime' OR NOT EXISTS (
+    SELECT FROM public."User" WHERE id=p_actor AND role='ADMIN' AND NOT banned AND "deletedAt" IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Refund comparison requires active admin' USING ERRCODE='42501';
+  END IF;
+  RETURN (
+    SELECT jsonb_build_object(
+      'revision', o.xmin::text, 'charge', o."stripeChargeId", 'intent', o."stripePaymentIntentId",
+      'transfer', o."stripeTransferId", 'currency', lower(o.currency), 'charged', o."chargedTotalCents",
+      'recorded', o."sellerRefundAmountCents", 'reference', o."sellerRefundId",
+      'disputed', o."paymentOpenDisputeBlocked" OR EXISTS (
+        SELECT FROM public."OrderPaymentEvent" e WHERE e."orderId"=o.id AND e."eventType"='DISPUTE'),
+      'history', (
+        SELECT jsonb_agg(to_jsonb(entry) ORDER BY entry.kind,entry.event) FROM (
+          (SELECT 'ledger' AS kind, e.id AS event, e."stripeObjectId" AS refund, e."amountCents" AS amount,
+             lower(e.currency) AS currency, e.status,
+             e.metadata->>'totalRefundedCents' AS total,
+             coalesce(e.metadata#>>'{refundAccounting,transferReversalId}',e.metadata->>'transferReversalId') AS reversal,
+             coalesce(e.metadata#>>'{refundAccounting,transferReversalAmountCents}',e.metadata->>'transferReversalAmountCents') AS reversed
+           FROM public."OrderPaymentEvent" e WHERE e."orderId"=o.id AND e."eventType"='REFUND' LIMIT 101)
+          UNION ALL
+          (SELECT 'notice', r."eventId", r."refundId", r."amountCents", r.currency, r.status,
+             NULL, NULL, NULL
+           FROM public."RefundObservation" r WHERE r."orderId"=o.id LIMIT 101)
+        ) entry
+      )
+    )
+    FROM public."Order" o
+    WHERE o.id=p_order AND o."paidAt" IS NOT NULL AND o."reviewNeeded"
+      AND o."refundClaimId" IS NULL AND o."caseResolutionClaimId" IS NULL
+      AND coalesce(o."sellerRefundId",'') NOT IN ('pending','ambiguous_refund_pending_reconciliation')
+      AND (o."blockedCheckoutRefundRequiredAt" IS NULL OR o."blockedCheckoutRefundRecordedAt" IS NOT NULL)
+  );
+END
+$snapshot$;
+REVOKE ALL ON FUNCTION public.grainline_order_staff_refund_snapshot(text,text)
+  FROM PUBLIC, grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_order_staff_refund_snapshot(text,text)
+  TO grainline_staff_read_runtime;
 COMMIT;

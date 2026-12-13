@@ -23,6 +23,10 @@ function refundPaymentIntentId(refund: Stripe.Refund) {
     : refund.payment_intent?.id ?? null;
 }
 
+function chargeId(refund: Stripe.Refund) {
+  return typeof refund.charge === "string" ? refund.charge : refund.charge?.id ?? null;
+}
+
 export function canonicalRefund(refund: Stripe.Refund) {
   return {
     id: refund.id,
@@ -30,6 +34,7 @@ export function canonicalRefund(refund: Stripe.Refund) {
     amount: refund.amount,
     currency: refund.currency,
     paymentIntent: refundPaymentIntentId(refund),
+    charge: chargeId(refund),
     status: refund.status ?? null,
     metadata: {
       claimId: refund.metadata?.grainline_refund_claim_id ?? null,
@@ -104,6 +109,7 @@ export async function scanRefundProvider(
       !refund || refund.object !== "refund"
       || typeof refund.id !== "string" || !/^re_[a-zA-Z0-9]{1,217}$/.test(refund.id)
       || refundPaymentIntentId(refund) !== claim.paymentIntentId
+      || (refund.charge != null && !/^ch_[A-Za-z0-9]{1,252}$/.test(chargeId(refund) ?? ""))
       || !Number.isSafeInteger(refund.amount) || refund.amount < 1
       || typeof refund.currency !== "string" || refund.currency.toLowerCase() !== claim.currency
       || !Number.isSafeInteger(refund.created) || refund.created < 1
@@ -111,6 +117,16 @@ export async function scanRefundProvider(
   }
 
   function validateMatch(refund: Stripe.Refund) {
+    // A returned balance or a refund on another account needs a separate
+    // accounting check. Neither is proof that no provider action occurred.
+    if (refund.failure_balance_transaction != null || refund.failure_reason != null
+      || refund.source_transfer_reversal != null) {
+      throw new Required("Stripe refund requires balance or account reconciliation");
+    }
+    if (refund.status !== null
+      && !["failed", "canceled", "succeeded", "pending", "requires_action"].includes(refund.status)) {
+      throw new Required("Unsupported Stripe refund status during inspection");
+    }
     if (
       !matchesMetadata(refund.metadata)
       || !refundMatchesPayment(refund, {
@@ -163,11 +179,17 @@ export async function scanRefundProvider(
   const retrieved = await client.retrieve(listed.id, { expand: ["transfer_reversal"] });
   validateRow(retrieved);
   validateMatch(retrieved);
-  if (listed.id !== retrieved.id || listed.created !== retrieved.created) {
+  if (listed.id !== retrieved.id || listed.created !== retrieved.created
+    || chargeId(listed) !== chargeId(retrieved)) {
     throw new Required("Stripe refund evidence drifted between listing and retrieval");
   }
-  if (!consistentReversal(listed.transfer_reversal, retrieved.transfer_reversal)
-    || !consistentReversal(listed.source_transfer_reversal, retrieved.source_transfer_reversal)) {
+  // Only allow progress from an unsettled state. A later failure can be
+  // genuine, but the two snapshots cannot authorize a claim release.
+  if (listed.status !== retrieved.status && (
+    listed.status === "succeeded" || listed.status === "failed" || listed.status === "canceled"
+    || retrieved.status === "failed" || retrieved.status === "canceled" || retrieved.status === null
+  )) throw new Required("Conflicting Stripe refund statuses during inspection");
+  if (!consistentReversal(listed.transfer_reversal, retrieved.transfer_reversal)) {
     throw new Required("Stripe transfer reversal evidence changed during inspection");
   }
   return { ...evidence, retrievedMatch: retrieved };

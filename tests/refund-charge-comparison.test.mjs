@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { compareRefundCharge } from "../src/lib/refundChargeComparison.ts";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+
+function fixture() {
+  const transfer = {
+    object: "transfer", id: "tr_shop", amount: 900, amount_reversed: 500, source_transaction: "ch_paid",
+    livemode: false, currency: "usd",
+  };
+  const charge = {
+    object: "charge", id: "ch_paid", source_transfer: null, payment_intent: "pi_buyer", transfer,
+    amount: 1000, amount_captured: 1000, amount_refunded: 600, currency: "usd", refunded: false,
+    disputed: false, paid: true, captured: true, status: "succeeded", livemode: false,
+  };
+  const refunds = [100, 500].map((amount, i) => ({
+    object: "refund", id: "re_" + i, charge: charge.id, payment_intent: charge.payment_intent,
+    amount, currency: "usd", status: "succeeded", source_transfer_reversal: null,
+    transfer_reversal: i === 0 ? null : {
+      object: "transfer_reversal", id: "trr_return", amount: 500, currency: "usd",
+      transfer: transfer.id, source_refund: "re_1",
+    },
+  }));
+  const history = refunds.map((r, i) => ({
+    kind: "ledger", event: "event" + i, refund: r.id, amount: r.amount, currency: "usd",
+    status: "succeeded", total: i === 0 ? "100" : "600",
+    reversal: r.transfer_reversal?.id ?? null, reversed: i === 0 ? null : "500",
+  }));
+  const evidence = {
+    revision: "11", intent: charge.payment_intent, charge: charge.id, transfer: transfer.id,
+    charged: 1000, recorded: 600, currency: "usd", reference: "re_1", disputed: false, history,
+  };
+  const list = { object: "list", has_more: false, data: refunds };
+  const disputes = { object: "list", has_more: false, data: [] };
+  const calls = [];
+  const check = { evidence, list, disputes, charge, transfer, refunds, history, calls };
+  const client = { async $queryRaw(parts, ...params) {
+    assert.match(parts.join("?"), /grainline_order_staff_refund_snapshot/);
+    assert.deepEqual(params, ["admin", "order"]);
+    calls.push("staff");
+    return [{ evidence: structuredClone(check.evidence) }];
+  } };
+  const provider = {
+    charges: { async retrieve(id, params, options) {
+      assert.equal(id, "ch_paid");
+      assert.deepEqual(params.expand, ["transfer"]);
+      assert.equal(options.maxNetworkRetries, 0);
+      calls.push("charge");
+      return structuredClone(charge);
+    } },
+    refunds: { async list(params) {
+      assert.deepEqual(params, { charge: "ch_paid", limit: 100,
+        expand: ["data.failure_balance_transaction", "data.transfer_reversal"] });
+      calls.push("refunds");
+      return list;
+    } },
+    disputes: { async list(params) {
+      assert.deepEqual(params, { charge: "ch_paid", limit: 1 });
+      calls.push("disputes");
+      return disputes;
+    } },
+  };
+  return Object.assign(check, { client, provider, run: () => compareRefundCharge(client, provider, "admin", "order") });
+}
+
+test("counts distinct partial refunds once across repeated ledger entries and notices", async () => {
+  const f = fixture();
+  f.history.push({ ...f.history[0], event: "repeat" }, { ...f.history[0], kind: "notice", event: "notice" });
+  assert.equal(await f.run(), "consistent");
+  assert.deepEqual(f.calls, ["staff", "charge", "refunds", "disputes", "charge", "staff"]);
+});
+
+for (const [name, change, expected] of [
+  ["incomplete pagination", f => f.list.has_more = true, "incomplete"],
+  ["missing end marker", f => delete f.list.has_more, "incomplete"],
+  ["duplicate refund", f => f.refunds.push(f.refunds[0]), "incomplete"],
+  ["unrecorded refund", f => f.history.shift(), "difference"],
+  ["unrecorded reversal amount", f => f.history[1].reversed = null, "reversal"],
+  ["no local reversal record", f => {
+    f.history[1].reversal = null;
+    f.history[1].reversed = null;
+  }, "reversal"],
+  ["malformed reversal ID", f => {
+    f.refunds[1].transfer_reversal.id = f.history[1].reversal = ["trr_return"];
+  }, "reversal"],
+  ["live transfer in test mode", f => f.transfer.livemode = true, "incomplete"],
+  ["charge mismatch", f => f.refunds[0].charge = "ch_other", "incomplete"],
+  ["account scope", f => f.charge.source_transfer = "tr_other", "incomplete"],
+  ["live charge in test mode", f => f.charge.livemode = true, "incomplete"],
+  ["wrong intent", f => f.charge.payment_intent = "pi_other", "incomplete"],
+  ["charged amount", f => f.charge.amount_captured--, "incomplete"],
+  ["currency", f => f.refunds[0].currency = "cad", "incomplete"],
+  ["unexpected charge total", f => f.charge.amount_refunded++, "difference"],
+  ["unknown local total", f => f.evidence.recorded = null, "difference"],
+  ["historical status disagreement", f => f.history[1].status = "failed", "difference"],
+  ["historical total decreased", f => f.history[0].total = "900", "difference"],
+  ["unknown status", f => f.refunds[1].status = null, "incomplete"],
+  ["pending refund", f => f.refunds[1].status = "pending", "pending"],
+  ["requires action", f => f.refunds[1].status = "requires_action", "pending"],
+  ["canceled refund", f => f.refunds[0].status = "canceled", "failed"],
+  ["transfer mismatch", f => f.transfer.source_transaction = "ch_other", "incomplete"],
+  ["missing expansion", f => f.refunds[1].transfer_reversal = "trr_return", "reversal"],
+  ["other refund reversal", f => f.refunds[1].transfer_reversal.source_refund = "re_0", "reversal"],
+  ["other transfer", f => f.refunds[1].transfer_reversal.transfer = "tr_other", "reversal"],
+  ["unexplained reversal", f => f.transfer.amount_reversed++, "reversal"],
+  ["local dispute", f => f.evidence.disputed = true, "dispute"],
+  ["dispute list", f => f.disputes.data.push({}), "dispute"],
+  ["partial dispute list", f => f.disputes.has_more = true, "dispute"],
+  ["disputed charge", f => f.charge.disputed = true, "dispute"],
+  ["missing failure credit", f => f.refunds[0].status = "failed", "credit"],
+  ["conflicting credit", f => f.refunds[0].failure_balance_transaction = "txn_unknown", "credit"],
+]) test("keeps review open for " + name, async () => {
+  const f = fixture();
+  change(f);
+  assert.equal(await f.run(), expected);
+});
+
+test("a matched failure credit still requires a human decision", async () => {
+  const f = fixture();
+  f.refunds[0].status = "failed";
+  const credit = f.refunds[0].failure_balance_transaction = {
+    object: "balance_transaction", type: "refund_failure", source: "re_0",
+    id: "txn_failure", amount: 100, currency: "usd",
+  };
+  assert.equal(await f.run(), "failed");
+  credit.source = "re_1";
+  assert.equal(await f.run(), "credit");
+  credit.source = "re_0";
+  credit.amount = 99;
+  assert.equal(await f.run(), "credit");
+  f.refunds[0].failure_reason = "charge_for_pending_refund_disputed";
+  assert.equal(await f.run(), "dispute");
+});
+
+test("closed or excessive local history never calls Stripe", async () => {
+  for (const evidence of [null, { ...fixture().evidence, history: Array(101).fill({}) }]) {
+    const f = fixture();
+    f.evidence = evidence;
+    assert.equal(await f.run(), "incomplete");
+    assert.deepEqual(f.calls, ["staff"]);
+  }
+});
+
+for (const source of ["order", "charge", "transfer"]) {
+  test("discards the result after a change to the " + source, async () => {
+    const f = fixture();
+    f.provider.disputes.list = async () => {
+      if (source === "order") f.evidence.revision = "12";
+      if (source === "charge") f.charge.amount_refunded++;
+      if (source === "transfer") f.transfer.amount_reversed++;
+      return f.disputes;
+    };
+    assert.equal(await f.run(), "changed");
+  });
+}
+
+test("the comparison requires an admin PIN, explicit test mode and test credentials, and returns only fixed copy", async () => {
+  const f = fixture();
+  let role = "ADMIN", pin = true;
+  const env = {};
+  const action = loadWithStubs("src/app/admin/orders/[id]/refundReconciliationActions.ts", {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk", sessionId: "session" }) },
+    "next/headers": { cookies: async () => ({ get: () => ({ value: "cookie" }) }) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: "admin", role }) },
+    "@/lib/adminPin": { verifyAdminPinCookieValue: async () => pin },
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => f.client },
+    "@/lib/refundChargeComparison": { compareRefundCharge },
+    "@/lib/stripe": { stripe: f.provider },
+  }).inspectClosedRefund;
+  // Per-file test process only. The Stripe module is replaced with the reader above.
+  for (const key of ["ADMIN_REFUND_COMPARISON", "STRIPE_SECRET_KEY"]) env[key] = process.env[key];
+  try {
+    delete process.env.ADMIN_REFUND_COMPARISON;
+    process.env.STRIPE_SECRET_KEY = "sk_test_fixture";
+    assert.equal((await action("order")).ok, false);
+    process.env.ADMIN_REFUND_COMPARISON = "test";
+    process.env.STRIPE_SECRET_KEY = "sk_live_fixture";
+    assert.equal((await action("order")).ok, false);
+    process.env.STRIPE_SECRET_KEY = "sk_test_fixture";
+    role = "EMPLOYEE";
+    assert.equal((await action("order")).ok, false);
+    role = "ADMIN";
+    pin = false;
+    assert.equal((await action("order")).ok, false);
+    pin = true;
+    assert.equal((await action("../bad")).ok, false);
+    assert.equal(f.calls.length, 0);
+    const state = await action("order", { charge: "ch_untrusted" });
+    assert.equal(state.ok, true);
+    assert.match(state.message, /separate verification/);
+    assert.doesNotMatch(JSON.stringify(state), /ch_paid|re_1|trr_return|pi_buyer/);
+    f.provider.charges.retrieve = async () => { throw new Error("ch_sensitive"); };
+    const failed = await action("order");
+    assert.equal(failed.ok, false);
+    assert.doesNotMatch(JSON.stringify(failed), /ch_sensitive/);
+  } finally {
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

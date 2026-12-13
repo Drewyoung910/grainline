@@ -4,6 +4,7 @@ import { useActionState, useEffect, useRef } from "react";
 import { useFormStatus } from "react-dom";
 import { appendNote, markReviewed, recordLabelVoided, type AdminOrderActionState } from "../../actions";
 import {
+  inspectClosedRefund,
   reconcileAmbiguousOrderRefund,
   type RefundReconciliationActionState,
 } from "./refundReconciliationActions";
@@ -45,6 +46,23 @@ function ActionMessage({
   return null;
 }
 
+function ClosedRefundCheck({ orderId }: { orderId: string }) {
+  const [state, action, pending] = useActionState<RefundReconciliationActionState, FormData>(
+    inspectClosedRefund.bind(null, orderId), initialState,
+  );
+  return (
+    <form action={action} className="space-y-2">
+      <button type="submit" disabled={pending} className="btn btn-secondary btn-sm">
+        {pending ? "Comparing…" : "Compare test refund with Stripe"}
+      </button>
+      <p className="text-sm text-neutral-600">Read only. This cannot clear a hold or issue a refund.</p>
+      <p role="status" className="text-sm text-amber-900">
+        {!pending && (state.error ?? state.message)}
+      </p>
+    </form>
+  );
+}
+
 export default function AdminOrderActions({
   orderId,
   reviewNeeded,
@@ -52,6 +70,7 @@ export default function AdminOrderActions({
   labelStatus,
   labelClawbackStatus,
   canReconcileRefundClaim,
+  canInspectClosedRefund,
   refundClaimState,
 }: {
   orderId: string;
@@ -60,6 +79,7 @@ export default function AdminOrderActions({
   labelStatus: string | null;
   labelClawbackStatus: string | null;
   canReconcileRefundClaim: boolean;
+  canInspectClosedRefund: boolean;
   refundClaimState: "pending" | "ambiguous" | null;
 }) {
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -128,6 +148,10 @@ export default function AdminOrderActions({
           If the records disagree, verify the payment in Stripe. Do not issue another refund.
           Reload the order to check for updates.
         </p>
+      )}
+
+      {canInspectClosedRefund && !refundClaimState && reviewNeeded && !reviewVersion && (
+        <ClosedRefundCheck key={orderId} orderId={orderId} />
       )}
 
       {reviewNeeded && reviewVersion && (

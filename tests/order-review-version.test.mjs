@@ -74,12 +74,12 @@ test("review panel hides the action without a version and keeps the separate ref
   const Panel = loadWithStubs("src/app/admin/orders/[id]/AdminOrderActions.tsx", {
     "../../actions": { markReviewed: { bind: (...args) => { bindings.push(args); return () => {}; } },
       recordLabelVoided: () => {}, appendNote: () => {} },
-    "./refundReconciliationActions": { reconcileAmbiguousOrderRefund: () => {} },
+    "./refundReconciliationActions": { reconcileAmbiguousOrderRefund: () => {}, inspectClosedRefund: () => {} },
     "react-dom": { useFormStatus: () => ({ pending: false }) },
   }).default;
-  const render = version => renderToStaticMarkup(React.createElement(Panel, {
+  const render = (version, inspect = false, claim = version ? null : "ambiguous") => renderToStaticMarkup(React.createElement(Panel, {
     orderId: "order", reviewNeeded: true, reviewVersion: version,
-    canReconcileRefundClaim: !version, refundClaimState: version ? null : "ambiguous",
+    canReconcileRefundClaim: !!claim, refundClaimState: claim, canInspectClosedRefund: inspect,
   }));
   assert.match(render(seen), /Mark as Reviewed/);
   assert.deepEqual(bindings[0], [null, "order", seen]);
@@ -87,6 +87,14 @@ test("review panel hides the action without a version and keeps the separate ref
   assert.doesNotMatch(blocked, /Mark as Reviewed/);
   assert.match(blocked, /Stripe reconciliation/);
   assert.match(blocked, /review stays open/i);
+  const diagnostic = /Compare test refund with Stripe/;
+  assert.doesNotMatch(render(null, false, null), diagnostic);
+  assert.doesNotMatch(render(null, true, "pending"), diagnostic);
+  assert.doesNotMatch(render(seen, true), diagnostic);
+  const closed = render(null, true, null);
+  assert.match(closed, diagnostic);
+  assert.match(closed, /cannot clear a hold or issue a refund/);
+  assert.doesNotMatch(closed, /Mark as Reviewed|Stripe reconciliation/);
 });
 
 test("detail obtains the version in the same query, and a missing draft can only fall back to reading", async () => {

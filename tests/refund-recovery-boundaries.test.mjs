@@ -97,6 +97,23 @@ for (const source of ["SELLER", "CASE"]) {
         await assert.rejects(scan([last({ ...refund, [key]: "trr_seen" })], { ...refund, status: "failed" }), required);
       }
     });
+    for (const [name, first, second] of [
+      ["a changed charge", { charge: "ch_a" }, { charge: "ch_b" }],
+      ["a failed refund after apparent success", { status: "succeeded" }, { status: "failed" }],
+      ["a canceled refund after apparent success", { status: "succeeded" }, { status: "canceled" }],
+      ["success after failure", { status: "failed" }, { status: "succeeded" }],
+      ["a failure credit on a pending refund", {}, { failure_balance_transaction: "txn_failure" }],
+      ["a disappeared failure credit", { status: "failed", failure_balance_transaction: "txn_failed" }, { status: "failed" }],
+      ["a returned balance on a failed refund", { status: "failed" }, { status: "failed", failure_balance_transaction: "txn_failed" }],
+      ["a dispute failure", {}, { status: "failed", failure_reason: "charge_for_pending_refund_disputed" }],
+      ["a destination-side reversal", {}, { source_transfer_reversal: "trr_destination" }],
+      ["an unsupported listing status", { status: "mystery" }, { status: "succeeded" }],
+    ]) {
+      it("keeps " + name + " under review", async () => {
+        await assert.rejects(scan([last({ ...refund, ...first })], { ...refund, ...second }), required);
+      });
+    }
+
     it("accepts a later status and expanded transfer on the same refund", async () => {
       const result = await scan([{ data: [other], has_more: true }, last(refund)], {
         ...refund, payment_intent: { id: claim.paymentIntentId }, status: "succeeded",
@@ -137,11 +154,12 @@ for (const source of ["SELLER", "CASE"]) {
       const opts = { ...claim, amountCents: claim.refundAmountCents, idempotencyKeyBase: claim.idempotencyScope };
       for (const changes of [
         { id: "re_bad_id" }, { amount: 1 }, { payment_intent: "pi_wrong" },
+        { failure_balance_transaction: "txn_failure" }, { source_transfer_reversal: "trr_wrong" },
         { transfer_reversal: { id: "trr_one", currency: "usd", amount: refund.amount + 1 } },
       ]) {
         await assert.rejects(marketplace.createMarketplaceRefundWithCreator(
           opts, async () => ({ ...refund, ...changes }),
-        ), /inconsistent|invalid/i);
+        ), /inconsistent|invalid|requires balance/i);
       }
     });
 

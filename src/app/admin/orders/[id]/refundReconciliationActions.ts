@@ -4,6 +4,9 @@ import { auth } from "@clerk/nextjs/server";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
+import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
+import { adminPinExpiredActionState } from "@/lib/adminPinApi";
+import { compareRefundCharge } from "@/lib/refundChargeComparison";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import {
   ADMIN_PIN_COOKIE_NAME,
@@ -66,6 +69,40 @@ async function requirePinnedAdmin() {
     throw new Error("Forbidden");
   }
   return admin;
+}
+
+const comparisonMessages = {
+  consistent: "The refund IDs, amounts and statuses agree at this check. Settlement still needs separate verification.",
+  incomplete: "There is not enough verified history to compare this payment. Check the full charge in Stripe.",
+  dispute: "Check the dispute history in Stripe before considering any further refund.",
+  credit: "The returned funds could not be verified. Check Stripe’s balance transactions.",
+  reversal: "The transfer reversals need a separate accounting review in Stripe.",
+  failed: "Stripe reports a failed or canceled refund. Check returned funds and seller transfers before taking any action.",
+  pending: "A refund is pending or requires action. Check its current status in Stripe.",
+  difference: "The refund records disagree. Compare each refund with the charge in Stripe.",
+  changed: "The evidence changed during comparison. Reload the order and check again.",
+};
+
+// Diagnostic only. Keep this separate from the create-capable reconciliation
+// action. The flag only permits test-mode inspection in the rehearsal.
+export async function inspectClosedRefund(
+  orderId: string, _previous: unknown,
+): Promise<RefundReconciliationActionState> {
+  try {
+    const admin = await requirePinnedAdmin();
+    if (process.env.ADMIN_REFUND_COMPARISON !== "test"
+      || !/^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? "")
+      || typeof orderId !== "string" || !/^[A-Za-z0-9._:-]{1,191}$/.test(orderId)) {
+      return { ok: false, error: "Refund comparison is unavailable." };
+    }
+    const { stripe } = await import("@/lib/stripe");
+    const result = await compareRefundCharge(getOrderStaffReadClient(), stripe, admin.id, orderId);
+    return { ok: true, message: comparisonMessages[result] };
+  } catch (error) {
+    // Provider errors can contain identifiers and request details.
+    return adminPinExpiredActionState(error)
+      ?? { ok: false, error: "Could not verify the refund. The review remains open." };
+  }
 }
 
 async function finalizePreparedRefund(
