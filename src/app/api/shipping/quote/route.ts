@@ -11,12 +11,12 @@ import {
 } from "@/lib/shipping-token";
 import {
   filterShippoRatesForCheckout,
+  hasShippoRateShape,
   normalizeShippoRatesForCheckout,
   PICKUP_RATE_OBJECT_ID,
   resolveSellerCheckoutShippingPolicy,
   safeFallbackShippingCents,
   type SellerConfiguredShippingRate,
-  type ShippoQuoteRate,
 } from "@/lib/shippingQuoteState";
 import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrderState";
 import { shippingQuoteRatelimit, safeRateLimit, rateLimitResponse } from "@/lib/ratelimit";
@@ -643,8 +643,8 @@ export async function POST(req: Request) {
       });
     }
 
-    type ShippoShipment = { rates?: ShippoQuoteRate[] };
-    let rates: ShippoQuoteRate[] = [];
+    type ShippoShipment = { rates?: unknown };
+    let rates: unknown;
 
     try {
       // Build Shippo shipment + fetch rates (async=false embeds rates)
@@ -671,7 +671,7 @@ export async function POST(req: Request) {
           }),
         ),
       });
-      rates = Array.isArray(shipment?.rates) ? shipment.rates : [];
+      rates = shipment?.rates;
     } catch (err) {
       logServerError(err, {
         source: "shipping_quote_shippo_fallback",
@@ -716,6 +716,13 @@ export async function POST(req: Request) {
       return privateJson({ rates: fallbackRates });
     }
 
+    // A malformed response must not authorize a new platform charge.
+    // Preserve explicit pickup and the existing policy for a real empty array.
+    const unusableQuote = () => sellerAllowsPickup
+      ? pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination })
+      : privateJson({ rates: [], error: "Shipping rates are temporarily unavailable. Please try again." });
+    if (!Array.isArray(rates)) return unusableQuote();
+
     // Filter by seller's preferred carriers (if set) before signing.
     // Do not replace carrier-filtered results with a platform fallback; that
     // silently bypasses the seller's configured carrier policy.
@@ -735,6 +742,10 @@ export async function POST(req: Request) {
     }
 
     const validRates = normalizeShippoRatesForCheckout(filtered.rates).slice(0, 12);
+
+    if (validRates.length === 0 && rates.some(rate => !hasShippoRateShape(rate))) {
+      return unusableQuote();
+    }
 
     const out = validRates
       .map(({ label, amountCents, carrier, service, estDays, objectId }) => {

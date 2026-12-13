@@ -4,7 +4,8 @@ import { readResponseTextWithTimeout } from "./responseText.ts";
 import { requiredProductionEnv } from "./env.ts";
 import { shippoProviderErrorMessage } from "./shippoErrorSanitize.ts";
 import { DEFAULT_CURRENCY, normalizeCurrencyCode } from "./money.ts";
-import { safeProviderShippingCents } from "./shippingQuoteState.ts";
+import { isTextWithinCodePointRange } from "./textLength.ts";
+import { hasShippoRateShape, safeProviderShippingCents, safeShippingEstimatedDays } from "./shippingQuoteState.ts";
 
 const SHIPPO_API_KEY = requiredProductionEnv("SHIPPO_API_KEY");
 const SHIPPO_BASE = "https://api.goshippo.com";
@@ -12,6 +13,7 @@ const SHIPPO_BASE = "https://api.goshippo.com";
 // support address satisfies that provider contract without disclosing a
 // seller's personal account email. The sender phone remains seller-owned.
 const SHIPPO_LABEL_SENDER_EMAIL = "support@thegrainline.com";
+const SHIPPO_OBJECT_ID = /^[A-Za-z0-9._:-]{1,255}$/;
 const ISO_CURRENCY_CODE = /^[A-Z]{3}$/i;
 
 export function shippoCredentialTestMode(apiKey = SHIPPO_API_KEY) {
@@ -45,15 +47,6 @@ type Parcel = {
   height?: string;
 };
 
-type ShippoRate = {
-  object_id?: string | null;
-  provider?: string | null;
-  servicelevel?: { name?: string | null } | null;
-  amount?: string | number | null;
-  currency?: string | null;
-  estimated_days?: number | null;
-};
-
 export type NormalizedShippoRate = {
   objectId: string;
   provider?: string | null;
@@ -64,29 +57,46 @@ export type NormalizedShippoRate = {
 };
 
 export function normalizeShippoRateCurrency(value: unknown, fallback = DEFAULT_CURRENCY) {
-  if (value == null || String(value).trim() === "") {
+  if (value != null && typeof value !== "string") return null;
+  if (value == null) {
     return normalizeCurrencyCode(fallback).toLowerCase();
   }
-  const raw = String(value).trim();
+  const raw = value.trim();
   return ISO_CURRENCY_CODE.test(raw) ? raw.toLowerCase() : null;
 }
 
-export function normalizeShippoShipmentRates(rates: ShippoRate[]): NormalizedShippoRate[] {
-  return rates.flatMap((rate) => {
+export function normalizeShippoShipmentRates(rates: unknown): NormalizedShippoRate[] {
+  if (!Array.isArray(rates)) return [];
+  // The quote writer checks the entire array. Exclude malformed rows before
+  // ranking so they cannot crowd out a selectable service or reject the batch.
+  const byId = new Map<string, NormalizedShippoRate | null>();
+  for (const rate of rates) {
+    if (!hasShippoRateShape(rate) || rate.currency == null) continue;
     const objectId = typeof rate.object_id === "string" ? rate.object_id.trim() : "";
     const amount = safeProviderShippingCents(rate.amount);
     const currency = normalizeShippoRateCurrency(rate.currency);
-    if (!objectId || amount === null || !currency) return [];
+    const provider = rate.provider ?? null;
+    const service = rate.servicelevel?.name ?? null;
+    const label = `${provider ?? "Carrier"} ${service ?? "service"}`.trim();
+    if (!SHIPPO_OBJECT_ID.test(objectId) || amount === null || !currency
+      || !isTextWithinCodePointRange(provider ?? "", 0, 100)
+      || !isTextWithinCodePointRange(service ?? "", 0, 100)
+      || !isTextWithinCodePointRange(label, 1, 200)
+      || !label.isWellFormed() || label.includes("\0")) continue;
 
-    return [{
-      objectId,
-      provider: rate.provider,
-      servicelevel_name: rate.servicelevel?.name ?? null,
-      amount,
-      currency,
-      est_days: Number.isFinite(rate.estimated_days) ? rate.estimated_days ?? null : null,
-    }];
-  });
+    const previous = byId.get(objectId);
+    if (previous !== undefined) {
+      // Never choose between conflicting prices or services for the same ID.
+      if (previous && (previous.amount !== amount || previous.currency !== currency
+        || previous.provider !== provider || previous.servicelevel_name !== service)) byId.set(objectId, null);
+      continue;
+    }
+    byId.set(objectId, {
+      objectId, provider, servicelevel_name: service, amount, currency,
+      est_days: safeShippingEstimatedDays(rate.estimated_days),
+    });
+  }
+  return [...byId.values()].filter(rate => rate !== null);
 }
 
 // Minimal generic wrapper (some routes import this)
@@ -162,7 +172,9 @@ export async function shippoRatesMultiPiece(opts: {
   }
 
   const shipmentObj = await res.json();
-  const rates = normalizeShippoShipmentRates(((shipmentObj as { rates?: ShippoRate[] }).rates || []));
-
-  return { shipmentId: shipmentObj.object_id, rates };
+  const shipmentId: unknown = shipmentObj?.object_id;
+  if (typeof shipmentId !== "string" || !SHIPPO_OBJECT_ID.test(shipmentId)) {
+    return { shipmentId: null, rates: [] };
+  }
+  return { shipmentId, rates: normalizeShippoShipmentRates(shipmentObj.rates) };
 }

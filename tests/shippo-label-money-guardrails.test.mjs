@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const {
   classifyShippoTransactionStatus,
@@ -29,6 +30,54 @@ describe("Shippo label money guardrails", () => {
       () => shippoCredentialTestMode("legacy_example"),
       /does not declare a reviewed test\/live mode/,
     );
+  });
+
+  it("keeps a valid label quote without coercing neighboring provider fields", () => {
+    const good = { object_id: "valid", currency: "USD", provider: "UPS", amount: "8.75", servicelevel: { name: "Ground" } };
+    const result = normalizeShippoShipmentRates([
+      null, { ...good, provider: {} }, { ...good, servicelevel: { name: [] } },
+      { ...good, currency: ["USD"] }, { ...good, object_id: 1 }, good,
+    ]);
+    assert.deepEqual(result, normalizeShippoShipmentRates([good]));
+    assert.equal(result.length, 1);
+    assert.equal(result[0].amount, 875);
+    assert.equal(normalizeShippoRateCurrency(["USD"]), null);
+    assert.equal(normalizeShippoRateCurrency([]), null);
+    assert.equal(normalizeShippoRateCurrency("  "), null);
+  });
+
+  it("drops rates that would invalidate a whole seller quote before selecting the top four", () => {
+    const good = { object_id: "good", currency: "USD", provider: "UPS", amount: "8.75", servicelevel: { name: "Ground" } };
+    const long = "a".repeat(100);
+    const nearLimit = { ...good, object_id: "near", provider: "🪵".repeat(100), servicelevel: { name: long.slice(1) } };
+    const rows = normalizeShippoShipmentRates([
+      { ...good, object_id: "bad id" }, { ...good, object_id: "x".repeat(256) },
+      { ...good, object_id: "null", currency: null }, { ...good, object_id: "spaces", currency: " " },
+      { ...good, object_id: "dup" }, { ...good, object_id: "dup", provider: "FedEx", amount: "1.00" },
+      { ...good, object_id: "nul", provider: "UP\0S" },
+      { ...good, object_id: "combined", provider: long, servicelevel: { name: long } },
+      { ...good, object_id: "oversize", servicelevel: { name: long + "a" } },
+      nearLimit, good, good,
+    ]);
+    assert.deepEqual(rows.map(r => r.objectId), ["near", "good"]);
+    assert.deepEqual(normalizeShippoShipmentRates({}), []);
+  });
+
+  it("does not offer seller rates without a usable shipment ID", async () => {
+    let payload;
+    const { shippoRatesMultiPiece } = loadWithStubs("src/lib/shippo.ts", {
+      "./env.ts": { requiredProductionEnv: () => "test" },
+      "./fetchWithTimeout.ts": { fetchWithTimeout: async () => Response.json(payload) },
+      "./textLength.ts": await import("../src/lib/textLength.ts"),
+      "./shippingQuoteState.ts": await import("../src/lib/shippingQuoteState.ts"),
+    });
+    const rates = [{ object_id: "ok", currency: "USD", provider: "UPS", amount: "8.75" }];
+    const request = () => shippoRatesMultiPiece({ from: {}, to: {}, parcels: [] });
+    for (payload of [null, { rates }, { rates, object_id: 42 }, { rates, object_id: "not valid" }]) {
+      assert.deepEqual(await request(), { shipmentId: null, rates: [] });
+    }
+    payload = { rates, object_id: "shipment" };
+    assert.deepEqual(await request(), { shipmentId: "shipment", rates: normalizeShippoShipmentRates(rates) });
   });
 
   it("normalizes provider shipment rates before label re-quote persistence", () => {

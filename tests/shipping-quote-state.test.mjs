@@ -174,6 +174,31 @@ describe("shipping quote state helpers", () => {
     }]);
   });
 
+  it("keeps usable rates when one carrier returns a malformed row", () => {
+    const good = { currency: "USD", provider: "UPS", service: "Ground", amount: "8.75", object_id: "ok" };
+    for (const invalid of [
+      null, 3, [], { ...good, object_id: 19 }, { ...good, provider: {} },
+      { ...good, servicelevel: { name: [] } }, { ...good, service: 1 },
+      { ...good, carrier: ["UPS"], provider: null },
+    ]) {
+      assert.deepEqual(normalizeShippoRatesForCheckout([invalid, good, invalid]),
+        normalizeShippoRatesForCheckout([good]));
+    }
+    for (const preferredCarriers of [[], ["UPS"]]) {
+      const result = filterShippoRatesForCheckout({
+        currency: "usd", preferredCarriers,
+        rates: [null, { ...good, provider: {} }, { ...good, currency: ["USD"], object_id: "bad" }, good],
+      });
+      assert.deepEqual(normalizeShippoRatesForCheckout(result.rates).map(r => r.objectId), ["quote-only:ok"]);
+      assert.equal(result.blockedByCarrierPreference, false);
+    }
+  });
+
+  it("never coerces an array into a shipping currency", () => {
+    const result = filterShippoRatesForCheckout({ currency: "usd", rates: [{ currency: ["USD"] }] });
+    assert.deepEqual(result.rates, []);
+  });
+
   it("normalizes malformed or out-of-contract delivery estimates to unknown", () => {
     assert.equal(safeShippingEstimatedDays(1), 1);
     assert.equal(safeShippingEstimatedDays(SHIPPING_ESTIMATED_DAYS_MAX), SHIPPING_ESTIMATED_DAYS_MAX);

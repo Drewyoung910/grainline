@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
+import { signRate, verifyRate, shippingRateSubjectHash } from "../src/lib/shipping-token.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+
+process.env.SHIPPING_RATE_SECRET = "quote-test-only";
+delete process.env.SHIPPING_RATE_SECRET_PREVIOUS;
 
 const helpers = { zod: { z } };
 for (const name of [
@@ -21,21 +25,24 @@ const listing = {
 
 for (const mode of ["cart", "single"]) {
   for (const scenario of [
+    "malformed container", "empty rates", "malformed sibling", "malformed filtered", "malformed only", "malformed pickup",
     "flat", "carrier down", "carrier rates", "carrier filtered", "missing amount", "blank origin", "disabled", "blocked", "signed out", "free fallback", "missing height",
     ...(mode === "cart" ? ["mixed weight", "mixed dimension", "mixed pickup", "mixed defaults"] : []),
   ]) {
     test(`pickup locality stays private for ${mode} when ${scenario}`, async () => {
       const mixed = scenario.startsWith("mixed");
       const incomplete = scenario === "missing height" || scenario === "free fallback" || mixed;
-      const carrierResponds = ["carrier rates", "carrier filtered", "missing amount"].includes(scenario);
+      const carrierResponds = scenario.startsWith("malformed")
+        || ["empty rates", "carrier rates", "carrier filtered", "missing amount"].includes(scenario);
       const calculated = scenario === "carrier down" || carrierResponds || scenario === "blank origin" || incomplete;
       const selected = incomplete ? { ...listing, packagedHeightCm: null } : listing;
       const seller = {
         shipFromCity: scenario === "blank origin" ? "   " : "Originville", shipFromName: "PrivateDemoName",
-        preferredCarriers: scenario === "carrier filtered" ? ["FedEx"] : [],
+        preferredCarriers: ["carrier filtered", "malformed filtered"].includes(scenario)
+          ? ["FedEx"] : scenario === "malformed sibling" ? ["UPS"] : [],
         shipFromLine1: "100 ExampleOrigin Street", shipFromState: "Texas",
         shipFromCountry: "US", shipFromPostal: "77777", city: "Publicville",
-        allowLocalPickup: incomplete ? scenario === "mixed pickup" : scenario !== "disabled",
+        allowLocalPickup: incomplete ? scenario === "mixed pickup" : !["disabled", "malformed only", "malformed container", "empty rates"].includes(scenario),
         shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated ? null : 750,
         defaultPkgHeightCm: scenario === "mixed defaults" ? 9 : null,
         freeShippingOverCents: null, useCalculatedShipping: calculated,
@@ -49,6 +56,7 @@ for (const mode of ["cart", "single"]) {
       const signed = [];
       const { POST } = loadWithStubs("src/app/api/shipping/quote/route.ts", {
         ...helpers,
+        "@/lib/db": { prisma: { siteConfig: { findUnique: async () => ({ fallbackShippingCents: 975 }) } } },
         "@clerk/nextjs/server": { auth: async () => ({ userId: scenario === "signed out" ? null : "auth" }) },
         "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
         "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
@@ -58,16 +66,25 @@ for (const mode of ["cart", "single"]) {
         "@/lib/sellerShippingPrivateAccess": { sellerShippingQuoteState: async () => seller },
         "@/lib/money": { DEFAULT_CURRENCY: "usd" },
         "@/lib/shipping-token": {
-          signRate: (fields) => { signed.push(fields); return { token: "signature", expiresAt: 1 }; },
-          shippingRateSubjectHash: () => "subject",
+          signRate: (fields) => { signed.push(fields); return signRate(fields); },
+          shippingRateSubjectHash,
         },
         "@/lib/shippo": { shippoRequest: async (_url, options) => {
           parcels.push(JSON.parse(options.body));
           if (!carrierResponds) throw new Error("carrier unavailable");
-          return { rates: [{
+          if (scenario === "malformed container") return { rates: {} };
+          if (scenario === "empty rates") return { rates: [] };
+          const rate = {
             amount: scenario === "missing amount" ? null : "8.75", currency: "USD", provider: "UPS", servicelevel: { name: "Ground" },
             object_id: "synthetic", messages: ["Originville"], address_from: seller,
-          }] };
+          };
+          if (scenario.startsWith("malformed")) {
+            const invalid = [null, { ...rate, provider: {} }, { ...rate, object_id: 3 },
+              { ...rate, object_id: "bad", currency: ["USD"] }];
+            if (scenario === "malformed sibling" || scenario === "malformed filtered") invalid.push(rate);
+            return { rates: invalid };
+          }
+          return { rates: [rate] };
         } },
       });
       const response = await POST(new Request("https://example.invalid/api/shipping/quote", {
@@ -82,7 +99,8 @@ for (const mode of ["cart", "single"]) {
       assert.equal(Boolean(pickup), response.ok && seller.allowLocalPickup);
       if (pickup) {
         assert.equal(pickup.amountCents, 0);
-        assert.equal(pickup.token, "signature");
+        const fields = signed.find(rate => rate.objectId === "pickup");
+        assert.ok(verifyRate(fields, pickup.token, pickup.expiresAt).ok);
         assert.ok(signed.some((rate) => rate.objectId === "pickup" && rate.buyerId === "buyer"));
       }
       const expectsParcel = carrierResponds || scenario === "carrier down" || scenario === "mixed defaults";
@@ -92,13 +110,28 @@ for (const mode of ["cart", "single"]) {
         assert.equal(parcels[0].address_to.street1, "Rate quote only");
         assert.equal(parcels[0].parcels[0].weight, mixed ? 400 : 200);
       }
-      if (scenario === "carrier rates") {
+      if (scenario === "empty rates") {
+        assert.deepEqual(signed.map(rate => [rate.objectId, rate.amountCents]), [["fallback", 975]]);
+      }
+      if (scenario === "malformed only" || scenario === "malformed container") {
+        assert.deepEqual(data.rates, []);
+        assert.match(data.error, /try again/i);
+        assert.equal(signed.length, 0);
+      }
+      if (scenario === "carrier rates" || scenario === "malformed sibling") {
+        assert.deepEqual(signed.map(rate => rate.objectId), ["quote-only:synthetic", "pickup"]);
+        assert.equal(signed[0].amountCents, 875);
+        assert.equal(signed[0].buyerId, "buyer");
+        assert.equal(signed[0].currency, "usd");
+        assert.equal(signed[0].contextId, mode === "cart" ? "maker" : listing.id);
         assert.deepEqual(data.rates.map(rate => rate.objectId), ["pickup", "quote-only:synthetic"]);
         assert.equal(data.rates[1].amountCents, 875);
-        assert.equal(data.rates[1].token, "signature");
+        const { token, expiresAt, subjectHash } = data.rates[1];
+        assert.ok(verifyRate({ ...signed[0], subjectHash }, token, expiresAt).ok);
+        assert.equal(verifyRate({ ...signed[0], amountCents: 0 }, token, expiresAt).ok, false);
         assert.equal(data.pickupOnly, undefined);
       }
-      if (["carrier filtered", "blank origin", "missing amount"].includes(scenario)) {
+      if (["carrier filtered", "malformed filtered", "malformed pickup", "blank origin", "missing amount"].includes(scenario)) {
         assert.deepEqual(data.rates.map(rate => rate.objectId), ["pickup"]);
         assert.equal(data.pickupOnly, true);
         assert.deepEqual(signed.map(rate => rate.objectId), ["pickup"]);

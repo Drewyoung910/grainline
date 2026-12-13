@@ -15,10 +15,21 @@ export type ShippoQuoteRate = {
   carrier?: string | null;
   servicelevel?: { name?: string | null } | null;
   service?: string | null;
-  estimated_days?: number | null;
-  amount?: number | string | null;
+  estimated_days?: unknown;
+  amount?: unknown;
   object_id?: string | null;
 };
+
+// Both quote paths read provider JSON. Check the fields used as text before
+// filtering or trimming them. Amounts and delivery estimates have separate bounds.
+export function hasShippoRateShape(value: unknown): value is ShippoQuoteRate {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const rate = value as ShippoQuoteRate;
+  const level = rate.servicelevel;
+  if (level != null && (typeof level !== "object" || Array.isArray(level))) return false;
+  return [rate.object_id, rate.currency, rate.provider, rate.carrier, rate.service, level?.name]
+    .every(part => part == null || typeof part === "string");
+}
 
 export function safeFallbackShippingCents(value: number | null | undefined) {
   if (value == null) return DEFAULT_FALLBACK_SHIPPING_CENTS;
@@ -26,7 +37,7 @@ export function safeFallbackShippingCents(value: number | null | undefined) {
   return Math.min(MAX_FALLBACK_SHIPPING_CENTS, Math.max(MIN_FALLBACK_SHIPPING_CENTS, Math.round(value)));
 }
 
-export function safeProviderShippingCents(value: number | string | null | undefined) {
+export function safeProviderShippingCents(value: unknown) {
   // The provider must explicitly quote zero. Number(null), Number("") and
   // sub-cent values must never silently become a free rate or label.
   if (typeof value !== "number" && (typeof value !== "string" || !/^\d+(?:\.\d+)?$/u.test(value.trim()))) {
@@ -125,7 +136,7 @@ export function isQuoteOnlyRateObjectId(value: string | null | undefined) {
   return typeof value === "string" && value.startsWith(SHIPPO_QUOTE_ONLY_RATE_PREFIX);
 }
 
-export function safeShippingEstimatedDays(value: number | null | undefined) {
+export function safeShippingEstimatedDays(value: unknown) {
   return typeof value === "number"
     && Number.isSafeInteger(value)
     && value >= 1
@@ -157,11 +168,12 @@ export type NormalizedCheckoutShippoRate = {
  * displayed or signed, so a rate that appears selectable cannot fail later
  * merely because its provider payload was incomplete.
  */
-export function normalizeShippoRatesForCheckout(rates: readonly ShippoQuoteRate[]) {
+export function normalizeShippoRatesForCheckout(rates: readonly unknown[]) {
   const seen = new Set<string>();
   const normalized: NormalizedCheckoutShippoRate[] = [];
 
   for (const rate of rates) {
+    if (!hasShippoRateShape(rate)) continue;
     const amountCents = safeProviderShippingCents(rate.amount);
     const objectId = quoteOnlyRateObjectId(rate.object_id);
     const carrier = safeProviderLabelPart(rate.provider || rate.carrier, 100);
@@ -203,13 +215,15 @@ export function carrierMatchesPreference(rate: ShippoQuoteRate, preferredCarrier
 }
 
 export function filterShippoRatesForCheckout(input: {
-  rates: ShippoQuoteRate[];
+  rates: readonly unknown[];
   currency: string;
   preferredCarriers?: string[] | null;
 }) {
   const currency = input.currency.toLowerCase();
   const preferredCarriers = (input.preferredCarriers ?? []).filter((carrier) => carrier.trim().length > 0);
-  const currencyRates = input.rates.filter((rate) => String(rate.currency || "").toLowerCase() === currency);
+  const currencyRates = input.rates.filter((rate): rate is ShippoQuoteRate =>
+    hasShippoRateShape(rate) && rate.currency?.toLowerCase() === currency,
+  );
   const filteredRates =
     preferredCarriers.length === 0
       ? currencyRates
