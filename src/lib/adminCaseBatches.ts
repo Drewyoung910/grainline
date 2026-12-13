@@ -1,11 +1,10 @@
 import "server-only";
-import { prisma } from "@/lib/db";
+import { readScheduledRuns } from "@/lib/adminScheduledRuns";
 
 const day = 86_400_000;
 // Older summaries included both escalation paths in "closed". Use only the
 // three disjoint transition counts from the actual database batches.
 const fields = ["stalePendingClosed", "abandonedEscalated", "staleDiscussionEscalated"] as const;
-type Run = { state: string | null; counts: Record<typeof fields[number], number> | null };
 
 export async function readCaseBatches() {
   const now = Date.now();
@@ -16,19 +15,7 @@ export async function readCaseBatches() {
   const ids = Array.from({ length: 7 }, (_, i) =>
     "case-auto-close:" + new Date(start + i * day).toISOString().slice(0, 10) + "T08");
   try {
-    const runs = await prisma.$queryRaw<Run[]>`
-      SELECT CASE WHEN status = 'RUNNING' AND "completedAt" IS NULL THEN status
-                  WHEN status IN ('FAILED', 'COMPLETED') THEN status END AS state,
-        CASE WHEN status = 'COMPLETED' AND "completedAt" >= "startedAt"
-                  AND "completedAt" <= (${new Date(now)}::timestamptz AT TIME ZONE 'UTC')
-                  AND jsonb_typeof(result) = 'object' THEN (
-          SELECT jsonb_object_agg(key, value) FROM jsonb_each(result)
-          WHERE key = ANY(${fields}::text[]) AND jsonb_typeof(value) = 'number'
-        ) END AS counts
-      FROM public."CronRun"
-      WHERE id = ANY(${ids}::text[]) AND "jobName" = 'case-auto-close'
-        AND id = 'case-auto-close:' || bucket
-    `;
+    const runs = await readScheduledRuns("case-auto-close", ids, fields, now);
     if (runs.length > ids.length) return null;
     let completed = 0, failed = 0, unfinished = 0, limited = 0;
     const totals = { resolved: 0, responseDue: 0, inactive: 0 };

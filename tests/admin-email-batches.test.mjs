@@ -10,13 +10,14 @@ await db.exec(`
     result jsonb, "startedAt" timestamp, "completedAt" timestamp);
 `);
 let projected;
-const { readEmailBatches } = loadWithStubs("src/lib/adminEmailBatches.ts", {
+const scheduled = loadWithStubs("src/lib/adminScheduledRuns.ts", {
   "@/lib/db": { prisma: { async $queryRaw(strings, ...values) {
     const query = strings.reduce((sql, part, i) => sql + "$" + i + part);
     projected = (await db.query(query, values)).rows;
     return projected;
   } } },
 });
+const { readEmailBatches } = loadWithStubs("src/lib/adminEmailBatches.ts", { "@/lib/adminScheduledRuns": scheduled });
 const minute = 60000;
 const start = Date.UTC(2026, 11, 12, 23, 30);
 const end = start + 60 * minute;

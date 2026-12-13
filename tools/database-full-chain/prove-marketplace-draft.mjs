@@ -873,7 +873,8 @@ try {
       COMMIT;
     `);
     const runtimeDb = { "@/lib/db": { prisma: publicClient } };
-    const { readCaseBatches } = loadWithStubs("src/lib/adminCaseBatches.ts", runtimeDb);
+    const scheduledDb = { "@/lib/adminScheduledRuns": loadWithStubs("src/lib/adminScheduledRuns.ts", runtimeDb) };
+    const { readCaseBatches } = loadWithStubs("src/lib/adminCaseBatches.ts", scheduledDb);
     const before = await readCaseBatches();
     assert.equal(before.missing, 7);
     const startedAt = new Date(before.latest + (8 * 60 + 10) * 60000);
@@ -903,6 +904,31 @@ try {
       WHERE "orderId" IN ('arrival_12','arrival_13','arrival_14','arrival_15') ORDER BY "orderId"`);
     assert.deepEqual(statuses.rows.map(r => r.status), ["RESOLVED", "UNDER_REVIEW", "UNDER_REVIEW", "UNDER_REVIEW"]);
     console.log("Daily case transitions and scheduled summary matched with the app login");
+
+    const { readEmailBatches } = loadWithStubs("src/lib/adminEmailBatches.ts", scheduledDb);
+    const { readCheckoutChecks } = loadWithStubs("src/lib/adminCheckoutChecks.ts", scheduledDb);
+    assert.equal((await readEmailBatches()).missing, 12);
+    const checkout = await readCheckoutChecks();
+    assert.equal(checkout.missing, 96);
+    const flaggedAt = checkout.end - 4 * 900000;
+    const jobName = "checkout-stock-reservations";
+    for (const [offset, result] of [
+      [0, { scanned: 2, paidWithoutOrder: 2, manualReview: 2, completedUnpaid: 0, failed: 0 }],
+      [900000, { scanned: 1, skipped: 1, errors: ["legacy"] }],
+    ]) {
+      const at = new Date(flaggedAt + offset);
+      const key = at.toISOString().slice(0, 16);
+      await publicClient.cronRun.create({ data: {
+        id: jobName + ":" + key, jobName, bucket: key, startedAt: at, completedAt: new Date(+at + 1000),
+        status: "COMPLETED", result,
+      } });
+    }
+    const observed = await readCheckoutChecks();
+    assert.equal(observed.latestPaid, flaggedAt);
+    assert.equal(observed.paid, 1);
+    assert.equal(observed.unusable, 1);
+    assert.equal(observed.missing, 94);
+    console.log("Checkout warnings, legacy coverage and email schedule matched with the app login");
   }
   await owner.query(`UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_admin'`);
   assert.deepEqual(await readShopCohorts("mx_admin"), { state: "unavailable" });

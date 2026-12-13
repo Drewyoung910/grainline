@@ -281,6 +281,8 @@ export default function PrivacyPage() {
             <li>
               <strong>Platform reliability.</strong> We use counts of delayed or failed tasks to
               monitor order processing, account services, email delivery and scheduled checks.
+              For example, we count checks that find a payment without a matching order so
+              we can investigate checkout problems.
               We count scheduled email attempts, including retries, delays, failures and
               recorded acceptance by our email provider. Administrators can review these
               counts without seeing customer details in the report.

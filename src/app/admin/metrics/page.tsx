@@ -4,6 +4,7 @@ import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats";
 import { getStaffActiveCaseCountForRequest, supportDeadlinesForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
 import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
+import { readCheckoutChecks } from "@/lib/adminCheckoutChecks";
 import { readCaseBatches } from "@/lib/adminCaseBatches";
 import { readEmailBatches } from "@/lib/adminEmailBatches";
 import { readOpsSnapshot, type OpsSnapshot } from "@/lib/adminOpsSnapshot";
@@ -72,6 +73,72 @@ function FlaggedChecks({ issues }: { issues: Extract<OpsSnapshot, { state: "comp
   );
 }
 
+function CheckCounts({ rows }: { rows: [string, number][] }) {
+  return (
+    <dl className="mt-2 grid gap-x-6 sm:grid-cols-2">
+      {rows.map(([label, count]) => (
+        <div key={label} className="flex justify-between gap-3 border-t border-neutral-100 py-2">
+          <dt>{label}</dt>
+          <dd className="font-semibold tabular-nums">{number.format(count)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const times = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function CheckoutChecks({ report }: { report: Awaited<ReturnType<typeof readCheckoutChecks>> }) {
+  return (
+    <div className="mt-3 rounded-2xl bg-white p-4 text-sm shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="font-semibold">Checkout safeguards</h3>
+        {report && <span className="text-xs text-neutral-600">{times.formatRange(report.start, report.end)} UTC</span>}
+      </div>
+      {!report ? (
+        <p className="mt-1 text-amber-900">Checkout checks unavailable. Check the repair job alerts.</p>
+      ) : (
+        <>
+          {report.latestPaid !== null && (
+            <p className="mt-2 rounded-xl bg-amber-50 p-3 text-amber-950">
+              <strong>Reconcile payments against orders.</strong> Last flagged window began {times.format(report.latestPaid)} UTC.
+              A payment notification may have created the order since then.
+            </p>
+          )}
+          <p className="mt-2 text-neutral-600">
+            {report.completed} of 96 checks reported.
+            {report.completed < 96 && (
+              <span className="text-amber-900">
+                {" "}{report.failed} failed, {report.unfinished} unfinished, {report.missing} missing, {report.unusable} unusable.
+              </span>
+            )}
+          </p>
+          {report.completed > 0 && (
+            <>
+              <CheckCounts rows={[
+                ["Checked stale reservations", report.busy],
+                ["Paid without a matching order", report.paid],
+                ["Completed but unpaid", report.unpaid],
+                ["Encountered repair errors", report.errors],
+              ]} />
+              <p className="text-xs text-neutral-600">
+                Counts show 15-minute checks with each outcome. One checkout may appear in several checks.
+              </p>
+              {report.limited > 0 && (
+                <p className="mt-1 text-amber-900">
+                  The job reached its 50-reservation limit in {report.limited} of these checks. Check for a backlog.
+                </p>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function ScheduledCases({ report }: { report: Awaited<ReturnType<typeof readCaseBatches>> }) {
   const totals = report?.totals;
   return (
@@ -90,18 +157,11 @@ function ScheduledCases({ report }: { report: Awaited<ReturnType<typeof readCase
             </p>
           )}
           {totals && (
-            <dl className="mt-2 grid gap-x-6 sm:grid-cols-2">
-              {([
-                ["Automatically resolved", totals.resolved],
-                ["Escalated after a missed reply deadline", totals.responseDue],
-                ["Escalated after 30 days of inactivity", totals.inactive],
-              ] as const).map(([label, count]) => (
-                <div key={label} className="flex justify-between gap-3 border-t border-neutral-100 py-2">
-                  <dt>{label}</dt>
-                  <dd className="font-semibold tabular-nums">{number.format(count)}</dd>
-                </div>
-              ))}
-            </dl>
+            <CheckCounts rows={[
+              ["Automatically resolved", totals.resolved],
+              ["Escalated after a missed reply deadline", totals.responseDue],
+              ["Escalated after 30 days of inactivity", totals.inactive],
+            ]} />
           )}
           {report.limited > 0 && (
             <p className="mt-1 text-amber-900">A daily processing limit was reached. Check for remaining cases.</p>
@@ -127,9 +187,6 @@ function ScheduledEmail({ report }: { report: Awaited<ReturnType<typeof readEmai
     </div>
   );
   const { start, end, completed, failed, unfinished, missing, totals } = report;
-  const times = new Intl.DateTimeFormat("en-US", {
-    timeZone: "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  });
   return (
     <div className="mt-3 rounded-2xl bg-white p-4 text-sm shadow-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -153,20 +210,13 @@ function ScheduledEmail({ report }: { report: Awaited<ReturnType<typeof readEmai
             </p>
           )}
           {totals.picked > 0 && (
-            <dl className="mt-2 grid gap-x-6 sm:grid-cols-2">
-              {([
-                ["Provider acceptance recorded", totals.sent],
-                ["Failed attempts", totals.failed],
-                ["Held by quota", totals.capped],
-                ["Other deferrals", totals.deferred],
-                ["Skipped or claim changed", totals.skipped],
-              ] as const).map(([label, count]) => (
-                <div key={label} className="flex justify-between gap-3 border-t border-neutral-100 py-2">
-                  <dt>{label}</dt>
-                  <dd className="font-semibold tabular-nums">{number.format(count)}</dd>
-                </div>
-              ))}
-            </dl>
+            <CheckCounts rows={[
+              ["Provider acceptance recorded", totals.sent],
+              ["Failed attempts", totals.failed],
+              ["Held by quota", totals.capped],
+              ["Other deferrals", totals.deferred],
+              ["Skipped or claim changed", totals.skipped],
+            ]} />
           )}
         </>
       )}
@@ -827,7 +877,7 @@ export default async function AdminMetricsPage({ searchParams }: {
   if (!staff) return <AdminPinGate />;
   const showCoverage = (await searchParams).coverage === "1";
   const coverageReadAt = showCoverage ? new Date() : null;
-  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, coverage] = await Promise.all([
+  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, checks, coverage] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
@@ -837,6 +887,7 @@ export default async function AdminMetricsPage({ searchParams }: {
     readOpsSnapshot(),
     readEmailBatches(),
     readCaseBatches(),
+    readCheckoutChecks(),
     showCoverage ? readCatalogCoverage() : undefined,
   ]);
 
@@ -851,6 +902,7 @@ export default async function AdminMetricsPage({ searchParams }: {
           <QueueLink href="/admin/support" title="Open support requests" count={support?.active ?? null} overdue={support?.overdue} />
         </div>
         <Operations snapshot={operations} />
+        <CheckoutChecks report={checks} />
         <ScheduledCases report={caseBatches} />
         <ScheduledEmail report={batches} />
       </section>

@@ -104,13 +104,14 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, stats, read, support, coverage, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, stats, read, support, coverage, checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
     "@/components/AdminPinGate": { default: () => "PIN required" },
     "@/lib/quoteReliability": { readQuoteWeek: quotes },
     "@/lib/adminOpsSnapshot": { readOpsSnapshot: operations },
+    "@/lib/adminCheckoutChecks": { readCheckoutChecks: checks },
     "@/lib/adminCaseBatches": { readCaseBatches: caseBatches },
     "@/lib/adminEmailBatches": { readEmailBatches: batches },
     "@/lib/adminCatalogCoverage": { readCatalogCoverage: coverage },
@@ -142,12 +143,37 @@ async function render({ access = true, stats, read, support, coverage, caseBatch
 
 test("PIN challenge is rendered before any reporting read", async () => {
   const { html, calls } = await render({ access: false, quotes: () => assert.fail("quote read before PIN"),
+    checks: () => assert.fail("checkout checks before PIN"),
     caseBatches: () => assert.fail("case summary read before PIN"),
     batches: () => assert.fail("scheduled email read before PIN"),
     operations: () => assert.fail("operations read before PIN"), search: { coverage: "1" },
     coverage: () => assert.fail("category counts read before PIN") });
   assert.deepEqual(calls, ["ADMIN"]);
   assert.equal(html, "PIN required");
+});
+
+test("checkout warnings show affected checks, last scheduled slot and gaps without implying a payment inventory", async () => {
+  const show = async report => (await render({ read: async () => ({ state: "disabled" }), checks: async () => report })).html
+    .split("Checkout safeguards")[1].split("Daily case follow-up")[0];
+  const start = Date.UTC(2026, 11, 12, 23, 30);
+  const empty = { start, end: start + 86400000, completed: 0, failed: 1, unfinished: 1, missing: 93,
+    unusable: 1, paid: 0, unpaid: 0, errors: 0, busy: 0, limited: 0, latestPaid: null };
+  assert.match(await show(null), /Checkout checks unavailable/);
+  const missing = await show(empty);
+  assert.match(missing, /0 of 96 checks reported/);
+  assert.doesNotMatch(missing, /Paid without|Last flagged|No warnings/);
+  const partial = await show({ ...empty, completed: 3, missing: 90, busy: 3, paid: 1, unpaid: 2, errors: 1,
+    limited: 1, latestPaid: start + 1800000 });
+  assert.match(partial, /1 failed, 1 unfinished, 90 missing, 1 unusable/);
+  assert.match(partial, /Paid without a matching order<[^>]+><[^>]+>1</);
+  assert.match(partial, /Completed but unpaid<[^>]+><[^>]+>2</);
+  assert.match(partial, /Last flagged.*Dec 13.*00:00 UTC/);
+  assert.match(partial, /Reconcile payments/);
+  assert.match(partial, /One checkout may appear/);
+  assert.match(partial, /50-reservation limit/);
+  const idle = await show({ ...empty, completed: 96, failed: 0, unfinished: 0, missing: 0, unusable: 0 });
+  assert.match(idle, /96 of 96 checks reported/);
+  assert.doesNotMatch(idle, /Last flagged|Reconcile payments|50-reservation limit/);
 });
 
 test("daily follow-up separates current review work from automatic transitions and missing runs", async () => {

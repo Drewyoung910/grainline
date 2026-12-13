@@ -25,6 +25,7 @@ Open `Admin → Metrics` as an active administrator with a current session PIN. 
 | Checkout reservations and paid shipping | Same disabled weekly read. Compare the mix of reservation states across two weeks and shipping cost bands across 12 weeks. | Each displayed cell requires ten distinct buyers and ten distinct shops. There are no totals. A dash can include zero. No checkout conversion rate or customer-level journeys. |
 | Delivery options | Disabled independently. Separate shipping, pickup only and no option. Show shipping sources and reasons for no option where disclosed. | One closed week for the entire marketplace. Requests include retries. No unique buyer, shop, payment or visit counts. |
 | Order preparation | Among eligible orders due in each of 12 full weeks, what share was marked shipped or ready for pickup by the processing deadline? | Keep the methods separate. A label can set the shipment timestamp. No carrier or pickup completion claims. |
+| [Checkout safeguards](#operational-checks-on-held-stock) | Did a scheduled repair find payment without an order, an unpaid completion or a technical issue? | 96 quarter-hour slots. One hold can recur. Check current orders and provider records before acting. |
 | [Daily case follow-up](#daily-case-follow-up) | How often did the scheduled job resolve a case or send it to staff for review? | Last seven scheduled hours at 08 UTC, one per day. Completed runs only. The filtered case queue shows current work. |
 | [Buyer cases](#buyer-cases-on-delivered-orders) | For each mature delivery week, what share of delivered shipments had a recorded buyer case? | Disabled weekly report. Excludes missing deliveries and pickup. Read alongside active cases. |
 | [Commission interest](#commission-room-interest) | What share of posted requests drew maker interest within 48 hours? | Disabled weekly report. Interest does not establish an agreement or a sale. |
@@ -280,6 +281,10 @@ Never infer a sale, a failed payment or abandonment from a receipt visit, a miss
 A [cart hold check](analytics-review-20261212.md#december-13-checkout-recovery-and-deletion) runs automatically on cart load. The same buyer can trigger it many times without opening a payment panel. Do not classify it as checkout intent, a new attempt or a recovered sale. Keep payment secrets, delivery metadata, session IDs and group IDs out of measurement.
 
 ### Operational checks on held stock
+
+**Checkout safeguards** in Admin → Metrics covers the last 96 complete UTC quarter hours, with one minute for a late start to finish. The end time is exclusive. Each row counts scheduled checks that observed an outcome at least once. A check can appear in several rows. The timestamp identifies the latest scheduled window with a paid warning. An order may have arrived since then. The report covers stale stock holds only and cannot find payments outside that repair process.
+
+**Always check coverage first.** Failed, unfinished and missing slots are separate from unusable records, including older summaries without the payment counters. Only usable completed runs contribute observations. If none qualify, outcome counts stay hidden. At the 50-reservation limit check for remaining work. Preserve the existing immediate warning channel, since a job can stop before saving its summary.
 
 The existing 15-minute repair job inspects at most 50 eligible reservations per run. The database selects active holds more than two hours past expiry and can reclaim stale work. The job may see the same hold again. Account deletion runs its own scoped cleanup and does not add a second CronRun.
 

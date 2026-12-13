@@ -48,13 +48,14 @@ await db.exec(`
     result jsonb, "startedAt" timestamp, "completedAt" timestamp);
 `);
 let projected;
-const { readCaseBatches } = loadWithStubs("src/lib/adminCaseBatches.ts", {
+const scheduled = loadWithStubs("src/lib/adminScheduledRuns.ts", {
   "@/lib/db": { prisma: { async $queryRaw(strings, ...values) {
     const sql = strings.reduce((text, part, i) => text + "$" + i + part);
     projected = (await db.query(sql, values)).rows;
     return projected;
   } } },
 });
+const { readCaseBatches } = loadWithStubs("src/lib/adminCaseBatches.ts", { "@/lib/adminScheduledRuns": scheduled });
 const day = 86_400_000;
 const latest = Date.UTC(2027, 0, 2);
 const boundary = latest + (9 * 60 + 1) * 60000;
