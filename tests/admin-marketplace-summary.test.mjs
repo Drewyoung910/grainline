@@ -103,13 +103,14 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, stats, read, support, coverage, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, stats, read, support, coverage, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
     "@/components/AdminPinGate": { default: () => "PIN required" },
     "@/lib/quoteReliability": { readQuoteWeek: quotes },
     "@/lib/adminOpsSnapshot": { readOpsSnapshot: operations },
+    "@/lib/adminEmailBatches": { readEmailBatches: batches },
     "@/lib/adminCatalogCoverage": { readCatalogCoverage: coverage },
     "@/lib/adminPageAccess": { requireAdminPageAccess: async (role) => {
       calls.push(role);
@@ -139,6 +140,7 @@ async function render({ access = true, stats, read, support, coverage, search = 
 
 test("PIN challenge is rendered before any reporting read", async () => {
   const { html, calls } = await render({ access: false, quotes: () => assert.fail("quote read before PIN"),
+    batches: () => assert.fail("scheduled email read before PIN"),
     operations: () => assert.fail("operations read before PIN"), search: { coverage: "1" },
     coverage: () => assert.fail("category counts read before PIN") });
   assert.deepEqual(calls, ["ADMIN"]);
@@ -673,6 +675,34 @@ test("deadline queue distinguishes internal follow-up, preserves customer delive
   assert.match(closed, /Pending/);
   assert.match(closed, /My original words/);
   assert.doesNotMatch(closed, /overdue|Internal follow-up/);
+});
+
+test("scheduled email distinguishes missing batches, idle workers and partial outcomes", async () => {
+  const start = Date.UTC(2026, 11, 12, 23, 30);
+  const show = async result => (await render({
+    read: async () => ({ state: "disabled" }), batches: async () => result,
+  })).html;
+  assert.match(await show(null), /Batch counts unavailable/);
+  const absent = { start, end: start + 3600000, completed: 0, failed: 1, unfinished: 1, missing: 10, runsWithDeferrals: 0, totals: null };
+  const noData = await show(absent);
+  assert.match(noData, /0 of 12 scheduled runs completed/);
+  assert.match(noData, /1 failed, 1 unfinished, 10 missing/);
+  assert.doesNotMatch(noData, /No jobs claimed|Provider acceptance recorded/);
+  const complete = { ...absent, completed: 12, failed: 0, unfinished: 0, missing: 0 };
+  assert.match(await show({ ...complete, totals: { picked: 0 } }), /No jobs claimed in completed runs/);
+  const html = await show({ ...absent, completed: 9, missing: 1, runsWithDeferrals: 3,
+    totals: { picked: 24, sent: 13, capped: 3, deferred: 4, failed: 2, skipped: 2 } });
+  assert.match(html, /Dec 12.*23:30.*Dec 13.*00:30.*UTC/);
+  assert.match(html, /9 of 12 scheduled runs completed/);
+  assert.match(html, /claimed 24 jobs. Retries count again/);
+  assert.match(html, /Provider acceptance recorded<\/dt><dd[^>]*>13</);
+  assert.match(html, /Failed attempts<\/dt><dd[^>]*>2</);
+  assert.match(html, /Held by quota<\/dt><dd[^>]*>3</);
+  assert.match(html, /3 runs deferred work/);
+  assert.doesNotMatch(noData, /runs deferred/);
+  assert.match(html, /Other deferrals<\/dt><dd[^>]*>4</);
+  assert.match(html, /Immediate sends are separate/);
+  assert.doesNotMatch(html, /delivery rate|24 emails sent/i);
 });
 
 test("admin metrics distinguish capped alerts, last clean sample and missing or failed checks", async () => {

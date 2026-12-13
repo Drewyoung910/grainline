@@ -281,7 +281,9 @@ export default function PrivacyPage() {
             <li>
               <strong>Platform reliability.</strong> We use counts of delayed or failed tasks to
               monitor order processing, account services, email delivery and scheduled checks.
-              Administrators can review these counts without seeing customer details in the report.
+              We count scheduled email attempts, including retries, delays, failures and
+              recorded acceptance by our email provider. Administrators can review these
+              counts without seeing customer details in the report.
             </li>
             <li>
               <strong>Legal compliance.</strong> To comply with applicable laws, regulations, legal

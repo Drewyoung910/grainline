@@ -4,6 +4,7 @@ import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats";
 import { getStaffActiveCaseCountForRequest, supportDeadlinesForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
 import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
+import { readEmailBatches } from "@/lib/adminEmailBatches";
 import { readOpsSnapshot, type OpsSnapshot } from "@/lib/adminOpsSnapshot";
 import { readCatalogCoverage } from "@/lib/adminCatalogCoverage";
 import { readShopCohorts } from "@/lib/adminMarketplaceSummary";
@@ -67,6 +68,66 @@ function FlaggedChecks({ issues }: { issues: Extract<OpsSnapshot, { state: "comp
         </div>
       ))}
     </dl>
+  );
+}
+
+function ScheduledEmail({ report }: { report: Awaited<ReturnType<typeof readEmailBatches>> }) {
+  const heading = <h3 className="text-sm font-semibold">Scheduled email batches</h3>;
+  if (!report) return (
+    <div className="mt-3 rounded-2xl bg-white p-4 shadow-sm">
+      {heading}
+      <p className="mt-1 text-sm text-amber-900">Batch counts unavailable. Check the email worker alerts.</p>
+    </div>
+  );
+  const { start, end, completed, failed, unfinished, missing, totals } = report;
+  const times = new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  return (
+    <div className="mt-3 rounded-2xl bg-white p-4 text-sm shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        {heading}
+        <span className="text-xs text-neutral-600">{times.formatRange(start, end)} UTC</span>
+      </div>
+      <p className={completed === 12 ? "mt-1" : "mt-1 font-medium text-amber-900"}>
+        {completed} of 12 scheduled runs completed.
+        {completed < 12 && <> {failed} failed, {unfinished} unfinished, {missing} missing. Check the worker alerts.</>}
+      </p>
+      {totals && (
+        <>
+          <p className="mt-1 text-neutral-600">
+            {totals.picked === 0 ? "No jobs claimed in completed runs." :
+              <>Completed runs claimed {number.format(totals.picked)} jobs. Retries count again.</>}
+          </p>
+          {report.runsWithDeferrals > 1 && (
+            <p className="mt-2 text-sm font-medium text-amber-900">
+              {report.runsWithDeferrals} runs deferred work for reasons other than a quota limit.
+              Check email configuration and service availability, even if no jobs are overdue.
+            </p>
+          )}
+          {totals.picked > 0 && (
+            <dl className="mt-2 grid gap-x-6 sm:grid-cols-2">
+              {([
+                ["Provider acceptance recorded", totals.sent],
+                ["Failed attempts", totals.failed],
+                ["Held by quota", totals.capped],
+                ["Other deferrals", totals.deferred],
+                ["Skipped or claim changed", totals.skipped],
+              ] as const).map(([label, count]) => (
+                <div key={label} className="flex justify-between gap-3 border-t border-neutral-100 py-2">
+                  <dt>{label}</dt>
+                  <dd className="font-semibold tabular-nums">{number.format(count)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </>
+      )}
+      <p className="mt-2 text-xs text-neutral-600">
+        Only completed scheduled runs have counts. Immediate sends are separate.
+        Provider acceptance doesn’t confirm inbox delivery. Failed attempts may retry.
+      </p>
+    </div>
   );
 }
 
@@ -693,7 +754,7 @@ export default async function AdminMetricsPage({ searchParams }: {
   if (!staff) return <AdminPinGate />;
   const showCoverage = (await searchParams).coverage === "1";
   const coverageReadAt = showCoverage ? new Date() : null;
-  const [stats, cohorts, orders, cases, support, quotes, operations, coverage] = await Promise.all([
+  const [stats, cohorts, orders, cases, support, quotes, operations, batches, coverage] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
@@ -701,6 +762,7 @@ export default async function AdminMetricsPage({ searchParams }: {
     supportDeadlinesForRequest(staff.id).catch(() => null),
     readQuoteWeek(),
     readOpsSnapshot(),
+    readEmailBatches(),
     showCoverage ? readCatalogCoverage() : undefined,
   ]);
 
@@ -715,6 +777,7 @@ export default async function AdminMetricsPage({ searchParams }: {
           <QueueLink href="/admin/support" title="Open support requests" count={support?.active ?? null} overdue={support?.overdue} />
         </div>
         <Operations snapshot={operations} />
+        <ScheduledEmail report={batches} />
       </section>
       <Snapshot stats={stats} />
       <CategoryCoverage rows={coverage} readAt={coverageReadAt} />
