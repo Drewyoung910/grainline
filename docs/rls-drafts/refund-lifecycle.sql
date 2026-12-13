@@ -111,24 +111,70 @@ REVOKE ALL ON FUNCTION public.grainline_order_refund_observe(text,bigint,text,bi
 GRANT EXECUTE ON FUNCTION public.grainline_order_refund_observe(text,bigint,text,bigint,text,text,text,integer,text,text)
   TO grainline_app_runtime;
 
--- A provider read is not a signed webhook. Keep only a durable stop flag
--- for this claim, independent of editable staff notes and webhook receipts.
-CREATE TABLE public."RefundInspectionConflict" (
+-- Commit a stop before any network read. An abandoned check never expires
+-- into permission. Only its worker can finish it within the evidence window.
+CREATE TABLE public."RefundInspection" (
   "orderId" text NOT NULL REFERENCES public."Order"(id) ON DELETE RESTRICT,
   "claimId" text NOT NULL,
   "recordedAt" timestamptz NOT NULL DEFAULT clock_timestamp(),
+  token uuid DEFAULT gen_random_uuid(),
+  "refundDigest" text CHECK ("refundDigest" IS NULL OR token IS NULL),
   PRIMARY KEY ("orderId","claimId")
 );
-REVOKE ALL ON public."RefundInspectionConflict" FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
-ALTER TABLE public."RefundInspectionConflict" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public."RefundInspectionConflict" FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public."RefundInspection" FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+ALTER TABLE public."RefundInspection" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."RefundInspection" FORCE ROW LEVEL SECURITY;
 
-CREATE FUNCTION public.grainline_refund_inspection_conflict(p_claim text,p_scope text)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $hold$
+-- A null token is permanent. Reinspection can still find and record an
+-- existing refund, but cannot clear a previous worker's hold.
+CREATE FUNCTION public.grainline_refund_inspection_begin(p_claim text,p_scope text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $begin$
+DECLARE
+  target text;
+  started uuid;
+  previous text;
+BEGIN
+  IF session_user <> 'grainline_app_runtime' OR p_claim IS NULL OR p_scope IS NULL THEN
+    RETURN NULL;
+  END IF;
+  SELECT o.id INTO STRICT target FROM public."Order" o
+  WHERE o."sellerRefundId" IN ('pending','ambiguous_refund_pending_reconciliation')
+    AND ((o."refundClaimId"=p_claim AND o."refundClaimIdempotencyScope"=p_scope)
+      OR (o."caseResolutionClaimId"=p_claim AND EXISTS (
+        SELECT FROM public."CaseResolutionClaim" c
+        WHERE c.id=p_claim AND c."orderId"=o.id AND c."idempotencyScope"=p_scope
+          AND c.status IN ('PROVIDER_PENDING','RECONCILIATION_REQUIRED','PROVIDER_RECORDED')
+      )))
+  FOR UPDATE OF o;
+  INSERT INTO public."RefundInspection" ("orderId","claimId") VALUES (target,p_claim)
+    ON CONFLICT DO NOTHING RETURNING token INTO started;
+  IF NOT FOUND THEN
+    -- A second worker may only inspect after the first has lost the ability
+    -- to clear this stop. It never gets the first worker's token.
+    IF EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=target
+        AND "claimId"=p_claim AND token IS NOT NULL
+        AND "recordedAt" > clock_timestamp() - interval '10 minutes') THEN
+      RETURN 'busy';
+    END IF;
+    SELECT "refundDigest" INTO previous FROM public."RefundInspection"
+      WHERE "orderId"=target AND "claimId"=p_claim;
+    RETURN coalesce('found:' || previous,'held');
+  END IF;
+  -- Ensure a process death leaves a visible queue entry. Never clear an
+  -- unrelated review or change the order's claim clock or staff notes.
+  UPDATE public."Order" SET "reviewNeeded"=true WHERE id=target AND NOT "reviewNeeded";
+  RETURN started::text;
+EXCEPTION WHEN no_data_found THEN
+  RETURN NULL;
+END
+$begin$;
+
+CREATE FUNCTION public.grainline_refund_inspection_finish(p_claim text,p_scope text,p_token uuid,p_conflict boolean,p_discovered text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $finish$
 DECLARE
   target text;
 BEGIN
-  IF session_user <> 'grainline_app_runtime' OR p_claim IS NULL OR p_scope IS NULL THEN
+  IF session_user <> 'grainline_app_runtime' OR p_token IS NULL OR p_conflict IS NULL THEN
     RETURN false;
   END IF;
   SELECT o.id INTO STRICT target FROM public."Order" o
@@ -140,29 +186,54 @@ BEGIN
           AND c.status IN ('PROVIDER_PENDING','RECONCILIATION_REQUIRED','PROVIDER_RECORDED')
       )))
   FOR UPDATE OF o;
-  INSERT INTO public."RefundInspectionConflict" ("orderId","claimId") VALUES (target,p_claim)
-    ON CONFLICT DO NOTHING;
+  IF p_discovered IS NOT NULL THEN
+    IF p_conflict OR p_discovered !~ '^re_[a-zA-Z0-9]{1,217}$' THEN RETURN false; END IF;
+    UPDATE public."RefundInspection" SET token=NULL,
+      "refundDigest"=encode(sha256(convert_to(p_claim || ':' || p_discovered, 'UTF8')), 'hex')
+      WHERE "orderId"=target AND "claimId"=p_claim AND token=p_token
+        AND "recordedAt" > clock_timestamp() - interval '10 minutes';
+    RETURN FOUND;
+  END IF;
+  IF NOT p_conflict THEN
+    DELETE FROM public."RefundInspection"
+      WHERE "orderId"=target AND "claimId"=p_claim AND token=p_token
+        AND "recordedAt" > clock_timestamp() - interval '10 minutes';
+    RETURN FOUND;
+  END IF;
+  UPDATE public."RefundInspection" SET token=NULL
+    WHERE "orderId"=target AND "claimId"=p_claim AND token=p_token;
   IF FOUND THEN
     UPDATE public."Order" SET "reviewNeeded"=true,
       "reviewNote"=public.grainline_refund_warning("reviewNote",
         'Conflicting refund history. Verify the original payment before taking action.')
     WHERE id=target;
+    RETURN true;
   END IF;
-  RETURN true;
+  -- An acknowledgment may have been lost after committing the hold.
+  RETURN EXISTS (SELECT FROM public."RefundInspection"
+    WHERE "orderId"=target AND "claimId"=p_claim AND token IS NULL AND "refundDigest" IS NULL);
 EXCEPTION WHEN no_data_found THEN
   RETURN false;
 END
-$hold$;
-REVOKE ALL ON FUNCTION public.grainline_refund_inspection_conflict(text,text)
+$finish$;
+REVOKE ALL ON FUNCTION public.grainline_refund_inspection_begin(text,text),
+  public.grainline_refund_inspection_finish(text,text,uuid,boolean,text)
   FROM PUBLIC, grainline_staff_read_runtime;
-GRANT EXECUTE ON FUNCTION public.grainline_refund_inspection_conflict(text,text)
+GRANT EXECUTE ON FUNCTION public.grainline_refund_inspection_begin(text,text),
+  public.grainline_refund_inspection_finish(text,text,uuid,boolean,text)
   TO grainline_app_runtime;
 
 -- Owner-only. A contradictory success snapshot or one for another refund
 -- cannot cancel an exception. Do not promote any payment based on arrival order.
 CREATE FUNCTION public.grainline_refund_needs_review(p_order text)
 RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog AS $check$
-  SELECT EXISTS (SELECT FROM public."RefundInspectionConflict" WHERE "orderId"=p_order)
+  SELECT EXISTS (SELECT FROM public."RefundInspection" i WHERE i."orderId"=p_order
+    AND (i."refundDigest" IS NULL OR NOT EXISTS (
+      SELECT FROM public."OrderPaymentEvent" e WHERE e."orderId"=p_order
+        AND e."eventType"='REFUND'
+        AND encode(sha256(convert_to(i."claimId" || ':' || e."stripeObjectId", 'UTF8')), 'hex')=i."refundDigest"
+        AND (e.metadata->>'refundClaimId'=i."claimId" OR e.metadata->>'resolutionClaimId'=i."claimId")
+    )))
     OR EXISTS (SELECT FROM public."RefundObservation" r
     WHERE r."orderId"=p_order AND (r.status IN ('failed','canceled','requires_action')
       OR NOT EXISTS (SELECT FROM public."OrderPaymentEvent" e
@@ -518,7 +589,8 @@ BEGIN
   RETURN (
     SELECT CASE
       WHEN o."paymentOpenDisputeBlocked" THEN 'dispute'
-      WHEN EXISTS (SELECT FROM public."RefundInspectionConflict" WHERE "orderId"=o.id) THEN 'conflict'
+      WHEN EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=o.id AND token IS NOT NULL) THEN 'inspection'
+      WHEN EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=o.id AND token IS NULL AND "refundDigest" IS NULL) THEN 'conflict'
       WHEN o."refundClaimId" IS NOT NULL OR o."caseResolutionClaimId" IS NOT NULL
         OR (o."blockedCheckoutRefundRequiredAt" IS NOT NULL AND o."blockedCheckoutRefundRecordedAt" IS NULL)
         THEN 'claim'

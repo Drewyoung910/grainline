@@ -45,13 +45,41 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
   });
 
   describe(source + " recovery on a payment with another refund", () => {
+    it("never acts on a missing or unconfirmed inspection ticket", async () => {
+      let scans = 0;
+      const check = (query, rows = []) => inspect(claim, {
+        providerAuthorizedAtSeconds: clock,
+        client: {
+          list: async () => { scans++; return { data: rows, has_more: false }; },
+          retrieve: async () => rows[0],
+        },
+        conflictClient: { $queryRaw: query },
+      });
+      await assert.rejects(check(async () => { throw new Error("offline"); }), /offline/);
+      await assert.rejects(check(async () => [{ ticket: "busy" }]), err => !required(err) && /in progress/.test(err.message));
+      assert.equal(scans, 0);
+      for (const ticket of ["held", "found:" + "a".repeat(64)]) {
+        await assert.rejects(check(async () => [{ ticket }]), required);
+        await assert.rejects(check(async () => [{ ticket }], [{ ...exact, status: "failed" }]), required);
+      }
+      await assert.rejects(check(async () => [{ ticket: "found:" + "a".repeat(64) }], [exact]), /differs/);
+      assert.equal(scans, 5);
+    });
+
     it("keeps a conflict after contradictory evidence or interrupted retrieval", async () => {
       const writes = [];
-      const conflictClient = { $queryRaw: async (sql, ...values) => {
-        assert.match(sql.join(""), /grainline_refund_inspection_conflict/);
-        writes.push(values);
-        return [{ held: true }];
-      } };
+      const ticket = "cf6c7ba9-7913-4448-829a-2c06ce485943";
+      const withTicket = finish => ({ $queryRaw: async (sql, ...values) => {
+        assert.deepEqual(values.slice(0, 2), [claimId, claim.idempotencyScope]);
+        if (sql.join("").includes("grainline_refund_inspection_begin")) return [{ ticket }];
+        assert.match(sql.join(""), /grainline_refund_inspection_finish/);
+        assert.equal(values[2], ticket);
+        return finish(values[3], values[4]);
+      } });
+      const conflictClient = withTicket(async (conflict, discovery) => {
+        writes.push([conflict, discovery]);
+        return [{ finished: true }];
+      });
       const check = (client, db = conflictClient) => inspect(claim, {
         providerAuthorizedAtSeconds: clock, client, conflictClient: db,
       });
@@ -60,7 +88,7 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
       await assert.rejects(check({ list: async ({ starting_after }) => starting_after
         ? offline() : { data: [{ ...other, status: "failed", created: clock - 3600 }], has_more: true } }), /offline/);
       assert.equal((await check({ list: async () => ({ data: [], has_more: false }) })).disposition, "ABSENT");
-      assert.deepEqual(writes, []);
+      assert.deepEqual(writes.splice(0), Array(3).fill([false, null]));
       const list = async () => ({ data: [exact], has_more: false });
       await assert.rejects(check({ list, retrieve: offline }), required);
       await assert.rejects(check({ list, retrieve: async () => ({ ...exact, status: "failed" }) }), required);
@@ -69,25 +97,32 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
         list: async () => ({ data: [{ ...exact, status: "failed" }], has_more: false }),
         retrieve: async () => exact,
       }), required);
-      assert.deepEqual(writes, Array(4).fill([claimId, claim.idempotencyScope]));
+      assert.deepEqual(writes.splice(0), Array(4).fill([true, null]));
+      assert.equal((await check({ list, retrieve: async () => exact })).disposition, "USABLE_REFUND");
+      assert.deepEqual(writes, [[false, exact.id]]);
+      for (const ticketRows of [[], [{ ticket: null }], [{ ticket: "old" }], [{ ticket }, { ticket }]]) {
+        let read = false;
+        await assert.rejects(check({ list: async () => { read = true; } }, { $queryRaw: async () => ticketRows }), required);
+        assert.equal(read, false);
+      }
       let attempts = 0;
-      await assert.rejects(check({ list, retrieve: offline }, { $queryRaw: async (_, id, scope) => {
-        assert.deepEqual([id, scope], [claimId, claim.idempotencyScope]);
+      await assert.rejects(check({ list, retrieve: offline }, withTicket(async conflict => {
+        assert.equal(conflict, true);
         if (++attempts === 1) throw new Error("commit reply lost");
-        return [{ held: true }];
-      } }), error => required(error) && /not be fully verified/.test(error.message));
+        return [{ finished: true }];
+      })), error => required(error) && /not be fully verified/.test(error.message));
       assert.equal(attempts, 2);
       const messages = [];
       const original = console.error;
       try {
         console.error = (...args) => messages.push(args);
-        for (const result of [[], [{ held: false }], [{ held: "true" }], [{ held: true }, { held: true }], null]) {
+        for (const result of [[], [{ finished: false }], [{ finished: "true" }], [{ finished: true }, { finished: true }], null]) {
           let calls = 0;
-          await assert.rejects(check({ list, retrieve: offline }, { $queryRaw: async () => {
+          await assert.rejects(check({ list, retrieve: offline }, withTicket(async () => {
             calls++;
             if (!result) throw new Error("database failure for " + claimId);
             return result;
-          } }), error => required(error) && /Unable to confirm/.test(error.message));
+          })), error => required(error) && /Unable to confirm/.test(error.message));
           assert.equal(calls, result ? 1 : 2);
         }
       } finally {

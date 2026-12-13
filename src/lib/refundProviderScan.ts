@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type Stripe from "stripe";
 import { refundMatchesPayment } from "./marketplaceRefunds.ts";
 
@@ -99,32 +100,62 @@ export async function scanRefundProvider(
   partialCase = false,
   conflictClient?: () => Promise<Pick<import("@prisma/client").PrismaClient, "$queryRaw">>,
 ) {
-  let sawEvidence = false;
-  try {
-    return await readRefunds(client, claim, providerAuthorizedAtSeconds, matchesMetadata,
-      Required, partialCase, () => { sawEvidence = true; });
-  } catch (error) {
-    // No rows on an unavailable connection is not evidence of a refund.
-    // Once we have seen an effect, even a later network failure must not
-    // allow a different worker to treat an empty response as clearance.
-    if (!conflictClient || !sawEvidence) throw error;
+  const db = await conflictClient?.();
+  let ticket: string | undefined;
+  let prior: string | undefined;
+  if (db) {
+    const rows = await db.$queryRaw<Array<{ ticket: string | null }>>`
+      SELECT public.grainline_refund_inspection_begin(${claim.claimId}, ${claim.idempotencyScope}) AS ticket`;
+    const key = rows[0]?.ticket;
+    if (rows.length !== 1 || typeof key !== "string") throw new Required("Inactive refund inspection");
+    // Never mark another worker's in-progress claim ambiguous on contention.
+    if (key === "busy") throw new Error("Refund inspection is already in progress");
+    if (key === "held" || /^found:[a-f0-9]{64}$/.test(key)) prior = key;
+    else if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(key)) ticket = key;
+    else throw new Required("Invalid refund inspection");
+  }
+
+  async function finish(conflict: boolean, discovered: string | null = null) {
+    if (!db || !ticket) return;
     try {
-      const db = await conflictClient();
-      const persist = () => db.$queryRaw<Array<{ held: boolean }>>`
-        SELECT public.grainline_refund_inspection_conflict(${claim.claimId}, ${claim.idempotencyScope}) AS held`;
-      // A commit can succeed even when its reply is lost. This writes only
-      // the same claim-bound hold, never another provider request.
-      const rows = await persist().catch(() => persist());
-      if (rows.length !== 1 || rows[0]?.held !== true) throw new Error("Inactive refund claim");
+      const persist = () => db.$queryRaw<Array<{ finished: boolean }>>`
+        SELECT public.grainline_refund_inspection_finish(
+          ${claim.claimId}, ${claim.idempotencyScope}, ${ticket}::uuid, ${conflict}, ${discovered}::text
+        ) AS finished`;
+      // Only replay an idempotent hold. An unconfirmed clean completion
+      // never lets this worker continue to a money action.
+      const rows = await persist().catch(error => {
+        if (conflict) return persist();
+        throw error;
+      });
+      if (rows.length !== 1 || rows[0]?.finished !== true) throw new Error("Inactive inspection");
     } catch {
-      // Routes may handle the reconciliation error without logging it. Keep
-      // claim, payment and database details out of the operational signal.
       console.error("[refund_inspection_hold_unconfirmed] Manual verification required");
       throw new Required("Unable to confirm the refund inspection hold. Manual verification required.");
     }
-    if (error instanceof Required) throw error;
+  }
+
+  let sawEvidence = false;
+  let scan;
+  try {
+    scan = await readRefunds(client, claim, providerAuthorizedAtSeconds, matchesMetadata,
+      Required, partialCase, () => { sawEvidence = true; });
+  } catch (error) {
+    await finish(sawEvidence);
+    if (!db || !sawEvidence || error instanceof Required) throw error;
     throw new Required("Stripe refund history could not be fully verified");
   }
+  const match = scan.retrievedMatch;
+  const discovered = match && possibleEffect(match) ? match.id : null;
+  await finish(false, discovered);
+  if (prior) {
+    if (!discovered) throw new Required("An earlier inspection needs manual reconciliation");
+    const digest = createHash("sha256").update(claim.claimId + ":" + discovered).digest("hex");
+    if (prior !== "held" && prior !== "found:" + digest) {
+      throw new Required("Discovered refund differs from the earlier inspection");
+    }
+  }
+  return scan;
 }
 
 async function readRefunds(

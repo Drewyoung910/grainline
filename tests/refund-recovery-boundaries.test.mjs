@@ -239,14 +239,20 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
         },
         "@/lib/db": { prisma: {
           $queryRaw: async (_sql, creating, claimId, scope, decision) => {
-            if (_sql.join("").includes("grainline_refund_inspection_conflict")) {
+            const ticket = "3fa6eddd-4c76-41a2-8498-5c06ed1be5df";
+            if (_sql.join("").includes("grainline_refund_inspection_begin")) {
               assert.deepEqual([creating, claimId], [claim.claimId, claim.idempotencyScope]);
+              return [{ ticket }];
+            }
+            if (_sql.join("").includes("grainline_refund_inspection_finish")) {
+              assert.deepEqual([creating, claimId, scope], [claim.claimId, claim.idempotencyScope, ticket]);
+              if (!decision) return [{ finished: true }];
               if (mode === "lost hold response" && !calls.includes("lost response")) {
                 calls.push("lost response");
                 throw new Error("lost hold response");
               }
               calls.push("conflict");
-              return [{ held: true }];
+              return [{ finished: true }];
             }
             if (creating) {
               calls.push([claimId, scope, decision]);
@@ -302,6 +308,14 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
           inspectOrderRefundProviderEffect: () => {
             if (mode === "partial before release") {
               return replay.inspectOrderRefundProviderEffect(claim, {
+                conflictClient: { $queryRaw: async sql => {
+                  if (sql.join("").includes("grainline_refund_inspection_begin")) {
+                    return [{ ticket: "3fa6eddd-4c76-41a2-8498-5c06ed1be5df" }];
+                  }
+                  assert.match(sql.join(""), /grainline_refund_inspection_finish/);
+                  calls.push("conflict");
+                  return [{ finished: true }];
+                } },
                 providerAuthorizedAtSeconds: clock, now: new Date((clock + 26 * 3600) * 1000),
                 client: { list: async () => ({ data: [external], has_more: false }) },
               });
@@ -337,7 +351,7 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
         "late notice": [],
         "inspection offline": [],
         "contradictory inspection": ["held", "check commitment"],
-        "partial before release": ["held", "check commitment"],
+        "partial before release": ["conflict", "held", "check commitment"],
         "lost hold response": ["RETRY_EXISTING_SCOPE", "second scan", "lost response", "conflict", "check commitment"],
         "partial after decision": ["RETRY_EXISTING_SCOPE", "second scan", "conflict", "check commitment"],
         overlap: [],
