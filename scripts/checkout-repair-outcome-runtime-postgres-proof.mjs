@@ -7,7 +7,7 @@ import { buildCheckoutReservationRepairOutcomeCorrection, repairOutcomeDefinitio
 import { parseInputDraftProofConfig, inputDraftCatalog, assertOnlyInputBodiesChanged } from "./order-input-correction-drafts-postgres-proof.mjs";
 import { verifyInputRuntimeIdentity } from "./order-input-correction-runtime-postgres-proof.mjs";
 import { proveOrderZeroDirectCompatiblePrefixPostgres } from "./order-zero-direct-compatible-prefix-postgres-proof.mjs";
-import { seedRepairOutcomeFixture, repairOutcomeState, callRepairOutcome, proveRepairOutcomeScenarios } from "./checkout-repair-outcome-proof-scenarios.mjs";
+import { seedRepairOutcomeFixture, repairOutcomeState, callRepairOutcome, proveReservationClaimOrdering, proveRepairOutcomeScenarios } from "./checkout-repair-outcome-proof-scenarios.mjs";
 
 const CHILD = "grainline_checkout_repair_runtime_proof";
 const RUNTIME = "grainline_app_runtime";
@@ -162,6 +162,7 @@ export async function runRepairOutcomeProof(env = process.env, phase = () => {})
     phase("draft-rollback-and-child-only-commit");
     await applyRepairProofDraft(owner, before);
     await verifyRepairRuntimeCatalog(runtime);
+    await proveReservationClaimOrdering(owner, runtime, phase);
     const results = await proveRepairOutcomeScenarios(owner, runtime, phase);
     assertOnlyInputBodiesChanged(before, await repairProofCatalog(owner), [repairOutcomeDefinition()]);
     return { status: "passed", actualRuntimeLogin: true, historicalNullReproduced: true, correctedFunctionCount: 1,

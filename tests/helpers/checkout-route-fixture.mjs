@@ -25,6 +25,7 @@ export function checkoutRouteFixture(path, {
   buyerId = "buyer",
   reservationId = "reservation",
   existingLock = null,
+  racedLock = null,
   reserveError = null,
   transactionsEnabled = true,
   listingOverrides = {},
@@ -129,8 +130,8 @@ export function checkoutRouteFixture(path, {
       cartCheckoutLockKey: () => "lock",
       checkoutPayloadHash: payloadHash,
       checkoutSessionCreateIdempotencyKey: () => "key",
-      getCheckoutLock: async () => { state.lockReads++; return existingLock; },
-      acquireCheckoutLock: async () => "owner",
+      getCheckoutLock: async () => { state.lockReads++; return state.lockReads > 1 ? racedLock : existingLock; },
+      acquireCheckoutLock: async () => racedLock ? null : "owner",
       markCheckoutLockReady: async (...args) => { state.ready++; return markReady(...args); },
       releaseCheckoutLock: async (...args) => { state.released.push(args); return true; },
       releasePreparingCheckoutLock: async (...args) => {

@@ -1,6 +1,6 @@
 // src/app/api/cart/checkout-seller/route.ts
 import { auth } from "@clerk/nextjs/server";
-import { clientSecretMatchesSession, matchesCheckoutAttempt } from "@/lib/checkoutStockReservationRepairState";
+import { clientSecretMatchesSession, isReadyCheckoutLock, matchesCheckoutAttempt } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
@@ -539,9 +539,7 @@ export async function POST(req: Request) {
     if (existingCheckoutLock) {
       if (
         existingCheckoutLock.payloadHash === payloadHash &&
-        existingCheckoutLock.state === "ready" &&
-        existingCheckoutLock.clientSecret &&
-        existingCheckoutLock.sessionId
+        isReadyCheckoutLock(existingCheckoutLock)
       ) {
         return privateJson({
           clientSecret: existingCheckoutLock.clientSecret,
@@ -549,8 +547,8 @@ export async function POST(req: Request) {
           reused: true,
         });
       }
-      // A preparing lock has no session behind it: Stripe's answer was lost, so
-      // there is nothing to finish. It clears when the lock expires.
+      // The provider may have created a session, but it is not ready to
+      // share. Leave the lock with the original attempt until it clears.
       // CHECKOUT_HELD tells the cart a payable checkout exists, so it can
       // look it up and offer Continue or Cancel instead of only this message.
       return privateJson(
@@ -572,9 +570,7 @@ export async function POST(req: Request) {
       const racedCheckoutLock = await getCheckoutLock(checkoutLockKeyValue);
       if (
         racedCheckoutLock?.payloadHash === payloadHash &&
-        racedCheckoutLock.state === "ready" &&
-        racedCheckoutLock.clientSecret &&
-        racedCheckoutLock.sessionId
+        isReadyCheckoutLock(racedCheckoutLock)
       ) {
         return privateJson({
           clientSecret: racedCheckoutLock.clientSecret,

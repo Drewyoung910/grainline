@@ -178,6 +178,8 @@ operational queue even when a small public or reporting slice would be suppresse
 
 Never infer a sale, a failed payment or abandonment from a receipt visit, a missing browser lock, a return to the cart or a count of lookups. A single payment can produce several checks across tabs. A completed checkout may still be awaiting payment. Count qualifying recorded orders once using the existing order criteria. Track unmatched provider payments separately in restricted reconciliation. A receipt lookup error is an availability problem and says nothing about whether money moved. The [December 13 checkout tests](analytics-review-20261212.md#december-13-receipt-and-session-recovery) use no new tracking events.
 
+A [cart hold check](analytics-review-20261212.md#december-13-checkout-recovery-and-deletion) runs automatically on cart load. The same buyer can trigger it many times without opening a payment panel. Do not classify it as checkout intent, a new attempt or a recovered sale. Keep payment secrets, delivery metadata, session IDs and group IDs out of measurement.
+
 ### Operational checks on held stock
 
 The existing 15-minute repair job inspects at most 50 eligible reservations per run. The database selects active holds more than two hours past expiry and can reclaim stale work. The job may see the same hold again. Account deletion runs its own scoped cleanup and does not add a second CronRun.

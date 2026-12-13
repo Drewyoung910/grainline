@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { isReadyCheckoutLock } from "../src/lib/checkoutStockReservationRepairState.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
 const { resolveSingleCheckoutResume, singleCheckoutResumeSourceIsAvailable } =
@@ -14,6 +15,7 @@ function source(path) {
 
 function singleResumeRouteFixture({
   session: routeSession,
+  routeLock = lock,
   listing = sourceListing,
 }) {
   const state = { listingReads: 0, privateReads: 0, blockReads: 0 };
@@ -33,8 +35,9 @@ function singleResumeRouteFixture({
     },
     "@/lib/checkoutSessionLock": {
       singleCheckoutLockKey: () => expected.checkoutLockKey,
-      getCheckoutLock: async () => lock,
+      getCheckoutLock: async () => routeLock,
     },
+    "@/lib/checkoutStockReservationRepairState": { isReadyCheckoutLock },
     "@/lib/singleCheckoutResume": {
       resolveSingleCheckoutResume,
       singleCheckoutResumeSourceIsAvailable,
@@ -114,6 +117,7 @@ const lock = {
 };
 const session = {
   id: lock.sessionId,
+  livemode: false,
   status: "open",
   payment_status: "unpaid",
   mode: "payment",
@@ -224,7 +228,7 @@ describe("single-checkout last-stock recovery", () => {
         },
         expected,
       },
-      { lock, session: { ...session, status: "expired" }, expected },
+      { lock, session: { ...session, status: "expired", id: "cs_test_other" }, expected },
       {
         lock,
         session: { ...session, payment_status: "no_payment_required" },
@@ -325,6 +329,37 @@ describe("single-checkout last-stock recovery", () => {
     );
   });
 
+  it("Buy Now recovery rejects contradictory environment or completion evidence", () => {
+    for (const changes of [
+      { livemode: true }, { livemode: undefined }, { payment_status: "paid", status: "expired" },
+      { payment_status: "paid", status: "open" }, { payment_status: "other", status: "complete" },
+    ]) {
+      assert.equal(resolveSingleCheckoutResume(lock, { ...session, ...changes }, expected), null);
+    }
+  });
+
+  it("Buy Now recovery rejects uncertain sessions instead of reporting no checkout", async () => {
+    for (const change of [
+      { session: { ...session, id: "cs_test_other" } },
+      { session: { ...session, client_secret: "cs_test_exact_secret_other" } },
+      { session: { ...session, status: "expired", payment_status: "paid" } },
+      { routeLock: { ...lock, clientSecret: "cs_test_other_secret_x" } },
+    ]) {
+      const response = await singleResumeRouteFixture({ session, ...change }).get();
+      assert.equal(response.status, 503);
+      assert.doesNotMatch(await response.text(), /cs_|secret|clientSecret/);
+    }
+    for (const change of [
+      { routeLock: null }, { session: { ...session, status: "expired", client_secret: null } },
+    ]) {
+      const response = await singleResumeRouteFixture({ session, ...change }).get();
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        sessionId: null, clientSecret: null, completedSessionId: null, processingSessionId: null,
+      });
+    }
+  });
+
   it("accepts the same exact binding in Stripe live mode", () => {
     const liveLock = {
       ...lock,
@@ -334,6 +369,7 @@ describe("single-checkout last-stock recovery", () => {
     const liveSession = {
       ...session,
       id: liveLock.sessionId,
+      livemode: true,
       client_secret: liveLock.clientSecret,
       metadata: {
         ...session.metadata,
@@ -584,7 +620,8 @@ describe("single-checkout last-stock recovery", () => {
     );
     assert.match(route, /resolveSingleCheckoutResume\(lock, session/);
     assert.match(route, /sellerId: listing\.seller\.id/);
-    assert.match(route, /privateJson\(resumed \?\? EMPTY_RESUME\)/);
+    assert.match(route, /privateJson\(resumed\)/);
+    assert.match(route, /if \(terminalResume === "expired"\) return privateJson\(EMPTY_RESUME\)/);
     assert.doesNotMatch(route, /stockQuantity/);
     assert.doesNotMatch(
       source("src/lib/singleCheckoutResume.ts"),

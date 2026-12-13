@@ -87,9 +87,15 @@ function compile(source) {
 function resumeRoute({
   retrieveFails = false,
   sessionOverrides = {},
+  metadataOverrides = {},
+  completedRows = [],
+  pastSession,
+  blocked = false,
   sessionConfigs,
 } = {}) {
   const path = "src/app/api/cart/checkout/resume/route.ts";
+  const group = "6f1d6a5e-6d7b-4c58-9d55-2f1e7f6f0a11";
+  const hash = "A".repeat(32);
   const configs = sessionConfigs ?? [
     {
       sellerId: "seller",
@@ -113,6 +119,7 @@ function resumeRoute({
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
+    "@/lib/checkoutStockReservationRepairState": repairPolicy,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": {
       ensureUserByClerkId: async () => ({ id: "buyer" }),
@@ -127,6 +134,7 @@ function resumeRoute({
         return config
           ? {
               state: "ready",
+              payloadHash: hash,
               sessionId: config.sessionId,
               clientSecret: config.clientSecret,
             }
@@ -144,9 +152,11 @@ function resumeRoute({
               const config = configs.find(
                 (candidate) => candidate.sessionId === id,
               );
+              if (!config && pastSession) return pastSession;
               if (!config) throw new Error("Unknown Session");
               return {
                 id,
+                mode: "payment", ui_mode: "embedded", livemode: false,
                 status: config.status,
                 payment_status: config.paymentStatus,
                 client_secret: config.clientSecret,
@@ -155,6 +165,11 @@ function resumeRoute({
                   cartId: "cart",
                   sellerId: config.sellerId,
                   checkoutLockKey: `lock:${config.sellerId}`,
+                  checkoutPayloadHash: hash,
+                  checkoutGroupId: group,
+                  checkoutReservationId: "reservation",
+                  ...metadataOverrides,
+                  ...config.metadata,
                 },
                 ...sessionOverrides,
               };
@@ -194,10 +209,10 @@ function resumeRoute({
     "@/lib/checkoutStockReservationAuthority": {
       resumeCheckoutStockReservations: async () => {
         state.completedLookups += 1;
-        return [];
+        return completedRows;
       },
     },
-    "@/lib/blocks": { getBlockedUserIdsFor: async () => new Set() },
+    "@/lib/blocks": { getBlockedUserIdsFor: async () => new Set(blocked ? ["maker"] : []) },
     "@/lib/serverErrorLogger": {
       logServerError: () => {
         state.logged += 1;
@@ -332,6 +347,102 @@ test("the cart's question on load spends no checkout attempts and looks up no fi
   });
 });
 
+const delivery = {
+  quotedToName: "Test Buyer", quotedToLine1: "1 Sample", quotedToLine2: "Unit 3",
+  quotedToCity: "Austin", quotedToState: "TX", quotedToPostalCode: "78701", quotedToPhone: "5550100",
+};
+
+test("cart hold discovery returns only handles, never a payment secret or delivery details", async () => {
+  const subject = resumeRoute({ metadataOverrides: delivery });
+  const hold = await (await subject.get("?open=1")).json();
+  assert.deepEqual(hold, {
+    clientSecrets: [{ sellerId: "seller", sessionId: "cs_1" }],
+    completedSessionIds: [], processingSessions: [], shippingAddress: null,
+  });
+  const full = await (await subject.get()).json();
+  assert.equal(full.clientSecrets[0].secret, "cs_1_secret_x");
+  assert.equal(full.shippingAddress.line2, "Unit 3");
+  const paid = resumeRoute({ metadataOverrides: delivery, sessionOverrides: { status: "complete", payment_status: "paid" } });
+  assert.deepEqual(await (await paid.get("?open=1")).json(), {
+    clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+  });
+});
+
+test("cart resume requires matching provider and lock evidence before returning payment or shipping data", async () => {
+  for (const sessionOverrides of [
+    { id: "cs_other" }, { mode: "setup" }, { ui_mode: "hosted" }, { livemode: undefined },
+    { client_secret: null }, { client_secret: "cs_1_secret_other" }, { client_secret: "cs_other_secret_x" },
+    { status: "complete", payment_status: "unknown" }, { status: "open", payment_status: "paid" },
+    { status: "complete", payment_status: "paid", id: "cs_other" },
+  ]) {
+    const subject = resumeRoute({ sessionOverrides, metadataOverrides: delivery });
+    const res = await subject.get();
+    assert.equal(res.status, 503, JSON.stringify(sessionOverrides));
+    assert.doesNotMatch(await res.text(), /secret|Sample|cs_|5550100/);
+    assert.equal(heldCheckoutFromResume(await (await subject.get("?open=1")).json()), null);
+  }
+  for (const invalid of [{ checkoutPayloadHash: "B".repeat(32) }, { checkoutPayloadHash: undefined },
+    { checkoutGroupId: "" }, { buyerId: "other" }, { sellerId: "other" }, { cartId: "other" },
+    { checkoutLockKey: "other" }]) {
+    const subject = resumeRoute({ metadataOverrides: { ...delivery, ...invalid } });
+    assert.equal((await subject.get()).status, 503);
+    assert.equal(subject.state.completedLookups, 0);
+  }
+});
+
+for (const [status, paymentStatus] of [["expired", "unpaid"], ["complete", "paid"]]) {
+  test(`cart resume skips ${status} locks before selecting the active payment group`, async () => {
+    const subject = resumeRoute({ sessionConfigs: [
+      { sellerId: "old", sellerName: "Old", sellerUserId: "old-owner", sessionId: "cs_old",
+        clientSecret: "cs_old_secret_x", status, paymentStatus,
+        metadata: { checkoutGroupId: "6f1d6a5e-6d7b-4c58-9d55-2f1e7f6f0a22" } },
+      { sellerId: "new", sellerName: "New", sellerUserId: "new-owner", sessionId: "cs_new",
+        clientSecret: "cs_new_secret_x", status: "open", paymentStatus: "unpaid" },
+    ] });
+    assert.deepEqual(heldCheckoutFromResume(await (await subject.get("?open=1")).json()), {
+      sellerIds: ["new"], sessionIds: ["cs_new"],
+    });
+    const result = await (await subject.get()).json();
+    assert.deepEqual(result.completedSessionIds, []);
+    assert.equal(result.clientSecrets[0].sessionId, "cs_new");
+  });
+}
+
+test("cart resume checks the completed database session and preserves paid orders after a block", async () => {
+  const checkoutGroupId = "6f1d6a5e-6d7b-4c58-9d55-2f1e7f6f0a11";
+  const past = { id: "cs_past", mode: "payment", ui_mode: "embedded", livemode: false,
+    status: "complete", payment_status: "paid", metadata: {
+      ...delivery, buyerId: "buyer", cartId: "cart", sellerId: "seller", checkoutGroupId,
+    } };
+  for (const [override, accepted] of [[{}, true], [{ id: "cs_wrong" }, false],
+    [{ mode: "setup" }, false], [{ status: "expired" }, false], [{ livemode: undefined }, false]]) {
+    const subject = resumeRoute({ sessionConfigs: [], completedRows: [{ stripeSessionId: past.id, checkoutGroupId }],
+      pastSession: { ...past, ...override } });
+    const response = await subject.get();
+    const body = await response.json();
+    if (!accepted) {
+      assert.equal(response.status, 503);
+      assert.doesNotMatch(JSON.stringify(body), /cs_|secret|Sample/);
+    } else {
+      assert.equal(response.status, 200);
+      assert.deepEqual(body.completedSessionIds, [past.id]);
+      assert.equal(body.shippingAddress, null);
+    }
+  }
+  const blocked = resumeRoute({ blocked: true, sessionOverrides: { status: "complete", payment_status: "paid" } });
+  assert.deepEqual((await (await blocked.get()).json()).completedSessionIds, ["cs_1"]);
+  assert.deepEqual((await (await resumeRoute({ blocked: true }).get()).json()).clientSecrets, []);
+});
+
+test("a failed lookup of the only recorded order cannot say checkout is absent", async () => {
+  const subject = resumeRoute({ sessionConfigs: [], retrieveFails: true,
+    completedRows: [{ stripeSessionId: "cs_prior", checkoutGroupId: "prior" }] });
+  const response = await subject.get();
+  assert.equal(response.status, 503);
+  assert.equal(subject.state.logged, 1);
+  assert.doesNotMatch(await response.text(), /cs_prior|timed out/);
+});
+
 test("a slow or failing Stripe leaves the cart without the banner, not stuck", async () => {
   const subject = resumeRoute({ retrieveFails: true });
   const response = await subject.get("?open=1");
@@ -400,7 +511,7 @@ test("mixed cart resume preserves open, processing, and paid sessions without ex
       },
     ],
   });
-  const response = await subject.get("?open=1");
+  const response = await subject.get();
   assert.equal(response.status, 200);
   const payload = await response.json();
   assert.deepEqual(payload, {

@@ -48,7 +48,7 @@ for (const mode of ["single", "cart"]) {
     });
     return {
       state,
-      lock: () => ({ state: "ready", payloadHash: hash, clientSecret: "saved-secret", sessionId: "saved" }),
+      lock: () => ({ state: "ready", payloadHash: hash, clientSecret: "cs_test_saved_secret_x", sessionId: "cs_test_saved" }),
       pay: (reviewedAmounts, fields) => post({
         quantity: 2, selectedVariantOptionIds: ["oak"], selectedRate: { ...rate, ...signed },
         giftWrapping: true, reviewedAmounts, ...fields,
@@ -75,7 +75,7 @@ for (const mode of ["single", "cart"]) {
     assert.deepEqual(Array.from(first.state.lines, (l) => [l.quantity, l.price_data.unit_amount]),
       [[2, 5500], [1, 500]]);
     const retry = checkout(500, first.lock());
-    assert.equal((await (await retry.pay(amounts)).json()).sessionId, "saved");
+    assert.equal((await (await retry.pay(amounts)).json()).sessionId, "cs_test_saved");
     for (const price of [0, 800]) {
       const changed = checkout(price, first.lock());
       const response = await changed.pay({ ...amounts, wrapCents: price });

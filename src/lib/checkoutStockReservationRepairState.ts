@@ -4,10 +4,21 @@ import type { CheckoutReservationTransition } from "./checkoutStockReservationAu
 type Session = Stripe.Checkout.Session;
 export type SweepSession = Pick<Session, "id" | "mode" | "livemode" | "status" | "payment_status" | "metadata">;
 
-// Both checkout routes bind the reservation before handing off to the buyer.
-// Validate the echo on both reads and expiry replies. Never take an action
-// based on an unrelated Session or an unknown payment state.
-export function matchesPaymentSession<T extends SweepSession>(
+// Redis is read as JSON. A truthy value alone cannot identify the
+// payment panel to reopen, including when another tab won acquisition.
+export function isReadyCheckoutLock(lock: {
+  state?: unknown; sessionId?: unknown; clientSecret?: unknown; payloadHash?: unknown;
+} | null): lock is { state: "ready"; sessionId: string; clientSecret: string; payloadHash: string } {
+  return lock?.state === "ready" &&
+    typeof lock.payloadHash === "string" && /^[A-Za-z0-9_-]{32}$/.test(lock.payloadHash) &&
+    typeof lock.sessionId === "string" && lock.sessionId.length <= 255 &&
+    /^cs_[A-Za-z0-9_]+$/.test(lock.sessionId) &&
+    clientSecretMatchesSession(lock.sessionId, lock.clientSecret);
+}
+
+// Check identity on both reads and expiry replies. Each consumer
+// separately verifies which payment states allow its next action.
+export function matchesPaymentSession<T extends { id?: unknown; mode?: unknown; livemode?: unknown }>(
   session: T | null | undefined,
   sessionId: string,
 ): session is T {

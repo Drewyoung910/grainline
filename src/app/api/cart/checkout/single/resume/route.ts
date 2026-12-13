@@ -13,6 +13,7 @@ import {
   resolveSingleCheckoutResume,
   singleCheckoutResumeSourceIsAvailable,
 } from "@/lib/singleCheckoutResume";
+import { isReadyCheckoutLock } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
@@ -37,6 +38,13 @@ const EMPTY_RESUME = Object.freeze({
 const UNAVAILABLE_RESUME = Object.freeze({
   error: "This checkout is no longer available.",
 });
+
+function unverifiedCheckout() {
+  return privateJson(
+    { error: "We couldn't verify your existing checkout. Please try again shortly." },
+    { status: HTTP_STATUS.SERVICE_UNAVAILABLE },
+  );
+}
 
 export async function GET(req: Request) {
   try {
@@ -65,9 +73,8 @@ export async function GET(req: Request) {
     const me = await ensureUserByClerkId(userId);
     const checkoutLockKey = singleCheckoutLockKey(me.id, listingId);
     const lock = await getCheckoutLock(checkoutLockKey);
-    if (lock?.state !== "ready" || !lock.sessionId || !lock.clientSecret) {
-      return privateJson(EMPTY_RESUME);
-    }
+    if (!lock || lock.state === "preparing") return privateJson(EMPTY_RESUME);
+    if (!isReadyCheckoutLock(lock)) return unverifiedCheckout();
 
     const session = await stripe.checkout.sessions.retrieve(lock.sessionId);
     // Paid/complete state is bound to the server-held Session, buyer, listing,
@@ -78,6 +85,7 @@ export async function GET(req: Request) {
       listingId,
       checkoutLockKey,
     });
+    if (terminalResume === "expired") return privateJson(EMPTY_RESUME);
     if (
       terminalResume?.completedSessionId ||
       terminalResume?.processingSessionId
@@ -107,16 +115,14 @@ export async function GET(req: Request) {
       sellerId: listing.seller.id,
       checkoutLockKey,
     });
-    if (
-      resumed &&
-      (await checkoutPairIsBlocked(me.id, listing.seller.userId))
-    ) {
+    if (!resumed || resumed === "expired") return unverifiedCheckout();
+    if (await checkoutPairIsBlocked(me.id, listing.seller.userId)) {
       return privateJson(
         { error: CHECKOUT_PAIR_UNAVAILABLE_MESSAGE },
         { status: HTTP_STATUS.CONFLICT },
       );
     }
-    return privateJson(resumed ?? EMPTY_RESUME);
+    return privateJson(resumed);
   } catch (error) {
     if (isAccountAccessError(error)) {
       return privateJson(

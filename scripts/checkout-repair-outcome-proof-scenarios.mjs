@@ -56,6 +56,53 @@ export async function callRepairOutcome(runtime, ids, outcome, generation = 1) {
   return rows[0];
 }
 
+// Run before the other fixtures leave stale reservations in the clone.
+// A claim must serialize with bind, including during account deletion.
+export async function proveReservationClaimOrdering(owner, runtime, phase = () => {}) {
+  for (const party of ["buyer", "seller"]) {
+    for (const first of ["account", "bind", "cron"]) {
+      phase(`reservation-${party}-${first}-first`);
+      const ids = await seedRepairOutcomeFixture(owner, { bound: false, claimed: false });
+      const session = `cs_test_${randomUUID().replaceAll("-", "")}`;
+      if (first !== "cron") await owner.query(`UPDATE public."CheckoutStockReservation"
+        SET "expiresAt" = timezone('UTC',now()) + interval '31 minutes' WHERE id = $1`, [ids.reservation]);
+      const bind = async () => (await runtime.query(
+        "SELECT public.grainline_checkout_reservation_bind_session($1,$2,$3,$4) AS bound",
+        [ids.reservation, ids.buyer, "R".repeat(32), session])).rows[0].bound;
+      const account = async () => (await runtime.query(
+        "SELECT * FROM public.grainline_checkout_reservation_account_claim_batch($1,50)", [ids[party]])).rows;
+      const scrub = () => runtime.query(
+        "SELECT public.grainline_checkout_reservation_account_scrub($1) AS count", [ids[party]]);
+
+      if (first === "bind") assert.equal(await bind(), true);
+      const cron = (await runtime.query(
+        "SELECT * FROM public.grainline_checkout_reservation_repair_claim_batch(50)")).rows;
+      const stale = cron.find(row => row.reservation_id === ids.reservation);
+      assert.equal(Boolean(stale), first === "cron");
+      const claim = stale ?? (await account())[0];
+      assert.equal(claim.reservation_id, ids.reservation);
+      assert.equal(claim.stripe_session_id, first === "bind" ? session : null);
+      assert.equal(await bind(), false);
+      assert.deepEqual(await account(), []);
+      await assert.rejects(scrub(), { code: "23514", message: /Active checkout reservations/ });
+      const finish = outcome => callRepairOutcome(runtime, ids, outcome, claim.repair_generation);
+      if (first === "bind") {
+        await assert.rejects(finish("NO_SESSION_RESTORE"), { code: "23514", message: /session state/ });
+      }
+      assert.equal((await repairOutcomeState(owner, ids)).listing.stockQuantity, 0);
+      const outcome = first === "bind" ? "SESSION_EXPIRED_RESTORE" : "NO_SESSION_RESTORE";
+      assert.equal((await finish(outcome)).result, "restored");
+      assert.equal((await finish(outcome)).result, "superseded");
+      assert.equal(await bind(), false);
+      assert.equal(Number((await scrub()).rows[0].count), 1);
+      const after = await repairOutcomeState(owner, ids);
+      assert.equal(after.listing.stockQuantity, 1);
+      assert.equal(after.reservation.buyerId, null);
+      assert.equal(after.reservation.sellerId, null);
+    }
+  }
+}
+
 const OUTCOMES = ["NO_SESSION_RESTORE", "SESSION_EXPIRED_RESTORE", "PAID_OR_COMPLETE", "RETRIEVE_FAILED", "UNRECOGNIZED", "EXPIRE_FAILED"];
 const ERRORS = [null, null, "paid_missing_local_order", "session_retrieve_failed", "unrecognized_session_state", "session_expire_failed"];
 export async function proveRepairOutcomeScenarios(owner, runtime, phase = () => {}) {

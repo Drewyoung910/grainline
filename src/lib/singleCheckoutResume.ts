@@ -1,4 +1,4 @@
-import { clientSecretMatchesSession } from "./checkoutStockReservationRepairState.ts";
+import { isReadyCheckoutLock, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
 import {
   sellerOrderBlockReason,
   type SellerOrderState,
@@ -16,6 +16,7 @@ type CheckoutSession = {
   status?: unknown;
   payment_status?: unknown;
   mode?: unknown;
+  livemode?: unknown;
   ui_mode?: unknown;
   client_secret?: unknown;
   metadata?: Record<string, string> | null;
@@ -41,7 +42,6 @@ export type SingleCheckoutResumeResult =
       processingSessionId: string;
     };
 
-const CHECKOUT_PAYLOAD_HASH_PATTERN = /^[A-Za-z0-9_-]{32}$/;
 const CHECKOUT_SESSION_ID_PATTERN = /^cs_(?:test|live)_[A-Za-z0-9_]+$/;
 const CHECKOUT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
 
@@ -99,18 +99,11 @@ export function resolveSingleCheckoutResume(
     sellerId?: string;
     checkoutLockKey: string;
   },
-): SingleCheckoutResumeResult | null {
+): SingleCheckoutResumeResult | "expired" | null {
   if (
-    !lock ||
-    lock.state !== "ready" ||
-    typeof lock.payloadHash !== "string" ||
-    !CHECKOUT_PAYLOAD_HASH_PATTERN.test(lock.payloadHash) ||
-    typeof lock.sessionId !== "string" ||
+    !isReadyCheckoutLock(lock) ||
     !CHECKOUT_SESSION_ID_PATTERN.test(lock.sessionId) ||
-    !clientSecretMatchesSession(lock.sessionId, lock.clientSecret) ||
-    !session ||
-    session.id !== lock.sessionId ||
-    session.mode !== "payment" ||
+    !matchesPaymentSession(session, lock.sessionId) ||
     session.ui_mode !== "embedded"
   ) {
     return null;
@@ -129,7 +122,11 @@ export function resolveSingleCheckoutResume(
     return null;
   }
 
-  if (session.payment_status === "paid") {
+  if (session.status === "expired" && session.payment_status === "unpaid") {
+    return "expired";
+  }
+
+  if (session.status === "complete" && session.payment_status === "paid") {
     return {
       clientSecret: null,
       sessionId: null,
@@ -138,7 +135,7 @@ export function resolveSingleCheckoutResume(
     };
   }
 
-  if (session.status === "complete") {
+  if (session.status === "complete" && session.payment_status === "unpaid") {
     return {
       clientSecret: null,
       sessionId: null,
@@ -152,7 +149,6 @@ export function resolveSingleCheckoutResume(
     metadata.sellerId !== expected.sellerId ||
     session.status !== "open" ||
     session.payment_status !== "unpaid" ||
-    !clientSecretMatchesSession(lock.sessionId, session.client_secret) ||
     session.client_secret !== lock.clientSecret
   ) {
     return null;

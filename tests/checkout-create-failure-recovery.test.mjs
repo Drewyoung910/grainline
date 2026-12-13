@@ -10,6 +10,22 @@ for (const [label, path, maxDurationMs] of [
   ["Buy Now", "src/app/api/cart/checkout/single/route.ts", 60_000],
   ["cart", "src/app/api/cart/checkout-seller/route.ts", 60_000],
 ]) {
+  for (const timing of ["existingLock", "racedLock"]) {
+    test(`${label}: ${timing} only reuses the secret for the exact session`, async () => {
+      const payloadHash = () => "A".repeat(32);
+      const ready = { state: "ready", payloadHash: payloadHash(), sessionId: "cs_test_saved" };
+      for (const [clientSecret, ok] of [["cs_test_saved_secret_x", true], ["cs_test_other_secret_x", false],
+        ["cs_test_saved_secret_%2G", false], [42, false]]) {
+        const subject = fixture(path, { payloadHash, [timing]: { ...ready, clientSecret } });
+        const response = await subject.post();
+        assert.equal(response.status, ok ? 200 : 409);
+        assert.equal((await response.json()).clientSecret, ok ? clientSecret : undefined);
+        assert.equal(subject.state.lockReads, timing === "racedLock" ? 2 : 1);
+        assert.deepEqual([subject.state.reservations, subject.state.createCalls, subject.state.released], [0, 0, []]);
+      }
+    });
+  }
+
   test(`${label}: when Stripe refuses the session, the stock and lock come back at once`, async () => {
     const subject = fixture(path, {
       createSession: async () => {
