@@ -9,8 +9,9 @@ export function isListingVariantSelectionComplete(
   groups: ReadonlyArray<ListingVariantSelectionGroup>,
   selectedOptionIds: ReadonlyArray<string>,
 ): boolean {
-  if (groups.length === 0) return true;
+  if (groups.length !== selectedOptionIds.length) return false;
   const selected = new Set(selectedOptionIds);
+  if (selected.size !== groups.length) return false;
   return groups.every((group) =>
     group.options.some((option) => option.inStock && selected.has(option.id)),
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import VariantSelector, { type VariantGroupForSelector } from "./VariantSelector";
 import BuyNowButton from "./BuyNowButton";
@@ -13,24 +13,16 @@ import { signUpPathForRedirect } from "@/lib/internalReturnUrl";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { isListingVariantSelectionComplete } from "@/lib/listingVariantSelection";
 
-function selectedOptionIdsFromIntent(groups: VariantGroupForSelector[], rawValue: string | null) {
-  if (!rawValue) return [];
-  const requested = new Set(rawValue.split(",").map((id) => id.trim()).filter(Boolean));
-  const selected: string[] = [];
+// The same current choices feed the selector, price, sign-in return and both
+// purchase paths. A stock refresh must never silently pick a replacement.
+function choicesFromIntent(groups: VariantGroupForSelector[], raw: string | null) {
+  const requested = new Set(raw?.split(",").map((id) => id.trim()));
+  const choices: Record<string, string> = {};
   for (const group of groups) {
     const option = group.options.find((opt) => requested.has(opt.id) && opt.inStock);
-    if (option) selected.push(option.id);
+    if (option) choices[group.id] = option.id;
   }
-  return selected;
-}
-
-function priceForSelectedOptions(groups: VariantGroupForSelector[], basePriceCents: number, selectedOptionIds: string[]) {
-  const selected = new Set(selectedOptionIds);
-  const adjustment = groups.reduce((sum, group) => {
-    const option = group.options.find((opt) => selected.has(opt.id));
-    return sum + (option?.priceAdjustCents ?? 0);
-  }, 0);
-  return basePriceCents + adjustment;
+  return choices;
 }
 
 export default function ListingPurchasePanel({
@@ -91,17 +83,22 @@ export default function ListingPurchasePanel({
 }) {
   const searchParams = useSearchParams();
   const hasVariants = variantGroups.length > 0;
-  const intentSelectedOptionIds = useMemo(
-    () => selectedOptionIdsFromIntent(variantGroups, searchParams.get("variant_options")),
-    [searchParams, variantGroups],
+  const [choices, setChoices] = useState(() =>
+    choicesFromIntent(variantGroups, searchParams.get("variant_options")),
   );
-  const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>(intentSelectedOptionIds);
-  // Worked out from the current base price and options every render, so a
-  // refreshed page with a new price shows it (and Buy now uses it).
-  const totalPriceCents = useMemo(
-    () => priceForSelectedOptions(variantGroups, basePriceCents, selectedOptionIds),
-    [basePriceCents, selectedOptionIds, variantGroups],
-  );
+  // Discard removed and sold-out options before rendering their old price.
+  // Forget them even if they later return to stock.
+  const selected = variantGroups.flatMap((group) => {
+    const option = group.options.find((opt) => opt.id === choices[group.id] && opt.inStock);
+    return option ? [{ group, option }] : [];
+  });
+  if (selected.length !== Object.keys(choices).length) {
+    setChoices(Object.fromEntries(selected.map(({ group, option }) => [group.id, option.id])));
+  }
+  const selectedOptionIds = selected.map(({ option }) => option.id);
+  const selectedVariantLabels = selected.map(({ group, option }) => `${group.name}: ${option.label}`);
+  const totalPriceCents = selected.reduce((sum, { option }) => sum + option.priceAdjustCents, basePriceCents);
+  const [addingToCart, setAddingToCart] = useState(false);
   // An open checkout already has its options; the dialog resumes it as it stands.
   const variantSelectionComplete = checkoutHeld || isListingVariantSelectionComplete(variantGroups, selectedOptionIds);
   const [blockedVariantAttempts, setBlockedVariantAttempts] = useState(0);
@@ -147,36 +144,22 @@ export default function ListingPurchasePanel({
     const wrapper = purchaseButtonsRef.current;
     const button = wrapper?.querySelectorAll<HTMLElement>("[data-purchase-action]")[index];
     if (!wrapper || !button) return;
-    // A missing option is flagged beside the options, so bring them into view.
-    if (!variantSelectionComplete) wrapper.scrollIntoView({ behavior: "smooth", block: "center" });
     button.click();
   };
   const canPurchase = canBuy && sellerAcceptingNewOrders;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
-  const selectedVariantLabels = useMemo(() => {
-    const selected = new Set(selectedOptionIds);
-    return variantGroups.flatMap((group) => {
-      const option = group.options.find((opt) => selected.has(opt.id));
-      return option ? [`${group.name}: ${option.label}`] : [];
-    });
-  }, [selectedOptionIds, variantGroups]);
   const listingPath = publicListingPath(listingId, listingTitle);
-  const buyNowRedirectPath = useMemo(() => {
-    const url = new URL(listingPath, "https://thegrainline.com");
-    url.searchParams.set("buy_now", "1");
-    if (selectedOptionIds.length > 0) {
-      url.searchParams.set("variant_options", selectedOptionIds.join(","));
-    }
-    return `${url.pathname}${url.search}`;
-  }, [listingPath, selectedOptionIds]);
+  const returnUrl = new URL(listingPath, "https://thegrainline.com");
+  returnUrl.searchParams.set("buy_now", "1");
+  if (selectedOptionIds.length > 0) {
+    returnUrl.searchParams.set("variant_options", selectedOptionIds.join(","));
+  }
+  const buyNowRedirectPath = `${returnUrl.pathname}${returnUrl.search}`;
   const shouldAutoOpenBuyNow = userId != null && searchParams.get("buy_now") === "1" && variantSelectionComplete;
 
-  const handleSelectionChange = useCallback(
-    (ids: string[]) => {
-      setSelectedOptionIds(ids);
-    },
-    []
-  );
+  const handleSelectionChange = useCallback((groupId: string, optionId: string) => {
+    setChoices((previous) => ({ ...previous, [groupId]: optionId }));
+  }, []);
 
   return (
     <div className="min-w-0 space-y-4 overflow-x-hidden">
@@ -194,8 +177,8 @@ export default function ListingPurchasePanel({
           )}
         </div>
         {/* This piece's own reviews. The maker's shop rating sits with the
-            maker card below. Under three reviews an average says little, so
-            only the count shows. */}
+            maker card below. The average always shows; under three reviews
+            it is one star and the number, with the count right beside it. */}
         {ratingCount > 0 && (
           <a href="#reviews" className="group flex items-center gap-1.5 text-sm text-neutral-700">
             {ratingDisplay && ratingCount >= 3 ? (
@@ -214,7 +197,18 @@ export default function ListingPurchasePanel({
                 <span className="text-neutral-400" aria-hidden="true">·</span>
               </>
             ) : (
-              <span className="text-amber-500" aria-hidden="true">★</span>
+              <>
+                <span className="text-amber-500" aria-hidden="true">★</span>
+                {ratingDisplay && (
+                  <>
+                    <span className="font-medium">
+                      {ratingDisplay}
+                      <span className="sr-only"> out of 5 stars</span>
+                    </span>
+                    <span className="text-neutral-400" aria-hidden="true">·</span>
+                  </>
+                )}
+              </>
             )}
             <span className="text-neutral-600 group-hover:underline">
               {ratingCount === 1 ? "1 review" : `${ratingCount} reviews`} of this piece
@@ -227,10 +221,9 @@ export default function ListingPurchasePanel({
       {hasVariants && (
         <VariantSelector
           groups={variantGroups}
-          basePriceCents={basePriceCents}
           currency={displayCurrency}
           onSelectionChange={handleSelectionChange}
-          initialSelectedOptionIds={intentSelectedOptionIds}
+          selected={choices}
           blockedAttemptCount={blockedVariantAttempts}
         />
       )}
@@ -324,6 +317,8 @@ export default function ListingPurchasePanel({
             ))}
           {!checkoutHeld && (
             <AddToCartButton
+              loading={addingToCart}
+              onLoadingChange={setAddingToCart}
               listingId={listingId}
               listingTitle={listingTitle}
               signedIn={!!userId}
@@ -353,21 +348,24 @@ export default function ListingPurchasePanel({
         <div
           aria-hidden={!buyBarVisible}
           inert={!buyBarVisible}
-          // A floating pill, never flush with the bottom edge: iOS Safari tints
-          // its toolbar to match any fixed bar touching that edge, which hid
-          // the page behind the toolbar. Hidden means invisible, not just
-          // transparent, for the same reason.
-          className={`fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] bg-white/90 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] ring-1 ring-stone-200/80 backdrop-blur-md transition-[translate,opacity,visibility] duration-300 ease-out motion-reduce:transition-none md:hidden ${
-            buyBarVisible ? "visible translate-y-0 opacity-100" : "pointer-events-none invisible translate-y-[calc(100%+1.5rem)] opacity-0"
+          // Leave a gap even during the entrance animation.
+          className={`fixed inset-x-[6vw] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] bg-white/90 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] ring-1 ring-stone-200/80 backdrop-blur-md transition-[translate,opacity,visibility] duration-300 ease-out motion-reduce:transition-none md:hidden ${
+            buyBarVisible ? "visible translate-y-0 opacity-100" : "pointer-events-none invisible translate-y-2 opacity-0"
           }`}
         >
           <div className="flex gap-2">
-            <button type="button" onClick={() => pressPurchaseButton(0)} className="btn btn-primary min-h-[46px] flex-1">
+            <button type="button" onClick={() => pressPurchaseButton(0)} className="btn btn-primary min-h-[46px] flex-1 px-3">
               {checkoutHeld ? "Finish checkout" : "Buy now"}
             </button>
             {!checkoutHeld && (
-              <button type="button" onClick={() => pressPurchaseButton(1)} className="btn btn-secondary min-h-[46px] flex-1">
-                Add to cart
+              <button
+                type="button"
+                aria-disabled={addingToCart || undefined}
+                aria-busy={addingToCart || undefined}
+                onClick={() => pressPurchaseButton(1)}
+                className="btn btn-secondary min-h-[46px] flex-1 px-3"
+              >
+                {addingToCart ? "Adding…" : "Add to cart"}
               </button>
             )}
           </div>

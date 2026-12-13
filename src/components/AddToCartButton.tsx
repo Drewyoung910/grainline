@@ -13,6 +13,8 @@ export default function AddToCartButton({
   listingId,
   listingTitle,
   signedIn,
+  loading,
+  onLoadingChange,
   className = "",
   redirectToCart = false,
   selectedVariantOptionIds = [],
@@ -22,13 +24,14 @@ export default function AddToCartButton({
   listingId: string;
   listingTitle: string;
   signedIn: boolean;
+  loading: boolean;
+  onLoadingChange: (loading: boolean) => void;
   className?: string;
   redirectToCart?: boolean;
   selectedVariantOptionIds?: string[];
   variantSelectionComplete?: boolean;
   anonymousSnapshot?: AnonymousCartSnapshot;
 }) {
-  const [loading, setLoading] = React.useState(false);
   const loadingRef = React.useRef(false);
   // Briefly confirms a successful add with a drawn check, then returns to
   // the normal label. Bumped on each add so the check redraws every time.
@@ -92,7 +95,7 @@ export default function AddToCartButton({
 
     try {
       loadingRef.current = true;
-      setLoading(true);
+      onLoadingChange(true);
       const res = await fetch("/api/cart/add", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -126,7 +129,7 @@ export default function AddToCartButton({
       toast((e as Error).message, "error");
     } finally {
       loadingRef.current = false;
-      setLoading(false);
+      onLoadingChange(false);
     }
   }
 

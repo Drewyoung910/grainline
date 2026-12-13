@@ -163,16 +163,26 @@ function actionFixture() {
     window: { setTimeout: (callback) => timers.push(callback) },
     document: { dispatchEvent(event) { events.push(event); }, body: {}, activeElement: {} },
   }).default;
-  function render(props = {}) {
+  function render(props = {}, notice) {
     runtime.begin();
     tree = ActionForm({ action: async () => result, preserveOnError: true, warnOnUnsavedChanges: true, ...props });
     nodes(tree).find((node) => node.type === "form").props.ref.current = form;
+    const status = nodes(tree).find((node) => node.props?.role === "status");
+    if (status?.props.ref) status.props.ref.current = notice;
     runtime.commit();
   }
   render();
   return {
     city, title, revision, optedIn, events, toasts, render,
     get dirty() { return guard.isDirty(); },
+    busy(busy) { form.dispatchEvent(new CustomEvent("grainline:upload-busy", { detail: { id: "photo", busy } })); },
+    trySave() {
+      let allowed = true;
+      nodes(tree).find(node => node.type === "form").props.onSubmitCapture({
+        currentTarget: form, preventDefault() { allowed = false; }, stopPropagation() {},
+      });
+      return allowed;
+    },
     submit() { nodes(tree).find((node) => node.type === "form").props.onSubmitCapture({ currentTarget: form }); },
     edited() { form.dispatchEvent(new Event(draftState.FORM_DRAFT_CHANGE_EVENT)); while (timers.length) timers.shift()(); },
     complete(next) { result = next; render(); },
@@ -251,4 +261,72 @@ test("tag-only removal and variant-only removal signal meaningful draft changes"
     const hidden = nodes(tree).find((node) => node.type === "input" && node.props.type === "hidden");
     assert.equal(hidden.props.value, kind === "tag" ? '["handmade"]' : "[]");
   }
+});
+
+test("a refresh drops unavailable choices from price, cart and checkout together", () => {
+  const runtime = hooks();
+  const checkout = () => null;
+  const cart = () => null;
+  const selector = () => null;
+  const prices = () => null;
+  const money = { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String };
+  const panel = load("src/components/ListingPurchasePanel.tsx", {
+    react: { ...runtime.react, useMemo: (make) => make() },
+    "next/navigation": { useSearchParams: () => new URLSearchParams("variant_options=oak,raw") },
+    "./VariantSelector": selector,
+    "./BuyNowButton": checkout,
+    "./AddToCartButton": cart,
+    "./NotifyMeButton": {}, "./RollingAmount": prices, "./icons": {},
+    "@/lib/publicPaths": { publicListingPath: () => "/listing/bench" },
+    "@/lib/internalReturnUrl": { signUpPathForRedirect: path => path },
+    "@/lib/money": money,
+    "@/lib/listingVariantSelection": load("src/lib/listingVariantSelection.ts"),
+  }).default;
+  const option = (id, priceAdjustCents, inStock = true) => ({ id, label: id, priceAdjustCents, inStock });
+  const material = { id: "wood", name: "Wood", options: [option("oak", 500), option("pine", 100)] };
+  const finish = { id: "finish", name: "Finish", options: [option("raw", 0)] };
+  function render(variantGroups) {
+    runtime.begin();
+    const parts = nodes(panel({
+      listingId: "bench", basePriceCents: 20000, canBuy: true, newCheckoutEnabled: true,
+      userId: "buyer", sellerAcceptingNewOrders: true, variantGroups,
+    }));
+    const props = component => parts.find(n => n.type === component)?.props;
+    const purchase = props(checkout), add = props(cart);
+    assert.deepEqual(purchase.selectedVariantOptionIds, add.selectedVariantOptionIds);
+    assert.equal(purchase.priceCents, add.anonymousSnapshot.priceCents);
+    assert.equal(props(prices).cents, purchase.priceCents);
+    return { purchase, add, choices: props(selector) };
+  }
+  assert.equal(render([material, finish]).purchase.priceCents, 20500);
+  const updated = { ...material, options: [option("oak", 500, false), option("pine", 100)] };
+  const stale = render([updated, finish]);
+  assert.equal(stale.purchase.priceCents, 20000);
+  assert.equal(stale.purchase.variantSelectionComplete, false);
+  assert.deepEqual(stale.add.selectedVariantOptionIds, ["raw"]);
+  assert.deepEqual(stale.add.anonymousSnapshot.variantLabels, ["Finish: raw"]);
+  assert.equal(render([material, finish]).purchase.variantSelectionComplete, false, "no silent reselection on restock");
+  stale.choices.onSelectionChange("wood", "pine");
+  const ready = render([updated, finish]);
+  assert.equal(ready.purchase.variantSelectionComplete, true);
+  assert.equal(ready.purchase.priceCents, 20100);
+  assert.deepEqual(ready.add.selectedVariantOptionIds, ["pine", "raw"]);
+  assert.deepEqual(render([updated]).purchase.selectedVariantOptionIds, ["pine"]);
+  assert.deepEqual(render([]).add.selectedVariantOptionIds, []);
+  assert.equal(render([updated]).purchase.variantSelectionComplete, false);
+});
+
+test("the first upload warning and repeated save attempts bring the warning back into view", () => {
+  const f = actionFixture();
+  const notice = { scrollIntoView() { this.seen++; }, seen: 0 };
+  f.busy(true);
+  assert.equal(f.trySave(), false);
+  f.render({}, notice);
+  assert.ok(notice.seen > 0);
+  const seen = notice.seen;
+  assert.equal(f.trySave(), false);
+  assert.ok(notice.seen > seen);
+  f.busy(false);
+  f.render();
+  assert.equal(f.trySave(), true);
 });

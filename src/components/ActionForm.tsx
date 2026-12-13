@@ -83,6 +83,7 @@ export default function ActionForm({
   // Photo uploads inside this form report when they start and finish; Save
   // waits for them, or it would send the image that was there before.
   const busyUploadsRef = useRef(new Set<string>());
+  const uploadWaitRef = useRef<HTMLParagraphElement>(null);
   const [uploadWaitMessage, setUploadWaitMessage] = useState<string | null>(null);
   useEffect(() => {
     const form = formRef.current;
@@ -194,10 +195,15 @@ export default function ActionForm({
     }));
   }, [id, preserveOnError, state]);
 
+  useEffect(() => {
+    if (uploadWaitMessage) uploadWaitRef.current?.scrollIntoView({ block: "nearest" });
+  }, [uploadWaitMessage]);
+
   function handleSubmitCapture(event: React.FormEvent<HTMLFormElement>) {
     if (busyUploadsRef.current.size > 0) {
       event.preventDefault();
       event.stopPropagation();
+      uploadWaitRef.current?.scrollIntoView({ block: "nearest" });
       setUploadWaitMessage("A photo is still uploading. Save again once it finishes.");
       return;
     }
@@ -230,7 +236,7 @@ export default function ActionForm({
       >
         {children}
         {uploadWaitMessage && (
-          <p role="status" className="text-sm text-amber-800">{uploadWaitMessage}</p>
+          <p ref={uploadWaitRef} role="status" className="text-sm text-amber-800">{uploadWaitMessage}</p>
         )}
         {state?.error && !errorAsToast && (
           <div

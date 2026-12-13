@@ -139,8 +139,9 @@ test("workspace and account utilities remain practical on narrow screens", async
   assert.match(shell, /contents lg:block lg:min-w-0/);
   assert.match(sidebar, /sticky top-\[var\(--site-header-offset\)\]/);
   assert.match(security, /toast\("Couldn’t open sign-in & security\. Please try again\."/);
-  assert.match(profile, /fixed inset-x-3 bottom-\[calc\(0\.75rem\+env\(safe-area-inset-bottom\)\)\]/);
-  assert.match(profile, /5rem\+env\(safe-area-inset-bottom\)/);
+  assert.match(profile, /sticky mx-\[2vw\] bottom-\[calc\(0\.75rem\+env\(safe-area-inset-bottom\)\)\]/);
+  assert.match(profile, /scroll-mb-\[calc\(6rem\+env\(safe-area-inset-bottom\)/);
+  assert.match(profile, /<SubmitButton [^>]*pendingLabel="Saving…">\s*Save profile/);
   assert.match(reviews, /flex flex-wrap items-center gap-x-2 gap-y-1/);
   assert.match(reviews, /<ImageLightbox[^\n]*itemLabel="review photo"/);
 });

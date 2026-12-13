@@ -28,8 +28,7 @@ test("the report menu button presses like the header icons", () => {
   assert.match(menu, /\[@media\(hover:hover\)\]:hover:bg-neutral-900\/10/u);
 });
 
-test("the price line always shows a star with the piece's reviews", () => {
+test("the price line gives larger review groups an accessible average", () => {
   const panel = source("src/components/ListingPurchasePanel.tsx");
   assert.match(panel, /aria-label=\{`\$\{ratingDisplay\} out of 5 stars`\}/u);
-  assert.match(panel, /\) : \(\s*<span className="text-amber-500" aria-hidden="true">★<\/span>/u);
 });

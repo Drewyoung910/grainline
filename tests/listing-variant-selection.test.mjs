@@ -33,6 +33,12 @@ describe("listing variant selection gate", () => {
     assert.equal(isListingVariantSelectionComplete(groups, ["oak", "oak"]), false);
   });
 
+  it("rejects extra choices even when the remaining groups look complete", () => {
+    assert.equal(isListingVariantSelectionComplete(groups, ["oak", "left", "unknown"]), false);
+    assert.equal(isListingVariantSelectionComplete(groups, ["oak", "walnut", "left"]), false);
+    assert.equal(isListingVariantSelectionComplete([], ["oak"]), false);
+  });
+
   it("allows listings without variant groups", () => {
     assert.equal(isListingVariantSelectionComplete([], []), true);
   });
