@@ -77,7 +77,7 @@ test("high-friction visual controls use intentional icons and interactions", asy
     source("src/components/BlockReportButton.tsx"),
     source("src/app/dashboard/analytics/page.tsx"),
   ]);
-  assert.match(header, /<CustomWork/);
+  assert.match(header, /<Commission size/);
   assert.doesNotMatch(header, /<Wrench|<Hammer/);
   assert.match(favorite, /favorite-glass/);
   assert.match(map, /cooperativeGestures:\s*embedded && window\.matchMedia\("\(pointer: coarse\)"\)\.matches/);

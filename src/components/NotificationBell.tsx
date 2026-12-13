@@ -15,7 +15,8 @@ import {
   CheckCircle,
   XCircle,
   Star,
-  Edit,
+  BookOpen,
+  Commission,
   User,
 } from "@/components/icons";
 import { safeNotificationPath } from "@/lib/notificationLinks";
@@ -94,14 +95,14 @@ function typeIcon(type: NotificationType) {
     case "NEW_BLOG_COMMENT":
     case "BLOG_COMMENT_REPLY":
     case "FOLLOWED_MAKER_NEW_BLOG":
-      return { Icon: Edit, color: "text-neutral-500" };
+      return { Icon: BookOpen, color: "text-neutral-500" };
     case "NEW_FOLLOWER":
       return { Icon: User, color: "text-neutral-500" };
     case "FOLLOWED_MAKER_NEW_LISTING":
     case "SELLER_BROADCAST":
       return { Icon: Bell, color: "text-teal-600" };
     case "COMMISSION_INTEREST":
-      return { Icon: CustomWork, color: "text-teal-600" };
+      return { Icon: Commission, color: "text-teal-600" };
     case "LISTING_APPROVED":
       return { Icon: CheckCircle, color: "text-green-600" };
     case "LISTING_REJECTED":

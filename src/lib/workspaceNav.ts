@@ -3,7 +3,7 @@
 export type WorkspaceKind = "workshop" | "account";
 
 export type WorkspaceIcon =
-  | "bell" | "chart" | "edit" | "eyeOff" | "grid" | "customWork" | "heart" | "message" | "package"
+  | "bell" | "book" | "chart" | "commission" | "eyeOff" | "grid" | "heart" | "message" | "package"
   | "rss" | "search" | "settings" | "shield" | "star" | "store" | "tag" | "user";
 
 export type WorkspaceNavItem = Readonly<{
@@ -80,7 +80,7 @@ export function workshopNavGroups(input: { counts?: WorkspaceCounts; guildLabel?
       items: [
         { href: "/dashboard/analytics", label: "Analytics", icon: "chart" },
         { href: "/dashboard/updates", label: "Shop updates", icon: "rss" },
-        { href: "/dashboard/blog", label: "Blog", icon: "edit" },
+        { href: "/dashboard/blog", label: "Blog", icon: "book" },
         { href: "/dashboard/verification", label: input.guildLabel || "Guild", icon: "shield" },
       ],
     },
@@ -119,7 +119,7 @@ export function accountNavGroups(input: { counts?: WorkspaceCounts; hasSeller?: 
       items: [
         { href: "/messages?workspace=account", label: "Messages", icon: "message", count: counts.messages ?? undefined },
         { href: "/account/reviews", label: "Reviews", icon: "star" },
-        { href: "/account/commissions", label: "Commission requests", icon: "customWork" },
+        { href: "/account/commissions", label: "Commission requests", icon: "commission" },
       ],
     },
     {

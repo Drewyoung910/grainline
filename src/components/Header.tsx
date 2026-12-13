@@ -12,7 +12,7 @@ import SearchBar from "@/components/SearchBar";
 import SearchParamsListener from "@/components/SearchParamsListener";
 import NotificationBell from "@/components/NotificationBell";
 import UserAvatarMenu from "@/components/UserAvatarMenu";
-import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, CustomWork, BookOpen, Package, MapPin } from "@/components/icons";
+import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, Commission, BookOpen, Package, MapPin } from "@/components/icons";
 import { anonymousCartCount } from "@/lib/anonymousCart";
 import { subscribeCartUpdated } from "@/lib/cartEvents";
 import { avatarInitial } from "@/lib/avatarInitials";
@@ -825,7 +825,7 @@ export default function Header() {
                   className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
                   onClick={() => closeDrawer()}
                 >
-                  <CustomWork size={18} className={drawerIconText} />
+                  <Commission size={18} className={drawerIconText} />
                   Commission Room
                 </Link>
 
