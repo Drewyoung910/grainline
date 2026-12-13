@@ -314,7 +314,10 @@ export default function PrivacyPage() {
               payment dates to count how many new accounts pay within 30 days and how many
               of those buyers pay again at least 24 hours and less than 30 days after the first
               payment. We compare order deadlines with the times orders were marked shipped or
-              ready for pickup to see how often the marketplace meets those deadlines. We use account and
+              ready for pickup to see how often the marketplace meets those deadlines.
+              We compare payment, delivery and case opening dates to count delivered orders
+              where a buyer opened a case from payment through 30 days after delivery.
+              This count does not use case messages. We use account and
               shop identifiers to limit reporting on small groups. The weekly reports
               show counts without names, addresses, account identifiers or payment
               references. These reports work independently of optional page counts.

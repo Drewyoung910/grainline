@@ -8,7 +8,7 @@ CREATE FUNCTION public.grainline_staff_marketplace_summary(p_actor_id text)
 RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, mature boolean,
                setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb, early_buyers jsonb,
                paid_in_7_days integer, first_paid_days_30_to_60 integer, accounts_created integer,
-               deadline_results jsonb, commission_interest jsonb)
+               deadline_results jsonb, commission_interest jsonb, delivery_cases jsonb)
 LANGUAGE plpgsql STABLE PARALLEL UNSAFE SECURITY DEFINER
 SET search_path = pg_catalog
 -- The cost of compilation can dominate the fixed, occasional staff read.
@@ -225,6 +225,25 @@ BEGIN
             AND o."shippedAt" IS NULL AND o."deliveredAt" IS NULL))
       AND (o."fulfillmentStatus" <> 'PENDING' OR
            (action.marked IS NULL AND o."pickedUpAt" IS NULL AND o."deliveredAt" IS NULL))
+  ), delivered AS (
+    -- The order key is unique on CaseOpenApplication. A Case alone can be
+    -- created by a payment event. Keep refunds and later resolutions in scope.
+    SELECT pg_catalog.date_trunc('week', o."deliveredAt") AS started,
+           o."buyerId" AS buyer, o."sellerProfileId" AS shop,
+           CASE WHEN a."createdAt" BETWEEN o."paidAt" AND o."deliveredAt" + interval '30 days'
+                THEN 'opened' ELSE 'without_opening' END AS bucket
+    FROM public."Order" o
+    LEFT JOIN public."CaseOpenApplication" a ON a."orderId" = o.id
+    WHERE o."buyerDataPurgedAt" IS NULL AND o."fulfillmentStatus" = 'DELIVERED'
+      AND o."fulfillmentMethod" = 'SHIPPING' AND o."pickedUpAt" IS NULL AND o."pickupReadyAt" IS NULL
+      AND o."deliveredAt" >= this_monday - interval '84 days'
+      AND o."deliveredAt" < cutoff - interval '30 days'
+      AND pg_catalog.date_trunc('week', o."deliveredAt") + interval '37 days' <= cutoff
+      AND o."paidAt" <= o."deliveredAt" AND o."stripeSessionId" ~ '[^[:space:]]'
+      AND (a."orderId" IS NULL OR (a."buyerUserId" = o."buyerId" AND EXISTS (
+        SELECT 1 FROM public."SellerProfile" seller
+        WHERE seller.id = o."sellerProfileId" AND seller."userId" = a."sellerUserId"
+      )))
   ), cells AS (
     -- No marginal totals. A busy shop or repeat buyer cannot satisfy
     -- either minimum alone. Skip rows detached during account cleanup.
@@ -235,6 +254,8 @@ BEGIN
       SELECT 'delivery', * FROM shipping
       UNION ALL
       SELECT method, started, buyer, shop, bucket FROM deadlines
+      UNION ALL
+      SELECT 'cases', * FROM delivered
     ) events
     -- Account deletion can leave foreign keys on retained business records.
     JOIN public."User" b ON b.id = events.buyer AND b."deletedAt" IS NULL
@@ -243,15 +264,15 @@ BEGIN
     WHERE bucket IS NOT NULL AND buyer ~ '[^[:space:]]' AND shop ~ '[^[:space:]]'
     GROUP BY started, series, bucket
     HAVING pg_catalog.count(DISTINCT buyer) >= 10 AND pg_catalog.count(DISTINCT shop) >= 10
-  ), outcomes_by_method AS (
+  ), paired_outcomes AS (
     -- Only publish a rate when BOTH sides cleared the independent
     -- buyer and shop thresholds. No combined total across methods.
     SELECT started, series, pg_catalog.jsonb_object_agg(bucket, n) AS counts
-    FROM cells WHERE series IN ('shipping', 'pickup')
+    FROM cells WHERE series IN ('shipping', 'pickup', 'cases')
     GROUP BY started, series HAVING pg_catalog.count(*) = 2
   ), readiness AS (
     SELECT started, pg_catalog.jsonb_object_agg(series, counts) AS results
-    FROM outcomes_by_method GROUP BY started
+    FROM paired_outcomes WHERE series IN ('shipping', 'pickup') GROUP BY started
   ), checkout AS (
     SELECT started,
            pg_catalog.jsonb_object_agg(bucket, n) FILTER (WHERE series = 'reservation') AS outcomes,
@@ -355,8 +376,9 @@ BEGIN
          -- both the additional successes and the residual if either is small.
          CASE WHEN w.start_at + interval '67 days' <= cutoff
                    AND c.paid >= 10 AND c.later >= 10 AND c.starts - c.paid - c.later >= 10
-              THEN c.later::integer END, reg.n::integer, ready.results, cw.counts
+              THEN c.later::integer END, reg.n::integer, ready.results, cw.counts, dc.counts
     FROM weeks AS w
+    LEFT JOIN paired_outcomes dc ON dc.started = w.start_at AND dc.series = 'cases'
     LEFT JOIN readiness ready ON ready.started = w.start_at
     LEFT JOIN commission_weeks cw ON cw.started = w.start_at
     LEFT JOIN registrations reg ON reg.started = w.start_at

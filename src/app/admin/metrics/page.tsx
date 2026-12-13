@@ -615,6 +615,32 @@ function Deadlines({ rows }: { rows: Week[] }) {
   );
 }
 
+function DeliveryCases({ rows }: { rows: Week[] }) {
+  return (
+    <section aria-labelledby="delivery-cases">
+      <h2 id="delivery-cases" className="font-display text-2xl">Buyer cases on delivered orders</h2>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        What share of shipped orders marked delivered had a buyer open a case between payment and
+        30 days after delivery? Each order counts once, even if the case was resolved or refunded.
+      </p>
+      <WeeklyCounts rows={rows.filter(row => row.mature)} labels={{ cases: "Buyer opened a case" }}
+        select={({ delivery_cases: group }) => group && {
+          cases: portion(group.opened, group.opened + group.without_opening),
+        }}
+        earlierLabel="Earlier delivery weeks" empty="No delivery weeks meet the time and group requirements yet." />
+      <details className="mt-2 max-w-3xl text-sm text-neutral-600">
+        <summary className="cursor-pointer py-3 font-medium">Which deliveries count?</summary>
+        <p>
+          We wait 30 days after each UTC delivery week ends. Pickups and orders without a recorded
+          delivery are excluded. Only a recorded buyer opening counts, so an automatic payment dispute
+          alone doesn’t count as a buyer case. Deleted accounts and cleared buyer data can change totals.
+          Both groups need at least 10 distinct buyers and 10 distinct shops each.
+        </p>
+      </details>
+    </section>
+  );
+}
+
 function CommissionInterest({ rows }: { rows: Week[] }) {
   return (
     <section aria-labelledby="commission-interest">
@@ -788,6 +814,7 @@ export default async function AdminMetricsPage({ searchParams }: {
         <>
           <Checkout rows={cohorts.rows} quotesDisabled={quotes.state === "disabled"} />
           <Deadlines rows={cohorts.rows} />
+          <DeliveryCases rows={cohorts.rows} />
           <CommissionInterest rows={cohorts.rows} />
           <EarlyBuyers rows={cohorts.rows} />
         </>

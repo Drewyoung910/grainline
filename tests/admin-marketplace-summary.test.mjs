@@ -29,6 +29,7 @@ function fixture(t) {
       deadline_results: null,
       early_buyers: null,
       commission_interest: null,
+      delivery_cases: null,
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
       paid_in_7_days: null,
@@ -269,6 +270,45 @@ test("show only disclosed setup groups and keep the week and current state disti
   const shops = suppressed.html.split('aria-labelledby="shops"')[1].split("</section>")[0];
   assert.doesNotMatch(shops, /Shipping configured|Pickup only|<details/);
   assert.match(suppressed.html, /Withheld/);
+});
+
+test("delivery weeks wait for the full case window and require two safe groups", async t => {
+  const { read, rows, calls, clock } = fixture(t);
+  const week = rows[4];
+  const good = { opened: 10, without_opening: 20 };
+  for (const invalid of [undefined, [], {}, { opened: 10 }, { ...good, caseId: "private" },
+    { ...good, opened: 9 }, { ...good, without_opening: 9 }, { ...good, opened: "10" },
+    { ...good, opened: 10.5 }, { ...good, without_opening: Number.MAX_SAFE_INTEGER }]) {
+    week.delivery_cases = invalid;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  assert.match(calls[3][0], /delivery_cases/);
+  week.delivery_cases = good;
+  const boundary = Date.parse(week.week_start) + 37 * day;
+  clock.mock.mockImplementation(() => boundary - 1);
+  week.mature = false;
+  week.paid_in_30_days = null;
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  week.delivery_cases = null;
+  assert.equal((await read("admin")).state, "available");
+  clock.mock.mockImplementation(() => boundary);
+  week.mature = true;
+  week.delivery_cases = good;
+  assert.equal((await read("admin")).state, "available");
+  const section = async () => (await render({ read })).html.split('aria-labelledby="delivery-cases"')[1].split("</section>")[0];
+  const shown = await section();
+  assert.ok(shown.includes("10 of 30 (33.3%)"));
+  assert.match(shown, /30 days after delivery/);
+  assert.match(shown, /automatic payment dispute/);
+  assert.doesNotMatch(shown, /delivery_cases|without_opening|details open/);
+  week.delivery_cases = null;
+  rows[11].delivery_cases = good;
+  assert.match(await section(), /details open/);
+  rows[11].delivery_cases = null;
+  assert.match(await section(), /No delivery weeks/);
+  for (const state of ["disabled", "unavailable"]) {
+    assert.doesNotMatch((await render({ read: async () => ({ state }) })).html, /aria-labelledby="delivery-cases"/);
+  }
 });
 
 test("commission interest waits for the whole posting week and protects both outcomes", async t => {

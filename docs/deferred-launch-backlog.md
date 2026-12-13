@@ -434,3 +434,7 @@ Keep [Commission Room interest](marketplace-measurement-20261212.md#commission-r
 ## December 13 scheduled email reporting acceptance
 
 Before release, compare the [scheduled batch report](marketplace-measurement-20261212.md#scheduled-email-batches) with authorized scheduler summaries in a test environment, including a skipped slot and repeated deferrals. Confirm signed-out, employee and expired-PIN denial and a successful admin read. Check the five-minute schedule, UTC key format, one-minute duration, 50-claim limit and stored result fields whenever the worker changes. Keep provider and scheduler alerts independent. Review the notice and verify actual email-provider tracking configuration separately. No provider changes or email sends are part of this report.
+
+## December 13 delivered order case reporting acceptance
+
+Keep [buyer case reporting](marketplace-measurement-20261212.md#buyer-cases-on-delivered-orders) behind the disabled weekly report. Before promoting its SQL, review the additional CaseOpenApplication read and confirm both runtime logins still lack direct access. Recheck the 30-day boundary against the deployed buyer case authority, historical application coverage and representative delivery volumes on an authorized test copy. Verify that an automatic dispute alone never counts, that deletion and purge suppress small outcomes and that no identifiers or case text reach the page. Include the conditional privacy wording in counsel review. No production authorization follows from the disposable proof.

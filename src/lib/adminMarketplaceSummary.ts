@@ -8,6 +8,7 @@ const reservationGroups = ["recorded", "open", "expired", "delayed_failure", "un
 const shippingGroups = ["pickup", "free", "low", "medium", "high"] as const;
 
 type Cohort = {
+  delivery_cases: { opened: number; without_opening: number } | null;
   commission_interest: { requests: number; with_interest: number } | null;
   early_buyers: { paid: number; again: number } | null;
   reservation_outcomes: Partial<Record<typeof reservationGroups[number], number>> | null;
@@ -86,7 +87,7 @@ function valid(rows: Cohort[], now: number) {
   if (!Array.isArray(rows) || rows.length !== 12) return false;
   return rows.every((row, index) => {
     const start = monday - (index + 1) * 7 * day;
-    if (!row || Object.keys(row).length !== 13 ||
+    if (!row || Object.keys(row).length !== 14 ||
         row.week_start !== new Date(start).toISOString().slice(0, 10) ||
         row.mature !== (start + 37 * day <= now)) return false;
     const { shops_started: total, paid_in_30_days: paid } = row;
@@ -97,6 +98,12 @@ function valid(rows: Cohort[], now: number) {
         !validCells(row.reservation_outcomes, reservationGroups) ||
         !validCells(row.shipping_bands, shippingGroups) || !validDeadlines(row.deadline_results) ||
         (index >= 2 && row.reservation_outcomes !== null)) return false;
+    // The case window and first-sale window both close 30 days after the week ends.
+    const cases = row.delivery_cases;
+    if (cases !== null && (!row.mature || !cases || typeof cases !== "object" ||
+        Array.isArray(cases) || Object.keys(cases).length !== 2 ||
+        !count(cases.opened) || !count(cases.without_opening) ||
+        !Number.isSafeInteger(cases.opened + cases.without_opening))) return false;
     const early = row.paid_in_7_days;
     const later = row.first_paid_days_30_to_60;
     if (paid === null) return early === null && later === null;
@@ -115,7 +122,7 @@ export async function readShopCohorts(actorId: string) {
       await tx.$queryRaw`SELECT pg_catalog.set_config('statement_timeout', '2000', true)`;
       return tx.$queryRaw<Cohort[]>`
         SELECT week_start, accounts_created, shops_started, paid_in_30_days, mature, setup_now,
-               reservation_outcomes, shipping_bands, deadline_results, commission_interest,
+               reservation_outcomes, shipping_bands, deadline_results, commission_interest, delivery_cases,
                early_buyers, paid_in_7_days, first_paid_days_30_to_60
         FROM public.grainline_staff_marketplace_summary(${actorId}::text)
         ORDER BY week_start DESC

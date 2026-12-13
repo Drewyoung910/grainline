@@ -54,6 +54,7 @@ try {
       has_table_privilege('public."SellerProfile"', 'SELECT') AS direct`,
     [signature])).rows;
     assert.deepEqual(row, { session_user: role, permitted: allowed, direct: false });
+    await assert.rejects(conn.query('SELECT "orderId" FROM public."CaseOpenApplication" LIMIT 0'), { code: "42501" });
     for (const table of ["CommissionRequest", "CommissionInterest"]) {
       await assert.rejects(conn.query(`SELECT id FROM public."${table}" LIMIT 0`), { code: "42501" });
     }
@@ -714,6 +715,8 @@ try {
         SELECT 'scale_reply_'||n,'scale_brief_'||n,'scale_'||(n%3000+1),started+interval '1 hour'
         FROM scale_sample WHERE (n/6)%2=0;
       ANALYZE public."CommissionRequest"; ANALYZE public."CommissionInterest";
+      UPDATE public."Order" SET "fulfillmentStatus"='DELIVERED', "shippedAt"="paidAt",
+        "deliveredAt"="paidAt"+interval '1 day' WHERE id LIKE 'scale%' AND "paidAt" < now()-interval '2 days';
       ANALYZE public."Listing"; ANALYZE public."Order"; ANALYZE public."SellerProfilePrivate";
       ANALYZE public."SellerProfile"; ANALYZE public."User";
       COMMIT;
@@ -766,6 +769,91 @@ try {
     assert.deepEqual(outcomes, remaining);
     await owner.query(`UPDATE public."User" SET "deletedAt"=NULL WHERE id=$1`, [actor]);
   }
+  // Open real buyer cases with the app login, then age synthetic deliveries in the lab.
+  // Include Monday 00:00 and Sunday's last millisecond, exclude the next Monday.
+  await owner.query(`
+    CREATE TEMP TABLE delivered_sample AS
+      SELECT 'arrival_'||i AS k, i,
+        'mx_11_'||CASE WHEN i=21 THEN 11 ELSE i END AS buyer,
+        'mx_12_'||CASE WHEN i=22 THEN 11 ELSE i END AS shop,
+        date_trunc('week',now() AT TIME ZONE 'UTC') - interval '56 days' +
+          CASE WHEN i=20 THEN interval '7 days' - interval '1 millisecond'
+               WHEN i>20 THEN interval '7 days' ELSE interval '0' END AS arrived
+      FROM generate_series(1,22) i;
+    INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt","stripeSessionId",
+      currency,"chargedTotalCents","itemsSubtotalCents","shippingAmountCents","taxAmountCents",
+      "fulfillmentMethod","fulfillmentStatus","shippedAt","deliveredAt")
+      SELECT k,buyer,shop,arrived-interval '2 days',arrived-interval '2 days','cs_'||k,
+        'usd',1000,1000,0,0,'SHIPPING','DELIVERED',arrived-interval '1 day',now() AT TIME ZONE 'UTC'
+      FROM delivered_sample;
+    INSERT INTO public."OrderItem" (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
+      SELECT k,k,shop,shop,1,1000,arrived-interval '2 days' FROM delivered_sample;
+  `);
+  for (let i = 1; i <= 10; i++) {
+    const open = () => app.query(`SELECT public.grainline_case_open($1,$2,'DAMAGED',
+      'A visible crack runs across the top of this piece.') AS result`, ["mx_11_" + i, "arrival_" + i]);
+    const created = (await open()).rows[0].result;
+    assert.equal((await open()).rows[0].result.caseId, created.caseId);
+  }
+  // Keep unrelated scale deliveries outside the exact boundary fixture below.
+  if (process.argv.includes("--scale")) {
+    await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now() WHERE id LIKE 'scale%'`);
+  }
+  const deliveries = async () => (await report())[7].delivery_cases;
+  await owner.query(`
+    UPDATE public."Order" o SET "deliveredAt"=d.arrived FROM delivered_sample d WHERE d.k=o.id;
+    UPDATE public."CaseOpenApplication" a SET "createdAt"=d.arrived +
+      CASE WHEN d.i=1 THEN interval '-1 hour' ELSE interval '30 days' END
+      FROM delivered_sample d WHERE a."orderId"=d.k;
+    UPDATE public."Order" SET "sellerRefundAmountCents"=500 WHERE id='arrival_2';
+    UPDATE public."Order" SET "stripeChargeId"='ch_mxarrival11' WHERE id='arrival_11';
+    INSERT INTO public."OrderPaymentEvent" (id,"orderId","stripeEventId","stripeObjectId","stripeObjectType",
+      "eventType","amountCents",currency,status,metadata,"stripeEventCreatedSeconds")
+      SELECT 'mx_dispute',k,'evt_mxarrival11','du_mxarrival11','dispute','DISPUTE',500,'usd','needs_response',
+        jsonb_build_object('chargeId','ch_mxarrival11','disputeId','du_mxarrival11',
+          'stripeEventType','charge.dispute.created','stripeEventCreated',extract(epoch FROM arrived)::bigint,
+          'orderingAction','applied'),extract(epoch FROM arrived)::bigint
+      FROM delivered_sample WHERE i=11;
+  `);
+  // A webhook-only dispute creates a real case but no buyer opening.
+  const dispute = await owner.query("SELECT action FROM public.grainline_case_stripe_dispute_apply('mx_dispute')");
+  assert.equal(dispute.rows[0].action, "create");
+  const visibleCases = { opened: 10, without_opening: 10 };
+  assert.deepEqual((await readShopCohorts("mx_admin")).rows[7].delivery_cases, visibleCases);
+  assert.ok((await report()).every((r,i) => i===7 || r.delivery_cases===null));
+  await owner.query(`UPDATE public."CaseOpenApplication" SET "createdAt"="createdAt"+interval '1 millisecond'
+    WHERE "orderId"='arrival_10'`);
+  assert.equal(await deliveries(), null);
+  await owner.query(`UPDATE public."CaseOpenApplication" SET "createdAt"="createdAt"-interval '1 millisecond'
+    WHERE "orderId"='arrival_10'`);
+  // Replace Sunday's last delivery with a repeat buyer, then a repeat shop.
+  // The number of orders stays at 20 but the distinct population drops.
+  for (const replacement of ["arrival_21", "arrival_22"]) {
+    await owner.query(`UPDATE public."Order" o SET "deliveredAt"=d.arrived +
+      CASE WHEN o.id='arrival_20' THEN interval '1 millisecond' ELSE interval '-1 millisecond' END
+      FROM delivered_sample d WHERE d.k=o.id AND o.id IN ('arrival_20',$1)`, [replacement]);
+    assert.equal(await deliveries(), null, replacement);
+    await owner.query(`UPDATE public."Order" o SET "deliveredAt"=d.arrived
+      FROM delivered_sample d WHERE d.k=o.id AND o.id IN ('arrival_20',$1)`, [replacement]);
+  }
+  for (const [column, excluded, original] of [
+    ['"buyerDataPurgedAt"', 'now()', 'NULL'], ['"stripeSessionId"', "' '", "'cs_arrival_20'"],
+  ]) {
+    await owner.query(`UPDATE public."Order" SET ${column}=${excluded} WHERE id='arrival_20'`);
+    assert.equal(await deliveries(), null, column);
+    await owner.query(`UPDATE public."Order" SET ${column}=${original} WHERE id='arrival_20'`);
+  }
+  for (const actor of ["mx_11_1", "mx_12_1"]) {
+    await owner.query(`UPDATE public."User" SET "deletedAt"=now() WHERE id=$1`, [actor]);
+    assert.equal(await deliveries(), null, actor);
+    await owner.query(`UPDATE public."User" SET "deletedAt"=NULL WHERE id=$1`, [actor]);
+  }
+  assert.deepEqual(await deliveries(), visibleCases);
+  // Every delivery has already happened. The common week is still too young.
+  await owner.query(`UPDATE public."Order" o SET "deliveredAt"=d.arrived+interval '35 days'
+    FROM delivered_sample d WHERE d.k=o.id`);
+  assert.ok((await report()).every(r => r.delivery_cases === null));
+  console.log("Delivery week, buyer replay, dispute, late opening, repeated participants and deletion passed");
   await owner.query(`UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_admin'`);
   assert.deepEqual(await readShopCohorts("mx_admin"), { state: "unavailable" });
   // The on-demand public counts use the app login, even with cohorts disabled.
