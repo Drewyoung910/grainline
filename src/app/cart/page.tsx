@@ -26,7 +26,8 @@ import {
   readCartSessionJson,
   writeCartSessionJson,
 } from "@/lib/cartSessionStorage";
-import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
+import { clientSecretMatchesSession } from "@/lib/checkoutStockReservationRepairState";
+import { localAccountSignal } from "@/lib/localAccountState";
 import {
   addAnonymousCartItemWithStockFallback,
   mergeAnonymousCartItemsToAccount,
@@ -147,9 +148,12 @@ function CartEmptyState({
 }
 
 export default function CartPageWrapper() {
+  const [generation, resetCart] = React.useReducer(
+    (value: number) => value + 1, 0,
+  );
   return (
     <Suspense fallback={<CartLoadingSkeleton />}>
-      <CartPage />
+      <CartPage key={generation} resetCart={resetCart} afterClear={generation > 0} />
     </Suspense>
   );
 }
@@ -261,6 +265,7 @@ function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
 
 async function mergeAnonymousCartIntoAccount(
   items: AnonymousCartItem[],
+  accountSignal: AbortSignal,
 ): Promise<{
   mergedCount: number;
   rejectedCount: number;
@@ -269,6 +274,7 @@ async function mergeAnonymousCartIntoAccount(
 }> {
   const result = await mergeAnonymousCartItemsToAccount(items, async (item) => {
     const add = async (quantity: number) => {
+      accountSignal.throwIfAborted();
       const res = await fetch("/api/cart/add", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -300,6 +306,7 @@ async function mergeAnonymousCartIntoAccount(
     });
   });
 
+  if (accountSignal.aborted) return result;
   if (result.remainingItems.length > 0) {
     writeAnonymousCartItems(result.remainingItems);
   } else {
@@ -327,6 +334,7 @@ type ResumeCheckoutResult =
 
 async function rollbackCheckoutSessions(
   sessionIds: string[],
+  accountSignal: AbortSignal,
 ): Promise<CheckoutRollbackResult> {
   const uniqueSessionIds = [...new Set(sessionIds.filter(Boolean))];
   if (uniqueSessionIds.length === 0) {
@@ -348,6 +356,11 @@ async function rollbackCheckoutSessions(
   // can span more sellers than that, so preserve the bound without stranding
   // the entire checkout behind a request the route will always reject.
   for (let offset = 0; offset < uniqueSessionIds.length; offset += 20) {
+    if (accountSignal.aborted) {
+      allRestored = false;
+      for (const id of uniqueSessionIds.slice(offset)) retrySessionIds.add(id);
+      break;
+    }
     const batchSessionIds = uniqueSessionIds.slice(offset, offset + 20);
     let result: { results?: unknown } | null = null;
     try {
@@ -430,7 +443,8 @@ async function rollbackCheckoutSessions(
   };
 }
 
-function CartPage() {
+function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear: boolean }) {
+  const [accountSignal] = React.useState(localAccountSignal);
   const searchParams = useSearchParams();
   const router = useRouter();
 
@@ -476,7 +490,7 @@ function CartPage() {
     null,
   );
   const [checkingHeldCheckout, setCheckingHeldCheckout] = React.useState(
-    () => searchParams.get("step") !== "payment",
+    () => afterClear || searchParams.get("step") !== "payment",
   );
   const [cancellingHeldCheckout, setCancellingHeldCheckout] =
     React.useState(false);
@@ -496,8 +510,8 @@ function CartPage() {
     setGiftStorageLoaded(true);
   }, []);
   React.useEffect(() => {
-    if (giftStorageLoaded) writeCartSessionJson(CART_GIFTS_KEY, giftBySeller);
-  }, [giftBySeller, giftStorageLoaded]);
+    if (giftStorageLoaded && !accountSignal.aborted) writeCartSessionJson(CART_GIFTS_KEY, giftBySeller);
+  }, [giftBySeller, giftStorageLoaded, accountSignal]);
 
   // Checkout step state
   const [step, setStep] = React.useState<CheckoutStep>("review");
@@ -546,7 +560,12 @@ function CartPage() {
   const resumeGenerationRef = React.useRef(0);
   const [rollingBackCheckout, setRollingBackCheckout] = React.useState(false);
   const [resumingCheckout, setResumingCheckout] = React.useState(false);
-  const clientSecretsRef = React.useRef<ClientSecretEntry[]>([]);
+  // Loading rows and looking up a previous payment are independent. A
+  // successful cart read cannot clear an unresolved payment lookup.
+  const [resumeIssue, setResumeIssue] = React.useState<
+    "retry" | "sign-in" | "receipt" | null
+  >(null);
+  const activePaymentIdRef = React.useRef<string | null>(null);
   // The step entrance plays when the step changes, not on a reload. The main
   // element is keyed by step, so the entrance is part of that step's first
   // paint and never restarts over content already on screen.
@@ -563,18 +582,24 @@ function CartPage() {
       ?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
   }, [stepChanged, step]);
 
-  React.useEffect(() => {
-    clientSecretsRef.current = clientSecrets;
-  }, [clientSecrets]);
+  // Only the displayed payment may advance the sequence. Retire its ID
+  // before updating React state, even for two completions in one tick.
+  const activePaymentId = step === "payment" && !resumeIssue
+    ? clientSecrets[currentPaymentIndex]?.sessionId ?? null
+    : null;
+  React.useLayoutEffect(() => {
+    activePaymentIdRef.current = activePaymentId;
+    return () => { activePaymentIdRef.current = null; };
+  }, [activePaymentId]);
   // Undo for a removed line only makes sense on the Cart step: once checkout
   // moves on, a re-added line would not match the payment sessions it opens.
   // Leaving the step takes any Undo toast with it.
-  const [undoToastIds, setUndoToastIds] = React.useState<number[]>([]);
+  const undoToastIds = React.useRef<number[]>([]);
   React.useEffect(() => {
-    if (step === "review" || undoToastIds.length === 0) return;
-    undoToastIds.forEach(dismiss);
-    setUndoToastIds([]);
-  }, [step, undoToastIds, dismiss]);
+    const ids = undoToastIds.current;
+    if (step !== "review") return;
+    return () => ids.splice(0).forEach(dismiss);
+  }, [step, dismiss]);
 
   const clearCompletedCheckoutSessions = React.useCallback(() => {
     setCompletedSessionIds(new Set());
@@ -697,6 +722,7 @@ function CartPage() {
   async function resumeOpenCartCheckout(
     signal: AbortSignal,
   ): Promise<ResumeCheckoutResult> {
+    if (accountSignal.aborted || signal.aborted || !routeActiveRef.current) return "aborted";
     const generation = ++resumeGenerationRef.current;
     setResumingCheckout(true);
     setError(null);
@@ -707,68 +733,44 @@ function CartPage() {
       });
       if (generation !== resumeGenerationRef.current) return "aborted";
       if (res.status === 401) {
+        setResumeIssue("sign-in");
         setNeedsSignIn(true);
         return "failed";
       }
       const data = await res.json();
       if (generation !== resumeGenerationRef.current) return "aborted";
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
-      const resumedSecrets: ClientSecretEntry[] = Array.isArray(
-        data.clientSecrets,
-      )
-        ? data.clientSecrets.filter(
-            (entry: unknown): entry is ClientSecretEntry => {
-              if (!entry || typeof entry !== "object") return false;
-              const candidate = entry as Partial<
-                Record<keyof ClientSecretEntry, unknown>
-              >;
-              return (
-                typeof candidate.sellerId === "string" &&
-                candidate.sellerId.length > 0 &&
-                typeof candidate.sellerName === "string" &&
-                candidate.sellerName.length > 0 &&
-                typeof candidate.secret === "string" &&
-                candidate.secret.length > 0 &&
-                typeof candidate.sessionId === "string" &&
-                candidate.sessionId.length > 0
-              );
-            },
-          )
-        : [];
-      const resumedCompletedIds: string[] = Array.isArray(
-        data.completedSessionIds,
-      )
-        ? [
-            ...new Set<string>(
-              (data.completedSessionIds as unknown[]).filter(
-                (sessionId: unknown): sessionId is string =>
-                  typeof sessionId === "string" && sessionId.length > 0,
-              ),
-            ),
-          ]
-        : [];
-      const resumedProcessingSessions: Array<{
-        sellerId: string;
-        sessionId: string;
-      }> = Array.isArray(data.processingSessions)
-        ? data.processingSessions.filter(
-            (
-              entry: unknown,
-            ): entry is { sellerId: string; sessionId: string } => {
-              if (!entry || typeof entry !== "object") return false;
-              const candidate = entry as {
-                sellerId?: unknown;
-                sessionId?: unknown;
-              };
-              return (
-                typeof candidate.sellerId === "string" &&
-                candidate.sellerId.length > 0 &&
-                typeof candidate.sessionId === "string" &&
-                candidate.sessionId.length > 0
-              );
-            },
-          )
-        : [];
+      // Never filter away a malformed payment and interpret what remains
+      // as permission to start over. The server returns all three lists.
+      const resumedSecrets: ClientSecretEntry[] = data.clientSecrets;
+      const resumedCompletedIds: string[] = data.completedSessionIds;
+      const resumedProcessingSessions: { sellerId: string; sessionId: string }[] = data.processingSessions;
+      const ids = new Set<string>();
+      function acceptId(id: string) {
+        if (typeof id !== "string" || !/^cs_[A-Za-z0-9_]{1,252}$/.test(id) || ids.has(id)) return false;
+        ids.add(id);
+        return true;
+      }
+      function acceptSeller(entry: { sellerId: string; sessionId: string }) {
+        return typeof entry?.sellerId === "string" && entry.sellerId.length > 0 && acceptId(entry.sessionId);
+      }
+      const address = data.shippingAddress;
+      if (
+        !Array.isArray(resumedSecrets) ||
+        !resumedSecrets.every(entry => acceptSeller(entry) &&
+          typeof entry.sellerName === "string" && entry.sellerName.length > 0 &&
+          clientSecretMatchesSession(entry.sessionId, entry.secret)) ||
+        !Array.isArray(resumedCompletedIds) || !resumedCompletedIds.every(acceptId) ||
+        !Array.isArray(resumedProcessingSessions) || !resumedProcessingSessions.every(acceptSeller) ||
+        (address !== null && (
+          !address || !resumedSecrets.length ||
+          ![address.name, address.line1, address.city, address.state, address.postalCode].every(
+            field => typeof field === "string" && field.trim().length > 0,
+          ) ||
+          ![address.line2, address.phone].every(field => field == null || typeof field === "string")
+        ))
+      ) throw new Error("Could not verify checkout status.");
+      setResumeIssue(null);
       if (resumedProcessingSessions.length > 0) {
         const heldEntries = [
           ...resumedSecrets.map((entry) => ({
@@ -792,6 +794,7 @@ function CartPage() {
       }
       if (resumedSecrets.length === 0 && resumedCompletedIds.length > 0) {
         // Replace, or Back from the receipt lands here and bounces straight back.
+        setResumeIssue("receipt");
         replaceWithCompletedCheckout(resumedCompletedIds);
         return "resumed";
       }
@@ -823,20 +826,19 @@ function CartPage() {
         );
         return "absent";
       }
-      setShippingAddress(data.shippingAddress);
+      setShippingAddress({ ...address, line2: address.line2 ?? "", phone: address.phone ?? "" });
       setClientSecrets(resumedSecrets);
       setCurrentPaymentIndex(0);
       setCompletedSessionIds(new Set(resumedCompletedIds));
       setStep("payment");
       router.replace("/cart?step=payment", { scroll: false });
       return "resumed";
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError")
-        return "aborted";
-      setError((err as Error).message);
+    } catch {
+      if (generation !== resumeGenerationRef.current || signal.aborted || accountSignal.aborted) return "aborted";
+      setResumeIssue("retry");
       return "failed";
     } finally {
-      if (!signal.aborted) setResumingCheckout(false);
+      if (!signal.aborted && !accountSignal.aborted) setResumingCheckout(false);
     }
   }
 
@@ -868,13 +870,11 @@ function CartPage() {
   }
 
   async function cancelHeldCheckout() {
-    if (!heldCheckout || cancellingHeldCheckout) return;
+    if (!routeActiveRef.current || !heldCheckout || cancellingHeldCheckout) return;
     setCancellingHeldCheckout(true);
     setError(null);
     try {
-      const rollback = await rollbackCheckoutSessions([
-        ...heldCheckout.sessionIds,
-      ]);
+      const rollback = await rollbackCheckoutSessions([...heldCheckout.sessionIds], accountSignal);
       // The buyer left while this was cancelling: don't navigate them back.
       if (!routeActiveRef.current) return;
       const finishedSessionIds = [
@@ -908,6 +908,7 @@ function CartPage() {
       }
       setHeldCheckout(null);
       await load();
+      if (!routeActiveRef.current) return;
       notifyCartUpdated();
     } finally {
       setCancellingHeldCheckout(false);
@@ -916,10 +917,13 @@ function CartPage() {
 
   // Mount-time URL restoration
   React.useEffect(() => {
+    if (accountSignal.aborted) return;
     const controller = new AbortController();
     clearCartSessionStorage({ includeAddress: true });
 
-    const urlStep = searchParams.get("step");
+    const requestedStep = searchParams.get("step");
+    const urlStep = afterClear ? null : requestedStep;
+    if (afterClear && requestedStep) router.replace("/cart", { scroll: false });
     if (urlStep === "address") {
       setStep("address");
     } else if (urlStep === "shipping") {
@@ -935,32 +939,23 @@ function CartPage() {
 
   React.useEffect(() => {
     function handleLocalAccountStateCleared() {
-      // A different account (or none) now owns this tab: drop the old rows,
-      // ignore any load still running for the previous account, and load
-      // the cart that belongs to whoever is signed in now.
+      // Invalidate continuations synchronously, then remount the entire
+      // checkout, including child address, gift, rate and payment forms.
+      routeActiveRef.current = false;
+      routeAbortRef.current?.abort();
       loadRequestRef.current += 1;
-      setItems([]);
-      window.setTimeout(() => void crossTabStateRef.current.load(), 0);
-      setShippingAddress(null);
-      setSelectedRates({});
-      setClientSecrets([]);
-      setCurrentPaymentIndex(0);
-      clearCompletedCheckoutSessions();
-      setHeldCheckout(null);
-      setGiftBySeller({});
-      setStep("review");
+      checkoutAttemptRef.current += 1;
+      resumeGenerationRef.current += 1;
+      activePaymentIdRef.current = null;
+      resetCart();
     }
-
-    window.addEventListener(
-      LOCAL_ACCOUNT_STATE_CLEARED_EVENT,
-      handleLocalAccountStateCleared,
-    );
-    return () =>
-      window.removeEventListener(
-        LOCAL_ACCOUNT_STATE_CLEARED_EVENT,
-        handleLocalAccountStateCleared,
-      );
-  }, [clearCompletedCheckoutSessions]);
+    if (accountSignal.aborted) {
+      handleLocalAccountStateCleared();
+      return;
+    }
+    accountSignal.addEventListener("abort", handleLocalAccountStateCleared);
+    return () => accountSignal.removeEventListener("abort", handleLocalAccountStateCleared);
+  }, [accountSignal, resetCart]);
 
   // Back and Forward change the URL without remounting, so the step follows it.
   const urlStep = searchParams.get("step");
@@ -1082,7 +1077,8 @@ function CartPage() {
       applyCheckoutAvailability(data);
 
       if (anonymousItems.length > 0) {
-        const mergeResult = await mergeAnonymousCartIntoAccount(anonymousItems);
+        const mergeResult = await mergeAnonymousCartIntoAccount(anonymousItems, accountSignal);
+        if (accountSignal.aborted) return;
         // A restore already sent may have committed even after this load
         // became obsolete. Notify counts, but don't overwrite the new page.
         if (mergeResult.mergedCount > 0 || mergeResult.rejectedCount > 0) {
@@ -1148,6 +1144,7 @@ function CartPage() {
   }, []);
 
   async function setQuantity(cartItemId: string, quantity: number) {
+    if (!routeActiveRef.current) return false;
     setError(null);
     if (needsSignIn) {
       const result = updateAnonymousCartItem(cartItemId, quantity);
@@ -1172,9 +1169,8 @@ function CartPage() {
       // Changing the cart ends the checkout built from it. Release its hold
       // first, or the update is judged against stock this buyer is holding.
       if (heldCheckout) {
-        const rollback = await rollbackCheckoutSessions([
-          ...heldCheckout.sessionIds,
-        ]);
+        const rollback = await rollbackCheckoutSessions([...heldCheckout.sessionIds], accountSignal);
+        if (!routeActiveRef.current) return false;
         if (rollback.processingSessionIds.length > 0) {
           setHeldCheckout({
             ...heldCheckout,
@@ -1207,6 +1203,7 @@ function CartPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || "Failed to update cart");
       await load();
+      if (!routeActiveRef.current) return false;
       notifyCartUpdated();
       // Reset checkout state on cart change
       clearCartSessionStorage();
@@ -1234,6 +1231,7 @@ function CartPage() {
     removed: CartItem,
     anonymousEntry: { item: AnonymousCartItem; index: number } | null,
   ) {
+    if (!routeActiveRef.current) return;
     setError(null);
     try {
       if (anonymousEntry) {
@@ -1268,6 +1266,7 @@ function CartPage() {
           throw new Error(data?.error || "Could not put that item back.");
         await load();
       }
+      if (!routeActiveRef.current) return;
       notifyCartUpdated();
       clearCartSessionStorage();
       setSelectedRates({});
@@ -1275,11 +1274,13 @@ function CartPage() {
       setCurrentPaymentIndex(0);
       clearCompletedCheckoutSessions();
     } catch (e) {
+      if (!routeActiveRef.current) return;
       toast((e as Error).message || "Could not put that item back.", "error");
     }
   }
 
   async function refreshChangedPrices() {
+    if (!routeActiveRef.current) return;
     const changedItems = items.filter(
       (item) => item.priceChanged && !item.variantUnavailable,
     );
@@ -1291,9 +1292,8 @@ function CartPage() {
     try {
       // The open checkout has the old price, and it holds the stock this is judged against.
       if (heldCheckout) {
-        const rollback = await rollbackCheckoutSessions([
-          ...heldCheckout.sessionIds,
-        ]);
+        const rollback = await rollbackCheckoutSessions([...heldCheckout.sessionIds], accountSignal);
+        if (!routeActiveRef.current) return;
         if (rollback.processingSessionIds.length > 0) {
           setHeldCheckout({
             ...heldCheckout,
@@ -1319,6 +1319,7 @@ function CartPage() {
         setHeldCheckout(null);
       }
       for (const item of changedItems) {
+        if (!routeActiveRef.current) return;
         const res = await fetch("/api/cart/update", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -1333,6 +1334,7 @@ function CartPage() {
         acceptedAny = true;
       }
       await load();
+      if (!routeActiveRef.current) return;
       notifyCartUpdated();
       clearCartSessionStorage();
       setSelectedRates({});
@@ -1353,6 +1355,35 @@ function CartPage() {
       acceptingPricesRef.current = false;
       setAcceptingPrices(false);
     }
+  }
+
+  if (resumeIssue === "receipt" || (resumingCheckout && !clientSecrets.length))
+    return (
+      <main className="mx-auto max-w-3xl p-4 sm:p-8" role="status">
+        {resumeIssue === "receipt" ? "Opening your receipt…" : "Checking payment status…"}
+      </main>
+    );
+
+  if (resumeIssue) {
+    const signIn = resumeIssue === "sign-in";
+    return (
+      <CartEmptyState
+        title={signIn ? "Sign in to check your payment" : "We couldn’t confirm your payment status"}
+        description="Check your previous checkout before starting another payment."
+      >
+        {signIn ? (
+          <Link href={signInPathForRedirect("/cart?step=payment")} className="btn btn-primary">
+            Sign in
+          </Link>
+        ) : (
+          <button type="button" className="btn btn-primary" disabled={resumingCheckout}
+            onClick={() => void continueHeldCheckout()}>
+            Check payment status
+          </button>
+        )}
+        <Link href="/account/orders" className="btn btn-secondary">View orders</Link>
+      </CartEmptyState>
+    );
   }
 
   if ((loading && !hasLoadedCart) || checkingHeldCheckout)
@@ -1378,14 +1409,14 @@ function CartPage() {
       if (index >= 0) anonymousEntry = { item: saved[index], index };
     }
     const offerUndo = (ok: boolean) => {
-      if (!ok || !removed) return;
+      if (!ok || !removed || !routeActiveRef.current) return;
       const id = toast("Removed from your cart", "info", {
         action: {
           label: "Undo",
           onClick: () => void restoreRemovedItem(removed, anonymousEntry),
         },
       });
-      setUndoToastIds((ids) => [...ids, id]);
+      undoToastIds.current.push(id);
     };
     const reduceMotion = window.matchMedia?.(
       "(prefers-reduced-motion: reduce)",
@@ -1408,7 +1439,8 @@ function CartPage() {
     }, 240);
   };
 
-  if (needsSignIn && items.length === 0) {
+  const showEmptyCart = items.length === 0 && !heldCheckout && !clientSecrets.length;
+  if (needsSignIn && showEmptyCart) {
     return (
       <CartEmptyState>
         <Link href="/browse" className="btn btn-primary">
@@ -1424,7 +1456,7 @@ function CartPage() {
     );
   }
 
-  if (items.length === 0 && cartLoadFailed) {
+  if (showEmptyCart && cartLoadFailed) {
     return (
       <CartEmptyState
         title="We couldn't load your cart"
@@ -1437,7 +1469,7 @@ function CartPage() {
     );
   }
 
-  if (items.length === 0) {
+  if (showEmptyCart) {
     return (
       <CartEmptyState>
         <Link href="/browse" className="btn btn-primary">
@@ -1779,7 +1811,7 @@ function CartPage() {
 
   // Create checkout sessions for all sellers
   async function handleProceedToPayment() {
-    if (!shippingAddress || creatingSessionRef.current) return;
+    if (!routeActiveRef.current || !shippingAddress || creatingSessionRef.current) return;
     if (hasBlockingCartChange) {
       setError("Review the changes in your cart before checking out.");
       setStep("review");
@@ -1859,7 +1891,9 @@ function CartPage() {
         // The buyer went back while this was being prepared.
         // Keep the creation lock until bounded server cleanup settles, so a
         // replacement checkout cannot race the old sessions' release.
-        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
+        if (openedSessionIds.length > 0 && !accountSignal.aborted) {
+          await rollbackCheckoutSessions(openedSessionIds, accountSignal);
+        }
         return;
       }
       setClientSecrets(secrets);
@@ -1868,12 +1902,14 @@ function CartPage() {
       router.replace("/cart?step=payment", { scroll: false });
     } catch (e) {
       if (attempt !== checkoutAttemptRef.current) {
-        if (openedSessionIds.length > 0) await rollbackCheckoutSessions(openedSessionIds);
+        if (openedSessionIds.length > 0 && !accountSignal.aborted) {
+          await rollbackCheckoutSessions(openedSessionIds, accountSignal);
+        }
         return;
       }
       const message = (e as Error).message;
       if (openedSessionIds.length > 0) {
-        const rollback = await rollbackCheckoutSessions(openedSessionIds);
+        const rollback = await rollbackCheckoutSessions(openedSessionIds, accountSignal);
         if (attempt !== checkoutAttemptRef.current) return;
         if (!rollback.ok) {
           const recovery = applyFailedRollbackRecovery(rollback, secrets);
@@ -1923,7 +1959,7 @@ function CartPage() {
   }
 
   async function handleReturnToShippingFromPayment() {
-    if (rollingBackCheckout) return;
+    if (!routeActiveRef.current || rollingBackCheckout) return;
     if (completedSessionIds.size > 0) {
       setError(
         "One payment is already complete. Finish the remaining payments or contact support for help.",
@@ -1937,7 +1973,9 @@ function CartPage() {
         clientSecrets
           .map((entry) => entry.sessionId)
           .filter((sessionId) => !completedSessionIds.has(sessionId)),
+        accountSignal,
       );
+      if (!routeActiveRef.current) return;
       if (!rollback.ok) {
         const recovery = applyFailedRollbackRecovery(rollback, clientSecrets);
         if (recovery === "payment") {
@@ -2216,6 +2254,7 @@ function CartPage() {
               router.push("/cart", { scroll: false });
             }}
             onConfirm={(address) => {
+              if (!routeActiveRef.current) return;
               setShippingAddress(address);
               clearCartSessionStorage({ includeAddress: true });
               setSelectedRates({});
@@ -2396,12 +2435,17 @@ function CartPage() {
 
           {currentPaymentIndex < clientSecrets.length ? (
             <EmbeddedCheckoutPanel
-              key={clientSecrets[currentPaymentIndex].sellerId}
+              key={clientSecrets[currentPaymentIndex].sessionId}
               clientSecret={clientSecrets[currentPaymentIndex].secret}
               sellerName={clientSecrets[currentPaymentIndex].sellerName}
               currentIndex={currentPaymentIndex + 1}
               totalCount={clientSecrets.length}
               onComplete={() => {
+                if (
+                  accountSignal.aborted || !routeActiveRef.current ||
+                  !activePaymentId || activePaymentIdRef.current !== activePaymentId
+                ) return;
+                activePaymentIdRef.current = null;
                 flushSync(() => {
                   markCheckoutSessionCompleted(
                     clientSecrets[currentPaymentIndex]?.sessionId,
@@ -2413,10 +2457,10 @@ function CartPage() {
                   // All payments complete — clean up and redirect
                   clearCartSessionStorage({ includeAddress: true });
                   clearCartGiftNotes();
-                  const sessionIds = [
+                  const sessionIds = [...new Set([
                     ...Array.from(completedSessionIds),
                     ...clientSecrets.map((entry) => entry.sessionId),
-                  ];
+                  ])];
                   const params = new URLSearchParams({
                     session_id: sessionIds[sessionIds.length - 1],
                     session_ids: sessionIds.join(","),

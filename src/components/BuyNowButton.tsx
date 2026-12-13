@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useUser } from "@clerk/nextjs";
 import dynamic from "next/dynamic";
 import { signUpPathForRedirect } from "@/lib/internalReturnUrl";
+import { localAccountSignal } from "@/lib/localAccountState";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 
 const BuyNowCheckoutModal = dynamic(() => import("./BuyNowCheckoutModal"), {
@@ -49,18 +50,32 @@ export default function BuyNowButton({
     giftWrappingPriceCents = null,
     ...piece
   } = openSelection ?? purchase;
-  const [hasOpened, setHasOpened] = useState(false);
+  const [hasOpened, setHasOpened] = useState<AbortSignal | null>(null);
   const openedFromRedirect = useRef(false);
   const { isSignedIn } = useUser();
   // The server renders this control only for an authenticated account. Clerk
   // may still be hydrating, but that should not turn the first tap into a no-op.
-  const signedInNow = signedIn || isSignedIn === true;
+  const signedInNow = isSignedIn ?? signedIn;
+
+  useEffect(() => {
+    if (!hasOpened) return;
+    // Ordinarily retain a closed dialog for payment recovery. Never carry
+    // that state, including a draft address, into the next account.
+    const signal = hasOpened;
+    function forgetCheckout() {
+      setOpenSelection(null);
+      setHasOpened(null);
+    }
+    if (signal.aborted) return forgetCheckout();
+    signal.addEventListener("abort", forgetCheckout);
+    return () => signal.removeEventListener("abort", forgetCheckout);
+  }, [hasOpened]);
 
   useEffect(() => {
     if (!autoOpen || openedFromRedirect.current || !signedInNow) return;
     if (!variantSelectionComplete) return;
     openedFromRedirect.current = true;
-    setHasOpened(true);
+    setHasOpened(localAccountSignal());
     setOpenSelection(purchase);
   }, [autoOpen, signedInNow, variantSelectionComplete, purchase]);
 
@@ -76,7 +91,7 @@ export default function BuyNowButton({
             window.location.href = signUpPathForRedirect(window.location.pathname + window.location.search);
             return;
           }
-          setHasOpened(true);
+          setHasOpened(localAccountSignal());
           setOpenSelection(purchase);
         }}
         className={

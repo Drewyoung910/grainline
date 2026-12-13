@@ -13,6 +13,7 @@ import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { ChevronRight } from "@/components/icons";
+import { localAccountSignal } from "@/lib/localAccountState";
 import { emitToast } from "@/components/Toast";
 
 const EmbeddedCheckoutPanel = dynamic(() => import("./EmbeddedCheckoutPanel"), {
@@ -102,6 +103,7 @@ export default function BuyNowCheckoutModal({
   resumeOnly = false,
 }: Props) {
   const router = useRouter();
+  const [accountSignal] = useState(localAccountSignal);
 
   const [rawStep, setStep] = useState<ModalStep>("address");
   const [shippingAddress, setShippingAddress] =
@@ -170,6 +172,7 @@ export default function BuyNowCheckoutModal({
   }, [sessionId]);
 
   const rollbackEstablishedSession = useCallback((currentSessionId: string) => {
+    if (accountSignal.aborted) return Promise.resolve<RollbackOutcome>("unknown");
     const existing = rollbackSessionPromiseRef.current;
     if (existing) return existing;
 
@@ -178,7 +181,7 @@ export default function BuyNowCheckoutModal({
     rollbackSessionPromiseRef.current = rollback;
     void rollback
       .then((outcome) => {
-        if (!mountedRef.current || rollbackSessionPromiseRef.current !== rollback) return;
+        if (accountSignal.aborted || !mountedRef.current || rollbackSessionPromiseRef.current !== rollback) return;
         if (outcome === "restored") {
           setRollbackNotice(null);
           setStep((current) => current === "payment" ? "shipping" : current);
@@ -199,7 +202,7 @@ export default function BuyNowCheckoutModal({
         if (mountedRef.current) setRollingBackSession(false);
       });
     return rollback;
-  }, []);
+  }, [accountSignal]);
 
   const resetCheckoutState = useCallback(
     ({ rollback }: { rollback: boolean }) => {
@@ -282,12 +285,12 @@ export default function BuyNowCheckoutModal({
   }, [isOpen, resetCheckoutState]);
 
   useEffect(() => {
-    if (!isOpen || !isSignedIn || rollbackNotice?.outcome !== "paid" || completedRef.current) return;
+    if (accountSignal.aborted || !isOpen || !isSignedIn || rollbackNotice?.outcome !== "paid" || completedRef.current) return;
     completedRef.current = true;
     onCloseRef.current();
     router.replace(`/checkout/success?session_id=${encodeURIComponent(rollbackNotice.id)}`);
     setRollbackNotice(null);
-  }, [isOpen, isSignedIn, rollbackNotice, router]);
+  }, [accountSignal, isOpen, isSignedIn, rollbackNotice, router]);
 
   // A response can be lost after the server has already reserved the last
   // unit. Recover that buyer/listing-scoped Stripe Session before asking for a
@@ -296,6 +299,7 @@ export default function BuyNowCheckoutModal({
     // Reopening while creation is still cancelling must wait for that cleanup;
     // otherwise resume can install the very Session the old answer will void.
     if (
+      accountSignal.aborted ||
       !isOpen ||
       !isSignedIn ||
       waitingForReturn ||
@@ -324,6 +328,7 @@ export default function BuyNowCheckoutModal({
         if (!response.ok || !data)
           throw new Error(typeof data?.error === "string" ? data.error : "We couldn’t check your previous checkout.");
         if (
+          accountSignal.aborted ||
           controller.signal.aborted ||
           !mountedRef.current ||
           !isOpenRef.current ||
@@ -382,6 +387,7 @@ export default function BuyNowCheckoutModal({
       })
       .catch((resumeError: unknown) => {
         if (
+          accountSignal.aborted ||
           controller.signal.aborted ||
           !mountedRef.current ||
           !isOpenRef.current ||
@@ -407,6 +413,7 @@ export default function BuyNowCheckoutModal({
 
     return () => controller.abort();
   }, [
+    accountSignal,
     isOpen,
     isSignedIn,
     listingId,
@@ -428,12 +435,12 @@ export default function BuyNowCheckoutModal({
       mountedRef.current = false;
       createSessionRequestRef.current += 1;
       const currentSessionId = sessionIdRef.current;
-      if (!completedRef.current && currentSessionId && sharedSessionRef.current !== currentSessionId) {
+      if (!accountSignal.aborted && !completedRef.current && currentSessionId && sharedSessionRef.current !== currentSessionId) {
         void rollbackCheckoutSessions([currentSessionId]);
       }
       sessionIdRef.current = null;
     };
-  }, []);
+  }, [accountSignal]);
 
   useEffect(() => {
     function rollbackOpenCheckoutSession() {
@@ -468,6 +475,7 @@ export default function BuyNowCheckoutModal({
 
   async function handleProceedToPayment() {
     if (
+      accountSignal.aborted ||
       !shippingAddress ||
       !selectedRate ||
       resumingSession ||
@@ -498,6 +506,7 @@ export default function BuyNowCheckoutModal({
         }),
       });
       const data = await res.json();
+      if (accountSignal.aborted) return;
       if (!res.ok) {
         throw new Error(data.error ?? "Failed to create payment session");
       }
@@ -831,7 +840,7 @@ export default function BuyNowCheckoutModal({
                 totalCount={1}
                 onComplete={() => {
                   // Back or close may already have retired this embedded form.
-                  if (!mountedRef.current || !isOpenRef.current || sessionIdRef.current !== sessionId) return;
+                  if (accountSignal.aborted || !mountedRef.current || !isOpenRef.current || sessionIdRef.current !== sessionId) return;
                   completedRef.current = true;
                   sessionIdRef.current = null;
                   onClose();

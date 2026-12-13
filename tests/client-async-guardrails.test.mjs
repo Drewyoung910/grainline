@@ -154,7 +154,7 @@ describe("client async guardrails", () => {
     assert.match(cartPage, /keepalive: true/);
     assert.match(cartPage, /function newCheckoutGroupId\(\)/);
     assert.match(cartPage, /crypto\.randomUUID\(\)/);
-    assert.match(cartPage, /const clientSecretsRef = React\.useRef<ClientSecretEntry\[\]>\(\[\]\)/);
+    assert.match(cartPage, /activePaymentIdRef\.current !== activePaymentId/);
     assert.match(cartPage, /const \[completedSessionIds, setCompletedSessionIds\] = React\.useState<\s*Set<string>\s*>\(\(\) => new Set\(\)\)/);
     assert.doesNotMatch(cartPage, /window\.addEventListener\("pagehide", rollbackOpenCheckoutSessions\)/);
     assert.doesNotMatch(cartPage, /const pendingCheckoutSessionIds = React\.useCallback/);
@@ -176,7 +176,7 @@ describe("client async guardrails", () => {
 
     assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume",\s*\{\s*cache: "no-store",\s*signal,?\s*\},?\s*\)/);
     assert.match(cartPage, /urlStep === "payment"[\s\S]*?resumeOpenCartCheckout\(controller\.signal\)/);
-    assert.match(cartPage, /setShippingAddress\(data\.shippingAddress\)/);
+    assert.match(cartPage, /setShippingAddress\(\{ \.\.\.address, line2: address\.line2 \?\? "", phone: address\.phone \?\? "" \}\)/);
     assert.match(cartPage, /setClientSecrets\(resumedSecrets\)/);
     assert.match(cartPage, /setCompletedSessionIds\(new Set\(resumedCompletedIds\)\)/);
     assert.match(cartPage, /setStep\("payment"\)/);

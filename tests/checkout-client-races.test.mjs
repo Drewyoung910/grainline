@@ -6,6 +6,7 @@ import ts from "typescript";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
 import { preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
+import { addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount } from "../src/lib/anonymousCartMerge.ts";
 import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_CHECKOUT_UI_BASELINE_ROOT || process.cwd(), file);
@@ -74,6 +75,7 @@ function creationFixture(kind, response, ports = {}) {
     rollbackCheckoutSessions: async (ids) => { calls.push(["rollback", ids]); return { ok: true }; },
     rollbackEstablishedSession: async (id) => { calls.push(["rollback", [id]]); return "restored"; },
     sessionIdFromClientSecret: (secret) => secret.split("_secret_")[0],
+    accountSignal: new AbortController().signal, routeActiveRef: { current: true },
     hasBlockingCartChange: false,
     groups: [{ sellerId: "fixture-maker", sellerName: "Fixture maker", subtotalCents: 12500, items: [{ listing: {} }] }],
     selectedRates: { "fixture-maker": { objectId: "fixture-rate", token: "fixture-token" } }, giftBySeller: {},
@@ -111,6 +113,7 @@ function cartLoadFixture(response, ports = {}) {
   const calls = [];
   const record = (name) => (...args) => calls.push([name, ...args]);
   const scope = {
+    accountSignal: new AbortController().signal,
     loadRequestRef: { current: 0 }, routeActiveRef: { current: true },
     setLoading: record("loading"), setError: record("error"), setCartLoadFailed: record("failed"),
     setNeedsSignIn: record("signIn"), setNewCheckoutEnabled: record("enabled"),
@@ -492,6 +495,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const requests = [];
   const errors = [];
   const scope = {
+    accountSignal: new AbortController().signal,
     isOpen: true, isSignedIn: true, waitingForReturn: false, creatingSession: false, rollingBackSession: false, rollbackNotice: null,
     clientSecret: null,
     listingId: "fixture-piece", router: {}, resumeSessionRequestRef: { current: 0 },
@@ -529,6 +533,7 @@ test("Buy Now tracks and coalesces established-session rollback until it settles
   const rollbacks = [];
   const toasts = [];
   const scope = {
+    accountSignal: new AbortController().signal,
     rollbackSessionPromiseRef: { current: null },
     setRollingBackSession: (value) => states.push(value),
     rollbackCheckoutSessions: async (ids) => {
@@ -662,4 +667,100 @@ test("an aborted old-address error body cannot clear the new quote or show its s
   await flush();
   assert.deepEqual(f.selections.map((rate) => rate?.objectId), ["fresh-rate"]);
   assert.equal(f.render("78702").type, "fieldset", "the current rates remain usable, not a stale error state");
+});
+
+const cartFile = "src/app/cart/page.tsx";
+function accountCart(response) {
+  const account = new AbortController();
+  const f = creationFixture("cart", response, {
+    accountSignal: account.signal, resumeGenerationRef: { current: 0 },
+    routeAbortRef: { current: new AbortController() }, loadRequestRef: { current: 0 },
+    activePaymentIdRef: { current: null },
+    resetCart: () => f.calls.push(["reset"]), dismiss() {},
+    setShippingAddress: value => f.calls.push(["address", value]),
+    setResumingCheckout() {}, setResumeIssue() {}, setCompletedSessionIds() {}, setItems() {},
+    setGiftBySeller() {}, setHeldCheckout() {}, window: { setTimeout() {} },
+  });
+  const clear = bindSourceFunction(cartFile, "handleLocalAccountStateCleared", f.scope);
+  return { ...f, clear() { account.abort(); clear(); f.calls.length = 0; } };
+}
+
+test("account clear cannot restore another buyer's address or payment from a delayed cart body", async () => {
+  const body = deferred();
+  const f = accountCart(() => ({ ok: true, json: () => body.promise }));
+  const resume = bindSourceFunction(cartFile, "resumeOpenCartCheckout", f.scope);
+  const pending = resume(f.scope.routeAbortRef.current.signal);
+  await flush();
+  f.clear();
+  body.resolve({
+    shippingAddress: f.scope.shippingAddress,
+    clientSecrets: [{ sellerName: "Shop", sellerId: "shop", sessionId: "cs_first", secret: "cs_first_secret_x" }],
+  });
+  assert.equal(await pending, "aborted");
+  assert.deepEqual(f.calls, []);
+});
+
+test("account clear during cart creation cannot open payment or send cancellation as the next buyer", async () => {
+  const reply = deferred();
+  const f = accountCart(() => reply.promise);
+  const pending = f.proceed();
+  f.clear();
+  reply.resolve(readySession());
+  await pending;
+  assert.deepEqual(f.calls.filter(([name]) => name !== "creating"), []);
+});
+
+test("account clear prevents late return to shipping and delayed removal or Undo", async () => {
+  const reply = deferred();
+  const f = accountCart(readySession);
+  const ports = {
+    ...f.scope, rollingBackCheckout: false, completedSessionIds: new Set(),
+    clientSecrets: [{ sessionId: "cs_old" }], setRollingBackCheckout() {},
+    rollbackCheckoutSessions: () => reply.promise, needsSignIn: false,
+    setPendingQuantities() {}, heldCheckout: null, notifyCartUpdated() {}, toast() {},
+  };
+  const pending = bindSourceFunction(cartFile, "handleReturnToShippingFromPayment", ports)();
+  f.clear();
+  reply.resolve({ ok: true });
+  await pending;
+  await bindSourceFunction(cartFile, "setQuantity", ports)("old-line", 0);
+  await bindSourceFunction(cartFile, "restoreRemovedItem", ports)({ listing: { id: "old" }, quantity: 1 }, null);
+  assert.deepEqual(f.calls, []);
+});
+
+test("account clear stops queued guest restores, reduced-stock retries and late browser writes", async () => {
+  const account = new AbortController();
+  const reply = deferred();
+  const calls = [];
+  const merge = bindSourceFunction(cartFile, "mergeAnonymousCartIntoAccount", {
+    addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount,
+    fetch: async () => { calls.push("add"); return reply.promise; },
+    clearAnonymousCart: () => calls.push("clear"), writeAnonymousCartItems: () => calls.push("write"),
+  });
+  const pending = merge(Array.from({ length: 6 }, (_, i) => ({
+    listingId: String(i), quantity: 3, snapshot: { title: "Fixture" },
+  })), account.signal);
+  await flush();
+  assert.equal(calls.length, 4);
+  account.abort();
+  reply.resolve({ ok: false, status: 400, json: async () => ({ addable: 1 }) });
+  await pending;
+  assert.deepEqual(calls, ["add", "add", "add", "add"]);
+});
+
+test("account clear stops later batches of an in-flight cancellation", async () => {
+  const account = new AbortController();
+  const batches = [];
+  const rollback = bindSourceFunction(cartFile, "rollbackCheckoutSessions", {
+    fetch: async (_url, options) => {
+      batches.push(JSON.parse(options.body).sessionIds);
+      account.abort();
+      return { ok: false };
+    },
+  });
+  const ids = Array.from({ length: 21 }, (_, i) => `cs_${i}`);
+  const result = await rollback(ids, account.signal);
+  assert.equal(result.ok, false);
+  assert.deepEqual(batches, [ids.slice(0, 20)]);
+  assert.deepEqual(result.retrySessionIds, ids);
 });

@@ -10,6 +10,9 @@ import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 // The cart page's checkout functions also read the route-lifetime and
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
+  scope.clientSecretMatchesSession ??= repairPolicy.clientSecretMatchesSession;
+  scope.setResumeIssue ??= () => {};
+  scope.accountSignal ??= new AbortController().signal;
   scope.resumeGenerationRef ??= { current: 0 };
   scope.routeActiveRef ??= { current: true };
   scope.acceptingPricesRef ??= { current: false };
@@ -659,6 +662,7 @@ test("a stale checkout resume clears its held controls and explains how to resta
         shippingAddress: null,
         clientSecrets: [],
         completedSessionIds: [],
+        processingSessions: [],
       }),
     }),
   };
@@ -718,11 +722,12 @@ test("an open checkout without delivery details becomes cleanup-only", async () 
           {
             sellerId: "seller",
             sessionId: "cs_open",
-            secret: "secret",
+            secret: "cs_open_secret_fixture",
             sellerName: "Maker",
           },
         ],
         completedSessionIds: [],
+        processingSessions: [],
       }),
     }),
   };
@@ -843,19 +848,8 @@ test("malformed resume entries never reach the payment panel", async () => {
     ...names,
     `${compile(cartPageFunction("resumeOpenCartCheckout"))}; return resumeOpenCartCheckout;`,
   )(...names.map((name) => scope[name]));
-  assert.equal(await resume(new AbortController().signal), "absent");
-  assert.deepEqual(
-    calls.find(([kind]) => kind === "secrets"),
-    ["secrets", []],
-  );
-  assert.deepEqual(
-    calls.find(([kind]) => kind === "step"),
-    ["step", "review"],
-  );
-  assert.equal(
-    calls.some(([kind, value]) => kind === "step" && value === "payment"),
-    false,
-  );
+  assert.equal(await resume(new AbortController().signal), "failed");
+  assert.equal(calls.some(([kind]) => ["secrets", "step", "replace"].includes(kind)), false);
 });
 
 test("rollback keeps unconfirmed expiry retryable, including responses from older servers", async () => {
@@ -915,7 +909,7 @@ test("rollback keeps unconfirmed expiry retryable, including responses from olde
       "cs_hidden",
       "cs_unknown",
       "cs_missing",
-    ]),
+    ], scope.accountSignal),
     {
       ok: false,
       openSessionIds: [],
@@ -956,7 +950,7 @@ test("rollback chunks carts with more sessions than the bounded server request",
     `${compile(cartPageFunction("rollbackCheckoutSessions"))}; return rollbackCheckoutSessions;`,
   )(...names.map((name) => scope[name]));
   const sessionIds = Array.from({ length: 45 }, (_, index) => `cs_${index}`);
-  assert.deepEqual(await rollback(sessionIds), {
+  assert.deepEqual(await rollback(sessionIds, scope.accountSignal), {
     ok: true,
     openSessionIds: [],
     retrySessionIds: [],
@@ -1005,7 +999,7 @@ test("rollback chunk aggregation preserves mixed outcomes when another batch is 
     ...names,
     `${compile(cartPageFunction("rollbackCheckoutSessions"))}; return rollbackCheckoutSessions;`,
   )(...names.map((name) => scope[name]));
-  assert.deepEqual(await rollback(sessionIds), {
+  assert.deepEqual(await rollback(sessionIds, scope.accountSignal), {
     ok: false,
     openSessionIds: [],
     retrySessionIds: [...sessionIds.slice(0, 20), "cs_23", "cs_24"],
@@ -1577,6 +1571,7 @@ test("a finished checkout replaces the payment step, so Back can leave the recei
         shippingAddress: null,
         clientSecrets: [],
         completedSessionIds: ["cs_done"],
+        processingSessions: [],
       }),
     }),
   };

@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as repairPolicy from "../src/lib/checkoutStockReservationRepairState.ts";
+import * as cartGiftSelection from "../src/lib/cartGiftSelection.ts";
+import * as accountState from "../src/lib/localAccountState.ts";
+import * as recentlyViewed from "../src/lib/recentlyViewed.ts";
 import * as states from "../src/lib/usStates.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_PENDING_UI_BASELINE_ROOT || process.cwd(), file);
@@ -26,6 +30,10 @@ function hooks() {
   return {
     writes,
     react: {
+      useReducer(reducer, initial) {
+        const [value, setValue] = this.useState(initial);
+        return [value, () => setValue(reducer)];
+      },
       useState(initial) {
         const index = cursor++;
         if (!(index in slots)) slots[index] = { value: typeof initial === "function" ? initial() : initial };
@@ -296,6 +304,7 @@ function buyNowDialog(t, lookup = () => response(emptyLookup), { closeDuringCrea
   }, {
     "next/navigation": { useRouter: () => router },
     "next/dynamic": { default: () => "payment-panel" },
+    "@/lib/localAccountState": accountState,
     "@/components/Toast": { emitToast: (...args) => notices.push(args) },
     "@/lib/money": { formatCurrencyCents: String },
     "./ShippingAddressForm": { default: "address-form" },
@@ -653,4 +662,256 @@ test("Buy Now Back cannot treat a different buyer's session as a paid order", as
   assert.equal(f.navigations.length, 0);
   assert.equal(f.get("rates"), undefined);
   assert.ok(f.view().some((n) => n.props.children === "Retry cancellation"));
+});
+
+for (const next of [null, "second"]) {
+  test(`account clear still runs when another tab already updated the marker to ${next}`, (t) => {
+    const previous = globalThis.window;
+    let marker = null;
+    const events = [];
+    globalThis.window = {
+      localStorage: {
+        getItem: () => marker,
+        setItem: (_key, id) => { marker = id; },
+        removeItem: () => { marker = null; },
+      },
+      location: { reload: () => events.push("reload") },
+    };
+    t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+    const h = hooks();
+    let auth;
+    const Boundary = loadWithStubs(source("src/components/RecentlyViewedAuthBoundary.tsx"), {
+      react: h.react, "@clerk/nextjs": { useUser: () => auth },
+      "@/lib/recentlyViewed": recentlyViewed,
+      "@/lib/localAccountState": { ...accountState, clearSignedOutLocalAccountState: () => events.push("clear") },
+    }).default;
+    function render(id, isLoaded = true) {
+      auth = { isLoaded, isSignedIn: !!id, user: id && { id } };
+      h.render(Boundary);
+    }
+    render(null);
+    render("first");
+    render(null, false);
+    assert.deepEqual(events, [], "preserve the guest cart and ignore Clerk loading");
+    marker = next;
+    render(next);
+    assert.deepEqual(events, next ? ["clear", "reload"] : ["clear"]);
+    if (!next) {
+      render("second");
+      assert.deepEqual(events, ["clear", "reload"]);
+    }
+  });
+}
+
+test("account clear retires Buy Now before a delayed receipt lookup can redirect", async (t) => {
+  const reply = deferred();
+  const f = buyNowDialog(t, () => reply.promise);
+  f.view();
+  accountState.clearSignedOutLocalAccountState();
+  reply.resolve(response({ ...emptyLookup, completedSessionId: f.id }));
+  await flush();
+  assert.deepEqual(f.navigations, []);
+});
+
+test("account clear leaves a previous buyer's Buy Now payment alone and ignores a late completion", async (t) => {
+  const f = buyNowDialog(t);
+  f.view();
+  await flush();
+  f.get("address-form").onConfirm({ name: "Test" });
+  f.get("rates").onSelect({ objectId: "rate", amountCents: 500 });
+  await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+  const panel = f.get("payment-panel");
+  assert.ok(panel);
+  accountState.clearSignedOutLocalAccountState();
+  panel.onComplete();
+  f.unmount();
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
+});
+
+test("account clear discards even a closed Buy Now draft and honors a loaded sign-out", (t) => {
+  const prior = globalThis.window;
+  globalThis.window = Object.assign(new EventTarget(), { location: { pathname: "/listing", search: "" } });
+  t.after(() => { if (prior === undefined) delete globalThis.window; else globalThis.window = prior; });
+  const auth = {};
+  const f = fixture(t, "src/components/BuyNowButton.tsx", { signedIn: true }, assert.fail, {
+    "@/lib/localAccountState": accountState,
+    "next/dynamic": { default: () => "dialog" },
+    "@clerk/nextjs": { useUser: () => auth },
+    "@/lib/internalReturnUrl": { signUpPathForRedirect: () => "/sign-up" },
+  });
+  const get = type => nodes(f.render()).find(n => n.type === type)?.props;
+  get("button").onClick();
+  get("dialog").onClose();
+  assert.equal(get("dialog").isOpen, false);
+  auth.isSignedIn = false;
+  accountState.clearSignedOutLocalAccountState();
+  assert.equal(get("dialog"), undefined);
+  get("button").onClick();
+  assert.equal(window.location.href, "/sign-up");
+});
+
+function cartScreen(t, items, lookup) {
+  const originalDocument = globalThis.document;
+  globalThis.document = { querySelector: () => null };
+  t.after(() => { if (originalDocument === undefined) delete globalThis.document; else globalThis.document = originalDocument; });
+  const originalWindow = globalThis.window;
+  const originalFetch = globalThis.fetch;
+  globalThis.window = Object.assign(new EventTarget(), { setTimeout() {} });
+  const requests = [], navigation = [];
+  const router = { replace: url => navigation.push(url) };
+  globalThis.fetch = async url => {
+    requests.push(url);
+    if (url === "/api/cart") return response({ items, checkoutAvailability: { newCheckoutEnabled: true } });
+    if (url.endsWith("?open=1")) return response({ clientSecrets: [] });
+    assert.equal(url, "/api/cart/checkout/resume");
+    return lookup();
+  };
+  const page = hooks();
+  const wrapper = hooks();
+  // The wrapper owns the remount key, while each page has its own hooks.
+  page.react.useLayoutEffect = page.react.useEffect;
+  page.react.useReducer = wrapper.react.useReducer.bind(wrapper.react);
+  const Wrapper = loadWithStubs(source("src/app/cart/page.tsx"), {
+    react: page.react,
+    "react-dom": { flushSync: fn => fn() },
+    "react/jsx-runtime": jsx,
+    "next/dynamic": { default: () => "panel" },
+    "next/navigation": { useRouter: () => router, useSearchParams: () => new URLSearchParams("step=payment") },
+    "@/lib/localAccountState": accountState,
+    "@/lib/cartGiftSelection": cartGiftSelection,
+    "@/lib/checkoutStockReservationRepairState": repairPolicy,
+    "@/lib/useQuantitySteps": { useQuantitySteps: () => ({ drafts: new Map() }) },
+    "@/components/Toast": { useToast: () => ({ dismiss() {} }) },
+    "@/lib/anonymousCart": { readAnonymousCartItems: () => [] },
+    "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String },
+    "@/lib/cartSessionStorage": { clearCartSessionStorage() {}, clearCartGiftNotes() {}, readCartSessionJson: () => ({}), writeCartSessionJson() {} },
+  }).default;
+  const renderWrapper = () => wrapper.render(Wrapper).props.children;
+  const child = renderWrapper();
+  const view = () => nodes(page.render(child.type, child.props));
+  t.after(() => {
+    page.unmount();
+    if (originalWindow === undefined) delete globalThis.window; else globalThis.window = originalWindow;
+    globalThis.fetch = originalFetch;
+  });
+  return { view, navigation, requests, renderWrapper };
+}
+
+const line = { id: "line", quantity: 1, priceCents: 1500, listing: { sellerId: "maker", currency: "usd" } };
+const continueButton = n => n.type === "button" && [n.props.children].flat().some(
+  child => typeof child === "string" && child.trim() === "Continue to address",
+);
+const paidCart = { completedSessionIds: ["cs_paid"], clientSecrets: [], processingSessions: [], shippingAddress: null };
+for (const items of [[], [line]]) {
+  test(`cart payment recovery fails closed and retries the receipt with ${items.length} remaining lines`, async t => {
+    const pending = deferred();
+    let attempts = 0;
+    const f = cartScreen(t, items, () => ++attempts === 1 ? pending.promise : response(paidCart));
+    f.view();
+    await flush();
+    const before = f.view();
+    pending.resolve(response({ error: "Temporary failure" }, 503));
+    await flush();
+    const failed = f.view();
+    assert.equal(before.some(continueButton), false);
+    assert.equal(failed.some(continueButton), false);
+    const retry = failed.find(n => n.props.children === "Check payment status");
+    assert.ok(retry, "the empty or populated cart must give a way to retry the failed order lookup");
+    retry.props.onClick();
+    await flush();
+    assert.deepEqual(f.navigation, ["/checkout/success?session_id=cs_paid&session_ids=cs_paid"]);
+    assert.equal(f.requests.some(url => url.includes("checkout-seller")), false);
+  });
+}
+
+test("account clear resets a mounted payment link to cart review without restoring the old step", async t => {
+  const pending = deferred();
+  const f = cartScreen(t, [line], () => pending.promise);
+  f.view();
+  await flush();
+  accountState.clearSignedOutLocalAccountState();
+  pending.resolve(response(paidCart));
+  await flush();
+  assert.deepEqual(f.navigation, []);
+  assert.equal(f.renderWrapper().props.afterClear, true);
+});
+
+const openCart = {
+  clientSecrets: [{ sellerId: "shop", sellerName: "Maker", sessionId: "cs_open", secret: "cs_open_secret_example" }],
+  shippingAddress: { name: "Buyer", line1: "123 Example", city: "Austin", state: "TX", postalCode: "78701", line2: null, phone: null },
+  completedSessionIds: [],
+  processingSessions: [],
+};
+for (const [scenario, payload] of Object.entries({
+  "incomplete result": {},
+  "unrelated credential": { ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], secret: "cs_wrong_secret_example" }] },
+  "contradictory status": { ...openCart, completedSessionIds: ["cs_open"] },
+  "invalid address": { ...openCart, shippingAddress: { ...openCart.shippingAddress, line2: {} } },
+})) {
+  test(`cart payment recovery refuses ${scenario} without offering another payment`, async t => {
+    const f = cartScreen(t, [line], () => response(payload));
+    f.view();
+    await flush();
+    const view = f.view();
+    assert.ok(view.some(n => n.props.children === "Check payment status"));
+    assert.equal(view.some(n => n.type === "panel"), false);
+    assert.deepEqual(f.navigation, []);
+  });
+}
+
+test("cart payment recovery retains the verified form, then ignores completion after account clear", async t => {
+  const f = cartScreen(t, [line], () => response(openCart));
+  f.view();
+  await flush();
+  const panel = f.view().find(n => n.type === "panel");
+  assert.equal(panel.props.clientSecret, "cs_open_secret_example");
+  accountState.clearSignedOutLocalAccountState();
+  panel.props.onComplete();
+  assert.deepEqual(f.navigation, ["/cart?step=payment"]);
+});
+
+test("cart payment recovery keeps processing status visible when no cart lines remain", async t => {
+  const f = cartScreen(t, [], () => response({
+    ...paidCart, completedSessionIds: [], processingSessions: [{ sellerId: "shop", sessionId: "cs_processing" }],
+  }));
+  f.view();
+  await flush();
+  const view = f.view();
+  assert.ok(view.some(n => n.props.children === "Check payment status"));
+  assert.equal(view.some(n => n.type === "panel"), false);
+});
+
+test("cart payment recovery allows checkout after an explicit empty result", async t => {
+  const f = cartScreen(t, [line], () => response({ ...paidCart, completedSessionIds: [] }));
+  f.view();
+  await flush();
+  const view = f.view();
+  assert.ok(view.some(n => continueButton(n) && !n.props.disabled));
+  assert.deepEqual(f.navigation, ["/cart"]);
+});
+
+test("cart payment recovery counts each maker once even when the previous form completes twice", async t => {
+  const f = cartScreen(t, [line], () => response({
+    ...openCart,
+    clientSecrets: [
+      ...openCart.clientSecrets,
+      { sellerId: "second", sellerName: "Other", sessionId: "cs_second", secret: "cs_second_secret_example" },
+    ],
+  }));
+  const panel = () => f.view().find(n => n.type === "panel")?.props;
+  f.view();
+  await flush();
+  const first = panel();
+  first.onComplete();
+  first.onComplete();
+  const next = panel();
+  assert.equal(next?.clientSecret, "cs_second_secret_example");
+  first.onComplete();
+  next.onComplete();
+  next.onComplete();
+  assert.deepEqual(f.navigation, [
+    "/cart?step=payment",
+    "/checkout/success?session_id=cs_second&session_ids=cs_open%2Ccs_second",
+  ]);
 });

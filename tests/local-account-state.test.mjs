@@ -19,6 +19,7 @@ const {
 const {
   clearSignedOutLocalAccountState,
   documentAccountTransition,
+  localAccountSignal,
 } = await import("../src/lib/localAccountState.ts");
 
 function memoryStorage() {
@@ -109,16 +110,28 @@ describe("local account state cleanup", () => {
     assert.doesNotMatch(cartPage, /writeCartSessionJson\(CART_RATES_KEY/);
     assert.doesNotMatch(cartPage, /readCartSessionJson<ShippingAddress/);
     assert.doesNotMatch(cartPage, /readCartSessionJson<Record<string, SelectedShippingRate>>/);
-    assert.match(cartPage, /LOCAL_ACCOUNT_STATE_CLEARED_EVENT/);
-    assert.match(cartPage, /setShippingAddress\(null\)/);
+    assert.match(cartPage, /<CartPage key=\{generation\}/);
+    assert.match(cartPage, /accountSignal\.addEventListener\("abort", handleLocalAccountStateCleared\)/);
   });
 
   it("clears cart session state when the authenticated browser user changes", () => {
     const boundary = readFileSync(new URL("../src/components/RecentlyViewedAuthBoundary.tsx", import.meta.url), "utf8");
 
     assert.match(boundary, /recentlyViewedAuthTransition/);
-    assert.match(boundary, /if \(transition\.shouldClear\) clearSignedOutLocalAccountState\(\)/);
-    assert.doesNotMatch(boundary, /if \(transition\.shouldClear\) clearRecentlyViewed\(\)/);
+    assert.match(boundary, /clearSignedOutLocalAccountState\(\)/);
+  });
+
+  it("invalidates detached work and clears gifts even if cookie writes are blocked", (t) => {
+    const before = globalThis.document;
+    globalThis.document = { set cookie(_) { throw new Error("blocked"); } };
+    t.after(() => { if (before === undefined) delete globalThis.document; else globalThis.document = before; });
+    const prior = localAccountSignal();
+    const storage = memoryStorage();
+    storage.setItem(CART_GIFTS_KEY, "old");
+    clearSignedOutLocalAccountState({ cartSessionStorage: storage });
+    assert.equal(storage.getItem(CART_GIFTS_KEY), null);
+    assert.equal(prior.aborted, true);
+    assert.equal(localAccountSignal().aborted, false);
   });
 
   it("can clear legacy persisted checkout secrets without dropping address or rates", () => {

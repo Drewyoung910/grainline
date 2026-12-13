@@ -412,9 +412,11 @@ test("a refresh drops unavailable choices from price, cart and checkout together
 for (const autoOpen of [false, true]) {
   test(`open checkout keeps the chosen option and price until close (autoOpen ${autoOpen})`, () => {
     const runtime = hooks();
+    const account = new AbortController();
     const Button = load("src/components/BuyNowButton.tsx", {
       react: runtime.react,
       "next/dynamic": () => "dialog",
+      "@/lib/localAccountState": { localAccountSignal: () => account.signal },
       "@clerk/nextjs": { useUser: () => ({}) },
       "@/lib/internalReturnUrl": {},
       "@/lib/money": { DEFAULT_CURRENCY: "usd" },
