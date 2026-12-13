@@ -229,6 +229,44 @@ test("non-purchased terminal labels still do not offer purchase", () => {
   assert.equal(labelHtml(null, false, null, "DELIVERED"), "");
 });
 
+for (const kind of ["buyer", "seller"]) {
+  test(kind + " keeps pickup history without directing a handoff on a full refund", async () => {
+    const fixture = order({
+      fulfillmentMethod: "PICKUP", fulfillmentStatus: "READY_FOR_PICKUP", shippedAt: null,
+      pickupReadyAt: new Date("2026-11-04T12:00:00Z"), trackingNumber: null,
+      sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500,
+    });
+    for (const status of ["pending", "succeeded", null]) {
+      const result = await detail(kind, fixture, undefined, { status, amountCents: 5500 });
+      assert.doesNotMatch(result.html, /coordinate pickup|Ready for pickup since|[Ss]et a time|Over to the buyer|Waiting for the buyer/);
+      assert.match(result.timelineHtml, /Ready for pickup/);
+      assert.doesNotMatch(result.timelineHtml, /Picked up|Ready for pickup in/);
+      if (status === "succeeded") assert.match(result.timelineHtml, /Refund issued/);
+      else assert.doesNotMatch(result.timelineHtml, /Refund issued/);
+    }
+    const payable = await detail(kind, { ...fixture, sellerRefundState: "NONE", sellerRefundAmountCents: null });
+    assert.match(payable.html, /coordinate pickup/i);
+    const collected = await detail(kind, { ...fixture, fulfillmentStatus: "PICKED_UP", pickedUpAt: new Date("2026-11-06T12:00:00Z") });
+    assert.match(collected.timelineHtml, /Picked up/);
+    assert.doesNotMatch(collected.html, /coordinate pickup|Ready for pickup since/i);
+  });
+
+  test(kind + " removes forecasts for unshipped full refunds but preserves in-transit tracking", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-04T12:00:00Z") });
+    const fixture = order({ sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500 });
+    for (const status of ["pending", "succeeded"]) {
+      const outcome = { status, amountCents: 5500 };
+      const result = await detail(kind, { ...fixture, fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null }, undefined, outcome);
+      assert.doesNotMatch(result.html, /Ships in|Estimated delivery|Ship by|Overdue:|Fulfillment actions/);
+      assert.doesNotMatch(result.timelineHtml, /Shipped|Delivered/);
+      const transit = await detail(kind, fixture, undefined, outcome);
+      assert.match(transit.timelineHtml, /Shipped/);
+      assert.match(transit.timelineHtml, /tracking-fixture/);
+      assert.match(transit.timelineHtml, /Estimated delivery:/);
+    }
+  });
+}
+
 test("both participants see the pending full refund without premature fulfillment prompts", async () => {
   for (const kind of ["seller", "buyer"]) {
     const fixture = order({

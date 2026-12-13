@@ -26,6 +26,7 @@ type Props = {
   currency?: string | null;
   estimatedDeliveryDate?: string | Date | null;
   estimateHasPassed: boolean;
+  fulfillmentStopped?: boolean;
   processingTimeMinDays?: number | null;
   processingTimeMaxDays?: number | null;
 };
@@ -167,6 +168,11 @@ function buildSteps(props: Props): Step[] {
     };
 
     steps = [orderPlaced, shippedStep, deliveredStep];
+  }
+
+  // A full refund before handoff leaves a history, with no more steps promised.
+  if (props.fulfillmentStopped) {
+    steps = steps.filter(step => step.completed).map(step => ({ ...step, detail: null }));
   }
 
   // Add refund step if a refund was issued

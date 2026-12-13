@@ -262,6 +262,7 @@ export default async function BuyerOrderDetailPage({
   // A refund the provider has not confirmed yet is shown as pending and is not
   // taken off the receipt total until it completes.
   const refundHold = isFullRefundOnHold(paymentState, refundCents, total, status);
+  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
   const refundPending = paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
     fulfillmentMethod: method,
@@ -354,6 +355,7 @@ export default async function BuyerOrderDetailPage({
         trackingCarrier={order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
         estimateHasPassed={estimateHasPassed}
+        fulfillmentStopped={fulfillmentStopped}
         // The whole order is ready only when its slowest piece is, so the
         // earliest day is the largest minimum, not the smallest.
         processingTimeMinDays={processingMins.length > 0 ? Math.max(...processingMins) : null}
@@ -505,17 +507,19 @@ export default async function BuyerOrderDetailPage({
       </section>
 
       {method === "PICKUP" ? (
-        <section className="card-section px-4 py-3 text-sm">
-          <div className="font-medium text-neutral-800">Local pickup</div>
-          <div className="text-neutral-700">
-            Your maker will coordinate pickup with you via Messages.
-          </div>
-          {order.pickupReadyAt && (
-            <div className="mt-2 text-neutral-600">
-              Ready for pickup since <LocalDate date={order.pickupReadyAt} />
+        !fulfillmentStopped && status !== "PICKED_UP" && (!activeCase || activeCase.status === "RESOLVED" || activeCase.status === "CLOSED") && (
+          <section className="card-section px-4 py-3 text-sm">
+            <div className="font-medium text-neutral-800">Local pickup</div>
+            <div className="text-neutral-700">
+              Your maker will coordinate pickup with you via Messages.
             </div>
-          )}
-        </section>
+            {order.pickupReadyAt && (
+              <div className="mt-2 text-neutral-600">
+                Ready for pickup since <LocalDate date={order.pickupReadyAt} />
+              </div>
+            )}
+          </section>
+        )
       ) : shippingDetailsPurged && order.buyerDataPurgedAt ? (
         <section className="card-section px-4 py-3 text-sm">
           <div className="font-medium text-neutral-800">Shipping details purged</div>
@@ -568,7 +572,7 @@ export default async function BuyerOrderDetailPage({
           )}
           {status === "DELIVERED" ? (
             <div className="mt-2 font-medium text-green-700">Delivered</div>
-          ) : order.estimatedDeliveryDate ? (
+          ) : order.estimatedDeliveryDate && !fulfillmentStopped ? (
             status === "SHIPPED" ? (
               estimateHasPassed ? (
                 <div className="mt-2 text-blue-700">

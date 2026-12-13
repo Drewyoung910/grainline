@@ -9,6 +9,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
+  isFullRefundOnHold,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -131,6 +132,7 @@ export default async function AccountOrdersPage({
               refundRecorded: order.sellerRefundAmountCents != null,
               providerRefundStatus: refundOutcome?.status,
             });
+            const refundHold = isFullRefundOnHold(paymentState, refundAmountCents, total, order.fulfillmentStatus);
             const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
               paymentState,
               order.fulfillmentStatus,
@@ -155,7 +157,7 @@ export default async function AccountOrdersPage({
                         ? "bg-green-100 text-green-800"
                         : statusColor(order.fulfillmentStatus)
                     }`}>
-                      {paymentState === "REFUND_PROCESSING" || suppressActiveFulfillment
+                      {refundHold || suppressActiveFulfillment
                         ? orderPaymentPresentationLabel(paymentState)
                         : formatStatus(order.fulfillmentStatus)}
                     </span>
