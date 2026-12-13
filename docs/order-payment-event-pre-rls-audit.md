@@ -274,6 +274,7 @@ than disappearing from the audit.
 ### Participant and staff projections
 
 - `src/app/account/orders/page.tsx`
+- `src/app/account/page.tsx`
 - `src/app/dashboard/orders/page.tsx`
 - `src/app/dashboard/orders/[id]/page.tsx`
 - `src/app/dashboard/sales/page.tsx`

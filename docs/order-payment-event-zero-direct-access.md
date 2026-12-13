@@ -32,6 +32,7 @@ missing reference fails closed.
 Exactly seven application consumers import the fixed read-authority module:
 
 - `src/app/account/orders/page.tsx`;
+- `src/app/account/page.tsx`;
 - `src/app/admin/orders/[id]/page.tsx`;
 - `src/app/api/account/export/route.ts`;
 - `src/app/dashboard/orders/[id]/page.tsx`;

@@ -31,6 +31,7 @@ function paymentSemanticFiles() {
 
 const expectedSemanticFiles = [
   "src/app/account/orders/page.tsx",
+  "src/app/account/page.tsx",
   "src/app/admin/orders/[id]/page.tsx",
   "src/app/api/account/export/route.ts",
   "src/app/api/reviews/route.ts",

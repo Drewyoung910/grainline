@@ -348,7 +348,11 @@ describe("accessibility follow-ups", () => {
     assert.match(foundingBadge, /aria-haspopup="dialog"/);
     assert.match(foundingBadge, /aria-controls=\{open \? popoverId : undefined\}/);
     assert.match(foundingBadge, /id=\{popoverId\}/);
-    assert.match(foundingBadge, /role="dialog"/);
+    // The card itself is shared with the Guild badge.
+    const badgePopover = source("src/components/BadgePopover.tsx");
+    assert.match(foundingBadge, /<BadgePopover/);
+    assert.match(source("src/components/GuildBadge.tsx"), /<BadgePopover/);
+    assert.match(badgePopover, /id=\{id\}\s+role="dialog"\s+aria-label=\{title\}/);
     assert.match(starInput, /role="slider"/);
     assert.match(starInput, /tabIndex=\{0\}/);
     assert.match(starInput, /aria-valuetext=\{`\$\{\(valueX2 \/ 2\)\.toFixed\(1\)\} out of 5 stars`\}/);

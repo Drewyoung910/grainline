@@ -101,14 +101,23 @@ function orderRowRenderer(path) {
     (node) => ts.isArrowFunction(node) && node.getText(sf).includes("formatStatus(order.fulfillmentStatus)"),
     "order row renderer",
   );
+  // My Account shares one payment helper between its top line and its rows.
+  const paymentFor = row.includes("paymentFor(order)")
+    ? smallest(
+        sf,
+        (node) => ts.isFunctionDeclaration(node) && node.name?.text === "paymentFor",
+        "paymentFor",
+      )
+    : "";
   return (order) => renderToStaticMarkup(run(
-    `${formatStatus}\n${statusColor}\nconst __result = (${row})(__order);`,
+    `${formatStatus}\n${statusColor}\n${paymentFor}\nconst __result = (${row})(__order);`,
     {
       __order: order,
       Link,
       LocalDate,
       publicListingPath: (id) => `/listing/${id}`,
       refundOutcomes: new Map(),
+      refunds: new Map(),
       orderTotalCents,
       fulfillmentStatusLabel,
       formatCurrencyCents: money.formatCurrencyCents,
