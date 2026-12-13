@@ -1,15 +1,19 @@
 import type Stripe from "stripe";
+import type { CheckoutReservationTransition } from "./checkoutStockReservationAuthority.ts";
 
 type Session = Stripe.Checkout.Session;
+export type SweepSession = Pick<Session, "id" | "mode" | "livemode" | "status" | "payment_status" | "metadata">;
 
 // Both checkout routes bind the reservation before handing off to the buyer.
 // Validate the echo on both reads and expiry replies. Never take an action
 // based on an unrelated Session or an unknown payment state.
-export function matchesPaymentSession(
-  session: Session | null | undefined,
+export function matchesPaymentSession<T extends SweepSession>(
+  session: T | null | undefined,
   sessionId: string,
-): session is Session {
-  return !!session && session.id === sessionId && session.mode === "payment"
+): session is T {
+  return !!session && typeof sessionId === "string" && sessionId.length <= 255
+    && /^cs_[A-Za-z0-9_]+$/.test(sessionId)
+    && session.id === sessionId && session.mode === "payment"
     && typeof session.livemode === "boolean"
     && (!sessionId.startsWith("cs_live_") || session.livemode)
     && (!sessionId.startsWith("cs_test_") || !session.livemode);
@@ -25,6 +29,34 @@ export function matchesReservedSession(
     && session.metadata?.checkoutReservationId === reservationId;
 }
 
+export function clientSecretMatchesSession(
+  sessionId: string,
+  clientSecret: unknown,
+): clientSecret is string {
+  if (typeof clientSecret !== "string" || clientSecret.length > 1024)
+    return false;
+  const prefix = `${sessionId}_secret_`;
+  if (!clientSecret.startsWith(prefix)) return false;
+  const suffix = clientSecret.slice(prefix.length);
+  return (
+    suffix.length > 0 && /^(?:[A-Za-z0-9_]|%[0-9A-Fa-f]{2})+$/.test(suffix)
+  );
+}
+
+// Newly created checkouts always include these fields. Older sessions
+// inspected by the repair job can predate the payload hash.
+export function matchesCheckoutAttempt(
+  session: Session | null | undefined,
+  expected: { sessionId: string; reservationId: string; buyerId: string; payloadHash: string; lockKey: string },
+): session is Session {
+  return typeof expected.sessionId === "string" && expected.sessionId.length <= 255
+    && /^cs_(test_|live_)?[A-Za-z0-9]+$/.test(expected.sessionId)
+    && matchesReservedSession(session, expected.sessionId, expected.reservationId)
+    && session.metadata?.buyerId === expected.buyerId
+    && session.metadata.checkoutPayloadHash === expected.payloadHash
+    && session.metadata.checkoutLockKey === expected.lockKey;
+}
+
 export function checkoutStockReservationRepairAction(session: {
   status?: string | null;
   payment_status?: string | null;
@@ -35,4 +67,28 @@ export function checkoutStockReservationRepairAction(session: {
   if (session.status === "expired") return "restore";
   if (session.status === "open") return "expire_and_restore";
   return "skip_unrecognized";
+}
+
+// The caller checks scope on the listing result. Verify the same evidence
+// again before restoring, including any bindings present on older sessions.
+export function assertSweepSession(
+  listed: SweepSession,
+  current: SweepSession,
+  expectedStatus: "open" | "expired",
+) {
+  if (!matchesPaymentSession(current, listed.id) || current.livemode !== listed.livemode ||
+      !listed.metadata || !current.metadata ||
+      ["sellerId", "buyerId", "sellerStripeAccountId", "checkoutReservationId", "checkoutPayloadHash",
+        "checkoutLockKey", "listingId", "cartId"].some(key => listed.metadata?.[key] !== current.metadata?.[key])) {
+    throw new Error("Checkout session identity changed");
+  }
+  if (current.status !== expectedStatus || current.payment_status !== "unpaid") {
+    throw new Error("Checkout session state is unresolved");
+  }
+}
+
+export function assertSweepResolution(result: CheckoutReservationTransition["result"]) {
+  if (result !== "restored" && result !== "terminal" && result !== "completed") {
+    throw new Error("Checkout reservation is unresolved");
+  }
 }

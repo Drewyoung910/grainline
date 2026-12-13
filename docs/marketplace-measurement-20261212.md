@@ -187,6 +187,8 @@ The existing 15-minute repair job inspects at most 50 eligible reservations per 
 * `failed` counts technical issues, including unknown replies, provider failures and local processing errors. Operations reads `failed` and `manualReview`. Detail counts explain those values. A provider expiry can precede a local failure, and `skipped` can include deferrals. These fields are not mutually exclusive.
 * Keep exact issues in restricted operations. The job stores bounded counts in place of an array of reservation IDs and error codes. Do not sum runs to estimate unique exceptions, divide by repair attempts to claim a payment failure rate, or infer that a missing run had no problems. An unbound reservation does not establish the absence of a provider charge.
 
+Seller, buyer, listing and block cleanup count confirmed expirations with a resolved database transition. This includes existing orders and already terminal reservations. A failed scan can also contribute to `failed` without any matching checkout. Seller account closure counts only fresh stock restores in `restored`. Keep these [operational outcomes](analytics-review-20261212.md#december-13-checkout-creation-and-cleanup) out of the buyer abandonment and payment conversion denominators.
+
 A true reconciliation still needs a separately authorized provider inventory, matching by distinct payment and checkout identifiers in both directions, and review of late arrivals. Do not start refunds from a metric. See the [local verification](analytics-review-20261212.md#december-13-reservation-repair-and-cancellation).
 
 ## Finance reporting hold

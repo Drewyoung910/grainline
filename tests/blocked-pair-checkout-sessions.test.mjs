@@ -5,8 +5,8 @@ import { expireBlockedPairCheckoutSessions } from "../src/lib/blockedPairCheckou
 
 const nowSeconds = 2_000_000_000;
 const session = (id, buyerId, sellerId) => ({
-  id,
-  metadata: { buyerId, sellerId },
+  id, mode: "payment", livemode: false, payment_status: "unpaid", status: "open",
+  metadata: { buyerId, sellerId, checkoutReservationId: "reservation" },
 });
 
 test("blocked-pair expiry touches both pair directions and no unrelated checkout", async () => {
@@ -28,8 +28,11 @@ test("blocked-pair expiry touches both pair directions and no unrelated checkout
       calls.list.push(params);
       return { data: sessions, has_more: false };
     },
-    expire: async (id) => { calls.expire.push(id); },
-    restore: async (row, sellerId) => { calls.restore.push([row.id, sellerId]); },
+    expire: async (id) => {
+      calls.expire.push(id);
+      return { ...sessions.find(s => s.id === id), status: "expired" };
+    },
+    restore: async (row, sellerId) => { calls.restore.push([row.id, sellerId]); return "restored"; },
     report: (error, context) => { calls.report.push([error, context]); },
   });
 
@@ -66,8 +69,9 @@ test("blocked-pair expiry reports one provider failure and continues the other t
     }),
     expire: async (id) => {
       if (id === "cs_first") throw new Error("provider offline");
+      return { ...session(id, "user-b", "seller-a"), status: "expired" };
     },
-    restore: async (row) => { restored.push(row.id); },
+    restore: async (row) => { restored.push(row.id); return "restored"; },
     report: (error, context) => { reported.push([error.message, context]); },
   });
 
@@ -81,4 +85,42 @@ test("blocked-pair expiry reports one provider failure and continues the other t
     buyerId: "user-a",
     sellerId: "seller-b",
   });
+});
+
+test("a blocked checkout with missing local evidence is a restoration failure", async () => {
+  const listed = session("cs_test_example", "buyer", "seller");
+  const stages = [];
+  const result = await expireBlockedPairCheckoutSessions({
+    targets: [{ buyerId: "buyer", sellerId: "seller" }], nowSeconds,
+  }, {
+    list: async () => ({ data: [listed], has_more: false }),
+    expire: async () => ({ ...listed, status: "expired" }),
+    restore: async () => "absent",
+    report: (_, context) => stages.push(context.stage),
+  });
+  assert.deepEqual(stages, ["restore"]);
+  assert.deepEqual(result, { checked: 1, expired: 0, failed: 1 });
+});
+
+test("a block cannot restore stock based on stale list data", async () => {
+  const listed = session("cs_test_example", "buyer", "seller");
+  for (const change of [
+    { payment_status: "paid" }, { status: "open" }, { status: "complete" },
+    { metadata: { ...listed.metadata, buyerId: "other" } }, { metadata: null },
+    { metadata: { ...listed.metadata, checkoutReservationId: "other" } },
+  ]) {
+    const stages = [];
+    let restored = false;
+    const result = await expireBlockedPairCheckoutSessions({
+      targets: [{ buyerId: "buyer", sellerId: "seller" }], nowSeconds,
+    }, {
+      list: async () => ({ data: [listed], has_more: false }),
+      expire: async () => ({ ...listed, status: "expired", ...change }),
+      restore: async () => { restored = true; },
+      report: (_, context) => stages.push(context.stage),
+    });
+    assert.equal(restored, false);
+    assert.deepEqual(stages, ["expire"]);
+    assert.deepEqual(result, { checked: 1, expired: 0, failed: 1 });
+  }
 });

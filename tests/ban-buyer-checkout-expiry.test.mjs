@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as policy from "../src/lib/checkoutStockReservationRepairState.ts";
 
 function compile(path) {
   return ts.transpileModule(readFileSync(path, "utf8"), {
@@ -27,6 +28,7 @@ function sessionSweep(pages, { expireFails = [], restoreFails = false } = {}) {
   const calls = { expired: [], restored: [], reported: [] };
   const remaining = [...pages];
   const exports = load("src/lib/checkoutSessionExpiry.ts", {
+    "@/lib/checkoutStockReservationRepairState": policy,
     "@sentry/nextjs": { captureException: (error, context) => calls.reported.push(context.tags.source) },
     "@/lib/stripe": {
       stripe: {
@@ -36,6 +38,7 @@ function sessionSweep(pages, { expireFails = [], restoreFails = false } = {}) {
             expire: async (id) => {
               if (expireFails.includes(id)) throw new Error("stripe down");
               calls.expired.push(id);
+              return { ...pages.flatMap(p => p.data).find(s => s.id === id), status: "expired" };
             },
           },
         },
@@ -45,13 +48,17 @@ function sessionSweep(pages, { expireFails = [], restoreFails = false } = {}) {
       restoreBuyerExpiredCheckoutStockOnce: async ({ buyerId, sessionId }) => {
         if (restoreFails) throw new Error("db down");
         calls.restored.push([buyerId, sessionId]);
+        return "restored";
       },
     },
   });
   return { calls, sweep: exports.expireOpenCheckoutSessionsForBuyer };
 }
 
-const session = (id, buyerId) => ({ id, metadata: { buyerId, sellerId: "seller" } });
+const session = (id, buyerId) => ({
+  id, metadata: { buyerId, sellerId: "seller", checkoutReservationId: "reservation" },
+  mode: "payment", livemode: false, payment_status: "unpaid", status: "open",
+});
 
 test("a banned buyer's open checkouts close and give their stock back, nobody else's", async () => {
   const { calls, sweep } = sessionSweep([
@@ -75,12 +82,18 @@ test("one failure is reported and does not stop the rest of the sweep", async ()
   assert.deepEqual(calls.reported, ["ban_user_buyer_checkout_session_expire"]);
 });
 
-test("banning an account sweeps its checkouts as a buyer, even with no shop", async () => {
+async function runBan({ shop = null, failed = 0 } = {}) {
   const swept = [];
+  const actions = [];
+  let revoked = 0;
+  let sellerSweeps = 0;
   const exports = load("src/lib/ban.ts", {
     "./checkoutSessionExpiry": {
       expireOpenCheckoutSessionsForBuyer: async (input) => swept.push(input),
-      expireOpenCheckoutSessionsForSeller: async () => ({ checked: 0, expired: 0, failed: 0 }),
+      expireOpenCheckoutSessionsForSeller: async () => {
+        sellerSweeps++;
+        return { checked: 1, expired: 1 - failed, failed };
+      },
     },
     "./userStaffAccess": {
       userStaffBanTarget: async () => ({ banned: false, deletedAt: null, role: "USER", clerkId: "clerk" }),
@@ -88,8 +101,8 @@ test("banning an account sweeps its checkouts as a buyer, even with no shop", as
       userStaffBanApply: async () => ({ clerkId: "clerk" }),
     },
     "./sellerStaffPrivateAccess": {
-      sellerStaffOrderabilityState: async () => null,
-      transitionSellerStaffOrderability: async () => null,
+      sellerStaffOrderabilityState: async () => shop,
+      transitionSellerStaffOrderability: async () => shop,
     },
     "./orderBanReviewAuthority": {
       mintBanReviewCapability: async () => "review",
@@ -97,7 +110,7 @@ test("banning an account sweeps its checkouts as a buyer, even with no shop", as
     },
     "./adminAuditLogAccess": {
       appendAdminAuditLog: async () => ({ id: "audit" }),
-      appendAdminAuditLogForActor: async () => ({ id: "audit-sync" }),
+      appendAdminAuditLogForActor: async entry => actions.push(entry.action),
     },
     "./dbUserContext": {
       withDbUserContext: (_id, callback) => callback({
@@ -106,29 +119,49 @@ test("banning an account sweeps its checkouts as a buyer, even with no shop", as
       }),
     },
     "./banAuditMetadata": { buildBanAuditMetadata: () => ({}) },
-    "./clerkUserLifecycle": { banClerkUserAndRevokeSessions: async () => ({ revokedSessionCount: 1 }) },
+    "./clerkUserLifecycle": { banClerkUserAndRevokeSessions: async () => ({ revokedSessionCount: ++revoked }) },
     "./db": { prisma: { adminAuditLog: { create: async () => ({ id: "log" }) } } },
   });
   await exports.banUser({ userId: "buyer", adminId: "admin", reason: "reason" });
+  return { swept, actions, revoked, sellerSweeps };
+}
+
+test("banning an account sweeps its checkouts as a buyer, even with no shop", async () => {
+  const { swept, sellerSweeps } = await runBan();
+  assert.equal(sellerSweeps, 0);
   assert.equal(swept.length, 1);
   assert.equal(swept[0].buyerId, "buyer");
 });
 
+test("a failed seller sweep keeps ban repair eligible and never interrupts buyer cleanup or sign-out", async () => {
+  const shop = { id: "seller", stripeAccountId: "acct", chargesEnabled: true, vacationMode: false };
+  for (const failed of [0, 1]) {
+    const { swept, actions, revoked, sellerSweeps } = await runBan({ shop, failed });
+    assert.equal(sellerSweeps, 1);
+    assert.equal(swept.length, 1);
+    assert.equal(revoked, 1);
+    assert.equal(actions.includes("BAN_USER_CHECKOUT_SESSIONS_EXPIRED"), failed === 0);
+    assert.ok(actions.includes("BAN_USER_CLERK_SYNC"));
+  }
+});
+
 test("hiding a listing finds its checkout even past the first page of line items", async () => {
   const expired = [];
+  const cart = { ...session("cs_cart", "buyer"), metadata: { cartId: "cart" } };
   const lines = Array.from({ length: 30 }, (_, index) => ({
     price: { product: { metadata: { listingId: `listing_${index}` } } },
   }));
   const exports = load("src/lib/checkoutSessionExpiry.ts", {
+    "@/lib/checkoutStockReservationRepairState": policy,
     "@/lib/stripe": {
       stripe: {
         checkout: {
           sessions: {
-            list: async () => ({ data: [{ id: "cs_cart", metadata: { cartId: "cart" } }], has_more: false }),
+            list: async () => ({ data: [cart], has_more: false }),
             // What Stripe does: a retrieve expands only the first 10 lines.
             retrieve: async () => ({ line_items: { data: lines.slice(0, 10) } }),
             listLineItems: async () => ({ data: lines }),
-            expire: async (id) => expired.push(id),
+            expire: async (id) => { expired.push(id); return { ...cart, status: "expired" }; },
           },
         },
       },
@@ -136,7 +169,7 @@ test("hiding a listing finds its checkout even past the first page of line items
     "@/lib/checkoutSessionExpiryState": {
       checkoutSessionMetadataReferencesListing: () => false,
     },
-    "@/lib/checkoutStockRestore": { restoreSellerExpiredCheckoutStockOnce: async () => {} },
+    "@/lib/checkoutStockRestore": { restoreSellerExpiredCheckoutStockOnce: async () => "restored" },
   });
   const result = await exports.expireOpenCheckoutSessionsForListing({
     listingId: "listing_25",

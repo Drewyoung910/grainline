@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/nextjs";
 import type Stripe from "stripe";
+import { assertSweepResolution, assertSweepSession } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import {
   restoreBuyerExpiredCheckoutStockOnce,
@@ -68,220 +69,125 @@ export async function expireOpenCheckoutSessionsForBlockedPair(input: {
   });
 }
 
+type Sweep = {
+  source: string;
+  lookbackSeconds?: number;
+} & (
+  | { kind: "buyer"; buyerId: string }
+  | { kind: "seller"; sellerId: string }
+  | { kind: "listing"; sellerId: string; listingId: string }
+);
+
 async function checkoutSessionBelongsToListing(session: Stripe.Checkout.Session, listingId: string) {
   if (checkoutSessionMetadataReferencesListing(session.metadata, listingId)) return true;
 
-  try {
-    // A retrieve expands only the first 10 lines, and a cart can hold 50 pieces.
-    const lineItems = await stripe.checkout.sessions.listLineItems(session.id, {
-      limit: 100,
-      expand: ["data.price.product"],
-    });
-    return lineItems.data.some((lineItem) => {
-      const product = typeof lineItem.price?.product === "object" ? lineItem.price.product : null;
-      return (product as Stripe.Product | null)?.metadata?.listingId === listingId;
-    });
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: "listing_checkout_session_line_items_retrieve" },
-      extra: { listingId, stripeSessionId: session.id },
-    });
-    return false;
-  }
-}
-
-async function restoreExpiredCheckoutSessionStock(
-  session: Stripe.Checkout.Session,
-  sellerProfileId: string,
-  source: string,
-  extra: Record<string, string | null | undefined>,
-) {
-  await restoreSellerExpiredCheckoutStockOnce({
-    sellerProfileId,
-    sessionId: session.id,
-    metadata: session.metadata ?? {},
-  }).catch((error) => {
-    Sentry.captureException(error, {
-      tags: { source: `${source}_checkout_session_restore` },
-      extra: { ...extra, stripeSessionId: session.id },
-    });
+  // A retrieve expands only the first 10 lines, and a cart can hold 50 pieces.
+  const lineItems = await stripe.checkout.sessions.listLineItems(session.id, {
+    limit: 100,
+    expand: ["data.price.product"],
+  });
+  return lineItems.data.some((lineItem) => {
+    const product = typeof lineItem.price?.product === "object" ? lineItem.price.product : null;
+    return (product as Stripe.Product | null)?.metadata?.listingId === listingId;
   });
 }
 
-export async function expireOpenCheckoutSessionsForSeller({
-  sellerId,
-  stripeAccountId,
-  source,
-  lookbackSeconds = 2 * 60 * 60,
-}: {
+async function sweepOpenSessions(input: Sweep): Promise<ExpireOpenCheckoutSessionsResult> {
+  const createdAfter = Math.floor(Date.now() / 1000) - (input.lookbackSeconds ?? 2 * 60 * 60);
+  const result = { checked: 0, expired: 0, failed: 0 };
+  const source = input.kind === "buyer" ? `${input.source}_buyer` : input.source;
+  const seen = new Set<string>();
+  let startingAfter: string | undefined;
+  try {
+    for (let page = 0; page < 10; page++) {
+      const sessions = await stripe.checkout.sessions.list({
+        created: { gte: createdAfter },
+        limit: 100,
+        status: "open",
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      });
+      if (!Array.isArray(sessions.data) || sessions.data.length > 100 ||
+          typeof sessions.has_more !== "boolean" || (sessions.has_more && !sessions.data.length)) {
+        throw new Error("Incomplete checkout session page");
+      }
+      for (const session of sessions.data) {
+        if (!/^cs_[A-Za-z0-9_]{1,252}$/.test(session.id) || seen.has(session.id)) {
+          throw new Error("Checkout session pagination did not advance");
+        }
+        seen.add(session.id);
+        if (input.kind === "buyer") {
+          if (session.metadata?.buyerId !== input.buyerId) continue;
+        } else {
+          // Older carts can identify a listing by its line items alone.
+          const seller = session.metadata?.sellerId;
+          if (seller ? seller !== input.sellerId : input.kind !== "listing") continue;
+          if (input.kind === "listing") {
+            try {
+              if (!await checkoutSessionBelongsToListing(session, input.listingId)) continue;
+            } catch (error) {
+              result.failed++;
+              Sentry.captureException(error, { tags: { source: "listing_checkout_session_line_items_retrieve" } });
+              continue;
+            }
+          }
+        }
+
+        result.checked++;
+        let expired: Stripe.Checkout.Session;
+        try {
+          assertSweepSession(session, session, "open");
+          expired = await stripe.checkout.sessions.expire(session.id);
+          assertSweepSession(session, expired, "expired");
+        } catch (error) {
+          result.failed++;
+          Sentry.captureException(error, { tags: { source: `${source}_checkout_session_expire` } });
+          continue;
+        }
+        try {
+          const evidence = { sessionId: expired.id, metadata: expired.metadata ?? {} };
+          const transition = input.kind === "buyer"
+            ? await restoreBuyerExpiredCheckoutStockOnce({ buyerId: input.buyerId, ...evidence })
+            : await restoreSellerExpiredCheckoutStockOnce({ sellerProfileId: input.sellerId, ...evidence });
+          assertSweepResolution(transition);
+          result.expired++;
+        } catch (error) {
+          result.failed++;
+          Sentry.captureException(error, { tags: { source: `${source}_checkout_session_restore` } });
+        }
+      }
+      if (!sessions.has_more) return result;
+      startingAfter = sessions.data.at(-1)?.id;
+    }
+    throw new Error("Checkout session page budget exhausted");
+  } catch (error) {
+    result.failed++;
+    Sentry.captureException(error, { tags: { source: `${source}_checkout_session_list` } });
+    return result;
+  }
+}
+
+export function expireOpenCheckoutSessionsForSeller(input: {
   sellerId: string;
   stripeAccountId?: string | null;
   source: string;
   lookbackSeconds?: number;
-}): Promise<ExpireOpenCheckoutSessionsResult> {
-  let startingAfter: string | undefined;
-  let pages = 0;
-  const createdAfter = Math.floor(Date.now() / 1000) - lookbackSeconds;
-  const result: ExpireOpenCheckoutSessionsResult = { checked: 0, expired: 0, failed: 0 };
-
-  do {
-    let sessions: Stripe.ApiList<Stripe.Checkout.Session>;
-    try {
-      sessions = await stripe.checkout.sessions.list({
-        created: { gte: createdAfter },
-        limit: 100,
-        status: "open",
-        ...(startingAfter ? { starting_after: startingAfter } : {}),
-      });
-    } catch (error) {
-      Sentry.captureException(error, {
-        tags: { source: `${source}_checkout_session_list` },
-        extra: { sellerId, stripeAccountId },
-      });
-      return result;
-    }
-
-    for (const session of sessions.data) {
-      if (session.metadata?.sellerId !== sellerId) continue;
-      result.checked += 1;
-      try {
-        await stripe.checkout.sessions.expire(session.id);
-        await restoreExpiredCheckoutSessionStock(session, sellerId, source, { sellerId, stripeAccountId });
-        result.expired += 1;
-      } catch (error) {
-        result.failed += 1;
-        Sentry.captureException(error, {
-          tags: { source: `${source}_checkout_session_expire` },
-          extra: { sellerId, stripeAccountId, stripeSessionId: session.id },
-        });
-      }
-    }
-
-    pages += 1;
-    startingAfter = sessions.has_more ? sessions.data.at(-1)?.id : undefined;
-  } while (startingAfter && pages < 10);
-
-  return result;
+}) {
+  return sweepOpenSessions({ ...input, kind: "seller" });
 }
 
-// A banned buyer's open checkouts would otherwise keep stock off sale and could
-// still be paid, which only ends in an automatic refund.
-export async function expireOpenCheckoutSessionsForBuyer({
-  buyerId,
-  source,
-  lookbackSeconds = 2 * 60 * 60,
-}: {
+export function expireOpenCheckoutSessionsForBuyer(input: {
   buyerId: string;
   source: string;
   lookbackSeconds?: number;
-}): Promise<ExpireOpenCheckoutSessionsResult> {
-  let startingAfter: string | undefined;
-  let pages = 0;
-  const createdAfter = Math.floor(Date.now() / 1000) - lookbackSeconds;
-  const result: ExpireOpenCheckoutSessionsResult = { checked: 0, expired: 0, failed: 0 };
-
-  do {
-    let sessions: Stripe.ApiList<Stripe.Checkout.Session>;
-    try {
-      sessions = await stripe.checkout.sessions.list({
-        created: { gte: createdAfter },
-        limit: 100,
-        status: "open",
-        ...(startingAfter ? { starting_after: startingAfter } : {}),
-      });
-    } catch (error) {
-      Sentry.captureException(error, {
-        tags: { source: `${source}_buyer_checkout_session_list` },
-        extra: { buyerId },
-      });
-      return result;
-    }
-
-    for (const session of sessions.data) {
-      if (session.metadata?.buyerId !== buyerId) continue;
-      result.checked += 1;
-      try {
-        await stripe.checkout.sessions.expire(session.id);
-        await restoreBuyerExpiredCheckoutStockOnce({
-          buyerId,
-          sessionId: session.id,
-          metadata: session.metadata ?? {},
-        }).catch((error) => {
-          Sentry.captureException(error, {
-            tags: { source: `${source}_buyer_checkout_session_restore` },
-            extra: { buyerId, stripeSessionId: session.id },
-          });
-        });
-        result.expired += 1;
-      } catch (error) {
-        result.failed += 1;
-        Sentry.captureException(error, {
-          tags: { source: `${source}_buyer_checkout_session_expire` },
-          extra: { buyerId, stripeSessionId: session.id },
-        });
-      }
-    }
-
-    pages += 1;
-    startingAfter = sessions.has_more ? sessions.data.at(-1)?.id : undefined;
-  } while (startingAfter && pages < 10);
-
-  return result;
+}) {
+  return sweepOpenSessions({ ...input, kind: "buyer" });
 }
 
-export async function expireOpenCheckoutSessionsForListing({
-  listingId,
-  sellerId,
-  source,
-  lookbackSeconds = 2 * 60 * 60,
-}: {
+export function expireOpenCheckoutSessionsForListing(input: {
   listingId: string;
   sellerId: string;
   source: string;
   lookbackSeconds?: number;
-}): Promise<ExpireOpenCheckoutSessionsResult> {
-  let startingAfter: string | undefined;
-  let pages = 0;
-  const createdAfter = Math.floor(Date.now() / 1000) - lookbackSeconds;
-  const result: ExpireOpenCheckoutSessionsResult = { checked: 0, expired: 0, failed: 0 };
-
-  do {
-    let sessions: Stripe.ApiList<Stripe.Checkout.Session>;
-    try {
-      sessions = await stripe.checkout.sessions.list({
-        created: { gte: createdAfter },
-        limit: 100,
-        status: "open",
-        ...(startingAfter ? { starting_after: startingAfter } : {}),
-      });
-    } catch (error) {
-      Sentry.captureException(error, {
-        tags: { source: `${source}_checkout_session_list` },
-        extra: { listingId, sellerId },
-      });
-      return result;
-    }
-
-    for (const session of sessions.data) {
-      if (session.metadata?.sellerId && session.metadata.sellerId !== sellerId) continue;
-      if (!(await checkoutSessionBelongsToListing(session, listingId))) continue;
-      result.checked += 1;
-      try {
-        await stripe.checkout.sessions.expire(session.id);
-        await restoreExpiredCheckoutSessionStock(session, sellerId, source, { listingId, sellerId });
-        result.expired += 1;
-      } catch (error) {
-        result.failed += 1;
-        Sentry.captureException(error, {
-          tags: { source: `${source}_checkout_session_expire` },
-          extra: { listingId, sellerId, stripeSessionId: session.id },
-        });
-      }
-    }
-
-    pages += 1;
-    startingAfter = sessions.has_more ? sessions.data.at(-1)?.id : undefined;
-  } while (startingAfter && pages < 10);
-
-  return result;
+}) {
+  return sweepOpenSessions({ ...input, kind: "listing" });
 }

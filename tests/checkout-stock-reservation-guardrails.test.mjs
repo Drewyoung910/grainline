@@ -75,7 +75,7 @@ describe("durable checkout stock reservation guardrails", () => {
       assert.match(route, create);
       assert.match(route, /checkoutStockReservationMetadata\(checkoutReservationId/);
       assert.match(route, /bindCheckoutStockReservationSession\(\{/);
-      assert.match(route, /abortCheckoutStockReservation\(\{[\s\S]*buyerId:[\s\S]*payloadHash:/);
+      assert.match(route, /recoverFailedCheckoutCreation\(\{[\s\S]*buyerId:[\s\S]*payloadHash:/);
       assert.doesNotMatch(route, /(?:prisma|tx)\.checkoutStockReservation\./);
       assert.doesNotMatch(route, /SET "stockQuantity" = "stockQuantity" \+ \$\{reserved/);
     }
@@ -148,56 +148,19 @@ describe("durable checkout stock reservation guardrails", () => {
       "src/app/api/cart/checkout-seller/route.ts",
     ]) {
       const route = source(routePath);
-      const outerCatch = route.slice(route.lastIndexOf("} catch (err: unknown)"));
-      const expireIndex = outerCatch.indexOf("stripe.checkout.sessions.expire(createdCheckoutSessionId)");
-      const safetyDecisionIndex = outerCatch.indexOf("const reservationCanBeRestored");
-      const buyerRestoreIndex = outerCatch.indexOf("restoreBuyerExpiredCheckoutStockOnce({");
-
-      assert.match(route, /createdCheckoutSessionId = session\.id/);
       assert.match(route, /checkoutSessionCreateAttempted = true/);
-      assert.match(route, /checkoutReservationSessionBound = true/);
       assert.match(route, /checkoutPayloadHash: payloadHash/);
-      assert.match(
-        route,
-        /idempotencyKey: checkoutSessionCreateIdempotencyKey\(checkoutLockOwnerTokenValue\)/,
-      );
-      assert.notEqual(expireIndex, -1, `${routePath} must expire a created session in the outer catch`);
-      assert.ok(expireIndex < safetyDecisionIndex, `${routePath} must attempt expiry before restoration`);
-      assert.ok(safetyDecisionIndex < buyerRestoreIndex, `${routePath} must decide safety before bound restore`);
-      assert.match(
-        outerCatch,
-        /reservationCanBeRestored &&\s*checkoutReservationSessionBound &&\s*createdCheckoutSessionId &&\s*checkoutBuyerId[\s\S]*restoreBuyerExpiredCheckoutStockOnce/,
-      );
-      assert.match(
-        outerCatch,
-        /else if \([\s\S]*reservationCanBeRestored[\s\S]*abortCheckoutStockReservation/,
-      );
-      assert.match(
-        outerCatch,
-        /if \(checkoutLockAcquired && reservationCanBeRestored && databaseReservationReleased\)/,
-      );
-      assert.match(
-        outerCatch,
-        /const reservationCanBeRestored = !checkoutSessionCreateAttempted \|\| createdCheckoutSessionExpired/,
-      );
-      assert.match(
-        outerCatch,
-        /checkout_outer_error_reservation_retained[\s\S]*checkoutSessionCreateAttempted/,
-      );
-      assert.doesNotMatch(
-        outerCatch,
-        /const reservationCanBeRestored = !createdCheckoutSessionId \|\| createdCheckoutSessionExpired/,
-      );
-      assert.doesNotMatch(route, /releaseCheckoutLock\(checkoutLockKeyValue\s*\)/);
-      assert.match(
-        outerCatch,
-        /releaseCheckoutLock\(checkoutLockKeyValue, createdCheckoutSessionId\)/,
-      );
-      assert.match(
-        outerCatch,
-        /releasePreparingCheckoutLock\(checkoutLockKeyValue, checkoutLockOwnerToken\)/,
-      );
+      assert.match(route, /idempotencyKey: checkoutSessionCreateIdempotencyKey\(checkoutLockOwnerTokenValue\)/);
+      assert.match(route, /matchesCheckoutAttempt\(session,[\s\S]*checkoutReservationSessionBound = await bindCheckoutStockReservationSession\(/);
+      assert.match(route, /await recoverFailedCheckoutCreation\(\{[\s\S]*createAttempted: checkoutSessionCreateAttempted,[\s\S]*bound: checkoutReservationSessionBound/);
+      assert.doesNotMatch(route, /stripe\.checkout\.sessions\.expire\(|\breleaseCheckoutLock\(/);
     }
+    const restore = source("src/lib/checkoutStockRestore.ts");
+    const recovery = restore.slice(restore.indexOf("export async function recoverFailedCheckoutCreation("),
+      restore.indexOf("export async function restoreSellerExpiredCheckoutStockOnce("));
+    assert.match(recovery, /stripe\.checkout\.sessions\.expire\(created\.sessionId\)[\s\S]*matchesCheckoutAttempt\(reply,[\s\S]*checkoutStockReservationRepairAction\(reply\) === "restore"/);
+    assert.match(recovery, /if \(!confirmed\)[\s\S]*return;[\s\S]*if \(input\.bound\)[\s\S]*restoreBuyerExpiredCheckoutStockOnce\([\s\S]*else \{[\s\S]*abortCheckoutStockReservation\(/);
+    assert.match(recovery, /await releasePreparingCheckoutLock\(lockKey, ownerToken\)/);
   });
 
   it("threads cart checkout group ids through metadata and database-derived creation", () => {

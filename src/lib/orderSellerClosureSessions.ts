@@ -1,11 +1,10 @@
+import type { CheckoutReservationTransition } from "./checkoutStockReservationAuthority.ts";
+import { assertSweepResolution, assertSweepSession, type SweepSession } from "./checkoutStockReservationRepairState.ts";
+
 // Provider orchestration only. Account identity is written by our checkout
 // routes from the same destination used for payment_intent_data, never a
 // buyer-supplied field. Existing database operations still own stock changes.
-export type ClosureCheckoutSession = {
-  id: string;
-  status: "open" | "complete" | "expired" | null;
-  metadata: Record<string, string> | null;
-};
+export type ClosureCheckoutSession = SweepSession;
 
 type ClosureSessionDependencies<T extends ClosureCheckoutSession> = {
   list: (params: {
@@ -15,7 +14,7 @@ type ClosureSessionDependencies<T extends ClosureCheckoutSession> = {
   }) => Promise<{ data: T[]; has_more: boolean }>;
   expire: (id: string) => Promise<T>;
   retrieve: (id: string) => Promise<T>;
-  restore: (session: T) => Promise<void>;
+  restore: (session: T) => Promise<CheckoutReservationTransition["result"]>;
 };
 
 export async function expireClosedSellerAccountSessions<T extends ClosureCheckoutSession>(
@@ -61,6 +60,7 @@ export async function expireClosedSellerAccountSessions<T extends ClosureCheckou
       result.checked += 1;
       let current = listed;
       if (current.status === "open") {
+        assertSweepSession(listed, current, "open");
         try {
           current = await deps.expire(listed.id);
         } catch (error) {
@@ -76,11 +76,10 @@ export async function expireClosedSellerAccountSessions<T extends ClosureCheckou
         if (current.status === "complete") continue;
         if (current.status === "expired") result.expired += 1;
       }
-      if (current.status !== "expired") {
-        throw new Error("Seller closure session state is unresolved");
-      }
-      await deps.restore(current);
-      result.restored += 1;
+      assertSweepSession(listed, current, "expired");
+      const transition = await deps.restore(current);
+      assertSweepResolution(transition);
+      if (transition === "restored") result.restored += 1;
     }
     if (!sessions.has_more) return result;
     if (sessions.data.length === 0) {

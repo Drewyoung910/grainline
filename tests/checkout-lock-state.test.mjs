@@ -114,11 +114,11 @@ describe("checkout lock state guards", () => {
       const route = source(path);
       assert.match(route, /releasePreparingCheckoutLock/);
       assert.doesNotMatch(route, /releaseCheckoutLock\(checkoutLockKeyValue\s*\)/);
-      const captureStart = route.indexOf('Sentry.captureMessage("Checkout lock ready transition rejected"');
+      const captureStart = route.indexOf("const lockContext =");
       assert.notEqual(captureStart, -1);
       const captureBlock = route.slice(
         captureStart,
-        route.indexOf("});", captureStart),
+        route.indexOf("};", captureStart),
       );
 
       assert.match(
@@ -140,22 +140,10 @@ describe("checkout lock state guards", () => {
       "src/app/api/cart/checkout-seller/route.ts",
     ]) {
       const route = source(path);
-      const catchStart = route.indexOf("} catch (lockErr) {");
-      assert.notEqual(catchStart, -1);
-      const catchEnd = route.indexOf("\n    }\n\n    return privateJson({ clientSecret", catchStart);
-      assert.notEqual(catchEnd, -1);
-      const catchBlock = route.slice(catchStart, catchEnd);
-
-      assert.match(catchBlock, /stripe\.checkout\.sessions\.expire\(session\.id\)/);
-      assert.match(catchBlock, /restoreBuyerExpiredCheckoutStockOnce\(\{/);
-      assert.match(catchBlock, /buyerId: me\.id/);
-      assert.match(catchBlock, /await releaseCheckoutLock\(checkoutLockKeyValue, session\.id\);/);
-      assert.match(
-        catchBlock,
-        /await releasePreparingCheckoutLock\(checkoutLockKeyValue, checkoutLockOwnerTokenValue\);/,
-      );
-      assert.match(catchBlock, /status: HTTP_STATUS\.CONFLICT/);
-      assert.doesNotMatch(catchBlock, /return privateJson\(\{ clientSecret: session\.client_secret, sessionId: session\.id \}\)/);
+      assert.match(route, /if \(ready\) return privateJson\(\{ clientSecret: session\.client_secret, sessionId: session\.id \}\)/);
+      const failure = route.slice(route.indexOf("} catch (lockErr) {"));
+      assert.match(failure, /checkoutConflict = true;[\s\S]*await recoverFailedCheckoutCreation\(\{[\s\S]*status: HTTP_STATUS\.CONFLICT/);
+      assert.doesNotMatch(failure, /clientSecret:/);
     }
     assert.match(stockRestore, /if \(transition\.checkoutLockKey\) \{\s*await releaseCheckoutLock\(transition\.checkoutLockKey, sessionId\);/s);
   });

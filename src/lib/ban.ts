@@ -413,6 +413,8 @@ export async function banUser({ userId, adminId, reason }: {
         ...clerkSync.sellerCheckoutExpiry,
         source: 'ban_user',
       })
+      // A completion record suppresses subsequent retries for this ban.
+      if (expiryResult.failed > 0) throw new Error("Seller checkout cleanup incomplete")
       await logClerkSyncResult({
         adminId,
         action: 'BAN_USER_CHECKOUT_SESSIONS_EXPIRED',

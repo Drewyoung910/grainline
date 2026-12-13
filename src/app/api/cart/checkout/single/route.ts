@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { clientSecretMatchesSession, matchesCheckoutAttempt } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
@@ -14,17 +15,15 @@ import {
   checkoutSessionCreateIdempotencyKey,
   getCheckoutLock,
   markCheckoutLockReady,
-  releaseCheckoutLock,
   releasePreparingCheckoutLock,
   stripeRefusedCheckoutSessionCreate,
   singleCheckoutLockKey,
 } from "@/lib/checkoutSessionLock";
 import {
   checkoutStockReservationMetadata,
-  restoreBuyerExpiredCheckoutStockOnce,
+  recoverFailedCheckoutCreation,
 } from "@/lib/checkoutStockRestore";
 import {
-  abortCheckoutStockReservation,
   bindCheckoutStockReservationSession,
   createSnapshotSingleCheckoutStockReservation,
   isCheckoutReservationSourceChangedDatabaseError,
@@ -115,8 +114,8 @@ export async function POST(req: Request) {
   let checkoutLockKeyValue: string | null = null;
   let checkoutLockAcquired = false;
   let checkoutLockOwnerToken: string | null = null;
-  let createdCheckoutSessionId: string | null = null;
-  let createdCheckoutSessionExpired = false;
+  let created: { sessionId: string; livemode: boolean } | null = null;
+  let checkoutConflict = false;
   let checkoutSessionCreateAttempted = false;
   let checkoutBuyerId: string | null = null;
   let checkoutPayloadHashValue: string | null = null;
@@ -689,125 +688,52 @@ export async function POST(req: Request) {
       if (stripeRefusedCheckoutSessionCreate(createError)) checkoutSessionCreateAttempted = false;
       throw createError;
     });
-    createdCheckoutSessionId = session.id;
-
-    if (checkoutReservationId) {
-      const reservationSessionRecorded = await bindCheckoutStockReservationSession({
-        reservationId: checkoutReservationId,
-        buyerId: me.id,
-        payloadHash,
-        sessionId: session.id,
-      });
-      if (!reservationSessionRecorded) {
-        Sentry.captureMessage("Checkout stock reservation session transition rejected", {
-          level: "warning",
-          tags: { source: "checkout_stock_reservation_session", route: "single_checkout" },
-          extra: { checkoutReservationId, stripeSessionId: session.id },
-        });
-        let staleSessionExpired = false;
-        await stripe.checkout.sessions.expire(session.id).then(() => {
-          staleSessionExpired = true;
-          createdCheckoutSessionExpired = true;
-        }).catch((error) => {
-          Sentry.captureException(error, { tags: { source: "checkout_stock_reservation_expire_stale" } });
-        });
-        if (staleSessionExpired) {
-          const abortResult = await abortCheckoutStockReservation({
-            reservationId: checkoutReservationId,
-            buyerId: me.id,
-            payloadHash,
-          }).catch((error) => {
-            Sentry.captureException(error, { tags: { source: "checkout_stock_reservation_restore_stale" } });
-            return null;
-          });
-          if (abortResult && abortResult.result !== "retained") {
-            await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerTokenValue);
-          }
-        }
-        return privateJson(
-          { error: "Checkout state changed. Please try again." },
-          { status: HTTP_STATUS.CONFLICT },
-        );
-      }
-      checkoutReservationSessionBound = true;
+    // Never hand out or attempt to expire an unrelated session.
+    if (!matchesCheckoutAttempt(session, {
+      sessionId: session.id, reservationId: checkoutReservationId, buyerId: me.id,
+      payloadHash, lockKey: checkoutLockKeyValue,
+    }) || session.ui_mode !== "embedded" || session.status !== "open" || session.payment_status !== "unpaid") {
+      throw new Error("Checkout session did not match the reservation");
+    }
+    created = { sessionId: session.id, livemode: session.livemode };
+    if (!clientSecretMatchesSession(session.id, session.client_secret)) {
+      throw new Error("Checkout session client secret is missing or mismatched");
     }
 
-    try {
-      const lockMarkedReady = await markCheckoutLockReady(
-        checkoutLockKeyValue,
-        payloadHash,
-        checkoutLockOwnerTokenValue,
-        session.id,
-        session.client_secret,
-      );
-      if (!lockMarkedReady) {
-        Sentry.captureMessage("Checkout lock ready transition rejected", {
-          level: "warning",
-          tags: { source: "checkout_lock_ready", route: "single_checkout" },
-          extra: {
-            checkoutLockKeyHash: hashIdentifierForTelemetry(checkoutLockKeyValue),
-            stripeSessionId: session.id,
-          },
-        });
-        let staleSessionExpired = false;
-        await stripe.checkout.sessions.expire(session.id).then(() => {
-          staleSessionExpired = true;
-          createdCheckoutSessionExpired = true;
-        }).catch((error) => {
-          Sentry.captureException(error, { tags: { source: "checkout_lock_expire_stale" } });
-        });
-        if (staleSessionExpired) {
-          if (checkoutReservationId) {
-            await restoreBuyerExpiredCheckoutStockOnce({
-              buyerId: me.id,
-              sessionId: session.id,
-              metadata: checkoutMetadata,
-            });
-          }
-          await releaseCheckoutLock(checkoutLockKeyValue, session.id);
-          await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerTokenValue);
-        }
-        return privateJson(
-          { error: "Checkout state changed. Please try again." },
-          { status: HTTP_STATUS.CONFLICT },
-        );
-      }
-    } catch (lockErr) {
-      Sentry.captureException(lockErr, {
+    checkoutReservationSessionBound = await bindCheckoutStockReservationSession({
+      reservationId: checkoutReservationId,
+      buyerId: me.id,
+      payloadHash,
+      sessionId: session.id,
+    });
+    if (!checkoutReservationSessionBound) {
+      Sentry.captureMessage("Checkout stock reservation session transition rejected", {
+        level: "warning",
+        tags: { source: "checkout_stock_reservation_session", route: "single_checkout" },
+      });
+    } else {
+      const lockContext = {
         tags: { source: "checkout_lock_ready", route: "single_checkout" },
-        extra: {
-          checkoutLockKeyHash: hashIdentifierForTelemetry(checkoutLockKeyValue),
-          stripeSessionId: session.id,
-        },
-      });
-      let staleSessionExpired = false;
-      await stripe.checkout.sessions.expire(session.id).then(() => {
-        staleSessionExpired = true;
-        createdCheckoutSessionExpired = true;
-      }).catch((error) => {
-        Sentry.captureException(error, { tags: { source: "checkout_lock_expire_stale" } });
-      });
-      if (staleSessionExpired) {
-        if (checkoutReservationId) {
-          await restoreBuyerExpiredCheckoutStockOnce({
-            buyerId: me.id,
-            sessionId: session.id,
-            metadata: checkoutMetadata,
-          });
-        }
-        await releaseCheckoutLock(checkoutLockKeyValue, session.id);
-        await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerTokenValue);
+        extra: { checkoutLockKeyHash: hashIdentifierForTelemetry(checkoutLockKeyValue) },
+      };
+      try {
+        const ready = await markCheckoutLockReady(
+          checkoutLockKeyValue,
+          payloadHash,
+          checkoutLockOwnerTokenValue,
+          session.id,
+          session.client_secret,
+        );
+        if (ready) return privateJson({ clientSecret: session.client_secret, sessionId: session.id });
+        Sentry.captureMessage("Checkout lock ready transition rejected", { ...lockContext, level: "warning" });
+      } catch (lockErr) {
+        Sentry.captureException(lockErr, lockContext);
       }
-      return privateJson(
-        { error: "Checkout state changed. Please try again." },
-        { status: HTTP_STATUS.CONFLICT },
-      );
     }
-
-    return privateJson({ clientSecret: session.client_secret, sessionId: session.id });
+    checkoutConflict = true;
   } catch (err: unknown) {
     const accountResponse = accountAccessErrorResponse(err);
-    if (accountResponse) return accountResponse;
+    if (accountResponse && !checkoutLockAcquired) return accountResponse;
 
     logServerError(err, {
       source: "checkout_single_route",
@@ -819,80 +745,27 @@ export async function POST(req: Request) {
         checkoutSessionCreateAttempted,
       },
     });
+  }
 
-    if (createdCheckoutSessionId && !createdCheckoutSessionExpired) {
-      await stripe.checkout.sessions.expire(createdCheckoutSessionId).then(() => {
-        createdCheckoutSessionExpired = true;
-      }).catch((expireError) => {
-        Sentry.captureException(expireError, {
-          level: "warning",
-          tags: { source: "checkout_outer_error_session_expire", route: "cart_checkout_single" },
-          extra: { checkoutReservationId, stripeSessionId: createdCheckoutSessionId },
-        });
-      });
-    }
-
-    const reservationCanBeRestored = !checkoutSessionCreateAttempted || createdCheckoutSessionExpired;
-    let databaseReservationReleased = !checkoutReservationId;
-    if (
-      checkoutReservationId &&
-      reservationCanBeRestored &&
-      checkoutReservationSessionBound &&
-      createdCheckoutSessionId &&
-      checkoutBuyerId
-    ) {
-      databaseReservationReleased = await restoreBuyerExpiredCheckoutStockOnce({
-        buyerId: checkoutBuyerId,
-        sessionId: createdCheckoutSessionId,
-        metadata: { checkoutReservationId },
-      }).then(() => true).catch((restoreError) => {
-        Sentry.captureException(restoreError, {
-          level: "warning",
-          tags: { source: "checkout_stock_restore_failed", route: "cart_checkout_single" },
-          extra: { checkoutReservationId, reason: "confirmed_session_expired" },
-        });
-        return false;
-      });
-    } else if (
-      checkoutReservationId &&
-      reservationCanBeRestored &&
-      checkoutBuyerId &&
-      checkoutPayloadHashValue
-    ) {
-      const abortResult = await abortCheckoutStockReservation({
-        reservationId: checkoutReservationId,
+  if (checkoutLockAcquired && checkoutLockOwnerToken && checkoutLockKeyValue) {
+    if (checkoutReservationId && checkoutBuyerId && checkoutPayloadHashValue) {
+      await recoverFailedCheckoutCreation({
+        route: "cart_checkout_single",
         buyerId: checkoutBuyerId,
         payloadHash: checkoutPayloadHashValue,
-      }).catch((restoreError) => {
-        Sentry.captureException(restoreError, {
-          level: "warning",
-          tags: { source: "checkout_stock_restore_failed", route: "cart_checkout_single" },
-          extra: { checkoutReservationId, reason: "checkout_create_error" },
-        });
-        return null;
+        reservationId: checkoutReservationId,
+        lockKey: checkoutLockKeyValue,
+        ownerToken: checkoutLockOwnerToken,
+        createAttempted: checkoutSessionCreateAttempted,
+        created,
+        bound: checkoutReservationSessionBound,
       });
-      databaseReservationReleased = Boolean(abortResult && abortResult.result !== "retained");
-    } else if (checkoutReservationId) {
-      Sentry.captureMessage("Checkout reservation retained because Stripe session expiry was not confirmed", {
-        level: "warning",
-        tags: { source: "checkout_outer_error_reservation_retained", route: "cart_checkout_single" },
-        extra: {
-          checkoutReservationId,
-          stripeSessionId: createdCheckoutSessionId,
-          checkoutSessionCreateAttempted,
-        },
-      });
+    } else if (!checkoutSessionCreateAttempted && !checkoutReservationId) {
+      await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerToken);
     }
-
-    if (checkoutLockAcquired && reservationCanBeRestored && databaseReservationReleased) {
-      if (createdCheckoutSessionId) {
-        await releaseCheckoutLock(checkoutLockKeyValue, createdCheckoutSessionId);
-      }
-      if (checkoutLockOwnerToken) {
-        await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerToken);
-      }
-    }
-
-    return privateJson({ error: "Server error creating checkout session" }, { status: HTTP_STATUS.INTERNAL_SERVER_ERROR });
   }
+
+  return checkoutConflict
+    ? privateJson({ error: "Checkout state changed. Please try again." }, { status: HTTP_STATUS.CONFLICT })
+    : privateJson({ error: "Server error creating checkout session" }, { status: HTTP_STATUS.INTERNAL_SERVER_ERROR });
 }

@@ -19,8 +19,9 @@ function subject({
       captureException() {},
     },
     "@/lib/checkoutSessionLock": {
-      releaseCheckoutLock: async () => {
+      releaseCheckoutLock: async (key, id) => {
         calls.lockReleases += 1;
+        calls.lastRelease = [key, id];
       },
     },
     "@/lib/searchCache": { revalidateFeaturedMakerCaches() {}, revalidateListingSearchCaches() {} },
@@ -74,16 +75,33 @@ test("a webhook restore delegates to the durable reservation authority exactly o
 });
 
 test("a settled or pruned reservation never restores stock from caller metadata", async () => {
-  for (const result of ["terminal", "absent"]) {
+  for (const result of ["terminal", "absent", "retained"]) {
     const { calls, exports } = subject({
-      restoreResult: { result, checkoutLockKey: null, stockVisibilityChanged: 0 },
+      restoreResult: { result, checkoutLockKey: result === "retained" ? "lock" : null, stockVisibilityChanged: 0 },
     });
     await exports.restoreUnorderedCheckoutStockOnce({
       eventId: "evt", claimGeneration: 1n, sessionId: "cs_old", metadata: tagged,
     });
     assert.equal(calls.restores.length, 1);
     assert.equal(calls.messages.length, result === "absent" ? 1 : 0);
+    assert.equal(calls.lockReleases, 0);
+    assert.doesNotMatch(JSON.stringify(calls.messages), /cs_old|stripeSessionId|cartId|checkoutGroupId/);
   }
+});
+
+test("only a signed legacy event can release its matching ready lock without a durable row", async () => {
+  const { calls, exports } = subject({
+    restoreResult: { result: "absent", checkoutLockKey: null, stockVisibilityChanged: 0 },
+  });
+  const metadata = { checkoutLockKey: "legacy-lock" };
+  await exports.restoreBuyerExpiredCheckoutStockOnce({ buyerId: "buyer", sessionId: "cs_old", metadata });
+  await exports.restoreSellerExpiredCheckoutStockOnce({ sellerProfileId: "seller", sessionId: "cs_old", metadata });
+  assert.equal(calls.lockReleases, 0);
+  await exports.restoreUnorderedCheckoutStockOnce({
+    eventId: "evt", claimGeneration: 1n, sessionId: "cs_old", metadata,
+  });
+  assert.equal(calls.lockReleases, 1);
+  assert.deepEqual(calls.lastRelease, ["legacy-lock", "cs_old"]);
 });
 
 test("a pre-reservation session is reported without trusting legacy stock metadata", async () => {
@@ -97,7 +115,7 @@ test("a pre-reservation session is reported without trusting legacy stock metada
   assert.equal(calls.messages.length, 1);
   assert.equal(calls.messages[0].context.tags.source, "checkout_stock_restore_missing_reservation");
   assert.equal(calls.messages[0].context.tags.restoreSource, "buyer_expiry");
-  assert.equal(calls.lockReleases, 1);
+  assert.equal(calls.lockReleases, 0);
 });
 
 test("a durable reservation authority failure remains retryable", async () => {

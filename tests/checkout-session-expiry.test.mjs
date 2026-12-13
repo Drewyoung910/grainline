@@ -1,7 +1,11 @@
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as policy from "../src/lib/checkoutStockReservationRepairState.ts";
+import * as expiryState from "../src/lib/checkoutSessionExpiryState.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
-import { checkoutSessionMetadataReferencesListing } from "../src/lib/checkoutSessionExpiryState.ts";
+
+const { checkoutSessionMetadataReferencesListing } = expiryState;
 
 function source(path) {
   return fs.readFileSync(path, "utf8");
@@ -76,4 +80,112 @@ describe("checkout session expiry hardening", () => {
     assert.match(expiry, /sellerProfileId/);
     assert.match(expiry, /checkout_session_restore/);
   });
+});
+
+const example = {
+  id: "cs_test_example", status: "open", payment_status: "unpaid", mode: "payment", livemode: false,
+  metadata: { buyerId: "buyer", sellerId: "seller", listingId: "listing", checkoutReservationId: "reservation" },
+};
+const expired = { ...example, status: "expired" };
+const scope = { sellerId: "seller", buyerId: "buyer", listingId: "listing", source: "test" };
+function sweeps({ list = async () => ({ data: [example], has_more: false }), reply = expired, failRestore = false, transition = "restored" } = {}) {
+  const calls = { expired: [], restored: [], reports: [] };
+  const restore = async input => {
+    if (failRestore) throw Error("database unavailable");
+    calls.restored.push(input.sessionId);
+    return transition;
+  };
+  const api = loadWithStubs("src/lib/checkoutSessionExpiry.ts", {
+    "@sentry/nextjs": { captureException: (_, ctx) => calls.reports.push(ctx.tags.source) },
+    "@/lib/stripe": { stripe: { checkout: { sessions: {
+      list, expire: async id => { calls.expired.push(id); return reply; },
+    } } } },
+    "@/lib/checkoutSessionExpiryState": expiryState,
+    "@/lib/checkoutStockReservationRepairState": policy,
+    "@/lib/checkoutStockRestore": {
+      restoreBuyerExpiredCheckoutStockOnce: restore,
+      restoreSellerExpiredCheckoutStockOnce: restore,
+    },
+  });
+  return { api, calls };
+}
+
+for (const kind of ["Buyer", "Seller", "Listing"]) {
+  const sweep = `expireOpenCheckoutSessionsFor${kind}`;
+  it(`${kind} cleanup needs a matching expired unpaid session`, async () => {
+    for (const reply of [
+      { ...expired, payment_status: "paid" }, { ...expired, payment_status: null },
+      { ...expired, mode: "subscription" }, { ...expired, livemode: true },
+      { ...expired, id: "cs_test_other" }, { ...expired, status: "complete" }, example, null,
+      ...["buyerId", "sellerId", "checkoutReservationId"].map(key =>
+        ({ ...expired, metadata: { ...expired.metadata, [key]: "other" } })),
+    ]) {
+      const { api, calls } = sweeps({ reply });
+      const result = await api[sweep](scope);
+      assert.deepEqual(calls.expired, [example.id]);
+      assert.deepEqual(calls.restored, []);
+      assert.deepEqual(result, { checked: 1, expired: 0, failed: 1 });
+    }
+    const { api, calls } = sweeps();
+    assert.deepEqual(await api[sweep](scope), { checked: 1, expired: 1, failed: 0 });
+    assert.deepEqual(calls.restored, [example.id]);
+  });
+
+  it(`${kind} cleanup reports failed scans, incomplete pages and failed restoration`, async () => {
+    for (const list of [
+      async () => { throw Error("offline"); },
+      async () => ({ data: [], has_more: true }),
+      async () => ({ data: [] }),
+      async () => ({ data: [example], has_more: true }),
+      async () => ({ data: [{ ...example, payment_status: "paid" }], has_more: false }),
+    ]) {
+      const { api, calls } = sweeps({ list });
+      assert.equal((await api[sweep](scope)).failed, 1);
+      assert.ok(calls.expired.length <= 1);
+      assert.ok(calls.reports.length > 0);
+    }
+    for (const options of [{ failRestore: true }, { transition: "absent" }, { transition: "retained" }]) {
+      const { api } = sweeps(options);
+      assert.deepEqual(await api[sweep](scope), { checked: 1, expired: 0, failed: 1 });
+    }
+  });
+}
+
+it("ban repair only records a completed seller sweep after success", async () => {
+  for (const failed of [1, 0]) {
+    const actions = [];
+    const repair = loadWithStubs("src/lib/banSideEffectRepair.ts", {
+      "@/lib/adminAuditLogAccess": {
+        adminAuditLogBanRepairState: async () => ({ latestSyncAction: "BAN_USER_CLERK_SYNC", checkoutExpired: false }),
+        appendAdminAuditLogBanRepairEvent: async (_, input) => actions.push(input.action),
+      },
+      "@/lib/checkoutSessionExpiry": {
+        expireOpenCheckoutSessionsForSeller: async () => ({ checked: 1, expired: 1 - failed, failed }),
+      },
+      "@/lib/userStaffAccess": {
+        userBanRepairTarget: async () => ({ banned: true, sellerProfileId: "seller", stripeAccountId: "acct" }),
+      },
+    });
+    const result = await repair.repairBanUserExternalSideEffects({ originalActionId: "ban", targetId: "seller-user" });
+    assert.deepEqual(actions, failed ? [] : ["BAN_USER_CHECKOUT_SESSIONS_EXPIRED"]);
+    assert.equal(result.status, failed ? "failed" : "repaired");
+  }
+});
+
+it("the page cap reports partial coverage even if no target appeared in the first 1,000", async () => {
+  let pages = 0;
+  const { api, calls } = sweeps({ list: async ({ starting_after }) => {
+    assert.equal(starting_after, pages ? `cs_test_${pages}x99` : undefined);
+    pages++;
+    return {
+      data: Array.from({ length: 100 }, (_, i) => ({
+        ...example, id: `cs_test_${pages}x${i}`, metadata: { sellerId: "different" },
+      })),
+      has_more: true,
+    };
+  } });
+  const result = await api.expireOpenCheckoutSessionsForSeller(scope);
+  assert.equal(pages, 10);
+  assert.deepEqual(calls.expired, []);
+  assert.deepEqual(result, { checked: 0, expired: 0, failed: 1 });
 });

@@ -897,24 +897,17 @@ describe("payment and fulfillment side-effect observability", () => {
       singleCheckout,
       /console\.error\("POST \/api\/cart\/checkout\/single error:", err\)/,
     );
-    assert.match(
-      sellerCheckout,
-      /source: "checkout_stock_restore_failed", route: "cart_checkout_seller"/,
-    );
+    const recovery = source("src/lib/checkoutStockRestore.ts");
+    assert.match(recovery, /source: "checkout_stock_restore_failed", route/);
+    assert.match(recovery, /abortCheckoutStockReservation\(/);
+    assert.match(recovery, /await restoreBuyerExpiredCheckoutStockOnce\(/);
+    assert.match(recovery, /reason: input\.bound \? "confirmed_session_expired" : "checkout_create_error"/);
+    assert.match(sellerCheckout, /recoverFailedCheckoutCreation\(\{\s*route: "cart_checkout_seller"/);
+    assert.match(singleCheckout, /recoverFailedCheckoutCreation\(\{\s*route: "cart_checkout_single"/);
     assert.match(sellerCheckout, /isCheckoutStockUnavailableDatabaseError\(reservationError\)/);
     assert.match(sellerCheckout, /createSnapshotCartCheckoutStockReservation/);
-    assert.match(sellerCheckout, /abortCheckoutStockReservation/);
-    assert.match(sellerCheckout, /restoreBuyerExpiredCheckoutStockOnce/);
-    assert.match(sellerCheckout, /reason: "checkout_create_error"/);
-    assert.match(
-      singleCheckout,
-      /source: "checkout_stock_restore_failed", route: "cart_checkout_single"/,
-    );
     assert.match(singleCheckout, /isCheckoutStockUnavailableDatabaseError\(reservationError\)/);
     assert.match(singleCheckout, /createSnapshotSingleCheckoutStockReservation/);
-    assert.match(singleCheckout, /abortCheckoutStockReservation/);
-    assert.match(singleCheckout, /restoreBuyerExpiredCheckoutStockOnce/);
-    assert.match(singleCheckout, /reason: "checkout_create_error"/);
     assert.doesNotMatch(sellerCheckout, /\.catch\(\(\) => \{\}\)/);
     assert.doesNotMatch(singleCheckout, /\.catch\(\(\) => \{\}\)/);
   });

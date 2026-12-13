@@ -65,6 +65,8 @@ export async function repairBanUserExternalSideEffects(input: {
           stripeAccountId: target.stripeAccountId,
           source: "ban_user_repair",
         });
+        // A completion record suppresses subsequent retries for this ban.
+        if (expiryResult.failed > 0) throw new Error("Seller checkout cleanup incomplete");
         await createBanSideEffectAuditLog({
           action: "BAN_USER_CHECKOUT_SESSIONS_EXPIRED",
           targetId: input.targetId,

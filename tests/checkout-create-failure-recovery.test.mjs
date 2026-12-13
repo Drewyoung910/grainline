@@ -34,6 +34,102 @@ for (const [label, path, maxDurationMs] of [
     assert.equal(subject.state.lockReleases, 0);
   });
 
+  test(`${label}: a mismatched creation reply cannot be bound, cancelled or sent to a buyer`, async () => {
+    for (const createSession of [
+      s => ({ ...s, status: "complete" }),
+      s => ({ ...s, payment_status: "paid" }),
+      s => ({ ...s, id: "invalid" }),
+      s => ({ ...s, ui_mode: "hosted" }),
+      s => ({ ...s, metadata: { ...s.metadata, buyerId: "other" } }),
+      s => ({ ...s, metadata: null }),
+      s => ({ ...s, livemode: true }),
+    ]) {
+      const { post, state } = fixture(path, { createSession });
+      const response = await post();
+      assert.equal(response.status, 500);
+      assert.equal("clientSecret" in await response.json(), false);
+      assert.deepEqual([state.binds, state.ready, state.expired, state.aborts, state.restores, state.released],
+        [0, 0, [], 0, 0, []]);
+    }
+  });
+
+  test(`${label}: invalid embedded secret cancels only a verified checkout`, async () => {
+    for (const secret of [null, "cs_test_other_secret_y"]) {
+      const { post, state } = fixture(path, { createSession: s => ({ ...s, client_secret: secret }) });
+      assert.equal((await post()).status, 500);
+      assert.deepEqual(state.expired, ["cs_test_example"]);
+      assert.deepEqual([state.binds, state.ready, state.aborts, state.restores], [0, 0, 1, 0]);
+      assert.deepEqual(state.released, [["lock", "owner"]]);
+    }
+  });
+
+  const lost = async () => { throw new Error("reply lost"); };
+  for (const [failure, options, bound, status] of [
+    ["binding rejected", { bindSession: async () => false }, false, 409],
+    ["binding reply lost", { bindSession: lost }, false, 500],
+    ["ready rejected", { markReady: async () => false }, true, 409],
+    ["ready reply lost", { markReady: lost }, true, 409],
+  ]) {
+    test(`${label}: ${failure} only releases the exact expired unpaid checkout`, async () => {
+      const { state, post } = fixture(path, options);
+      const response = await post();
+      assert.equal(response.status, status);
+      assert.equal("clientSecret" in await response.json(), false);
+      assert.deepEqual(state.expired, ["cs_test_example"]);
+      assert.equal(state.aborts, bound ? 0 : 1);
+      assert.equal(state.restores, bound ? 1 : 0);
+      assert.deepEqual(state.released, [
+        ...(bound ? [["lock", "cs_test_example"]] : []),
+        ["lock", "owner"],
+      ]);
+    });
+
+    test(`${label}: ${failure} retains stock and both locks on ambiguous expiry`, async () => {
+      for (const [name, expireSession] of [
+        ["paid", s => ({ ...s, status: "expired", payment_status: "paid" })],
+        ["processing", s => ({ ...s, status: "complete" })],
+        ["open", s => s],
+        ["unknown", s => ({ ...s, status: "expired", payment_status: null })],
+        ["wrong session", s => ({ ...s, status: "expired", id: "cs_test_other" })],
+        ["wrong mode", s => ({ ...s, status: "expired", mode: "setup" })],
+        ["wrong environment", s => ({ ...s, status: "expired", livemode: true })],
+        ["missing metadata", s => ({ ...s, status: "expired", metadata: null })],
+        ...["buyerId", "checkoutPayloadHash", "checkoutReservationId", "checkoutLockKey"].map(key =>
+          [key, s => ({ ...s, status: "expired", metadata: { ...s.metadata, [key]: "other" } })]),
+        ["missing reply", () => null],
+        ["network error", lost],
+      ]) {
+        const { state, post } = fixture(path, { ...options, expireSession });
+        const response = await post();
+        assert.equal(response.status, status, name);
+        assert.equal("clientSecret" in await response.json(), false, name);
+        assert.deepEqual(state.expired, ["cs_test_example"], name);
+        assert.deepEqual([state.aborts, state.restores, state.released], [0, 0, []], name);
+      }
+    });
+  }
+
+  test(`${label}: missing or retained database transitions never release the preparing lock`, async () => {
+    for (const result of ["absent", "retained"]) {
+      const unbound = fixture(path, { bindSession: lost, abort: async () => ({ result }) });
+      assert.equal((await unbound.post()).status, 500);
+      assert.equal(unbound.state.aborts, 1);
+      assert.deepEqual(unbound.state.released, []);
+      const bound = fixture(path, { markReady: lost, restore: async () => ({ result, checkoutLockKey: null }) });
+      assert.equal((await bound.post()).status, 409);
+      assert.equal(bound.state.restores, 1);
+      assert.deepEqual(bound.state.released, []);
+    }
+  });
+
+  test(`${label}: failed database restoration never repeats expiry or unlocks`, async () => {
+    const { state, post } = fixture(path, { markReady: async () => false, restore: lost });
+    assert.equal((await post()).status, 409);
+    assert.deepEqual(state.expired, ["cs_test_example"]);
+    assert.equal(state.restores, 1);
+    assert.deepEqual(state.released, []);
+  });
+
   test(`${label}: a hung Stripe call fails inside the route's time limit`, async () => {
     const subject = fixture(path);
     assert.equal((await subject.post()).status, 200);

@@ -1,10 +1,11 @@
 import * as Sentry from "@sentry/nextjs";
 import type { Prisma } from "@prisma/client";
-import { releaseCheckoutLock } from "@/lib/checkoutSessionLock";
+import { releaseCheckoutLock, releasePreparingCheckoutLock } from "@/lib/checkoutSessionLock";
 import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
 import { stripe } from "@/lib/stripe";
-import { checkoutStockReservationRepairAction, matchesReservedSession } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutStockReservationRepairAction, matchesCheckoutAttempt, matchesReservedSession } from "@/lib/checkoutStockReservationRepairState";
 import {
+  abortCheckoutStockReservation,
   claimStaleCheckoutStockReservations,
   bindCheckoutStockReservationSession,
   completeCheckoutStockReservation,
@@ -219,6 +220,7 @@ async function handleFixedReservationTransition(
   sessionId: string,
 ) {
   if (transition.result === "absent") return false;
+  if (transition.result === "retained") return true;
   if (transition.checkoutLockKey) {
     await releaseCheckoutLock(transition.checkoutLockKey, sessionId);
   }
@@ -229,6 +231,8 @@ async function handleFixedReservationTransition(
   return true;
 }
 
+// Keep the signed legacy webhook's session-matched Redis cleanup. A
+// missing modern binding or a sweep cannot authorize a metadata unlock.
 async function reportMissingDurableStockReservation(input: {
   sessionId: string;
   metadata: Record<string, string | undefined>;
@@ -236,18 +240,12 @@ async function reportMissingDurableStockReservation(input: {
 }) {
   Sentry.captureMessage("Checkout stock restoration requires a durable reservation", {
     level: "error",
-    tags: {
-      source: "checkout_stock_restore_missing_reservation",
-      restoreSource: input.source,
-    },
-    extra: {
-      stripeSessionId: input.sessionId,
-      cartId: input.metadata.cartId,
-      sellerId: input.metadata.sellerId,
-      checkoutGroupId: input.metadata.checkoutGroupId,
-    },
+    tags: { source: "checkout_stock_restore_missing_reservation", restoreSource: input.source },
   });
-  await releaseCheckoutLock(input.metadata.checkoutLockKey, input.sessionId);
+  if (input.source === "webhook" && input.metadata.checkoutReservationId === undefined &&
+      input.metadata.checkoutLockKey) {
+    await releaseCheckoutLock(input.metadata.checkoutLockKey, input.sessionId);
+  }
 }
 
 export async function restoreUnorderedCheckoutStockOnce(input: {
@@ -280,6 +278,75 @@ export async function restoreBuyerExpiredCheckoutStockOnce(input: {
   return transition.result;
 }
 
+// One cleanup decision for Buy Now and cart, even when a write succeeds
+// but the caller loses its reply. A retry must never cancel a different session.
+export async function recoverFailedCheckoutCreation(input: {
+  route: "cart_checkout_single" | "cart_checkout_seller";
+  buyerId: string;
+  payloadHash: string;
+  lockKey: string;
+  ownerToken: string;
+  reservationId: string;
+  createAttempted: boolean;
+  created: { sessionId: string; livemode: boolean } | null;
+  bound: boolean;
+}) {
+  const { route, buyerId, payloadHash, reservationId, created, lockKey, ownerToken } = input;
+  if (created || input.createAttempted || input.bound) {
+    let confirmed = false;
+    if (created) {
+      try {
+        const reply = await stripe.checkout.sessions.expire(created.sessionId);
+        confirmed = matchesCheckoutAttempt(reply, { sessionId: created.sessionId, reservationId, buyerId, payloadHash, lockKey })
+          && reply.livemode === created.livemode
+          && checkoutStockReservationRepairAction(reply) === "restore";
+      } catch {
+        // The provider could have processed either expiry or payment.
+      }
+    }
+    if (!confirmed) {
+      Sentry.captureMessage("Checkout reservation retained pending session verification", {
+        level: "warning",
+        tags: { source: "checkout_outer_error_reservation_retained", route },
+      });
+      return;
+    }
+  }
+
+  try {
+    let result: CheckoutReservationTransition["result"];
+    if (input.bound) {
+      if (!created) return;
+      // This transition also releases the matching ready lock using the
+      // database key. Never supply a fallback lock key on a missing row.
+      result = await restoreBuyerExpiredCheckoutStockOnce({
+        buyerId, sessionId: created.sessionId, metadata: { checkoutReservationId: reservationId },
+      });
+    } else {
+      // A lost bind reply can leave a bound reservation. The database
+      // returns retained in that case and scheduled repair takes over.
+      const aborted = await abortCheckoutStockReservation({ reservationId, buyerId, payloadHash });
+      result = aborted.result;
+      if (aborted.stockVisibilityChanged > 0) {
+        revalidateListingSearchCaches();
+        revalidateFeaturedMakerCaches();
+      }
+    }
+    if (result === "restored" || result === "terminal" || result === "completed") {
+      await releasePreparingCheckoutLock(lockKey, ownerToken);
+    } else {
+      Sentry.captureMessage("Checkout creation recovery deferred", {
+        level: "warning", tags: { source: "checkout_stock_restore_deferred", route },
+      });
+    }
+  } catch (error) {
+    Sentry.captureException(error, {
+      level: "warning", tags: { source: "checkout_stock_restore_failed", route },
+      extra: { reason: input.bound ? "confirmed_session_expired" : "checkout_create_error" },
+    });
+  }
+}
+
 export async function restoreSellerExpiredCheckoutStockOnce(input: {
   sellerProfileId: string;
   sessionId: string;
@@ -289,6 +356,8 @@ export async function restoreSellerExpiredCheckoutStockOnce(input: {
     sellerProfileId: input.sellerProfileId,
     sessionId: input.sessionId,
   });
-  if (await handleFixedReservationTransition(transition, input.sessionId)) return;
-  await reportMissingDurableStockReservation({ ...input, source: "seller_expiry" });
+  if (!await handleFixedReservationTransition(transition, input.sessionId)) {
+    await reportMissingDurableStockReservation({ ...input, source: "seller_expiry" });
+  }
+  return transition.result;
 }

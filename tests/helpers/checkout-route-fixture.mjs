@@ -7,6 +7,8 @@ import * as cartPriceReview from "../../src/lib/cartPriceReviewState.ts";
 import * as checkoutAmounts from "../../src/lib/checkoutAmounts.ts";
 import { HTTP_STATUS } from "../../src/lib/httpStatus.ts";
 
+import * as repairState from "../../src/lib/checkoutStockReservationRepairState.ts";
+import { loadWithStubs } from "./load-with-stubs.mjs";
 import { stripeRefusedCheckoutSessionCreate } from "../../src/lib/checkoutLockState.ts";
 
 const require = createRequire(import.meta.url);
@@ -15,6 +17,13 @@ const require = createRequire(import.meta.url);
 export function checkoutRouteFixture(path, {
   listingType = "IN_STOCK",
   createSession,
+  expireSession = async (session) => ({ ...session, status: "expired" }),
+  bindSession = async () => true,
+  markReady = async () => true,
+  abort = async () => ({ result: "restored" }),
+  restore = async () => ({ result: "restored", checkoutLockKey: "lock", stockVisibilityChanged: 1 }),
+  buyerId = "buyer",
+  reservationId = "reservation",
   existingLock = null,
   reserveError = null,
   transactionsEnabled = true,
@@ -27,6 +36,12 @@ export function checkoutRouteFixture(path, {
     reservations: 0,
     lockReads: 0,
     aborts: 0,
+    restores: 0,
+    expired: [],
+    released: [],
+    warnings: [],
+    ready: 0,
+    binds: 0,
     lockReleases: 0,
     createCalls: 0,
     createOptions: null,
@@ -45,13 +60,20 @@ export function checkoutRouteFixture(path, {
   const reserve = async () => {
     if (reserveError) throw reserveError;
     state.reservations += 1;
-    return { id: "reservation" };
+    return { id: reservationId };
   };
-  const session = { id: "cs_test", client_secret: "cs_test_secret_x" };
+  let session;
   const dependencies = {
     zod: require("zod"),
+    "@sentry/nextjs": {
+      captureMessage: (message, context) => state.warnings.push([message, context]),
+      captureException: () => {},
+    },
+    "@/lib/checkoutStockReservationRepairState": repairState,
+    "@/lib/privacyTelemetry": { hashIdentifierForTelemetry: () => "hashed" },
+    "@/lib/searchCache": { revalidateListingSearchCaches() {}, revalidateFeaturedMakerCaches() {} },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
-    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer", email: "b@example.test" }) },
+    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: buyerId, email: "b@example.test" }) },
     "@/lib/ratelimit": {
       checkoutRatelimit: { name: "attempts" },
       safeRateLimit: async () => ({ success: true, reset: 0 }),
@@ -109,9 +131,10 @@ export function checkoutRouteFixture(path, {
       checkoutSessionCreateIdempotencyKey: () => "key",
       getCheckoutLock: async () => { state.lockReads++; return existingLock; },
       acquireCheckoutLock: async () => "owner",
-      markCheckoutLockReady: async () => true,
-      releaseCheckoutLock: async () => true,
-      releasePreparingCheckoutLock: async () => {
+      markCheckoutLockReady: async (...args) => { state.ready++; return markReady(...args); },
+      releaseCheckoutLock: async (...args) => { state.released.push(args); return true; },
+      releasePreparingCheckoutLock: async (...args) => {
+        state.released.push(args);
         state.lockReleases += 1;
         return true;
       },
@@ -124,17 +147,11 @@ export function checkoutRouteFixture(path, {
     "@/lib/checkoutStockReservationAuthority": {
       createSnapshotSingleCheckoutStockReservation: reserve,
       createSnapshotCartCheckoutStockReservation: reserve,
-      bindCheckoutStockReservationSession: async () => true,
-      abortCheckoutStockReservation: async () => {
-        state.aborts += 1;
-        return { result: "restored" };
-      },
+      bindCheckoutStockReservationSession: async (input) => { state.binds++; return bindSession(input); },
+      abortCheckoutStockReservation: async (input) => { state.aborts++; return abort(input); },
+      restoreBuyerExpiredCheckoutStockReservation: async (input) => { state.restores++; return restore(input); },
       isCheckoutReservationSourceChangedDatabaseError: () => false,
       isCheckoutStockUnavailableDatabaseError: () => false,
-    },
-    "@/lib/checkoutStockRestore": {
-      checkoutStockReservationMetadata: () => ({}),
-      restoreBuyerExpiredCheckoutStockOnce: async () => {},
     },
     "@/lib/stripe": {
       stripe: {
@@ -144,7 +161,17 @@ export function checkoutRouteFixture(path, {
               state.lines = params.line_items;
               state.createCalls += 1;
               state.createOptions = options;
-              return createSession ? createSession() : session;
+              const created = {
+                id: "cs_test_example", client_secret: "cs_test_example_secret_x",
+                mode: params.mode, ui_mode: params.ui_mode, livemode: false, status: "open", payment_status: "unpaid",
+                metadata: { ...params.metadata },
+              };
+              session = createSession ? await createSession(created) : created;
+              return session;
+            },
+            expire: async (id) => {
+              state.expired.push(id);
+              return expireSession(session);
             },
           },
         },
@@ -160,6 +187,7 @@ export function checkoutRouteFixture(path, {
     "@/lib/appBaseUrl": { APP_BASE_URL: "https://example.test" },
     "@/lib/apiAccountAccess": { accountAccessErrorResponse: () => null },
   };
+  dependencies["@/lib/checkoutStockRestore"] = loadWithStubs("src/lib/checkoutStockRestore.ts", dependencies);
   const javascript = ts.transpileModule(readFileSync(path, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;

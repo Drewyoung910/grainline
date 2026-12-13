@@ -1,7 +1,7 @@
-export type BlockedPairCheckoutSession = {
-  id: string;
-  metadata: Record<string, string> | null;
-};
+import type { CheckoutReservationTransition } from "./checkoutStockReservationAuthority.ts";
+import { assertSweepResolution, assertSweepSession, type SweepSession } from "./checkoutStockReservationRepairState.ts";
+
+export type BlockedPairCheckoutSession = SweepSession;
 
 type BlockedPairTarget = {
   buyerId: string;
@@ -15,8 +15,8 @@ type BlockedPairSessionDependencies<T extends BlockedPairCheckoutSession> = {
     status: "open";
     starting_after?: string;
   }) => Promise<{ data: T[]; has_more: boolean }>;
-  expire: (id: string) => Promise<unknown>;
-  restore: (session: T, sellerId: string) => Promise<void>;
+  expire: (id: string) => Promise<T>;
+  restore: (session: T, sellerId: string) => Promise<CheckoutReservationTransition["result"]>;
   report: (error: unknown, context: {
     stage: "expire" | "restore";
     sessionId: string;
@@ -80,15 +80,18 @@ export async function expireBlockedPairCheckoutSessions<
       if (!buyerId || !sellerId || !targets.has(`${buyerId}\u0000${sellerId}`)) continue;
 
       result.checked += 1;
+      let expired: T;
       try {
-        await deps.expire(session.id);
+        assertSweepSession(session, session, "open");
+        expired = await deps.expire(session.id);
+        assertSweepSession(session, expired, "expired");
       } catch (error) {
         result.failed += 1;
         deps.report(error, { stage: "expire", sessionId: session.id, buyerId, sellerId });
         continue;
       }
       try {
-        await deps.restore(session, sellerId);
+        assertSweepResolution(await deps.restore(expired, sellerId));
         result.expired += 1;
       } catch (error) {
         result.failed += 1;
