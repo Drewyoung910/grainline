@@ -511,6 +511,86 @@ try {
   });
   assert.deepEqual(await readShopCohorts("mx_admin"), { state: "available", rows: (await staff.query(sql, ["mx_admin"])).rows });
   assert.deepEqual(await readShopCohorts("mx_buyer"), { state: "unavailable" });
+  // Deadlines group by the promised processing week, independent of the
+  // payment week. Keep this fixture separate from shop activation.
+  await owner.query(`
+    BEGIN;
+    SET LOCAL TIME ZONE 'UTC';
+    CREATE TEMP TABLE deadline_sample AS
+      SELECT 'due_'||kind||'_'||i AS k, kind, i,
+        'setup_'||(50+i) AS shop, 'mx_'||i||'_buyer' AS buyer,
+        date_trunc('week',now() AT TIME ZONE 'UTC') - interval '28 days' AS due
+        FROM (VALUES ('sent'), ('late'), ('ready'), ('waiting')) v(kind)
+        CROSS JOIN generate_series(1,10) i;
+    INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt","stripeSessionId",
+      currency,"chargedTotalCents","itemsSubtotalCents","shippingAmountCents","taxAmountCents",
+      "processingDeadline","fulfillmentMethod","fulfillmentStatus","shippedAt","pickupReadyAt","pickedUpAt")
+      SELECT k,buyer,shop,due - interval '10 days',due - interval '10 days','cs_'||k,
+        'usd',1000,1000,0,0,due,
+        (CASE WHEN kind IN ('ready','waiting') THEN 'PICKUP' ELSE 'SHIPPING' END)::public."FulfillmentMethod",
+        (CASE WHEN kind='ready' THEN 'PICKED_UP' WHEN kind='waiting' THEN 'PENDING' ELSE 'SHIPPED' END)::public."FulfillmentStatus",
+        CASE WHEN kind='sent' THEN due WHEN kind='late' THEN due + interval '1 millisecond' END,
+        CASE WHEN kind='ready' THEN due - interval '1 hour' END,
+        CASE WHEN kind='ready' THEN due + interval '1 day' END FROM deadline_sample;
+    INSERT INTO public."OrderItem" (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
+      SELECT k,k,shop,shop,1,1000,due - interval '10 days' FROM deadline_sample;
+    COMMIT;`);
+  const deadlines = async () => (await report())[3].deadline_results;
+  const pair = { met: 10, missed: 10 };
+  const both = { shipping: pair, pickup: pair };
+  const waiting = (await app.query(`SELECT list_group,processing_deadline_epoch_millis
+    FROM public.grainline_order_seller_group_page('setup_51','TO_SHIP',100,NULL,NULL,false)
+    WHERE order_id='due_waiting_1'`)).rows;
+  assert.equal(waiting[0]?.list_group, "TO_SHIP");
+  assert.ok(Number(waiting[0].processing_deadline_epoch_millis) > 0);
+  assert.deepEqual(await deadlines(), both);
+  assert.ok((await report()).every((r,i) => i === 3 || r.deadline_results === null));
+  // The other method remains visible if just one of the two sides falls to nine.
+  for (const [field, changed, original] of [
+    ['"buyerId"', "'mx_2_buyer'", "'mx_1_buyer'"],
+    ['"buyerDataPurgedAt"', "now()", "NULL"],
+    ['"sellerRefundAmountCents"', "500", "NULL"],
+    ['"stripeSessionId"', "'  '", "'cs_due_late_1'"],
+    ['"processingDeadline"', "NULL", "d.due"],
+    ['"processingDeadline"', "d.due - interval '1 millisecond'", "d.due"],
+    ['"paidAt"', "d.due - interval '366 days'", "d.due - interval '10 days'"],
+    ['"processingDeadline"', "d.due + interval '28 days'", "d.due"],
+    ['"shippedAt"', "NULL", "d.due + interval '1 millisecond'"],
+    ['"shippedAt"', "d.due - interval '11 days'", "d.due + interval '1 millisecond'"],
+    ['"shippedAt"', "d.due", "d.due + interval '1 millisecond'"],
+  ]) {
+    const change = value => owner.query(`UPDATE public."Order" o SET ${field}=${value}
+      FROM deadline_sample d WHERE o.id=d.k AND d.k='due_late_1'`);
+    await change(changed);
+    assert.deepEqual(await deadlines(), { pickup: pair }, field + " " + changed);
+    await change(original);
+    assert.deepEqual(await deadlines(), both);
+  }
+  // Keep all ten buyers but only nine shops on one side without moving
+  // any order away from its original shop or its attached item.
+  await owner.query(`UPDATE public."Order" SET "processingDeadline"=NULL WHERE id='due_late_1';
+    INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt","stripeSessionId",
+      currency,"chargedTotalCents","itemsSubtotalCents","processingDeadline",
+      "fulfillmentMethod","fulfillmentStatus","shippedAt")
+      SELECT 'due_extra','mx_1_buyer',shop,due-interval '2 days',due-interval '2 days','cs_due_extra',
+        'usd',1000,1000,due,'SHIPPING','SHIPPED',due+interval '1 day'
+      FROM deadline_sample WHERE k='due_late_2';
+    INSERT INTO public."OrderItem" (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
+      SELECT 'due_extra','due_extra',shop,shop,1,1000,due-interval '2 days'
+      FROM deadline_sample WHERE k='due_late_2'`);
+  assert.deepEqual(await deadlines(), { pickup: pair });
+  await owner.query(`UPDATE public."Order" SET "processingDeadline"=NULL WHERE id='due_extra';
+    UPDATE public."Order" SET "processingDeadline"="paidAt"+interval '10 days' WHERE id='due_late_1';
+    UPDATE public."Order" SET "pickupReadyAt"=NULL WHERE id='due_ready_1'`);
+  assert.deepEqual(await deadlines(), { shipping: pair });
+  await owner.query(`UPDATE public."Order" SET "pickupReadyAt"="processingDeadline" WHERE id='due_ready_1'`);
+  assert.deepEqual(await deadlines(), both);
+  // Exactly 365 days remains eligible, including across a calendar year.
+  await owner.query(`UPDATE public."Order" SET "paidAt"="processingDeadline"-interval '365 days'
+    WHERE id='due_late_1'`);
+  assert.deepEqual(await deadlines(), both);
+  await owner.query(`UPDATE public."Order" SET "paidAt"="processingDeadline"-interval '10 days'
+    WHERE id='due_late_1'`);
   // Optional local cost check. Time the actual Prisma read through a reused
   // connection. Let the app deadline apply instead of baking in laptop timings.
   if (process.argv.includes("--scale")) {
@@ -551,6 +631,8 @@ try {
            started + attempt * CASE WHEN n%6=4 AND (n/6)%4=0 THEN interval '1 hour' ELSE interval '1 day' END,
            'cs_'||k||'_'||attempt,'usd',1200,1000,200,0,'SHIPPING','PENDING'
          FROM scale_sample CROSS JOIN generate_series(1,4) attempt WHERE (n/6)%2=0;
+      UPDATE public."Order" SET "processingDeadline"="paidAt" + interval '3 days'
+        WHERE id LIKE 'scale%';
       INSERT INTO public."OrderItem" (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
         SELECT o.id,o.id,s.k||'_1',s.k,1,1000,s.started FROM scale_sample s JOIN public."Order" o ON o."sellerProfileId"=s.k;
       INSERT INTO public."CheckoutStockReservation" (id,"checkoutLockKey","payloadHash","buyerId",
@@ -601,6 +683,7 @@ try {
     const left = await report();
     assert.equal(left[0].shipping_bands.free, undefined);
     assert.equal(left[0].reservation_outcomes?.recorded, undefined);
+    assert.equal(left[3].deadline_results, null);
     const outcomes = left[1].reservation_outcomes;
     for (const bucket of ["open", "expired", "delayed_failure", "unbound"]) {
       assert.equal(outcomes?.[bucket], undefined, actor + " " + bucket);

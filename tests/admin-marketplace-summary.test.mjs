@@ -26,6 +26,7 @@ function fixture(t) {
       setup_now: i === 2 ? { payment: 10 } : null,
       reservation_outcomes: null,
       shipping_bands: null,
+      deadline_results: null,
       early_buyers: null,
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
@@ -234,6 +235,37 @@ test("show only disclosed setup groups and keep the week and current state disti
   const shops = suppressed.html.split('aria-labelledby="shops"')[1].split("</section>")[0];
   assert.doesNotMatch(shops, /Shipping configured|Pickup only|<details/);
   assert.match(suppressed.html, /Withheld/);
+});
+
+test("preparation results require both sides for each method and no hidden identifiers", async t => {
+  const { read, rows, calls } = fixture(t);
+  const due = rows[0];
+  const good = { met: 20, missed: 10 };
+  for (const value of [undefined, [], {}, { shop: good }, { shipping: null }, { pickup: [10, 20] },
+    { shipping: { met: 10 } }, { pickup: { met: 9, missed: 11 } },
+    { shipping: good, pickup: { met: 200, missed: 9 } }, { shipping: { ...good, buyer: 10 } },
+    { shipping: { ...good, missed: "20" } }, { pickup: { ...good, missed: 10.5 } },
+    { shipping: { ...good, met: Number.MAX_SAFE_INTEGER } }]) {
+    due.deadline_results = value;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  assert.match(calls[3][0], /deadline_results/);
+  due.deadline_results = { shipping: good };
+  rows[11].deadline_results = { pickup: { met: 10, missed: 30 } };
+  const section = async () => (await render({ read })).html.split('aria-labelledby="deadlines"')[1].split("</section>")[0];
+  const shown = await section();
+  assert.match(shown, /20 of 30 \(66\.7%\)/);
+  assert.match(shown, /10 of 40 \(25%\)/);
+  assert.match(shown, /label purchase/i);
+  assert.match(shown, /Withheld/);
+  assert.doesNotMatch(shown, /deadline_results|journey_|on-time delivery/i);
+  due.deadline_results = null;
+  assert.match(await section(), /details open/);
+  rows[11].deadline_results = null;
+  assert.doesNotMatch(await section(), /Earlier deadline weeks|0%|of 30|of 40/);
+  for (const state of ["disabled", "unavailable"]) {
+    assert.doesNotMatch((await render({ read: async () => ({ state }) })).html, /aria-labelledby="deadlines"/);
+  }
 });
 
 test("local account counts stay independent of shop starts and never expose a small payment complement", async t => {

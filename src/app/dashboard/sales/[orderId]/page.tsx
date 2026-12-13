@@ -207,6 +207,9 @@ export default async function SellerOrderDetailPage({
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
+  const due = order.paidAt && status === "PENDING" && !fulfillmentStopped &&
+    !caseUnresolved && !deauthorizedReviewHold ? order.processingDeadline : null;
+  const overdue = due != null && due < now;
   const buyerId = order.buyerId ?? "";
   const meId = me.id;
   const caseReplyUnavailableReason =
@@ -613,6 +616,12 @@ export default async function SellerOrderDetailPage({
           <div className="card-section px-4 py-3 text-sm">
             <div className="font-medium text-neutral-800">Local pickup selected</div>
             <div className="text-neutral-700">Coordinate pickup with the buyer via Messages.</div>
+            {due && !order.pickupReadyAt && (
+              <div className={`mt-2 font-medium ${overdue ? "text-red-700" : "text-amber-700"}`}>
+                {overdue ? "Pickup preparation overdue since " : "Ready for pickup by "}
+                <LocalDate date={due} />
+              </div>
+            )}
             {order.pickupReadyAt && (
               <div className="mt-2 text-neutral-600">
                 Ready for pickup since <LocalDate date={order.pickupReadyAt} />
@@ -664,16 +673,12 @@ export default async function SellerOrderDetailPage({
               </div>
             );
           })()}
-          {!refundHold && !suppressActiveFulfillment && order.processingDeadline &&
-            !["SHIPPED", "DELIVERED", "PICKED_UP"].includes(status) && (() => {
-            const overdue = order.processingDeadline < now;
-            return (
-              <div className={`mt-2 font-medium ${overdue ? "text-red-700" : "text-amber-700"}`}>
-                {overdue ? "Overdue: should have shipped by " : "Ship by "}
-                <LocalDate date={order.processingDeadline} />
-              </div>
-            );
-          })()}
+          {due && (
+            <div className={`mt-2 font-medium ${overdue ? "text-red-700" : "text-amber-700"}`}>
+              {overdue ? "Overdue: should have shipped by " : "Ship by "}
+              <LocalDate date={due} />
+            </div>
+          )}
           {order.estimatedDeliveryDate && !fulfillmentStopped && (
             <div className="mt-1 text-xs text-neutral-500">
               {estimateHasPassed || status === "DELIVERED" || order.deliveredAt

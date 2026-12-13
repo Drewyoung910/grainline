@@ -55,14 +55,14 @@ const TAB_PARAMS: Record<string, Exclude<SellerOrderListGroup, "ALL">> = {
 };
 const TAB_LABELS: Record<SellerOrderListGroup, string> = {
   ALL: "All",
-  TO_SHIP: "To ship",
-  SENT: "Sent",
+  TO_SHIP: "To prepare",
+  SENT: "Shipped or ready",
   DONE: "Done",
 };
 const TAB_EMPTY: Record<SellerOrderListGroup, string> = {
   ALL: "No orders yet. Every shop starts at zero.",
-  TO_SHIP: "Nothing to ship. Enjoy it while it lasts.",
-  SENT: "Nothing on its way right now.",
+  TO_SHIP: "Nothing to prepare right now.",
+  SENT: "No orders in transit or ready for pickup.",
   DONE: "No finished orders yet.",
 };
 
@@ -93,7 +93,7 @@ function StatusBadge({ status }: { status: FulfillmentStatus }) {
   };
   return (
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${styles[status]}`}>
-      {fulfillmentStatusLabel(status, { audience: "seller" })}
+      {status === "PENDING" ? TAB_LABELS.TO_SHIP : fulfillmentStatusLabel(status, { audience: "seller" })}
     </span>
   );
 }
@@ -277,12 +277,11 @@ async function SalesContent({
                 status,
               );
               const refundHold = isFullRefundOnHold(paymentState, refundAmountCents, orderTotal, status);
-              // Only unshipped, still-payable orders carry a ship-by promise.
-              const shipBy: Date | null =
-                "shipBy" in o && o.shipBy instanceof Date && status === "PENDING" && !suppressActiveFulfillment && !refundHold
-                  ? o.shipBy
-                  : null;
-              const shipLate = shipBy !== null && shipBy.getTime() < nowMs;
+              // The list has a processing deadline for both methods. Only
+              // the detail read tells us whether this piece needs shipping.
+              const due = "shipBy" in o && o.shipBy instanceof Date && status === "PENDING"
+                && o.paidAt && !suppressActiveFulfillment && !refundHold ? o.shipBy : null;
+              const late = due !== null && due.getTime() < nowMs;
 
               return (
                 <li key={o.id} className="card-section">
@@ -297,7 +296,9 @@ async function SalesContent({
                         </Link>
                         {refundHold ? (
                           <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">On hold</span>
-                        ) : suppressActiveFulfillment ? <RefundedBadge /> : <StatusBadge status={status} />}
+                        ) : suppressActiveFulfillment ? <RefundedBadge /> : (
+                          (o.paidAt || status !== "PENDING") && <StatusBadge status={status} />
+                        )}
                         {o.sellerNotesPresent && (
                           <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
                             Notes
@@ -312,10 +313,10 @@ async function SalesContent({
                       <div className="text-xs text-neutral-500">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}
                       </div>
-                      {shipBy && (
-                        <div className={`text-xs font-medium ${shipLate ? "text-red-700" : "text-neutral-700"}`}>
-                          {shipLate ? "Late: was due " : "Ship by "}
-                          <LocalDate date={shipBy} dateOnly />
+                      {due && (
+                        <div className={`text-xs font-medium ${late ? "text-red-700" : "text-neutral-700"}`}>
+                          {late ? "Late: was due " : "Due by "}
+                          <LocalDate date={due} />
                         </div>
                       )}
                     </div>

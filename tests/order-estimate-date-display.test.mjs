@@ -267,6 +267,47 @@ for (const kind of ["buyer", "seller"]) {
   });
 }
 
+test("maker sees the pickup deadline only while waiting to prepare a paid order", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-02T12:00:00Z") });
+  const pending = { fulfillmentMethod: "PICKUP", fulfillmentStatus: "PENDING", shippedAt: null,
+    shippingAmountCents: 0, processingDeadline: new Date("2026-11-03T12:00:00Z") };
+  const result = await detail("seller", order(pending));
+  assert.match(result.html, /Ready for pickup by .*Nov 3, 2026/);
+  assert.doesNotMatch(result.html, /Ship by|should have shipped/);
+  t.mock.timers.tick(86400001);
+  assert.match((await detail("seller", order(pending))).html, /Pickup preparation overdue since/);
+  const ready = await detail("seller", order({ ...pending, fulfillmentStatus: "READY_FOR_PICKUP",
+    pickupReadyAt: new Date("2026-11-03T11:59:00Z") }));
+  assert.match(ready.html, /Ready for pickup since/);
+  for (const value of [ready, await detail("seller", order({ ...pending, paidAt: null })),
+    await detail("seller", order({ ...pending, deauthorizedReviewHold: true })),
+    await detail("seller", order(pending), undefined, { amountCents: 5000, status: "pending" })]) {
+    assert.doesNotMatch(value.html, /Ready for pickup by|overdue|Ship by/i);
+  }
+  const shipped = await detail("seller", order({ ...pending, fulfillmentMethod: "SHIPPING" }));
+  assert.match(shipped.html, /Overdue: should have shipped/);
+});
+
+test("neither method prompts preparation during or after a full refund", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-03T12:00:00Z") });
+  for (const fulfillmentMethod of ["PICKUP", "SHIPPING"]) {
+    const amountCents = fulfillmentMethod === "SHIPPING" ? 5500 : 5000;
+    for (const status of ["pending", "succeeded"]) {
+      for (const day of ["02", "04"]) {
+        const fixture = order({
+          fulfillmentMethod, fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null,
+          shippingAmountCents: amountCents - 5000,
+          processingDeadline: new Date(`2026-11-${day}T12:00:00Z`),
+          sellerRefundState: "RECORDED", sellerRefundAmountCents: amountCents,
+        });
+        const { html } = await detail("seller", fixture, undefined, { amountCents, status });
+        assert.match(html, status === "pending" ? /On hold/ : /Fully refunded/);
+        assert.doesNotMatch(html, /Ready for pickup by|Overdue|Ship by|Fulfillment actions/i);
+      }
+    }
+  }
+});
+
 test("both participants see the pending full refund without premature fulfillment prompts", async () => {
   for (const kind of ["seller", "buyer"]) {
     const fixture = order({

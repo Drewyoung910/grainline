@@ -7,7 +7,8 @@ SET LOCAL statement_timeout = '5s';
 CREATE FUNCTION public.grainline_staff_marketplace_summary(p_actor_id text)
 RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, mature boolean,
                setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb, early_buyers jsonb,
-               paid_in_7_days integer, first_paid_days_30_to_60 integer, accounts_created integer)
+               paid_in_7_days integer, first_paid_days_30_to_60 integer, accounts_created integer,
+               deadline_results jsonb)
 LANGUAGE plpgsql STABLE PARALLEL UNSAFE SECURITY DEFINER
 SET search_path = pg_catalog
 -- The cost of compilation can dominate the fixed, occasional staff read.
@@ -190,6 +191,40 @@ BEGIN
       AND COALESCE(o."giftWrappingPriceCents",0) >= 0
       AND o."chargedTotalCents" = o."itemsSubtotalCents"::bigint + o."shippingAmountCents"
             + o."taxAmountCents" + COALESCE(o."giftWrappingPriceCents",0)
+  ), deadlines AS (
+    -- Group by deadline, not when a maker acted. A missed deadline with
+    -- no action yet belongs in the denominator. A terminal status without
+    -- its timestamp is unknown, not evidence that the maker missed it.
+    SELECT pg_catalog.date_trunc('week', o."processingDeadline") AS started,
+           o."buyerId" AS buyer, o."sellerProfileId" AS shop,
+           CASE WHEN o."fulfillmentMethod" = 'SHIPPING' THEN 'shipping' ELSE 'pickup' END AS method,
+           CASE
+             WHEN action.marked IS NULL AND o."fulfillmentStatus" = 'PENDING' THEN 'missed'
+             WHEN action.marked BETWEEN o."paidAt" AND o."processingDeadline" THEN 'met'
+             WHEN action.marked > o."processingDeadline" AND action.marked <= cutoff THEN 'missed'
+           END AS bucket
+    FROM public."Order" o
+    CROSS JOIN LATERAL (
+      SELECT CASE WHEN o."fulfillmentMethod" = 'SHIPPING' THEN o."shippedAt" ELSE o."pickupReadyAt" END AS marked
+    ) AS action
+    WHERE o."processingDeadline" >= this_monday - interval '84 days'
+      AND o."processingDeadline" < this_monday
+      -- Indexable paidAt bound, including the longest supported lead time.
+      AND o."paidAt" >= this_monday - interval '449 days' AND o."paidAt" < this_monday
+      AND o."processingDeadline" > o."paidAt"
+      AND o."processingDeadline" <= o."paidAt" + interval '365 days'
+      AND o."stripeSessionId" ~ '[^[:space:]]' AND o."buyerDataPurgedAt" IS NULL
+      AND o."sellerRefundId" IS NULL AND o."sellerRefundAmountCents" IS NULL
+      AND o."sellerRefundLockedAt" IS NULL AND o."refundClaimId" IS NULL
+      AND o."blockedCheckoutRefundRequiredAt" IS NULL AND o."sellerDeauthorizedAt" IS NULL
+      AND NOT o."paymentRefundBlocked" AND NOT o."paymentOpenDisputeBlocked"
+      AND NOT o."paymentConversionDisputeBlocked"
+      AND ((o."fulfillmentMethod" = 'SHIPPING' AND o."fulfillmentStatus" IN ('PENDING','SHIPPED','DELIVERED')
+            AND o."pickupReadyAt" IS NULL AND o."pickedUpAt" IS NULL)
+        OR (o."fulfillmentMethod" = 'PICKUP' AND o."fulfillmentStatus" IN ('PENDING','READY_FOR_PICKUP','PICKED_UP')
+            AND o."shippedAt" IS NULL AND o."deliveredAt" IS NULL))
+      AND (o."fulfillmentStatus" <> 'PENDING' OR
+           (action.marked IS NULL AND o."pickedUpAt" IS NULL AND o."deliveredAt" IS NULL))
   ), cells AS (
     -- No marginal totals. A busy shop or repeat buyer cannot satisfy
     -- either minimum alone. Skip rows detached during account cleanup.
@@ -198,6 +233,8 @@ BEGIN
       SELECT 'reservation' AS series, * FROM reservations
       UNION ALL
       SELECT 'delivery', * FROM shipping
+      UNION ALL
+      SELECT method, started, buyer, shop, bucket FROM deadlines
     ) events
     -- Account deletion can leave foreign keys on retained business records.
     JOIN public."User" b ON b.id = events.buyer AND b."deletedAt" IS NULL
@@ -206,6 +243,15 @@ BEGIN
     WHERE bucket IS NOT NULL AND buyer ~ '[^[:space:]]' AND shop ~ '[^[:space:]]'
     GROUP BY started, series, bucket
     HAVING pg_catalog.count(DISTINCT buyer) >= 10 AND pg_catalog.count(DISTINCT shop) >= 10
+  ), outcomes_by_method AS (
+    -- Only publish a rate when BOTH sides cleared the independent
+    -- buyer and shop thresholds. No combined total across methods.
+    SELECT started, series, pg_catalog.jsonb_object_agg(bucket, n) AS counts
+    FROM cells WHERE series IN ('shipping', 'pickup')
+    GROUP BY started, series HAVING pg_catalog.count(*) = 2
+  ), readiness AS (
+    SELECT started, pg_catalog.jsonb_object_agg(series, counts) AS results
+    FROM outcomes_by_method GROUP BY started
   ), checkout AS (
     SELECT started,
            pg_catalog.jsonb_object_agg(bucket, n) FILTER (WHERE series = 'reservation') AS outcomes,
@@ -275,8 +321,9 @@ BEGIN
          -- both the additional successes and the residual if either is small.
          CASE WHEN w.start_at + interval '67 days' <= cutoff
                    AND c.paid >= 10 AND c.later >= 10 AND c.starts - c.paid - c.later >= 10
-              THEN c.later::integer END, reg.n::integer
+              THEN c.later::integer END, reg.n::integer, ready.results
     FROM weeks AS w
+    LEFT JOIN readiness ready ON ready.started = w.start_at
     LEFT JOIN registrations reg ON reg.started = w.start_at
     LEFT JOIN cohorts AS c ON c.started = w.start_at
     LEFT JOIN checkout AS ch ON ch.started = w.start_at

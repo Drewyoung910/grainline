@@ -301,7 +301,9 @@ export default function PrivacyPage() {
               open or was released. We group releases by reason, such as an expired
               checkout session or a failed delayed payment. We compare account creation and
               payment dates to count how many new accounts pay within 30 days and how many
-              of those buyers pay again at least 24 hours and less than 30 days after the first payment. We use account and
+              of those buyers pay again at least 24 hours and less than 30 days after the first
+              payment. We compare order deadlines with the times orders were marked shipped or
+              ready for pickup to see how often the marketplace meets those deadlines. We use account and
               shop identifiers to limit reporting on small groups. The weekly reports
               show counts without names, addresses, account identifiers or payment
               references. These reports work independently of optional page counts.

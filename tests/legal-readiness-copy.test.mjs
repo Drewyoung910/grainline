@@ -72,7 +72,8 @@ test("the draft describes device storage, map links and automated Guild decision
   for (const statement of ["local storage for the guest cart", "session storage for shipping address",
     "center coordinates", "browser history", "24-hour expiration", "30-day expiration",
     "signed-in account ID in local storage", "Appeal a decision", 'href="/legal/data-request"',
-    "Automated checks can remove badges", "730 days", "new Grainline accounts by week, excluding staff and deleted accounts", "GPC does not currently switch off"]) {
+    "Automated checks can remove badges", "730 days", "new Grainline accounts by week, excluding staff and deleted accounts",
+    "order deadlines with the times orders were marked shipped or ready for pickup", "GPC does not currently switch off"]) {
     assert.ok(privacy.includes(statement), statement);
   }
   assert.doesNotMatch(privacy, /all badge approval and revocation decisions include human review|shopping cart cookies|These cookies are optional|no personal information\./);

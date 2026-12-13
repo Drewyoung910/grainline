@@ -178,7 +178,7 @@ function NewShops({ data }: { data: WeeklyData }) {
   return (
     <section aria-labelledby="shops">
       <h2 id="shops" className="font-display text-2xl">New shops and first sales</h2>
-      {data.state === "unavailable" ? <p role="status">Account and shop trends are temporarily unavailable. Checkout, shipping and repeat payment counts are also unavailable.</p> : (
+      {data.state === "unavailable" ? <p role="status">Account and shop trends are temporarily unavailable. Checkout, shipping, preparation and repeat payment counts are also unavailable.</p> : (
         <>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
             Starts count shop profiles still on file, including incomplete setups. Opening the Workshop
@@ -278,11 +278,14 @@ const shippingLabels = {
   high: "25% or more",
 } as const;
 
-function WeeklyCounts<Key extends string>({ rows, labels, select, empty }: {
+function WeeklyCounts<Key extends string, Value extends number | string>({
+  rows, labels, select, empty, earlierLabel = "Earlier payment weeks",
+}: {
   rows: Week[];
   labels: Record<Key, string>;
-  select: (week: Week) => Partial<Record<Key, number>> | null;
+  select: (week: Week) => Partial<Record<Key, Value>> | null;
   empty: string;
+  earlierLabel?: string;
 }) {
   if (!rows.some(select)) return <p className="mt-3 text-sm">{empty}</p>;
   function renderWeek(week: Week) {
@@ -296,11 +299,11 @@ function WeeklyCounts<Key extends string>({ rows, labels, select, empty }: {
             {(Object.keys(labels) as Key[]).map((key) => {
               const n = counts[key];
               return (
-                <div key={key} className="flex items-baseline justify-between gap-2">
+                <div key={key} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                   <dt>{labels[key]}</dt>
                   <dd className="font-semibold tabular-nums">
                     {n === undefined ? <><span aria-hidden="true">—</span><span className="sr-only">Withheld</span></>
-                      : number.format(n)}
+                      : typeof n === "number" ? number.format(n) : n}
                   </dd>
                 </div>
               );
@@ -317,7 +320,7 @@ function WeeklyCounts<Key extends string>({ rows, labels, select, empty }: {
       {recent.map(renderWeek)}
       {earlier.some(select) && (
         <details open={!recent.some(select)}>
-          <summary className="cursor-pointer py-3 text-sm font-medium">Earlier payment weeks</summary>
+          <summary className="cursor-pointer py-3 text-sm font-medium">{earlierLabel}</summary>
           <div className="divide-y divide-neutral-200">{earlier.map(renderWeek)}</div>
         </details>
       )}
@@ -446,6 +449,40 @@ function Checkout({ rows, quotesDisabled }: { rows: Week[]; quotesDisabled: bool
   );
 }
 
+function Deadlines({ rows }: { rows: Week[] }) {
+  function results({ deadline_results: results }: Week) {
+    if (!results) return null;
+    const { shipping, pickup } = results;
+    return {
+      shipping: shipping && portion(shipping.met, shipping.met + shipping.missed),
+      pickup: pickup && portion(pickup.met, pickup.met + pickup.missed),
+    };
+  }
+  return (
+    <section aria-labelledby="deadlines">
+      <h2 id="deadlines" className="font-display text-2xl">Order preparation</h2>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        Orders marked shipped or ready for pickup by their deadline, grouped by week due (UTC).
+        A label purchase can mark an order shipped before the carrier has it. A dash means withheld.
+      </p>
+      <WeeklyCounts rows={rows} labels={{ shipping: "Marked shipped", pickup: "Ready for pickup" }}
+        select={results} earlierLabel="Earlier deadline weeks" empty="No weeks meet the reporting thresholds yet." />
+      <details className="mt-2 max-w-3xl text-sm text-neutral-600">
+        <summary className="cursor-pointer py-3 font-medium">How we count orders</summary>
+        <p>
+          Pickup uses the time the maker marked the order ready. The buyer can collect it later.
+          Orders still waiting after the deadline count as missed, even if a case paused preparation.
+          We exclude orders with recorded refunds, payment blocks or missing deadline information.
+        </p>
+        <p className="mt-2">
+          For each method, we need at least 10 buyers and 10 shops both in the group that met the
+          deadline and in the group that missed it. These figures don’t affect Guild standing.
+        </p>
+      </details>
+    </section>
+  );
+}
+
 function EarlyBuyers({ rows }: { rows: Week[] }) {
   const available = rows.flatMap(({ week_start, accounts_created, early_buyers }) =>
     accounts_created !== null && early_buyers ? [{ week_start, accounts_created, ...early_buyers }] : []);
@@ -516,6 +553,7 @@ export default async function AdminMetricsPage() {
       {cohorts.state === "available" && (
         <>
           <Checkout rows={cohorts.rows} quotesDisabled={quotes.state === "disabled"} />
+          <Deadlines rows={cohorts.rows} />
           <EarlyBuyers rows={cohorts.rows} />
         </>
       )}

@@ -14,6 +14,7 @@ const common = {
   "next/link": { __esModule: true, default: ({ href, children }) => React.createElement("a", { href }, children) },
   "@/lib/orderPaymentPresentation": await import("../src/lib/orderPaymentPresentation.ts"),
   "@/lib/orderTotals": await import("../src/lib/orderTotals.ts"),
+  "@/components/LocalDate": { default: loadWithStubs("src/components/LocalDate.tsx").default },
   "@/lib/fulfillmentLabels": await import("../src/lib/fulfillmentLabels.ts"),
   "@/lib/databaseErrors": { isMissingDatabaseFunction },
   "@/components/SegmentedControl": {
@@ -117,10 +118,29 @@ async function renderTabbedSales({ tab, rows, outcome, counts = { ALL: 3, TO_SHI
 test("tabs show their counts and the requested tab is read from the database", async () => {
   const { html, calls } = await renderTabbedSales({ tab: "to-ship", rows: [orderRow()] });
   assert.equal(calls[0].group, "TO_SHIP");
-  assert.match(html, /To ship \(1\)/);
-  assert.match(html, /Sent \(1\)/);
+  assert.match(html, /To prepare \(1\)/);
+  assert.match(html, /Shipped or ready \(1\)/);
   assert.match(html, /href="\/dashboard\/sales\?tab=done"/);
   assert.match(html, /Late: was due/);
+});
+
+test("a shared processing deadline never instructs a pickup seller to ship", async t => {
+  t.mock.method(Date, "now", () => Date.parse("2026-12-02T12:00:00Z"));
+  for (const shippingTitle of ["Local pickup", "Ground", null]) {
+    const row = orderRow({ shippingTitle, shippingAmountCents: 0 });
+    const { html } = await renderTabbedSales({ tab: "to-ship", rows: [row] });
+    assert.doesNotMatch(html, /To ship|Ship by|Late:/);
+    assert.match(html, /To prepare/);
+    assert.match(html, /Due by .*Dec 3, 2026.*6:00 AM/);
+    assert.match(html, /href="\/dashboard\/sales\?tab=to-ship"/);
+  }
+  const ready = await renderTabbedSales({ tab: "sent", rows: [
+    orderRow({ fulfillmentStatus: "READY_FOR_PICKUP", listGroup: "SENT" }),
+  ] });
+  assert.match(ready.html, /Ready for pickup/);
+  assert.doesNotMatch(ready.html, />Sent |Due by|Late:/);
+  const unpaid = await renderTabbedSales({ rows: [orderRow({ paidAt: null })] });
+  assert.doesNotMatch(unpaid.html, /Due by|Late:|Ship by|>To prepare<\/span>/);
 });
 
 test("an unknown tab falls back to all orders", async () => {
@@ -132,7 +152,7 @@ test("a shipped order shows no ship-by line, and an empty tab says so", async ()
   const shipped = await renderTabbedSales({ tab: "sent", rows: [orderRow({ fulfillmentStatus: "SHIPPED", listGroup: "SENT" })] });
   assert.doesNotMatch(shipped.html, /Ship by|Late:/);
   const empty = await renderTabbedSales({ tab: "to-ship", rows: [], counts: { ALL: 2, TO_SHIP: 0, SENT: 1, DONE: 1 } });
-  assert.match(empty.html, /Nothing to ship/);
+  assert.match(empty.html, /Nothing to prepare/);
 });
 
 test("full pending refunds keep the order visible without prompting the maker to ship", async () => {
@@ -144,7 +164,7 @@ test("full pending refunds keep the order visible without prompting the maker to
       });
       assert.match(html, /Refund processing/);
       assert.match(html, /On hold/);
-      assert.doesNotMatch(html, /Late:|Ship by|Fully refunded|Refund issued/);
+      assert.doesNotMatch(html, /Late:|Ship by|Due by|Fully refunded|Refund issued/);
     }
   }
   const partial = await renderTabbedSales({

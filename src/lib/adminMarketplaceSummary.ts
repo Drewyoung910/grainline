@@ -10,6 +10,7 @@ const shippingGroups = ["pickup", "free", "low", "medium", "high"] as const;
 type Cohort = {
   early_buyers: { paid: number; again: number } | null;
   reservation_outcomes: Partial<Record<typeof reservationGroups[number], number>> | null;
+  deadline_results: Partial<Record<"shipping" | "pickup", { met: number; missed: number }>> | null;
   shipping_bands: Partial<Record<typeof shippingGroups[number], number>> | null;
   setup_now: SetupCounts | null;
   week_start: string;
@@ -50,6 +51,16 @@ function validCells(value: unknown, allowed: readonly string[]) {
   return entries.length > 0 && entries.every(([key, n]) => allowed.includes(key) && count(n));
 }
 
+function validDeadlines(value: Cohort["deadline_results"]) {
+  if (value === null) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return entries.length > 0 && entries.every(([method, pair]) =>
+    (method === "shipping" || method === "pickup") && pair && typeof pair === "object" &&
+    !Array.isArray(pair) && Object.keys(pair).length === 2 &&
+    count(pair.met) && count(pair.missed) && Number.isSafeInteger(pair.met + pair.missed));
+}
+
 function validBuyers(group: Cohort["early_buyers"], accounts: number | null, start: number, now: number) {
   if (group === null) return true;
   // Allow both 30-day windows for everyone who joined during the week.
@@ -66,7 +77,7 @@ function valid(rows: Cohort[], now: number) {
   if (!Array.isArray(rows) || rows.length !== 12) return false;
   return rows.every((row, index) => {
     const start = monday - (index + 1) * 7 * day;
-    if (!row || Object.keys(row).length !== 11 ||
+    if (!row || Object.keys(row).length !== 12 ||
         row.week_start !== new Date(start).toISOString().slice(0, 10) ||
         row.mature !== (start + 37 * day <= now)) return false;
     const { shops_started: total, paid_in_30_days: paid } = row;
@@ -74,7 +85,7 @@ function valid(rows: Cohort[], now: number) {
     if (row.accounts_created !== null && !count(row.accounts_created)) return false;
     if (!validSetup(row.setup_now, total) || !validBuyers(row.early_buyers, row.accounts_created, start, now) ||
         !validCells(row.reservation_outcomes, reservationGroups) ||
-        !validCells(row.shipping_bands, shippingGroups) ||
+        !validCells(row.shipping_bands, shippingGroups) || !validDeadlines(row.deadline_results) ||
         (index >= 2 && row.reservation_outcomes !== null)) return false;
     const early = row.paid_in_7_days;
     const later = row.first_paid_days_30_to_60;
@@ -94,7 +105,7 @@ export async function readShopCohorts(actorId: string) {
       await tx.$queryRaw`SELECT pg_catalog.set_config('statement_timeout', '2000', true)`;
       return tx.$queryRaw<Cohort[]>`
         SELECT week_start, accounts_created, shops_started, paid_in_30_days, mature, setup_now,
-               reservation_outcomes, shipping_bands, early_buyers, paid_in_7_days, first_paid_days_30_to_60
+               reservation_outcomes, shipping_bands, deadline_results, early_buyers, paid_in_7_days, first_paid_days_30_to_60
         FROM public.grainline_staff_marketplace_summary(${actorId}::text)
         ORDER BY week_start DESC
       `;

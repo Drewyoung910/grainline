@@ -385,9 +385,11 @@ The [stale staff review correction](analytics-review-20261212.md#december-13-sta
 
 ## December 13 account reporting
 
-Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` unset. The restricted draft now returns eleven columns. Check the target signature first. An installed ten-column function requires a reviewed return-type transition and compatible application rollout. No migration ships here.
+Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` unset. The restricted draft now returns twelve columns. Check the target signature first. An installed ten- or eleven-column function requires a reviewed return-type transition and compatible application rollout. No migration ships here.
 
 Before enabling, review the notice and historical use with counsel, verify separate database grants and signed-in staff and PIN checks, compare repeated reports for small-group disclosure and measure cost against realistic account history. The schema has no dedicated `User.createdAt` index. Check query plans before adding one. This report needs no provider changes.
+
+Check [order preparation](marketplace-measurement-20261212.md#order-preparation) with realistic order history and active cases. Verify the maximum lead time, lookback cost, late edits, label timing, partial refund exclusions and method-specific thresholds. In a signed-in test shop check long tab labels at phone widths, old tab links, deadline time zones, pending pickup, paused orders and active shipment details. The shared list projection cannot identify the method or all fulfillment holds. Preserve neutral list wording and keep actual fulfillment decisions on the detail path.
 
 ## December 13 buyer quote measurement
 

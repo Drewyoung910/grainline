@@ -26,7 +26,10 @@ describe("order refund presentation integration", () => {
       page,
       /!suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP"/,
     );
-    assert.match(page, /!suppressActiveFulfillment && order\.processingDeadline/);
+    // Both deadline displays are exercised with pending and final refunds
+    // in order-estimate-date-display.test.mjs.
+    assert.match(page, /const fulfillmentStopped = refundHold \|\| \(suppressActiveFulfillment/);
+    assert.match(page, /const due = order\.paidAt && status === "PENDING" && !fulfillmentStopped/);
   });
 
   it("uses the bounded summary's finalized amount without inventing a refund-state field", () => {
