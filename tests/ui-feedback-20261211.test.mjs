@@ -24,7 +24,7 @@ test("a click on the listing photo never leaves a keyboard focus frame", () => {
 
 test("the report menu button presses like the header icons", () => {
   const menu = source("src/components/BlockReportButton.tsx");
-  assert.match(menu, /motion-safe:active:scale-\[0\.92\]/u);
+  assert.match(menu, /\bpress\b/u);
   assert.match(menu, /\[@media\(hover:hover\)\]:hover:bg-neutral-900\/10/u);
 });
 

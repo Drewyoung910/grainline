@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
+import CheckoutSteps from "@/components/CheckoutSteps";
 import GiftNoteSection from "@/components/GiftNoteSection";
 import ShippingAddressForm from "@/components/ShippingAddressForm";
 import ShippingRateSelector from "@/components/ShippingRateSelector";
@@ -65,19 +66,24 @@ const EmbeddedCheckoutPanel = dynamic(
 const QUANTITY_STEP_CLASS =
   "inline-flex size-9 touch-manipulation items-center justify-center text-base text-neutral-700 transition-colors hover:bg-[#EFEAE0] aria-disabled:cursor-not-allowed aria-disabled:text-neutral-300 aria-disabled:hover:bg-transparent [@media(pointer:coarse)]:size-11";
 
+// One place for the total and the next step, on every step that has them.
+const ORDER_SUMMARY_CLASS =
+  "h-fit space-y-4 rounded-2xl bg-[#EFEAE0] p-5 lg:w-72 lg:shrink-0";
+
 function CartLoadingSkeleton() {
   return (
     <main
-      className="mx-auto max-w-3xl space-y-6 p-4 sm:p-8"
+      className="mx-auto max-w-4xl space-y-6 p-4 pb-10 sm:p-8 sm:pb-12"
       aria-busy="true"
       aria-label="Loading cart"
     >
       <div className="h-8 w-28 animate-pulse rounded-md bg-[#EFEAE0]" />
 
       {/* Mirrors the Cart / Address / Shipping / Payment progress pill. */}
-      <div className="h-9 w-[18rem] max-w-full animate-pulse rounded-full bg-[#EFEAE0]" />
+      <div className="h-10 w-full max-w-md animate-pulse rounded-xl bg-[#EFEAE0]" />
 
-      <section>
+      <div className="flex flex-col gap-6 lg:flex-row lg:gap-10">
+      <section className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-4 border-b border-neutral-200/70 pb-3">
           <div className="h-4 w-36 animate-pulse rounded bg-[#EFEAE0]" />
           <div className="h-4 w-24 animate-pulse rounded bg-[#EFEAE0]" />
@@ -85,8 +91,8 @@ function CartLoadingSkeleton() {
 
         <ul className="divide-y divide-neutral-200/60">
           {[0, 1].map((item) => (
-            <li key={item} className="flex items-center gap-3 py-3">
-              <div className="h-16 w-16 shrink-0 animate-pulse rounded bg-[#EFEAE0]" />
+            <li key={item} className="flex gap-4 py-4">
+              <div className="size-20 shrink-0 animate-pulse rounded-xl bg-[#EFEAE0] sm:size-24" />
               <div className="min-w-0 flex-1 space-y-2">
                 <div
                   className={`h-4 animate-pulse rounded bg-[#EFEAE0] ${item === 0 ? "w-3/4" : "w-2/3"}`}
@@ -102,17 +108,18 @@ function CartLoadingSkeleton() {
           ))}
         </ul>
 
-        <div className="space-y-2 border-t border-neutral-100 px-4 py-3">
+        <div className="space-y-2 border-t border-neutral-200/60 py-4">
           <div className="h-4 w-24 animate-pulse rounded bg-[#EFEAE0]" />
           <div className="h-3 w-52 max-w-full animate-pulse rounded bg-[#EFEAE0]" />
         </div>
       </section>
 
-      <div className="flex items-center justify-end gap-4">
-        <div className="h-4 w-32 animate-pulse rounded bg-[#EFEAE0]" />
-        <div className="h-6 w-20 animate-pulse rounded bg-[#EFEAE0]" />
+      <div className={ORDER_SUMMARY_CLASS}>
+        <div className="h-4 w-28 animate-pulse rounded bg-[#E3DCCB]" />
+        <div className="h-5 w-full animate-pulse rounded bg-[#E3DCCB]" />
+        <div className="h-11 w-full animate-pulse rounded-full bg-[#E3DCCB]" />
       </div>
-      <div className="h-11 w-full animate-pulse rounded-md bg-[#EFEAE0] sm:w-48" />
+      </div>
     </main>
   );
 }
@@ -1493,6 +1500,7 @@ function CartPage() {
     new Set(
       items.map((i) => (i.listing.currency || DEFAULT_CURRENCY).toLowerCase()),
     ).size > 1;
+  const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const cartCurrency = items[0]?.listing.currency || DEFAULT_CURRENCY;
   const hasBlockingCartChange =
     hasUnavailable ||
@@ -1537,31 +1545,39 @@ function CartPage() {
               className={`cart-row${removingIds.has(i.id) ? " cart-row-leaving" : ""}`}
               aria-busy={removingIds.has(i.id) || undefined}
             >
-              <div className="cart-row-content flex items-center gap-3 py-3">
+              <div className="cart-row-content flex gap-4 py-4">
                 {img ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={img}
                     alt=""
-                    className="h-16 w-16 rounded object-cover"
+                    className="size-20 shrink-0 rounded-xl object-cover sm:size-24"
                   />
                 ) : (
-                  <div className="h-16 w-16 rounded bg-neutral-100" />
+                  <div className="size-20 shrink-0 rounded-xl bg-neutral-100 sm:size-24" />
                 )}
 
-                <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex items-start justify-between gap-3">
                   {listingIsActive ? (
                     <Link
                       href={publicListingPath(i.listing.id, i.listing.title)}
-                      className="block truncate text-sm font-medium hover:underline"
+                      className="line-clamp-2 min-w-0 text-sm font-medium hover:underline"
                     >
                       {i.listing.title}
                     </Link>
                   ) : (
-                    <span className="block truncate text-sm font-medium text-neutral-700">
+                    <span className="line-clamp-2 min-w-0 text-sm font-medium text-neutral-700">
                       {i.listing.title}
                     </span>
                   )}
+                    <div className="shrink-0 text-sm font-medium">
+                      <RollingAmount
+                        cents={lineCents}
+                        currency={i.listing.currency}
+                      />
+                    </div>
+                  </div>
                   {(i.variantLabels ?? []).length > 0 && (
                     <p className="text-xs text-neutral-500 mt-0.5">
                       {(i.variantLabels ?? []).join(" · ")}
@@ -1606,7 +1622,8 @@ function CartPage() {
                       </div>
                     ))}
 
-                  <div className="mt-1 flex items-center gap-2 flex-wrap text-sm text-neutral-700">
+                  {(i.quantity > 1 || (i.priceChanged && !i.variantUnavailable)) && (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-neutral-600">
                     <span className="shrink-0">
                       {formatCurrencyCents(unitPriceCents, i.listing.currency)}{" "}
                       each
@@ -1617,7 +1634,12 @@ function CartPage() {
                         {formatCurrencyCents(i.priceCents, i.listing.currency)}
                       </span>
                     )}
+                  </div>
+                  )}
 
+                  {/* Quantity on the left, Remove under the price: the same two
+                      edges on every row, whatever the title wraps to. */}
+                  <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-sm text-neutral-700">
                     {(() => {
                       const maxQty = Math.max(
                         1,
@@ -1629,7 +1651,7 @@ function CartPage() {
                       // option which is confusing. Show a static label instead.
                       if (maxQty === 1) {
                         return (
-                          <span className="text-xs text-neutral-500 shrink-0">
+                          <span className="min-w-0 text-xs text-neutral-500">
                             Qty {i.quantity}
                             {i.listing.listingType === "MADE_TO_ORDER"
                               ? " · Made to order"
@@ -1659,7 +1681,7 @@ function CartPage() {
                         <div
                           role="group"
                           aria-label={`Quantity of ${i.listing.title}`}
-                          className="inline-flex shrink-0 items-center rounded-md border border-neutral-200 bg-white"
+                          className="inline-flex shrink-0 items-center overflow-hidden rounded-full border border-neutral-300 bg-white"
                         >
                           {/* aria-disabled rather than disabled, so a keyboard
                               user keeps focus on the button while it saves. */}
@@ -1705,7 +1727,7 @@ function CartPage() {
 
                     <button
                       type="button"
-                      className="inline-flex min-h-11 shrink-0 items-center rounded-md px-3 text-xs font-medium text-red-700 underline underline-offset-2 hover:bg-red-50 hover:text-red-800 disabled:opacity-50"
+                      className="inline-flex min-h-11 shrink-0 items-center pl-4 text-xs font-medium text-red-700 underline underline-offset-2 hover:text-red-800 disabled:opacity-50"
                       disabled={cartBusy}
                       onClick={() => removeItem(i.id)}
                     >
@@ -1714,12 +1736,6 @@ function CartPage() {
                   </div>
                 </div>
 
-                <div className="text-sm font-medium shrink-0">
-                  <RollingAmount
-                    cents={lineCents}
-                    currency={i.listing.currency}
-                  />
-                </div>
               </div>
             </li>
           );
@@ -1727,7 +1743,7 @@ function CartPage() {
       </ul>
 
       {/* Gift note */}
-      <div className="px-4 py-3 border-t border-neutral-100">
+      <div className="border-t border-neutral-200/60 py-4">
         <GiftNoteSection
           offersGiftWrapping={!!g.items[0]?.listing.offersGiftWrapping}
           giftWrappingPriceCents={
@@ -2001,56 +2017,39 @@ function CartPage() {
     }
   };
 
+  const addressSummary = shippingAddress && (
+    <p className="min-w-0 text-sm text-neutral-600">
+      <span className="font-medium text-neutral-900">Delivering to:</span>{" "}
+      {shippingAddress.name}, {shippingAddress.line1}, {shippingAddress.city},{" "}
+      {shippingAddress.state} {shippingAddress.postalCode}
+    </p>
+  );
+
   return (
     <main
-      key={step}
       data-scroll-anchor
       data-cart-steps={stepChanged ? "" : undefined}
-      className="mx-auto max-w-3xl p-4 sm:p-8 space-y-6"
+      className="mx-auto max-w-4xl space-y-6 p-4 pb-10 sm:p-8 sm:pb-12"
     >
-      <h1 className="font-display text-2xl font-semibold">Your cart</h1>
+      <h1 className="font-display text-2xl font-semibold">
+        {step === "review" ? "Your cart" : "Checkout"}
+      </h1>
 
-      {/* A restrained underline moves between steps. It keeps the progress
-          animation without nesting a second white pill inside the track. */}
-      <ol
-        className="relative mb-6 grid w-full max-w-md grid-cols-4 rounded-xl bg-[#EFEAE0] px-1 py-2 text-sm"
-        aria-label="Checkout progress"
-      >
-        <li
-          role="presentation"
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-1 left-1 h-0.5 w-[calc((100%_-_0.5rem)/4)] rounded-full bg-[#2C1F1A] transition-transform duration-[420ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none"
-          style={{ transform: `translateX(${currentStepIndex * 100}%)` }}
-        />
-        {checkoutSteps.map((entry) => (
-          <li
-            key={entry.key}
-            aria-current={step === entry.key ? "step" : undefined}
-            className={`relative z-[1] px-1 pb-1 text-center transition-colors duration-300 ${
-              step === entry.key
-                ? "font-semibold text-neutral-900"
-                : "text-neutral-600"
-            }`}
-          >
-            {canRevisitStep(entry.key) ? (
-              <button
-                type="button"
-                onClick={() => revisitStep(entry.key)}
-                className="rounded-md px-1 underline-offset-4 hover:text-neutral-900 hover:underline"
-              >
-                {entry.label}
-              </button>
-            ) : (
-              entry.label
-            )}
-          </li>
-        ))}
-      </ol>
+      <CheckoutSteps
+        className="max-w-md"
+        steps={checkoutSteps}
+        current={step}
+        canRevisit={canRevisitStep}
+        onRevisit={revisitStep}
+      />
 
+      {/* Only this part is replaced from step to step; the heading and the bar
+          above stay put. */}
+      <div key={step} data-step-content className="space-y-6">
       {error && (
         <div
           role="alert"
-          className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+          className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
         >
           {error}
         </div>
@@ -2060,7 +2059,7 @@ function CartPage() {
         !heldCheckout &&
         clientSecrets.length === 0 &&
         !resumingCheckout && (
-          <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
             {checkoutDisabledMessage ?? "Checkout is not open yet."} You can
             still keep pieces in your cart.
           </div>
@@ -2070,7 +2069,7 @@ function CartPage() {
       {step === "review" && (
         <>
           {heldCheckout && (
-            <div className="flex flex-col gap-3 rounded-md bg-[#EFEAE0] p-4 text-sm text-neutral-800 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-xl bg-[#EFEAE0] p-4 text-sm text-neutral-800 sm:flex-row sm:items-center sm:justify-between">
               <span>
                 {heldCheckout.cleanupOnly
                   ? heldCheckout.processing
@@ -2114,37 +2113,30 @@ function CartPage() {
             </div>
           )}
 
+          <div className="flex flex-col gap-6 lg:flex-row lg:gap-10">
+          <div className="min-w-0 flex-1 space-y-6">
           {sellerSections}
 
-          <div className="flex items-center justify-end gap-4">
-            <div className="text-sm text-neutral-600">
-              Subtotal (items only)
-            </div>
-            <div className="text-lg font-semibold">
-              <RollingAmount cents={grandTotal} currency={cartCurrency} />
-            </div>
-          </div>
-
           {hasUnavailable && (
-            <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
               Some items in your cart are no longer available. Please remove
               them before continuing.
             </div>
           )}
           {hasVariantUnavailable && (
-            <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
               Some selected options are no longer available. Please remove those
               items before continuing.
             </div>
           )}
           {hasStockExceeded && (
-            <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
               Some quantities exceed current stock. Adjust those quantities
               before continuing.
             </div>
           )}
           {hasPriceChanged && (
-            <div className="flex flex-col gap-3 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 sm:flex-row sm:items-center sm:justify-between">
               <span>
                 Some prices changed since the items were added to your cart.
               </span>
@@ -2159,16 +2151,34 @@ function CartPage() {
             </div>
           )}
           {hasMixedCurrencies && (
-            <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
               Items with different currencies cannot be checked out together.
               Please check out one currency at a time.
             </div>
           )}
 
+          </div>
+          <div className={ORDER_SUMMARY_CLASS}>
+            <h2 className="text-sm font-medium text-neutral-900">Order summary</h2>
+            <div className="space-y-2 text-sm">
+              <div className="flex items-baseline justify-between gap-4 text-base">
+                <span className="text-neutral-900">Subtotal</span>
+                <span className="font-semibold">
+                  <RollingAmount cents={grandTotal} currency={cartCurrency} />
+                </span>
+              </div>
+              {!heldCheckout && (
+                <p className="text-neutral-600">
+                  {totalGiftWrappingCents > 0
+                    ? "Gift wrapping, shipping and tax come next."
+                    : "Shipping and tax come next."}
+                </p>
+              )}
+            </div>
           {needsSignIn ? (
             <Link
               href={signInPathForRedirect("/cart")}
-              className="btn btn-primary w-full sm:w-auto"
+              className="btn btn-primary w-full"
             >
               Sign in to check out
             </Link>
@@ -2176,7 +2186,7 @@ function CartPage() {
             <button
               type="button"
               disabled
-              className="btn btn-primary mt-6 w-full sm:w-auto"
+              className="btn btn-primary w-full"
             >
               Checkout opens soon
             </button>
@@ -2191,19 +2201,22 @@ function CartPage() {
               }}
               disabled={items.length === 0 || hasBlockingCartChange}
               aria-busy={cartBusy || undefined}
-              className="group inline-flex items-center justify-center gap-1 btn btn-primary mt-6 w-full sm:w-auto"
+              className="group inline-flex items-center justify-center gap-1 btn btn-primary w-full"
             >
               Continue to address
               <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
             </button>
           )}
+          </div>
+          </div>
         </>
       )}
 
       {/* Step 2: Address */}
       {step === "address" && (
-        <div className="max-w-xl py-2">
-          <h2 className="font-display text-2xl text-neutral-900 mb-6">
+        <div className="flex flex-col gap-6 lg:flex-row lg:gap-10">
+        <div className="min-w-0 flex-1">
+          <h2 className="mb-5 font-display text-xl text-neutral-900">
             Shipping address
           </h2>
           <ShippingAddressForm
@@ -2225,21 +2238,26 @@ function CartPage() {
             }}
           />
         </div>
+          {/* On a phone the form comes straight after the cart, so repeating
+              the total above the keyboard only pushes it down. */}
+          <div className={`${ORDER_SUMMARY_CLASS} hidden lg:block`}>
+            <h3 className="text-sm font-medium text-neutral-900">Order summary</h3>
+            <div className="flex items-baseline justify-between gap-4 text-sm">
+              <span className="text-neutral-600">
+                {itemCount === 1 ? "1 item" : `${itemCount} items`}
+              </span>
+              <span className="font-medium">{formatCurrencyCents(grandTotal, cartCurrency)}</span>
+            </div>
+            <p className="text-sm text-neutral-600">Shipping and tax come next.</p>
+          </div>
+        </div>
       )}
 
       {/* Step 3: Shipping */}
       {step === "shipping" && shippingAddress && (
         <>
-          {/* Address summary */}
-          <div className="flex items-center justify-between gap-4 mb-6 p-3 rounded-md bg-[#EFEAE0]">
-            <p className="text-sm text-neutral-600">
-              <span className="font-medium text-neutral-900">
-                Delivering to:
-              </span>{" "}
-              {shippingAddress.name}, {shippingAddress.line1},{" "}
-              {shippingAddress.city}, {shippingAddress.state}{" "}
-              {shippingAddress.postalCode}
-            </p>
+          <div className="flex items-center justify-between gap-4 rounded-xl bg-[#EFEAE0] px-4 py-3">
+            {addressSummary}
             <button
               type="button"
               disabled={creatingSession}
@@ -2250,15 +2268,15 @@ function CartPage() {
                 setStep("address");
                 router.push("/cart?step=address", { scroll: false });
               }}
-              className="text-sm text-neutral-500 hover:text-neutral-700 whitespace-nowrap flex-shrink-0 disabled:cursor-wait disabled:opacity-50"
+              className="-mx-2 inline-flex min-h-11 shrink-0 items-center px-2 text-sm text-neutral-700 underline underline-offset-2 hover:text-neutral-900 disabled:cursor-wait disabled:opacity-50"
             >
               Change
             </button>
           </div>
 
-          <div className="flex flex-col lg:flex-row gap-8">
+          <div className="flex flex-col gap-6 lg:flex-row lg:gap-10">
             {/* Shipping rate selectors */}
-            <div className="flex-1 space-y-6">
+            <div className="min-w-0 flex-1 space-y-5">
               <h2 className="font-display text-xl text-neutral-900">
                 Choose shipping
               </h2>
@@ -2283,7 +2301,7 @@ function CartPage() {
             </div>
 
             {/* Order summary sidebar */}
-            <div className="lg:w-72 rounded-lg border border-stone-200/60 bg-[#EFEAE0] shadow-sm p-5 h-fit space-y-4">
+            <div className={ORDER_SUMMARY_CLASS}>
               <h3 className="text-sm font-medium text-neutral-900">
                 Order summary
               </h3>
@@ -2318,17 +2336,15 @@ function CartPage() {
                         currency={cartCurrency}
                       />
                     ) : (
-                      "Selecting..."
+                      "Choose one"
                     )}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-neutral-600">Tax</span>
-                  <span className="text-neutral-500">
-                    Calculated at checkout
-                  </span>
+                  <span className="text-neutral-600">Added at payment</span>
                 </div>
-                <hr className="border-neutral-100" />
+                <hr className="border-[#2C1F1A]/10" />
                 <div className="flex justify-between text-base">
                   <span className="text-neutral-900">Estimated total</span>
                   <span className="font-semibold">
@@ -2393,18 +2409,11 @@ function CartPage() {
 
       {step === "payment" && clientSecrets.length > 0 && (
         <>
-          {/* Address summary */}
-          <div className="flex items-center justify-between gap-4 mb-6 p-3 rounded-md bg-[#EFEAE0]">
-            <p className="text-sm text-neutral-600">
-              <span className="font-medium text-neutral-900">
-                Delivering to:
-              </span>{" "}
-              {shippingAddress?.name}, {shippingAddress?.line1},{" "}
-              {shippingAddress?.city}, {shippingAddress?.state}{" "}
-              {shippingAddress?.postalCode}
-            </p>
-          </div>
+          <div className="max-w-[704px] rounded-xl bg-[#EFEAE0] px-4 py-3">{addressSummary}</div>
 
+          {/* As wide as it has always been: Stripe's form picks its own layout
+              from this. */}
+          <div className="max-w-[704px]">
           {currentPaymentIndex < clientSecrets.length ? (
             <EmbeddedCheckoutPanel
               key={clientSecrets[currentPaymentIndex].sellerId}
@@ -2443,6 +2452,7 @@ function CartPage() {
               </p>
             </div>
           )}
+          </div>
 
           {completedSessionIds.size === 0 ? (
             <button
@@ -2472,6 +2482,7 @@ function CartPage() {
           )}
         </>
       )}
+      </div>
     </main>
   );
 }

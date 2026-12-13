@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { readApiErrorMessage } from "@/lib/apiError";
 
@@ -15,12 +15,27 @@ export default function FulfillmentActionForm({
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  // What the seller left out. Shown beside the fields rather than in the
+  // browser's own "select an item in the list" bubble, which flickers over
+  // the menu it points at.
+  const [missing, setMissing] = useState<"carrier" | "number" | null>(null);
+  const carrierRef = useRef<HTMLSelectElement>(null);
+  const numberRef = useRef<HTMLInputElement>(null);
+  const errorId = useId();
   const [pending, setPending] = useState(false);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setError(null);
+    if (action === "shipped") {
+      const gap = !form.get("trackingCarrier") ? "carrier" : !String(form.get("trackingNumber") ?? "").trim() ? "number" : null;
+      setMissing(gap);
+      if (gap) {
+        (gap === "carrier" ? carrierRef : numberRef).current?.focus();
+        return;
+      }
+    }
     setPending(true);
     try {
       const res = await fetch(`/api/orders/${orderId}/fulfillment`, {
@@ -47,13 +62,18 @@ export default function FulfillmentActionForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-2">
+    <form onSubmit={handleSubmit} noValidate className="space-y-2">
       {action === "shipped" ? (
         <div className="flex flex-wrap gap-2">
           <select
+            ref={carrierRef}
             name="trackingCarrier"
-            required
-            className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+            aria-label="Carrier"
+            aria-required="true"
+            aria-invalid={missing === "carrier" || undefined}
+            aria-describedby={missing === "carrier" ? errorId : undefined}
+            onChange={() => setMissing((current) => (current === "carrier" ? null : current))}
+            className={`rounded-md border bg-white px-3 py-2 text-sm ${missing === "carrier" ? "border-red-600!" : "border-neutral-200"}`}
             defaultValue=""
           >
             <option value="" disabled>Carrier</option>
@@ -64,19 +84,29 @@ export default function FulfillmentActionForm({
             <option value="Other">Other</option>
           </select>
           <input
+            ref={numberRef}
             name="trackingNumber"
             placeholder="Tracking number"
-            required
-            className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+            aria-label="Tracking number"
+            aria-required="true"
+            aria-invalid={missing === "number" || undefined}
+            aria-describedby={missing === "number" ? errorId : undefined}
+            onChange={() => setMissing((current) => (current === "number" ? null : current))}
+            className={`rounded-md border bg-white px-3 py-2 text-sm ${missing === "number" ? "border-red-600!" : "border-neutral-200"}`}
           />
-          <button className="btn btn-secondary btn-sm" disabled={pending}>
+          <button type="submit" className="btn btn-secondary btn-sm" disabled={pending}>
             {pending ? "Saving…" : "Mark shipped"}
           </button>
         </div>
       ) : (
-        <button className="btn btn-secondary btn-sm" disabled={pending}>
+        <button type="submit" className="btn btn-secondary btn-sm" disabled={pending}>
           {pending ? "Saving…" : "Mark ready for pickup"}
         </button>
+      )}
+      {missing && (
+        <p id={errorId} role="alert" className="text-sm text-red-700">
+          {missing === "carrier" ? "Choose the carrier." : "Enter the tracking number."}
+        </p>
       )}
       {error && (
         <p role="alert" className="text-sm text-red-700">{error}</p>

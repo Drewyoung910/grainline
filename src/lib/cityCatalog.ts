@@ -1,4 +1,9 @@
+import { unstable_cache } from "next/cache";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import { prisma } from "@/lib/db";
 import { listingPublicCatalogCount, type ListingPublicCatalogFilter } from "@/lib/listingPublicCatalogAccess";
+import { publicListingWhere } from "@/lib/listingVisibility";
+import { sellerPublicMetroStaticSlugs } from "@/lib/sellerProfilePublicAccess";
 
 export type CityMetro = Readonly<{
   id: string;
@@ -43,3 +48,54 @@ export async function cityLocationFilter(
   const useNearby = metro.parentMetroId ? storedCount === 0 && nearbyCount > 0 : nearbyCount > storedCount;
   return useNearby ? { filter: nearby, count: nearbyCount } : { filter: stored, count: storedCount };
 }
+
+export type CityLink = Readonly<{
+  id: string;
+  slug: string;
+  name: string;
+  state: string;
+  parentMetroId: string | null;
+}>;
+
+// A count that failed leaves its city out until the next refresh.
+const hasPieces = (result: PromiseSettledResult<number>) => result.status === "fulfilled" && result.value > 0;
+
+async function readCitiesWithPieces(): Promise<CityLink[]> {
+  const select = {
+    id: true, slug: true, name: true, state: true, parentMetroId: true,
+    latitude: true, longitude: true, radiusMiles: true,
+  } as const;
+  const tagged = await prisma.metro.findMany({
+    where: {
+      isActive: true,
+      OR: [
+        { listings: { some: publicListingWhere() } },
+        { listingCityMetros: { some: publicListingWhere() } },
+      ],
+    },
+    select,
+  });
+  // Cities that have a shop but no piece carrying the city: keep the ones
+  // whose page would really show something.
+  const shopSlugs = (await sellerPublicMetroStaticSlugs()).map(({ slug }) => slug);
+  const taggedSlugs = new Set(tagged.map((metro) => metro.slug));
+  const candidates = await prisma.metro.findMany({
+    where: { isActive: true, slug: { in: shopSlugs.filter((slug) => !taggedSlugs.has(slug)) } },
+    select,
+  });
+  const counts = await mapWithConcurrency(candidates, 3, async (metro) =>
+    (await cityLocationFilter(null, metro)).count);
+  return [...tagged, ...candidates.filter((_, index) => hasPieces(counts[index]))]
+    .map(({ id, slug, name, state, parentMetroId }) => ({ id, slug, name, state, parentMetroId }))
+    .sort((left, right) => left.name.localeCompare(right.name) || left.slug.localeCompare(right.slug));
+}
+
+/**
+ * Cities worth linking to: each one's page has at least one piece on it. Use
+ * this for every list of city links, so a city never shows up with nothing in
+ * it and never goes missing because its first piece was posted too early.
+ */
+export const citiesWithPieces = unstable_cache(readCitiesWithPieces, ["cities-with-pieces-v1"], {
+  revalidate: 300,
+  tags: ["footer-metros"],
+});

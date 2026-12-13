@@ -68,12 +68,35 @@ export default function MakersMapExplorer({
     setHighlightedId(null);
   }, []);
 
+  // Fade whichever ends still have more shops past them.
+  const updateFade = React.useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const before = Math.max(list.scrollLeft, list.scrollTop);
+    const after = Math.max(
+      list.scrollWidth - list.clientWidth - list.scrollLeft,
+      list.scrollHeight - list.clientHeight - list.scrollTop,
+    );
+    list.toggleAttribute("data-more-before", before > 2);
+    list.toggleAttribute("data-more-after", after > 2);
+  }, []);
+  // Cards grow as their photos and taglines arrive.
+  React.useEffect(() => {
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateFade);
+    observer.observe(list);
+    for (const card of list.children) observer.observe(card);
+    return () => observer.disconnect();
+  });
+
   // A new area starts at its first shop. This waits for the new order to be on
   // the page: a snapping row holds on to the card it was resting on, so moving
   // it any earlier leaves the list open on the second or third shop.
   React.useLayoutEffect(() => {
     listRef.current?.scrollTo({ top: 0, left: 0, behavior: "instant" });
-  }, [visibleIds]);
+    updateFade();
+  }, [visibleIds, updateFade]);
 
   const byId = React.useMemo(() => new Map(points.map((point) => [point.id, point])), [points]);
   const inView = visibleIds
@@ -123,7 +146,11 @@ export default function MakersMapExplorer({
           ) : (
             <ul
               ref={listRef}
-              className="scrollbar-hidden -mx-4 flex min-h-0 snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scroll-padding-inline:1rem] sm:-mx-6 sm:px-6 sm:[scroll-padding-inline:1.5rem] lg:mx-0 lg:flex-1 lg:snap-none lg:flex-col lg:gap-4 lg:overflow-y-auto lg:overflow-x-hidden lg:overscroll-contain lg:px-0 lg:pb-2"
+              onScroll={updateFade}
+              // `relative` keeps the cards' hidden screen-reader text inside
+              // this row. Without it that text counts toward the page's width
+              // and a phone zooms the whole page out to fit it.
+              className="maker-list-fade scrollbar-hidden relative -mx-4 flex min-h-0 snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scroll-padding-inline:1rem] sm:-mx-6 sm:px-6 sm:[scroll-padding-inline:1.5rem] lg:mx-0 lg:flex-1 lg:snap-none lg:flex-col lg:gap-4 lg:overflow-y-auto lg:overflow-x-hidden lg:overscroll-contain lg:px-0 lg:pb-2"
             >
               {shown.map((point) => (
                 <MakerListCard

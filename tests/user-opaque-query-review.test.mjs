@@ -61,6 +61,9 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // Listing-wide cart stock adds one more reviewed ownerCartItemWhere use. It
   // repeats the existing { cartId, listingId } shape, so the unique frontier
   // and digest remain unchanged.
+  // The browse page's list of cities moved into cityCatalog.ts, which the
+  // footer now shares: the same two publicListingWhere() predicates under a new
+  // file name. With the old name put back the digest is the previous 8a1c491b.
   assert.equal(report.opaqueShapes.length, 83);
   // Author pagination shares its exact public predicate/cutoff across metadata
   // count and page slice. Only the author-page frontier changes: two copies of
@@ -73,7 +76,7 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   assert.equal(report.opaqueFactoryShapes.length, 11);
   assert.deepEqual(digest(reviewedFactories), {
     unique: 50,
-    sha256: "8a1c491baa9ce3dd1a04d5e93eff84bbbad9af991c451b3ba59c951cad3a340a",
+    sha256: "bf9c599f820955226e254185f9f60e804a3c1f132aae6906fd89de74b66d104f",
   });
   assert.deepEqual(digest(reviewedResidual), {
     unique: 13,

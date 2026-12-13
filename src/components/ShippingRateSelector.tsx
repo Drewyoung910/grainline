@@ -194,7 +194,7 @@ export default function ShippingRateSelector({
       <div className="space-y-2">
         <p className="text-sm font-medium text-neutral-500">Shipping from {sellerDisplayName}</p>
         {[0, 1, 2].map((i) => (
-          <div key={i} className="flex items-center justify-between p-3 rounded-md border border-neutral-200 animate-pulse">
+          <div key={i} className="flex min-h-[3.75rem] items-center justify-between rounded-xl border border-neutral-200 px-3.5 animate-pulse">
             <div className="flex items-center gap-3">
               <div className="h-4 w-4 rounded-full bg-neutral-200" />
               <div className="h-4 w-28 bg-neutral-200 rounded" />
@@ -210,12 +210,12 @@ export default function ShippingRateSelector({
     return (
       <div className="space-y-2">
         <p className="text-sm font-medium text-neutral-500">Shipping from {sellerDisplayName}</p>
-        <div className="flex items-center justify-between gap-3 p-3 rounded-md border border-neutral-200 text-sm text-neutral-500">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-neutral-200 px-3.5 py-3 text-sm text-neutral-600">
           <span role="alert">{errorMessage}</span>
           <button
             type="button"
             onClick={() => setRequestRevision((revision) => revision + 1)}
-            className="shrink-0 border border-neutral-200 bg-white px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
+            className="btn btn-secondary btn-sm shrink-0"
           >
             Retry
           </button>
@@ -237,34 +237,34 @@ export default function ShippingRateSelector({
         return (
           <label
             key={rate.objectId}
-            className={`flex items-center justify-between p-3 rounded-md border transition-colors ${disabled ? "cursor-default opacity-70" : "cursor-pointer"} ${
+            className={`flex min-h-[3.75rem] items-center justify-between gap-4 rounded-xl border px-3.5 py-2.5 transition-[background-color,border-color,box-shadow] ${disabled ? "cursor-default opacity-70" : "cursor-pointer"} ${
               isSelected
-                ? "bg-amber-50 border-amber-200"
+                ? "border-[#2C1F1A] bg-[#FBF8F3] shadow-[inset_0_0_0_1px_#2C1F1A]"
                 : "bg-white border-neutral-200 hover:border-neutral-300"
             }`}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <input
                 type="radio"
                 name={`shipping-${sellerId}`}
                 checked={isSelected}
                 onChange={() => onSelect(rate)}
-                className="radio-spring"
+                className="radio-spring shrink-0"
               />
-              <span className="text-sm text-neutral-700">
+              <span className="min-w-0 text-sm font-medium text-neutral-900">
                 {rateTitle(rate)}
                 {rate.objectId === "pickup" ? (
-                  <span className="block text-xs text-neutral-500">
+                  <span className="block text-xs font-normal text-neutral-600">
                     Confirm the pickup location with the maker by message before paying.
                   </span>
                 ) : rate.estDays != null && (
-                  <span className="text-xs text-neutral-500 ml-1">
-                    · {rate.estDays === 1 ? "1 business day" : `${rate.estDays} business days`}
+                  <span className="block text-xs font-normal text-neutral-600">
+                    {rate.estDays === 1 ? "1 business day" : `${rate.estDays} business days`}
                   </span>
                 )}
               </span>
             </div>
-            <span className="text-sm font-medium text-neutral-900">
+            <span className="shrink-0 text-sm font-medium text-neutral-900">
               {rate.amountCents === 0
                 ? "Free"
                 : formatCurrencyCents(rate.amountCents, rate.currency)}

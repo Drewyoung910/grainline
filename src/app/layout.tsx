@@ -8,6 +8,7 @@ import { getFooterMetros } from "@/lib/footerMetros";
 import { Geist, Newsreader } from "next/font/google";
 import { Suspense } from "react";
 import SiteAnalytics from "@/components/SiteAnalytics";
+import PressDepth from "@/components/PressDepth";
 
 // Typefaces from the motion prototype, self-hosted by next/font (no request
 // to Google at runtime). Geist for text; Newsreader for headings, with its
@@ -189,6 +190,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </div>
           </footer>
         </Providers>
+        <PressDepth />
         <SiteAnalytics />
       </body>
     </html>

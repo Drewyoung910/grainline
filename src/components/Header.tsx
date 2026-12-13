@@ -524,14 +524,12 @@ export default function Header() {
   }, [isSignedIn, loadAnonymousCartCount, loadCartCount]);
 
   const iconButtonClass =
-    "group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
+    "group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press [&>svg]:block [&>svg]:shrink-0";
   const mobileIconButtonClass =
-    "relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
-  // Words press down by one pixel instead of shrinking: a percentage moves a
-  // long label much further than a short one. Round icons, all one size, scale.
+    "relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press [&>svg]:block [&>svg]:shrink-0";
   const navLinkClass = (href: string) => {
     const current = pathname === href || pathname.startsWith(`${href}/`);
-    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[translate,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 motion-safe:active:translate-y-px ${
+    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[scale,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 press ${
       current ? "after:scale-x-100" : "after:scale-x-0"
     }`;
   };
@@ -642,7 +640,7 @@ export default function Header() {
                   isLoaded ? (
                     <Link
                       href={signInHref}
-                      className="inline-flex h-10 items-center whitespace-nowrap rounded-full border border-current/35 px-4 text-sm font-medium text-current transition-[background-color,border-color,translate] duration-200 hover:bg-current/10 motion-safe:active:translate-y-px"
+                      className="inline-flex h-10 items-center whitespace-nowrap rounded-full border border-current/35 px-4 text-sm font-medium text-current transition-[background-color,border-color,scale] duration-200 hover:bg-current/10 press"
                     >
                       Sign in
                     </Link>
@@ -704,8 +702,8 @@ export default function Header() {
             data-cart-target=""
             onPointerUp={(event) => event.currentTarget.blur()}
           >
-            <span className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:group-hover/cart:bg-current/10 group-focus-visible/cart:bg-current/10 motion-safe:group-active/cart:scale-[0.92] [&>svg]:block [&>svg]:shrink-0">
-              <ShoppingBag size={20} className="translate-y-px" />
+            <span className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:group-hover/cart:bg-current/10 group-focus-visible/cart:bg-current/10 motion-safe:group-active/cart:scale-[var(--press,0.92)] [&>svg]:block [&>svg]:shrink-0">
+              <ShoppingBag size={20} />
               {visibleCartCount != null && visibleCartCount > 0 && (
                 <span key={cartBumpCount} className={`absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-medium leading-none ${clear ? "bg-[#FBF8F3] text-[#2C1F1A]" : "bg-[#2C1F1A] text-[#FBF8F3]"}${cartBumpCount > 0 ? " badge-bump" : ""}`}>
                   {visibleCartCount}
@@ -966,7 +964,7 @@ export default function Header() {
                   onClick={() => {
                     void handleSignOut();
                   }}
-                  className={`flex min-h-[44px] w-full items-center rounded-md px-3 py-2 text-sm text-neutral-700 ${drawerItemHover}`}
+                  className="flex min-h-[44px] w-full items-center rounded-md px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
                 >
                   Sign out
                 </button>

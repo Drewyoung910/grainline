@@ -3,7 +3,7 @@
 // flash a different layout first.
 export default function ThreadLoading() {
   return (
-    <main data-messages-app className="h-[calc(100dvh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-[#F7F5F0] lg:h-full" aria-busy="true" aria-label="Loading">
+    <main data-messages-app className="h-[calc(100svh-var(--site-header-offset))] min-h-0 w-full max-w-full overflow-x-clip bg-[#F7F5F0] lg:h-full" aria-busy="true" aria-label="Loading">
       <div className="flex h-full w-full min-w-0 flex-col">
         <header className="shrink-0 border-b border-stone-200/70 bg-white px-3 py-2.5 sm:px-5 sm:py-3">
           <div className="flex items-center gap-3">

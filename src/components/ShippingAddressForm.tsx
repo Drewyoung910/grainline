@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import { ChevronDown } from "@/components/icons";
 import { STATE_CODES, US_STATES } from "@/lib/usStates";
 import type { ShippingAddress } from "@/types/checkout";
 
@@ -241,7 +242,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
       </div>
 
       {/* City + State + ZIP row */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
         <div>
           <label htmlFor="sa-city" className="block text-sm font-medium text-neutral-700 mb-1">City</label>
           <input
@@ -258,6 +259,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
         </div>
         <div>
           <label htmlFor="sa-state" className="block text-sm font-medium text-neutral-700 mb-1">State</label>
+          <span className="relative block">
           <select
             id="sa-state"
             autoComplete="address-level1"
@@ -265,13 +267,15 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
             onChange={(e) => setState(e.target.value)}
             aria-invalid={Boolean(errors.state)}
             aria-describedby={errors.state ? "sa-state-error" : undefined}
-            className="w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
+            className="w-full appearance-none rounded-md border border-neutral-200 bg-white py-2 pl-3 pr-9 text-sm"
           >
             <option value="">Select...</option>
             {US_STATES.map((s) => (
               <option key={s.code} value={s.code}>{s.name}</option>
             ))}
           </select>
+            <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500" />
+          </span>
           {errors.state && <p id="sa-state-error" role="alert" className="text-sm text-red-600 mt-1">{errors.state}</p>}
         </div>
         <div className="col-span-2 sm:col-span-1">
@@ -311,7 +315,7 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
 
       {/* Save checkbox */}
       {isSignedIn && (
-        <label className="flex items-center gap-2 text-sm text-neutral-600 mt-4 mb-4 cursor-pointer">
+        <label className="flex items-center gap-2 text-sm text-neutral-600 mt-4 cursor-pointer">
           <input
             type="checkbox"
             checked={saveAddress}
@@ -337,15 +341,15 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
           <button
             type="button"
             onClick={onBack}
-            className="shrink-0 whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-700"
+            className="-ml-2 inline-flex min-h-11 shrink-0 items-center whitespace-nowrap px-2 text-sm text-neutral-600 hover:text-neutral-900"
           >
             ← Back
           </button>
-        ) : <span />}
+        ) : null}
         <button
           type="submit"
           disabled={saving}
-          className="btn btn-primary w-full sm:w-auto"
+          className={`btn btn-primary w-full ${onBack ? "sm:w-auto" : ""}`}
         >
           {saving ? "Saving..." : "Continue to shipping"}
         </button>

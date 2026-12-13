@@ -29,7 +29,7 @@ export default function FoundingMakerBadge({ number, showLabel = false, size = 2
           e.stopPropagation();
           setOpen((current) => !current);
         }}
-        className="inline-flex origin-center transform-gpu items-center gap-1 rounded-full transition-transform duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 motion-safe:active:scale-[0.97]"
+        className="inline-flex origin-center transform-gpu items-center gap-1 rounded-full transition-transform duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 press"
         aria-label={number ? `Founding Maker #${number}` : "Founding Maker"}
         aria-expanded={open}
         aria-haspopup="dialog"

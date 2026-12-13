@@ -782,7 +782,7 @@ describe("post-launch UI follow-ups", () => {
     assert.match(cart, /aria-label="Loading cart"/);
     assert.match(cart, /Mirrors the Cart \/ Address \/ Shipping \/ Payment progress pill/);
     assert.match(cart, /border-b border-neutral-200\/70 pb-3/);
-    assert.match(cart, /h-16 w-16 shrink-0 animate-pulse/);
+    assert.match(cart, /size-20 shrink-0 animate-pulse/);
   });
 
   it("keeps customer-photo galleries scoped to publicly viewable listing detail pages", () => {

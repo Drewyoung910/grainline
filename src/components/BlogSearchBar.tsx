@@ -419,7 +419,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
                     e.preventDefault();
                     chooseOption(option);
                   }}
-                  className={`w-full rounded-xl px-3.5 py-2.5 text-left text-sm transition-[background-color,translate] duration-150 hover:bg-[#F7F5F0] active:translate-y-px ${
+                  className={`w-full rounded-xl px-3.5 py-2.5 text-left text-sm transition-[background-color,scale] duration-150 hover:bg-[#F7F5F0] ${
                     activeIndex === index ? "bg-[#EFEAE0]" : ""
                   } ${option.kind === "topic" ? "flex items-center gap-2" : "flex items-center gap-3"}`}
                 >
