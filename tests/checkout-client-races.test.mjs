@@ -64,7 +64,7 @@ function creationFixture(kind, response, ports = {}) {
     priceCents: 12500, giftWrapAmountCents: 0,
     listingId: "fixture-piece", quantity: 1, giftNote: "", giftWrapping: false, selectedVariantOptionIds: [],
     creatingSessionRef: { current: false }, createSessionRequestRef: { current: 0 },
-    rollbackSessionPromiseRef: { current: null },
+    rollbackSessionPromiseRef: { current: null }, rollbackNotice: null,
     mountedRef: { current: true }, isOpenRef: { current: true }, sessionIdRef: { current: null },
     setCreatingSession: record("creating"), setError: record("error"), setClientSecret: record("secret"),
     setSessionId: record("session"), setStep: record("step"),
@@ -464,7 +464,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const requests = [];
   const errors = [];
   const scope = {
-    isOpen: true, isSignedIn: true, creatingSession: false, rollingBackSession: false,
+    isOpen: true, isSignedIn: true, creatingSession: false, rollingBackSession: false, rollbackNotice: null,
     clientSecret: null, processingSessionId: null,
     listingId: "fixture-piece", router: {}, resumeSessionRequestRef: { current: 0 },
     mountedRef: { current: true }, isOpenRef: { current: true }, sessionIdRef: { current: null },
@@ -507,6 +507,7 @@ test("Buy Now tracks and coalesces established-session rollback until it settles
     },
     emitToast: (...args) => toasts.push(args),
     ROLLBACK_FAILED_MESSAGE: "rollback failed",
+    setRollbackNotice: (notice) => assert.equal(notice, null), setStep() {},
     mountedRef: { current: true },
   };
   const rollback = bindSourceCallback(
@@ -521,7 +522,7 @@ test("Buy Now tracks and coalesces established-session rollback until it settles
   assert.deepEqual(rollbacks, [["cs_first"]]);
   assert.deepEqual(states, [true]);
 
-  pending.resolve(true);
+  pending.resolve("restored");
   await first;
   await flush();
   assert.deepEqual(states, [true, false]);

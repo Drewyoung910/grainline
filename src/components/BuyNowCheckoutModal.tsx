@@ -2,8 +2,10 @@
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CheckoutAddressSummary from "@/components/CheckoutAddressSummary";
+import CheckoutSteps from "./CheckoutSteps";
 import ShippingAddressForm from "./ShippingAddressForm";
 import ShippingRateSelector from "./ShippingRateSelector";
 import GiftNoteSection from "./GiftNoteSection";
@@ -23,6 +25,12 @@ const EmbeddedCheckoutPanel = dynamic(() => import("./EmbeddedCheckoutPanel"), {
 });
 
 type ModalStep = "address" | "shipping" | "payment";
+
+const BUY_NOW_STEPS = [
+  { key: "address", label: "Address" },
+  { key: "shipping", label: "Shipping" },
+  { key: "payment", label: "Payment" },
+] as const;
 
 type Props = {
   listingId: string;
@@ -46,28 +54,35 @@ function sessionIdFromClientSecret(secret: string) {
   return secret.includes("_secret_") ? secret.split("_secret_")[0] : "";
 }
 
-// Resolves true only when the server confirms the checkout was cancelled.
-// Otherwise the Stripe expiration webhook still releases it within 30 minutes.
-async function rollbackCheckoutSessions(sessionIds: string[]): Promise<boolean> {
-  const uniqueSessionIds = [...new Set(sessionIds.filter(Boolean))];
-  if (uniqueSessionIds.length === 0) return true;
+type RollbackOutcome = "restored" | "paid" | "processing" | "unknown";
+
+// The order writer can clear the ready lock before the next resume lookup.
+// Keep the exact Session's result, even when the request itself returned 200.
+async function rollbackCheckoutSessions(sessionIds: [string]): Promise<RollbackOutcome> {
   try {
     const response = await fetch("/api/cart/checkout/rollback", {
       method: "POST",
       keepalive: true,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionIds: uniqueSessionIds }),
+      body: JSON.stringify({ sessionIds }),
     });
-    if (!response.ok) return false;
-    const data = (await response.json().catch(() => null)) as { ok?: unknown } | null;
-    return data?.ok === true;
+    if (!response.ok) return "unknown";
+    const data = await response.json();
+    if (!Array.isArray(data?.results) || data.results.length !== 1) return "unknown";
+    const [entry] = data.results;
+    if (entry?.sessionId !== sessionIds[0]) return "unknown";
+    if (data.ok === true && entry.status === "restored" && entry.reason == null) return "restored";
+    if (data.ok !== false || entry.status !== "failed") return "unknown";
+    if (entry.reason === "already_paid") return "paid";
+    if (entry.reason === "already_completed") return "processing";
   } catch {
-    return false;
+    // A lost cancellation response does not prove that the payment stopped.
   }
+  return "unknown";
 }
 
 const ROLLBACK_FAILED_MESSAGE =
-  "We couldn't cancel your earlier checkout yet. Buy now will reopen it until it ends, within 30 minutes.";
+  "We couldn't confirm cancellation. Check your orders before trying to pay again.";
 
 export default function BuyNowCheckoutModal({
   listingId,
@@ -107,6 +122,10 @@ export default function BuyNowCheckoutModal({
   const [giftWrapping, setGiftWrapping] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
   const [resumingSession, setResumingSession] = useState(false);
+  const [rollbackNotice, setRollbackNotice] = useState<{
+    id: string;
+    outcome: Exclude<RollbackOutcome, "restored">;
+  } | null>(null);
   const [rollingBackSession, setRollingBackSession] = useState(false);
   const [processingSessionId, setProcessingSessionId] = useState<string | null>(
     null,
@@ -126,7 +145,7 @@ export default function BuyNowCheckoutModal({
   const resumeOnlyRef = useRef(resumeOnly);
   const mountedRef = useRef(true);
   const sessionIdRef = useRef<string | null>(null);
-  const rollbackSessionPromiseRef = useRef<Promise<boolean> | null>(null);
+  const rollbackSessionPromiseRef = useRef<Promise<RollbackOutcome> | null>(null);
 
   // The parent passes an inline state setter. Keep the latest callback without
   // making the checkout-resume effect restart and refetch on every render.
@@ -154,8 +173,21 @@ export default function BuyNowCheckoutModal({
     const rollback = rollbackCheckoutSessions([currentSessionId]);
     rollbackSessionPromiseRef.current = rollback;
     void rollback
-      .then((cancelled) => {
-        if (!cancelled) emitToast(ROLLBACK_FAILED_MESSAGE, "error");
+      .then((outcome) => {
+        if (!mountedRef.current || rollbackSessionPromiseRef.current !== rollback) return;
+        if (outcome === "restored") {
+          setRollbackNotice(null);
+          setStep((current) => current === "payment" ? "shipping" : current);
+          return;
+        }
+        setRollbackNotice({ id: currentSessionId, outcome });
+        setStep("payment");
+        if (!isOpenRef.current) {
+          const message = outcome === "paid"
+            ? "Payment received. Check your orders."
+            : outcome === "processing" ? "Your payment is still processing." : ROLLBACK_FAILED_MESSAGE;
+          emitToast(message, outcome === "unknown" ? "error" : "info");
+        }
       })
       .finally(() => {
         if (rollbackSessionPromiseRef.current !== rollback) return;
@@ -242,6 +274,14 @@ export default function BuyNowCheckoutModal({
     }
   }, [isOpen, resetCheckoutState]);
 
+  useEffect(() => {
+    if (!isOpen || !isSignedIn || rollbackNotice?.outcome !== "paid" || completedRef.current) return;
+    completedRef.current = true;
+    onCloseRef.current();
+    router.replace(`/checkout/success?session_id=${encodeURIComponent(rollbackNotice.id)}`);
+    setRollbackNotice(null);
+  }, [isOpen, isSignedIn, rollbackNotice, router]);
+
   // A response can be lost after the server has already reserved the last
   // unit. Recover that buyer/listing-scoped Stripe Session before asking for a
   // fresh quote so the buyer is not stranded behind their own reservation.
@@ -253,6 +293,7 @@ export default function BuyNowCheckoutModal({
       !isSignedIn ||
       creatingSession ||
       rollingBackSession ||
+      rollbackNotice ||
       rollbackSessionPromiseRef.current ||
       clientSecret ||
       processingSessionId
@@ -360,6 +401,7 @@ export default function BuyNowCheckoutModal({
     router,
     creatingSession,
     rollingBackSession,
+    rollbackNotice,
     clientSecret,
     processingSessionId,
   ]);
@@ -397,6 +439,7 @@ export default function BuyNowCheckoutModal({
     if (
       !shippingAddress ||
       !selectedRate ||
+      rollbackNotice ||
       creatingSessionRef.current ||
       rollbackSessionPromiseRef.current
     ) return;
@@ -462,6 +505,7 @@ export default function BuyNowCheckoutModal({
 
   const giftWrapAmountCents = giftWrapping ? (giftWrappingPriceCents ?? 0) : 0;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
+  const showSteps = !resumingSession && !rollingBackSession && !rollbackNotice;
 
   return (
     <div
@@ -508,7 +552,8 @@ export default function BuyNowCheckoutModal({
           </div>
           <button
             onClick={onClose}
-            className="text-neutral-500 hover:text-neutral-600 ml-3 flex-shrink-0"
+            type="button"
+            className="-mr-2.5 ml-3 inline-flex size-11 flex-shrink-0 items-center justify-center rounded-full text-neutral-600 hover:bg-[#EFEAE0] hover:text-neutral-900"
             aria-label="Close"
           >
             <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
@@ -522,30 +567,17 @@ export default function BuyNowCheckoutModal({
           </button>
         </div>
 
-        {/* Step indicator */}
-        <div className="flex items-center gap-2 text-xs px-5 pt-3 pb-1">
-          {[
-            { key: "address", label: "Address" },
-            { key: "shipping", label: "Shipping" },
-            { key: "payment", label: "Payment" },
-          ].map((s, i) => (
-            <span key={s.key} className="flex items-center gap-2">
-              {i > 0 && <ChevronRight size={13} className="shrink-0 text-neutral-300" />}
-              <span
-                className={
-                  step === s.key
-                    ? "text-neutral-900 font-medium"
-                    : "text-neutral-500"
-                }
-              >
-                {s.label}
-              </span>
-            </span>
-          ))}
+        <div className="px-5 pt-4">
+          <CheckoutSteps
+            steps={BUY_NOW_STEPS}
+            current={rollbackNotice ? "payment" : step}
+            canRevisit={(key) => key === "address" && step === "shipping" && !creatingSession && showSteps}
+            onRevisit={handleReturnToAddress}
+          />
         </div>
 
         {/* Step content */}
-        <div className="px-5 pb-5 pt-3">
+        <div className="px-5 pb-5 pt-5">
           {error && (
             <div ref={errorRef} role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 mb-4">
               {error}
@@ -559,13 +591,34 @@ export default function BuyNowCheckoutModal({
           )}
 
           {rollingBackSession && (
-            <div className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-600">
+            <div role="status" className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-600">
               Closing your earlier checkout...
             </div>
           )}
 
+          {!rollingBackSession && rollbackNotice && (
+            <div role="status" className="space-y-3 text-sm text-neutral-700">
+              {rollbackNotice.outcome === "paid" ? (
+                <p>Payment received. Opening your order…</p>
+              ) : (
+                <>
+                  <p>{rollbackNotice.outcome === "processing"
+                    ? "Your payment is still processing. Check your orders before paying again."
+                    : ROLLBACK_FAILED_MESSAGE}</p>
+                  <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+                  {rollbackNotice.outcome === "unknown" && (
+                    <button type="button" className="btn btn-secondary"
+                      onClick={() => rollbackEstablishedSession(rollbackNotice.id)}>
+                      Retry cancellation
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
           {/* Step 1: Address */}
-          {!resumingSession && !rollingBackSession && step === "address" && (
+          {showSteps && step === "address" && (
             <ShippingAddressForm
               isSignedIn={isSignedIn}
               initialAddress={shippingAddress}
@@ -574,14 +627,14 @@ export default function BuyNowCheckoutModal({
           )}
 
           {/* Step 2: Shipping */}
-          {!resumingSession && !rollingBackSession && step === "shipping" && shippingAddress && (
+          {showSteps && step === "shipping" && shippingAddress && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between gap-3 p-3 rounded-md bg-white border border-neutral-200 text-sm">
+              <div className="flex items-center justify-between gap-4 rounded-xl bg-[#EFEAE0] px-4 py-2 text-sm">
                 <CheckoutAddressSummary address={shippingAddress} />
                 <button
                   onClick={handleReturnToAddress}
                   disabled={creatingSession}
-                  className="text-xs text-neutral-500 hover:text-neutral-700 whitespace-nowrap flex-shrink-0"
+                  className="-mx-2 inline-flex min-h-11 shrink-0 items-center px-2 text-sm text-neutral-700 underline underline-offset-2 hover:text-neutral-900 disabled:opacity-50"
                 >
                   Change
                 </button>
@@ -641,9 +694,7 @@ export default function BuyNowCheckoutModal({
                         )
                       )
                     ) : (
-                      <span className="text-neutral-500 text-xs italic">
-                        Calculating...
-                      </span>
+                      "Choose one"
                     )}
                   </span>
                 </div>
@@ -658,9 +709,9 @@ export default function BuyNowCheckoutModal({
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between text-xs text-neutral-500">
+                <div className="flex justify-between text-neutral-600">
                   <span>Tax</span>
-                  <span>Calculated at payment</span>
+                  <span>Added at payment</span>
                 </div>
                 {selectedRate && (
                   <div className="flex justify-between font-medium text-neutral-900 pt-2 border-t border-neutral-200 text-sm">
@@ -672,7 +723,6 @@ export default function BuyNowCheckoutModal({
                           giftWrapAmountCents,
                         displayCurrency,
                       )}
-                      +
                     </span>
                   </div>
                 )}
@@ -696,7 +746,7 @@ export default function BuyNowCheckoutModal({
               <button
                 onClick={handleReturnToAddress}
                 disabled={creatingSession}
-                className="w-full text-sm text-neutral-500 hover:text-neutral-700"
+                className="min-h-11 w-full text-sm text-neutral-600 hover:text-neutral-900"
               >
                 ← Back to address
               </button>
@@ -704,8 +754,7 @@ export default function BuyNowCheckoutModal({
           )}
 
           {/* Step 3: Payment */}
-          {!resumingSession &&
-            !rollingBackSession &&
+          {showSteps &&
             step === "payment" &&
             clientSecret &&
             sessionId && (
@@ -714,7 +763,7 @@ export default function BuyNowCheckoutModal({
                 <p role="status" className="mb-3 rounded-xl bg-[#F7F5F0] px-3 py-2.5 text-sm text-neutral-700 ring-1 ring-stone-200/70">
                   You already started checking out this piece. This is that
                   checkout, with the options you chose then. To change them,
-                  close this: that cancels it, and you can choose again.
+                  close this dialog to request cancellation first.
                 </p>
               )}
               <EmbeddedCheckoutPanel
@@ -723,6 +772,8 @@ export default function BuyNowCheckoutModal({
                 currentIndex={1}
                 totalCount={1}
                 onComplete={() => {
+                  // Back or close may already have retired this embedded form.
+                  if (!mountedRef.current || !isOpenRef.current || sessionIdRef.current !== sessionId) return;
                   completedRef.current = true;
                   sessionIdRef.current = null;
                   onClose();
@@ -730,10 +781,20 @@ export default function BuyNowCheckoutModal({
                   router.replace(`/checkout/success?session_id=${sessionId}`);
                 }}
               />
+              {/* A resumed payment has no address here to go back to. */}
+              {!resumedEarlierSession && shippingAddress && (
+                <button
+                  type="button"
+                  onClick={() => resetCheckoutState({ rollback: true })}
+                  className="mt-2 min-h-11 w-full text-sm text-neutral-600 hover:text-neutral-900"
+                >
+                  ← Back to shipping
+                </button>
+              )}
               </>
             )}
 
-          {!resumingSession && !rollingBackSession && step === "payment" && processingSessionId && (
+          {showSteps && step === "payment" && processingSessionId && (
             <div
               className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-700"
               role="status"
