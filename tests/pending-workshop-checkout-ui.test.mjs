@@ -269,10 +269,11 @@ test("invalid address input still refuses the save before any request", async (t
 
 // Exercise the actual Buy Now Back button, cleanup promise and subsequent
 // effects together. An order webhook can clear the ready lock before resume.
-async function buyNowBack(t) {
+async function buyNowBack(t, { closeDuringCreation = false } = {}) {
   const previous = globalThis.window;
   globalThis.window = new EventTarget();
   const pending = deferred(), retry = deferred(), navigations = [], notices = [];
+  const creation = deferred();
   const id = "cs_test_one";
   const props = {
     isOpen: true, isSignedIn: true, listingId: "listing_123", priceCents: 1900,
@@ -283,7 +284,10 @@ async function buyNowBack(t) {
   let attempts = 0;
   const f = fixture(t, "src/components/BuyNowCheckoutModal.tsx", props, async ({ url, body }) => {
     if (url.startsWith("/api/cart/checkout/single/resume?")) return response({});
-    if (url === "/api/cart/checkout/single") return response({ sessionId: id, clientSecret: id + "_secret_abc" });
+    if (url === "/api/cart/checkout/single") {
+      if (closeDuringCreation) await creation.promise;
+      return response({ sessionId: id, clientSecret: id + "_secret_abc", reused: closeDuringCreation });
+    }
     assert.equal(url, "/api/cart/checkout/rollback");
     assert.deepEqual(JSON.parse(body), { sessionIds: [id] });
     return ++attempts === 1 ? pending.promise : retry.promise;
@@ -303,17 +307,30 @@ async function buyNowBack(t) {
   await flush();
   get("address-form").onConfirm({ name: "Test" });
   get("rates").onSelect({ objectId: "rate", amountCents: 500 });
-  await view().find((n) => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
-  await flush();
-  const panel = get("payment-panel");
-  assert.equal(panel.clientSecret, id + "_secret_abc");
-  back().props.onClick();
-  assert.equal(get("rates"), undefined);
+  const creating = view().find((n) => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+  let panel;
+  if (closeDuringCreation) {
+    props.onClose();
+    view();
+    props.isOpen = true;
+    view();
+    creation.resolve();
+    await flush();
+    assert.equal(f.requests.filter((r) => r.url.endsWith("/rollback")).length, 1);
+  } else {
+    await creating;
+    await flush();
+    panel = get("payment-panel");
+    assert.equal(panel.clientSecret, id + "_secret_abc");
+    back().props.onClick();
+    assert.equal(get("rates"), undefined);
+  }
   assert.equal(get("payment-panel"), undefined);
   return {
     id, navigations, notices, props, get, panel, view, requests: f.requests,
     async answer(result) {
       (attempts === 1 ? pending : retry).resolve(result instanceof Response ? result : response(result));
+      await creating;
       await flush();
       view();
       await flush();
@@ -351,6 +368,26 @@ async function rollbackReply(f, session, buyerId = "buyer") {
     ? [["expire", f.id], ["restore", f.id, "buyer"]] : []);
   return res;
 }
+
+test("closing and reopening during creation retains a paid result for a late reused session", async (t) => {
+  const f = await buyNowBack(t, { closeDuringCreation: true });
+  await f.answer(await rollbackReply(f, { status: "complete", payment_status: "paid" }));
+  assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+  assert.equal(f.requests.filter((r) => r.url.includes("/resume?")).length, 1);
+});
+
+test("closing during creation requires confirmation before replacing a late session", async (t) => {
+  const f = await buyNowBack(t, { closeDuringCreation: true });
+  await f.answer(new Response(null, { status: 503 }));
+  assert.equal(f.get("rates"), undefined);
+  assert.equal(f.get("payment-panel"), undefined);
+  const retry = f.view().find((n) => n.props.children === "Retry cancellation");
+  assert.ok(retry);
+  retry.props.onClick();
+  await f.answer(await rollbackReply(f, { status: "open", payment_status: "unpaid" }));
+  assert.equal(f.get("rates").selectedRate, null);
+  assert.deepEqual(f.navigations, []);
+});
 
 test("Buy Now Back respects a paid rollback result even after the order clears its lock", async (t) => {
   const f = await buyNowBack(t);

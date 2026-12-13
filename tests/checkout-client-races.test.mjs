@@ -70,6 +70,7 @@ function creationFixture(kind, response, ports = {}) {
     setSessionId: record("session"), setStep: record("step"),
     fetch: async (...args) => { calls.push(["fetch", ...args]); return response(); },
     rollbackCheckoutSessions: async (ids) => { calls.push(["rollback", ids]); return { ok: true }; },
+    rollbackEstablishedSession: async (id) => { calls.push(["rollback", [id]]); return "restored"; },
     sessionIdFromClientSecret: (secret) => secret.split("_secret_")[0],
     hasBlockingCartChange: false,
     groups: [{ sellerId: "fixture-maker", sellerName: "Fixture maker", subtotalCents: 12500, items: [{ listing: {} }] }],
@@ -276,6 +277,20 @@ test("closing Buy Now during creation still rolls back the late session and rele
   await first;
   assert.deepEqual(f.calls.filter(([name]) => name === "rollback"), [["rollback", ["cs_fixture"]]]);
   assert.equal(f.calls.some(([name]) => name === "secret"), false);
+  assert.equal(f.scope.creatingSessionRef.current, false);
+});
+
+test("unmounting Buy Now during creation cancels the late session without writing UI state", async () => {
+  const pending = deferred();
+  const f = creationFixture("single", () => pending.promise, {
+    rollbackEstablishedSession: () => assert.fail("an unmounted dialog cannot show a rollback notice"),
+  });
+  const first = f.proceed();
+  f.scope.mountedRef.current = false;
+  const before = f.calls.length;
+  pending.resolve(readySession());
+  await first;
+  assert.deepEqual(f.calls.slice(before), [["rollback", ["cs_fixture"]]]);
   assert.equal(f.scope.creatingSessionRef.current, false);
 });
 

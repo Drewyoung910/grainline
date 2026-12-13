@@ -131,7 +131,8 @@ describe("client async guardrails", () => {
     assert.match(modal, /mountedRef/);
     assert.match(modal, /resetCheckoutState\(\{ rollback: true \}\)/);
     assert.match(modal, /keepalive: true/);
-    assert.match(modal, /await rollbackCheckoutSessions\(\[nextSessionId\]\)/);
+    assert.match(modal, /if \(mountedRef\.current\) await rollbackEstablishedSession\(nextSessionId\)/);
+    assert.match(modal, /else await rollbackCheckoutSessions\(\[nextSessionId\]\)/);
     assert.match(modal, /requestId !== createSessionRequestRef\.current/);
     assert.match(modal, /completedRef\.current = true/);
     assert.match(modal, /if \(!completedRef\.current && currentSessionId\)/);

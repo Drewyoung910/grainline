@@ -479,7 +479,10 @@ export default function BuyNowCheckoutModal({
         !isOpenRef.current ||
         requestId !== createSessionRequestRef.current
       ) {
-        await rollbackCheckoutSessions([nextSessionId]);
+        // A late create can return an existing session paid in another tab.
+        // A still-mounted dialog must remember the result across reopens.
+        if (mountedRef.current) await rollbackEstablishedSession(nextSessionId);
+        else await rollbackCheckoutSessions([nextSessionId]);
         return;
       }
       sessionIdRef.current = nextSessionId;
