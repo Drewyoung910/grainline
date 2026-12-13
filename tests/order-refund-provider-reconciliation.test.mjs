@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+const clockClient = {
+  $queryRaw: async () => [{ provider_authorized_at: new Date(), creation_allowed: true }],
+};
+
 const {
   inspectOrderRefundProviderEffect,
   isOrderRefundProviderReconciliationRequiredError,
@@ -344,6 +348,7 @@ describe("Order refund provider reconciliation", () => {
     };
     await rejectsReconciliationRequired(
       resolveOrderRefundProviderOutcome(claim({ action: "claimed" }), {
+        clockClient,
         async createRefund() {
           throw definitive;
         },
@@ -354,6 +359,7 @@ describe("Order refund provider reconciliation", () => {
     const transient = new Error("Stripe connection reset");
     await assert.rejects(
       resolveOrderRefundProviderOutcome(claim({ action: "claimed" }), {
+        clockClient,
         async createRefund() {
           throw transient;
         },

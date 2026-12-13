@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+const clockClient = {
+  $queryRaw: async () => [{ provider_authorized_at: new Date(), creation_allowed: true }],
+};
+
 const {
   inspectCaseRefundProviderEffect,
   isCaseRefundProviderReconciliationRequiredError,
@@ -236,6 +240,7 @@ describe("Case refund provider reconciliation", () => {
         "staff_1",
         prepared({ action: "prepared", status: "PROVIDER_PENDING" }),
         {
+          clockClient,
           async createRefund() {
             throw definitive;
           },
@@ -250,6 +255,7 @@ describe("Case refund provider reconciliation", () => {
         "staff_1",
         prepared({ action: "prepared", status: "PROVIDER_PENDING" }),
         {
+          clockClient,
           async createRefund() {
             throw transient;
           },

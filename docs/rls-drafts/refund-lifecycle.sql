@@ -213,6 +213,134 @@ BEGIN
   END LOOP;
 END
 $readers$;
+-- Pair this boolean with the exact actor/source/generation clock in one
+-- statement. Keep historical inspection available even when creation stops.
+CREATE FUNCTION public.grainline_refund_create_allowed(p_claim text,p_scope text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $allow$
+  SELECT session_user='grainline_app_runtime' AND EXISTS (
+    SELECT FROM public."Order" o
+    WHERE (o."refundClaimId"=p_claim OR o."caseResolutionClaimId"=p_claim)
+      AND o."sellerRefundId"='pending' AND o."sellerRefundLockedAt" IS NOT NULL
+      AND NOT o."paymentRefundBlocked" AND NOT o."paymentOpenDisputeBlocked"
+      AND NOT public.grainline_refund_needs_review(o.id)
+      AND (
+        (o."refundClaimId"=p_claim AND o."refundClaimIdempotencyScope"=p_scope
+          AND o."refundClaimProviderAuthorizedAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '23 hours'
+          AND NOT EXISTS (SELECT FROM public."OrderRefundReconciliation" r
+            WHERE r."claimId"=p_claim AND r."claimGeneration"=o."refundClaimGeneration"
+              AND r.action='CONFIRMED_PROVIDER_EFFECT'))
+        OR EXISTS (SELECT FROM public."CaseResolutionClaim" c
+          WHERE c.id=p_claim AND o."caseResolutionClaimId"=c.id AND c."orderId"=o.id
+            AND c."idempotencyScope"=p_scope AND c.status='PROVIDER_PENDING'
+            AND c."providerRecoveryAction" IS DISTINCT FROM 'RECORD_DISCOVERED_EFFECT'
+            AND c."orderPaymentEventId" IS NULL AND c."providerRecordedAt" IS NULL
+            AND c."createdAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '23 hours')
+      )
+  )
+$allow$;
+REVOKE ALL ON FUNCTION public.grainline_refund_create_allowed(text,text)
+  FROM PUBLIC, grainline_staff_read_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_refund_create_allowed(text,text)
+  TO grainline_app_runtime;
+
+-- Keep the existing claim identities, owner and ACLs. Only change the locked
+-- retry/release checks and the expressions that write a payment review note.
+DO $recovery$
+DECLARE
+  spec record;
+  before_row pg_proc%ROWTYPE;
+  definition text;
+  expression text;
+  n integer;
+BEGIN
+  FOR spec IN SELECT * FROM (VALUES
+    ('grainline_order_refund_reconcile',2,'9db19c253da62da5ded4523df22d192a2fb4c16b3c2bea28b32a5f73f4a435ae'),
+    ('grainline_order_refund_claim_mark_ambiguous',1,'a1b96152272410fd793137cfeba3c99a8e8f92f47cae722cc6056001ff420529'),
+    ('grainline_seller_refund_record',2,'b0c3ecdd9b06f6b32a34fd8abb8cca1196ff6485f1ef9f146f3c52247eb34645'),
+    ('grainline_blocked_checkout_refund_record_core',1,'9d560d8631fea27825a69991070773b5ae09c064ff1781b505835c0d2be68b03'),
+    ('grainline_case_staff_resolution_provider_recover',2,'24a7cfa46a7c761d22152e40b65dac54e85ead55782e5b374ad27922553478c2'),
+    ('grainline_case_staff_resolution_finalize',1,'0554f0983d9c873298dc6884e38d87edfce1b3e35bc4438c1547ffb1d5d1d636'),
+    ('grainline_case_staff_resolution_recovery_finalize',1,'0ed1673bf9ae01f9b60ccc0d015324f09ad2add8794a7c95f950711642540e45'),
+    ('grainline_case_staff_resolution_provider_record',2,'28c5407fdfbf1bf1c7099aaf1769233e7df9223941506248805722f046c3b68f'),
+    ('grainline_case_staff_resolution_provider_recovery_record',2,'0f4f8062e7ed9287020ce8f8d2750456f242e38d4fd961556186b11a2773d7e0'),
+    ('grainline_case_staff_resolution_provider_recovery_load',1,'764b4e40e9827676e1b2b57f02d88844883199e00ed03d3993cfc55d16c9989a')
+  ) AS sources(name, notes, fingerprint)
+  LOOP
+    SELECT * INTO STRICT before_row FROM pg_proc
+      WHERE pronamespace='public'::regnamespace AND proname=spec.name;
+    definition := pg_get_functiondef(before_row.oid);
+    IF before_row.proowner <> current_user::regrole OR NOT before_row.prosecdef
+       OR before_row.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+       OR encode(sha256(convert_to(definition,'UTF8')),'hex') IS DISTINCT FROM spec.fingerprint
+       OR has_function_privilege('grainline_app_runtime', before_row.oid, 'EXECUTE')
+          IS DISTINCT FROM (spec.name <> 'grainline_blocked_checkout_refund_record_core')
+       OR EXISTS (SELECT FROM aclexplode(coalesce(before_row.proacl,acldefault('f',before_row.proowner))) a
+         WHERE a.grantee <> before_row.proowner
+           AND (a.grantee <> 'grainline_app_runtime'::regrole OR a.is_grantable)) THEN
+      RAISE EXCEPTION 'Unexpected recovery routine %', spec.name;
+    END IF;
+    IF spec.name='grainline_order_refund_reconcile' THEN
+      definition := replace(definition,'  retry_deadline :=',
+        $guard$  source_now := pg_catalog.clock_timestamp() AT TIME ZONE 'UTC';
+  IF provider_inspected_at < source_now - INTERVAL '10 minutes' THEN
+    RAISE EXCEPTION 'Order refund reconciliation provider evidence expired' USING ERRCODE='23514';
+  END IF;
+  IF p_action IS DISTINCT FROM 'CONFIRMED_PROVIDER_EFFECT' AND (
+       public.grainline_refund_needs_review(locked_order.id)
+       OR locked_order."paymentRefundBlocked" OR locked_order."paymentOpenDisputeBlocked"
+       OR EXISTS (SELECT FROM public."OrderRefundReconciliation" r WHERE r."claimId"=p_claim_id
+         AND r."claimGeneration"=p_claim_generation AND r.action='CONFIRMED_PROVIDER_EFFECT')
+  ) THEN
+    RAISE EXCEPTION 'Existing payment evidence requires review' USING ERRCODE='G1301';
+  END IF;
+  retry_deadline :=$guard$);
+    ELSIF spec.name IN ('grainline_case_staff_resolution_finalize','grainline_case_staff_resolution_recovery_finalize') THEN
+      -- This message goes to both participants. Approval alone cannot prove settlement.
+      definition := replace(definition, 'Grainline resolved this case with a full refund to the buyer.',
+        'Grainline approved a full refund for the buyer. Check the order for payment status.');
+      definition := replace(definition, 'Grainline resolved this case with a partial refund to the buyer.',
+        'Grainline approved a partial refund for the buyer. Check the order for payment status.');
+      IF regexp_count(definition,'Check the order for payment status') <> 2 THEN
+        RAISE EXCEPTION 'Unexpected resolution text %',spec.name;
+      END IF;
+    ELSIF spec.name='grainline_case_staff_resolution_provider_recover' THEN
+      definition := replace(definition,'  IF locked_claim."providerRecoveryActorId" IS NOT NULL THEN',
+        $guard$  IF p_recovery_action='RETRY_EXISTING_SCOPE' AND (
+    public.grainline_refund_needs_review(locked_order.id) OR EXISTS (
+      SELECT FROM public."Order" o WHERE o.id=locked_order.id AND o."paymentRefundBlocked"
+    )
+  ) THEN
+    RAISE EXCEPTION 'Existing payment evidence requires review' USING ERRCODE='G1301';
+  END IF;
+  IF locked_claim."providerRecoveryActorId" IS NOT NULL THEN$guard$);
+    END IF;
+    IF spec.name IN ('grainline_order_refund_reconcile','grainline_case_staff_resolution_provider_recover')
+       AND strpos(definition,'G1301')=0 THEN RAISE EXCEPTION 'Missing guard %',spec.name; END IF;
+    -- Every pinned assignment is the last SET expression before the Order predicate.
+    n := 0;
+    FOR expression IN SELECT m[1] FROM regexp_matches(definition,
+        '"reviewNote" =(.+?)(?=\n +WHERE orders\.id = locked_order\.id)', 'g') m
+    LOOP
+      n := n + 1;
+      definition := replace(definition,'"reviewNote" =' || expression || E'\n',
+        '"reviewNote" = public.grainline_refund_warning(orders."reviewNote", ' ||
+        CASE WHEN expression LIKE '%Case auto-resolution%' THEN
+          substring(expression FROM position('||' IN expression)+2)
+        ELSE expression END || E')\n');
+    END LOOP;
+    IF n<>spec.notes OR regexp_count(definition,'public\.grainline_refund_warning\(')<>n THEN
+      RAISE EXCEPTION 'Unexpected recovery note shape %',spec.name;
+    END IF;
+    EXECUTE definition;
+    IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=before_row.oid AND proowner=before_row.proowner
+      AND proacl IS NOT DISTINCT FROM before_row.proacl AND proconfig=before_row.proconfig
+      AND prosecdef AND pg_get_functiondef(oid)=definition) THEN
+      RAISE EXCEPTION 'Changed recovery grants or body %',spec.name;
+    END IF;
+  END LOOP;
+END
+$recovery$;
+
 -- Retire the two-argument action. Even restoring the old grant must not
 -- restore a way to acknowledge a review without its version.
 CREATE OR REPLACE FUNCTION public.grainline_order_staff_mark_reviewed(

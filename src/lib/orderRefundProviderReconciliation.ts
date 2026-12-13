@@ -9,6 +9,8 @@ import {
 import type { OrderRefundClaim } from "./orderRefundClaimAuthority.ts";
 import { isDefinitiveStripeRefundRejection } from "./stripeRefundProviderErrors.ts";
 
+type RefundClockClient = Pick<import("@prisma/client").PrismaClient, "$queryRaw">;
+
 const SAFE_IDEMPOTENCY_RETRY_MS = 23 * 60 * 60 * 1000;
 
 export class OrderRefundProviderReconciliationRequiredError extends Error {
@@ -174,12 +176,19 @@ export async function inspectOrderRefundProviderEffect(
   };
 }
 
-async function activeClaimProviderAuthorizedAt(claim: OrderRefundClaim) {
-  const { prisma } = await import("@/lib/db");
+async function activeClaimProviderAuthorizedAt(
+  claim: OrderRefundClaim,
+  forCreation = false,
+  client?: RefundClockClient,
+) {
+  const prisma = client ?? (await import("@/lib/db")).prisma;
   const rows = await prisma.$queryRaw<Array<{
     provider_authorized_at: Date;
+    creation_allowed: boolean;
   }>>`
-    SELECT provider_authorized_at
+    SELECT provider_authorized_at, CASE WHEN ${forCreation}::boolean
+      THEN public.grainline_refund_create_allowed(${claim.claimId}::text, ${claim.idempotencyScope}::text)
+      ELSE false END AS creation_allowed
       FROM public.grainline_order_refund_claim_provider_clock(
         ${claim.claimId},
         ${claim.claimGeneration},
@@ -196,6 +205,11 @@ async function activeClaimProviderAuthorizedAt(claim: OrderRefundClaim) {
   ) {
     throw new Error("Order refund claim provider clock is no longer active");
   }
+  if (forCreation && rows[0].creation_allowed !== true) {
+    throw new OrderRefundProviderReconciliationRequiredError(
+      "Payment evidence changed. Review the original claim before issuing a refund.",
+    );
+  }
   return rows[0].provider_authorized_at;
 }
 
@@ -203,10 +217,11 @@ export async function resolveOrderRefundProviderOutcome(
   claim: OrderRefundClaim,
   options: {
     createRefund?: typeof createMarketplaceRefund;
+    clockClient?: RefundClockClient;
   } = {},
 ) {
   if (claim.action === "replay") {
-    const authorizedAt = await activeClaimProviderAuthorizedAt(claim);
+    const authorizedAt = await activeClaimProviderAuthorizedAt(claim, false, options.clockClient);
     const inspection = await inspectOrderRefundProviderEffect(claim, {
       providerAuthorizedAtSeconds: Math.floor(authorizedAt.getTime() / 1000),
     });
@@ -225,6 +240,12 @@ export async function resolveOrderRefundProviderOutcome(
     }
   }
 
+  // The provider scan may have raced a signed update. Only a create needs
+  // this second read. Recording a discovered refund stays possible.
+  const current = await activeClaimProviderAuthorizedAt(claim, true, options.clockClient);
+  if (Date.now() - current.getTime() >= SAFE_IDEMPOTENCY_RETRY_MS) {
+    throw new OrderRefundProviderReconciliationRequiredError("Refund authorization expired before creation");
+  }
   try {
     return await (options.createRefund ?? createMarketplaceRefund)({
       paymentIntentId: claim.paymentIntentId,

@@ -276,6 +276,12 @@ export async function reconcileAmbiguousOrderRefund(
         : "The refund was recorded after checking the original retry scope.",
     };
   } catch (error) {
+    if (preparedClaim && getPrismaRawSqlState(error) === "G1301") {
+      return {
+        ok: false,
+        error: "Payment evidence changed. Check the payment timeline before retrying or releasing this refund.",
+      };
+    }
     if (
       preparedClaim
       && isStaleBlockedCheckoutRefundReconciliation(

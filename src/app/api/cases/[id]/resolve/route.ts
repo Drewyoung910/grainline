@@ -251,6 +251,12 @@ export async function POST(
         prepared = outcome.prepared;
         refund = outcome.providerResult;
       } catch (stripeError) {
+        if (getPrismaRawSqlState(stripeError) === "G1301") {
+          return privateJson(
+            { error: "Payment evidence changed. An administrator must review the refund before retrying." },
+            { status: HTTP_STATUS.CONFLICT },
+          );
+        }
         if (isCaseRefundProviderReconciliationRequiredError(stripeError)) {
           // A recovery_required snapshot can become stale inside
           // resolveCaseRefundProviderOutcome after this ADMIN authorizes an

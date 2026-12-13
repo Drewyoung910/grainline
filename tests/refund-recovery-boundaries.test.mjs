@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as crypto from "node:crypto";
 import * as scanProvider from "../src/lib/refundProviderScan.ts";
@@ -9,6 +10,11 @@ import * as cases from "../src/lib/caseRefundProviderReconciliation.ts";
 import * as marketplace from "../src/lib/marketplaceRefunds.ts";
 import * as decisions from "../src/lib/orderRefundReconciliationState.ts";
 
+import * as sqlErrors from "../src/lib/prismaRawSqlError.ts";
+
+const clockClient = {
+  $queryRaw: async () => [{ provider_authorized_at: new Date(), creation_allowed: true }],
+};
 const clock = 1_777_046_000;
 
 function fixture(source) {
@@ -163,10 +169,28 @@ for (const source of ["SELLER", "CASE"]) {
       }
     });
 
+    it("requires positive, fresh authority immediately before a refund request", async () => {
+      const fresh = { ...claim, action: source === "CASE" ? "prepared" : "claimed", status: "PROVIDER_PENDING" };
+      for (const row of [
+        { provider_authorized_at: new Date(), creation_allowed: false },
+        { provider_authorized_at: new Date(), creation_allowed: null },
+        { provider_authorized_at: new Date(), creation_allowed: "true" },
+        { provider_authorized_at: new Date() },
+        { provider_authorized_at: new Date(Date.now() - 23 * 3600_000), creation_allowed: true },
+      ]) {
+        let called = false;
+        const options = { clockClient: { $queryRaw: async () => [row] }, createRefund: () => { called = true; } };
+        await assert.rejects(source === "CASE"
+          ? cases.resolveCaseRefundProviderOutcome("staff", fresh, options)
+          : orders.resolveOrderRefundProviderOutcome(fresh, options), required);
+        assert.equal(called, false);
+      }
+    });
+
     it("routes a terminal or unsupported response to staff on the first attempt", async () => {
       const fresh = { ...claim, action: source === "CASE" ? "prepared" : "claimed", status: "PROVIDER_PENDING" };
       for (const status of ["failed", "canceled", "unknown"]) {
-        const options = { createRefund: opts => marketplace.createMarketplaceRefundWithCreator(
+        const options = { clockClient, createRefund: opts => marketplace.createMarketplaceRefundWithCreator(
           opts, async () => ({ ...refund, status }),
         ) };
         await assert.rejects(source === "CASE"
@@ -178,11 +202,11 @@ for (const source of ["SELLER", "CASE"]) {
 }
 
 for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
-  for (const mode of ["record", "retry", "release", "wait", "missing evidence"]) {
+  for (const mode of ["record", "retry", "release", "wait", "missing evidence", "late notice"]) {
     it(`${source} admin ${mode} uses only its authorized provider operation`, async () => {
       const { claim, refund, scan } = fixture(source);
       const inspection = await scan([{ data: mode === "record" || mode === "missing evidence" ? [refund] : [], has_more: false }]);
-      if (mode === "retry") inspection.inspectedAtSeconds = clock + 60;
+      if (mode === "retry" || mode === "late notice") inspection.inspectedAtSeconds = clock + 60;
       if (mode === "wait") inspection.inspectedAtSeconds = clock + 24 * 3600;
       if (mode === "missing evidence") inspection.providerResult = null;
       const calls = [];
@@ -205,7 +229,7 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
             },
           ),
         },
-        "@/lib/db": { prisma: { $queryRaw: () => [{ provider_authorized_at: new Date(Date.now() - 60_000) }] } },
+        "@/lib/db": { prisma: clockClient },
         "@/lib/stripe": { stripe: { refunds: {
           list: async () => {
             calls.push("second scan");
@@ -220,10 +244,15 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
         "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
         "@/lib/sanitize": { sanitizeText: value => value },
         "@/lib/userIdentityAccess": { userClerkGate: () => ({ role: "ADMIN", id: "admin" }) },
+        "@/lib/prismaRawSqlError": sqlErrors,
         "@/lib/orderRefundReconciliationAuthority": {
           ...decisions,
           prepareOrderRefundReconciliation: () => claim,
           reconcileOrderRefundClaim: input => {
+            if (mode === "late notice") {
+              throw Object.assign(new Error("local evidence"), { name: "PrismaClientKnownRequestError",
+                clientVersion: "fixture", code: "P2010", meta: { code: "G1301" } });
+            }
             calls.push(input.action);
             return { reconciliationId: "reconciliation" };
           },
@@ -249,8 +278,10 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
         release: ["CONFIRMED_NO_PROVIDER_EFFECT"],
         wait: [],
         "missing evidence": ["held"],
+        "late notice": [],
       }[mode]);
       assert.equal(result.ok, ["record", "retry", "release"].includes(mode));
+      if (mode === "late notice") assert.match(result.error, /Payment evidence changed/);
     });
   }
 }

@@ -7,6 +7,8 @@ import type {
 import { createMarketplaceRefund, refundNeedsManualFollowUp, StripeRefundEvidenceError } from "./marketplaceRefunds.ts";
 import { isDefinitiveStripeRefundRejection } from "./stripeRefundProviderErrors.ts";
 
+type RefundClockClient = Pick<import("@prisma/client").PrismaClient, "$queryRaw">;
+
 const SAFE_IDEMPOTENCY_RETRY_MS = 23 * 60 * 60 * 1000;
 
 export class CaseRefundProviderReconciliationRequiredError extends Error {
@@ -195,12 +197,17 @@ export async function inspectCaseRefundProviderEffect(
 async function activeCaseProviderAuthorizedAt(
   actorUserId: string,
   prepared: PreparedCaseStaffResolution,
+  forCreation = false,
+  client?: RefundClockClient,
 ) {
-  const { prisma } = await import("@/lib/db");
+  const prisma = client ?? (await import("@/lib/db")).prisma;
   const rows = await prisma.$queryRaw<Array<{
     provider_authorized_at: Date;
+    creation_allowed: boolean;
   }>>`
-    SELECT provider_authorized_at
+    SELECT provider_authorized_at, CASE WHEN ${forCreation}::boolean
+      THEN public.grainline_refund_create_allowed(${prepared.claimId}::text, ${prepared.idempotencyScope}::text)
+      ELSE false END AS creation_allowed
       FROM public.grainline_case_staff_resolution_provider_clock(
         ${actorUserId},
         ${prepared.claimId},
@@ -215,6 +222,11 @@ async function activeCaseProviderAuthorizedAt(
     || Number.isNaN(rows[0].provider_authorized_at.getTime())
   ) {
     throw new Error("Case refund claim provider clock is no longer active");
+  }
+  if (forCreation && rows[0].creation_allowed !== true) {
+    throw new CaseRefundProviderReconciliationRequiredError(
+      "Payment evidence changed. Review the original claim before issuing a refund.",
+    );
   }
   return rows[0].provider_authorized_at;
 }
@@ -243,6 +255,7 @@ export async function resolveCaseRefundProviderOutcome(
   preparedInput: PreparedCaseStaffResolution,
   options: {
     createRefund?: typeof createMarketplaceRefund;
+    clockClient?: RefundClockClient;
   } = {},
 ) {
   requireRefundPrepared(preparedInput);
@@ -254,8 +267,7 @@ export async function resolveCaseRefundProviderOutcome(
     || prepared.action === "recovered"
   ) {
     const authorizedAt = await activeCaseProviderAuthorizedAt(
-      actorUserId,
-      prepared,
+      actorUserId, prepared, false, options.clockClient,
     );
     const inspection = await inspectCaseRefundProviderEffect(prepared, {
       providerAuthorizedAtSeconds: Math.floor(authorizedAt.getTime() / 1000),
@@ -318,6 +330,12 @@ export async function resolveCaseRefundProviderOutcome(
   }
 
   requireRefundPrepared(prepared);
+  // The provider scan may have raced a signed update. Only a create needs
+  // this second read. Recording a discovered refund stays possible.
+  const current = await activeCaseProviderAuthorizedAt(actorUserId, prepared, true, options.clockClient);
+  if (Date.now() - current.getTime() >= SAFE_IDEMPOTENCY_RETRY_MS) {
+    throw new CaseRefundProviderReconciliationRequiredError("Refund authorization expired before creation");
+  }
   let providerResult;
   try {
     providerResult = await (options.createRefund ?? createMarketplaceRefund)({

@@ -2,6 +2,13 @@
 // No network provider. The owner seeds and inspects. A separate runtime login
 // executes the unchanged application wrapper under the database permissions.
 import assert from "node:assert/strict";
+import * as messageRows from "../../src/lib/caseMessagePageResult.ts";
+import * as amounts from "../../src/lib/checkoutAmounts.ts";
+import * as decisions from "../../src/lib/orderRefundReconciliationState.ts";
+import * as crypto from "node:crypto";
+import * as scan from "../../src/lib/refundProviderScan.ts";
+import * as providerErrors from "../../src/lib/stripeRefundProviderErrors.ts";
+import * as marketplace from "../../src/lib/marketplaceRefunds.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
@@ -506,6 +513,203 @@ async function proveMatchDecision(staff, staffClient) {
   console.log("Two-admin match, independent dismissal, audit failure, label race, stale and repeated decisions and fulfillment passed");
 }
 
+async function proveClaimRecovery() {
+  const modules = {
+    "node:crypto": crypto, "@/lib/db": { prisma: app }, "@prisma/client": { Prisma },
+    "@/lib/checkoutAmounts": amounts, "@/lib/orderRefundReconciliationState": decisions,
+    "./refundProviderScan.ts": scan, "./marketplaceRefunds.ts": marketplace,
+    "./stripeRefundProviderErrors.ts": providerErrors,
+  };
+  const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", modules);
+  const recovery = loadWithStubs("src/lib/orderRefundReconciliationAuthority.ts", modules);
+  const recording = loadWithStubs("src/lib/orderRefundRecordAuthority.ts", modules);
+  const cases = loadWithStubs("src/lib/caseStaffResolutionAuthority.ts", modules);
+  const { listCaseMessagePage } = loadWithStubs("src/lib/caseMessagePageAuthority.ts", {
+    ...modules, "@/lib/dbUserContextState": context, "@/lib/caseMessagePageResult": messageRows,
+  });
+  const decisionMessage = async result => {
+    const read = async actorUserId => (await listCaseMessagePage({
+      actorUserId, caseId: result.caseId, cursor: null, limit: 51,
+    })).find(row => row.id === result.resolutionMessageId);
+    const buyer = await read("buyer");
+    assert.equal(buyer?.authorKind, "STAFF");
+    assert.deepEqual(await read("maker"), buyer);
+    return buyer.body;
+  };
+  const requiresReview = error => sqlErrors.getPrismaRawSqlState(error) === "G1301";
+  for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
+    const id = "race" + source.toLowerCase().replace("_", "");
+    await order(id);
+    await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
+      "reviewNeeded"=true, "reviewNote"='Keep original evidence',
+      "estimatedDeliveryDate"=now()-interval '1 day' WHERE id=$1`, [id]);
+    let claim;
+    if (source === "SELLER") {
+      claim = await claims.claimSellerOrderRefund({ actorUserId: "maker", orderId: id,
+        currency: "usd", amountCents: 12999, intent: "START" });
+    } else if (source === "BLOCKED_CHECKOUT") {
+      await owner.query(`UPDATE public."Order" SET "blockedCheckoutRefundRequiredAt"=now() WHERE id=$1`, [id]);
+      const lease = stripeWebhookEventReservationFromRows(await app.$queryRaw`
+        SELECT * FROM public.grainline_stripe_webhook_begin(${"evt_" + id},'checkout.session.completed',${"cs_" + id})`);
+      claim = await claims.claimBlockedCheckoutOrderRefund({ eventId: "evt_" + id,
+        eventClaimGeneration: lease.claimGeneration, sessionId: "cs_" + id, orderId: id, expectedAmountCents: 12999 });
+    } else {
+      const [{ opened }] = await app.$queryRaw`SELECT public.grainline_case_open(
+        'buyer',${id},'DAMAGED','The piece arrived with a visible crack across the top.') AS opened`;
+      assert.equal(opened.action, "created");
+      [{ claim }] = await app.$queryRaw`SELECT public.grainline_case_staff_resolution_prepare(
+        'admin',${opened.caseId},'REFUND_FULL',NULL,'[]'::jsonb) AS claim`;
+    }
+    assert.ok(claim?.claimId);
+    const [{ denied }] = await app.$queryRaw`SELECT NOT public.grainline_refund_create_allowed(
+      ${claim.claimId},'wrong-scope') AS denied`;
+    assert.equal(denied, true);
+    const notice = async () => {
+      const created = Math.floor(Date.now() / 1000);
+      const event = { id: "evt_failed" + id, type: "refund.failed", created,
+        data: { object: { id: "re_" + id, object: "refund", amount: 12999, currency: "usd",
+          charge: "ch_" + id, payment_intent: "pi_" + id, created, status: "failed" } } };
+      const receipt = stripeWebhookEventReservationFromRows(await app.$queryRaw`
+        SELECT * FROM public.grainline_stripe_webhook_begin(${event.id},${event.type},${event.data.object.id})`);
+      await observeSignedRefund(app, event, receipt.claimGeneration);
+      assert.equal(stripeWebhookCompletionFromRows(await app.$queryRaw`
+        SELECT public.grainline_stripe_webhook_complete(${event.id},${receipt.claimGeneration}) AS result`), "completed");
+    };
+    let scanned = 0;
+    let creates = 0;
+    const injected = { ...modules, "@/lib/stripe": { stripe: { refunds: {
+      list: async () => {
+        scanned++;
+        await notice();
+        return { data: [], has_more: false };
+      },
+    } } } };
+    const isCase = source === "CASE";
+    const resolver = loadWithStubs(isCase ? "src/lib/caseRefundProviderReconciliation.ts"
+      : "src/lib/orderRefundProviderReconciliation.ts", injected);
+    const options = { createRefund: async () => { creates++; throw new Error("synthetic create"); } };
+    const replay = { ...claim, action: "replay" };
+    const resolve = input => isCase ? resolver.resolveCaseRefundProviderOutcome("admin", input, options)
+      : resolver.resolveOrderRefundProviderOutcome(input, options);
+    const required = isCase ? resolver.isCaseRefundProviderReconciliationRequiredError
+      : resolver.isOrderRefundProviderReconciliationRequiredError;
+    // A clean first attempt reaches the fake creator. Simulate a lost response.
+    await assert.rejects(resolve(claim), /synthetic create/);
+    assert.equal(creates, 1);
+    creates = 0;
+    const failure = await resolve(replay).catch(error => error);
+    assert.equal(scanned, 1);
+    console.log(source, "synthetic creates after failure", creates, "held", required(failure));
+    assert.ok(required(failure));
+    await assert.rejects(resolve(claim), required);
+    assert.equal(creates, 0);
+    const state = async () => (await owner.query(`SELECT "reviewNote", "reviewNeeded",
+      "refundClaimId","caseResolutionClaimId", "sellerRefundId", "sellerRefundAmountCents"
+      FROM public."Order" WHERE id=$1`, [id])).rows[0];
+    const evidence = (await state()).reviewNote;
+    assert.match(evidence, /^Keep original evidence\nStripe refund update/);
+    const refund = { object: "refund", id: "re_found" + id, created: Math.floor(Date.now()/1000),
+      amount: 12999, currency: "usd", payment_intent: claim.paymentIntentId, charge: "ch_" + id,
+      status: "pending", transfer_reversal: null, source_transfer_reversal: null,
+      metadata: { grainline_refund_claim_id: claim.claimId, grainline_refund_claim_generation: "1",
+        grainline_refund_claim_source: source, grainline_refund_idempotency_scope: claim.idempotencyScope,
+        grainline_refund_component: "platform" } };
+    const client = { list: async () => ({ data: [refund], has_more: false }), retrieve: async () => refund };
+    const inspectedAtSeconds = Math.floor(Date.now()/1000);
+    if (isCase) {
+      await cases.recordAmbiguousCaseStaffResolutionProvider("admin", claim);
+      const request = { action: "RETRY_EXISTING_SCOPE", inspectedAtSeconds, providerEvidenceSha256: "a".repeat(64) };
+      await assert.rejects(cases.recoverCaseStaffResolutionProvider("admin", claim, request), requiresReview);
+      const prepared = await cases.loadCaseStaffResolutionProviderRecovery({ actorUserId: "admin",
+        caseId: claim.caseId, resolution: claim.resolution, partialRefundAmountCents: null });
+      const inspection = await resolver.inspectCaseRefundProviderEffect(prepared, {
+        client, providerAuthorizedAtSeconds: inspectedAtSeconds,
+      });
+      const discovered = await cases.recoverCaseStaffResolutionProvider("admin", prepared, {
+        ...inspection, action: "RECORD_DISCOVERED_EFFECT",
+      });
+      const record = () => cases.recordCaseStaffResolutionProvider("admin", discovered, {
+        ...inspection.providerResult, ...inspection.providerResult.accountingEvidence,
+      });
+      assert.equal((await record()).status, "PROVIDER_RECORDED");
+      assert.equal((await record()).action, "replay");
+      const finalized = await cases.finalizeCaseStaffResolution("admin", discovered);
+      assert.equal(finalized.status, "FINALIZED");
+      const message = await decisionMessage(finalized);
+      console.log("Case message for pending refund", message, "earlier warning kept", (await state()).reviewNote.startsWith(evidence));
+      assert.match(message, /approved a full refund.*payment status/);
+      assert.equal((await cases.finalizeCaseStaffResolution("admin", discovered)).action, "replay");
+    } else {
+      await recovery.markOrderRefundClaimAmbiguous({ claim, reason: source + "_PROVIDER_AMBIGUOUS" });
+      if (source === "BLOCKED_CHECKOUT") {
+        // The webhook gives up its lease before staff may take over the claim.
+        const [{ result }] = await app.$queryRaw`SELECT public.grainline_stripe_webhook_fail(
+          ${claim.sourceId}, ${claim.sourceGeneration}, 'Refund needs review') AS result`;
+        assert.equal(result, "failed");
+      }
+      const prepared = await recovery.prepareOrderRefundReconciliation({ actorUserId: "admin", orderId: id });
+      const reconcile = (action, inspection) => recovery.reconcileOrderRefundClaim({
+        actorUserId: "admin", claim: prepared, action, inspection, reason: "Check the original payment evidence.",
+      });
+      await assert.rejects(reconcile("RETRY_EXISTING_SCOPE", {
+        disposition: "ABSENT", providerEvidenceSha256: "a".repeat(64), inspectedAtSeconds, providerResult: null,
+      }), requiresReview);
+      // After the normal release window an unresolved notice still prevents release.
+      const originalClock = (await owner.query(`SELECT "refundClaimProviderAuthorizedAt" AS start
+        FROM public."Order" WHERE id=$1`, [id])).rows[0].start;
+      await owner.query(`UPDATE public."Order" SET "refundClaimProviderAuthorizedAt"=now()-interval '26 hours'
+        WHERE id=$1`, [id]);
+      await assert.rejects(app.$queryRaw`SELECT public.grainline_order_refund_reconcile(
+        'admin', ${claim.claimId}, ${claim.claimGeneration}, 'CONFIRMED_NO_PROVIDER_EFFECT',
+        'Review an old unresolved refund.', ${inspectedAtSeconds}::bigint, 'ABSENT', ${"b".repeat(64)})`, requiresReview);
+      await owner.query(`UPDATE public."Order" SET "refundClaimProviderAuthorizedAt"=$2 WHERE id=$1`, [id,originalClock]);
+      const inspection = await resolver.inspectOrderRefundProviderEffect(prepared, {
+        client, providerAuthorizedAtSeconds: prepared.providerAuthorizedAtSeconds,
+      });
+      const decision = await reconcile("CONFIRMED_PROVIDER_EFFECT", inspection);
+      const input = { orderId: id, claim: prepared, reconciliationId: decision.reconciliationId,
+        actorUserId: prepared.sourceId, evidence: recording.orderRefundProviderEvidence(inspection.providerResult) };
+      if (source === "SELLER") {
+        await assert.rejects(recording.recordSellerOrderRefund({ ...input, actorUserId: "admin" }),
+          error => sqlErrors.getPrismaRawSqlState(error) === "42501");
+      }
+      const record = () => source === "SELLER" ? recording.recordSellerOrderRefund(input)
+        : recording.recordReconciledBlockedCheckoutOrderRefund(input);
+      assert.equal((await record()).action, "recorded");
+      assert.equal((await record()).action, "replay");
+    }
+    const after = await state();
+    assert.equal(after.reviewNeeded, true);
+    assert.ok(after.reviewNote.startsWith(evidence));
+    assert.equal(creates, 0);
+    const entries = await owner.query(`SELECT "stripeObjectId" AS ref,status FROM public."OrderPaymentEvent"
+      WHERE "orderId"=$1 AND "eventType"='REFUND'`, [id]);
+    assert.deepEqual(entries.rows, [{ ref: refund.id, status: "pending" }]);
+    console.log(source, "existing effect recorded once, unresolved warning retained");
+  }
+
+  // Run the ordinary finalizer as well, with a full note and a partial approval.
+  const id = "casepartial";
+  await order(id);
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
+    "reviewNeeded"=true, "reviewNote"=repeat('x',10000),
+    "estimatedDeliveryDate"=now()-interval '1 day' WHERE id=$1`, [id]);
+  const [{ opened }] = await app.$queryRaw`SELECT public.grainline_case_open(
+    'buyer',${id},'DAMAGED','The piece arrived with a visible crack across the top.') AS opened`;
+  const partial = await cases.prepareCaseStaffResolution({ actorUserId: "admin", caseId: opened.caseId,
+    resolution: "REFUND_PARTIAL", partialRefundAmountCents: 500, stockRestoreDecision: [] });
+  await cases.recordCaseStaffResolutionProvider("admin", partial, {
+    primaryRefundId: "re_partial", refundIds: ["re_partial"], refundStatuses: ["pending"],
+    transferReversalId: null, transferReversalAmountCents: null,
+    requiresManualTransferReconciliation: true, requiresManualFollowUp: true,
+  });
+  const result = await cases.finalizeCaseStaffResolution("admin", partial);
+  assert.match(await decisionMessage(result), /approved a partial refund.*payment status/);
+  assert.equal((await owner.query(`SELECT "reviewNote" FROM public."Order" WHERE id=$1`, [id])).rows[0].reviewNote,
+    "x".repeat(10000));
+  console.log("Buyer and maker Case threads show approval, preserving the original warning");
+}
+
 async function proveLateUpdates(staff, staffClient) {
   const lifecycle = readFileSync("docs/rls-drafts/refund-lifecycle.sql", "utf8");
   const id = "later";
@@ -910,6 +1114,7 @@ try {
   await owner.query("ROLLBACK");
   await proveLateUpdates(staff, staffClient);
   await proveMatchDecision(staff, staffClient);
+  await proveClaimRecovery();
   await permissions();
   console.log("Matched audit and ledger, replay, timestamp ties, forward updates and separate runtime grants");
 } finally {
