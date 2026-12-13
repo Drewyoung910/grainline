@@ -849,8 +849,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         signal,
       });
       if (!res.ok) return;
-      const held = heldCheckoutFromResume(await res.json());
-      if (signal.aborted || !routeActiveRef.current) return;
+      const data = await res.json();
+      if (signal.aborted || !routeActiveRef.current || accountSignal.aborted) return;
+      if (data?.verificationRequired === true) {
+        setResumeIssue("retry");
+        return;
+      }
+      const held = heldCheckoutFromResume(data);
       if (!held) return;
       setHeldCheckout(held);
       setStep("review");

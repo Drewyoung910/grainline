@@ -8,6 +8,7 @@ import {
   isReadyCheckoutLock,
   matchesPaymentSession,
 } from "@/lib/checkoutStockReservationRepairState";
+import { mapWithConcurrency } from "@/lib/concurrency";
 import { stripe } from "@/lib/stripe";
 import {
   cartReadRatelimit,
@@ -23,6 +24,13 @@ import { resumeCheckoutStockReservations } from "@/lib/checkoutStockReservationA
 import { getBlockedUserIdsFor } from "@/lib/blocks";
 
 export const runtime = "nodejs";
+export const maxDuration = 30;
+
+// Bound external reads per request and leave time to send a retry response.
+// The optional cart banner gets one provider timeout across the whole cart.
+const READ_CONCURRENCY = 4;
+const LOOKUP_MS = 5_000;
+const RECOVERY_MS = 24_000;
 
 type ResumedShippingAddress = {
   name: string;
@@ -62,6 +70,7 @@ function unverifiedCheckout() {
 }
 
 export async function GET(req: Request) {
+  const started = Date.now();
   try {
     const { userId } = await auth();
     if (!userId)
@@ -107,43 +116,53 @@ export async function GET(req: Request) {
     // when there is no payment left to resume or wait for.
     const paid = new Map<string, string>();
     const completedSessionIds: string[] = [];
-    const completedSessionIdSet = new Set<string>();
     const processingSessions: { sellerId: string; sessionId: string }[] = [];
-    const processingSessionIdSet = new Set<string>();
     let shippingAddress: ResumedShippingAddress | null = null;
     let activeCheckoutGroupId: string | null = null;
 
-    for (const [sellerId, seller] of sellers) {
-      if (!cartId) continue;
-      const checkoutLockKey = cartCheckoutLockKey(cartId, sellerId);
-      const lock = await getCheckoutLock(checkoutLockKey);
-      if (lock?.state !== "ready") continue;
-      if (!isReadyCheckoutLock(lock)) {
-        if (openOnly) continue;
-        return unverifiedCheckout();
-      }
+    const deadline = started + (openOnly ? LOOKUP_MS : RECOVERY_MS);
+    const remaining = () => req.signal.aborted ? 0 : Math.max(0, deadline - Date.now());
+    // A failed live lookup already blocks full recovery. The optional
+    // banner and past orders can still use independently verified results,
+    // but stop starting work after a wave of failures. Log once per request.
+    const liveFailureLimit = openOnly ? READ_CONCURRENCY : 1;
+    let failures = 0;
+    function failedRead(error: unknown, source: string) {
+      failures += 1;
+      if (failures === 1) logServerError(error, { source, level: "warning" });
+    }
 
-      let session: Awaited<
-        ReturnType<typeof stripe.checkout.sessions.retrieve>
-      >;
+    // Fetch independently, then evaluate in cart order. Response timing must
+    // never choose the payment group, address or first maker to display.
+    const lookups = await mapWithConcurrency([...sellers], READ_CONCURRENCY, async ([sellerId, seller]) => {
+      if (!cartId || !remaining() || failures >= liveFailureLimit) return "unknown";
+      const checkoutLockKey = cartCheckoutLockKey(cartId, sellerId);
       try {
-        // The cart waits for this on every load, so a slow Stripe must not stall it.
-        session = await stripe.checkout.sessions.retrieve(
+        const lock = await getCheckoutLock(checkoutLockKey);
+        if (lock === null) return null;
+        const timeout = Math.min(LOOKUP_MS, remaining());
+        if (!isReadyCheckoutLock(lock) || !timeout || failures >= liveFailureLimit) return "unknown";
+        const session = await stripe.checkout.sessions.retrieve(
           lock.sessionId,
           {},
-          {
-            timeout: 5_000,
-            maxNetworkRetries: 0,
-          },
+          { timeout, maxNetworkRetries: 0 },
         );
+        return { sellerId, seller, lock, checkoutLockKey, session };
       } catch (error) {
-        if (!openOnly) throw error;
-        logServerError(error, {
-          source: "cart_checkout_resume_open_retrieve",
-          level: "warning",
-        });
+        failedRead(error, openOnly ? "cart_checkout_resume_open_retrieve" : "cart_checkout_resume");
+        return "unknown";
+      }
+    });
+    let incomplete = false;
+    for (const lookup of lookups) {
+      if (lookup.status === "rejected") throw lookup.reason;
+      if (lookup.value === "unknown") {
+        if (!openOnly) return unverifiedCheckout();
+        incomplete = true;
         continue;
       }
+      if (!lookup.value) continue;
+      const { sellerId, seller, lock, checkoutLockKey, session } = lookup.value;
       const metadata = session?.metadata ?? {};
       if (
         !matchesPaymentSession(session, lock.sessionId) ||
@@ -157,8 +176,9 @@ export async function GET(req: Request) {
         !metadata.checkoutGroupId.trim() ||
         metadata.checkoutGroupId.length > 100
       ) {
-        if (openOnly) continue;
-        return unverifiedCheckout();
+        if (!openOnly) return unverifiedCheckout();
+        incomplete = true;
+        continue;
       }
 
       // An expired or blocked open checkout must not select the group
@@ -167,15 +187,17 @@ export async function GET(req: Request) {
         continue;
       if (session.status === "complete") {
         if (session.payment_status !== "paid" && session.payment_status !== "unpaid") {
-          if (openOnly) continue;
-          return unverifiedCheckout();
+          if (!openOnly) return unverifiedCheckout();
+          incomplete = true;
+          continue;
         }
       } else if (
         session.status !== "open" || session.payment_status !== "unpaid" ||
         session.client_secret !== lock.clientSecret
       ) {
-        if (openOnly) continue;
-        return unverifiedCheckout();
+        if (!openOnly) return unverifiedCheckout();
+        incomplete = true;
+        continue;
       }
       if (session.payment_status === "paid") {
         if (!openOnly) paid.set(session.id, metadata.checkoutGroupId);
@@ -187,7 +209,6 @@ export async function GET(req: Request) {
       activeCheckoutGroupId = metadata.checkoutGroupId;
       if (session.status === "complete") {
         processingSessions.push({ sellerId, sessionId: session.id });
-        processingSessionIdSet.add(session.id);
         continue;
       }
       if (!openOnly) shippingAddress ??= shippingAddressFromMetadata(metadata);
@@ -200,6 +221,17 @@ export async function GET(req: Request) {
     }
 
     if (openOnly) {
+      // Cancellation and cart edits use the entire list. A partial list
+      // would release only some shops while implying all were cancelled.
+      if (incomplete && (clientSecrets.length || processingSessions.length)) {
+        return privateJson({
+          verificationRequired: true,
+          clientSecrets: [],
+          completedSessionIds: [],
+          processingSessions: [],
+          shippingAddress: null,
+        });
+      }
       // Keep the existing keys for cached clients. The cart banner needs
       // only seller/session handles, never credentials or the buyer's address.
       return privateJson({
@@ -214,8 +246,8 @@ export async function GET(req: Request) {
       activeCheckoutGroupId ??= groupId;
       if (groupId !== activeCheckoutGroupId) continue;
       completedSessionIds.push(sessionId);
-      completedSessionIdSet.add(sessionId);
     }
+    if (!remaining()) return unverifiedCheckout();
     const recentCompletedReservationRows =
       await resumeCheckoutStockReservations({
         buyerId: me.id,
@@ -232,31 +264,35 @@ export async function GET(req: Request) {
     // If the only evidence of payment is temporarily unreadable, do not
     // send the buyer back to start over. Keep other verified sellers usable.
     let unresolvedOrder = false;
-    for (const reservation of recentCompletedReservations) {
-      if (
-        !reservation.stripeSessionId ||
-        reservation.checkoutGroupId !== completedCheckoutGroupId ||
-        completedSessionIdSet.has(reservation.stripeSessionId) ||
-        processingSessionIdSet.has(reservation.stripeSessionId)
-      )
-        continue;
-      let session: Awaited<
-        ReturnType<typeof stripe.checkout.sessions.retrieve>
-      >;
+    const seen = new Set([...completedSessionIds, ...processingSessions.map(item => item.sessionId)]);
+    const history = recentCompletedReservations.filter(reservation => {
+      const id = reservation.stripeSessionId;
+      if (!id || reservation.checkoutGroupId !== completedCheckoutGroupId || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    const orders = await mapWithConcurrency(history, READ_CONCURRENCY, async reservation => {
+      const timeout = Math.min(LOOKUP_MS, remaining());
+      if (!timeout || failures >= READ_CONCURRENCY) return null;
       try {
-        session = await stripe.checkout.sessions.retrieve(
+        const session = await stripe.checkout.sessions.retrieve(
           reservation.stripeSessionId,
           {},
-          { timeout: 5_000, maxNetworkRetries: 0 },
+          { timeout, maxNetworkRetries: 0 },
         );
+        return { reservation, session };
       } catch (error) {
+        failedRead(error, "cart_checkout_resume_completed_session_retrieve");
+        return null;
+      }
+    });
+    for (const order of orders) {
+      if (order.status === "rejected") throw order.reason;
+      if (!order.value) {
         unresolvedOrder = true;
-        logServerError(error, {
-          source: "cart_checkout_resume_completed_session_retrieve",
-          level: "warning",
-        });
         continue;
       }
+      const { reservation, session } = order.value;
       if (
         !matchesPaymentSession(session, reservation.stripeSessionId) ||
         session.status !== "complete" ||
@@ -277,7 +313,6 @@ export async function GET(req: Request) {
       if (cartId && metadata.cartId !== cartId) continue;
       if (session.payment_status === "paid") {
         completedSessionIds.push(session.id);
-        completedSessionIdSet.add(session.id);
       } else if (
         session.payment_status === "unpaid" &&
         typeof metadata.sellerId === "string" &&
@@ -287,7 +322,6 @@ export async function GET(req: Request) {
           sellerId: metadata.sellerId,
           sessionId: session.id,
         });
-        processingSessionIdSet.add(session.id);
       } else {
         unresolvedOrder = true;
       }

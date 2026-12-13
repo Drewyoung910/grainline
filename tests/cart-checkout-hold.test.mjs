@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { mapWithConcurrency } from "../src/lib/concurrency.ts";
 import * as repairPolicy from "../src/lib/checkoutStockReservationRepairState.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
@@ -95,6 +96,9 @@ function resumeRoute({
   pastSession,
   blocked = false,
   sessionConfigs,
+  now = Date.now,
+  beforeLock,
+  beforeRetrieve,
 } = {}) {
   const path = "src/app/api/cart/checkout/resume/route.ts";
   const group = "6f1d6a5e-6d7b-4c58-9d55-2f1e7f6f0a11";
@@ -122,6 +126,7 @@ function resumeRoute({
   const stub = () =>
     new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
+    "@/lib/concurrency": { mapWithConcurrency },
     "@/lib/checkoutStockReservationRepairState": repairPolicy,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": {
@@ -131,12 +136,13 @@ function resumeRoute({
     "@/lib/checkoutSessionLock": {
       cartCheckoutLockKey: (_cartId, sellerId) => `lock:${sellerId}`,
       getCheckoutLock: async (checkoutLockKey) => {
+        await beforeLock?.(checkoutLockKey);
         const config = configs.find(
           (candidate) => `lock:${candidate.sellerId}` === checkoutLockKey,
         );
         return config
           ? {
-              state: "ready",
+              state: config.lockState ?? "ready",
               payloadHash: hash,
               sessionId: config.sessionId,
               clientSecret: config.clientSecret,
@@ -151,11 +157,12 @@ function resumeRoute({
             retrieve: async (id, _params, options) => {
               state.retrieved.push(id);
               state.retrieveOptions = options;
+              await beforeRetrieve?.(id, options);
               if (retrieveFails) throw new Error("Stripe timed out");
               const config = configs.find(
                 (candidate) => candidate.sessionId === id,
               );
-              if (!config && pastSession) return pastSession;
+              if (!config && pastSession) return typeof pastSession === "function" ? pastSession(id) : pastSession;
               if (!config) throw new Error("Unknown Session");
               return {
                 id,
@@ -226,6 +233,7 @@ function resumeRoute({
   vm.runInNewContext(
     compile(readFileSync(path, "utf8")),
     {
+      Date: { now },
       exports,
       Response,
       URL,
@@ -1829,4 +1837,177 @@ test("accepting updated prices runs once at a time and reloads after a partial f
   const errors = calls.filter(([kind]) => kind === "error").map(([, value]) => value);
   assert.equal(errors.at(-1), "That item's price changed again.", "the refusal survives the reload");
   assert.equal(scope.acceptingPricesRef.current, false);
+});
+
+function checkoutSellers(count) {
+  return Array.from({ length: count }, (_, i) => ({
+    sellerId: `seller${i}`, sellerUserId: `owner${i}`, sellerName: `Shop ${i}`,
+    sessionId: `cs_${i}`, clientSecret: `cs_${i}_secret_x`, status: "open", paymentStatus: "unpaid",
+    metadata: { ...delivery, quotedToLine1: `Address ${i}` },
+  }));
+}
+
+function slowReads() {
+  let active = 0, peak = 0;
+  const finished = [];
+  return {
+    async read(id, options) {
+      assert.ok(options.timeout <= 5000 && options.timeout > 0);
+      assert.equal(options.maxNetworkRetries, 0);
+      peak = Math.max(++active, peak);
+      // Make the first item finish last in its wave.
+      if (id === "cs_0") await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      finished.push(id);
+    },
+    check() {
+      assert.ok(peak > 1 && peak <= 4, `unexpected simultaneous reads: ${peak}`);
+      assert.notEqual(finished[0], "cs_0");
+    },
+  };
+}
+
+test("bounded recovery keeps all 50 sellers and picks the first address in cart order", async () => {
+  const sessionConfigs = checkoutSellers(50);
+  const slow = slowReads();
+  const subject = resumeRoute({ sessionConfigs, beforeRetrieve: slow.read });
+  const res = await subject.get();
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.deepEqual(data.clientSecrets.map(entry => entry.sessionId), sessionConfigs.map(entry => entry.sessionId));
+  assert.equal(data.shippingAddress.line1, "Address 0");
+  slow.check();
+});
+
+test("bounded recovery of 20 historical payments preserves receipt order and filters unrelated groups", async () => {
+  const slow = slowReads();
+  const rows = checkoutSellers(20).map(({ sessionId }) => ({ stripeSessionId: sessionId, checkoutGroupId: "prior" }));
+  const subject = resumeRoute({
+    sessionConfigs: [], beforeRetrieve: slow.read,
+    completedRows: [...rows, rows[0], { stripeSessionId: "cs_other", checkoutGroupId: "other" }],
+    pastSession: id => ({ id, mode: "payment", ui_mode: "embedded", livemode: false,
+      status: "complete", payment_status: "paid",
+      metadata: { cartId: "cart", buyerId: "buyer", checkoutGroupId: "prior" } }),
+  });
+  const res = await subject.get();
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).completedSessionIds, rows.map(row => row.stripeSessionId));
+  assert.equal(subject.state.retrieved.length, 20);
+  slow.check();
+});
+
+for (const openOnly of [true, false]) {
+  test(`bounded recovery stops new calls on deadline during ${openOnly ? "cart load" : "payment"}`, async () => {
+    let clock = 0, locks = 0;
+    const subject = resumeRoute({
+      sessionConfigs: checkoutSellers(50), now: () => clock,
+      beforeLock: () => { locks++; },
+      beforeRetrieve: async () => {
+        await new Promise(resolve => setImmediate(resolve));
+        clock = openOnly ? 6000 : 25000;
+        throw new Error("Delayed provider response");
+      },
+    });
+    const res = await subject.get(openOnly ? "?open=1" : "");
+    assert.equal(res.status, openOnly ? 200 : 503);
+    assert.ok(locks > 0 && locks <= 4);
+    assert.ok(subject.state.retrieved.length > 0 && subject.state.retrieved.length <= 4);
+    assert.equal(subject.state.completedLookups, 0);
+    assert.doesNotMatch(await res.text(), /cs_|Address 0|Delayed provider response/);
+  });
+}
+
+test("bounded recovery rechecks the time budget between Redis and Stripe", async () => {
+  let clock = 0;
+  const subject = resumeRoute({ now: () => clock, beforeLock: () => { clock = 25000; } });
+  assert.equal((await subject.get()).status, 503);
+  assert.deepEqual(subject.state.retrieved, []);
+});
+
+test("bounded recovery refuses to infer absence when a lock read fails", async () => {
+  const subject = resumeRoute({ sessionConfigs: checkoutSellers(3), beforeLock: key => {
+    if (key === "lock:seller1") throw new Error("Redis unavailable");
+  } });
+  const response = await subject.get();
+  assert.equal(response.status, 503);
+  assert.doesNotMatch(await response.text(), /cs_|Address 0|Redis/);
+  assert.equal(subject.state.completedLookups, 0);
+});
+
+for (const query of ["", "?open=1"]) {
+  test(`bounded recovery limits a fast provider outage to a single wave and one warning (${query || "payment"})`, async () => {
+    const subject = resumeRoute({ sessionConfigs: checkoutSellers(50), retrieveFails: true });
+    const res = await subject.get(query);
+    assert.equal(res.status, query ? 200 : 503);
+    assert.ok(subject.state.retrieved.length > 0 && subject.state.retrieved.length <= 4);
+    assert.equal(subject.state.logged, 1);
+    assert.equal(subject.state.completedLookups, 0);
+    assert.doesNotMatch(await res.text(), /cs_|Address 0|secret_|Stripe timed out/);
+  });
+}
+
+test("bounded recovery keeps verified sellers usable when history exceeds the remaining budget", async () => {
+  const group = "6f1d6a5e-6d7b-4c58-9d55-2f1e7f6f0a11";
+  let clock = 0;
+  const subject = resumeRoute({
+    now: () => clock, sessionConfigs: checkoutSellers(1),
+    completedRows: Array.from({ length: 20 }, (_, i) => ({ stripeSessionId: `cs_past${i}`, checkoutGroupId: group })),
+    beforeRetrieve: (id, options) => {
+      if (id === "cs_0") { clock = 23750; return; }
+      assert.equal(options.timeout, 250);
+      clock = 24000;
+      throw new Error("Timeout");
+    },
+  });
+  const res = await subject.get();
+  assert.equal(res.status, 200);
+  const payload = await res.json();
+  assert.deepEqual(payload.clientSecrets.map(entry => entry.sessionId), ["cs_0"]);
+  assert.deepEqual(payload.completedSessionIds, []);
+  assert.deepEqual(subject.state.retrieved, ["cs_0", "cs_past0"]);
+});
+
+test("bounded recovery treats a checkout still preparing as uncertain on the payment page", async () => {
+  for (const lockState of ["preparing", "invalid"]) {
+    const subject = resumeRoute({ sessionConfigs: [{ ...checkoutSellers(1)[0], lockState }] });
+    const response = await subject.get();
+    assert.equal(response.status, 503);
+    assert.deepEqual(subject.state.retrieved, []);
+    assert.equal(subject.state.completedLookups, 0);
+  }
+});
+
+test("bounded recovery never offers cancellation of only the known part of a checkout", async () => {
+  for (const failure of ["lock", "provider", "mismatch", "preparing"]) {
+    const sessionConfigs = checkoutSellers(2);
+    if (failure === "mismatch") sessionConfigs[1].metadata.buyerId = "another";
+    if (failure === "preparing") sessionConfigs[1].lockState = "preparing";
+    const subject = resumeRoute({
+      sessionConfigs,
+      beforeLock: key => {
+        if (failure === "lock" && key === "lock:seller1") throw new Error("Lock read failed");
+      },
+      beforeRetrieve: id => {
+        if (failure === "provider" && id === "cs_1") throw new Error("Timeout");
+      },
+    });
+    const response = await subject.get("?open=1");
+    const payload = await response.json();
+    assert.equal(payload.verificationRequired, true, failure);
+    assert.equal(heldCheckoutFromResume(payload), null);
+    assert.doesNotMatch(JSON.stringify(payload), /cs_|Address 0|another|Lock read failed/);
+    const calls = [];
+    const scope = {
+      fetch: async () => Response.json(payload), heldCheckoutFromResume,
+      routeActiveRef: { current: true }, accountSignal: new AbortController().signal,
+      setResumeIssue: issue => calls.push(issue), setCheckingHeldCheckout: value => calls.push(value),
+      setHeldCheckout: () => calls.push("unexpected hold"),
+    };
+    const find = new Function(...Object.keys(scope),
+      `${compile(cartPageFunction("findHeldCheckout"))}; return findHeldCheckout;`)(...Object.values(scope));
+    await find(new AbortController().signal);
+    assert.deepEqual(calls, ["retry", false]);
+    assert.equal((await subject.get()).status, 503);
+  }
 });
