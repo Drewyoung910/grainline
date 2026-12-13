@@ -17,7 +17,8 @@ import { safeJsonLd } from "@/lib/json-ld";
 import { publicListingPath } from "@/lib/publicPaths";
 import { publicListingWhere } from "@/lib/listingVisibility";
 import { listingPublicCatalogPage } from "@/lib/listingPublicCatalogAccess";
-import { cityLocationFilter } from "@/lib/cityCatalog";
+import { CITY_PAGE_SIZE, cityLocationFilter, cityPageHref, cityPageNumber, type CitySearch } from "@/lib/cityCatalog";
+import CityCatalogPager from "@/components/CityCatalogPager";
 import {
   sellerPublicListingCards,
   sellerPublicMetroCount,
@@ -38,9 +39,17 @@ const BASE_URL = "https://thegrainline.com";
 // ---------------------------------------------------------------------------
 // generateMetadata
 // ---------------------------------------------------------------------------
+// The shop count includes shops without a piece for sale. Keep it separate
+// from the catalog total, which may also include pieces found by distance.
+function shopSummary(count: number, city: string) {
+  return count > 0 ? ` ${count} shop${count === 1 ? " is" : "s are"} based in the ${city} area.` : "";
+}
+
 export async function generateMetadata({
   params,
+  searchParams,
 }: {
+  searchParams: Promise<CitySearch>;
   params: Promise<{ metroSlug: string }>;
 }): Promise<Metadata> {
   const { metroSlug } = await params;
@@ -50,26 +59,29 @@ export async function generateMetadata({
   });
   if (!metro) notFound();
 
-  const isMajor = !metro.parentMetroId;
   const cityName = formatCityState(metro.name, metro.state);
 
-  // Count listings and sellers for description
+  const isMajor = !metro.parentMetroId;
   const [{ count: listingCount }, sellerCount] = await Promise.all([
     cityLocationFilter(null, metro),
     sellerPublicMetroCount(null, metro.id, isMajor, false),
   ]);
 
-  const title = `Handmade Woodworking in ${cityName} | Grainline`;
+  const page = cityPageNumber((await searchParams).page, listingCount);
+  const canonical = BASE_URL + cityPageHref(`/browse/${metroSlug}`, page);
+  const title = `Handmade Woodworking in ${cityName}${page > 1 ? ` - Page ${page}` : ""} | Grainline`;
   // A city with a shop but nothing listed yet still gets a page (its link is
   // in the footer), kept out of the search index until it has something.
-  const description = listingCount === 0 ? `Handmade woodworking from shops in and around ${cityName}.` : `Discover ${listingCount} handmade piece${listingCount !== 1 ? "s" : ""} from ${sellerCount} local maker${sellerCount !== 1 ? "s" : ""} in ${cityName}. Custom furniture, cutting boards, home decor and more from artisans near you.`;
+  const description = listingCount === 0
+    ? `Handmade woodworking from shops in and around ${cityName}.`
+    : `Discover ${listingCount} handmade piece${listingCount !== 1 ? "s" : ""} in and around ${cityName}.${shopSummary(sellerCount, metro.name)}`;
 
   return {
     title: { absolute: title },
     description,
     robots: listingCount === 0 ? { index: false, follow: true } : undefined,
-    alternates: { canonical: `${BASE_URL}/browse/${metroSlug}` },
-    openGraph: { title, description, url: `${BASE_URL}/browse/${metroSlug}`, images: defaultOpenGraphImages() },
+    alternates: { canonical },
+    openGraph: { title, description, url: canonical, images: defaultOpenGraphImages() },
   };
 }
 
@@ -78,7 +90,7 @@ export async function generateMetadata({
 // ---------------------------------------------------------------------------
 export default function BrowseMetroPage(props: {
   params: Promise<{ metroSlug: string }>;
-  searchParams: Promise<{ sort?: string | string[] }>;
+  searchParams: Promise<CitySearch>;
 }) {
   return (
     <Suspense fallback={<BrowseCitySkeleton />}>
@@ -92,11 +104,12 @@ async function BrowseMetroContent({
   searchParams,
 }: {
   params: Promise<{ metroSlug: string }>;
-  searchParams: Promise<{ sort?: string | string[] }>;
+  searchParams: Promise<CitySearch>;
 }) {
   const [{ metroSlug }, query] = await Promise.all([params, searchParams]);
   const sort = normalizeLocationBrowseSort(query.sort);
-  const withSort = (path: string) => sort === "newest" ? path : `${path}?sort=${sort}`;
+  const base = `/browse/${metroSlug}`;
+  const withSort = (path: string) => cityPageHref(path, 1, sort);
 
   const metro = await prisma.metro.findUnique({
     where: { slug: metroSlug },
@@ -130,14 +143,16 @@ async function BrowseMetroContent({
     ? { sellerId: { notIn: blockedSellerIds } }
     : {};
 
+  const { filter, count } = await cityLocationFilter(meDbId, metro);
+  const page = cityPageNumber(query.page, count);
   const catalogFilter = {
-    ...(await cityLocationFilter(meDbId, metro)).filter,
+    ...filter,
     sort,
     includeCategoryCounts: true,
   };
 
   const [catalogPage, sellerCount] = await Promise.all([
-    listingPublicCatalogPage(meDbId, catalogFilter, 0, 24),
+    listingPublicCatalogPage(meDbId, catalogFilter, (page - 1) * CITY_PAGE_SIZE, CITY_PAGE_SIZE),
     sellerPublicMetroCount(meDbId, metro.id, isMajorMetro, false),
   ]);
   const {
@@ -188,11 +203,11 @@ async function BrowseMetroContent({
     "@type": "ItemList",
     "name": `Handmade Woodworking in ${cityName}`,
     "description": `Browse handmade woodworking pieces from local artisans in ${cityName}`,
-    "url": `${BASE_URL}/browse/${metroSlug}`,
+    "url": BASE_URL + cityPageHref(base, page, sort),
     "numberOfItems": listingCount,
     "itemListElement": listings.slice(0, 10).map((l, i) => ({
       "@type": "ListItem",
-      "position": i + 1,
+      "position": (page - 1) * CITY_PAGE_SIZE + i + 1,
       "name": l.title,
       "url": `${BASE_URL}${publicListingPath(l.id, l.title)}`,
       "image": l.photos[0]?.url,
@@ -244,7 +259,8 @@ async function BrowseMetroContent({
 
       {listingCount > 0 && (<>
       <p className="text-neutral-600 text-sm mb-6">
-        Discover {listingCount} handmade piece{listingCount !== 1 ? "s" : ""} from {sellerCount} local maker{sellerCount !== 1 ? "s" : ""} in {cityName}. From custom furniture to kitchen accessories, connect directly with makers in the {metro.name} area.
+        Discover {listingCount} handmade piece{listingCount !== 1 ? "s" : ""} in and around {cityName}.
+        {shopSummary(sellerCount, metro.name)}
       </p>
 
       {/* Location pages keep category and sort controls visible instead of
@@ -306,10 +322,11 @@ async function BrowseMetroContent({
 
       </>)}
 
-      {listingCount > 24 && (
+      <CityCatalogPager base={base} page={page} total={listingCount} sort={sort} />
+      {listingCount > CITY_PAGE_SIZE && (
         <div className="text-center mb-10">
           <Link href={`/browse?lat=${metro.latitude.toFixed(2)}&lng=${metro.longitude.toFixed(2)}&radius=50&sort=${sort}`} className="text-sm text-neutral-500 hover:underline">
-            Showing 24 of {listingCount} pieces. See everything within 50 miles of {metro.name} in Browse.
+            Explore a 50-mile radius around {metro.name} in Browse
           </Link>
         </div>
       )}

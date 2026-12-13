@@ -94,7 +94,7 @@ test("location browse pages keep useful controls and a path beyond the first pag
   for (const page of [city, category]) {
     assert.match(page, /normalizeLocationBrowseSort/);
     assert.match(page, /<LocationBrowseSortSelect/);
-    assert.match(page, /listingCount > 24/);
+    assert.match(page, /<CityCatalogPager base=\{base\} page=\{page\} total=\{listingCount\} sort=\{sort\}/);
     assert.match(page, /pointer-coarse:min-h-11/);
   }
   assert.match(city, /href=\{withSort\(`\/browse\/\$\{m\.slug\}`\)\}/);

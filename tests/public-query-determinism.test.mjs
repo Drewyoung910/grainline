@@ -128,7 +128,7 @@ describe("public query determinism", () => {
     assert.match(listingPage, /orderBy: \[\{ createdAt: "desc" \}, \{ id: "desc" \}\]/);
 
     assert.match(tagPage, /listingPublicCatalogPage\(\s*meDbId,\s*\{ tag, sort: "quality" \}/);
-    assert.match(metroPage, /listingPublicCatalogPage\(meDbId, catalogFilter, 0, 24\)/);
+    assert.match(metroPage, /listingPublicCatalogPage\(meDbId, catalogFilter, \(page - 1\) \* CITY_PAGE_SIZE, CITY_PAGE_SIZE\)/);
     assert.match(
       listingPublicCatalogAuthority,
       /ORDER BY category_count\.value DESC,\s*category_count\.category::text ASC/,
@@ -140,7 +140,7 @@ describe("public query determinism", () => {
     assert.match(metroPage, /sellerPublicMetroCount\(meDbId, metro\.id, isMajorMetro, false\)/);
     assert.match(metroPage, /listings: \{ some: publicListingWhere\(blockedSellerListingWhere\) \}/);
     assert.match(metroPage, /listingCityMetros: \{ some: publicListingWhere\(blockedSellerListingWhere\) \}/);
-    assert.match(metroCategoryPage, /listingPublicCatalogPage\(meDbId, catalogFilter, 0, 24\)/);
+    assert.match(metroCategoryPage, /listingPublicCatalogPage\(meDbId, catalogFilter, \(page - 1\) \* CITY_PAGE_SIZE, CITY_PAGE_SIZE\)/);
     for (const metroText of [metroPage, metroCategoryPage]) {
       assert.ok(
         metroText.indexOf("listingPublicCatalogPage") < metroText.indexOf("ownerFavoriteListingIds(meDbId, listingIds)"),

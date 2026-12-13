@@ -1,3 +1,5 @@
+import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
+import type { LocationBrowseSort } from "@/lib/browseSortOptions";
 import { listingPublicCatalogCount, type ListingPublicCatalogFilter } from "@/lib/listingPublicCatalogAccess";
 
 export type CityMetro = Readonly<{
@@ -42,4 +44,23 @@ export async function cityLocationFilter(
   ]);
   const useNearby = metro.parentMetroId ? storedCount === 0 && nearbyCount > 0 : nearbyCount > storedCount;
   return useNearby ? { filter: nearby, count: nearbyCount } : { filter: stored, count: storedCount };
+}
+
+export type CitySearch = { sort?: string | string[]; page?: string | string[] };
+export const CITY_PAGE_SIZE = 24;
+
+// Match Browse's page ceiling and stay inside the catalog's offset bound.
+export function cityPageCount(total: number) {
+  return Math.min(500, Math.max(1, Math.ceil(total / CITY_PAGE_SIZE)));
+}
+
+export function cityPageNumber(raw: CitySearch["page"], total?: number) {
+  return parseBoundedPositiveIntParam(raw, 1, total === undefined ? 500 : cityPageCount(total));
+}
+
+export function cityPageHref(base: string, page: number, sort: LocationBrowseSort = "newest") {
+  const query = new URLSearchParams();
+  if (sort !== "newest") query.set("sort", sort);
+  if (page > 1) query.set("page", String(page));
+  return query.size ? `${base}?${query}` : base;
 }
