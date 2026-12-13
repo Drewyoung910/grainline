@@ -14,6 +14,7 @@ import ListingCard from "@/components/ListingCard";
 import { safeJsonLd } from "@/lib/json-ld";
 import { publicListingPath } from "@/lib/publicPaths";
 import { listingPublicCatalogPage } from "@/lib/listingPublicCatalogAccess";
+import { cityLocationFilter } from "@/lib/cityCatalog";
 import { formatCurrencyMinorUnitAmount } from "@/lib/money";
 import { formatCityState } from "@/lib/locationDisplay";
 import { sellerPublicListingCards } from "@/lib/sellerProfilePublicAccess";
@@ -40,7 +41,7 @@ export async function generateMetadata({
 
   const metro = await prisma.metro.findUnique({
     where: { slug: metroSlug },
-    select: { id: true, name: true, state: true, parentMetroId: true },
+    select: { id: true, name: true, state: true, parentMetroId: true, latitude: true, longitude: true, radiusMiles: true },
   });
   if (!metro) notFound();
 
@@ -49,7 +50,7 @@ export async function generateMetadata({
     null,
     {
       category: categoryKey as Category,
-      ...(metro.parentMetroId ? { cityMetroId: metro.id } : { metroId: metro.id }),
+      ...(await cityLocationFilter(null, metro)).filter,
       sort: "newest",
     },
     0,
@@ -94,11 +95,10 @@ export default async function BrowseMetroCategoryPage({
 
   const metro = await prisma.metro.findUnique({
     where: { slug: metroSlug },
-    select: { id: true, name: true, state: true, latitude: true, longitude: true, parentMetroId: true },
+    select: { id: true, name: true, state: true, latitude: true, longitude: true, radiusMiles: true, parentMetroId: true },
   });
   if (!metro) return notFound();
 
-  const isMajorMetro = !metro.parentMetroId;
   const cityName = formatCityState(metro.name, metro.state);
   const categoryLabel = CATEGORY_LABELS[categoryKey] ?? categoryKey;
 
@@ -109,7 +109,7 @@ export default async function BrowseMetroCategoryPage({
     const meRow = await userIdByClerkId(prisma, userId);
     meDbId = meRow?.id ?? null;
   }
-  const locationFilter = isMajorMetro ? { metroId: metro.id } : { cityMetroId: metro.id };
+  const { filter: locationFilter } = await cityLocationFilter(meDbId, metro);
   const catalogFilter = {
     category: categoryKey as Category,
     ...locationFilter,

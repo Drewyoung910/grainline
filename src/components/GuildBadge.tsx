@@ -1,9 +1,7 @@
 // src/components/GuildBadge.tsx
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import Link from "next/link";
-import { ChevronRight } from "@/components/icons";
+import { useCallback, useId, useRef, useState } from "react";
+import BadgePopover from "@/components/BadgePopover";
 
 export type GuildLevelValue = "NONE" | "GUILD_MEMBER" | "GUILD_MASTER";
 
@@ -65,122 +63,6 @@ function StarWreathIcon({ size = 24 }: { size?: number }) {
   );
 }
 
-// Portal-based popup — renders at document.body to avoid overflow:hidden clipping
-function GuildPopup({
-  level,
-  anchorRef,
-  onClose,
-}: {
-  level: "GUILD_MEMBER" | "GUILD_MASTER";
-  anchorRef: React.RefObject<HTMLButtonElement>;
-  onClose: () => void;
-}) {
-  const popupRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ top: 0, left: 0 });
-  const [isPositioned, setIsPositioned] = useState(false);
-
-  useEffect(() => {
-    function place() {
-      if (!anchorRef.current) return;
-      const rect = anchorRef.current.getBoundingClientRect();
-      const scrollY = window.scrollY;
-      const scrollX = window.scrollX;
-      const left = Math.min(
-        Math.max(rect.left + scrollX - 100, 8),
-        window.innerWidth - 280
-      );
-      setPosition({ top: rect.bottom + scrollY + 8, left });
-      setIsPositioned(true);
-    }
-    place();
-    // Page coordinates follow ordinary page scrolling on their own. A resize,
-    // or scrolling a row the badge sits in, moves the badge without moving
-    // the page, so measure again then.
-    function onNestedScroll(event: Event) {
-      if (event.target !== document) place();
-    }
-    window.addEventListener("resize", place);
-    document.addEventListener("scroll", onNestedScroll, true);
-    return () => {
-      window.removeEventListener("resize", place);
-      document.removeEventListener("scroll", onNestedScroll, true);
-    };
-  }, [anchorRef]);
-
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (
-        popupRef.current &&
-        !popupRef.current.contains(e.target as Node) &&
-        anchorRef.current &&
-        !anchorRef.current.contains(e.target as Node)
-      ) {
-        onClose();
-      }
-    }
-    // Escape closes only this popup: it runs first (capture) and marks the
-    // key handled, so a card or dialog underneath stays open.
-    function handleKey(e: KeyboardEvent) {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      onClose();
-    }
-    document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKey, true);
-    return () => {
-      document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKey, true);
-    };
-  }, [onClose, anchorRef]);
-
-  const isMember = level === "GUILD_MEMBER";
-  const color = isMember ? "#14532d" : "#B8960C";
-
-  return createPortal(
-    <div
-      ref={popupRef}
-      className="guild-popup-motion"
-      data-positioned={isPositioned ? "true" : "false"}
-      style={{
-        position: "absolute",
-        top: position.top,
-        left: position.left,
-        zIndex: 9999,
-        width: 260,
-        background: "white",
-        borderRadius: 14,
-        padding: 14,
-        // Same card as the other popovers (popover-shadow in globals.css).
-        boxShadow: "0 24px 60px -24px rgba(0,0,0,0.45), 0 0 0 1px rgba(44,31,26,0.12)",
-        opacity: isPositioned ? 1 : 0,
-        transformOrigin: "top left",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-        {isMember ? <LaurelWreathIcon size={48} /> : <StarWreathIcon size={48} />}
-        <span style={{ fontWeight: 500, color, fontSize: 14 }}>
-          {isMember ? "Guild Member" : "Guild Master"}
-        </span>
-      </div>
-      <p style={{ fontSize: 12, color: "#555", lineHeight: 1.5, margin: "0 0 10px" }}>
-        {isMember
-          ? "This maker has completed their profile, met our listing requirements, and been reviewed by Grainline staff. This badge confirms profile standing only and does not guarantee product quality or authenticity."
-          : "This maker has met Grainline\u2019s highest performance standards including 4.5+ star ratings, consistent on-time shipping, and responsive communication. This badge reflects historical performance and does not guarantee future results."}
-      </p>
-      <Link
-        href="/terms#guild"
-        className="group inline-flex items-center gap-1"
-        style={{ fontSize: 11, color, textDecoration: "underline" }}
-        onClick={onClose}
-      >
-        Learn more about Guild Verification
-        <ChevronRight size={12} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
-      </Link>
-    </div>,
-    document.body
-  );
-}
-
 export default function GuildBadge({
   level,
   showLabel = false,
@@ -191,7 +73,9 @@ export default function GuildBadge({
   size?: number;
 }) {
   const [open, setOpen] = useState(false);
-  const btnRef = useRef<HTMLButtonElement>(null!);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popoverId = useId();
+  const close = useCallback(() => setOpen(false), []);
 
   if (level === "NONE") return null;
 
@@ -211,6 +95,9 @@ export default function GuildBadge({
         }}
         title={label}
         aria-label={label}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-controls={open ? popoverId : undefined}
         style={{
           display: "inline-flex",
           alignItems: "center",
@@ -225,15 +112,22 @@ export default function GuildBadge({
       >
         {isMember ? <LaurelWreathIcon size={size} /> : <StarWreathIcon size={size} />}
         {showLabel && (
-          <span style={{ fontSize: 12, fontWeight: 500, color }}>{label}</span>
+          <span className="text-xs font-semibold tracking-wide" style={{ color }}>{label}</span>
         )}
       </button>
       {open && (
-        <GuildPopup
-          level={level}
+        <BadgePopover
+          id={popoverId}
           anchorRef={btnRef}
-          onClose={() => setOpen(false)}
-        />
+          icon={isMember ? <LaurelWreathIcon size={40} /> : <StarWreathIcon size={40} />}
+          title={label}
+          learnMore={{ href: "/terms#guild", label: "How the Guild works" }}
+          onClose={close}
+        >
+          {isMember
+            ? "A complete shop in good standing, reviewed by Grainline staff. The badge is about the shop, not a guarantee of each piece."
+            : "Our highest tier: ratings of 4.5 or better, on-time shipping, and quick replies. It reflects past orders, not a promise about future ones."}
+        </BadgePopover>
       )}
     </>
   );

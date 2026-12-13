@@ -4,7 +4,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import * as Sentry from "@sentry/nextjs";
-import { Wrench } from "@/components/icons";
+import SadPlank from "@/components/SadPlank";
 
 export default function Error({
   error,
@@ -45,7 +45,7 @@ export default function Error({
 
   return (
     <main className="flex min-h-[60vh] flex-col items-center justify-center px-8 text-center space-y-6">
-      <div className="text-neutral-500"><Wrench size={48} /></div>
+      <SadPlank split />
       <div className="space-y-2">
         <h1 className="font-display text-3xl font-semibold tracking-tight">
           Something splintered.

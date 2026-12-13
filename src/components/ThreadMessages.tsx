@@ -4,7 +4,7 @@ import * as React from "react";
 import { calendarDaysBetween } from "@/lib/inboxTime";
 import { useMessageDay } from "@/components/MessageTime";
 import Link from "next/link";
-import { MessageCircle, CustomWork } from "@/components/icons";
+import { MessageCircle, Commission, CustomWork } from "@/components/icons";
 import { avatarInitials } from "@/lib/avatarInitials";
 import {
   parseCommissionInterestMessageBody,
@@ -136,12 +136,12 @@ function PdfChip({ url, name }: { url: string; name?: string | null }) {
   );
 }
 
-function ThreadCard({ label, aside, children }: { label: string; aside?: React.ReactNode; children: React.ReactNode }) {
+function ThreadCard({ label, aside, children, Icon = CustomWork }: { label: string; aside?: React.ReactNode; children: React.ReactNode; Icon?: typeof CustomWork }) {
   return (
     <div className="min-w-0 space-y-2.5 overflow-hidden break-words rounded-xl border border-dashed border-amber-200 bg-amber-50/70 p-4 text-left">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.1em] text-neutral-500">
-          <CustomWork size={14} className="text-[#2C1F1A]" />
+          <Icon size={14} className="text-[#2C1F1A]" />
           {label}
         </div>
         {aside}
@@ -636,6 +636,10 @@ export default function ThreadMessages({
     return result;
   }, [msgs]);
 
+  // Your newest message says "Sent". Nothing is drawn in the thread before the
+  // server has saved it, so the word is always true.
+  const lastOwnMessageId = msgs.findLast((message) => message.senderId === meId && !message.isSystemMessage)?.id ?? null;
+
   const otherAvatar = otherUser?.avatarImageUrl ?? otherUser?.imageUrl ?? null;
   const hydrated = useMessageDay() !== "";
   const timeZone = hydrated ? undefined : SERVER_TIME_ZONE;
@@ -713,6 +717,7 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                 <ReviewAuthorLabel presentation={reviewPresentation} />
                 <ThreadCard
                   label="Commission interest"
+                  Icon={Commission}
                   aside={!mine ? (
                     <span className="rounded-full bg-[#2C1F1A] px-2 py-0.5 text-[11px] font-medium text-[#FBF8F3]">New</span>
                   ) : null}
@@ -978,9 +983,10 @@ aria-label={reviewPresentation ? `Message from ${reviewPresentation.authorLabel}
                 } ${bubbleClass}`}>
                   {bubble}
                 </div>
-                {isLastInRun && (
+                {(isLastInRun || m.id === lastOwnMessageId) && (
                   <div className="mt-1 px-1 text-[11px] text-neutral-500">
                     {formatMessageTime(m.createdAt, timeZone)}
+                    {m.id === lastOwnMessageId && <> · Sent</>}
                   </div>
                 )}
               </div>

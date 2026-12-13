@@ -425,7 +425,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
             top instead of below every commercial refinement. */}
         <fieldset>
           <legend className={legendClass}>Near location</legend>
-          <p className="mb-2 text-xs text-neutral-600">Your approximate location appears in the link and is stored if you save this search. After sign-in, choose it again.</p>
+          <p className="mb-2 text-xs text-neutral-600">We round your location to about a mile.</p>
           <div className="space-y-2.5">
             {!hasLocation ? (
               <button type="button" onClick={detectLocation} disabled={locating} className="btn btn-sm btn-secondary">

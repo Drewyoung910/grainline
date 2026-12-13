@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  BarChart, Bell, Edit, EyeOff, Grid, CustomWork, Heart, MessageCircle, Package, Rss, Search,
+  BarChart, Bell, BookOpen, Commission, EyeOff, Grid, Heart, MessageCircle, Package, Rss, Search,
   Settings, Shield, Star, Store, Tag, User,
 } from "@/components/icons";
 import MediaImage from "@/components/MediaImage";
@@ -21,7 +21,7 @@ import {
 } from "@/lib/workspaceNav";
 
 const ICONS: Record<WorkspaceIcon, React.ComponentType<{ size?: number; className?: string }>> = {
-  bell: Bell, chart: BarChart, edit: Edit, eyeOff: EyeOff, grid: Grid, customWork: CustomWork, heart: Heart,
+  bell: Bell, book: BookOpen, chart: BarChart, commission: Commission, eyeOff: EyeOff, grid: Grid, heart: Heart,
   message: MessageCircle, package: Package, rss: Rss, search: Search, settings: Settings,
   shield: Shield, star: Star, store: Store, tag: Tag, user: User,
 };

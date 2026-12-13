@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { MapPin } from "@/components/icons";
 
 // Centres the makers map on the visitor. The position stays in the browser
-// and the URL, rounded to about 100 m; nothing is stored.
+// and the URL, rounded to about a kilometre; nothing is stored.
 export default function MapNearMeButton() {
   const router = useRouter();
   const [locating, setLocating] = React.useState(false);
@@ -52,7 +52,6 @@ export default function MapNearMeButton() {
         <MapPin size={15} className={locating ? "motion-safe:animate-pulse" : ""} />
         {locating ? "Finding you…" : "Use my location"}
       </button>
-      <p className="text-xs text-neutral-600">Using your location adds an approximate point to the map link.</p>
       {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
     </div>
   );

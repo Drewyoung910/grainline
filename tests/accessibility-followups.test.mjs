@@ -372,8 +372,9 @@ describe("accessibility follow-ups", () => {
     // The menu is a popover like NotificationBell, NOT a modal. Toggling
     // inert/aria-hidden on #main-content and compositing a painted
     // full-screen backdrop both caused visible flashes on mobile
-    // open/close/navigation. Popover contract: transparent click-catcher,
-    // focus moves to the card on open, blur outside closes, Escape closes.
+    // open/close/navigation. Popover contract: no covering layer (see
+    // tests/outside-press.test.mjs), focus moves to the card on open, blur
+    // outside closes, Escape closes.
     assert.match(header, /const drawerId = React\.useId\(\)/);
     assert.match(header, /aria-expanded=\{drawerOpen\}/);
     assert.match(header, /aria-haspopup="dialog"/);
@@ -384,7 +385,8 @@ describe("accessibility follow-ups", () => {
     assert.doesNotMatch(header, /setAttribute\("inert"/);
     assert.doesNotMatch(header, /aria-modal="true"/);
     assert.doesNotMatch(header, /bg-black\/30/);
-    assert.match(header, /className="fixed inset-0 z-\[1000\] touch-none"/);
+    assert.doesNotMatch(header, /fixed inset-0/);
+    assert.match(header, /inside: \[drawerRef, menuButtonRef\],\s+onOutsidePress: closeDrawer/);
     assert.match(header, /data-drawer-scroll-region/);
     assert.match(header, /scrollRegion\.scrollHeight > scrollRegion\.clientHeight \+ 1/);
     assert.match(header, /drawerNavFade &&/);

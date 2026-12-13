@@ -794,7 +794,7 @@ export default async function ProfilePage({
         {/* Pinned on every size, so a long page never hides the only Save.
             On phones it floats clear of the bottom edge: a bar touching that
             edge makes iOS Safari paint its toolbar area a solid colour. */}
-        <div className="fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] border border-[#2C1F1A]/10 bg-[#F7F5F0]/95 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] backdrop-blur-md sm:sticky sm:inset-x-auto sm:bottom-4 sm:flex sm:items-center sm:justify-between sm:gap-4 sm:rounded-2xl sm:px-4 sm:py-3">
+        <div className="fixed inset-x-[6vw] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] border border-[#2C1F1A]/10 bg-[#F7F5F0]/95 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] backdrop-blur-md sm:sticky sm:inset-x-auto sm:bottom-4 sm:flex sm:items-center sm:justify-between sm:gap-4 sm:rounded-2xl sm:px-4 sm:py-3">
           <p className="hidden text-sm text-neutral-600 sm:block">Changes above save when you press Save profile.</p>
           <button
             type="submit"

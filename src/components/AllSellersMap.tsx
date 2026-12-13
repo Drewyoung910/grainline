@@ -27,7 +27,32 @@ type Props = {
   mobileInitialZoom?: number;
   height?: CSSProperties["height"];
   embedded?: boolean;
+  /** Ids of every maker inside the current view (clustered ones included),
+   * nearest the middle first. Called once the map opens and after each move. */
+  onVisiblePointsChange?: (ids: string[]) => void;
+  /** The maker whose list card is hovered or focused; its pin stands out. */
+  highlightedId?: string | null;
+  /** Bump to bring every maker back into view. */
+  showAllRequest?: number;
 };
+
+function boundsAround(points: Point[]) {
+  const bounds = new maplibregl.LngLatBounds();
+  for (const point of points) bounds.extend([point.lng, point.lat]);
+  return bounds;
+}
+
+// MapLibre owns the marker's own transform (its position), so the pin drawing
+// inside it is what grows.
+function setPinHighlighted(marker: maplibregl.Marker, highlighted: boolean) {
+  const element = marker.getElement();
+  element.style.zIndex = highlighted ? "2" : "";
+  const graphic = element.firstElementChild as SVGElement | null;
+  if (!graphic) return;
+  graphic.style.transition = "scale 160ms ease-out";
+  graphic.style.transformOrigin = "50% 100%";
+  graphic.style.scale = highlighted ? "1.28" : "";
+}
 
 export default function AllSellersMap({
   points,
@@ -36,6 +61,9 @@ export default function AllSellersMap({
   mobileInitialZoom,
   height = 520,
   embedded = false,
+  onVisiblePointsChange,
+  highlightedId = null,
+  showAllRequest = 0,
 }: Props) {
   const summaryId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -78,6 +106,26 @@ export default function AllSellersMap({
     state: string | null;
   } | null>(null);
 
+  // Read through a ref so a new callback never rebuilds the map.
+  const visibleChangeRef = useRef(onVisiblePointsChange);
+  useEffect(() => {
+    visibleChangeRef.current = onVisiblePointsChange;
+  });
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const highlightedIdRef = useRef<string | null>(highlightedId);
+  const markersRef = useRef<Map<string, maplibregl.Marker> | null>(null);
+
+  useEffect(() => {
+    highlightedIdRef.current = highlightedId;
+    markersRef.current?.forEach((marker, id) => setPinHighlighted(marker, id === highlightedId));
+  }, [highlightedId]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!showAllRequest || !map || points.length === 0) return;
+    map.fitBounds(boundsAround(points), { padding: 60, maxZoom: 9 });
+  }, [showAllRequest, points]);
+
   useEffect(() => {
     if (!containerRef.current) return;
     setMapFailure(null);
@@ -114,6 +162,7 @@ export default function AllSellersMap({
       return;
     }
 
+    mapRef.current = map;
     paintGrainlineMapColors(map);
 
     map.addControl(new maplibregl.NavigationControl(), "top-right");
@@ -131,9 +180,7 @@ export default function AllSellersMap({
     map.on("load", () => {
       // Open on the makers, not on two oceans and one cluster dot.
       if (!initialCenter && points.length > 0) {
-        const bounds = new maplibregl.LngLatBounds();
-        for (const point of points) bounds.extend([point.lng, point.lat]);
-        map.fitBounds(bounds, { padding: 60, maxZoom: 9, duration: 0 });
+        map.fitBounds(boundsAround(points), { padding: 60, maxZoom: 9, duration: 0 });
       }
 
       map.addSource("sellers", {
@@ -204,6 +251,25 @@ export default function AllSellersMap({
     map.on("click", () => setSelectedPin(null));
 
     const markers = new Map<string, maplibregl.Marker>();
+    markersRef.current = markers;
+
+    const reportVisiblePoints = () => {
+      const report = visibleChangeRef.current;
+      if (!report || disposed) return;
+      const bounds = map.getBounds();
+      const middle = map.getCenter();
+      const lngScale = Math.cos((middle.lat * Math.PI) / 180);
+      const distance = (point: Point) =>
+        (point.lat - middle.lat) ** 2 + ((point.lng - middle.lng) * lngScale) ** 2;
+      report(
+        points
+          .filter((point) => bounds.contains([point.lng, point.lat]))
+          .sort((a, b) => distance(a) - distance(b) || a.id.localeCompare(b.id))
+          .map((point) => point.id),
+      );
+    };
+    map.on("load", reportVisiblePoints);
+    map.on("moveend", reportVisiblePoints);
 
     // map.resize() can fire moveend before the load handler adds the source;
     // isSourceLoaded() on a missing source logs "There is no tile manager".
@@ -271,6 +337,7 @@ export default function AllSellersMap({
         });
 
         markers.set(id, marker);
+        if (id === highlightedIdRef.current) setPinHighlighted(marker, true);
       }
 
       // A pin that left the rendered source should disappear, but pins that
@@ -320,6 +387,8 @@ export default function AllSellersMap({
       clearTimeout(collapseCredit);
       markers.forEach((marker) => marker.remove());
       markers.clear();
+      markersRef.current = null;
+      mapRef.current = null;
       map.remove();
     };
     const stopWatching = watchInitialMapStyleFailure(map, () => {

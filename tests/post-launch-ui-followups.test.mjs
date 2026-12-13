@@ -499,12 +499,13 @@ describe("post-launch UI follow-ups", () => {
     const homepageMapCall = homepage.match(/<MakersMapSection\b[\s\S]*?\/>/)?.[0];
     const sectionMapCall = mapSection.match(/<AllSellersMap\b[\s\S]*?\/>/)?.[0];
     const fallbackCall = allSellersMap.match(/<MapFallback\b[\s\S]*?\/>/)?.[0];
-    const fullMapCall = mapPage.match(/<AllSellersMap\b[\s\S]*?\/>/)?.[0];
+    const explorer = source("src/components/MakersMapExplorer.tsx");
+    const fullMapCall = explorer.match(/<AllSellersMap\b[\s\S]*?\/>/)?.[0];
 
     assert.ok(homepageMapCall, "homepage should render MakersMapSection");
     assert.ok(sectionMapCall, "MakersMapSection should render AllSellersMap");
     assert.ok(fallbackCall, "AllSellersMap should retain a WebGL fallback");
-    assert.ok(fullMapCall, "the full map page should render AllSellersMap");
+    assert.ok(fullMapCall, "the full map explorer should render AllSellersMap");
 
     assert.match(homepageMapCall, /\bcompact\b/);
     assert.match(mapSection, /compact = false/);
@@ -520,7 +521,11 @@ describe("post-launch UI follow-ups", () => {
     assert.match(mapSection, /grid grid-cols-2/);
 
     assert.match(allSellersMap, /height = 520/);
-    assert.doesNotMatch(fullMapCall, /\bheight=/);
+    assert.match(mapPage, /<MakersMapExplorer points=\{points\}/);
+    // The frame sets the height, and the list reports what the map shows.
+    assert.match(fullMapCall, /height="100%"/);
+    assert.match(fullMapCall, /onVisiblePointsChange=\{onVisiblePointsChange\}/);
+    assert.match(explorer, /lg:h-\[clamp\(30rem,74dvh,46rem\)\]/);
     assert.doesNotMatch(fullMapCall, /\bcompact\b/);
   });
 

@@ -60,7 +60,7 @@ describe("mobile menu landmarks and focus return (UI-26)", () => {
   });
 
   it("returns keyboard focus without leaving a pointer focus halo", () => {
-    assert.match(header, /ref=\{menuButtonRef\}\s*onClick=\{openDrawer\}/);
+    assert.match(header, /ref=\{menuButtonRef\}\s*onClick=\{\(\) => \(drawerOpen && !drawerClosing \? closeDrawer\(\) : openDrawer\(\)\)\}/);
     // Escape restores focus for keyboard users. Pointer-close paths retain
     // the default false value so mobile Safari does not leave a halo behind.
     assert.match(header, /if \(e\.key === "Escape"\) \{\s*closeDrawer\(true\)/);

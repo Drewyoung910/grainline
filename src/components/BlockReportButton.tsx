@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { useToast } from "@/components/Toast";
 import { useDialogFocus } from "@/lib/dialogFocus";
+import { useOutsidePress } from "@/hooks/useOutsidePress";
 import { ChevronDown, MoreHorizontal } from "@/components/icons";
 
 type Props = {
@@ -132,25 +133,11 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
     setOpen(true);
   }
 
-  // Keep the trigger interactive. Only consume the actual outside click, while
-  // open. A drag, lost pointerup or cancelled touch must not arm a later click.
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (!target || dialogRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.type === "click") handleClose();
-    };
-    const capture = { capture: true };
-    document.addEventListener("pointerdown", outside, capture);
-    document.addEventListener("click", outside, capture);
-    return () => {
-      document.removeEventListener("pointerdown", outside, capture);
-      document.removeEventListener("click", outside, capture);
-    };
-  }, [open]);
+  useOutsidePress({
+    active: open,
+    inside: [dialogRef, triggerRef],
+    onOutsidePress: handleClose,
+  });
 
   // Reposition on scroll/resize while open.
   useEffect(() => {

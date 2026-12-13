@@ -1,6 +1,6 @@
 // src/app/not-found.tsx
 import Link from "next/link";
-import { Logs } from "@/components/icons";
+import SadPlank from "@/components/SadPlank";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default function NotFound() {
   return (
     <main className="flex min-h-[60vh] flex-col items-center justify-center px-8 text-center space-y-6">
-      <div className="text-neutral-500"><Logs size={48} /></div>
+      <SadPlank />
       <div className="space-y-2">
         <h1 className="font-display text-3xl font-semibold tracking-tight">
           Looks like this page got sanded down.

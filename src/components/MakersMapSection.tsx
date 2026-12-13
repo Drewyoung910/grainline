@@ -142,7 +142,6 @@ export default function MakersMapSection({
               <span className="sm:hidden">Full map</span><span className="hidden sm:inline">Explore the full map</span>
             </a>
           </div>
-          <p className="text-xs text-neutral-600">Using your location adds an approximate point to the map link.</p>
           {geoErr && <div role="alert" className="mt-2 text-xs text-red-600">{geoErr}</div>}
         </div>
 

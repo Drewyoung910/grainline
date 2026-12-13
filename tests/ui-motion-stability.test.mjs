@@ -220,11 +220,8 @@ describe("motion stability guardrails", () => {
 
   it("swallows the first mobile notification outside tap", () => {
     const bell = source("src/components/NotificationBell.tsx");
-    assert.match(bell, /className="fixed inset-0 z-40 md:hidden"/);
-    assert.match(
-      bell,
-      /onPointerDown=\{\(event\) => \{[\s\S]*event\.preventDefault\(\);[\s\S]*event\.stopPropagation\(\);[\s\S]*onClick=\{\(event\) => \{[\s\S]*closeDropdown\(\)/,
-    );
+    assert.doesNotMatch(bell, /fixed inset-0/);
+    assert.match(bell, /inside: \[containerRef\],\s+onOutsidePress: closeDropdown,\s+when: isPhoneWidth/);
   });
 
   it("keeps navigation state aligned during rapid browse interactions", () => {

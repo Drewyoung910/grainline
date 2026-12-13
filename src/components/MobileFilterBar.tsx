@@ -349,7 +349,7 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       {/* Location */}
       <fieldset>
         <legend className={filterLegendClass}>Near location</legend>
-        <p className="mb-2 text-xs text-neutral-600">Your approximate location appears in the link and is stored if you save this search. After sign-in, choose it again.</p>
+        <p className="mb-2 text-xs text-neutral-600">We round your location to about a mile.</p>
         <div className="space-y-2.5">
           {!(geoLat && geoLng) ? (
             <button
