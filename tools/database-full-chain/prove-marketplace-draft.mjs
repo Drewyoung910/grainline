@@ -66,7 +66,7 @@ try {
       SELECT 'mx_'||w||'_'||i AS k, w, i,
         date_trunc('week',now() AT TIME ZONE 'UTC') - w*interval '7 days' + interval '4 hours' AS started,
         paid
-      FROM (VALUES (1,22,11),(6,20,10),(7,19,10),(8,21,9),(9,9,3),(12,23,12),(13,25,12))
+      FROM (VALUES (1,22,11),(6,20,10),(7,19,10),(8,21,9),(9,9,3),(11,30,20),(12,23,12),(13,25,12))
           v(w,size,paid) CROSS JOIN LATERAL generate_series(1,size) i;
     INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
       SELECT k,k,k||'@example.test','Maker','USER',false,started,started FROM sample;
@@ -80,7 +80,11 @@ try {
       currency,"chargedTotalCents","itemsSubtotalCents","shippingAmountCents","taxAmountCents",
       "fulfillmentMethod","fulfillmentStatus")
       SELECT k||'_'||attempt,'mx_buyer',k,started,
-        CASE WHEN i <= paid THEN started + (attempt-1) * interval '1 day'
+        CASE WHEN w=11 AND i <= paid THEN started +
+          CASE WHEN attempt=2 THEN interval '29 days'
+               WHEN i <= 10 THEN interval '7 days' - interval '1 millisecond'
+               ELSE interval '7 days' END
+          WHEN i <= paid THEN started + (attempt-1) * interval '1 day'
           WHEN i = paid + 1 THEN started + interval '30 days' END,
         'cs_'||k||'_'||attempt,'usd',1200,1000,200,0,'SHIPPING','PENDING'
         FROM sample CROSS JOIN generate_series(1,2) attempt
@@ -112,6 +116,35 @@ try {
   assert.ok(rows.every((row) => row.setup_now === null), "A single setup group stays private");
   // One repeat buyer across many sellers must not disclose a delivery cell.
   assert.ok(rows.every((row) => row.shipping_bands === null && row.reservation_outcomes === null));
+  // A blank reference cannot turn the ninth shop into a reportable tenth.
+  // A nonblank payment intent is enough even if the Session field is blank.
+  const checkWeek = async (n) => (await staff.query(sql, ["mx_admin"])).rows[n - 1];
+  await owner.query(`UPDATE public."Order" SET "stripeSessionId"=' ', "stripePaymentIntentId"='',
+    "stripeChargeId"='  ' WHERE id='mx_6_10_1';
+    UPDATE public."Order" SET "stripeSessionId"=NULL WHERE id='mx_6_10_2'`);
+  assert.equal((await checkWeek(6)).paid_in_30_days, null, "No usable reference for the tenth shop");
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_mx_valid' WHERE id='mx_6_10_1'`);
+  assert.equal((await checkWeek(6)).paid_in_30_days, 10);
+  await owner.query(`UPDATE public."Order" SET "stripeSessionId"='cs_'||id,
+    "stripePaymentIntentId"=NULL,"stripeChargeId"=NULL WHERE "sellerProfileId"='mx_6_10'`);
+  // 10 paid just before day seven, 10 exactly at day seven and 10
+  // had no qualifying payment. An order exactly at day 30 is too late.
+  assert.deepEqual(at(11), [true,30,20]);
+  assert.equal(rows[10].paid_in_7_days, 10);
+  assert.ok(rows.every((row, i) => i === 10 || row.paid_in_7_days === null));
+  // Move one shop across each boundary. No small difference may escape.
+  for (const [shop, amount, expected] of [
+    [10, "7 days", 20], [11, "1 day", 20], [21, "9 days", null],
+  ]) {
+    const id = "mx_11_" + shop + "_1";
+    await owner.query(`UPDATE public."Order" SET "paidAt"="createdAt"+$1::interval WHERE id=$2`, [amount,id]);
+    const changed = await checkWeek(11);
+    assert.equal(changed.paid_in_30_days, expected);
+    assert.equal(changed.paid_in_7_days, null);
+    const original = shop === 10 ? "7 days -1 millisecond" : shop === 11 ? "7 days" : "30 days";
+    await owner.query(`UPDATE public."Order" SET "paidAt"="createdAt"+$1::interval WHERE id=$2`, [original,id]);
+    assert.equal((await checkWeek(11)).paid_in_7_days, 10);
+  }
   // A second, mature week with no orders. Keep it independent of the sale sample.
   await owner.query(`
     BEGIN;
@@ -417,6 +450,8 @@ try {
       assert.deepEqual(scaled.rows, reference);
       assert.equal(scaled.rows[9].shops_started, 580);
       assert.equal(scaled.rows[9].paid_in_30_days, 250);
+      assert.equal(scaled.rows[9].paid_in_7_days, null);
+      assert.equal(scaled.rows[10].paid_in_7_days, 260);
       assert.deepEqual(scaled.rows[9].early_buyers, { paid: 250, again: 125 });
       assert.equal(scaled.rows[0].reservation_outcomes.released, 3000);
       assert.equal(scaled.rows[1].reservation_outcomes.released, 3009);

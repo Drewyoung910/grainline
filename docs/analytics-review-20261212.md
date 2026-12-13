@@ -193,7 +193,19 @@ Compared `cb6e41ef3` with `2f51885af` (#840 and #841). The newer snapshot change
 
 ### Remaining integration checks
 
-1. Carry forward the reviewed totals, variants, wrap reset and cart release-before-reload changes. #840's new Back to shipping invokes cancellation, and creation checks the outstanding rollback promise. The UI test only checks the callback text. Exercise actual Back, close, cancellation failure, delayed payment and re-open before signing off. No duplicate payment demonstrated.
+1. Carry forward the reviewed totals, variants, wrap reset and cart release-before-reload changes. The December 13 Back and close tests below cover the mounted modal. Preserve them when integrating #840. Check refresh, multiple tabs and reconciliation separately. No duplicate payment demonstrated.
 2. Keep the server-side analytics default and Suspense boundary alongside PressDepth. The reviewed pointer handler sets CSS feedback. Check consent and network behavior with the full app. Preserve slow-send feedback and drafts across the new message layout, including with the phone keyboard open.
 3. Retain city pagination, map bounds and show-more changes. Check the cached footer read against the intended runtime role and larger city lists. Verify stored versus nearby partial overlap separately. The link fix does not settle that question.
 4. The [refund hold](#refund-event-ordering) still gates finance metrics. Do not apply the rehearsal to a shared database. No public metrics or privacy notice change in these two UI fixes.
+
+### December 13 follow-up on Buy Now and seller reporting
+
+**Buy Now** (`17054c88e`). In a disposable copy of `2f51885af`, the modal could return to shipping after Back even when cancellation explicitly reported that the same session had been paid or completed. A subsequent empty resume result is possible once the reservation lock clears. This is a misleading retry prompt. The reproduction used simulated responses and did not establish a second charge.
+
+The local candidate keeps the exact cancellation result while mounted. Only confirmed restoration returns to shipping. A paid result goes to the existing receipt verification when the modal is open. A completed session without proof of payment directs the buyer to check orders. An unconfirmed cancellation offers a cancellation retry. [Stripe distinguishes session completion from payment status](https://docs.stripe.com/api/checkout/sessions/object). This does not resolve cross-tab or reload behavior.
+
+Seven new interaction tests exercise the modal with controlled responses. The local check set passed 488 tests. A separate disposable #841 integration check passed 209 overlapping tests with the review adaptations and a typecheck. Neither exercise used live Stripe or proves the full branch combination.
+
+**First recorded shop payment**. Before the SQL correction, nine shops with payment references and a tenth with only blanks produced a visible ten-shop result on PostgreSQL. After correction the result is withheld. A nonblank intent alongside a blank session correctly restores the tenth qualifying shop. The [timing split](marketplace-measurement-20261212.md#time-to-first-recorded-payment) requires at least ten shops in all three outcomes. Moving one shop below threshold in any outcome suppresses the split. The proof checks the instant before seven days, exactly seven days and exactly 30 days, including duplicate sales.
+
+A disposable PostgreSQL 17 run after 470 migrations passed with separate login roles and the draft installed only in that database. Twelve scaled reads took 78–98 ms locally and four concurrent reads agreed. These are synthetic checks, not production forecasts. The staff summary remains off by default. The privacy copy is for review. No accepted legal version, production grant, migration, payment provider or tracking setting changed.

@@ -76,8 +76,9 @@ function NewShops({ data }: { data: WeeklyData }) {
         <>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
             Each week starts Monday at midnight UTC. Starts count shop profiles still on file,
-            including incomplete setups. A sale counts once per shop if a paid order with a
-            payment reference appears in its first 30 days, even if later refunded.
+            including incomplete setups. We count each shop once, at its first recorded payment
+            with a nonblank payment reference within 30 days of profile creation. A later
+            refund does not change that date.
           </p>
           <table className="my-4 w-full text-left text-sm tabular-nums">
             <caption className="sr-only">Shop starts and payment outcomes for the last 12 complete weeks</caption>
@@ -87,21 +88,31 @@ function NewShops({ data }: { data: WeeklyData }) {
               <th scope="col" className="text-right">Paid within 30 days</th>
             </tr></thead>
             <tbody>
-              {data.rows.map(({ week_start, shops_started, paid_in_30_days, mature }) => (
+              {data.rows.map(({ week_start, shops_started, paid_in_30_days, paid_in_7_days, mature }) => (
                 <tr className="border-b border-neutral-200" key={week_start}>
                   <th scope="row" className="py-3 font-medium"><time dateTime={week_start}>{date.format(Date.parse(week_start))}</time></th>
                   <td className="px-2 text-right">{shops_started === null ? "Withheld" : number.format(shops_started)}</td>
                   <td className="text-right">
                     {!mature ? "In progress" : paid_in_30_days === null || !shops_started ? "Withheld" :
-                      `${number.format(paid_in_30_days)} (${percent.format(paid_in_30_days / shops_started)})`}
+                      <>
+                        {`${number.format(paid_in_30_days)} (${percent.format(paid_in_30_days / shops_started)})`}
+                        {paid_in_7_days !== null && (
+                          <span className="mt-1 block text-xs text-neutral-600">
+                            {number.format(paid_in_7_days)} within 7 days,{" "}
+                            {number.format(paid_in_30_days - paid_in_7_days)} later
+                          </span>
+                        )}
+                      </>}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
           <p className="max-w-3xl text-sm text-neutral-600">
-            In progress means some shops have had less than 30 days. We withhold weeks with fewer
-            than 10 starts, including zero, and results unless at least 10 shops made a sale and at least 10 did not.
+            We wait 30 days after the week ends. We withhold starts below 10, including zero.
+            Results require at least 10 shops with a qualifying payment and 10 without one.
+            We show timing only when at least 10 shops recorded their first sale in the
+            first 7 days and at least 10 more did so in the rest of the 30 days.
           </p>
           <h3 className="mt-6 text-lg font-semibold">Current setup by start week</h3>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">

@@ -15,6 +15,7 @@ type Cohort = {
   week_start: string;
   shops_started: number | null;
   paid_in_30_days: number | null;
+  paid_in_7_days: number | null;
   mature: boolean;
 };
 
@@ -62,7 +63,7 @@ function valid(rows: Cohort[], now: number) {
   if (!Array.isArray(rows) || rows.length !== 12) return false;
   return rows.every((row, index) => {
     const start = monday - (index + 1) * 7 * day;
-    if (!row || Object.keys(row).length !== 8 ||
+    if (!row || Object.keys(row).length !== 9 ||
         row.week_start !== new Date(start).toISOString().slice(0, 10) ||
         row.mature !== (start + 37 * day <= now)) return false;
     const { shops_started: total, paid_in_30_days: paid } = row;
@@ -71,7 +72,10 @@ function valid(rows: Cohort[], now: number) {
         !validCells(row.reservation_outcomes, reservationGroups) ||
         !validCells(row.shipping_bands, shippingGroups) ||
         (index >= 2 && row.reservation_outcomes !== null)) return false;
-    return paid === null || (row.mature && count(total) && count(paid) && total - paid >= 10);
+    const early = row.paid_in_7_days;
+    if (paid === null) return early === null;
+    if (!row.mature || !count(total) || !count(paid) || total - paid < 10) return false;
+    return early === null || (count(early) && paid - early >= 10);
   });
 }
 
@@ -84,7 +88,7 @@ export async function readShopCohorts(actorId: string) {
       await tx.$queryRaw`SELECT pg_catalog.set_config('statement_timeout', '2000', true)`;
       return tx.$queryRaw<Cohort[]>`
         SELECT week_start, shops_started, paid_in_30_days, mature, setup_now,
-               reservation_outcomes, shipping_bands, early_buyers
+               reservation_outcomes, shipping_bands, early_buyers, paid_in_7_days
         FROM public.grainline_staff_marketplace_summary(${actorId}::text)
         ORDER BY week_start DESC
       `;

@@ -28,6 +28,7 @@ function fixture(t) {
       early_buyers: null,
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
+      paid_in_7_days: null,
     };
   });
   const calls = [];
@@ -292,4 +293,28 @@ test("navigation and metrics share counts by actor within one render and retain 
   assert.equal(await counts.reviewNeededForRequest("gone"), null);
   assert.deepEqual(await renderCounts().reviewNeededForRequest("one"), { totalCount: 13 });
   assert.equal(calls.length, 5);
+});
+
+test("first-week payment counts require mature groups on both sides of each cutoff", async (t) => {
+  const { rows, read } = fixture(t);
+  const row = rows[6];
+  Object.assign(row, { shops_started: 32, paid_in_30_days: 21, paid_in_7_days: 11 });
+  const { html } = await render({ read });
+  assert.match(html, /11 within 7 days/);
+  assert.match(html, /10 later/);
+  assert.match(html, /21 \(65.6%\)/);
+  for (const value of [0, 9, 10.5, "10", 12, 21, 32, undefined]) {
+    row.paid_in_7_days = value;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  row.paid_in_7_days = 10;
+  row.paid_in_30_days = null;
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  row.paid_in_7_days = null;
+  rows[0].paid_in_7_days = 10;
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  rows[0].paid_in_7_days = null;
+  assert.doesNotMatch((await render({ read })).html, /11 within 7 days|10 later/);
+  delete row.paid_in_7_days;
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
 });

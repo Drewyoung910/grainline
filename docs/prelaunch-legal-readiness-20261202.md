@@ -37,7 +37,10 @@ business better than broad public claims.
   location, storage, activity counts, internal marketplace reporting and Guild decisions.
   Both already differed from the accepted package. Review the use of existing order and shop
   records for reporting separately from the optional public page-count pilot. The weekly
-  shop summary is a disabled draft. Align the notice with what actually ships, including
+  shop summary is a disabled draft. Have counsel review the comparison of shop creation
+  and order payment dates for first-sale timing, including small-group suppression and
+  the possibility of inferring changes across reads. This adds no new storage or
+  retention period. Align the notice with what actually ships, including
   storage, withdrawal, retention and who can read each result. Reconcile the Guild language
   with counsel before publication. See the December 12 addendum for the dispute draft.
   This record cannot establish what any particular user saw.
