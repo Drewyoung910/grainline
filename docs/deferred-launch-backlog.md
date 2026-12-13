@@ -383,6 +383,12 @@ The [stale staff review correction](analytics-review-20261212.md#december-13-sta
 4. The [interruption proof](analytics-review-20261212.md#december-13-interrupted-refund-inspections) and [staff recovery proof](analytics-review-20261212.md#december-13-staff-recovery-after-interruption) cover holding an unfinished check and acknowledging a single, recorded full platform refund on a closed seller or blocked-checkout claim. Keep the rehearsal isolated. Verify manual transfer review and require independent evidence for known conflicts, no-effect or active claims, Cases, Connect transfers, additional notices and partials. Exercise new evidence between admin actions and validate final audit integrity, retention, queue volume and worker drain before release. Closing review cannot recall a provider request already in flight.
 5. Keep settled refund, net revenue and margin measures disabled until an independent payment review, signed-in UI checks, provider reconciliation, role proofs, CI and release gates pass. Keep exceptions in restricted operations views. Report only reviewed aggregate metrics.
 
+## December 13 account reporting
+
+Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` unset. The restricted draft now returns eleven columns. Check the target signature first. An installed ten-column function requires a reviewed return-type transition and compatible application rollout. No migration ships here.
+
+Before enabling, review the notice and historical use with counsel, verify separate database grants and signed-in staff and PIN checks, compare repeated reports for small-group disclosure and measure cost against realistic account history. The schema has no dedicated `User.createdAt` index. Check query plans before adding one. This report needs no provider changes.
+
 ## December 13 buyer quote measurement
 
 Keep `QUOTE_RELIABILITY_ENABLED` off. The [candidate counter](marketplace-measurement-20261212.md#delivery-options-per-request) measures requests independently of [reservation outcomes](analytics-review-20261212.md#december-13-checkout-reservation-outcomes). Local [lab results](analytics-review-20261212.md#december-13-delivery-option-counts) cover behavior with synthetic data.

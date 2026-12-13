@@ -33,7 +33,7 @@ business better than broad public claims.
 
 ### L0-1 — Accepted legal version does not identify the displayed text
 
-- This review branch keeps the December 2 Terms and updates the December 12 Privacy draft on
+- This review branch keeps the December 2 Terms and updates the December 13 Privacy draft on
   location, storage, activity counts, internal marketplace reporting and Guild decisions.
   Both already differed from the accepted package. Review the use of existing order and shop
   records for reporting separately from the optional public page-count pilot. The weekly
@@ -325,6 +325,8 @@ Keep the weekly report disabled pending review. The [measurement specification](
 - Check small-group reconstruction across updates and other reports, restricted staff access, logs and backups, retention, incident handling and misuse. Verify the final output and data routes against the signed-off notice. Keep historical acceptance versions unchanged until the publication decision. Record the decision, reviewers, product commit, date and any geographic limits.
 
 ### Checkout reporting before any activation
+
+- Before publishing the account figures, have counsel review the use of existing local creation dates, current roles, deletion status and recorded payments to measure account growth and early repeat payments. Check notice timing for prior records, delayed or backfilled account creation, suspended and test accounts, and what staff can infer by comparing changing totals. The draft excludes staff and deleted accounts. It does not authorize activation or a new source of tracking.
 
 - Inventory the buyers, sellers, dates and jurisdictions covered by existing reservations and orders. Include incomplete checkouts. Document which inputs are needed to connect reservations to orders, compute shipping bands and limit small groups. The query processes buyer, shop and checkout identifiers even though staff only see counts.
 - Recalculate applicability without assuming all payment data is excluded. The [Connecticut Attorney General](https://portal.ct.gov/ag/sections/privacy/the-connecticut-data-privacy-act) describes exclusions for data processed solely to complete payment transactions. Have counsel assess the additional reporting purpose separately, including historical records, compatible use, notices, rights and any required choice. Assess other states independently. If older records are outside the approved scope, enforce the approved cutoff in the query and test it before activation.

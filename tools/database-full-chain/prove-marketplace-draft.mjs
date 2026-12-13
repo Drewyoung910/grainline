@@ -117,6 +117,23 @@ try {
   assert.ok(rows.every((row) => row.setup_now === null), "A single setup group stays private");
   // One repeat buyer across many sellers must not disclose a delivery cell.
   assert.ok(rows.every((row) => row.shipping_bands === null && row.reservation_outcomes === null));
+  // No account totals for empty or tiny weeks. A staff session in a different
+  // time zone still gets UTC dates, including the first and last millisecond.
+  assert.deepEqual(rows.map(r => r.accounts_created), [22,null,null,null,null,30,19,21,null,null,30,32]);
+  await owner.query(`
+    INSERT INTO public."User" (id,"clerkId",email,role,banned,"deletedAt","createdAt","updatedAt")
+      SELECT k,k,k||'@example.test',
+        (CASE i WHEN 11 THEN 'EMPLOYEE' WHEN 12 THEN 'ADMIN' ELSE 'USER' END)::public."Role",
+        i=9,CASE WHEN i=13 THEN now() END,
+        date_trunc('week',now() AT TIME ZONE 'UTC') - interval '21 days' +
+        CASE WHEN i=10 THEN interval '7 days' - interval '1 millisecond'
+             WHEN i=14 THEN interval '7 days' ELSE interval '0' END,now()
+      FROM generate_series(1,14) i CROSS JOIN LATERAL (SELECT 'acct_test_'||i AS k) n`);
+  const accountWeek = async () => (await staff.query(sql, ["mx_admin"])).rows[2];
+  assert.equal((await accountWeek()).accounts_created, 10);
+  assert.equal((await accountWeek()).shops_started, null);
+  await owner.query(`UPDATE public."User" SET "deletedAt"=now() WHERE id='acct_test_10'`);
+  assert.equal((await accountWeek()).accounts_created, null);
   // A blank reference cannot turn the ninth shop into a reportable tenth.
   // A nonblank payment intent is enough even if the Session field is blank.
   const checkWeek = async (n) => (await staff.query(sql, ["mx_admin"])).rows[n - 1];
@@ -457,6 +474,18 @@ try {
     COMMIT;`);
   const repeat = async () => (await report())[10].early_buyers;
   assert.deepEqual(await repeat(), { paid: 20, again: 10 });
+  // At ten accounts outside the reported payer group the pair can be shown.
+  // At nine we still show registrations but withhold both payment counts.
+  const moveCohort = async n => owner.query(`UPDATE public."User"
+    SET "createdAt"=date_trunc('week',now() AT TIME ZONE 'UTC') - interval '100 days'
+    WHERE id IN (SELECT k FROM sample WHERE w=11 AND i <= $1)`, [n]);
+  await moveCohort(22);
+  assert.equal((await report())[10].accounts_created, 30);
+  assert.deepEqual(await repeat(), { paid: 20, again: 10 });
+  await moveCohort(23);
+  assert.equal((await report())[10].accounts_created, 29);
+  assert.equal(await repeat(), null);
+  await owner.query(`UPDATE public."User" u SET "createdAt"=s.started FROM sample s WHERE u.id=s.k AND s.w=11`);
   // Move the first payment a few minutes, making a different shop the
   // first for this account. Buyer counts stay fixed but there are nine
   // distinct first shops on the non-returning side.
@@ -490,6 +519,11 @@ try {
       BEGIN;
       SET LOCAL statement_timeout = '60s';
       SET LOCAL TIME ZONE 'UTC';
+      -- Account history competes with recent cohorts. Old accounts must
+      -- neither inflate recent totals nor require another staff round trip.
+      INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+        SELECT 'old_'||n,'old_'||n,'old_'||n||'@example.test','Proof','USER',false,
+               now() - interval '400 days', now() FROM generate_series(1,50000) n;
       CREATE TEMP TABLE scale_sample AS
         SELECT 'scale_' || n AS k, n, date_trunc('week',now() AT TIME ZONE 'UTC') - (6 + n % 6)* interval '7 days' AS started
         FROM generate_series(1,3000) n;
@@ -539,6 +573,7 @@ try {
       console.log("Read", i + 1, Math.round(performance.now() - started), "ms", scaled.state);
       assert.equal(scaled.state, "available");
       assert.deepEqual(scaled.rows, reference);
+      assert.equal(scaled.rows[9].accounts_created, 830);
       assert.equal(scaled.rows[9].shops_started, 580);
       assert.equal(scaled.rows[9].paid_in_30_days, 250);
       assert.equal(scaled.rows[9].paid_in_7_days, null);

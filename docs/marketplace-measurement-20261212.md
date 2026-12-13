@@ -1,6 +1,6 @@
 # Marketplace measurement and privacy review
 
-Working design · December 12, 2026 · Product, operations and counsel
+Working design · December 13, 2026 · Product, operations and counsel
 
 ## Scope after #839
 
@@ -20,6 +20,7 @@ Open `Admin → Metrics` as an active administrator with a current session PIN. 
 |---|---|---|
 | Orders needing review, active cases, open support | Open the matching staff queues directly. These are the same actor-scoped reads used for navigation. The layout and page can share counts within the same React server render. | A reload requests fresh values. Failed reads show unavailable on the report. Do not add the queues together or treat each as a monetary loss. |
 | Accounts, active shops, public listings, fulfilled orders | Reuse the four homepage counts and show when they were read. Five-minute revalidation may serve older results. | Accounts include staff. Active shops are a supply indicator. Item stock and delivery availability still vary. Fulfilled orders exclude recorded seller refunds and refund blocks. They do not measure revenue. |
+| New Grainline accounts | How many local accounts were created each full week? How does last week compare with the week before? | Same restricted, disabled report as shop starts. Suppress totals below ten and comparisons with either week withheld. |
 | Weekly shop starts, current setup and first sales through 60 days | Gated behind `ADMIN_MARKETPLACE_COHORT_ENABLED`. Disabled by default, independent of visitor measurement. When disabled the section is absent and no cohort query runs. When a read fails, show unavailable. | There is no production function in this change. Keep the flag unset. No anonymous or seller-facing endpoint, downloads, custom filters, persisted snapshots or cross-request caching of private counts. |
 | Checkout reservations and paid shipping | Same disabled weekly read. Compare the mix of reservation states across two weeks and shipping cost bands across 12 weeks. | Each displayed cell requires ten distinct buyers and ten distinct shops. There are no totals. A dash can include zero. No checkout conversion rate or customer-level journeys. |
 | Delivery options | Disabled independently. Separate shipping, pickup only and no option. Show shipping sources and reasons for no option where disclosed. | One closed week for the entire marketplace. Requests include retries. No unique buyer, shop, payment or visit counts. |
@@ -28,6 +29,14 @@ Open `Admin → Metrics` as an active administrator with a current session PIN. 
 The [draft function](rls-drafts/admin-marketplace-summary.sql) counts shop profiles still present, including incomplete setups and any internal or demo shops. One profile per owner is enforced by the existing unique key. It uses the previous 12 complete UTC weeks, starting Monday. The initial 30-day result requires a recorded paid order with a provider reference from profile creation until just before 30 days later. Count the shop once even after multiple sales. Later refunds still count toward first payment. Profiles removed after the fact and late or corrected orders may change past weeks. This cannot establish payment sessions with missing orders, verified new customers, or when a profile became purchasable.
 
 Only show the paid share once 30 full days have passed since the end of that week. Withhold starts under ten, including empty weeks. Withhold sales and rates when either group has fewer than ten shops. The database enforces these rules and the app rejects inconsistent output. These thresholds reduce exposure and do not guarantee anonymity. No weekly totals across withheld cells or breakdowns by person, location, referral or product. Reassess reconstruction over repeated reads before any release.
+
+#### New Grainline accounts
+
+Count one row per local `User.createdAt` in the last 12 complete weeks starting Monday UTC. Use only current `USER` accounts without a deletion timestamp. Suspended accounts and ordinary test accounts can count. Role changes and deletions can change past results. Keep the existing all-time account snapshot separate because its inclusion rules differ.
+
+A provider signup can precede the local row created by `ensureUser` or the Clerk webhook. These totals cannot establish verified people or acquisition channels. Opening the Workshop can create a shop profile for an older account. Dividing this week's shop starts by this week's new accounts would mix populations.
+
+Show the four latest weeks first. Expand the earlier eight automatically if all four latest totals are withheld. Scale bars to the largest disclosed week. Treat withheld values as unknown, including weeks with no accounts. Read existing records only, with no new browser calls, identifiers or event storage.
 
 #### Time to first recorded payment
 
@@ -117,7 +126,8 @@ For marketplace planning, compare early repeat payments across weeks of account 
 1. Use local account creation in the previous 12 full UTC weeks. Wait until 60 days after the end of each signup week. This usually leaves three or four weeks eligible. Include nondeleted accounts with role `USER`. Staff accounts are excluded. Demo accounts that are ordinary users can still count. This is a measure of accounts, not verified individuals.
 2. Match stored orders by buyer account ID. Require a nonblank checkout session and a payment time on or after signup. The first qualifying payment must be strictly before 30 days from account creation. Ties use order ID as a stable ordering. Retain later refunds in this measure of payments. This is independent of the shop dashboard’s existing lifetime repeat order measure.
 3. Count each eligible buyer once. The numerator needs another qualifying payment at least 24 hours after the first and strictly before 30 elapsed days from it. Ignore later payments. Omit the buyer if a payment in the observation window has scrubbed buyer details or a missing or deleted shop owner. Do not shift the first payment forward when the record was scrubbed.
-4. Return the pair only when at least ten different first shops appear among repeat payers and ten among the rest. Each account has one first shop, so both groups also contain at least ten buyers. Neither the denominator nor the percentage is shown on its own. No breakdown by shop.
+4. Return the pair only when at least ten different first shops appear among repeat payers and ten among the rest. Each account has one first shop, so both groups also contain at least ten buyers. Require at least ten more accounts outside the measured payer group. With 29 accounts and 20 measured payers, subtraction would expose a group of nine. Withhold both payment figures in that case. No breakdown by shop.
+5. Show measured first payers divided by new accounts and repeat payers divided by measured first payers together. For example, 30 accounts, 20 qualifying payers and 10 repeat payers yield 66.7% and 50% subject to rounding and shop thresholds. The remaining accounts can include excluded buyers. Do not interpret them as confirmed nonbuyers.
 
 **Why use elapsed time?** `src/app/cart/page.tsx` opens sessions for individual shops sharing a checkout group. `Order` does not retain that group. Terminal `CheckoutStockReservation` rows become eligible for cleanup after 30 days. Counting orders as separate visits would overstate returns, and depending on those reservations would change historical counts as cleanup ran. This measure skips genuine quick returns and could still include delayed parts of one cart. It is unsuitable for attributing visits to campaigns, lifetime retention, or identifying buyers. Do not extend reservation retention, infer identities from names or addresses, or reconstruct a missing cart by matching similar orders.
 

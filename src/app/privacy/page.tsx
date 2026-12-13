@@ -35,7 +35,7 @@ export default function PrivacyPage() {
 
       {/* Header */}
       <div className="mb-10">
-        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 12, 2026" />
+        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 13, 2026" />
 
         <div className="mt-8 max-w-3xl rounded-lg border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed March 30, 2026. This document
@@ -292,13 +292,16 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Marketplace reporting.</strong> Our administrators can review totals
-              from account, shop, listing, checkout and order records to understand how shops
+              from account, shop, listing, checkout and order records. When weekly reporting
+              is enabled, we count new Grainline accounts by week, excluding staff and
+              deleted accounts. We look at how shops
               get started, how many record their first sale in the first 30 days or
               the following 30 days, and what buyers pay for shipping. We check payment and delivery setup, item
               availability and whether a reservation led to a recorded order, stayed
               open or was released. We group releases by reason, such as an expired
-              checkout session or a failed delayed payment. We also compare signup and payment dates for the
-              same account to count how often new buyers pay again. We use account and
+              checkout session or a failed delayed payment. We compare account creation and
+              payment dates to count how many new accounts pay within 30 days and how many
+              of those buyers pay again at least 24 hours and less than 30 days after the first payment. We use account and
               shop identifiers to limit reporting on small groups. The weekly reports
               show counts without names, addresses, account identifiers or payment
               references. These reports work independently of optional page counts.

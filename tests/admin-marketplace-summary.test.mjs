@@ -21,6 +21,7 @@ function fixture(t) {
     const start = week - (i + 1) * 7 * day;
     return {
       week_start: new Date(start).toISOString().slice(0, 10),
+      accounts_created: 45,
       shops_started: 25,
       setup_now: i === 2 ? { payment: 10 } : null,
       reservation_outcomes: null,
@@ -230,8 +231,68 @@ test("show only disclosed setup groups and keep the week and current state disti
   assert.match(html, /10 \(40%\)/);
   rows[0].setup_now = null;
   const suppressed = await render({ read });
-  assert.doesNotMatch(suppressed.html, /Shipping configured|Pickup only|<details/);
+  const shops = suppressed.html.split('aria-labelledby="shops"')[1].split("</section>")[0];
+  assert.doesNotMatch(shops, /Shipping configured|Pickup only|<details/);
   assert.match(suppressed.html, /Withheld/);
+});
+
+test("local account counts stay independent of shop starts and never expose a small payment complement", async t => {
+  const { rows, read, calls } = fixture(t);
+  rows[0].accounts_created = 1234;
+  rows[1].accounts_created = null;
+  rows[2].accounts_created = 10;
+  const { html } = await render({ read });
+  assert.match(calls[3][0], /accounts_created/);
+  assert.match(html, /New Grainline accounts/);
+  assert.match(html, /1,234/);
+  assert.match(html, /Workshop/);
+  assert.doesNotMatch(html, /accounts_created|signup conversion/i);
+  const accountList = html.split('aria-labelledby="new-accounts"')[1].split("</section>")[0];
+  assert.equal(accountList.match(/<li>/g).length, 12);
+  const [recent, older] = accountList.split("<details");
+  assert.equal(recent.match(/<li>/g).length, 4);
+  assert.match(older, /Earlier account weeks/);
+  assert.equal(older.match(/<li>/g).length, 8);
+  assert.equal(accountList.match(/width:/g).length, 11);
+  assert.match(accountList, /Nov 30.*1,234.*width:100%/);
+  const hidden = accountList.split("<li>")[2].split("</li>")[0];
+  assert.match(hidden, /Nov 23.*Withheld/);
+  assert.doesNotMatch(hidden, /width:|>0</);
+  assert.doesNotMatch(accountList, /previous week/);
+  rows[1].accounts_created = 1200;
+  assert.match((await render({ read })).html, /34 more than the previous week/);
+  rows[1].accounts_created = 1250;
+  assert.match((await render({ read })).html, /16 fewer than the previous week/);
+  rows[1].accounts_created = 1234;
+  assert.match((await render({ read })).html, /same as the previous week/);
+  for (const week of rows.slice(0, 4)) week.accounts_created = null;
+  const previousOnly = (await render({ read })).html;
+  assert.doesNotMatch(previousOnly, /previous week/);
+  assert.match(previousOnly, /<details[^>]*open=""/);
+  const row = rows[10];
+  rows.forEach(week => { week.accounts_created = null; });
+  const allHidden = (await render({ read })).html;
+  assert.match(allHidden, /All weeks are withheld/);
+  assert.doesNotMatch(allHidden, /NaN|Infinity|Earlier account weeks/);
+  for (const n of [0, 9, -1, 10.25, "10", Number.MAX_SAFE_INTEGER + 1, undefined]) {
+    row.accounts_created = n;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  row.early_buyers = { paid: 20, again: 10 };
+  for (const n of [null, 19, 20, 29]) {
+    row.accounts_created = n;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  row.accounts_created = 30;
+  assert.equal((await read("admin")).state, "available");
+  const shown = (await render({ read })).html;
+  assert.match(shown, /20 of 30 \(66\.7%\)/);
+  assert.match(shown, /10 of 20 \(50%\)/);
+  row.early_buyers = null;
+  assert.doesNotMatch((await render({ read })).html, /20 of 30|10 of 20/);
+  for (const state of ["disabled", "unavailable"]) {
+    assert.doesNotMatch((await render({ read: async () => ({ state }) })).html, /New Grainline accounts|1,234/);
+  }
 });
 
 test("early buyer counts require a complete follow-up and both groups to meet the privacy floor", async (t) => {
@@ -254,7 +315,8 @@ test("early buyer counts require a complete follow-up and both groups to meet th
   rows[8].early_buyers = null;
   rows[9].early_buyers = { paid: 25, again: 10 };
   const { html } = await render({ read });
-  for (const label of ["Early repeat payments", "24 hours", "10 of 25", "40%", "Sep 28", "signed up"]) {
+  for (const label of ["Early repeat payments", "24 hours", "10 of 25", "40%", "Sep 28",
+    "First payment within 30 days", "25 of 45 (55.6%)", "Paid again", "account creation"]) {
     assert.ok(html.includes(label), label);
   }
   assert.doesNotMatch(html, /early_buyers|true retention rate|private/);
@@ -420,7 +482,7 @@ test("report never rounds a nonzero group to zero or a partial one to 100 percen
   const { rows, read, calls } = fixture(t);
   Object.assign(rows[9], {
     shops_started: 100010, paid_in_30_days: 10, first_paid_days_30_to_60: 99990,
-    early_buyers: { paid: 100000, again: 10 },
+    accounts_created: 100010, early_buyers: { paid: 100000, again: 10 },
   });
   const quotes = async () => ({
     state: "available", start: Date.UTC(2026, 10, 30), total: 100000, noOption: 10, counts: null,

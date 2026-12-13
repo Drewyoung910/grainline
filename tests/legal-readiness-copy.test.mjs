@@ -61,7 +61,7 @@ test("the legal release blocker remains explicit until a new package ships", asy
   ]);
 
   assert.match(terms, /Last Updated: December 2, 2026/);
-  assert.match(privacy, /Last Updated: December 12, 2026/);
+  assert.match(privacy, /Last Updated: December 13, 2026/);
   assert.match(version, /CURRENT_TERMS_VERSION = "2026-06-14"/);
   assert.match(readiness, /Accepted legal version does not identify the displayed text/);
   assert.match(readiness, /Do not change\s+only the TypeScript constant/);
@@ -72,7 +72,7 @@ test("the draft describes device storage, map links and automated Guild decision
   for (const statement of ["local storage for the guest cart", "session storage for shipping address",
     "center coordinates", "browser history", "24-hour expiration", "30-day expiration",
     "signed-in account ID in local storage", "Appeal a decision", 'href="/legal/data-request"',
-    "Automated checks can remove badges", "730 days", "GPC does not currently switch off"]) {
+    "Automated checks can remove badges", "730 days", "new Grainline accounts by week, excluding staff and deleted accounts", "GPC does not currently switch off"]) {
     assert.ok(privacy.includes(statement), statement);
   }
   assert.doesNotMatch(privacy, /all badge approval and revocation decisions include human review|shopping cart cookies|These cookies are optional|no personal information\./);

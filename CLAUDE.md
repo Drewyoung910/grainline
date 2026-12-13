@@ -2001,6 +2001,10 @@ Useful for order history display, dispute resolution, and archival even if the l
 
 ## Admin Pages (complete — 2026-04-01)
 
+### `/admin/metrics`
+
+Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` off pending the [reporting gates](docs/deferred-launch-backlog.md#december-13-account-reporting). The administrator and PIN checks precede the restricted read. Weekly accounts count local records, which can lag signup. Preserve suppression across related totals and payment ratios. The SQL under `docs/rls-drafts` is a rehearsal, with no release authority.
+
 ### `/admin/users`
 Paginated user table with URL-param search (`?q=` by email or name). Shows name, email, role badge, join date, ban status (with reason and date). Ban/Unban button via `BanUserButton`. ADMIN-only access. 30 users/page.
 

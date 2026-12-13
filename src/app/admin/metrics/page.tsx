@@ -115,16 +115,74 @@ function LaterSales({ rows }: { rows: Week[] }) {
   );
 }
 
+function NewAccounts({ rows }: { rows: Week[] }) {
+  const peak = Math.max(...rows.map(row => row.accounts_created ?? 0));
+  const latest = rows[0].accounts_created;
+  const previous = rows[1].accounts_created;
+  const change = latest !== null && previous !== null ? latest - previous : null;
+  const recent = rows.slice(0, 4);
+  function weekList(weeks: Week[]) {
+    return (
+      <ol className="grid gap-x-6 gap-y-3 tabular-nums sm:grid-cols-2 xl:grid-cols-4">
+        {weeks.map(({ week_start, accounts_created }) => (
+          <li key={week_start}>
+            <div className="flex flex-wrap justify-between gap-x-2">
+              <time dateTime={week_start}>{date.format(Date.parse(week_start))}</time>
+              {accounts_created === null
+                ? <span className="text-neutral-600">Withheld</span>
+                : <strong>{number.format(accounts_created)}</strong>}
+            </div>
+            {accounts_created !== null && (
+              <div aria-hidden="true" className="mt-1 h-1.5 rounded-full bg-neutral-100">
+                <div className="h-full rounded-full bg-[#76523A]" style={{ width: `${accounts_created / peak * 100}%` }} />
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    );
+  }
+
+  return (
+    <section aria-labelledby="new-accounts">
+      <h2 id="new-accounts" className="font-display text-2xl">New Grainline accounts</h2>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        Weeks start Monday UTC. Grainline may create the account after signup. We exclude
+        staff and deleted accounts. Test and suspended accounts can count.
+      </p>
+      {latest !== null && change !== null && (
+        <p className="mt-3 font-medium tabular-nums">
+          We recorded {number.format(latest)} accounts last week,{" "}
+          {change === 0 ? "the same as" : `${number.format(Math.abs(change))} ${change > 0 ? "more" : "fewer"} than`}
+          {" "}the previous week.
+        </p>
+      )}
+      {peak > 0 && (
+        <div className="mt-4 rounded-2xl bg-white p-4 text-sm">
+          {weekList(recent)}
+          <details className="mt-2" open={recent.every(week => week.accounts_created === null)}>
+            <summary className="cursor-pointer py-3 font-medium">Earlier account weeks</summary>
+            {weekList(rows.slice(4))}
+          </details>
+        </div>
+      )}
+      <p className="mt-2 text-sm text-neutral-600">
+        {peak === 0 ? "All weeks are withheld. " : ""}We withhold counts below 10, including zero.
+      </p>
+    </section>
+  );
+}
+
 function NewShops({ data }: { data: WeeklyData }) {
   if (data.state === "disabled") return null;
   return (
     <section aria-labelledby="shops">
       <h2 id="shops" className="font-display text-2xl">New shops and first sales</h2>
-      {data.state === "unavailable" ? <p role="status">Shop trends are temporarily unavailable. Checkout, shipping and repeat payment counts are also unavailable.</p> : (
+      {data.state === "unavailable" ? <p role="status">Account and shop trends are temporarily unavailable. Checkout, shipping and repeat payment counts are also unavailable.</p> : (
         <>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
-            Each week starts Monday at midnight UTC. Starts count shop profiles still on file,
-            including incomplete setups. We count each shop once, at its first recorded payment
+            Starts count shop profiles still on file, including incomplete setups. Opening the Workshop
+            can create a profile even for an existing account. We count each shop once, at its first recorded payment
             with a nonblank payment reference. We measure time from profile creation.
             A later refund does not change the first payment date.
           </p>
@@ -389,30 +447,35 @@ function Checkout({ rows, quotesDisabled }: { rows: Week[]; quotesDisabled: bool
 }
 
 function EarlyBuyers({ rows }: { rows: Week[] }) {
-  const available = rows.flatMap(({ week_start, early_buyers }) =>
-    early_buyers ? [{ week_start, ...early_buyers }] : []);
+  const available = rows.flatMap(({ week_start, accounts_created, early_buyers }) =>
+    accounts_created !== null && early_buyers ? [{ week_start, accounts_created, ...early_buyers }] : []);
   return (
     <section aria-labelledby="early-buyers">
       <h2 id="early-buyers" className="font-display text-2xl">Early repeat payments</h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
-        Among buyers who first paid within 30 days of joining, how many paid again?
-        We count another payment from 24 hours after the first until just before its
-        30-day mark. This skips most split carts and also misses same-day return visits.
-        Orders refunded later still count.
+        Each row covers one week of account creation. Of those who paid in their first 30 days,
+        how many paid again at least 24 hours and less than 30 days after the first payment?
+        This skips most split carts and misses same-day returns.
       </p>
       <p className="mt-2 max-w-3xl text-sm text-neutral-600">
-        We wait 60 days after the week buyers signed up. We show a week only when buyers
-        on each side of the result made their first purchases at 10 or more different shops.
+        We wait 60 days after each signup week. Refunded orders count. Missing or
+        anonymized records can lower these figures. Both buyer groups need at least
+        10 different first shops, with at least 10 accounts outside the early buyer group.
       </p>
       {available.length ? (
         <dl className="mt-3 divide-y divide-neutral-200 rounded-2xl bg-white px-4 text-sm">
-          {available.map(({ week_start, paid, again }) => {
+          {available.map(({ week_start, accounts_created, paid, again }) => {
             const start = Date.parse(week_start);
             return (
-              <div key={week_start} className="flex flex-wrap justify-between gap-2 py-4">
-                <dt>{date.formatRange(start, start + 6 * 86400000)}</dt>
-                <dd className="font-semibold tabular-nums">
-                  {portion(again, paid)}
+              <div key={week_start} className="grid gap-3 py-4 tabular-nums lg:grid-cols-[11rem_1fr_1fr]">
+                <dt className="font-medium">{date.formatRange(start, start + 6 * 86400000)}</dt>
+                <dd>
+                  <span className="block text-neutral-600">First payment within 30 days</span>
+                  <strong>{portion(paid, accounts_created)}</strong>
+                </dd>
+                <dd>
+                  <span className="block text-neutral-600">Paid again</span>
+                  <strong>{portion(again, paid)}</strong>
                 </dd>
               </div>
             );
@@ -447,6 +510,7 @@ export default async function AdminMetricsPage() {
         </div>
       </section>
       <Snapshot stats={stats} />
+      {cohorts.state === "available" && <NewAccounts rows={cohorts.rows} />}
       <NewShops data={cohorts} />
       <DeliveryOptions week={quotes} />
       {cohorts.state === "available" && (

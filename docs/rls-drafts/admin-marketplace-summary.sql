@@ -7,7 +7,7 @@ SET LOCAL statement_timeout = '5s';
 CREATE FUNCTION public.grainline_staff_marketplace_summary(p_actor_id text)
 RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, mature boolean,
                setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb, early_buyers jsonb,
-               paid_in_7_days integer, first_paid_days_30_to_60 integer)
+               paid_in_7_days integer, first_paid_days_30_to_60 integer, accounts_created integer)
 LANGUAGE plpgsql STABLE PARALLEL UNSAFE SECURITY DEFINER
 SET search_path = pg_catalog
 -- The cost of compilation can dominate the fixed, occasional staff read.
@@ -211,24 +211,33 @@ BEGIN
            pg_catalog.jsonb_object_agg(bucket, n) FILTER (WHERE series = 'reservation') AS outcomes,
            pg_catalog.jsonb_object_agg(bucket, n) FILTER (WHERE series = 'delivery') AS bands
     FROM cells GROUP BY started
+  ), recent_accounts AS (
+    -- Local creation time can lag identity-provider signup. Retain the same
+    -- account population for the registration and repeat-payment checks.
+    SELECT b.id, b."createdAt" AS joined, pg_catalog.date_trunc('week', b."createdAt") AS started
+    FROM public."User" b
+    WHERE b."createdAt" >= this_monday - interval '84 days'
+      AND b."createdAt" < this_monday
+      AND b."deletedAt" IS NULL AND b.role = 'USER'
+  ), registrations AS (
+    SELECT started, pg_catalog.count(*) AS n
+    FROM recent_accounts GROUP BY started
+    HAVING pg_catalog.count(*) >= 10
   ), early_orders AS (
     -- Bound both the registration and payment windows. A cart can produce
     -- multiple orders. Measure time between payments, never infer visits.
-    SELECT pg_catalog.date_trunc('week', b."createdAt") AS started,
-           b.id AS buyer, b."createdAt" AS joined, o."paidAt" AS paid_at,
+    SELECT b.started, b.id AS buyer, b.joined, o."paidAt" AS paid_at,
            o."buyerDataPurgedAt" IS NULL AND maker.id IS NOT NULL
              AND maker."deletedAt" IS NULL AS eligible,
            pg_catalog.first_value(o."paidAt") OVER first_order AS first_at,
            pg_catalog.first_value(o."sellerProfileId") OVER first_order AS first_shop
     FROM public."Order" o
-    JOIN public."User" b ON b.id = o."buyerId"
+    JOIN recent_accounts b ON b.id = o."buyerId"
     LEFT JOIN public."SellerProfile" s ON s.id = o."sellerProfileId"
     LEFT JOIN public."User" maker ON maker.id = s."userId"
-    WHERE b."createdAt" >= this_monday - interval '84 days'
-      AND pg_catalog.date_trunc('week', b."createdAt") + interval '67 days' <= cutoff
-      AND b."deletedAt" IS NULL AND b.role = 'USER'
+    WHERE b.started + interval '67 days' <= cutoff
       AND o."paidAt" >= this_monday - interval '84 days' AND o."paidAt" < cutoff
-      AND o."paidAt" >= b."createdAt" AND o."paidAt" < b."createdAt" + interval '60 days'
+      AND o."paidAt" >= b.joined AND o."paidAt" < b.joined + interval '60 days'
       AND o."stripeSessionId" ~ '[^[:space:]]'
     WINDOW first_order AS (PARTITION BY b.id ORDER BY o."paidAt", o.id)
   ), buyers AS (
@@ -240,7 +249,7 @@ BEGIN
     -- A scrubbed payment cannot be silently replaced by a later first order.
     HAVING pg_catalog.bool_and(eligible)
   ), repeat_payments AS (
-    SELECT started, pg_catalog.jsonb_build_object(
+    SELECT started, pg_catalog.count(*) AS payers, pg_catalog.jsonb_build_object(
       'paid', pg_catalog.count(*), 'again', pg_catalog.count(*) FILTER (WHERE again)
     ) AS counts
     FROM buyers GROUP BY started
@@ -254,7 +263,9 @@ BEGIN
          CASE WHEN w.start_at + interval '37 days' <= cutoff
                    AND c.paid >= 10 AND c.starts - c.paid >= 10 THEN c.paid::integer END,
          w.start_at + interval '37 days' <= cutoff,
-         c.breakdown, ch.outcomes, ch.bands, rp.counts,
+         c.breakdown, ch.outcomes, ch.bands,
+         -- The signup total makes the complement of the payer group inferable.
+         CASE WHEN reg.n - rp.payers >= 10 THEN rp.counts END,
          -- The total minus the first week reveals the later group. Only show
          -- the split when all three outcomes clear the same shop threshold.
          CASE WHEN w.start_at + interval '37 days' <= cutoff
@@ -264,8 +275,9 @@ BEGIN
          -- both the additional successes and the residual if either is small.
          CASE WHEN w.start_at + interval '67 days' <= cutoff
                    AND c.paid >= 10 AND c.later >= 10 AND c.starts - c.paid - c.later >= 10
-              THEN c.later::integer END
+              THEN c.later::integer END, reg.n::integer
     FROM weeks AS w
+    LEFT JOIN registrations reg ON reg.started = w.start_at
     LEFT JOIN cohorts AS c ON c.started = w.start_at
     LEFT JOIN checkout AS ch ON ch.started = w.start_at
     LEFT JOIN repeat_payments rp ON rp.started = w.start_at
