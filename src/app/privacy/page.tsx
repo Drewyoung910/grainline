@@ -282,7 +282,10 @@ export default function PrivacyPage() {
               <strong>Platform reliability.</strong> We use counts of delayed or failed tasks to
               monitor order processing, account services, email delivery and scheduled checks.
               For example, we count checks that find a payment without a matching order so
-              we can investigate checkout problems.
+              we can investigate checkout problems. When enabled, our refund workload report
+              counts paid orders with open refund requests or blocked checkouts that still
+              need a refund recorded. Administrators see counts by type and how many orders
+              are outside the review queue. The report does not show individual payments.
               We count scheduled email attempts, including retries, delays, failures and
               recorded acceptance by our email provider. Administrators can review these
               counts without seeing customer details in the report.

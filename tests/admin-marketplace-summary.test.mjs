@@ -104,12 +104,13 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, stats, read, support, coverage, checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, stats, read, support, coverage, workload = async () => ({ state: "disabled" }), checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
     "@/components/AdminPinGate": { default: () => "PIN required" },
     "@/lib/quoteReliability": { readQuoteWeek: quotes },
+    "@/lib/adminRefundWorkload": { readRefundWorkload: workload },
     "@/lib/adminOpsSnapshot": { readOpsSnapshot: operations },
     "@/lib/adminCheckoutChecks": { readCheckoutChecks: checks },
     "@/lib/adminCaseBatches": { readCaseBatches: caseBatches },
@@ -142,7 +143,8 @@ async function render({ access = true, stats, read, support, coverage, checks = 
 }
 
 test("PIN challenge is rendered before any reporting read", async () => {
-  const { html, calls } = await render({ access: false, quotes: () => assert.fail("quote read before PIN"),
+  const { html, calls } = await render({ access: false,
+    workload: () => assert.fail("refund read before PIN"), quotes: () => assert.fail("quote read before PIN"),
     checks: () => assert.fail("checkout checks before PIN"),
     caseBatches: () => assert.fail("case summary read before PIN"),
     batches: () => assert.fail("scheduled email read before PIN"),
@@ -818,6 +820,83 @@ test("scheduled email distinguishes missing batches, idle workers and partial ou
   assert.match(html, /Other deferrals<\/dt><dd[^>]*>4</);
   assert.match(html, /Immediate sends are separate/);
   assert.doesNotMatch(html, /delivery rate|24 emails sent/i);
+});
+
+test("refund workload has its own switch and rejects inconsistent or identifying rows", async t => {
+  const key = "ADMIN_REFUND_WORKLOAD_ENABLED";
+  const saved = process.env[key];
+  t.after(() => {
+    if (saved === undefined) delete process.env[key];
+    else process.env[key] = saved;
+  });
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const sample = { measured_at: new Date(now), orders: 4, blocked: 1, cases: 1, makers: 1,
+    other: 1, outside_queue: 0, recorded_cases: 1 };
+  const calls = [];
+  let result = [sample];
+  const { readRefundWorkload } = loadWithStubs("src/lib/adminRefundWorkload.ts", {
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient() {
+      calls.push("staff");
+      return { $transaction: (run, options) => {
+        calls.push(options);
+        return run({ $queryRaw: (sql, ...params) => {
+          calls.push([sql.join("?"), ...params]);
+          if (result === null) throw new Error("private");
+          return result;
+        } });
+      } };
+    } },
+    "@/lib/db": { prisma: { $queryRaw: () => calls.push("wrong client") } },
+  });
+  const read = () => readRefundWorkload("current");
+  delete process.env[key];
+  assert.deepEqual(await read(), { state: "disabled" });
+  process.env[key] = "TRUE";
+  assert.deepEqual(await read(), { state: "disabled" });
+  assert.deepEqual(calls, []);
+  process.env[key] = "true";
+  assert.deepEqual(await read(), { state: "available", measuredAt: now, orders: 4,
+    blocked: 1, cases: 1, makers: 1, other: 1, outsideQueue: 0, recordedCases: 1 });
+  assert.equal(calls[0], "staff");
+  assert.deepEqual(calls[1], { maxWait: 1000, timeout: 2500 });
+  assert.match(calls[2][0], /'statement_timeout', '1500', true/);
+  assert.match(calls[3][0], /grainline_staff_refund_workload\(\?::text\)/);
+  assert.deepEqual(calls[3].slice(1), ["current"]);
+  for (const malformed of [null, [], [sample, sample], ...[
+    { orders: 3 }, { orders: 5 }, { blocked: "1" }, { makers: -1, orders: 2 }, { other: 0.5 },
+    { outside_queue: 5 }, { recorded_cases: 2 }, { recorded_cases: null }, { buyerId: "private" },
+    { measured_at: new Date(now - 61_000) }, { measured_at: new Date(now + 61_000) },
+    { measured_at: new Date("invalid") }, { measured_at: "now" },
+  ].map(changes => [{ ...sample, ...changes }])]) {
+    result = malformed;
+    assert.deepEqual(await read(), { state: "unavailable" });
+  }
+  assert.ok(!calls.includes("wrong client"));
+});
+
+test("refund work counts orders once, independently of hourly alerts and staff queue size", async () => {
+  const show = async report => (await render({
+    read: async () => ({ state: "disabled" }),
+    workload: async actor => { assert.equal(actor, "admin-private"); return report; },
+    operations: async () => ({ started: Date.UTC(2026, 11, 13, 0, 20), state: "complete", issues: [] }),
+  })).html;
+  const sample = { state: "available", measuredAt: Date.UTC(2026, 11, 13, 0, 32),
+    orders: 3, blocked: 1, cases: 1, makers: 1, other: 0, outsideQueue: 2, recordedCases: 1 };
+  const html = await show(sample);
+  assert.match(html, /Refund work in progress/);
+  assert.match(html, /3 paid orders/);
+  assert.match(html, /00:32 UTC/);
+  assert.match(html, /2 outside the order review queue/);
+  assert.match(html, /1 case with a refund record/);
+  assert.match(html, /No issues reported by the last check/);
+  assert.doesNotMatch(html, /admin-private|3 refunds/);
+  const clear = await show({ ...sample, orders: 0, blocked: 0, cases: 0, makers: 0, outsideQueue: 0, recordedCases: 0 });
+  assert.match(clear, /No open refund claims or outstanding blocked checkouts/);
+  assert.doesNotMatch(await show({ state: "disabled" }), /Refund work in progress/);
+  const failed = await show({ state: "unavailable" });
+  assert.match(failed, /Refund workload unavailable/);
+  assert.doesNotMatch(failed, /No open refund claims/);
 });
 
 test("admin metrics distinguish capped alerts, last clean sample and missing or failed checks", async () => {

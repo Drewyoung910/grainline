@@ -7,6 +7,7 @@ import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
 import { readCheckoutChecks } from "@/lib/adminCheckoutChecks";
 import { readCaseBatches } from "@/lib/adminCaseBatches";
 import { readEmailBatches } from "@/lib/adminEmailBatches";
+import { readRefundWorkload } from "@/lib/adminRefundWorkload";
 import { readOpsSnapshot, type OpsSnapshot } from "@/lib/adminOpsSnapshot";
 import { readCatalogCoverage } from "@/lib/adminCatalogCoverage";
 import { readShopCohorts } from "@/lib/adminMarketplaceSummary";
@@ -223,6 +224,47 @@ function ScheduledEmail({ report }: { report: Awaited<ReturnType<typeof readEmai
       <p className="mt-2 text-xs text-neutral-600">
         Only completed scheduled runs have counts. Immediate sends are separate.
         Provider acceptance doesn’t confirm inbox delivery. Failed attempts may retry.
+      </p>
+    </div>
+  );
+}
+
+function RefundWorkload({ report }: { report: Awaited<ReturnType<typeof readRefundWorkload>> }) {
+  if (report.state === "disabled") return null;
+  if (report.state === "unavailable") {
+    return <p role="status" className="mt-3 text-sm text-amber-900">Refund workload unavailable. Check the order and case queues.</p>;
+  }
+  const { measuredAt, orders, blocked, cases, makers, other, outsideQueue, recordedCases } = report;
+  return (
+    <div className="mt-3 rounded-2xl bg-white p-4 shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="text-sm font-semibold">Refund work in progress</h3>
+        <time className="text-xs text-neutral-600" dateTime={new Date(measuredAt).toISOString()}>
+          {times.format(measuredAt)} UTC
+        </time>
+      </div>
+      {orders === 0 ? (
+        <p className="mt-1 text-sm">No open refund claims or outstanding blocked checkouts on paid orders.</p>
+      ) : (
+        <>
+          <p className="mt-1 font-semibold tabular-nums">{number.format(orders)} paid {orders === 1 ? "order" : "orders"}</p>
+          <CheckCounts rows={[
+            ["Blocked checkout", blocked], ["Case refund", cases],
+            ["Maker refund", makers], ["Other refund holds", other],
+          ]} />
+          {recordedCases > 0 && (
+            <p className="mt-2 text-sm">Includes {number.format(recordedCases)} {recordedCases === 1 ? "case" : "cases"} with a refund record awaiting case closure.</p>
+          )}
+          {outsideQueue > 0 && (
+            <p className="mt-2 text-sm text-amber-900">
+              {number.format(outsideQueue)} outside the order review queue. Some requests may still be processing.
+            </p>
+          )}
+        </>
+      )}
+      <p className="mt-1 text-sm text-neutral-600">
+        Each order counts once. A recorded refund can still be pending in Stripe.
+        Check the original payment before taking action.
       </p>
     </div>
   );
@@ -912,7 +954,7 @@ export default async function AdminMetricsPage({ searchParams }: {
   if (!staff) return <AdminPinGate />;
   const showCoverage = (await searchParams).coverage === "1";
   const coverageReadAt = showCoverage ? new Date() : null;
-  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, checks, coverage] = await Promise.all([
+  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, checks, coverage, workload] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
@@ -924,6 +966,7 @@ export default async function AdminMetricsPage({ searchParams }: {
     readCaseBatches(),
     readCheckoutChecks(),
     showCoverage ? readCatalogCoverage() : undefined,
+    readRefundWorkload(staff.id),
   ]);
 
   return (
@@ -939,6 +982,7 @@ export default async function AdminMetricsPage({ searchParams }: {
           <QueueLink href="/admin/cases" title="Active cases" count={cases} />
           <QueueLink href="/admin/support" title="Open support requests" count={support?.active ?? null} overdue={support?.overdue} />
         </div>
+        <RefundWorkload report={workload} />
         <Operations snapshot={operations} />
         <CheckoutChecks report={checks} />
         <ScheduledCases report={caseBatches} />

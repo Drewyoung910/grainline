@@ -30,6 +30,7 @@ Open `Admin → Metrics` as an active administrator with a current session PIN. 
 | [Buyer cases](#buyer-cases-on-delivered-orders) | For each mature delivery week, what share of delivered shipments had a recorded buyer case? | Disabled weekly report. Excludes missing deliveries and pickup. Read alongside active cases. |
 | [Commission interest](#commission-room-interest) | What share of posted requests drew maker interest within 48 hours? | Disabled weekly report. Interest does not establish an agreement or a sale. |
 | [Category coverage](#category-coverage) | Compare public listings with visible open commission requests. | Load on demand. Listings may be sold out and requests may already have replies. |
+| [Refund work in progress](#refund-work-in-progress) | Which paid orders still have an active refund step, including orders outside staff review? | Disabled staff-only snapshot. A closed claim does not establish settlement. |
 | [Hourly operations](#hourly-operations-check) and [scheduled emails](#scheduled-email-batches) | Spot a missed check or recurring delays. | Job summaries describe attempts. They cannot confirm inbox delivery. |
 | Early repeat payments | Among buyers paying within 30 days of signup, how many have another payment at least 24 hours later and before 30 days elapse after the first? | Only mature weeks, with ten different first shops on both sides. A time interval cannot establish separate visits. |
 
@@ -246,6 +247,21 @@ In Marketplace metrics, select **Check categories now**. A row marked **Requests
 - Use the signed-out catalog and the full public Commission Room without a location filter. Count each visible listing or open request in its named category. Omit uncategorized records, including unassigned commissions that could expire between calls. Never assign them to Other. Links open the normal board under the viewer’s own account, so blocks and subsequent changes can affect the results.
 - These are public counts, separate from withheld private cohorts. No buyer or shop identifiers, browsing events, coordinates, search text, images or request content are returned to the report. The timestamp marks the report request in UTC. Homepage totals can be older and include uncategorized listings.
 - The default metrics page adds no category query. Loading the explicit report URL adds one app transaction and one count statement with a two-second statement limit. A zero-size page avoids fetching products, but the catalog still considers all eligible rows and each category needs a board count. No polling, prefetch or scheduled snapshots. Recheck cost before more frequent use. A failed read displays unavailable. Do not infer zero.
+
+### Refund work in progress
+
+Operations can use this current count to decide whether to check the order and case queues. One paid order is one unit, regardless of the number of inspections, retries, refund events, payment updates or admin actions. The database supplies the read time. There is no trend history. Keep `ADMIN_REFUND_WORKLOAD_ENABLED` off pending [separate review](deferred-launch-backlog.md#december-13-refund-workload).
+
+The [isolated function](rls-drafts/admin-refund-workload.sql) assigns each order to the first applicable group.
+
+1. **Blocked checkout** includes an outstanding refund requirement even without a claim or review flag. Releasing a claim cannot satisfy the requirement. An active blocked checkout claim also qualifies.
+2. **Case refund** includes the current linked full or partial refund claim while pending, in reconciliation or recorded but awaiting closure. A pending dismissal does not qualify.
+3. **Maker refund** covers current seller claims.
+4. **Other refund holds** covers remaining current claim IDs and pending or ambiguous markers, including older records without a recognized source.
+
+Two counts describe subsets. Cases with a refund record awaiting closure are within the Case group. Orders with the review flag off are outside the current review queue. Work in progress can be normal. Staff may see different numbers on a later queue read. A rise in unflagged work warrants checking the restricted inventory and processing logs before taking any action.
+
+These exact operational counts are restricted to administrators, independent of the weekly report and its minimum group sizes. No amount, identifier, actor, free text or receipt goes to the page. No new stored event, browser measurement, public endpoint or scheduled job. Do not export small operational groups into marketplace reports. Excludes paid sessions missing local orders, disputes alone, external refunds without an open local step and completed claims with outstanding provider concerns. Use [checkout checks](#operational-checks-on-held-stock) and [independent reconciliation](#finance-reporting-hold) separately.
 
 ### Hourly operations check
 

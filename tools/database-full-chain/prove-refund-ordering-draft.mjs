@@ -623,6 +623,7 @@ async function proveOrderAmounts(fixed) {
     }
   }
 
+  const priorWork = await workload();
   const id = fixed ? "blockedhigh" : "blockedoriginal";
   await order(id);
   await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
@@ -638,6 +639,9 @@ async function proveOrderAmounts(fixed) {
   assert.equal(claim, null);
   assert.equal((await owner.query(`SELECT FROM public."Order" WHERE id=$1 AND "refundClaimId" IS NULL
     AND "blockedCheckoutRefundRequiredAt" IS NOT NULL`, [id])).rowCount, 1);
+  const heldWork = await workload();
+  assert.equal(heldWork.blocked, priorWork.blocked + 1, "missing claim must not hide a required refund");
+  assert.equal(heldWork.outsideQueue, priorWork.outsideQueue + 1);
   const { recordCheckoutRefundReview } = loadWithStubs("src/lib/orderCheckoutRefundReviewAuthority.ts", {
     ...modules, "./orderCheckoutRefundReviewState": checkoutReview,
   });
@@ -665,6 +669,7 @@ async function proveOrderAmounts(fixed) {
   assert.ok((await note()).startsWith(cleanNote));
   assert.match(await note(), /refund or dispute state changed/);
 
+  assert.deepEqual(await workload(), { ...heldWork, outsideQueue: priorWork.outsideQueue });
   for (const old of ["amountoriginal", "blockedoriginal"]) {
     const { refundClaimId, refundClaimIdempotencyScope } = (await owner.query(
       `SELECT "refundClaimId", "refundClaimIdempotencyScope" FROM public."Order" WHERE id=$1`, [old])).rows[0];
@@ -706,6 +711,7 @@ async function proveStaffPreview(id, modules, recovery, recording) {
     "@/lib/userIdentityAccess": { userClerkGate: () => ({ role: "ADMIN", id: "admin" }) },
   });
   const data = new FormData();
+  const before = await workload();
   const check = await reconcileAmbiguousOrderRefund(id, null, data);
   assert.equal(check.proposal?.label, "Retry $129.99 refund", JSON.stringify(check));
   sessionId = "second";
@@ -748,6 +754,7 @@ async function proveStaffPreview(id, modules, recovery, recording) {
   assert.equal((await owner.query('SELECT 1 FROM public."OrderRefundReconciliation" WHERE "orderId"=$1', [id])).rowCount, 0);
   data.set("version", next.proposal.version);
   data.set("confirmationReason", "Confirmed no effect after waiting");
+  assert.deepEqual(await workload(), before, "checks and rejected decisions cannot inflate totals");
   const result = await reconcileAmbiguousOrderRefund(id, null, data);
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.match(result.message, /claim was released/);
@@ -756,6 +763,14 @@ async function proveStaffPreview(id, modules, recovery, recording) {
     JOIN public."AdminAuditLog" a ON a.id=r."auditLogId" WHERE r."orderId"=$1`, [id])).rows,
     [{ action: "CONFIRMED_NO_PROVIDER_EFFECT", adminId: "admin" }]);
   assert.equal((await owner.query('SELECT 1 FROM public."OrderPaymentEvent" WHERE "orderId"=$1', [id])).rowCount, 0);
+  const after = await workload();
+  if (id.includes("blockedcheckout")) {
+    assert.equal(after.blocked, before.blocked, "release does not satisfy the blocked-checkout requirement");
+    assert.equal(after.orders, before.orders);
+  } else {
+    assert.equal(after.orders, before.orders - 1);
+    assert.equal(after.makers, before.makers - 1);
+  }
   console.log("Verified staff preview, queue, session rejection, changed decision and one audited release", id);
 }
 
@@ -1491,6 +1506,7 @@ async function proveClaimRecovery(duringCreate) {
   };
   const requiresReview = error => sqlErrors.getPrismaRawSqlState(error) === "G1301";
   for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
+    const starting = await workload();
     const id = (duringCreate ? "inflight" : "race") + source.toLowerCase().replace("_", "");
     await order(id);
     await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
@@ -1514,6 +1530,10 @@ async function proveClaimRecovery(duringCreate) {
         'admin',${opened.caseId},'REFUND_FULL',NULL,'[]'::jsonb) AS claim`;
     }
     assert.ok(claim?.claimId);
+    const kind = source === "SELLER" ? "makers" : source === "CASE" ? "cases" : "blocked";
+    const active = await workload();
+    assert.equal(active.orders, starting.orders + 1);
+    assert.equal(active[kind], starting[kind] + 1);
     const [{ denied }] = await app.$queryRaw`SELECT NOT public.grainline_refund_create_allowed(
       ${claim.claimId},'wrong-scope') AS denied`;
     assert.equal(denied, true);
@@ -1598,6 +1618,9 @@ async function proveClaimRecovery(duringCreate) {
       });
       assert.equal((await record()).status, "PROVIDER_RECORDED");
       assert.equal((await record()).action, "replay");
+      const counted = await workload();
+      assert.equal(counted.recordedCases, starting.recordedCases + 1);
+      assert.equal(counted.orders, active.orders);
       // The delegated recovery finalizer must also withhold closure if the
       // original payment disagrees, without destroying its provider receipt.
       await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=13999 WHERE id=$1`, [id]);
@@ -1661,6 +1684,7 @@ async function proveClaimRecovery(duringCreate) {
       assert.equal((await record()).action, "recorded");
       assert.equal((await record()).action, "replay");
     }
+    assert.deepEqual(await workload(), starting, "pending receipt with a warning is no longer an open claim");
     const after = await state();
     assert.equal(after.reviewNeeded, true);
     assert.ok(after.reviewNote.startsWith(evidence));
@@ -1782,6 +1806,7 @@ async function proveCaseAmounts(lifecycle, staffClient) {
   const [finalized] = (await refundInventory()).amountSummary;
   assert.equal(finalized.case_recorded_unfinished, pending.case_recorded_unfinished);
 
+  const beforeDismissals = await workload();
   for (const [id, charged, subtotal] of [["casehigher", 13999], ["caselower", 11999],
     ["casezero", 0], ["casenosub", null, 0]]) {
     const input = await openAmountCase(id, charged, subtotal);
@@ -1793,6 +1818,7 @@ async function proveCaseAmounts(lifecycle, staffClient) {
     assert.deepEqual(rows, [{ sellerRefundId: null, sellerRefundLockedAt: null, caseResolutionClaimId: null }]);
     assert.equal((await prepare({ ...input, resolution: "DISMISSED" })).status, "LOCAL_READY");
   }
+  assert.deepEqual(await workload(), beforeDismissals, "a pending dismissal is not refund work");
   const legacy = await prepare(await openAmountCase("caselegacytotal", null));
   assert.equal(legacy.refundAmountCents, 12999);
   assert.equal(await allowed(legacy), true);
@@ -1807,6 +1833,7 @@ async function proveCaseAmounts(lifecycle, staffClient) {
   const part = await prepare({ ...await openAmountCase("caseparttotal", 12999),
     resolution: "REFUND_PARTIAL", partialRefundAmountCents: 500 });
   assert.equal(await allowed(part), true);
+  assert.equal((await workload()).cases, beforeDismissals.cases + 2, "include full and partial claims");
   await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=13999 WHERE id='caseparttotal'`);
   assert.equal(await allowed(part), false);
   console.log("Case amount checks passed for new claims, replay, discovery, dismissal and pre-create changes");
@@ -2011,6 +2038,46 @@ async function proveLateUpdates(staff, staffClient) {
 }
 
 let staff, staffClient;
+async function workload() {
+  const { readRefundWorkload } = loadWithStubs("src/lib/adminRefundWorkload.ts", {
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => staffClient },
+  });
+  const report = await readRefundWorkload("admin");
+  assert.equal(report.state, "available");
+  const { orders, blocked, cases, makers, other, outsideQueue, recordedCases } = report;
+  return { orders, blocked, cases, makers, other, outsideQueue, recordedCases };
+}
+
+async function proveRefundWorkloadAccess() {
+  const sqlDraft = readFileSync("docs/rls-drafts/admin-refund-workload.sql", "utf8");
+  await owner.query(sqlDraft);
+  const [permissions] = (await staff.query(`SELECT
+    has_function_privilege('grainline_staff_read_runtime', p.oid, 'EXECUTE') AS staff,
+    has_function_privilege('grainline_app_runtime', p.oid, 'EXECUTE') AS app,
+    p.prosecdef AS definer, p.provolatile AS volatility, p.proconfig AS settings,
+    EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee = 0) AS public_grant
+    FROM pg_proc p WHERE p.oid = 'public.grainline_staff_refund_workload(text)'::regprocedure`)).rows;
+  assert.deepEqual(permissions, { staff: true, app: false, definer: true, volatility: "s",
+    settings: ["search_path=pg_catalog"], public_grant: false });
+  process.env.ADMIN_REFUND_WORKLOAD_ENABLED = "true";
+  const sql = "SELECT * FROM public.grainline_staff_refund_workload($1)";
+  await assert.rejects(app.$queryRaw`SELECT * FROM public.grainline_staff_refund_workload('admin')`,
+    error => sqlErrors.getPrismaRawSqlState(error) === "42501");
+  await assert.rejects(owner.query(sql, ["admin"]), { code: "42501" });
+  await owner.query(`INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"deletedAt","createdAt","updatedAt")
+    SELECT k,k,k||'@example.test','Test',r::public."Role",k='suspended',
+      CASE WHEN k='removed' THEN now() END,now(),now()
+    FROM (VALUES ('employee','EMPLOYEE'),('suspended','ADMIN'),('removed','ADMIN')) AS v(k,r)`);
+  for (const actor of [null, "buyer", "employee", "suspended", "removed", "unknown", " admin"]) {
+    await assert.rejects(staff.query(sql, [actor]), { code: "42501" });
+  }
+  for (const table of ["Order", "CaseResolutionClaim"]) {
+    await assert.rejects(staff.query(`SELECT id FROM public."${table}" LIMIT 0`), { code: "42501" });
+  }
+  assert.deepEqual(await workload(), { orders: 0, blocked: 0, cases: 0, makers: 0, other: 0,
+    outsideQueue: 0, recordedCases: 0 });
+  console.log("Refund workload: isolated staff access and empty result checked");
+}
 const now = Math.floor(Date.now() / 1000) - 120;
 await owner.connect();
 try {
@@ -2043,16 +2110,10 @@ try {
   await permissions();
   await owner.query(`INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
     VALUES ('second','second','second@example.test','Second','ADMIN',false,now(),now())`);
-  await proveHistoricalInventory();
-  await proveOrderAmounts(false);
-  const [baseline] = (await refundInventory()).amountSummary;
-  for (const [key, expected] of Object.entries({
-    paid_orders: 3, amount_conflicts: 2, conflict_active_claims: 2, matching_totals: 1,
-    active_seller_claims: 2, active_blocked_claims: 1, outstanding_blocked: 1, missing_review_marker: 1,
-  })) assert.equal(Number(baseline[key]), expected, key);
-  console.log("Inventory separates conflicts, missing review markers and unmatched partial refunds.");
-  await proveConcurrentReconciliation(false);
-  await order("reviewstale");
+  // The existing hourly health alarms are thresholded and may overlap.
+  // They are not a count of orders that still have refund work.
+  const alarms = () => app.$queryRaw`SELECT ambiguous_refund_count, stale_refund_claim_count
+    FROM public.grainline_order_ops_health_summary()`;
   const staffUrl = new URL(url);
   staffUrl.username = "grainline_staff_read_runtime";
   staffUrl.password = randomUUID();
@@ -2064,6 +2125,26 @@ try {
   await assert.rejects(app.$queryRaw`SELECT 1 FROM public."OrderPaymentEvent" LIMIT 1`,
     error => sqlErrors.getPrismaRawSqlState(error) === "42501");
   staffClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: staffUrl.href }) });
+  await proveRefundWorkloadAccess();
+  await proveHistoricalInventory();
+  assert.equal((await workload()).orders, 1);
+  await proveOrderAmounts(false);
+  const [baseline] = (await refundInventory()).amountSummary;
+  for (const [key, expected] of Object.entries({
+    paid_orders: 3, amount_conflicts: 2, conflict_active_claims: 2, matching_totals: 1,
+    active_seller_claims: 2, active_blocked_claims: 1, outstanding_blocked: 1, missing_review_marker: 1,
+  })) assert.equal(Number(baseline[key]), expected, key);
+  console.log("Inventory separates conflicts, missing review markers and unmatched partial refunds.");
+  assert.deepEqual(await alarms(), [{ ambiguous_refund_count: 0n, stale_refund_claim_count: 0n }]);
+  console.log("Refund baseline: three paid orders have claims but neither hourly alarm fired.");
+  const fresh = await workload();
+  assert.equal(fresh.orders, 3);
+  assert.equal(fresh.makers, 2);
+  assert.equal(fresh.blocked, 1);
+  assert.ok(fresh.outsideQueue >= 1);
+  console.log("Refund workload: two maker orders, one blocked checkout, no duplicate after later updates");
+  await proveConcurrentReconciliation(false);
+  await order("reviewstale");
   await proveExternalReviewNotes(false);
   await proveStaleReview(staff, staffClient, false);
   await reordered("old", false);

@@ -385,7 +385,7 @@ The [stale staff review correction](analytics-review-20261212.md#december-13-sta
 
 ## December 13 account reporting
 
-Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` unset. The restricted draft now returns twelve columns. Check the target signature first. An installed ten- or eleven-column function requires a reviewed return-type transition and compatible application rollout. No migration ships here.
+Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` unset. The weekly draft now returns fourteen columns. Check the target signature first. Any earlier return shape requires a reviewed return-type transition and compatible application rollout. No migration ships here.
 
 Before enabling, review the notice and historical use with counsel, verify separate database grants and signed-in staff and PIN checks, compare repeated reports for small-group disclosure and measure cost against realistic account history. The schema has no dedicated `User.createdAt` index. Check query plans before adding one. This report needs no provider changes.
 
@@ -465,3 +465,12 @@ Keep [amount checks and late receipts](analytics-review-20261212.md#december-13-
 - Rehearse the [two-step staff flow](analytics-review-20261212.md#december-13-staff-refund-decisions) with a real test-mode charge, different sessions, expired PIN, slow network, active dispute, stale tab and a changed provider result. Verify both queue warnings and the exact action, amount and status before confirming. Check accessibility and errors after a page refresh. Prevent access to older one-step actions across deployment skew and rollback. A flagged order on a database missing the review reason cannot be retried or released through the new form. Keep the database and compatible app rollout together. Confirm independent holds survive a recorded match.
 - Verify original charge, item components, provider evidence, transfer reversals and stock before resolving an exception. Test audited resolution of conflicting and partial amounts without editing an immutable receipt or issuing another refund. Confirm the responsible staff member can find the case after a lost response, a full review note or a later delivery generation. Never copy fixture resets into production.
 - Verify signed seller and webhook routes together with the real database roles and test-mode provider. Include delayed success, refund failure, stale authority, lost review writes and replay after a restart. Check old workers, mixed app versions, access, rollback and release order before promotion. Confirm no second create, incorrect stock restoration, shipment, notice or financial report during review. Require separate authorization before release.
+
+## December 13 refund workload
+
+Keep `ADMIN_REFUND_WORKLOAD_ENABLED` unset or false. The [operational count](marketplace-measurement-20261212.md#refund-work-in-progress) uses an isolated SQL draft. No production migration or authority is included.
+
+- Before enabling, review the exact small-count audience and notice with counsel. Check signed-in ADMIN, employee, expired PIN and revoked access, including partial page requests. Verify these counts and identifiers stay out of analytics, logs and caches.
+- Recheck function ownership, effective and inherited privileges, role provisioning and the grant audit. Require separate staff execution, no direct reads and unchanged RLS. Confirm old versions can still serve and disabling the flag removes the dependency before rollback.
+- Test the two-connection staff pool under concurrent dashboard and staff work, with realistic open claims, old locks and long histories. Verify timeouts and access failures cannot show zero. Reconcile against current orders and the restricted inventory, including a release with no payment, missing review flags and pending Case closure. Confirm staff can locate exceptions through authorized operations. Keep settlement reporting blocked.
+- Require separate approval for any migration, production read, deployment or switch. The [local proof](analytics-review-20261212.md#december-13-refund-workload) does not satisfy those gates.
