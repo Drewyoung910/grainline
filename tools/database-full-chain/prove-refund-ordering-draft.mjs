@@ -10,6 +10,8 @@ import * as scan from "../../src/lib/refundProviderScan.ts";
 import { inspectOrderRefundProviderEffect } from "../../src/lib/orderRefundProviderReconciliation.ts";
 import * as providerErrors from "../../src/lib/stripeRefundProviderErrors.ts";
 import * as marketplace from "../../src/lib/marketplaceRefunds.ts";
+import * as notificationSources from "../../src/lib/notificationSources.ts";
+import { localRefundEvidenceEventId } from "../../src/lib/localRefundEvidenceCore.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
@@ -759,8 +761,93 @@ async function proveConcurrentReconciliation(fixed) {
       const entries = await owner.query(`SELECT "stripeObjectId" AS ref,status FROM public."OrderPaymentEvent"
         WHERE "orderId"=$1 AND "eventType"='REFUND'`, [id]);
       assert.deepEqual(entries.rows, [{ ref: refund.id, status: "pending" }]);
+      await proveRefundNotification(id, refund, source);
+      if (mode === "stalled") await provePendingUpdate(id, refund, staffClient);
     }
   }
+}
+
+async function buyerRefundNotice(id, sourceType, sourceId, relatedUserId) {
+  const { createNotificationServiceRow } = loadWithStubs("src/lib/notificationServiceAccess.ts", {
+    "@/lib/db": { prisma: app }, "@/lib/notificationSources": notificationSources,
+  });
+  const input = { userId: "buyer", relatedUserId, type: "REFUND_ISSUED", sourceType, sourceId };
+  const send = () => createNotificationServiceRow({ ...input, notificationId: randomUUID() }, app);
+  await send();
+  await send();
+  const { rows } = await owner.query(`SELECT title,body,link,"userId" FROM public."Notification"
+    WHERE "sourceType"=$2 AND "sourceId"=$1`, [sourceId, sourceType]);
+  assert.equal(rows.length, 1);
+  const [notice] = rows;
+  assert.equal(notice.userId, "buyer");
+  assert.equal(notice.link, "/dashboard/orders/" + id);
+  return notice;
+}
+
+async function proveCaseNotice(result, kind) {
+  const notice = await buyerRefundNotice(result.orderId, notificationSources.NOTIFICATION_SOURCE_TYPES.CASE,
+    result.caseId, "admin");
+  assert.equal(notice.title, kind + " refund approved");
+  assert.match(notice.body, /approved.*payment status/);
+  assert.doesNotMatch(notice.body, /issued|was refunded/);
+  if (kind === "Partial") assert.match(notice.body, /\$\d+\.\d{2}/);
+}
+
+async function proveRefundNotification(id, refund, source) {
+  const seller = source === "SELLER";
+  const notice = await buyerRefundNotice(id, notificationSources.NOTIFICATION_SOURCE_TYPES.ORDER_PAYMENT,
+    localRefundEvidenceEventId(source + "_REFUND_RECORDED", refund.id), seller ? "maker" : null);
+  if (refund.status === "succeeded") {
+    assert.equal(notice.title, seller ? "Refund from maker" : "Payment refunded");
+    assert.match(notice.body, seller ? /issued a refund/ : /payment was refunded/);
+  } else {
+    assert.equal(notice.title, "Refund submitted", source + " " + notice.body);
+    assert.match(notice.body, /awaiting confirmation/);
+    assert.doesNotMatch(notice.body, /issued|was refunded/);
+    if (!seller) assert.match(notice.body, /could not complete/);
+  }
+}
+
+function fullRefundReader(refund) {
+  return {
+    charges: { retrieve: async () => ({
+      object: "charge", id: refund.charge, payment_intent: refund.payment_intent, currency: "usd",
+      livemode: false, paid: true, captured: true, status: "succeeded", amount_captured: 12999,
+      amount: 12999, amount_refunded: 12999, refunded: true, disputed: false,
+      source_transfer: null, transfer: null, transfer_data: null,
+    }) },
+    refunds: { list: async () => ({ object: "list", has_more: false, data: [refund] }) },
+    disputes: { list: async () => ({ object: "list", has_more: false, data: [] }) },
+  };
+}
+
+async function provePendingUpdate(id, refund, staffClient) {
+  const success = { ...refund, status: "succeeded" };
+  const provider = fullRefundReader(success);
+  const preview = () => compareRefundCharge(staffClient, provider, "admin", id);
+  const deliver = async (type, status, offset) => {
+    const event = { id: "evt_" + status + id, type, created: refund.created + offset,
+      data: { object: { ...refund, status } } };
+    const receipt = stripeWebhookEventReservationFromRows(await app.$queryRaw`
+      SELECT * FROM public.grainline_stripe_webhook_begin(${event.id}, ${type}, ${refund.id})`);
+    await observeSignedRefund(app, event, receipt.claimGeneration);
+    assert.equal(stripeWebhookCompletionFromRows(await app.$queryRaw`
+      SELECT public.grainline_stripe_webhook_complete(${event.id}, ${receipt.claimGeneration}) AS result`), "completed");
+  };
+  assert.equal(await preview(), "difference");
+  await deliver("refund.updated", "succeeded", 1);
+  assert.equal(await preview(), "updated");
+  const buyer = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes('buyer',ARRAY[${id}])`;
+  const seller = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_seller_refund_outcomes('maker',ARRAY[${id}])`;
+  assert.deepEqual(buyer, seller);
+  assert.equal(orderPaymentRefundOutcomesFromRows(buyer).get(id).status, "needs_review");
+  assert.equal((await readStaffOrderDetail("admin", id, staffClient)).reviewVersion, null);
+  assert.equal(await ship(id), "refunded");
+  assert.deepEqual((await owner.query(`SELECT status FROM public."OrderPaymentEvent"
+    WHERE "orderId"=$1 AND "eventType"='REFUND'`, [id])).rows, [{ status: "pending" }]);
+  await deliver("refund.failed", "failed", 2);
+  assert.equal(await preview(), "difference");
+  assert.equal((await readStaffOrderDetail("admin", id, staffClient)).reviewVersion, null);
 }
 
 // An empty scan was prepared by another admin before the worker started.
@@ -875,16 +962,8 @@ async function proveInterruptedInspection(staff, staffClient) {
       assert.equal(recorded.action, "recorded");
       const read = () => readStaffOrderDetail("admin", id, staffClient);
       assert.equal((await read()).reviewVersion, null);
-      const provider = {
-        charges: { retrieve: async () => ({
-          object: "charge", id: refund.charge, payment_intent: refund.payment_intent, currency: "usd",
-          livemode: false, paid: true, captured: true, status: "succeeded", amount_captured: 12999,
-          amount: 12999, amount_refunded: 12999, refunded: true, disputed: false,
-          source_transfer: null, transfer: null, transfer_data: null,
-        }) },
-        refunds: { list: async () => ({ object: "list", has_more: false, data: [refund] }) },
-        disputes: { list: async () => ({ object: "list", has_more: false, data: [] }) },
-      };
+      await proveRefundNotification(id, refund, claim.source);
+      const provider = fullRefundReader(refund);
       const preview = () => compareRefundCharge(staffClient, provider, "admin", id);
       const match = await preview();
       assert.equal(match.status, "consistent", "An expired inspection with a recorded exact refund needs a restricted review");
@@ -1279,6 +1358,7 @@ async function proveClaimRecovery(duringCreate) {
       assert.equal((await record()).action, "replay");
       const finalized = await cases.finalizeCaseStaffResolution("admin", discovered);
       assert.equal(finalized.status, "FINALIZED");
+      await proveCaseNotice(finalized, "Full");
       const message = await decisionMessage(finalized);
       console.log("Case message for pending refund", message, "earlier warning kept", (await state()).reviewNote.startsWith(evidence));
       assert.match(message, /approved a full refund.*payment status/);
@@ -1365,6 +1445,7 @@ async function proveClaimRecovery(duringCreate) {
     requiresManualTransferReconciliation: true, requiresManualFollowUp: true,
   });
   const result = await cases.finalizeCaseStaffResolution("admin", partial);
+  await proveCaseNotice(result, "Partial");
   assert.match(await decisionMessage(result), /approved a partial refund.*payment status/);
   assert.equal((await owner.query(`SELECT "reviewNote" FROM public."Order" WHERE id=$1`, [id])).rows[0].reviewNote,
     "x".repeat(10000));

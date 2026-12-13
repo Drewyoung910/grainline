@@ -88,6 +88,42 @@ function interruptedFixture(f = fixture(), source = "SELLER") {
   return f;
 }
 
+function pendingUpdate(f = interruptedFixture()) {
+  f.evidence.inspection = null;
+  f.history.push({ ...f.history[0], kind: "notice", event: "update" });
+  f.history[0].status = "pending";
+  return f;
+}
+
+test("a pending record and one matching success update explain status only", async () => {
+  const f = pendingUpdate();
+  f.history.reverse();
+  assert.equal(await f.run(), "updated");
+  assert.deepEqual(f.calls, ["staff", "charge", "refunds", "disputes", "charge", "staff"]);
+});
+
+for (const [name, change, expected] of [
+  ["no notice", f => f.history.pop(), "difference"],
+  ["wrong amount", f => f.history[0].amount--, "difference"],
+  ["wrong refund", f => f.history[1].refund = "re_other", "difference"],
+  ["failed notice", f => f.history[1].status = "failed", "difference"],
+  ["different currency", f => f.history[1].currency = "cad", "difference"],
+  ["older failure", f => f.history[0].status = "failed", "difference"],
+  ["extra notice", f => f.history.push({ ...f.history[1], event: "more" }), "difference"],
+  ["refund still pending", f => f.refunds[0].status = "pending", "pending"],
+  ["disputed charge", f => f.charge.disputed = true, "dispute"],
+  ["incomplete list", f => f.list.has_more = true, "incomplete"],
+  ["conflicting decision", f => f.evidence.matchVersion = "a".repeat(64), "difference"],
+  ["changed order", f => { f.provider.refunds.list = async () => { f.evidence.revision = "12"; return f.list; }; }, "changed"],
+]) {
+  test("pending refund update excludes " + name, async () => {
+    const f = pendingUpdate();
+    change(f);
+    assert.equal(await f.run(), expected);
+    assert.ok(!f.calls.includes("record"));
+  });
+}
+
 for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
   test(source + " interruption needs exact refund metadata and one successful full refund", async () => {
     const f = interruptedFixture(fixture(), source);
@@ -355,6 +391,15 @@ test("recording requires a fresh match, PIN, confirmation and a successful datab
     f.refunds[0].metadata.grainline_refund_claim_generation = "1";
     assert.match((await submit()).message, /stays on hold/);
     assert.equal(f.calls.filter(call => call === "record").length, 1);
+
+    pendingUpdate(f);
+    f.calls.length = 0;
+    const update = await inspect("order", {}, new FormData());
+    assert.match(update.message, /recorded as pending.*stays on hold/);
+    assert.doesNotMatch(JSON.stringify(update), /claim_|re_0|pi_buyer|ch_paid|FULL:/);
+    assert.equal(update.matchVersion, undefined);
+    assert.equal((await submit()).ok, false);
+    assert.ok(!f.calls.includes("record"));
   } finally {
     for (const [key, value] of Object.entries(env)) {
       if (value === undefined) delete process.env[key];

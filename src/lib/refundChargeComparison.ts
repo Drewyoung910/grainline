@@ -107,12 +107,19 @@ function compare(s: Snapshot, charge: Stripe.Charge, refunds: Stripe.Refund[]) {
     || !s.reference || !byId.has(s.reference)) return "difference";
 
   // Multiple notices can refer to one refund. Only the provider list is summed.
+  // Describe the status only. Even a corroborated update says nothing
+  // about other holds, transfer recovery or settlement. Never attest it.
+  const statusUpdate = byId.size === 1 && sum === s.charged && s.transfer === null
+    && charge.transfer === null && s.inspection === null && s.matchVersion === null
+    && s.history.length === 2
+    && s.history.some(e => e.kind === "ledger" && e.status === "pending")
+    && s.history.some(e => e.kind === "notice" && e.status === "succeeded");
   const recorded = new Set<string>();
   const recordedReversals = new Set<string>();
   for (const entry of s.history) {
     const r = entry.refund && byId.get(entry.refund);
     if (!r || entry.amount !== r.amount || entry.currency !== r.currency
-      || entry.status !== r.status || !entry.event
+      || (entry.status !== r.status && !(statusUpdate && entry.kind === "ledger")) || !entry.event
       || (entry.total !== null && (!/^[1-9][0-9]*$/.test(entry.total)
         || Number(entry.total) > sum || Number(entry.total) < r.amount))) return "difference";
     if (entry.kind === "ledger") recorded.add(r.id);
@@ -126,7 +133,7 @@ function compare(s: Snapshot, charge: Stripe.Charge, refunds: Stripe.Refund[]) {
   }
   if (recorded.size !== byId.size) return "difference";
   if (recordedReversals.size !== reversals.size) return "reversal";
-  return "consistent";
+  return statusUpdate ? "updated" : "consistent";
 }
 
 export async function compareRefundCharge(

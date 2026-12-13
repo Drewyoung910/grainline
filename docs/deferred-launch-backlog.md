@@ -371,6 +371,8 @@ the original PR #804 implementation inventory as closure of those reports.
 
 ## December 13 late refund release hold
 
+The [notification and status rehearsal](analytics-review-20261212.md#december-13-refund-updates-and-buyer-notifications) changes the owner-only notification core in the lab. Reconcile competing definitions before release. Verify delayed delivery, historical notices and the signed-in order links. A pending-to-success observation still needs a separate, audited resolution and must stay out of financial reporting.
+
 **Do not ship the candidate app or webhook independently.** Both the [webhook](analytics-review-20261212.md#december-13-late-refund-updates) and [refund recovery](analytics-review-20261212.md#december-13-active-refund-recovery) require functions present only in the disposable SQL draft. Even the read-only replay clock query needs PostgreSQL to resolve `grainline_refund_create_allowed`. Check role setup, function grants, pre-deploy checks and mixed-version compatibility before rollout. No deployable migration, subscription change or production inventory has been made.
 
 The [stale staff review correction](analytics-review-20261212.md#december-13-stale-staff-review) covers ordinary acknowledgment only. Keep the entire candidate held. Before release, reconcile staff role setup and global audits for the review version, replacement action, comparison snapshot and retired action, exercise mixed application versions and verify the reviewer can see the reason for every blocked order even when notes are full.

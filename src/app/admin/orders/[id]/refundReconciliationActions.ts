@@ -82,6 +82,7 @@ const comparisonMessages = {
   reversal: "The transfer reversals need a separate accounting review in Stripe.",
   failed: "Stripe reports a failed or canceled refund. Check returned funds and seller transfers before taking any action.",
   pending: "A refund is pending or requires action. Check its current status in Stripe.",
+  updated: "The refund was recorded as pending. Stripe and a refund update now report success. The order stays on hold. Check all warnings, seller transfers and settlement before taking action.",
   difference: "The refund records disagree. Compare each refund with the charge in Stripe.",
   changed: "The evidence changed during comparison. Reload the order and check again.",
 };

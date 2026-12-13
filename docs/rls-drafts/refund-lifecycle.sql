@@ -262,6 +262,8 @@ BEGIN
      '8c82285285d39d7634c95ca77c5f4ed2deaadc16c7217723b34939ba4d49a747','claim'),
     ('public.grainline_order_staff_mark_reviewed(text,text)',
      'c6177aab5cdb875a9cd8d1caea6dd0d172ae2c714fe9c03ec7b555a4f180caf0','staff'),
+    ('public.grainline_notification_create_core(text,text,public."NotificationType",text,text,text)',
+     'aab9c19101c3d4a258a82a6f0182155f5b03bc1782fd6faf63e86c2866b99bbe','notice'),
     ('public.grainline_order_seller_list_group(text)',
      '73495ea252a0336f924d12eec4a811544118bd8c4b9feb82f01c428be9e57c56','group')
   ) AS sources(signature, fingerprint, kind)
@@ -282,6 +284,34 @@ BEGIN
         RAISE EXCEPTION 'Unexpected staff review grants';
       END IF;
       CONTINUE;
+    ELSIF spec.kind='notice' THEN
+      -- The core derives persistent copy itself. Neither the caller's text
+      -- nor the immutable payment metadata is the current refund outcome.
+      IF EXISTS (SELECT FROM aclexplode(coalesce(before_row.proacl,acldefault('f',before_row.proowner))) a
+          WHERE a.grantee <> before_row.proowner) THEN
+        RAISE EXCEPTION 'Unexpected notification core grants';
+      END IF;
+      definition := replace(definition, 'Full refund issued', 'Full refund approved');
+      definition := replace(definition, 'Partial refund issued', 'Partial refund approved');
+      definition := replace(definition, 'A full refund has been issued to your original payment method.',
+        'Grainline approved a full refund. Check your order for the payment status.');
+      definition := replace(definition, 'A partial refund has been issued to your original payment method.',
+        'Grainline approved a partial refund. Check your order for the payment status.');
+      definition := replace(definition, 'A partial refund of ', 'Grainline approved a partial refund of ');
+      definition := replace(definition, ' has been issued to your original payment method.',
+        '. Check your order for the payment status.');
+      definition := replace(definition, $title$THEN 'Refund from maker'$title$,
+        $title$THEN CASE WHEN source_payment.status = 'succeeded' THEN 'Refund from maker' ELSE 'Refund submitted' END$title$);
+      definition := replace(definition, $title$THEN 'Payment refunded'$title$,
+        $title$THEN CASE WHEN source_payment.status = 'succeeded' THEN 'Payment refunded' ELSE 'Refund submitted' END$title$);
+      definition := replace(definition, $body$THEN pg_catalog.left(source_payment.metadata ->> 'notificationBody', 1000)$body$,
+        $body$THEN CASE WHEN source_payment.status = 'succeeded'
+            THEN pg_catalog.left(source_payment.metadata ->> 'notificationBody', 1000)
+            ELSE 'Your refund is awaiting confirmation. Check your order for updates.' END$body$);
+      definition := replace(definition, $body$THEN 'This payment was refunded because the checkout was no longer eligible to complete.'$body$,
+        $body$THEN CASE WHEN source_payment.status = 'succeeded'
+            THEN 'This payment was refunded because the checkout was no longer eligible to complete.'
+            ELSE 'We could not complete this order. Your full refund is awaiting confirmation.' END$body$);
     ELSIF spec.kind='preflight' THEN
       -- After ownership and the row lock, before any legacy lock cleanup.
       definition := replace(definition,'  -- This is the exact predecessor cleanup',
