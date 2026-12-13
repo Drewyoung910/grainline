@@ -8,6 +8,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import GiftNoteSection from "@/components/GiftNoteSection";
+import CheckoutAddressSummary from "@/components/CheckoutAddressSummary";
 import ShippingAddressForm from "@/components/ShippingAddressForm";
 import ShippingRateSelector from "@/components/ShippingRateSelector";
 import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
@@ -2235,14 +2236,7 @@ function CartPage() {
         <>
           {/* Address summary */}
           <div className="flex items-center justify-between gap-4 mb-6 p-3 rounded-md bg-[#EFEAE0]">
-            <p className="text-sm text-neutral-600">
-              <span className="font-medium text-neutral-900">
-                Delivering to:
-              </span>{" "}
-              {shippingAddress.name}, {shippingAddress.line1},{" "}
-              {shippingAddress.city}, {shippingAddress.state}{" "}
-              {shippingAddress.postalCode}
-            </p>
+            <CheckoutAddressSummary address={shippingAddress} />
             <button
               type="button"
               disabled={creatingSession}
@@ -2396,17 +2390,11 @@ function CartPage() {
 
       {step === "payment" && clientSecrets.length > 0 && (
         <>
-          {/* Address summary */}
-          <div className="flex items-center justify-between gap-4 mb-6 p-3 rounded-md bg-[#EFEAE0]">
-            <p className="text-sm text-neutral-600">
-              <span className="font-medium text-neutral-900">
-                Delivering to:
-              </span>{" "}
-              {shippingAddress?.name}, {shippingAddress?.line1},{" "}
-              {shippingAddress?.city}, {shippingAddress?.state}{" "}
-              {shippingAddress?.postalCode}
-            </p>
-          </div>
+          {shippingAddress && (
+            <div className="mb-6 p-3 rounded-md bg-[#EFEAE0]">
+              <CheckoutAddressSummary address={shippingAddress} />
+            </div>
+          )}
 
           {currentPaymentIndex < clientSecrets.length ? (
             <EmbeddedCheckoutPanel

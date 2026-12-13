@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+import CheckoutAddressSummary from "@/components/CheckoutAddressSummary";
 import ShippingAddressForm from "./ShippingAddressForm";
 import ShippingRateSelector from "./ShippingRateSelector";
 import GiftNoteSection from "./GiftNoteSection";
@@ -575,14 +576,8 @@ export default function BuyNowCheckoutModal({
           {/* Step 2: Shipping */}
           {!resumingSession && !rollingBackSession && step === "shipping" && shippingAddress && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between p-3 rounded-md bg-white border border-neutral-200 text-sm">
-                <span className="text-neutral-600 truncate mr-3 text-xs">
-                  <span className="font-medium text-neutral-900">
-                    Delivering to:
-                  </span>{" "}
-                  {shippingAddress.line1}, {shippingAddress.city},{" "}
-                  {shippingAddress.state} {shippingAddress.postalCode}
-                </span>
+              <div className="flex items-center justify-between gap-3 p-3 rounded-md bg-white border border-neutral-200 text-sm">
+                <CheckoutAddressSummary address={shippingAddress} />
                 <button
                   onClick={handleReturnToAddress}
                   disabled={creatingSession}

@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+
+const Summary = loadWithStubs("src/components/CheckoutAddressSummary.tsx").default;
+const address = {
+  name: "A & B", line1: "123 Main St", city: "Austin",
+  state: "TX", postalCode: "78701", phone: "555-0100",
+};
+
+function render(fields) {
+  return renderToStaticMarkup(createElement(Summary, { address: { ...address, ...fields } }));
+}
+
+test("delivery preview shows the recipient and unit as text and leaves the phone out", () => {
+  const html = render({ line2: " Suite <5> " });
+  assert.match(html, /A &amp; B, 123 Main St, Suite &lt;5&gt;, Austin, TX 78701/);
+  assert.doesNotMatch(html, /555-0100|truncate|line-clamp/);
+});
+
+test("a blank or absent unit including a resumed checkout renders without extra punctuation", () => {
+  for (const fields of [{}, { line2: "" }, { line2: "   " }, { line2: null }]) {
+    assert.match(render(fields), /123 Main St, Austin, TX 78701/);
+  }
+});
+
+test("cart shipping, cart payment and Buy Now shipping use the same address preview", () => {
+  for (const file of ["src/app/cart/page.tsx", "src/components/BuyNowCheckoutModal.tsx"]) {
+    const source = readFileSync(file, "utf8");
+    assert.match(source, /<CheckoutAddressSummary address=\{shippingAddress\}/);
+    assert.doesNotMatch(source, /Delivering to:/);
+    if (file.includes("/cart/")) {
+      for (const step of ["shipping", "payment"]) {
+        const start = source.lastIndexOf(`step === "${step}"`);
+        assert.ok(start >= 0);
+        assert.match(source.slice(start, start + 700), /<CheckoutAddressSummary|\{addressSummary\}/);
+      }
+    }
+  }
+});
