@@ -23,6 +23,8 @@ function fixture(t) {
       week_start: new Date(start).toISOString().slice(0, 10),
       shops_started: 25,
       setup_now: i === 2 ? { payment: 10 } : null,
+      reservation_outcomes: null,
+      shipping_bands: null,
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
     };
@@ -168,6 +170,50 @@ test("show only disclosed setup groups and keep the week and current state disti
   const suppressed = await render({ read });
   assert.doesNotMatch(suppressed.html, /Shipping configured|Pickup only|<details/);
   assert.match(suppressed.html, /Withheld/);
+});
+
+test("checkout reads reject sparse, unrecognized or out-of-window cells", async (t) => {
+  const { read, rows } = fixture(t);
+  for (const [index, change] of [
+    [0, { shipping_bands: {} }], [0, { shipping_bands: [] }],
+    [0, { shipping_bands: { pickup: 9 } }], [0, { shipping_bands: { free: "12" } }],
+    [0, { shipping_bands: { low: 10, buyer: 11 } }],
+    [0, { shipping_bands: { high: Number.MAX_SAFE_INTEGER + 1 } }],
+    [0, { reservation_outcomes: { released: 9 } }],
+    [0, { reservation_outcomes: { recorded: 10.5 } }],
+    [1, { reservation_outcomes: { session_id: 11 } }],
+    [2, { reservation_outcomes: { recorded: 15 } }],
+    [0, { reservation_outcomes: { unknown: 12 }, shipping_bands: { low: 10 } }],
+  ]) {
+    const previous = rows[index];
+    rows[index] = { ...previous, ...change };
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+    rows[index] = previous;
+  }
+});
+
+test("authorized checkout report shows separate reservation and paid-order windows without a false funnel", async (t) => {
+  const { rows, read } = fixture(t);
+  rows[0].reservation_outcomes = { recorded: 37, released: 18, open: 10 };
+  rows[1].reservation_outcomes = { recorded: 14 };
+  rows[0].shipping_bands = { pickup: 20, free: 22, low: 11, medium: 18, high: 13 };
+  rows[11].shipping_bands = { high: 12 };
+  const { html } = await render({ read });
+  for (const part of ["Checkout reservations", "Paid order recorded", ">37<", "Released", "Still open",
+      "Shipping on paid orders", "Pickup", "No shipping charge", "Under 10%", "10% to under 25%",
+      "25% or more", "Nov 30", "Sep 14", "Dec 6", "Nov 23", "item subtotal"]) {
+    assert.ok(html.includes(part), part);
+  }
+  assert.match(html, /Earlier payment weeks/);
+  assert.match(html, /<span class="sr-only">Withheld<\/span>/);
+  assert.doesNotMatch(html, /abandonment rate|conversion rate|buyerId|session_id|shipping_bands|reservation_outcomes/);
+  rows[0].shipping_bands = null;
+  rows[11].shipping_bands = null;
+  const masked = await render({ read });
+  assert.match(masked.html, /Shipping counts withheld/);
+  assert.doesNotMatch(masked.html, /No shipping charge|25% or more|Earlier payment weeks/);
+  const disabled = await render({ read: async () => ({ state: "disabled" }) });
+  assert.doesNotMatch(disabled.html, /Checkout reservations|Shipping on paid orders/);
 });
 
 test("a missing staff connection and a failed totals read never fabricate zeros or show private errors", async () => {

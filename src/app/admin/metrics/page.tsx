@@ -64,12 +64,15 @@ const setupLabels = {
   shipping: "Shipping configured",
 } as const;
 
-function NewShops({ data }: { data: Awaited<ReturnType<typeof readShopCohorts>> }) {
+type WeeklyData = Awaited<ReturnType<typeof readShopCohorts>>;
+type Week = Extract<WeeklyData, { state: "available" }>["rows"][number];
+
+function NewShops({ data }: { data: WeeklyData }) {
   if (data.state === "disabled") return null;
   return (
     <section aria-labelledby="shops">
       <h2 id="shops" className="font-display text-2xl">New shops and first sales</h2>
-      {data.state === "unavailable" ? <p role="status">Shop trends are temporarily unavailable.</p> : (
+      {data.state === "unavailable" ? <p role="status">Shop trends are temporarily unavailable. Checkout and shipping counts are also unavailable.</p> : (
         <>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
             Each week starts Monday at midnight UTC. Starts count shop profiles still on file,
@@ -140,6 +143,95 @@ function NewShops({ data }: { data: Awaited<ReturnType<typeof readShopCohorts>> 
   );
 }
 
+const outcomeLabels = {
+  recorded: "Paid order recorded",
+  released: "Released",
+  open: "Still open",
+} as const;
+
+const shippingLabels = {
+  pickup: "Pickup",
+  free: "No shipping charge",
+  low: "Under 10%",
+  medium: "10% to under 25%",
+  high: "25% or more",
+} as const;
+
+function WeeklyCounts<Key extends string>({ rows, labels, select, empty }: {
+  rows: Week[];
+  labels: Record<Key, string>;
+  select: (week: Week) => Partial<Record<Key, number>> | null;
+  empty: string;
+}) {
+  if (!rows.some(select)) return <p className="mt-3 text-sm">{empty}</p>;
+  function renderWeek(week: Week) {
+    const counts = select(week);
+    const start = Date.parse(week.week_start);
+    return (
+      <div key={week.week_start} className="py-4 text-sm lg:grid lg:grid-cols-[11rem_1fr] lg:gap-4">
+        <h4 className="font-medium">{date.formatRange(start, start + 6 * 86400000)}</h4>
+        {counts === null ? <p className="text-neutral-600">Withheld</p> : (
+          <dl className="mt-2 grid gap-x-8 gap-y-2 sm:grid-cols-2 lg:mt-0">
+            {(Object.keys(labels) as Key[]).map((key) => {
+              const n = counts[key];
+              return (
+                <div key={key} className="flex items-baseline justify-between gap-2">
+                  <dt>{labels[key]}</dt>
+                  <dd className="font-semibold tabular-nums">
+                    {n === undefined ? <><span aria-hidden="true">—</span><span className="sr-only">Withheld</span></>
+                      : number.format(n)}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        )}
+      </div>
+    );
+  }
+  const recent = rows.slice(0, 2);
+  const earlier = rows.slice(2);
+  return (
+    <div className="mt-3 divide-y divide-neutral-200 rounded-2xl bg-white px-4">
+      {recent.map(renderWeek)}
+      {earlier.some(select) && (
+        <details open={!recent.some(select)}>
+          <summary className="cursor-pointer py-3 text-sm font-medium">Earlier payment weeks</summary>
+          <div className="divide-y divide-neutral-200">{earlier.map(renderWeek)}</div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function Checkout({ rows }: { rows: Week[] }) {
+  return (
+    <section aria-labelledby="checkout">
+      <h2 id="checkout" className="font-display text-2xl">Checkout and shipping</h2>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        Each count needs at least 10 distinct buyers and 10 distinct shops in that UTC week.
+        A dash means the count is withheld, which can include zero. A cart can count once per shop.
+      </p>
+      <h3 className="mt-6 text-lg font-semibold">Checkout reservations</h3>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        Current status of reservations started in the last two complete weeks. A new attempt can
+        create another reservation. Released can include a timeout or a technical failure. Still open
+        includes attempts awaiting confirmation. Neither tells us why a shopper left.
+      </p>
+      <WeeklyCounts rows={rows.slice(0, 2)} labels={outcomeLabels}
+        select={(week) => week.reservation_outcomes} empty="Reservation counts withheld." />
+      <h3 className="mt-6 text-lg font-semibold">Shipping on paid orders</h3>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        Orders by shipping cost as a share of the item subtotal before tax and gift wrap, by payment week.
+        Counts include later refunds and exclude incomplete records. These are recorded USD orders.
+        We can’t tell how many people saw a quote and decided against buying.
+      </p>
+      <WeeklyCounts rows={rows} labels={shippingLabels}
+        select={(week) => week.shipping_bands} empty="Shipping counts withheld." />
+    </section>
+  );
+}
+
 export default async function AdminMetricsPage() {
   const staff = await requireAdminPageAccess("ADMIN");
   if (!staff) return <AdminPinGate />;
@@ -164,6 +256,7 @@ export default async function AdminMetricsPage() {
       </section>
       <Snapshot stats={stats} />
       <NewShops data={cohorts} />
+      {cohorts.state === "available" && <Checkout rows={cohorts.rows} />}
     </div>
   );
 }

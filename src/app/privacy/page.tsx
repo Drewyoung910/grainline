@@ -110,6 +110,8 @@ export default function PrivacyPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">2.3 Transaction Information</h3>
           <p>
+            When you start checkout, we may temporarily reserve items and record the buyer, shop,
+            items, checkout session and reservation status, even if you don’t complete the purchase.
             When you make or receive a purchase, we collect information about the transaction including
             item details, amounts, shipping address, optional shipping phone number, gift note, and order status. Payment card data is processed
             directly by Stripe and is not stored by Grainline. We do store Stripe transaction
@@ -290,12 +292,13 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Marketplace reporting.</strong> Our administrators can review totals
-              from existing account, shop, listing and order records to understand shop setup
-              and how often new shops make a sale. For example, we may check whether a shop
-              has connected payments, has available items and has entered the information
-              needed for shipping or pickup. The shop setup report shows group counts and
-              excludes names, addresses and payment identifiers. This reporting works
-              independently of optional page counts.
+              from account, shop, listing, checkout and order records to understand how shops
+              get started, how often they make a sale and what buyers pay for shipping. We
+              check payment and delivery setup, item availability and whether a reservation
+              led to a recorded order. We use account and shop identifiers to limit reporting
+              on small groups. The weekly reports show counts without names, addresses,
+              account identifiers or payment references. These reports work independently
+              of optional page counts.
             </li>
             <li>
               <strong>Personalization.</strong> To personalize your experience, including showing
@@ -632,6 +635,12 @@ export default function PrivacyPage() {
               deletion, active application personal data is anonymized immediately where the automated
               deletion workflow can process it, except where retention is legally required or manual
               support follow-up is needed to complete an interrupted deletion.
+            </li>
+            <li>
+              <strong>Checkout reservations.</strong> Completed and released reservations
+              become eligible for cleanup 30 days after their last update. Open reservations
+              may be kept longer while we confirm payment or restore inventory. Weekly
+              reporting uses the existing records without keeping a separate checkout history.
             </li>
             <li>
               <strong>Transaction records.</strong> Order and payment records are retained for a

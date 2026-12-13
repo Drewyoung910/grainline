@@ -4,7 +4,12 @@ import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 const setupGroups = ["inactive", "payment", "listing", "inventory", "delivery", "pickup", "shipping"] as const;
 type SetupCounts = Partial<Record<typeof setupGroups[number], number>>;
 
+const reservationGroups = ["recorded", "released", "open"] as const;
+const shippingGroups = ["pickup", "free", "low", "medium", "high"] as const;
+
 type Cohort = {
+  reservation_outcomes: Partial<Record<typeof reservationGroups[number], number>> | null;
+  shipping_bands: Partial<Record<typeof shippingGroups[number], number>> | null;
   setup_now: SetupCounts | null;
   week_start: string;
   shops_started: number | null;
@@ -32,6 +37,15 @@ function validSetup(groups: SetupCounts | null, starts: number | null) {
   return starts - visible >= 10;
 }
 
+// These series have separate observation windows and no published totals.
+// Only SQL sees the underlying buyer and shop keys used for suppression.
+function validCells(value: unknown, allowed: readonly string[]) {
+  if (value === null) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return entries.length > 0 && entries.every(([key, n]) => allowed.includes(key) && count(n));
+}
+
 function valid(rows: Cohort[], now: number) {
   const today = new Date(now);
   const monday = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())
@@ -39,12 +53,15 @@ function valid(rows: Cohort[], now: number) {
   if (!Array.isArray(rows) || rows.length !== 12) return false;
   return rows.every((row, index) => {
     const start = monday - (index + 1) * 7 * day;
-    if (!row || Object.keys(row).length !== 5 ||
+    if (!row || Object.keys(row).length !== 7 ||
         row.week_start !== new Date(start).toISOString().slice(0, 10) ||
         row.mature !== (start + 37 * day <= now)) return false;
     const { shops_started: total, paid_in_30_days: paid } = row;
     if (total !== null && !count(total)) return false;
-    if (!validSetup(row.setup_now, total)) return false;
+    if (!validSetup(row.setup_now, total) ||
+        !validCells(row.reservation_outcomes, reservationGroups) ||
+        !validCells(row.shipping_bands, shippingGroups) ||
+        (index >= 2 && row.reservation_outcomes !== null)) return false;
     return paid === null || (row.mature && count(total) && count(paid) && total - paid >= 10);
   });
 }
@@ -57,7 +74,8 @@ export async function readShopCohorts(actorId: string) {
     const rows = await getOrderStaffReadClient().$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_catalog.set_config('statement_timeout', '2000', true)`;
       return tx.$queryRaw<Cohort[]>`
-        SELECT week_start, shops_started, paid_in_30_days, mature, setup_now
+        SELECT week_start, shops_started, paid_in_30_days, mature, setup_now,
+               reservation_outcomes, shipping_bands
         FROM public.grainline_staff_marketplace_summary(${actorId}::text)
         ORDER BY week_start DESC
       `;

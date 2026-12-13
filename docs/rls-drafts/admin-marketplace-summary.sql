@@ -5,7 +5,8 @@ SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '5s';
 
 CREATE FUNCTION public.grainline_staff_marketplace_summary(p_actor_id text)
-RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, mature boolean, setup_now jsonb)
+RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, mature boolean,
+               setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb)
 LANGUAGE plpgsql STABLE PARALLEL UNSAFE SECURITY DEFINER
 SET search_path = pg_catalog
 -- The cost of compilation can dominate the fixed, occasional staff read.
@@ -127,14 +128,76 @@ BEGIN
              WHERE n >= 10 AND (rank > 1 OR withheld >= 10)
            ) AS breakdown
     FROM ranked GROUP BY started
+  ), reservations AS (
+    -- Retention prunes terminal rows after 30 days. Two whole weeks remain
+    -- inside that window even when the current week is nearly over.
+    SELECT pg_catalog.date_trunc('week', r."createdAt") AS started,
+           r."buyerId" AS buyer, r."sellerId" AS shop,
+           CASE
+             WHEN r.status = 'COMPLETED' AND r."stripeSessionId" ~ '[^[:space:]]'
+               AND o."paidAt" < cutoff AND o."buyerDataPurgedAt" IS NULL
+               AND o."buyerId" = r."buyerId" AND o."sellerProfileId" = r."sellerId"
+               THEN 'recorded'
+             WHEN o.id IS NULL AND r.status = 'RESTORED' THEN 'released'
+             WHEN o.id IS NULL AND r.status IN ('RESERVED','SESSION_CREATED') THEN 'open'
+           END AS bucket
+    FROM public."CheckoutStockReservation" r
+    LEFT JOIN public."Order" o ON o."stripeSessionId" = r."stripeSessionId"
+    WHERE r."createdAt" >= this_monday - interval '14 days' AND r."createdAt" < this_monday
+  ), shipping AS (
+    -- Payment week is independent of reservation week. Use integer cents
+    -- and widen before multiplication, including on legacy high-value rows.
+    SELECT pg_catalog.date_trunc('week', o."paidAt") AS started,
+           o."buyerId" AS buyer, o."sellerProfileId" AS shop,
+           CASE
+             WHEN o."fulfillmentMethod" = 'PICKUP' AND o."shippingAmountCents" = 0 THEN 'pickup'
+             WHEN o."fulfillmentMethod" IS DISTINCT FROM 'SHIPPING' THEN NULL
+             WHEN o."shippingAmountCents" = 0 THEN 'free'
+             WHEN o."shippingAmountCents"::bigint * 10 < o."itemsSubtotalCents" THEN 'low'
+             WHEN o."shippingAmountCents"::bigint * 4 < o."itemsSubtotalCents" THEN 'medium'
+             ELSE 'high'
+           END AS bucket
+    FROM public."Order" o
+    WHERE o."paidAt" >= this_monday - interval '84 days' AND o."paidAt" < this_monday
+      AND o."buyerDataPurgedAt" IS NULL
+      AND o."stripeSessionId" ~ '[^[:space:]]' AND pg_catalog.lower(o.currency) = 'usd'
+      AND o."itemsSubtotalCents" > 0 AND o."shippingAmountCents" >= 0 AND o."taxAmountCents" >= 0
+      AND (NOT o."giftWrapping" OR o."giftWrappingPriceCents" IS NOT NULL)
+      AND (o."giftWrapping" OR COALESCE(o."giftWrappingPriceCents",0) = 0)
+      AND COALESCE(o."giftWrappingPriceCents",0) >= 0
+      AND o."chargedTotalCents" = o."itemsSubtotalCents"::bigint + o."shippingAmountCents"
+            + o."taxAmountCents" + COALESCE(o."giftWrappingPriceCents",0)
+  ), cells AS (
+    -- No marginal totals. A busy shop or repeat buyer cannot satisfy
+    -- either minimum alone. Skip rows detached during account cleanup.
+    SELECT started, series, bucket, pg_catalog.count(*) AS n
+    FROM (
+      SELECT 'reservation' AS series, * FROM reservations
+      UNION ALL
+      SELECT 'delivery', * FROM shipping
+    ) events
+    -- Account deletion can leave foreign keys on retained business records.
+    JOIN public."User" b ON b.id = events.buyer AND b."deletedAt" IS NULL
+    JOIN public."SellerProfile" s ON s.id = events.shop
+    JOIN public."User" maker ON maker.id = s."userId" AND maker."deletedAt" IS NULL
+    WHERE bucket IS NOT NULL AND buyer ~ '[^[:space:]]' AND shop ~ '[^[:space:]]'
+    GROUP BY started, series, bucket
+    HAVING pg_catalog.count(DISTINCT buyer) >= 10 AND pg_catalog.count(DISTINCT shop) >= 10
+  ), checkout AS (
+    SELECT started,
+           pg_catalog.jsonb_object_agg(bucket, n) FILTER (WHERE series = 'reservation') AS outcomes,
+           pg_catalog.jsonb_object_agg(bucket, n) FILTER (WHERE series = 'delivery') AS bands
+    FROM cells GROUP BY started
   )
   SELECT pg_catalog.to_char(w.start_at, 'YYYY-MM-DD'),
          CASE WHEN c.starts >= 10 THEN c.starts::integer END,
          CASE WHEN w.start_at + interval '37 days' <= cutoff
                    AND c.paid >= 10 AND c.starts - c.paid >= 10 THEN c.paid::integer END,
          w.start_at + interval '37 days' <= cutoff,
-         c.breakdown
-    FROM weeks AS w LEFT JOIN cohorts AS c ON c.started = w.start_at
+         c.breakdown, ch.outcomes, ch.bands
+    FROM weeks AS w
+    LEFT JOIN cohorts AS c ON c.started = w.start_at
+    LEFT JOIN checkout AS ch ON ch.started = w.start_at
    ORDER BY w.start_at DESC;
 END;
 $summary$;

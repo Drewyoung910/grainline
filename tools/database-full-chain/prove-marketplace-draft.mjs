@@ -110,6 +110,8 @@ try {
   assert.deepEqual(at(9), [true,null,null]);
   assert.deepEqual(at(12), [true,23,12]);
   assert.ok(rows.every((row) => row.setup_now === null), "A single setup group stays private");
+  // One repeat buyer across many sellers must not disclose a delivery cell.
+  assert.ok(rows.every((row) => row.shipping_bands === null && row.reservation_outcomes === null));
   // A second, mature week with no orders. Keep it independent of the sale sample.
   await owner.query(`
     BEGIN;
@@ -230,6 +232,71 @@ try {
   await verifyShift(`UPDATE public."Listing" SET "listingType"='MADE_TO_ORDER', "stockQuantity"=0
     WHERE id='setup_51'`, "shipping");
 
+  // Separate orders per shop, even when two sessions share a cart group.
+  // Keep the existing shop starts, maturity and first-sale checks independent.
+  await owner.query(`
+    BEGIN;
+    SET LOCAL TIME ZONE 'UTC';
+    CREATE TEMP TABLE checkout_sample AS
+      SELECT 'journey_'||kind||'_'||i AS k, kind, n, i, shipping,
+        CASE WHEN n >= 10 THEN 'mx_13_'||(1 + (i - 1) % sellers)
+             ELSE 'setup_'||(51 + (i - 1) % sellers) END AS shop,
+        'mx_'||((i - 1) % buyers + 1)||'_buyer' AS buyer,
+        date_trunc('week',now() AT TIME ZONE 'UTC') - n * interval '7 days' + interval '5 hours' AS started
+      FROM (VALUES
+        ('pickup',1,10,10,10,0), ('free',1,11,10,10,0),
+        ('low',1,12,10,10,999), ('medium',1,13,10,10,1000), ('high',1,14,10,10,2500),
+        ('invalid',1,10,10,10,1000), ('bad_total',1,10,10,10,3000), ('missing',1,10,10,10,1000),
+        ('open',2,12,10,10,0), ('released',2,10,10,10,0),
+        ('thin_sellers',2,40,9,10,600), ('thin_buyers',2,40,10,9,3000),
+        ('older',3,10,10,10,2499), ('last',12,10,10,10,800),
+        ('this_week',0,10,10,10,1000), ('expired',13,10,10,10,1000)
+      ) v(kind,n,size,sellers,buyers,shipping) CROSS JOIN LATERAL generate_series(1,size) i;
+    INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+      SELECT DISTINCT buyer,buyer,buyer||'@example.test','Buyer','USER'::public."Role",false,
+        now()-interval '100 days',now() FROM checkout_sample;
+    INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt","stripeSessionId",
+      currency,"chargedTotalCents","itemsSubtotalCents","shippingAmountCents","taxAmountCents",
+      "giftWrapping","giftWrappingPriceCents","fulfillmentMethod","fulfillmentStatus")
+      SELECT k,buyer,shop,started + interval '1 hour',started + interval '15 minutes','cs_'||k,
+        'usd',CASE WHEN kind='invalid' THEN NULL WHEN kind='bad_total' THEN 12001+shipping ELSE 12000+shipping END,10000,shipping,1500,
+        true,500,(CASE WHEN kind='pickup' THEN 'PICKUP' ELSE 'SHIPPING' END)::public."FulfillmentMethod",'PENDING'
+      FROM checkout_sample WHERE kind NOT IN ('released','open','missing');
+    INSERT INTO public."OrderItem" (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
+      SELECT k,k,shop,shop,1,10000,started FROM checkout_sample WHERE kind NOT IN ('released','open','missing');
+    INSERT INTO public."CheckoutStockReservation" (id,"checkoutLockKey","payloadHash","buyerId",
+      "sellerId","stripeSessionId","checkoutGroupId",status,"expiresAt","createdAt","updatedAt",
+      "restoredAt","restoreReason")
+      -- A bad total also has the wrong reservation owner. Neither measure should count it.
+      SELECT k,'test:'||k,repeat('9',32),buyer,CASE WHEN kind='bad_total' THEN 'setup_70' ELSE shop END,
+        CASE WHEN kind='open' AND i<=6 THEN NULL ELSE 'cs_'||k END,
+        'group_'||buyer,
+        CASE WHEN kind='open' THEN CASE WHEN i<=6 THEN 'RESERVED' ELSE 'SESSION_CREATED' END
+          WHEN kind='released' THEN 'RESTORED' ELSE 'COMPLETED' END,
+        started + interval '31 minutes',started,started + interval '1 hour',
+        CASE WHEN kind='released' THEN started + interval '31 minutes' END,
+        CASE WHEN kind='released' THEN 'synthetic' END
+      FROM checkout_sample WHERE kind NOT IN ('thin_sellers','invalid');
+    COMMIT;`);
+  const report = async () => (await staff.query(sql, ["mx_admin"])).rows;
+  const purchases = await report();
+  assert.deepEqual(purchases[0].reservation_outcomes, { recorded: 60 });
+  assert.deepEqual(purchases[1].reservation_outcomes, { released: 10, open: 12 });
+  assert.ok(purchases.slice(2).every((row) => row.reservation_outcomes === null));
+  // The first fixture also has 22 paid shipments at 20% by one buyer.
+  assert.deepEqual(purchases[0].shipping_bands, { pickup: 10, free: 11, low: 12, medium: 35, high: 14 });
+  assert.equal(purchases[1].shipping_bands, null);
+  // Two sales exactly 30 days after week-seven shops opened are excluded
+  // from their first-sale window but count in the week they were paid.
+  assert.deepEqual(purchases[2].shipping_bands, { medium: 12 });
+  assert.deepEqual(purchases[11].shipping_bands, { low: 10 });
+  assert.equal(JSON.stringify(purchases).includes("journey_"), false);
+  // Removing a contributor must also withdraw the previously visible count.
+  await owner.query(`UPDATE public."CheckoutStockReservation"
+    SET "buyerId"=NULL, "sellerId"=NULL, "payloadHash"='deleted', "checkoutLockKey"='deleted:'||id
+    WHERE id='journey_released_1'`);
+  assert.deepEqual((await report())[1].reservation_outcomes, { open: 12 });
+
   process.env.ADMIN_MARKETPLACE_COHORT_ENABLED = "true";
   const { readShopCohorts } = loadWithStubs("src/lib/adminMarketplaceSummary.ts", {
     "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => client },
@@ -267,6 +334,14 @@ try {
          FROM scale_sample CROSS JOIN generate_series(1,4) attempt WHERE (n/6)%2=0;
       INSERT INTO public."OrderItem" (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
         SELECT o.id,o.id,s.k||'_1',s.k,1,1000,s.started FROM scale_sample s JOIN public."Order" o ON o."sellerProfileId"=s.k;
+      INSERT INTO public."CheckoutStockReservation" (id,"checkoutLockKey","payloadHash","buyerId",
+        "sellerId",status,"expiresAt","createdAt","updatedAt","restoredAt","restoreReason")
+        SELECT 'load_'||k||'_'||i,'test:'||k||'_'||i,repeat('7',32),'mx_'||(1+n%10)||'_buyer',
+          k,'RESTORED',at_time+interval '31 minutes',at_time,at_time+interval '32 minutes',
+          at_time+interval '32 minutes','synthetic'
+          FROM scale_sample CROSS JOIN generate_series(1,2) AS i
+          CROSS JOIN LATERAL (SELECT date_trunc('week',now() AT TIME ZONE 'UTC') - i * interval '7 days' AS at_time) t;
+      ANALYZE public."CheckoutStockReservation";
       ANALYZE public."Listing"; ANALYZE public."Order"; ANALYZE public."SellerProfilePrivate";
       ANALYZE public."SellerProfile"; ANALYZE public."User";
       COMMIT;
@@ -281,10 +356,29 @@ try {
       assert.deepEqual(scaled.rows, reference);
       assert.equal(scaled.rows[9].shops_started, 580);
       assert.equal(scaled.rows[9].paid_in_30_days, 250);
+      assert.equal(scaled.rows[0].reservation_outcomes.released, 3000);
+      assert.equal(scaled.rows[1].reservation_outcomes.released, 3009);
     }
     const results = await Promise.all(Array.from({ length: 4 }, () => readShopCohorts("mx_admin")));
     for (const result of results) assert.deepEqual(result, { state: "available", rows: reference });
     console.log("Four concurrent reads matched");
+  }
+  // Scrubbing an order keeps its foreign keys. The scrubbed pickup takes
+  // this group below the disclosure threshold even while the account exists.
+  await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now()
+    WHERE id='journey_pickup_4'`);
+  const scrubbed = (await report())[0];
+  assert.equal(scrubbed.shipping_bands.pickup, undefined);
+  assert.equal(scrubbed.reservation_outcomes.recorded, 59);
+  // Soft deletion can precede reservation cleanup. Check each side
+  // independently, without nulling any of the stored participant IDs.
+  for (const actor of ["mx_2_buyer", "setup_52"]) {
+    await owner.query(`UPDATE public."User" SET "deletedAt"=now() WHERE id=$1`, [actor]);
+    const left = await report();
+    assert.equal(left[0].shipping_bands.free, undefined);
+    assert.equal(left[0].reservation_outcomes?.recorded, undefined);
+    assert.equal(left[1].reservation_outcomes?.open, undefined);
+    await owner.query(`UPDATE public."User" SET "deletedAt"=NULL WHERE id=$1`, [actor]);
   }
   await owner.query(`UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_admin'`);
   assert.deepEqual(await readShopCohorts("mx_admin"), { state: "unavailable" });
