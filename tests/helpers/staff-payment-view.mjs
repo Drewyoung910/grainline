@@ -22,7 +22,13 @@ export async function staffPaymentView({ order, events = [], caseRecord = null, 
       readStaffOrderPage: () => guard({ totalCount: rows.length, safePage: 1, orders: rows }),
     },
     "@/lib/orderPaymentEventReadAuthority": { staffOrderPaymentTimeline: () => guard(events) },
-    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: () => guard(caseRecord) },
+    "@/lib/caseReadAuthority": {
+      getVisibleCaseByOrderId: () => guard(caseRecord), getVisibleCaseById: () => guard(caseRecord),
+    },
+    "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: () => guard({ messages: [], isHistoricalPage: false }) },
+    "@/components/CaseResolutionPanel": path.includes("/cases/") ? loadWithStubs("src/components/CaseResolutionPanel.tsx", {
+      "@/lib/money": money,
+    }) : undefined,
     "@/lib/money": money, "@/lib/orderTotals": totals, "@/lib/orderPaymentEventLabels": labels,
     "@/lib/refundRouteState": refunds, "@/lib/caseLabels": cases,
   }).default;

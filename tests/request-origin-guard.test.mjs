@@ -109,7 +109,8 @@ describe("request origin guard", () => {
       "readBoundedJson(req",
       "releaseCaseLegacyRefundLock({",
       "prepareCaseStaffResolution({",
-      "resolveCaseRefundProviderOutcome(me.id, prepared)",
+      "loadCaseStaffResolutionProviderRecovery({",
+      "resolveCaseRefundProviderOutcome(me.id, prepared, { existingOnly })",
     ]);
   });
 

@@ -299,6 +299,8 @@ A true reconciliation still needs a separately authorized provider inventory, ma
 
 ## Finance reporting hold
 
+A [Case refund amount conflict](analytics-review-20261212.md#december-13-case-refund-totals) can leave a recorded payment and an open case. Keep it in operational review. Count neither an inspection nor a resolution as an additional refund. No reported refund total can be inferred from the Case status alone.
+
 [Staff order evidence](analytics-review-20261212.md#december-13-staff-order-evidence) distinguishes a recorded checkout from a reconstructed total. The payment history can mix individual refund events, cumulative charge snapshots and internal records of the same money. Its timestamps show when Grainline recorded each entry. A late arrival can concern an earlier refund. Do not sum these entries, infer a remaining refundable balance or use them as a refund rate.
 
 Keep refund inspection records in restricted operations only. Exclude inspection identifiers, tokens and claim-linked hashes from reporting and telemetry. An inspection can identify a refund or block a retry. Neither outcome establishes settlement. Review retention and privacy handling before enabling the draft.

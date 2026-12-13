@@ -1358,6 +1358,12 @@ async function proveClaimRecovery(duringCreate) {
       });
       assert.equal((await record()).status, "PROVIDER_RECORDED");
       assert.equal((await record()).action, "replay");
+      // The delegated recovery finalizer must also withhold closure if the
+      // original payment disagrees, without destroying its provider receipt.
+      await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=13999 WHERE id=$1`, [id]);
+      await assert.rejects(cases.finalizeCaseStaffResolution("admin", discovered),
+        error => sqlErrors.getPrismaRawSqlState(error) === "G1303");
+      await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999 WHERE id=$1`, [id]);
       const finalized = await cases.finalizeCaseStaffResolution("admin", discovered);
       assert.equal(finalized.status, "FINALIZED");
       await proveCaseNotice(finalized, "Full");
@@ -1454,6 +1460,110 @@ async function proveClaimRecovery(duringCreate) {
   console.log("Buyer and maker Case threads show approval, preserving the original warning");
 }
 
+async function openAmountCase(id, charged, subtotal = 10000) {
+  await order(id);
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
+    "estimatedDeliveryDate"=now()-interval '1 day',"chargedTotalCents"=$2,"itemsSubtotalCents"=$3
+    WHERE id=$1`, [id, charged, subtotal]);
+  const [{ opened }] = await app.$queryRaw`SELECT public.grainline_case_open(
+    'buyer',${id},'DAMAGED','The piece arrived with a visible crack across the top.') AS opened`;
+  assert.equal(opened.action, "created");
+  return { actorUserId: "admin", caseId: opened.caseId, resolution: "REFUND_FULL",
+    partialRefundAmountCents: null, stockRestoreDecision: [] };
+}
+
+async function proveCaseAmounts(lifecycle, staffClient) {
+  const cases = loadWithStubs("src/lib/caseStaffResolutionAuthority.ts", {
+    "@/lib/db": { prisma: app }, "@prisma/client": { Prisma },
+  });
+  const prepare = cases.prepareCaseStaffResolution;
+  const old = await openAmountCase("casedrift", 13999);
+  const claim = await prepare(old);
+  assert.equal((await readStaffOrderDetail("admin", "casedrift", staffClient)).chargedTotalCents, 13999);
+  assert.equal(claim.refundAmountCents, 12999);
+
+  await owner.query(lifecycle);
+  const allowed = async input => (await app.$queryRaw`SELECT public.grainline_refund_create_allowed(
+    ${input.claimId},${input.idempotencyScope}) AS allowed`)[0].allowed;
+  assert.equal(await allowed(claim), false);
+  const replay = await prepare(old);
+  assert.equal(replay.action, "replay");
+  assert.equal(replay.claimId, claim.claimId);
+  // Run the real scan against an empty provider and then a matching receipt.
+  const found = await cases.loadCaseStaffResolutionProviderRecovery(old);
+  assert.equal(found.claimId, replay.claimId);
+  let creates = 0;
+  let visible = false;
+  const refund = { object: "refund", id: "re_drift", amount: 12999, status: "pending", currency: "usd",
+    created: Math.floor(Date.now() / 1000), payment_intent: claim.paymentIntentId, charge: "ch_casedrift",
+    transfer_reversal: null, source_transfer_reversal: null,
+    metadata: { grainline_refund_claim_id: claim.claimId, grainline_refund_claim_generation: "1",
+      grainline_refund_claim_source: "CASE", grainline_refund_idempotency_scope: claim.idempotencyScope,
+      grainline_refund_component: "platform" } };
+  const resolver = loadWithStubs("src/lib/caseRefundProviderReconciliation.ts", {
+    "node:crypto": crypto, "./refundProviderScan.ts": scan, "./marketplaceRefunds.ts": marketplace,
+    "./stripeRefundProviderErrors.ts": providerErrors, "@/lib/db": { prisma: app },
+    "@/lib/stripe": { stripe: { refunds: {
+      list: async () => ({ data: visible ? [refund] : [], has_more: false }), retrieve: async () => refund,
+    } } },
+  });
+  const check = input => resolver.resolveCaseRefundProviderOutcome("admin", input, {
+    existingOnly: true, createRefund: () => { creates++; throw Error("unexpected create"); },
+  });
+  assert.equal(await check(found), null);
+  visible = true;
+  const { providerResult } = await check(found);
+  assert.equal(creates, 0);
+  await cases.recordCaseStaffResolutionProvider("admin", found, {
+    ...providerResult, ...providerResult.accountingEvidence,
+  });
+  const finish = () => cases.finalizeCaseStaffResolution("admin", found);
+  await assert.rejects(finish(), error => sqlErrors.getPrismaRawSqlState(error) === "G1303");
+  const { rows: heldCase } = await owner.query(`SELECT c."resolvedAt",c.resolution,
+    EXISTS(SELECT FROM public."CaseMessage" WHERE id='case_resolution_message_'||$2) AS announced
+    FROM public."Case" c WHERE c.id=$1`, [old.caseId, found.claimId]);
+  assert.deepEqual(heldCase, [{ resolvedAt: null, resolution: null, announced: false }]);
+  const recorded = await cases.loadCaseStaffResolutionProviderRecovery(old);
+  assert.equal(recorded.status, "PROVIDER_RECORDED");
+  assert.equal(recorded.claimId, found.claimId);
+  const detail = await readStaffOrderDetail("admin", "casedrift", staffClient);
+  assert.equal(detail.sellerRefundId, refund.id);
+  assert.equal(detail.sellerRefundAmountCents, 12999);
+  // Only the fixture owner can simulate correction after independent reconciliation.
+  await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999 WHERE id='casedrift'`);
+  assert.equal((await finish()).status, "FINALIZED");
+  assert.equal((await finish()).action, "replay");
+
+  for (const [id, charged, subtotal] of [["casehigher", 13999], ["caselower", 11999],
+    ["casezero", 0], ["casenosub", null, 0]]) {
+    const input = await openAmountCase(id, charged, subtotal);
+    const held = error => sqlErrors.getPrismaRawSqlState(error) === "G1303";
+    await assert.rejects(prepare(input), held);
+    await assert.rejects(prepare({ ...input, resolution: "REFUND_PARTIAL", partialRefundAmountCents: 500 }), held);
+    const { rows } = await owner.query(`SELECT "sellerRefundId","sellerRefundLockedAt","caseResolutionClaimId"
+      FROM public."Order" WHERE id=$1`, [id]);
+    assert.deepEqual(rows, [{ sellerRefundId: null, sellerRefundLockedAt: null, caseResolutionClaimId: null }]);
+    assert.equal((await prepare({ ...input, resolution: "DISMISSED" })).status, "LOCAL_READY");
+  }
+  const legacy = await prepare(await openAmountCase("caselegacytotal", null));
+  assert.equal(legacy.refundAmountCents, 12999);
+  assert.equal(await allowed(legacy), true);
+  const fresh = { ...legacy, action: "prepared" };
+  assert.equal(await check(fresh), null);
+  // This valid claim is eligible to retry, but an inspection cannot create.
+  visible = false;
+  const clean = await cases.loadCaseStaffResolutionProviderRecovery({ actorUserId: "admin",
+    caseId: legacy.caseId, resolution: "REFUND_FULL", partialRefundAmountCents: null });
+  assert.equal(await check(clean), null);
+  assert.equal(creates, 0);
+  const part = await prepare({ ...await openAmountCase("caseparttotal", 12999),
+    resolution: "REFUND_PARTIAL", partialRefundAmountCents: 500 });
+  assert.equal(await allowed(part), true);
+  await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=13999 WHERE id='caseparttotal'`);
+  assert.equal(await allowed(part), false);
+  console.log("Case amount checks passed for new claims, replay, discovery, dismissal and pre-create changes");
+}
+
 async function proveLateUpdates(staff, staffClient) {
   const lifecycle = readFileSync("docs/rls-drafts/refund-lifecycle.sql", "utf8");
   const id = "later";
@@ -1487,7 +1597,7 @@ async function proveLateUpdates(staff, staffClient) {
   assert.equal(before.refundClaimId, null);
   assert.equal(workshopPaymentState(before, await read()), "FULLY_REFUNDED");
   const { claimGeneration: gen } = await reserve(event);
-  await owner.query(lifecycle);
+  await proveCaseAmounts(lifecycle, staffClient);
   // Refund failure can arrive before charge.refunded. Never create a payment
   // entry or a refund amount from that signal, even if the note is full.
   const early = "early";

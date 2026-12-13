@@ -253,6 +253,7 @@ export async function resolveCaseRefundProviderOutcome(
   actorUserId: string,
   preparedInput: PreparedCaseStaffResolution,
   options: {
+    existingOnly?: boolean;
     createRefund?: typeof createMarketplaceRefund;
     clockClient?: RefundClockClient;
   } = {},
@@ -298,6 +299,9 @@ export async function resolveCaseRefundProviderOutcome(
       return { prepared, providerResult: inspection.providerResult! };
     }
 
+    // An explicit check may record a discovered effect, never authorize a retry.
+    if (options.existingOnly) return null;
+
     if (
       prepared.action === "recovered"
       && prepared.providerRecoveryAction === "RECORD_DISCOVERED_EFFECT"
@@ -329,6 +333,7 @@ export async function resolveCaseRefundProviderOutcome(
     }
   }
 
+  if (options.existingOnly) return null;
   requireRefundPrepared(prepared);
   // The provider scan may have raced a signed update. Only a create needs
   // this second read. Recording a discovered refund stays possible.

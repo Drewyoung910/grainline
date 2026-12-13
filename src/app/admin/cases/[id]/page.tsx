@@ -147,6 +147,12 @@ export default async function AdminCaseDetailPage({
       .values(),
   );
   const canRestoreRefundStock = refundMayRestoreStock(caseRecord.order);
+  // The locked Case authority uses the stored subtotal, never a line fallback.
+  const componentTotal = orderTotalCents({ ...order, chargedTotalCents: null },
+    { itemsSubtotalCents: order.itemsSubtotalCents });
+  const needsAmountReview = order.itemsSubtotalCents <= 0 || componentTotal !== orderTotalCents(order);
+  const refundMode = !needsAmountReview ? "normal"
+    : order.sellerRefundState === "NONE" ? "blocked" : "existing";
 
   const deadline = fmtDeadline(caseRecord.sellerRespondBy);
 
@@ -222,10 +228,20 @@ export default async function AdminCaseDetailPage({
               value={fmtMoney(caseRecord.order.taxAmountCents, currency)}
             />
             <Field
-              label="Total"
-              value={fmtMoney(orderTotalCents(caseRecord.order), currency)}
+              label={order.chargedTotalCents != null ? "Recorded checkout total" : "Calculated total"}
+              value={order.chargedTotalCents == null && order.itemsSubtotalCents <= 0 && !order.items.length
+                ? "Unavailable" : fmtMoney(orderTotalCents(caseRecord.order), currency)}
             />
           </dl>
+          {needsAmountReview && (
+            <p className="mt-3 text-sm text-amber-900">
+              Check the order amounts against the original charge.{" "}
+              {order.itemsSubtotalCents <= 0
+                ? "The saved item subtotal is missing or zero."
+                : `The saved components total ${fmtMoney(componentTotal, currency)}.`}{" "}
+              New refunds are paused.
+            </p>
+          )}
         </Section>
       </div>
 
@@ -324,14 +340,17 @@ export default async function AdminCaseDetailPage({
       {isActive && !caseMessageHistory.isHistoricalPage && (
         <Section title="Resolve Case">
           <p className="text-sm text-neutral-600 mb-4">
-            Resolving closes the case. If you approve a refund, Stripe may still be
-            processing it after the case closes.
+            {needsAmountReview
+              ? "Review the original charge before deciding this case. Keep the case open if a refund is still owed."
+              : "Resolving closes the case. If you approve a refund, Stripe may still be processing it after the case closes."}
           </p>
           <CaseResolutionPanel
+            key={`${caseRecord.id}:${refundMode}`}
             caseId={caseRecord.id}
             currency={currency}
             orderTotalCents={orderTotalCents(caseRecord.order)}
             restorableItems={restorableRefundItems}
+            refundMode={refundMode}
             canRestoreStock={canRestoreRefundStock}
           />
         </Section>

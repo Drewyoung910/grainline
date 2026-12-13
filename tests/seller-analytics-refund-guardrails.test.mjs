@@ -105,7 +105,7 @@ describe("seller analytics refund guardrails", () => {
       sellerRefundRoute,
       /if \(refundParsed\.type === "PARTIAL"\)[\s\S]*Seller partial refunds require Grainline staff review/,
     );
-    assert.match(caseResolveRoute, /resolution: z\.enum\(\["REFUND_FULL", "REFUND_PARTIAL", "DISMISSED"\]\)/);
+    assert.match(caseResolveRoute, /resolution: z\.enum\(\["REFUND_FULL", "REFUND_PARTIAL", "DISMISSED", "CHECK_FULL", "CHECK_PARTIAL"\]\)/);
 
     assert.match(
       caseRefundProvider,

@@ -40,7 +40,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const CaseResolveSchema = z.object({
-  resolution: z.enum(["REFUND_FULL", "REFUND_PARTIAL", "DISMISSED"]),
+  resolution: z.enum(["REFUND_FULL", "REFUND_PARTIAL", "DISMISSED", "CHECK_FULL", "CHECK_PARTIAL"]),
   refundAmountCents: z.number().int().positive().optional().nullable(),
   restoreStock: z.array(z.object({
     listingId: z.string().min(1),
@@ -60,6 +60,18 @@ function authorityFailureResponse(
     return privateJson(
       { error: "Your staff authority changed. Refresh and try again." },
       { status: HTTP_STATUS.FORBIDDEN },
+    );
+  }
+  if (stage === "finalize" && sqlState === "G1303") {
+    return privateJson(
+      { error: "The refund is recorded. The case remains open for amount review. Do not refund again." },
+      { status: HTTP_STATUS.CONFLICT },
+    );
+  }
+  if (stage === "prepare" && sqlState === "G1303") {
+    return privateJson(
+      { error: "Check the order amounts against the original charge before issuing a refund." },
+      { status: HTTP_STATUS.CONFLICT },
     );
   }
   if (stage === "prepare" && sqlState === "22023") {
@@ -166,9 +178,16 @@ export async function POST(
       throw error;
     }
 
-    const resolution: CaseStaffResolution = parsed.resolution;
+    // Distinct commands also fail validation on older servers during rollout.
+    const existingOnly = parsed.resolution === "CHECK_FULL" || parsed.resolution === "CHECK_PARTIAL";
+    const resolution: CaseStaffResolution = parsed.resolution === "CHECK_FULL" ? "REFUND_FULL"
+      : parsed.resolution === "CHECK_PARTIAL" ? "REFUND_PARTIAL" : parsed.resolution;
     const refundAmountCents = parsed.refundAmountCents ?? null;
     const requestedStockRestores = parsed.restoreStock ?? [];
+    if (existingOnly && (requestedStockRestores.length > 0
+      || (resolution === "REFUND_FULL" && refundAmountCents !== null))) {
+      return privateJson({ error: "Invalid refund check." }, { status: HTTP_STATUS.BAD_REQUEST });
+    }
     if (resolution !== "REFUND_PARTIAL" && requestedStockRestores.length > 0) {
       return privateJson(
         {
@@ -193,21 +212,27 @@ export async function POST(
 
     let prepared;
     try {
-      // Retire only a stale pre-generation lock on this Case's exact Order.
-      // The fixed operation independently revalidates the active staff actor,
-      // nonterminal Case relationship and absence of every modern claim.
-      await releaseCaseLegacyRefundLock({ actorUserId: me.id, caseId: id });
-      prepared = await prepareCaseStaffResolution({
-        actorUserId: me.id,
-        caseId: id,
-        resolution,
-        partialRefundAmountCents:
-          resolution === "REFUND_PARTIAL" ? refundAmountCents : null,
-        stockRestoreDecision:
-          resolution === "REFUND_PARTIAL" ? requestedStockRestores : [],
-      });
+      if (existingOnly) {
+        prepared = await loadCaseStaffResolutionProviderRecovery({
+          actorUserId: me.id, caseId: id, resolution, partialRefundAmountCents: refundAmountCents,
+        });
+      } else {
+        // Retire only a stale pre-generation lock on this Case's exact Order.
+        // The fixed operation independently revalidates the active staff actor,
+        // nonterminal Case relationship and absence of every modern claim.
+        await releaseCaseLegacyRefundLock({ actorUserId: me.id, caseId: id });
+        prepared = await prepareCaseStaffResolution({
+          actorUserId: me.id,
+          caseId: id,
+          resolution,
+          partialRefundAmountCents:
+            resolution === "REFUND_PARTIAL" ? refundAmountCents : null,
+          stockRestoreDecision:
+            resolution === "REFUND_PARTIAL" ? requestedStockRestores : [],
+        });
+      }
     } catch (error) {
-      if (getPrismaRawSqlState(error) === "23505") {
+      if (!existingOnly && getPrismaRawSqlState(error) === "23505") {
         try {
           prepared = await loadCaseStaffResolutionProviderRecovery({
             actorUserId: me.id,
@@ -247,13 +272,28 @@ export async function POST(
       }
       let refund;
       try {
-        const outcome = await resolveCaseRefundProviderOutcome(me.id, prepared);
+        const outcome = await resolveCaseRefundProviderOutcome(me.id, prepared, { existingOnly });
+        if (!outcome) {
+          return privateJson(
+            { error: "No matching refund was found. Check Stripe before taking further action." },
+            { status: HTTP_STATUS.CONFLICT },
+          );
+        }
         prepared = outcome.prepared;
         refund = outcome.providerResult;
       } catch (stripeError) {
         if (getPrismaRawSqlState(stripeError) === "G1301") {
           return privateJson(
             { error: "Payment evidence changed. An administrator must review the refund before retrying." },
+            { status: HTTP_STATUS.CONFLICT },
+          );
+        }
+        if (existingOnly) {
+          if (!isCaseRefundProviderReconciliationRequiredError(stripeError)) {
+            logServerError(stripeError, { source: "case_refund_existing_check_failed" });
+          }
+          return privateJson(
+            { error: "Could not confirm the existing refund. Check Stripe and the original claim." },
             { status: HTTP_STATUS.CONFLICT },
           );
         }

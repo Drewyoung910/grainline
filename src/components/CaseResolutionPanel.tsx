@@ -8,16 +8,19 @@ export default function CaseResolutionPanel({
   caseId,
   currency,
   orderTotalCents,
+  refundMode,
   restorableItems = [],
   canRestoreStock = false,
 }: {
   caseId: string;
   currency: string;
   orderTotalCents: number;
+  refundMode: "normal" | "blocked" | "existing";
   restorableItems?: RestorableCaseRefundItem[];
   canRestoreStock?: boolean;
 }) {
   const router = useRouter();
+  const existingOnly = refundMode === "existing";
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showPartial, setShowPartial] = useState(false);
@@ -32,7 +35,10 @@ export default function CaseResolutionPanel({
     restoreStock?: RestoreStockRequest,
   ) {
     let confirmation: string;
-    if (resolution === "REFUND_FULL") {
+    if (resolution !== "DISMISSED" && refundMode === "blocked") return;
+    if (resolution !== "DISMISSED" && existingOnly) {
+      confirmation = "Check the original refund? A match records the refund. If the amounts have been reconciled, this may close the case and apply the original stock decision. No new refund will be issued.";
+    } else if (resolution === "REFUND_FULL") {
       confirmation = `Issue a full refund of ${formatCurrencyCents(orderTotalCents, currency)} and resolve this case? Stripe refunds cannot be undone.`;
     } else if (resolution === "REFUND_PARTIAL") {
       if (refundAmountCents == null) {
@@ -48,7 +54,10 @@ export default function CaseResolutionPanel({
     setLoading(true);
     setError(null);
     try {
-      const body: Record<string, unknown> = { resolution };
+      const command = existingOnly && resolution !== "DISMISSED"
+        ? resolution === "REFUND_FULL" ? "CHECK_FULL" : "CHECK_PARTIAL"
+        : resolution;
+      const body: Record<string, unknown> = { resolution: command };
       if (refundAmountCents != null) body.refundAmountCents = refundAmountCents;
       if (restoreStock && restoreStock.length > 0) body.restoreStock = restoreStock;
       const res = await fetch(`/api/cases/${caseId}/resolve`, {
@@ -82,6 +91,10 @@ export default function CaseResolutionPanel({
       setError("Enter a valid refund amount.");
       return;
     }
+    if (existingOnly) {
+      resolve("REFUND_PARTIAL", cents);
+      return;
+    }
     if (cents > orderTotalCents) {
       setError(`Partial refunds cannot exceed the order total of ${formatCurrencyCents(orderTotalCents, currency)}.`);
       return;
@@ -108,21 +121,28 @@ export default function CaseResolutionPanel({
 
   return (
     <div className="space-y-3">
+      {existingOnly && (
+        <p className="text-sm">Choose the original refund type. A match records the refund. The case stays open while the amounts disagree.</p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <button
-          onClick={() => resolve("REFUND_FULL")}
-          disabled={loading}
-          className="btn btn-danger btn-sm"
-        >
-          Full Refund
-        </button>
-        <button
-          onClick={() => setShowPartial((v) => !v)}
-          disabled={loading}
-          className="btn btn-warning btn-sm"
-        >
-          Partial Refund
-        </button>
+        {refundMode !== "blocked" && (
+          <>
+            <button
+              onClick={() => resolve("REFUND_FULL")}
+              disabled={loading}
+              className="btn btn-danger btn-sm"
+            >
+              {existingOnly ? "Check existing full refund" : "Full Refund"}
+            </button>
+            <button
+              onClick={() => setShowPartial((v) => !v)}
+              disabled={loading}
+              className="btn btn-warning btn-sm"
+            >
+              {existingOnly ? "Check existing partial refund" : "Partial Refund"}
+            </button>
+          </>
+        )}
         <button
           onClick={() => resolve("DISMISSED")}
           disabled={loading}
@@ -132,11 +152,11 @@ export default function CaseResolutionPanel({
         </button>
       </div>
 
-      {showPartial && (
+      {showPartial && refundMode !== "blocked" && (
         <form onSubmit={handlePartialSubmit} className="space-y-3">
           <div className="flex items-center gap-2">
             <label htmlFor="case-partial-refund-amount" className="text-sm text-neutral-600">
-              Refund amount ({currency.toUpperCase()} $)
+              {existingOnly ? "Original refund amount" : "Refund amount"} ({currency.toUpperCase()} $)
             </label>
             <input
               id="case-partial-refund-amount"
@@ -154,7 +174,7 @@ export default function CaseResolutionPanel({
             />
           </div>
 
-          {canRestoreStock && restorableItems.length > 0 && (
+          {!existingOnly && canRestoreStock && restorableItems.length > 0 && (
             <div className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-3 text-sm">
               <div className="font-medium text-neutral-800">Restore inventory (optional)</div>
               <p className="mt-1 text-xs text-neutral-500">
@@ -197,7 +217,7 @@ export default function CaseResolutionPanel({
             disabled={loading}
             className="btn btn-warning-solid btn-sm"
           >
-            {loading ? "Processing…" : "Issue partial refund"}
+            {loading ? "Processing…" : existingOnly ? "Check partial refund" : "Issue partial refund"}
           </button>
         </form>
       )}

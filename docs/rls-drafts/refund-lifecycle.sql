@@ -400,8 +400,16 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalo
               AND r."createdAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '15 minutes'
           )))
         OR EXISTS (SELECT FROM public."CaseResolutionClaim" c
+          CROSS JOIN LATERAL (SELECT o."itemsSubtotalCents"::bigint + coalesce(o."shippingAmountCents",0)
+            + coalesce(o."giftWrappingPriceCents",0) + coalesce(o."taxAmountCents",0) AS total) amount
           WHERE p_decision IS NULL AND c.id=p_claim AND o."caseResolutionClaimId"=c.id AND c."orderId"=o.id
             AND c."idempotencyScope"=p_scope AND c.status='PROVIDER_PENDING'
+            -- Also protect a replay of a claim made before the preparation guard.
+            AND o."itemsSubtotalCents" > 0
+            AND (o."chargedTotalCents" IS NULL OR o."chargedTotalCents" = amount.total)
+            AND c."refundAmountCents" BETWEEN 1 AND amount.total
+            AND (c.resolution='REFUND_PARTIAL'
+              OR (c.resolution='REFUND_FULL' AND c."refundAmountCents" = amount.total))
             AND c."providerRecoveryAction" IS DISTINCT FROM 'RECORD_DISCOVERED_EFFECT'
             AND c."orderPaymentEventId" IS NULL AND c."providerRecordedAt" IS NULL
             AND c."createdAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '23 hours')
@@ -414,7 +422,7 @@ GRANT EXECUTE ON FUNCTION public.grainline_refund_create_allowed(text,text,text)
   TO grainline_app_runtime;
 
 -- Keep the existing claim identities, owner and ACLs. Only change the locked
--- retry/release checks and the expressions that write a payment review note.
+-- preparation and retry/release checks and assignments to a payment review note.
 DO $recovery$
 DECLARE
   spec record;
@@ -428,6 +436,7 @@ BEGIN
     ('grainline_order_refund_claim_mark_ambiguous',1,'a1b96152272410fd793137cfeba3c99a8e8f92f47cae722cc6056001ff420529'),
     ('grainline_seller_refund_record',2,'b0c3ecdd9b06f6b32a34fd8abb8cca1196ff6485f1ef9f146f3c52247eb34645'),
     ('grainline_blocked_checkout_refund_record_core',1,'9d560d8631fea27825a69991070773b5ae09c064ff1781b505835c0d2be68b03'),
+    ('grainline_case_staff_resolution_prepare',1,'6e08abcc291356055e9ddd8c00e0353758c43da70c6c52b22b278a3ea205474d'),
     ('grainline_case_staff_resolution_provider_recover',2,'24a7cfa46a7c761d22152e40b65dac54e85ead55782e5b374ad27922553478c2'),
     ('grainline_case_staff_resolution_finalize',1,'0554f0983d9c873298dc6884e38d87edfce1b3e35bc4438c1547ffb1d5d1d636'),
     ('grainline_case_staff_resolution_recovery_finalize',1,'0ed1673bf9ae01f9b60ccc0d015324f09ad2add8794a7c95f950711642540e45'),
@@ -490,6 +499,26 @@ BEGIN
   review_note := CASE p_reason_code$guard$);
       IF strpos(definition,'G1302')=0 THEN RAISE EXCEPTION 'Missing staff decision guard'; END IF;
     ELSIF spec.name IN ('grainline_case_staff_resolution_finalize','grainline_case_staff_resolution_recovery_finalize') THEN
+      -- The provider receipt is already durable. Hold the Case open before
+      -- any stock, message or resolution writes if the amounts disagree.
+      definition := replace(definition,'    orders."fulfillmentStatus"',
+        $guard$    orders."fulfillmentStatus", orders."chargedTotalCents", orders."itemsSubtotalCents",
+    orders."itemsSubtotalCents"::bigint + coalesce(orders."shippingAmountCents",0)
+      + coalesce(orders."giftWrappingPriceCents",0) + coalesce(orders."taxAmountCents",0) AS component_total$guard$);
+      definition := replace(definition,'  IF locked_claim."orderPaymentEventId" IS NOT NULL THEN',
+        $guard$  IF locked_claim.resolution IN ('REFUND_FULL','REFUND_PARTIAL') AND (
+    coalesce(locked_order."itemsSubtotalCents",0) <= 0
+    OR (locked_order."chargedTotalCents" IS NOT NULL
+      AND locked_order."chargedTotalCents" <> locked_order.component_total)
+    OR coalesce(locked_claim."refundAmountCents",0) NOT BETWEEN 1 AND locked_order.component_total
+    OR (locked_claim.resolution='REFUND_FULL' AND locked_claim."refundAmountCents" <> locked_order.component_total)
+  ) THEN
+    RAISE EXCEPTION 'Recorded case refund total requires review' USING ERRCODE='G1303';
+  END IF;
+  IF locked_claim."orderPaymentEventId" IS NOT NULL THEN$guard$);
+      IF regexp_count(definition,'G1303') <> 1 OR regexp_count(definition,'AS component_total') <> 1 THEN
+        RAISE EXCEPTION 'Unexpected case finalization shape %',spec.name;
+      END IF;
       -- This message goes to both participants. Approval alone cannot prove settlement.
       definition := replace(definition, 'Grainline resolved this case with a full refund to the buyer.',
         'Grainline approved a full refund for the buyer. Check the order for payment status.');
@@ -497,6 +526,22 @@ BEGIN
         'Grainline approved a partial refund for the buyer. Check the order for payment status.');
       IF regexp_count(definition,'Check the order for payment status') <> 2 THEN
         RAISE EXCEPTION 'Unexpected resolution text %',spec.name;
+      END IF;
+    ELSIF spec.name='grainline_case_staff_resolution_prepare' THEN
+      -- Leave existing claims available for discovery and finalization. Only
+      -- check new refunds while the order is already locked, before any write.
+      definition := replace(definition,'    orders.currency,',
+        '    orders.currency, orders."chargedTotalCents",');
+      definition := replace(definition,'    IF locked_order."stripePaymentIntentId" IS NULL',
+        $guard$    IF coalesce(locked_order."itemsSubtotalCents",0) <= 0
+       OR (locked_order."chargedTotalCents" IS NOT NULL
+           AND locked_order."chargedTotalCents" <> order_total_cents) THEN
+      RAISE EXCEPTION 'Case refund total requires review' USING ERRCODE='G1303';
+    END IF;
+    IF locked_order."stripePaymentIntentId" IS NULL$guard$);
+      IF regexp_count(definition,'G1303') <> 1
+         OR strpos(definition,'orders."chargedTotalCents"')=0 THEN
+        RAISE EXCEPTION 'Unexpected case amount guard shape';
       END IF;
     ELSIF spec.name='grainline_case_staff_resolution_provider_recover' THEN
       definition := replace(definition,'  IF locked_claim."providerRecoveryActorId" IS NOT NULL THEN',
