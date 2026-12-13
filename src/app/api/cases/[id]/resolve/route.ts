@@ -327,7 +327,7 @@ export async function POST(
         return privateJson(
           {
             error:
-              "The refund provider did not confirm the result. Retry shortly; the same Case refund will not be duplicated.",
+              "The refund result is unknown. Check this Case before retrying. Grainline will inspect the existing refund attempt first.",
           },
           {
             status: HTTP_STATUS.SERVICE_UNAVAILABLE,

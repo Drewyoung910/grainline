@@ -378,6 +378,16 @@ export async function reconcileAmbiguousOrderRefund(
         };
       }
     }
+    if (isOrderRefundProviderReconciliationRequiredError(error)) {
+      logServerError(new Error("Refund requires payment review"), {
+        source: "admin_order_refund_reconciliation",
+        extra: { claimSource: preparedClaim?.source ?? null },
+      });
+      return {
+        ok: false,
+        error: "Do not retry this refund. Compare all refunds and transfer reversals in Stripe with the order’s payment timeline first.",
+      };
+    }
     logServerError(error, {
       source: "admin_order_refund_reconciliation",
       extra: { orderId, claimSource: preparedClaim?.source ?? null },

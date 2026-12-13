@@ -141,7 +141,7 @@ test("pins admin reconciliation to session-bound PIN, current ADMIN and derived 
   assert.doesNotMatch(adminAction, /formData\.get\("action"\)/);
   assert.match(reconciliationState, /RETRY_WINDOW_SECONDS = 23/);
   assert.match(reconciliationState, /RELEASE_WINDOW_SECONDS = 25/);
-  assert.match(adminComponent, /Inspect Stripe and reconcile exact claim/);
+  assert.match(adminComponent, /Check Stripe and process refund claim/);
 });
 
 test("binds reconciliation to a current ADMIN, exact claim, fresh digest, and closed outcomes", () => {

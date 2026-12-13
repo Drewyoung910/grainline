@@ -158,10 +158,20 @@ export async function scanRefundProvider(
         || refund.metadata?.grainline_refund_idempotency_scope === claim.idempotencyScope) {
         validateMatch(refund);
         matches.push(refund);
-      } else if (refund.amount === claim.refundAmountCents && refund.created >= earliest) {
-        throw new Required(caseClaim
-          ? "Stripe returned a plausible untagged Case refund"
-          : "Stripe returned a plausible untagged refund");
+      } else {
+        // A separate refund can cover some or all of the same purchase.
+        // Neither its age nor a different amount proves it had no effect.
+        // Keep the stricter legacy rule for same-amount attempts in this window.
+        if (refund.amount === claim.refundAmountCents && refund.created >= earliest) {
+          throw new Required(caseClaim
+            ? "Stripe returned a plausible untagged Case refund"
+            : "Stripe returned a plausible untagged refund");
+        }
+        if ((refund.status !== "failed" && refund.status !== "canceled")
+          || refund.transfer_reversal != null || refund.source_transfer_reversal != null
+          || refund.failure_balance_transaction != null || refund.failure_reason != null) {
+          throw new Required("Another refund on this payment needs reconciliation");
+        }
       }
     }
     if (!page.has_more) break;

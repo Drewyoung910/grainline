@@ -97,9 +97,9 @@ async function rejectsReconciliationRequired(promise, pattern) {
 }
 
 describe("Case refund provider reconciliation", () => {
-  it("classifies a complete scan with no exact claim metadata as absent", async () => {
+  it("classifies a complete scan with only a separate clean failure as absent", async () => {
     const fake = client([{
-      data: [refund({ id: "re_other", amount: 100, metadata: {} })],
+      data: [refund({ id: "re_other", amount: 100, metadata: {}, status: "failed", transfer_reversal: null })],
       has_more: false,
     }]);
     const result = await inspectCaseRefundProviderEffect(prepared(), {
@@ -194,7 +194,7 @@ describe("Case refund provider reconciliation", () => {
   it("paginates by cursor and preserves raw provider failures", async () => {
     const fake = client([
       {
-        data: [refund({ id: "re_page1", amount: 100, metadata: {} })],
+        data: [refund({ id: "re_page1", amount: 100, metadata: {}, status: "failed", transfer_reversal: null })],
         has_more: true,
       },
       { data: [], has_more: false },

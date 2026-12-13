@@ -730,6 +730,105 @@ async function proveConcurrentReconciliation(fixed) {
   }
 }
 
+// Simulate a lost response followed by a fresh worker. Keep only the
+// payment history and the database state, never pass the old claim forward.
+async function proveRestartWithPartialRefunds() {
+  for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
+    const id = "restart" + source.toLowerCase().replace("_", "");
+    await order(id);
+    await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
+      "blockedCheckoutRefundRequiredAt"=CASE WHEN $2 THEN now() END,
+      "estimatedDeliveryDate"=now()-interval '1 day' WHERE id=$1`, [id, source === "BLOCKED_CHECKOUT"]);
+    const isCase = source === "CASE";
+    const amount = isCase ? 500 : 12999;
+    const eventId = "evt_" + id;
+    const sessionId = "cs_" + id;
+    const caseId = isCase ? (await app.$queryRaw`SELECT public.grainline_case_open(
+      'buyer',${id},'DAMAGED','The piece arrived with a visible crack across the top.') AS opened`)[0].opened.caseId : null;
+    const history = [];
+    let creates = 0;
+    let scans = 0;
+    for (const restart of [false, true]) {
+      const worker = new PrismaClient({ adapter: new PrismaPg({ connectionString: runtime.href }) });
+      try {
+        const modules = {
+          "node:crypto": crypto, "@/lib/db": { prisma: worker }, "@prisma/client": { Prisma },
+          "@/lib/checkoutAmounts": amounts, "./refundProviderScan.ts": scan, "./marketplaceRefunds.ts": marketplace,
+          "./stripeRefundProviderErrors.ts": providerErrors,
+          "@/lib/stripe": { stripe: { refunds: { list: async ({ payment_intent, starting_after }) => {
+            assert.equal(payment_intent, "pi_" + id);
+            scans++;
+            const index = starting_after === undefined ? 0 : 1;
+            if (index) assert.equal(starting_after, history[0].id);
+            return { data: [history[index]], has_more: !index };
+          } } } },
+        };
+        const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", modules);
+        const cases = loadWithStubs("src/lib/caseStaffResolutionAuthority.ts", modules);
+        let claim;
+        if (isCase) {
+          claim = await cases.prepareCaseStaffResolution({ actorUserId: "admin", caseId,
+            resolution: "REFUND_PARTIAL", partialRefundAmountCents: amount, stockRestoreDecision: [] });
+        } else if (source === "SELLER") {
+          claim = await claims.claimSellerOrderRefund({ actorUserId: "maker", orderId: id,
+            currency: "usd", amountCents: amount, intent: restart ? "RETRY" : "START" });
+        } else {
+          const lease = stripeWebhookEventReservationFromRows(await worker.$queryRaw`
+            SELECT * FROM public.grainline_stripe_webhook_begin(${eventId},'checkout.session.completed',${sessionId})`);
+          assert.equal(lease.action, "process");
+          claim = await claims.claimBlockedCheckoutOrderRefund({ eventId, eventClaimGeneration: lease.claimGeneration,
+            sessionId, orderId: id, expectedAmountCents: amount });
+        }
+        assert.equal(claim.action === "replay", restart);
+        const resolver = loadWithStubs(isCase ? "src/lib/caseRefundProviderReconciliation.ts"
+          : "src/lib/orderRefundProviderReconciliation.ts", modules);
+        const options = { createRefund: async () => {
+          creates++;
+          throw new Error("synthetic lost reply");
+        } };
+        const run = () => isCase ? resolver.resolveCaseRefundProviderOutcome("admin", claim, options)
+          : resolver.resolveOrderRefundProviderOutcome(claim, options);
+        if (!restart) {
+          await assert.rejects(run(), /synthetic lost reply/);
+          // External adjustments on the same payment before the worker restarts.
+          for (const part of [200, amount - 200]) history.push({
+            id: "re_" + id + part, object: "refund", payment_intent: "pi_" + id, charge: "ch_" + id,
+            created: Math.floor(Date.now()/1000), currency: "usd", amount: part, status: "succeeded",
+            transfer_reversal: null, source_transfer_reversal: null, metadata: {},
+          });
+          if (source === "BLOCKED_CHECKOUT") {
+            await owner.query(`UPDATE public."StripeWebhookEvent" SET "processingStartedAt"=now()-interval '5 minutes'
+              WHERE id=$1`, [eventId]);
+          }
+        } else {
+          const required = isCase ? resolver.isCaseRefundProviderReconciliationRequiredError
+            : resolver.isOrderRefundProviderReconciliationRequiredError;
+          const result = await run().catch(error => error);
+          console.log(source, "restart with external refunds", "additional creates", creates - 1);
+          assert.equal(creates, 1);
+          assert.ok(required(result));
+          assert.ok(scans > 0);
+          if (isCase) await cases.recordAmbiguousCaseStaffResolutionProvider("admin", claim);
+          else {
+            const recovery = loadWithStubs("src/lib/orderRefundReconciliationAuthority.ts", {
+              ...modules, "@/lib/orderRefundReconciliationState": decisions, "@/lib/prismaRawSqlError": sqlErrors,
+            });
+            await recovery.markOrderRefundClaimAmbiguous({ claim, reason: source + "_PROVIDER_AMBIGUOUS" });
+          }
+          const { rows } = await owner.query(`SELECT "reviewNeeded", "refundClaimId", "caseResolutionClaimId",
+            (SELECT count(*)::int FROM public."OrderPaymentEvent" WHERE "orderId"=$1) AS entries
+            FROM public."Order" WHERE id=$1`, [id]);
+          assert.equal(rows[0].reviewNeeded, true);
+          assert.equal(rows[0].entries, 0);
+          assert.equal(isCase ? rows[0].caseResolutionClaimId : rows[0].refundClaimId, claim.claimId);
+        }
+      } finally {
+        await worker.$disconnect();
+      }
+    }
+  }
+}
+
 async function proveClaimRecovery(duringCreate) {
   const modules = {
     "node:crypto": crypto, "@/lib/db": { prisma: app }, "@prisma/client": { Prisma },
@@ -1364,6 +1463,7 @@ try {
   await proveLateUpdates(staff, staffClient);
   await proveMatchDecision(staff, staffClient);
   await proveConcurrentReconciliation(true);
+  await proveRestartWithPartialRefunds();
   await proveClaimRecovery(false);
   await proveClaimRecovery(true);
   await permissions();

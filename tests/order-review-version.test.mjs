@@ -86,6 +86,12 @@ test("review panel hides the action without a version and keeps the separate ref
   const blocked = render(null);
   assert.doesNotMatch(blocked, /Mark as Reviewed/);
   assert.match(blocked, /Stripe reconciliation/);
+  for (const active of [blocked, render(null, false, "pending")]) {
+    assert.match(active, /may issue a refund/);
+    assert.match(active, /partial refunds/);
+    assert.match(active, /Check Stripe and process refund claim/);
+    assert.doesNotMatch(active, /only safe result/);
+  }
   assert.match(blocked, /review stays open/i);
   const diagnostic = /Compare test refund with Stripe/;
   assert.doesNotMatch(render(null, false, null), diagnostic);
