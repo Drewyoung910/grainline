@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as repairPolicy from "../src/lib/checkoutStockReservationRepairState.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
@@ -266,12 +267,16 @@ function rollbackRoute(sessions) {
       stripe: {
         checkout: {
           sessions: {
-            retrieve: async (id) => sessions[id],
+            retrieve: async (id) => ({
+              id, mode: "payment", livemode: false, ...sessions[id],
+              metadata: { ...sessions[id].metadata, checkoutReservationId: "reserved" },
+            }),
             expire: async (id) => state.expired.push(id),
           },
         },
       },
     },
+    "@/lib/checkoutStockReservationRepairState": repairPolicy,
     "@/lib/checkoutStockRestore": {
       restoreBuyerExpiredCheckoutStockOnce: async ({ sessionId }) =>
         state.restored.push(sessionId),
@@ -491,7 +496,7 @@ test("rollback refuses paid, completed, and otherwise non-restorable sessions wi
         status: "failed",
         reason: "already_completed",
       },
-      { sessionId: "cs_unknown", status: "failed", reason: "not_restorable" },
+      { sessionId: "cs_unknown", status: "failed", reason: "retrieve_failed" },
     ],
   });
   assert.deepEqual(subject.state.expired, []);
@@ -742,7 +747,7 @@ test("malformed resume entries never reach the payment panel", async () => {
   );
 });
 
-test("rollback result parsing separates payable, retryable, completed, and terminal sessions", async () => {
+test("rollback keeps unconfirmed expiry retryable, including responses from older servers", async () => {
   const scope = {
     fetch: async () => ({
       ok: true,
@@ -807,6 +812,7 @@ test("rollback result parsing separates payable, retryable, completed, and termi
         "cs_live",
         "cs_retrieve",
         "cs_restore",
+        "cs_terminal",
         "cs_unknown",
         "cs_missing",
       ],

@@ -525,7 +525,9 @@ async function buyNowBack(t, { closeDuringCreation = false } = {}) {
 // inventory and provider calls are local substitutes.
 async function rollbackReply(f, session, buyerId = "buyer") {
   const actions = [];
+  const bound = { mode: "payment", livemode: false, metadata: { buyerId, checkoutReservationId: "reserved" } };
   const { POST } = loadWithStubs(source("src/app/api/cart/checkout/rollback/route.ts"), {
+    "@/lib/checkoutStockReservationRepairState": await import("../src/lib/checkoutStockReservationRepairState.ts"),
     zod: await import("zod"),
     "@/lib/privateResponse": await import("../src/lib/privateResponse.ts"),
     "@/lib/httpStatus": await import("../src/lib/httpStatus.ts"),
@@ -535,11 +537,15 @@ async function rollbackReply(f, session, buyerId = "buyer") {
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
     "@/lib/stripe": { stripe: { checkout: { sessions: {
-      retrieve: async (id) => ({ id, ...session, metadata: { buyerId } }),
-      expire: async (id) => { actions.push(["expire", id]); },
+      retrieve: async (id) => ({ id, ...bound, ...session }),
+      expire: async (id) => {
+        actions.push(["expire", id]);
+        return { id, ...bound, status: "expired", payment_status: "unpaid" };
+      },
     } } } },
     "@/lib/checkoutStockRestore": { restoreBuyerExpiredCheckoutStockOnce: async (input) => {
       actions.push(["restore", input.sessionId, input.buyerId]);
+      return "restored";
     } },
   });
   const { body, method, headers } = f.requests.find((r) => r.url.endsWith("/rollback"));

@@ -178,6 +178,17 @@ operational queue even when a small public or reporting slice would be suppresse
 
 Never infer a sale, a failed payment or abandonment from a receipt visit, a missing browser lock, a return to the cart or a count of lookups. A single payment can produce several checks across tabs. A completed checkout may still be awaiting payment. Count qualifying recorded orders once using the existing order criteria. Track unmatched provider payments separately in restricted reconciliation. A receipt lookup error is an availability problem and says nothing about whether money moved. The [December 13 checkout tests](analytics-review-20261212.md#december-13-receipt-and-session-recovery) use no new tracking events.
 
+### Operational checks on held stock
+
+The existing 15-minute repair job inspects at most 50 eligible reservations per run. The database selects active holds more than two hours past expiry and can reclaim stale work. The job may see the same hold again. Account deletion runs its own scoped cleanup and does not add a second CronRun.
+
+* `paidWithoutOrder` counts cases where a matching payment session was paid and the current repair claim was deferred after the database checked for an order. A webhook may still finish later. `manualReview` is the same count for the existing operations alert. Never add the two values.
+* `completedUnpaid` counts deferred completed sessions still marked unpaid. The [Stripe checkout status](https://docs.stripe.com/api/checkout/sessions/object) alone does not confirm payment. The reservation stays held. This is separate from a failed payment event that can release stock.
+* `failed` counts technical issues, including unknown replies, provider failures and local processing errors. Operations reads `failed` and `manualReview`. Detail counts explain those values. A provider expiry can precede a local failure, and `skipped` can include deferrals. These fields are not mutually exclusive.
+* Keep exact issues in restricted operations. The job stores bounded counts in place of an array of reservation IDs and error codes. Do not sum runs to estimate unique exceptions, divide by repair attempts to claim a payment failure rate, or infer that a missing run had no problems. An unbound reservation does not establish the absence of a provider charge.
+
+A true reconciliation still needs a separately authorized provider inventory, matching by distinct payment and checkout identifiers in both directions, and review of late arrivals. Do not start refunds from a metric. See the [local verification](analytics-review-20261212.md#december-13-reservation-repair-and-cancellation).
+
 ## Finance reporting hold
 
 Keep refund inspection records in restricted operations only. Exclude inspection identifiers, tokens and claim-linked hashes from reporting and telemetry. An inspection can identify a refund or block a retry. Neither outcome establishes settlement. Review retention and privacy handling before enabling the draft.

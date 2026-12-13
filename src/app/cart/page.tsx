@@ -413,10 +413,8 @@ async function rollbackCheckoutSessions(
         // A complete-but-unpaid Session can still settle asynchronously. It
         // is no longer payable, but it is not a receipt until Stripe says paid.
         processingSessionIds.add(sessionId);
-      } else if (
-        candidate.reason !== "not_found" &&
-        candidate.reason !== "not_restorable"
-      ) {
+      } else if (candidate.reason !== "not_found") {
+        // Older servers also return not_restorable for an unknown status.
         // Retrieval, stock restoration, and unknown failures need another
         // server-side attempt, but are not known-payable checkout sessions.
         retrySessionIds.add(sessionId);

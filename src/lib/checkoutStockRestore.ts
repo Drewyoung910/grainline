@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { releaseCheckoutLock } from "@/lib/checkoutSessionLock";
 import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
 import { stripe } from "@/lib/stripe";
-import { checkoutStockReservationRepairAction } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutStockReservationRepairAction, matchesReservedSession } from "@/lib/checkoutStockReservationRepairState";
 import {
   claimStaleCheckoutStockReservations,
   bindCheckoutStockReservationSession,
@@ -14,6 +14,8 @@ import {
   restoreCheckoutStockReservationFromWebhook,
   restoreSellerExpiredCheckoutStockReservation,
   type CheckoutReservationTransition,
+  type CheckoutReservationRepairClaim,
+  type CheckoutReservationRepairOutcome,
 } from "@/lib/checkoutStockReservationAuthority";
 
 export const CHECKOUT_STOCK_RESERVATION_STALE_BATCH_SIZE = 50;
@@ -83,134 +85,119 @@ export async function restoreStaleCheckoutStockReservations(input: {
   graceMs?: number;
 } = {}) {
   const take = input.take ?? CHECKOUT_STOCK_RESERVATION_STALE_BATCH_SIZE;
-  const staleReservations = await claimStaleCheckoutStockReservations(take);
+  const claims = await claimStaleCheckoutStockReservations(take);
+  const summary = await repairClaimedCheckoutStockReservations(claims, "cron");
+  return { ...summary, hasMore: claims.length === take };
+}
 
-  let restored = 0;
-  let skipped = 0;
-  const errors: Array<{ reservationId: string; code: string }> = [];
+async function inspectClaim(claim: CheckoutReservationRepairClaim) {
+  const id = claim.stripeSessionId;
+  if (id === null) return "unbound";
+  let session;
+  try {
+    session = await stripe.checkout.sessions.retrieve(id);
+  } catch {
+    return "retrieve_failed";
+  }
+  if (!matchesReservedSession(session, id, claim.reservationId)) return "skip_unrecognized";
+  const action = checkoutStockReservationRepairAction(session);
+  if (action !== "expire_and_restore") return action;
 
-  for (const reservation of staleReservations) {
+  let reply;
+  try {
+    reply = await stripe.checkout.sessions.expire(id);
+  } catch {
+    // A lost reply may mean either expiry or payment won the race.
+    return "expire_failed";
+  }
+  if (!matchesReservedSession(reply, id, claim.reservationId) || reply.livemode !== session.livemode) {
+    return "skip_unrecognized";
+  }
+  const final = checkoutStockReservationRepairAction(reply);
+  if (final === "restore") return "expired_now";
+  return final === "expire_and_restore" ? "skip_unrecognized" : final;
+}
+
+// The existing finalizer records PAID_OR_COMPLETE as paid_missing_local_order.
+// Use its non-restoring unknown path while payment is still unconfirmed.
+const outcomes = {
+  unbound: "NO_SESSION_RESTORE",
+  restore: "SESSION_EXPIRED_RESTORE",
+  expired_now: "SESSION_EXPIRED_RESTORE",
+  paid: "PAID_OR_COMPLETE",
+  completed_unpaid: "UNRECOGNIZED",
+  skip_unrecognized: "UNRECOGNIZED",
+  retrieve_failed: "RETRIEVE_FAILED",
+  expire_failed: "EXPIRE_FAILED",
+} as const satisfies Record<Awaited<ReturnType<typeof inspectClaim>>, CheckoutReservationRepairOutcome>;
+
+export async function repairClaimedCheckoutStockReservations(
+  claims: readonly CheckoutReservationRepairClaim[],
+  source: "account" | "cron",
+) {
+  // Keep only bounded counts in CronRun. Ops health counts failed and
+  // manualReview once each. A later run can revisit the same reservation.
+  const summary = {
+    scanned: claims.length, restored: 0, skipped: 0, expired: 0, failed: 0,
+    paidWithoutOrder: 0, completedUnpaid: 0, unknownState: 0,
+    retrieveFailed: 0, expireFailed: 0, repairFailed: 0, manualReview: 0,
+  };
+  for (const claim of claims) {
     try {
-      let outcome: Parameters<typeof finalizeCheckoutStockReservationRepair>[0]["outcome"] =
-        "NO_SESSION_RESTORE";
-      if (reservation.stripeSessionId) {
-        let session: { status?: string | null; payment_status?: string | null };
-        try {
-          session = await stripe.checkout.sessions.retrieve(reservation.stripeSessionId);
-        } catch (error) {
-          const err = error as { code?: string; name?: string };
-          errors.push({
-            reservationId: reservation.reservationId,
-            code: err.code ?? err.name ?? "SESSION_RETRIEVE_FAILED",
-          });
-          Sentry.captureException(error, {
-            tags: { source: "checkout_stock_reservation_stale_session_retrieve" },
-            extra: {
-              reservationId: reservation.reservationId,
-              stripeSessionId: reservation.stripeSessionId,
-            },
-          });
-          outcome = "RETRIEVE_FAILED";
-          const result = await finalizeCheckoutStockReservationRepair({
-            reservationId: reservation.reservationId,
-            repairGeneration: reservation.repairGeneration,
-            outcome,
-          });
-          if (result.result === "restored") restored += 1;
-          else skipped += 1;
-          continue;
-        }
+      const observed = await inspectClaim(claim);
+      if (observed === "expired_now") summary.expired++;
+      const result = await finalizeCheckoutStockReservationRepair({
+        reservationId: claim.reservationId,
+        repairGeneration: claim.repairGeneration,
+        outcome: outcomes[observed],
+      });
+      if (result.result === "restored") summary.restored++;
+      else summary.skipped++;
 
-        const action = checkoutStockReservationRepairAction(session);
-        if (action === "skip_paid_or_complete") {
-          Sentry.captureMessage("Paid checkout session missing local order during stock reservation repair", {
-            level: "warning",
-            tags: { source: "checkout_stock_reservation_paid_missing_order" },
-            extra: {
-              reservationId: reservation.reservationId,
-              stripeSessionId: reservation.stripeSessionId,
-              sessionStatus: session.status,
-              paymentStatus: session.payment_status,
-            },
-          });
-          outcome = "PAID_OR_COMPLETE";
-        } else if (action === "skip_unrecognized") {
-          Sentry.captureMessage("Checkout stock reservation repair skipped unrecognized Stripe session state", {
-            level: "warning",
-            tags: { source: "checkout_stock_reservation_unrecognized_session_state" },
-            extra: {
-              reservationId: reservation.reservationId,
-              stripeSessionId: reservation.stripeSessionId,
-              sessionStatus: session.status,
-              paymentStatus: session.payment_status,
-            },
-          });
-          outcome = "UNRECOGNIZED";
-        } else if (action === "expire_and_restore") {
-          try {
-            await stripe.checkout.sessions.expire(reservation.stripeSessionId);
-            outcome = "SESSION_EXPIRED_RESTORE";
-          } catch (error) {
-            const err = error as { code?: string; name?: string };
-            errors.push({
-              reservationId: reservation.reservationId,
-              code: err.code ?? err.name ?? "SESSION_EXPIRE_FAILED",
+      // Only the generation-fenced finalizer checks Order under the session
+      // lock. A webhook could have recorded it during either provider call.
+      if (result.result === "deferred") {
+        if (observed === "paid") {
+          summary.paidWithoutOrder++;
+          summary.manualReview++;
+          // Warn on the first confirmed exception, even if a later
+          // provider timeout prevents the job from saving its summary.
+          if (summary.paidWithoutOrder === 1) {
+            Sentry.captureMessage("Paid checkout without a local order at reservation inspection", {
+              level: "warning",
+              tags: { source: "checkout_stock_reservation_paid_missing_order", repair: source },
             });
-            Sentry.captureException(error, {
-              tags: { source: "checkout_stock_reservation_stale_session_expire" },
-              extra: {
-                reservationId: reservation.reservationId,
-                stripeSessionId: reservation.stripeSessionId,
-              },
-            });
-            outcome = "EXPIRE_FAILED";
           }
+        } else if (observed === "completed_unpaid") {
+          summary.completedUnpaid++;
         } else {
-          outcome = "SESSION_EXPIRED_RESTORE";
+          summary.failed++;
+          if (observed === "retrieve_failed") summary.retrieveFailed++;
+          else if (observed === "expire_failed") summary.expireFailed++;
+          else summary.unknownState++;
         }
       }
-
-      const result = await finalizeCheckoutStockReservationRepair({
-        reservationId: reservation.reservationId,
-        repairGeneration: reservation.repairGeneration,
-        outcome,
-      });
-      if (result.result === "restored") restored += 1;
-      else skipped += 1;
-      if (
-        result.checkoutLockKey &&
-        result.stripeSessionId &&
-        (result.result === "restored" || result.result === "completed" || result.result === "terminal")
-      ) {
+      if (result.checkoutLockKey && result.stripeSessionId &&
+          (result.result === "restored" || result.result === "completed" || result.result === "terminal")) {
         await releaseCheckoutLock(result.checkoutLockKey, result.stripeSessionId);
       }
       if (result.stockVisibilityChanged > 0) {
         revalidateListingSearchCaches();
         revalidateFeaturedMakerCaches();
       }
-    } catch (error) {
-      const err = error as { code?: string; name?: string };
-      errors.push({
-        reservationId: reservation.reservationId,
-        code: err.code ?? err.name ?? "UNKNOWN",
-      });
-      Sentry.captureException(error, {
-        tags: { source: "checkout_stock_reservation_stale_restore" },
-        extra: {
-          reservationId: reservation.reservationId,
-          repairGeneration: reservation.repairGeneration.toString(),
-        },
-      });
+    } catch {
+      summary.failed++;
+      summary.repairFailed++;
     }
   }
-
-  return {
-    scanned: staleReservations.length,
-    restored,
-    skipped,
-    errors,
-    hasMore: staleReservations.length === take,
-  };
+  if (summary.failed > 0) {
+    Sentry.captureMessage("Checkout reservation repair needs investigation", {
+      level: "warning",
+      tags: { source: "checkout_stock_reservation_stale_restore", repair: source },
+      extra: { ...summary },
+    });
+  }
+  return summary;
 }
 
 export async function pruneTerminalCheckoutStockReservations(input: {
@@ -287,8 +274,10 @@ export async function restoreBuyerExpiredCheckoutStockOnce(input: {
     buyerId: input.buyerId,
     sessionId: input.sessionId,
   });
-  if (await handleFixedReservationTransition(transition, input.sessionId)) return;
-  await reportMissingDurableStockReservation({ ...input, source: "buyer_expiry" });
+  if (!await handleFixedReservationTransition(transition, input.sessionId)) {
+    await reportMissingDurableStockReservation({ ...input, source: "buyer_expiry" });
+  }
+  return transition.result;
 }
 
 export async function restoreSellerExpiredCheckoutStockOnce(input: {
