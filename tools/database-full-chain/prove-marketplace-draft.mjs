@@ -54,6 +54,9 @@ try {
       has_table_privilege('public."SellerProfile"', 'SELECT') AS direct`,
     [signature])).rows;
     assert.deepEqual(row, { session_user: role, permitted: allowed, direct: false });
+    for (const table of ["CommissionRequest", "CommissionInterest"]) {
+      await assert.rejects(conn.query(`SELECT id FROM public."${table}" LIMIT 0`), { code: "42501" });
+    }
   }
   await owner.query(`
     BEGIN;
@@ -592,6 +595,64 @@ try {
   assert.deepEqual(await deadlines(), both);
   await owner.query(`UPDATE public."Order" SET "paidAt"="processingDeadline"-interval '10 days'
     WHERE id='due_late_1'`);
+  // Ten first shops and ten different buyers per side. Include a closed
+  // request, a second maker, a late reply and invalid or detached activity.
+  await owner.query(`
+    INSERT INTO public."CommissionRequest" (id,"buyerId",title,description,"createdAt","updatedAt",status)
+      SELECT 'brief_'||i,'mx_6_'||CASE i WHEN 21 THEN 3 WHEN 22 THEN 17 ELSE i END,'Example','Fixture',
+        date_trunc('week',now() AT TIME ZONE 'UTC') - interval '21 days 1 millisecond',now(),
+        CASE WHEN i=1 THEN 'CLOSED' ELSE 'OPEN' END::public."CommissionStatus"
+      FROM generate_series(1,22) i;
+    INSERT INTO public."CommissionInterest" (id,"commissionRequestId","sellerProfileId","createdAt")
+      SELECT 'reply_'||i,r.id,'mx_7_'||i,r."createdAt"+interval '48 hours'
+        - CASE WHEN i=11 THEN interval '0' ELSE interval '1 millisecond' END
+      FROM generate_series(1,11) i JOIN public."CommissionRequest" r ON r.id='brief_'||i;
+    INSERT INTO public."CommissionInterest" (id,"commissionRequestId","sellerProfileId","createdAt")
+      SELECT 'extra_'||i,r.id,shop,r."createdAt"+delay
+      FROM (VALUES (1,'mx_7_12',interval '47 hours 59 minutes 59.999 seconds'),
+                   (21,'mx_7_3',interval '1 hour'),
+                   (12,'mx_7_12',interval '-1 millisecond'),
+                   (13,'mx_6_13',interval '2 hours'),
+                   (14,'mx_7_14',interval '3 hours')) v(i,shop,delay)
+      JOIN public."CommissionRequest" r ON r.id='brief_'||i;
+    UPDATE public."CommissionRequest" SET "expiresAt"="createdAt"+interval '3 hours' WHERE id='brief_14';
+  `);
+  const interest = async () => (await report())[3].commission_interest;
+  const reported = { requests: 22, with_interest: 11 };
+  assert.deepEqual(await interest(), reported);
+  assert.ok((await report()).every((r,i) => i === 3 || r.commission_interest === null));
+  // The staff session sees committed changes. Restore each field before
+  // testing the next threshold, including public account projection triggers.
+  async function suppress(change, restore) {
+    assert.equal((await owner.query(change)).rowCount, 1);
+    assert.equal(await interest(), null, change);
+    assert.equal((await owner.query(restore)).rowCount, 1);
+    assert.deepEqual(await interest(), reported);
+  }
+  await suppress(
+    `UPDATE public."User" SET banned=true WHERE id='mx_6_2'`,
+    `UPDATE public."User" SET banned=false WHERE id='mx_6_2'`);
+  // Make the second request's first responder the same as the third.
+  // Eleven responses remain, but only nine different first shops.
+  await suppress(
+    `INSERT INTO public."CommissionInterest" (id,"commissionRequestId","sellerProfileId","createdAt")
+       SELECT 'earlier',id,'mx_7_3',"createdAt" FROM public."CommissionRequest" WHERE id='brief_2'`,
+    `DELETE FROM public."CommissionInterest" WHERE id='earlier'`);
+  await suppress(
+    `UPDATE public."User" SET "deletedAt"=now() WHERE id='mx_6_16'`,
+    `UPDATE public."User" SET "deletedAt"=NULL WHERE id='mx_6_16'`);
+  await suppress(
+    `UPDATE public."User" SET banned=true WHERE id='mx_7_2'`,
+    `UPDATE public."User" SET banned=false WHERE id='mx_7_2'`);
+  await suppress(
+    `UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_6_2'`,
+    `UPDATE public."User" SET role='USER' WHERE id='mx_6_2'`);
+  await suppress(
+    `DELETE FROM public."CommissionInterest" WHERE id='reply_2'`,
+    `INSERT INTO public."CommissionInterest" (id,"commissionRequestId","sellerProfileId","createdAt")
+       SELECT 'reply_2',id,'mx_7_2',"createdAt" FROM public."CommissionRequest" WHERE id='brief_2'`);
+  console.log("Commission UTC window, distinct participants and suppression passed");
+
   // Optional local cost check. Time the actual Prisma read through a reused
   // connection. Let the app deadline apply instead of baking in laptop timings.
   if (process.argv.includes("--scale")) {
@@ -644,6 +705,15 @@ try {
           FROM scale_sample CROSS JOIN generate_series(1,2) AS i
           CROSS JOIN LATERAL (SELECT date_trunc('week',now() AT TIME ZONE 'UTC') - i * interval '7 days' AS at_time) t;
       ANALYZE public."CheckoutStockReservation";
+      INSERT INTO public."CommissionRequest" (id,"buyerId",title,description,"createdAt","updatedAt")
+        SELECT 'old_brief_'||n,'mx_buyer','Example','Fixture',now()-interval '400 days',now()
+        FROM generate_series(1,20000) n;
+      INSERT INTO public."CommissionRequest" (id,"buyerId",title,description,"createdAt","updatedAt")
+        SELECT 'scale_brief_'||n,k,'Example','Fixture',started,started FROM scale_sample;
+      INSERT INTO public."CommissionInterest" (id,"commissionRequestId","sellerProfileId","createdAt")
+        SELECT 'scale_reply_'||n,'scale_brief_'||n,'scale_'||(n%3000+1),started+interval '1 hour'
+        FROM scale_sample WHERE (n/6)%2=0;
+      ANALYZE public."CommissionRequest"; ANALYZE public."CommissionInterest";
       ANALYZE public."Listing"; ANALYZE public."Order"; ANALYZE public."SellerProfilePrivate";
       ANALYZE public."SellerProfile"; ANALYZE public."User";
       COMMIT;
@@ -656,6 +726,7 @@ try {
       console.log("Read", i + 1, Math.round(performance.now() - started), "ms", scaled.state);
       assert.equal(scaled.state, "available");
       assert.deepEqual(scaled.rows, reference);
+      assert.deepEqual(scaled.rows[9].commission_interest, { requests: 500, with_interest: 250 });
       assert.equal(scaled.rows[9].accounts_created, 830);
       assert.equal(scaled.rows[9].shops_started, 580);
       assert.equal(scaled.rows[9].paid_in_30_days, 250);

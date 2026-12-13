@@ -300,9 +300,10 @@ export default function PrivacyPage() {
               <strong>Marketplace reporting.</strong> Our administrators can review totals
               from account, shop, listing, checkout and order records. We can also compare
               counts of public listings and open public commission requests by category.
-              When weekly reporting
-              is enabled, we count new Grainline accounts by week, excluding staff and
-              deleted accounts. We look at how shops
+              When weekly reporting is enabled, we count new Grainline accounts by week,
+              excluding staff and deleted accounts. We compare commission posting and maker
+              interest times to count requests that draw interest in the first 48 hours.
+              We look at how shops
               get started, how many record their first sale in the first 30 days or
               the following 30 days, and what buyers pay for shipping. We check payment and delivery setup, item
               availability and whether a reservation led to a recorded order, stayed

@@ -554,6 +554,31 @@ function Deadlines({ rows }: { rows: Week[] }) {
   );
 }
 
+function CommissionInterest({ rows }: { rows: Week[] }) {
+  return (
+    <section aria-labelledby="commission-interest">
+      <h2 id="commission-interest" className="font-display text-2xl">Commission Room interest</h2>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        How many requests drew interest from a maker in the first 48 hours?
+        Each request counts once, even if several makers responded. Interest doesn’t guarantee a sale.
+      </p>
+      <WeeklyCounts rows={rows} labels={{ interest: "With maker interest" }}
+        select={({ commission_interest: group }) => group && {
+          interest: portion(group.with_interest, group.requests),
+        }}
+        earlierLabel="Earlier posting weeks" empty="No posting weeks meet the time and group requirements yet." />
+      <details className="mt-2 max-w-3xl text-sm text-neutral-600">
+        <summary className="cursor-pointer py-3 font-medium">How we count interest</summary>
+        <p>
+          We wait 48 hours after each UTC posting week ends and include requests that closed early.
+          Deleted records, suspended accounts and staff activity can change which responses count.
+          We need at least 10 different buyers on each side and 10 different first responding shops.
+        </p>
+      </details>
+    </section>
+  );
+}
+
 function EarlyBuyers({ rows }: { rows: Week[] }) {
   const available = rows.flatMap(({ week_start, accounts_created, early_buyers }) =>
     accounts_created !== null && early_buyers ? [{ week_start, accounts_created, ...early_buyers }] : []);
@@ -700,6 +725,7 @@ export default async function AdminMetricsPage({ searchParams }: {
         <>
           <Checkout rows={cohorts.rows} quotesDisabled={quotes.state === "disabled"} />
           <Deadlines rows={cohorts.rows} />
+          <CommissionInterest rows={cohorts.rows} />
           <EarlyBuyers rows={cohorts.rows} />
         </>
       )}

@@ -28,6 +28,7 @@ function fixture(t) {
       shipping_bands: null,
       deadline_results: null,
       early_buyers: null,
+      commission_interest: null,
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
       paid_in_7_days: null,
@@ -266,6 +267,40 @@ test("show only disclosed setup groups and keep the week and current state disti
   const shops = suppressed.html.split('aria-labelledby="shops"')[1].split("</section>")[0];
   assert.doesNotMatch(shops, /Shipping configured|Pickup only|<details/);
   assert.match(suppressed.html, /Withheld/);
+});
+
+test("commission interest waits for the whole posting week and protects both outcomes", async t => {
+  const { read, rows, calls, clock } = fixture(t);
+  const first = rows[0];
+  const target = { requests: 30, with_interest: 10 };
+  for (const invalid of [undefined, [], {}, { requests: 30 }, { ...target, buyer: 1 },
+    { ...target, with_interest: 9 }, { ...target, with_interest: 21 }, { ...target, with_interest: 40 },
+    { ...target, requests: 19 }, { ...target, requests: "30" }, { ...target, requests: Number.MAX_SAFE_INTEGER + 1 },
+    { ...target, with_interest: 10.5 }]) {
+    first.commission_interest = invalid;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  assert.match(calls[3][0], /commission_interest/);
+  first.commission_interest = target;
+  const boundary = Date.parse(first.week_start) + 9 * day;
+  clock.mock.mockImplementation(() => boundary - 1);
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  clock.mock.mockImplementation(() => boundary);
+  assert.equal((await read("admin")).state, "available");
+  const section = async () => (await render({ read })).html.split('aria-labelledby="commission-interest"')[1].split("</section>")[0];
+  const shown = await section();
+  assert.ok(shown.includes("10 of 30 (33.3%)"));
+  assert.match(shown, /48 hours/);
+  assert.match(shown, /Withheld/);
+  assert.doesNotMatch(shown, /commission_interest|with_interest/);
+  rows[11].commission_interest = { requests: 20, with_interest: 10 };
+  first.commission_interest = null;
+  assert.match(await section(), /details open/);
+  rows[11].commission_interest = null;
+  assert.match(await section(), /No posting weeks/);
+  for (const state of ["disabled", "unavailable"]) {
+    assert.doesNotMatch((await render({ read: async () => ({ state }) })).html, /aria-labelledby="commission-interest"/);
+  }
 });
 
 test("preparation results require both sides for each method and no hidden identifiers", async t => {

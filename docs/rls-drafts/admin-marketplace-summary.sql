@@ -8,7 +8,7 @@ CREATE FUNCTION public.grainline_staff_marketplace_summary(p_actor_id text)
 RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, mature boolean,
                setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb, early_buyers jsonb,
                paid_in_7_days integer, first_paid_days_30_to_60 integer, accounts_created integer,
-               deadline_results jsonb)
+               deadline_results jsonb, commission_interest jsonb)
 LANGUAGE plpgsql STABLE PARALLEL UNSAFE SECURITY DEFINER
 SET search_path = pg_catalog
 -- The cost of compilation can dominate the fixed, occasional staff read.
@@ -257,6 +257,40 @@ BEGIN
            pg_catalog.jsonb_object_agg(bucket, n) FILTER (WHERE series = 'reservation') AS outcomes,
            pg_catalog.jsonb_object_agg(bucket, n) FILTER (WHERE series = 'delivery') AS bands
     FROM cells GROUP BY started
+  ), requests AS (
+    -- Include closed requests too. Selecting only today's open board would
+    -- lose quick matches. Keep the request as the unit even with many makers.
+    SELECT pg_catalog.date_trunc('week', r."createdAt") AS started,
+           r."buyerId" AS buyer, first_interest.shop
+      FROM public."CommissionRequest" r
+      JOIN public."User" buyer ON buyer.id = r."buyerId"
+      LEFT JOIN LATERAL (
+        SELECT i."sellerProfileId" AS shop
+          FROM public."CommissionInterest" i
+          JOIN public."SellerProfile" shop ON shop.id = i."sellerProfileId"
+          JOIN public."User" maker ON maker.id = shop."userId"
+         WHERE i."commissionRequestId" = r.id
+           AND i."createdAt" >= r."createdAt"
+           AND i."createdAt" < r."createdAt" + interval '48 hours'
+           AND (r."expiresAt" IS NULL OR i."createdAt" < r."expiresAt")
+           AND maker.id <> r."buyerId" AND maker.role = 'USER'
+           AND maker."deletedAt" IS NULL AND NOT maker.banned
+         ORDER BY i."createdAt", i.id
+         LIMIT 1
+      ) first_interest ON true
+     WHERE r."createdAt" >= this_monday - interval '84 days'
+       AND r."createdAt" < this_monday
+       AND pg_catalog.date_trunc('week', r."createdAt") + interval '9 days' <= cutoff
+       AND r."buyerAccountActive" AND buyer."deletedAt" IS NULL
+       AND buyer.role = 'USER' AND NOT buyer.banned
+  ), commission_weeks AS (
+    SELECT started, pg_catalog.jsonb_build_object(
+             'requests', pg_catalog.count(*), 'with_interest', pg_catalog.count(shop)
+           ) AS counts
+      FROM requests GROUP BY started
+    HAVING pg_catalog.count(DISTINCT buyer) FILTER (WHERE shop IS NULL) >= 10
+       AND pg_catalog.count(DISTINCT buyer) FILTER (WHERE shop IS NOT NULL) >= 10
+       AND pg_catalog.count(DISTINCT shop) >= 10
   ), recent_accounts AS (
     -- Local creation time can lag identity-provider signup. Retain the same
     -- account population for the registration and repeat-payment checks.
@@ -321,9 +355,10 @@ BEGIN
          -- both the additional successes and the residual if either is small.
          CASE WHEN w.start_at + interval '67 days' <= cutoff
                    AND c.paid >= 10 AND c.later >= 10 AND c.starts - c.paid - c.later >= 10
-              THEN c.later::integer END, reg.n::integer, ready.results
+              THEN c.later::integer END, reg.n::integer, ready.results, cw.counts
     FROM weeks AS w
     LEFT JOIN readiness ready ON ready.started = w.start_at
+    LEFT JOIN commission_weeks cw ON cw.started = w.start_at
     LEFT JOIN registrations reg ON reg.started = w.start_at
     LEFT JOIN cohorts AS c ON c.started = w.start_at
     LEFT JOIN checkout AS ch ON ch.started = w.start_at
