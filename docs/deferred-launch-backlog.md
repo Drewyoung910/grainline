@@ -162,7 +162,13 @@ Older tabs must reload before starting or retrying a refund. Confirm routing
 during version skew and that a superseded application cannot still process
 a new request as the old format. Never reuse the historical seller canary
 unchanged. It sends the unqualified body and expects provider IDs omitted
-from today's public response. Verify Case resolution communications separately.
+from today's public response. See the [Case notice and refund recovery checks](analytics-review-20261212.md#december-13-refund-recovery-and-case-notices).
+Require independent payments review and provider test-mode verification on the
+combined candidate. Check completed source webhooks, partial refunds, currency
+mismatch, actual reversal response shapes and delivery to both parties.
+Verify that [late refund events](https://docs.stripe.com/refunds#refund-events)
+including `refund.failed` and `refund.updated` are subscribed to, handled after
+claim closure and reconciled without duplicate effects. That remains open.
 Summary rows have no pre-event claim field. Check summary/detail parity during
 a provider outage, terminal failures filtered by the outcome queries, and
 late settlement before clearing this gate. Staff should handle ambiguous

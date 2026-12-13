@@ -12,6 +12,7 @@ const provider = readFileSync(
   "src/lib/orderRefundProviderReconciliation.ts",
   "utf8",
 );
+const scan = readFileSync("src/lib/refundProviderScan.ts", "utf8");
 const marketplaceRefunds = readFileSync(
   "src/lib/marketplaceRefunds.ts",
   "utf8",
@@ -180,13 +181,14 @@ test("anchors provider requests and recovery scans to the database claim", () =>
     "grainline_refund_idempotency_scope",
     "grainline_refund_component",
   ]) {
-    assert.match(`${provider}\n${marketplaceRefunds}`, new RegExp(key));
+    assert.match(`${provider}\n${scan}\n${marketplaceRefunds}`, new RegExp(key));
   }
-  assert.match(provider, /payment_intent: claim\.paymentIntentId/);
-  assert.match(provider, /MAX_REFUND_SCAN_PAGES = 20/);
-  assert.match(provider, /matches\.length > 1/);
-  assert.match(provider, /plausibleUntagged\.length > 0/);
-  assert.match(provider, /providerAuthorizedAtSeconds - 5 \* 60/);
+  assert.match(provider, /await scanRefundProvider\(\s*client,\s*claim,/);
+  assert.match(scan, /payment_intent: claim\.paymentIntentId/);
+  assert.match(scan, /MAX_REFUND_SCAN_PAGES = 20/);
+  assert.match(scan, /matches\.length > 1/);
+  assert.match(scan, /refund\.amount === claim\.refundAmountCents && refund\.created >= earliest/);
+  assert.match(scan, /providerAuthorizedAtSeconds - 5 \* 60/);
   assert.match(provider, /SAFE_IDEMPOTENCY_RETRY_MS = 23/);
   assert.match(webhook, /claimBlockedCheckoutOrderRefund\(\{[\s\S]*eventId: event\.id/);
   assert.match(

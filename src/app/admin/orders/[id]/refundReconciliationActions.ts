@@ -72,9 +72,8 @@ async function finalizePreparedRefund(
   orderId: string,
   claim: NonNullable<Awaited<ReturnType<typeof prepareOrderRefundReconciliation>>>,
   reconciliationId: string,
+  evidence: ReturnType<typeof orderRefundProviderEvidence>,
 ) {
-  const providerResult = await resolveOrderRefundProviderOutcome(claim);
-  const evidence = orderRefundProviderEvidence(providerResult);
   const finalize = () => claim.source === "SELLER"
     ? finalizeSellerOrderRefund({
         actorUserId: claim.sourceId,
@@ -160,6 +159,14 @@ export async function reconcileAmbiguousOrderRefund(
       };
     }
 
+    // Only an explicit retry can call the create-capable resolver. A second
+    // empty scan must never turn permission to record into a new request.
+    const inspectedEvidence = inspection.providerResult
+      ? orderRefundProviderEvidence(inspection.providerResult)
+      : null;
+    if ((decision.action === "CONFIRMED_PROVIDER_EFFECT") !== Boolean(inspectedEvidence)) {
+      throw new Error("Refund decision does not match the inspected evidence");
+    }
     const reconciled = await reconcileOrderRefundClaim({
       actorUserId: admin.id,
       claim: preparedClaim,
@@ -179,10 +186,15 @@ export async function reconcileAmbiguousOrderRefund(
       };
     }
 
+    const evidence = decision.action === "RETRY_EXISTING_SCOPE"
+      ? orderRefundProviderEvidence(await resolveOrderRefundProviderOutcome(preparedClaim))
+      : inspectedEvidence;
+    if (!evidence) throw new Error("Missing inspected refund");
     const finalized = await finalizePreparedRefund(
       orderId,
       preparedClaim,
       reconciled.reconciliationId,
+      evidence,
     );
     if (finalized.restoredActiveListingCount > 0) {
       revalidateListingSearchCaches();
@@ -195,7 +207,7 @@ export async function reconcileAmbiguousOrderRefund(
       ok: true,
       message: decision.action === "CONFIRMED_PROVIDER_EFFECT"
         ? "The exact existing Stripe refund was verified and recorded without creating another refund."
-        : "The still-safe idempotency scope was retried and the resulting refund was recorded.",
+        : "The refund was recorded after checking the original retry scope.",
     };
   } catch (error) {
     if (

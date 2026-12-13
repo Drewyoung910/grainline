@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as crypto from "node:crypto";
+import * as scanProvider from "../src/lib/refundProviderScan.ts";
+import * as errors from "../src/lib/stripeRefundProviderErrors.ts";
+import * as orders from "../src/lib/orderRefundProviderReconciliation.ts";
+import * as cases from "../src/lib/caseRefundProviderReconciliation.ts";
+import * as marketplace from "../src/lib/marketplaceRefunds.ts";
+import * as decisions from "../src/lib/orderRefundReconciliationState.ts";
+
+const clock = 1_777_046_000;
+
+function fixture(source) {
+  const isCase = source === "CASE";
+  const scope = isCase ? "case-resolve" : source === "SELLER" ? "seller-refund" : "blocked-checkout-refund";
+  const claimId = (isCase ? "case_resolution" : "order_refund") + "_claim_8b0d3dbf-58cc-4c38-9c7b-fbc1d35df79d";
+  const resolution = isCase ? "REFUND_PARTIAL" : "FULL";
+  const amount = isCase ? 500 : 1200;
+  const claim = {
+    claimId, source, claimGeneration: 1n, resolution, sourceId: "maker",
+    action: "replay", paymentIntentId: "pi_test", currency: "usd", refundAmountCents: amount,
+    itemsSubtotalCents: 1200, shippingAmountCents: 0, giftWrappingPriceCents: 0,
+    taxAmountCents: 0, canReverseTransfer: true, providerAuthorizedAtSeconds: clock,
+    idempotencyScope: `${scope}:${claimId}:${resolution}:${amount}`,
+  };
+  const refund = {
+    id: "re_good", object: "refund", amount, created: clock + 10,
+    currency: "usd", payment_intent: claim.paymentIntentId, status: "pending",
+    transfer_reversal: null, source_transfer_reversal: null,
+    metadata: {
+      grainline_refund_claim_id: claimId,
+      grainline_refund_claim_source: source,
+      grainline_refund_claim_generation: "1",
+      grainline_refund_idempotency_scope: claim.idempotencyScope,
+      grainline_refund_component: isCase ? "seller" : "full",
+    },
+  };
+  const inspect = isCase ? cases.inspectCaseRefundProviderEffect : orders.inspectOrderRefundProviderEffect;
+  const required = isCase ? cases.isCaseRefundProviderReconciliationRequiredError : orders.isOrderRefundProviderReconciliationRequiredError;
+  function scan(pages, retrieved = refund) {
+    return inspect(claim, {
+      providerAuthorizedAtSeconds: clock,
+      now: new Date((clock + 26 * 3600) * 1000),
+      client: {
+        list: async () => pages.shift(),
+        retrieve: async id => {
+          assert.equal(id, refund.id);
+          return retrieved;
+        },
+      },
+    });
+  }
+  return { claim, refund, scan, required };
+}
+
+for (const source of ["SELLER", "CASE"]) {
+  describe(source + " refund evidence", () => {
+    const { claim, refund, scan, required } = fixture(source);
+    const other = { ...refund, id: "re_other", amount: 10, metadata: {} };
+    const last = row => ({ data: [row], has_more: false });
+    for (const [problem, pages] of [
+      ["unknown end of scan", [{ data: [] }]],
+      ["repeated cursor row", [{ data: [other], has_more: true }, last(other)]],
+      ["wrong payment", [last({ ...other, payment_intent: "pi_else" })]],
+      ["unrecordable ID", [last({ ...other, id: "re_bad_id" })]],
+      ["unknown end after page one", [{ data: [other], has_more: true }, { data: [] }]],
+      ["missing timestamp", [last({ ...refund, metadata: {}, created: undefined })]],
+      ["contradictory tagged amount", [last({ ...refund, amount: 1 })]],
+      ["broken claim generation", [last({ ...other, metadata: { ...refund.metadata, grainline_refund_claim_generation: "3" } })]],
+    ]) {
+      it("stops before retry or release on " + problem, async () => {
+        await assert.rejects(scan([...pages]), required);
+      });
+    }
+    for (const [problem, changes] of [
+      ["other refund ID", { id: "re_other" }],
+      ["changed creation time", { created: refund.created + 1 }],
+      ["different funding component", { metadata: { ...refund.metadata, grainline_refund_component: "platform" } }],
+    ]) {
+      it("refuses a retrieved " + problem, async () => {
+        await assert.rejects(scan([last(refund)], { ...refund, ...changes }), required);
+      });
+    }
+    it("refuses out-of-range or mismatched reversal evidence", async () => {
+      for (const reversal of [
+        { id: "trr_one", amount: -1, currency: "usd" },
+        { id: "trr_one", amount: refund.amount + 1, currency: "usd" },
+        { id: "trr_one", amount: 10, currency: "eur" },
+        { id: "trr_one", amount: 10, currency: "usd", source_refund: "re_another" },
+      ]) {
+        await assert.rejects(scan([last(refund)], { ...refund, transfer_reversal: reversal }), required);
+      }
+    });
+    it("does not lose an earlier reversal on a later failed refund", async () => {
+      for (const key of ["transfer_reversal", "source_transfer_reversal"]) {
+        await assert.rejects(scan([last({ ...refund, [key]: "trr_seen" })], { ...refund, status: "failed" }), required);
+      }
+    });
+    it("accepts a later status and expanded transfer on the same refund", async () => {
+      const result = await scan([{ data: [other], has_more: true }, last(refund)], {
+        ...refund, payment_intent: { id: claim.paymentIntentId }, status: "succeeded",
+        transfer_reversal: { id: "trr_one", amount: 400, currency: "usd", source_refund: { id: refund.id } },
+      });
+      assert.equal(result.disposition, "USABLE_REFUND");
+      assert.deepEqual(result.providerResult.refundStatuses, ["succeeded"]);
+      assert.equal(result.providerResult.accountingEvidence.transferReversalAmountCents, 400);
+    });
+
+    it("rejects the wrong funding component even when both snapshots agree", async () => {
+      const wrong = { ...refund, metadata: { ...refund.metadata, grainline_refund_component: "platform" } };
+      await assert.rejects(scan([last(wrong)], wrong), required);
+    });
+
+    it("retains a valid platform-only refund without a seller reversal", async () => {
+      const platform = fixture(source);
+      platform.claim.canReverseTransfer = false;
+      const row = { ...platform.refund, metadata: { ...platform.refund.metadata, grainline_refund_component: "platform" } };
+      const result = await platform.scan([last(row)], row);
+      assert.equal(result.disposition, "USABLE_REFUND");
+      if (source === "CASE") assert.equal(result.providerResult.requiresManualTransferReconciliation, true);
+    });
+
+    it("keeps unconfirmed refunds in follow-up on create and replay", async () => {
+      const opts = { ...claim, amountCents: claim.refundAmountCents, idempotencyKeyBase: claim.idempotencyScope };
+      for (const status of ["pending", "requires_action", null, "succeeded"]) {
+        const row = { ...refund, status };
+        const fresh = await marketplace.createMarketplaceRefundWithCreator(opts, async () => row);
+        const replay = await scan([last(row)], row);
+        assert.equal(fresh.requiresManualFollowUp, status !== "succeeded");
+        assert.deepEqual(replay.providerResult.refundStatuses, [status]);
+        if (source === "CASE") assert.equal(replay.providerResult.requiresManualFollowUp, fresh.requiresManualFollowUp);
+      }
+    });
+
+    it("refuses a mismatched financial result on creation", async () => {
+      const opts = { ...claim, amountCents: claim.refundAmountCents, idempotencyKeyBase: claim.idempotencyScope };
+      for (const changes of [
+        { id: "re_bad_id" }, { amount: 1 }, { payment_intent: "pi_wrong" },
+        { transfer_reversal: { id: "trr_one", currency: "usd", amount: refund.amount + 1 } },
+      ]) {
+        await assert.rejects(marketplace.createMarketplaceRefundWithCreator(
+          opts, async () => ({ ...refund, ...changes }),
+        ), /inconsistent|invalid/i);
+      }
+    });
+
+    it("routes a terminal or unsupported response to staff on the first attempt", async () => {
+      const fresh = { ...claim, action: source === "CASE" ? "prepared" : "claimed", status: "PROVIDER_PENDING" };
+      for (const status of ["failed", "canceled", "unknown"]) {
+        const options = { createRefund: opts => marketplace.createMarketplaceRefundWithCreator(
+          opts, async () => ({ ...refund, status }),
+        ) };
+        await assert.rejects(source === "CASE"
+          ? cases.resolveCaseRefundProviderOutcome("staff", fresh, options)
+          : orders.resolveOrderRefundProviderOutcome(fresh, options), required);
+      }
+    });
+  });
+}
+
+for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
+  for (const mode of ["record", "retry", "release", "wait", "missing evidence"]) {
+    it(`${source} admin ${mode} uses only its authorized provider operation`, async () => {
+      const { claim, refund, scan } = fixture(source);
+      const inspection = await scan([{ data: mode === "record" || mode === "missing evidence" ? [refund] : [], has_more: false }]);
+      if (mode === "retry") inspection.inspectedAtSeconds = clock + 60;
+      if (mode === "wait") inspection.inspectedAtSeconds = clock + 24 * 3600;
+      if (mode === "missing evidence") inspection.providerResult = null;
+      const calls = [];
+      const finalize = async input => {
+        calls.push(input.evidence.primaryRefundId);
+        return { restoredActiveListingCount: 0 };
+      };
+      // Run the retry logic against a second, empty page. Even a still-valid
+      // idempotency scope must not authorize a create on the record path.
+      const replay = loadWithStubs("src/lib/orderRefundProviderReconciliation.ts", {
+        "node:crypto": crypto,
+        "./stripeRefundProviderErrors.ts": errors,
+        "./refundProviderScan.ts": scanProvider,
+        "./marketplaceRefunds.ts": {
+          ...marketplace,
+          createMarketplaceRefund: options => marketplace.createMarketplaceRefundWithCreator(
+            options, async (_, request) => {
+              calls.push(request.idempotencyKey);
+              return { ...refund, id: "re_second" };
+            },
+          ),
+        },
+        "@/lib/db": { prisma: { $queryRaw: () => [{ provider_authorized_at: new Date(Date.now() - 60_000) }] } },
+        "@/lib/stripe": { stripe: { refunds: {
+          list: async () => {
+            calls.push("second scan");
+            return { data: [], has_more: false };
+          },
+        } } },
+      });
+      const action = loadWithStubs("src/app/admin/orders/[id]/refundReconciliationActions.ts", {
+        "@clerk/nextjs/server": { auth: async () => ({ userId: "staff", sessionId: "session" }) },
+        "next/headers": { cookies: async () => ({ get: () => ({ value: "pin" }) }) },
+        "@/lib/adminPin": { verifyAdminPinCookieValue: () => true },
+        "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+        "@/lib/sanitize": { sanitizeText: value => value },
+        "@/lib/userIdentityAccess": { userClerkGate: () => ({ role: "ADMIN", id: "admin" }) },
+        "@/lib/orderRefundReconciliationAuthority": {
+          ...decisions,
+          prepareOrderRefundReconciliation: () => claim,
+          reconcileOrderRefundClaim: input => {
+            calls.push(input.action);
+            return { reconciliationId: "reconciliation" };
+          },
+          markOrderRefundClaimAmbiguous: () => calls.push("held"),
+        },
+        "@/lib/orderRefundProviderReconciliation": {
+          inspectOrderRefundProviderEffect: () => inspection,
+          resolveOrderRefundProviderOutcome: replay.resolveOrderRefundProviderOutcome,
+        },
+        "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: value => value },
+        "@/lib/orderRefundFinalization": {
+          finalizeSellerOrderRefund: finalize,
+          finalizeBlockedCheckoutOrderRefund: finalize,
+        },
+      });
+      const data = new FormData();
+      data.set("reason", "Verify the original payment");
+      data.set("action", "RETRY_EXISTING_SCOPE");
+      const result = await action.reconcileAmbiguousOrderRefund("order", null, data);
+      assert.deepEqual(calls, {
+        record: ["CONFIRMED_PROVIDER_EFFECT", "re_good"],
+        retry: ["RETRY_EXISTING_SCOPE", "second scan", claim.idempotencyScope + ":full", "re_second"],
+        release: ["CONFIRMED_NO_PROVIDER_EFFECT"],
+        wait: [],
+        "missing evidence": ["held"],
+      }[mode]);
+      assert.equal(result.ok, ["record", "retry", "release"].includes(mode));
+    });
+  }
+}

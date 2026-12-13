@@ -172,6 +172,13 @@ describe("structured email outbox renderer", () => {
     }
   });
 
+  it("keeps a deferred Case decision independent of the payment status", () => {
+    const email = renderStructuredEmailOutboxClaim(claim("case_resolved", payloads.case_resolved));
+    assert.match(email.subject, /partial refund approved/i);
+    assert.match(email.html, /partial refund of \$10\.00/i);
+    assert.doesNotMatch(email.html, /issued|5–10 business days/i);
+  });
+
   it("derives the case-message destination from a closed recipient-side enum", () => {
     const buyer = renderStructuredEmailOutboxClaim(claim("case_message", payloads.case_message));
     assert.equal(viewConversationUrl(buyer.html).pathname, "/dashboard/orders/order-1");

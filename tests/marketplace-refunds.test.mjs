@@ -27,6 +27,10 @@ function baseOpts(overrides = {}) {
   return opts;
 }
 
+function response(params, id, status = null) {
+  return { id, status, payment_intent: params.payment_intent, amount: params.amount, currency: "usd" };
+}
+
 function accountingEvidence(overrides = {}) {
   return {
     buyerRefundAmountCents: 11_325,
@@ -47,7 +51,7 @@ describe("marketplace refunds", () => {
       baseOpts(),
       async (params, requestOptions) => {
         calls.push({ params, requestOptions });
-        return { id: "re_full" };
+        return response(params, "re_full");
       },
     );
 
@@ -55,7 +59,7 @@ describe("marketplace refunds", () => {
       primaryRefundId: "re_full",
       refundIds: ["re_full"],
       refundStatuses: [null],
-      requiresManualFollowUp: false,
+      requiresManualFollowUp: true,
       sellerPortionCents: 10_500,
       taxAmountCents: 825,
       accountingEvidence: accountingEvidence(),
@@ -91,7 +95,7 @@ describe("marketplace refunds", () => {
       }),
       async (params, requestOptions) => {
         calls.push({ params, requestOptions });
-        return { id: "re_claim" };
+        return response(params, "re_claim");
       },
     );
 
@@ -142,7 +146,7 @@ describe("marketplace refunds", () => {
       }),
       async (params, requestOptions) => {
         calls.push({ params, requestOptions });
-        return { id: "re_case_claim" };
+        return response(params, "re_caseclaim");
       },
     );
 
@@ -180,7 +184,7 @@ describe("marketplace refunds", () => {
       baseOpts({ amountCents: 11_825, giftWrappingPriceCents: 500 }),
       async (params, requestOptions) => {
         calls.push({ params, requestOptions });
-        return { id: "re_full" };
+        return response(params, "re_full");
       },
     );
 
@@ -188,7 +192,7 @@ describe("marketplace refunds", () => {
       primaryRefundId: "re_full",
       refundIds: ["re_full"],
       refundStatuses: [null],
-      requiresManualFollowUp: false,
+      requiresManualFollowUp: true,
       sellerPortionCents: 11_000,
       taxAmountCents: 825,
       accountingEvidence: accountingEvidence({
@@ -220,7 +224,7 @@ describe("marketplace refunds", () => {
       baseOpts({ canReverseTransfer: false, reason: "requested_by_customer" }),
       async (params, requestOptions) => {
         calls.push({ params, requestOptions });
-        return { id: "re_platform" };
+        return response(params, "re_platform");
       },
     );
 
@@ -228,7 +232,7 @@ describe("marketplace refunds", () => {
       primaryRefundId: "re_platform",
       refundIds: ["re_platform"],
       refundStatuses: [null],
-      requiresManualFollowUp: false,
+      requiresManualFollowUp: true,
       sellerPortionCents: 0,
       taxAmountCents: 825,
       accountingEvidence: accountingEvidence({
@@ -263,7 +267,7 @@ describe("marketplace refunds", () => {
       async (params, requestOptions) => {
         calls.push({ params, requestOptions });
         return {
-          id: "re_partial",
+          ...response(params, "re_partial"),
           transfer_reversal: {
             id: "trr_partial",
             object: "transfer_reversal",
@@ -278,7 +282,7 @@ describe("marketplace refunds", () => {
       primaryRefundId: "re_partial",
       refundIds: ["re_partial"],
       refundStatuses: [null],
-      requiresManualFollowUp: false,
+      requiresManualFollowUp: true,
       sellerPortionCents: 1_200,
       taxAmountCents: 0,
       accountingEvidence: accountingEvidence({
@@ -312,9 +316,9 @@ describe("marketplace refunds", () => {
         resolution: "PARTIAL",
         amountCents: 1_200,
       }),
-      async () => {
+      async (params) => {
         return {
-          id: "re_partial",
+          ...response(params, "re_partial"),
           transfer_reversal: "trr_partial",
         };
       },
@@ -336,15 +340,15 @@ describe("marketplace refunds", () => {
       }),
       async (params, requestOptions) => {
         calls.push({ params, requestOptions });
-        return { id: "re_tax_only" };
+        return response(params, "re_taxonly");
       },
     );
 
     assert.deepEqual(result, {
-      primaryRefundId: "re_tax_only",
-      refundIds: ["re_tax_only"],
+      primaryRefundId: "re_taxonly",
+      refundIds: ["re_taxonly"],
       refundStatuses: [null],
-      requiresManualFollowUp: false,
+      requiresManualFollowUp: true,
       sellerPortionCents: 0,
       taxAmountCents: 825,
       accountingEvidence: accountingEvidence({
@@ -463,16 +467,16 @@ describe("marketplace refunds", () => {
   it("does not treat immediately failed Stripe refund responses as issued refunds", async () => {
     await assert.rejects(
       () =>
-        createMarketplaceRefundWithCreator(baseOpts(), async () => {
-          return { id: "re_failed", status: "failed" };
+        createMarketplaceRefundWithCreator(baseOpts(), async (params) => {
+          return response(params, "re_failed", "failed");
         }),
       /returned failed status/,
     );
 
     await assert.rejects(
       () =>
-        createMarketplaceRefundWithCreator(baseOpts(), async () => {
-          return { id: "re_canceled", status: "canceled" };
+        createMarketplaceRefundWithCreator(baseOpts(), async (params) => {
+          return response(params, "re_canceled", "canceled");
         }),
       /returned canceled status/,
     );
@@ -481,8 +485,8 @@ describe("marketplace refunds", () => {
   it("surfaces pending Stripe refund statuses for manual follow-up without dropping the refund id", async () => {
     const result = await createMarketplaceRefundWithCreator(
       baseOpts(),
-      async () => {
-        return { id: "re_pending", status: "pending" };
+      async (params) => {
+        return response(params, "re_pending", "pending");
       },
     );
 

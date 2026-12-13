@@ -2,9 +2,9 @@ import type Stripe from "stripe";
 import { calculateCheckoutAmounts } from "./checkoutAmounts.ts";
 
 type RefundResolution = "FULL" | "PARTIAL" | "REFUND_FULL" | "REFUND_PARTIAL";
-type CreatedRefund = Pick<Stripe.Refund, "id" | "status"> & {
-  transfer_reversal?: Stripe.Refund["transfer_reversal"];
-};
+type CreatedRefund = Pick<Stripe.Refund,
+  "id" | "status" | "payment_intent" | "currency" | "amount" | "transfer_reversal"
+>;
 type RefundCreator = (
   params: Stripe.RefundCreateParams,
   requestOptions: { idempotencyKey: string },
@@ -12,6 +12,7 @@ type RefundCreator = (
 
 type MarketplaceRefundOptions = {
   paymentIntentId: string;
+  currency?: string;
   resolution: RefundResolution;
   amountCents: number;
   itemsSubtotalCents: number;
@@ -118,20 +119,51 @@ function refundClaimMetadata(
   };
 }
 
-// Stripe answered, and the refund did not happen. Unlike a dropped connection,
-// retrying the same request cannot change that.
-export class StripeRefundTerminalStatusError extends Error {}
+// Keep a provider response needing review distinct from a dropped connection.
+export class StripeRefundEvidenceError extends Error {}
+export class StripeRefundTerminalStatusError extends StripeRefundEvidenceError {}
 
-function assertCreatedRefundUsable(refund: CreatedRefund) {
+// Mirror the identifiers and minor-unit bounds the record functions accept.
+// A transfer can be returned as an ID or expanded. Never infer its amount.
+export function refundMatchesPayment(
+  refund: CreatedRefund,
+  expected: { paymentIntentId: string; currency?: string; amountCents: number },
+) {
+  const intent = refund?.payment_intent;
+  const reversal = refund?.transfer_reversal;
+  const reversalId = typeof reversal === "string" ? reversal : reversal?.id;
+  if (
+    typeof refund?.id !== "string" || !/^re_[a-zA-Z0-9]{1,217}$/.test(refund.id)
+    || (typeof intent === "string" ? intent : intent?.id) !== expected.paymentIntentId
+    || refund.amount !== expected.amountCents
+    || typeof refund.currency !== "string" || !/^[a-zA-Z]{3}$/.test(refund.currency)
+    || (expected.currency !== undefined && refund.currency.toLowerCase() !== expected.currency)
+    || (reversal != null && (typeof reversalId !== "string" || !/^trr_[a-zA-Z0-9]{1,216}$/.test(reversalId)))
+  ) return false;
+  if (reversal == null || typeof reversal === "string") return true;
+  const source = reversal.source_refund;
+  return Number.isSafeInteger(reversal.amount)
+    && reversal.amount >= 0 && reversal.amount <= expected.amountCents
+    && reversal.currency === refund.currency
+    && (source == null || (typeof source === "string" ? source : source.id) === refund.id);
+}
+
+function assertCreatedRefundUsable(refund: CreatedRefund, opts: MarketplaceRefundOptions) {
+  if (!refundMatchesPayment(refund, opts)) {
+    throw new StripeRefundEvidenceError("Stripe returned inconsistent refund evidence.");
+  }
   if (refund.status === "failed" || refund.status === "canceled") {
     throw new StripeRefundTerminalStatusError(
       `Stripe refund ${refund.id} returned ${refund.status} status.`,
     );
   }
+  if (refund.status != null && !["pending", "requires_action", "succeeded"].includes(refund.status)) {
+    throw new StripeRefundEvidenceError("Stripe returned an unsupported refund status.");
+  }
 }
 
-function refundNeedsManualFollowUp(refund: CreatedRefund) {
-  return refund.status === "pending" || refund.status === "requires_action";
+export function refundNeedsManualFollowUp(refund: CreatedRefund) {
+  return refund.status !== "succeeded";
 }
 
 function transferReversalEvidence({
@@ -205,10 +237,10 @@ export async function createMarketplaceRefundWithCreator(
     const refund = await createStripeRefund(
       metadata ? { ...params, metadata } : params,
       {
-      idempotencyKey: `${opts.idempotencyKeyBase}:${suffix}`,
+        idempotencyKey: `${opts.idempotencyKeyBase}:${suffix}`,
       },
     );
-    assertCreatedRefundUsable(refund);
+    assertCreatedRefundUsable(refund, opts);
     return refund;
   };
 

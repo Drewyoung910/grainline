@@ -324,8 +324,8 @@ export default async function AdminCaseDetailPage({
       {isActive && !caseMessageHistory.isHistoricalPage && (
         <Section title="Resolve Case">
           <p className="text-sm text-neutral-600 mb-4">
-            Resolving will close the case. Full and partial refunds are processed immediately via
-            Stripe.
+            Resolving closes the case. If you approve a refund, Stripe may still be
+            processing it after the case closes.
           </p>
           <CaseResolutionPanel
             caseId={caseRecord.id}
@@ -347,8 +347,8 @@ export default async function AdminCaseDetailPage({
                 caseRecord.resolution === "DISMISSED"
                   ? "Dismissed — no refund"
                   : caseRecord.resolution === "REFUND_FULL"
-                  ? "Full refund issued"
-                  : "Partial refund issued"
+                  ? "Full refund approved"
+                  : "Partial refund approved"
               }
             />
             {caseRecord.refundAmountCents != null && (

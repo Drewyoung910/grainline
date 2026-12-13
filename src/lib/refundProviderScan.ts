@@ -1,0 +1,174 @@
+import type Stripe from "stripe";
+import { refundMatchesPayment } from "./marketplaceRefunds.ts";
+
+const MAX_REFUND_SCAN_PAGES = 20;
+const PAGE_SIZE = 100;
+
+type RefundListPage = {
+  data: Stripe.Refund[];
+  has_more: boolean;
+};
+
+export type RefundProviderClient = {
+  list(params: Stripe.RefundListParams): Promise<RefundListPage>;
+  retrieve(
+    id: string,
+    params: Stripe.RefundRetrieveParams,
+  ): Promise<Stripe.Refund>;
+};
+
+function refundPaymentIntentId(refund: Stripe.Refund) {
+  return typeof refund.payment_intent === "string"
+    ? refund.payment_intent
+    : refund.payment_intent?.id ?? null;
+}
+
+export function canonicalRefund(refund: Stripe.Refund) {
+  return {
+    id: refund.id,
+    created: refund.created,
+    amount: refund.amount,
+    currency: refund.currency,
+    paymentIntent: refundPaymentIntentId(refund),
+    status: refund.status ?? null,
+    metadata: {
+      claimId: refund.metadata?.grainline_refund_claim_id ?? null,
+      claimGeneration:
+        refund.metadata?.grainline_refund_claim_generation ?? null,
+      claimSource: refund.metadata?.grainline_refund_claim_source ?? null,
+      idempotencyScope:
+        refund.metadata?.grainline_refund_idempotency_scope ?? null,
+      component: refund.metadata?.grainline_refund_component ?? null,
+    },
+    transferReversal: typeof refund.transfer_reversal === "string"
+      ? { id: refund.transfer_reversal, amount: null }
+      : {
+          id: refund.transfer_reversal?.id ?? null,
+          amount: refund.transfer_reversal?.amount ?? null,
+        },
+    sourceTransferReversal: typeof refund.source_transfer_reversal === "string"
+      ? { id: refund.source_transfer_reversal, amount: null }
+      : {
+          id: refund.source_transfer_reversal?.id ?? null,
+          amount: refund.source_transfer_reversal?.amount ?? null,
+        },
+  };
+}
+
+type ScanClaim = {
+  claimId: string;
+  idempotencyScope: string;
+  paymentIntentId: string;
+  refundAmountCents: number;
+  currency: string;
+  itemsSubtotalCents: number;
+  shippingAmountCents: number;
+  giftWrappingPriceCents: number | null;
+  canReverseTransfer: boolean;
+};
+
+function consistentReversal(
+  before: Stripe.Refund["transfer_reversal"],
+  after: Stripe.Refund["transfer_reversal"],
+) {
+  if (!before) return true;
+  const id = typeof before === "string" ? before : before.id;
+  if (!after || !id || (typeof after === "string" ? after : after.id) !== id) return false;
+  return typeof before === "string" || (typeof after === "object" && before.amount === after.amount);
+}
+
+// Both absence and presence can authorize a money action. A partial response
+// cannot prove either. Keep network errors distinct from contradictory evidence.
+export async function scanRefundProvider(
+  client: RefundProviderClient,
+  claim: ScanClaim,
+  providerAuthorizedAtSeconds: number,
+  matchesMetadata: (metadata: Stripe.Metadata | null) => boolean,
+  Required: new (message: string) => Error,
+  partialCase = false,
+) {
+  const matches: Stripe.Refund[] = [];
+  const scannedRefunds: Stripe.Refund[] = [];
+  const seen = new Set<string>();
+  let startingAfter: string | undefined;
+  let scannedPageCount = 0;
+  const earliest = providerAuthorizedAtSeconds - 5 * 60;
+  const caseClaim = claim.idempotencyScope.startsWith("case-resolve:");
+  const sellerAmount = claim.itemsSubtotalCents + claim.shippingAmountCents
+    + (claim.giftWrappingPriceCents ?? 0);
+  const component = !claim.canReverseTransfer ? "platform"
+    : partialCase ? "seller" : sellerAmount === 0 ? "tax-only" : "full";
+
+  function validateRow(refund: Stripe.Refund) {
+    if (
+      !refund || refund.object !== "refund"
+      || typeof refund.id !== "string" || !/^re_[a-zA-Z0-9]{1,217}$/.test(refund.id)
+      || refundPaymentIntentId(refund) !== claim.paymentIntentId
+      || !Number.isSafeInteger(refund.amount) || refund.amount < 1
+      || typeof refund.currency !== "string" || refund.currency.toLowerCase() !== claim.currency
+      || !Number.isSafeInteger(refund.created) || refund.created < 1
+    ) throw new Required("Stripe refund evidence drifted from the payment");
+  }
+
+  function validateMatch(refund: Stripe.Refund) {
+    if (
+      !matchesMetadata(refund.metadata)
+      || !refundMatchesPayment(refund, {
+        paymentIntentId: claim.paymentIntentId,
+        amountCents: claim.refundAmountCents,
+        currency: claim.currency,
+      })
+      || refund.created < earliest
+      || refund.metadata?.grainline_refund_component !== component
+    ) throw new Required("Stripe refund evidence drifted from PostgreSQL authority");
+  }
+
+  for (;;) {
+    const page = await client.list({
+      payment_intent: claim.paymentIntentId,
+      limit: PAGE_SIZE,
+      ...(startingAfter ? { starting_after: startingAfter } : {}),
+    });
+    scannedPageCount += 1;
+    if (!Array.isArray(page?.data) || typeof page.has_more !== "boolean" || page.data.length > PAGE_SIZE) {
+      throw new Required("Incomplete Stripe refund page");
+    }
+    for (const refund of page.data) {
+      validateRow(refund);
+      if (seen.has(refund.id)) throw new Required("Repeated Stripe refund during pagination");
+      seen.add(refund.id);
+      scannedRefunds.push(refund);
+      if (refund.metadata?.grainline_refund_claim_id === claim.claimId
+        || refund.metadata?.grainline_refund_idempotency_scope === claim.idempotencyScope) {
+        validateMatch(refund);
+        matches.push(refund);
+      } else if (refund.amount === claim.refundAmountCents && refund.created >= earliest) {
+        throw new Required(caseClaim
+          ? "Stripe returned a plausible untagged Case refund"
+          : "Stripe returned a plausible untagged refund");
+      }
+    }
+    if (!page.has_more) break;
+    const last = page.data.at(-1);
+    if (!last || scannedPageCount >= MAX_REFUND_SCAN_PAGES) {
+      throw new Required("Stripe refund inspection exceeded its bounded scan");
+    }
+    startingAfter = last.id;
+  }
+  if (matches.length > 1) throw new Required("Stripe returned multiple refunds for one claim");
+  const evidence = { scannedPageCount, scannedObjectCount: scannedRefunds.length, scannedRefunds };
+  const listed = matches[0];
+  if (!listed) return { ...evidence, retrievedMatch: null };
+
+  const retrieved = await client.retrieve(listed.id, { expand: ["transfer_reversal"] });
+  validateRow(retrieved);
+  validateMatch(retrieved);
+  if (listed.id !== retrieved.id || listed.created !== retrieved.created) {
+    throw new Required("Stripe refund evidence drifted between listing and retrieval");
+  }
+  if (!consistentReversal(listed.transfer_reversal, retrieved.transfer_reversal)
+    || !consistentReversal(listed.source_transfer_reversal, retrieved.source_transfer_reversal)) {
+    throw new Required("Stripe transfer reversal evidence changed during inspection");
+  }
+  return { ...evidence, retrievedMatch: retrieved };
+}

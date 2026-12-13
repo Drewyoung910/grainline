@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import type Stripe from "stripe";
+import { canonicalRefund, scanRefundProvider, type RefundProviderClient } from "./refundProviderScan.ts";
 import {
   createMarketplaceRefund,
+  StripeRefundEvidenceError,
   type OrderRefundClaimProviderMetadata,
 } from "./marketplaceRefunds.ts";
 import type { OrderRefundClaim } from "./orderRefundClaimAuthority.ts";
 import { isDefinitiveStripeRefundRejection } from "./stripeRefundProviderErrors.ts";
 
 const SAFE_IDEMPOTENCY_RETRY_MS = 23 * 60 * 60 * 1000;
-const MAX_REFUND_SCAN_PAGES = 20;
 
 export class OrderRefundProviderReconciliationRequiredError extends Error {
   constructor(message: string) {
@@ -22,19 +23,6 @@ export function isOrderRefundProviderReconciliationRequiredError(
 ): error is OrderRefundProviderReconciliationRequiredError {
   return error instanceof OrderRefundProviderReconciliationRequiredError;
 }
-
-type RefundListPage = {
-  data: Stripe.Refund[];
-  has_more: boolean;
-};
-
-type RefundProviderClient = {
-  list(params: Stripe.RefundListParams): Promise<RefundListPage>;
-  retrieve(
-    id: string,
-    params: Stripe.RefundRetrieveParams,
-  ): Promise<Stripe.Refund>;
-};
 
 export type OrderRefundProviderDisposition =
   | "ABSENT"
@@ -87,35 +75,6 @@ function providerEvidenceSha256(input: {
   scannedRefunds: Stripe.Refund[];
   retrievedMatch: Stripe.Refund | null;
 }) {
-  const canonicalRefund = (refund: Stripe.Refund) => ({
-    id: refund.id,
-    created: refund.created,
-    amount: refund.amount,
-    currency: refund.currency,
-    paymentIntent: refundPaymentIntentId(refund),
-    status: refund.status ?? null,
-    metadata: {
-      claimId: refund.metadata?.grainline_refund_claim_id ?? null,
-      claimGeneration:
-        refund.metadata?.grainline_refund_claim_generation ?? null,
-      claimSource: refund.metadata?.grainline_refund_claim_source ?? null,
-      idempotencyScope:
-        refund.metadata?.grainline_refund_idempotency_scope ?? null,
-      component: refund.metadata?.grainline_refund_component ?? null,
-    },
-    transferReversal: typeof refund.transfer_reversal === "string"
-      ? { id: refund.transfer_reversal, amount: null }
-      : {
-          id: refund.transfer_reversal?.id ?? null,
-          amount: refund.transfer_reversal?.amount ?? null,
-        },
-    sourceTransferReversal: typeof refund.source_transfer_reversal === "string"
-      ? { id: refund.source_transfer_reversal, amount: null }
-      : {
-          id: refund.source_transfer_reversal?.id ?? null,
-          amount: refund.source_transfer_reversal?.amount ?? null,
-        },
-  });
   const canonical = {
     claimId: input.claim.claimId,
     claimGeneration: input.claim.claimGeneration.toString(),
@@ -132,33 +91,6 @@ function providerEvidenceSha256(input: {
       : null,
   };
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
-}
-
-function refundPaymentIntentId(refund: Stripe.Refund) {
-  return typeof refund.payment_intent === "string"
-    ? refund.payment_intent
-    : refund.payment_intent?.id ?? null;
-}
-
-function validateMatchedRefund(
-  refund: Stripe.Refund,
-  claim: OrderRefundClaim,
-  providerAuthorizedAtSeconds: number,
-) {
-  if (
-    refundPaymentIntentId(refund) !== claim.paymentIntentId
-    || refund.amount !== claim.refundAmountCents
-    || refund.currency.toLowerCase() !== claim.currency
-    || !metadataMatchesClaim(refund.metadata, claim)
-    || !["full", "platform", "tax-only"].includes(
-      refund.metadata?.grainline_refund_component ?? "",
-    )
-    || refund.created < providerAuthorizedAtSeconds - 5 * 60
-  ) {
-    throw new OrderRefundProviderReconciliationRequiredError(
-      "Stripe refund claim evidence drifted from PostgreSQL authority",
-    );
-  }
 }
 
 function providerResult(refund: Stripe.Refund) {
@@ -194,63 +126,16 @@ export async function inspectOrderRefundProviderEffect(
   const inspectedAtSeconds = Math.floor(
     (options.now ?? new Date()).getTime() / 1000,
   );
-  const matches: Stripe.Refund[] = [];
-  const plausibleUntagged: Stripe.Refund[] = [];
-  const scannedRefunds: Stripe.Refund[] = [];
-  let startingAfter: string | undefined;
-  let scannedPageCount = 0;
-  let scannedObjectCount = 0;
-
-  for (let pageNumber = 0; pageNumber < MAX_REFUND_SCAN_PAGES; pageNumber += 1) {
-    const page = await client.list({
-      payment_intent: claim.paymentIntentId,
-      limit: 100,
-      ...(startingAfter ? { starting_after: startingAfter } : {}),
-    });
-    scannedPageCount += 1;
-    scannedObjectCount += page.data.length;
-    scannedRefunds.push(...page.data);
-    for (const refund of page.data) {
-      if (metadataMatchesClaim(refund.metadata, claim)) {
-        matches.push(refund);
-      } else if (
-        refundPaymentIntentId(refund) === claim.paymentIntentId
-        && refund.amount === claim.refundAmountCents
-        && refund.currency.toLowerCase() === claim.currency
-        && refund.created >= options.providerAuthorizedAtSeconds - 5 * 60
-      ) {
-        plausibleUntagged.push(refund);
-      }
-    }
-    if (!page.has_more) break;
-    const last = page.data.at(-1);
-    if (!last || pageNumber === MAX_REFUND_SCAN_PAGES - 1) {
-      throw new OrderRefundProviderReconciliationRequiredError(
-        "Stripe refund claim inspection exceeded its bounded scan",
-      );
-    }
-    startingAfter = last.id;
-  }
-
-  if (matches.length > 1) {
-    throw new OrderRefundProviderReconciliationRequiredError(
-      "Stripe returned multiple refunds for one Grainline claim",
-    );
-  }
-  if (plausibleUntagged.length > 0) {
-    throw new OrderRefundProviderReconciliationRequiredError(
-      "Stripe returned a plausible untagged refund in the claim window; manual reconciliation is required",
-    );
-  }
-  if (matches.length === 0) {
-    const digest = providerEvidenceSha256({
-      claim,
-      inspectedAtSeconds,
-      scannedPageCount,
-      scannedObjectCount,
-      scannedRefunds,
-      retrievedMatch: null,
-    });
+  const scan = await scanRefundProvider(
+    client,
+    claim,
+    options.providerAuthorizedAtSeconds,
+    metadata => metadataMatchesClaim(metadata, claim),
+    OrderRefundProviderReconciliationRequiredError,
+  );
+  const digest = providerEvidenceSha256({ claim, inspectedAtSeconds, ...scan });
+  const retrieved = scan.retrievedMatch;
+  if (!retrieved) {
     return {
       disposition: "ABSENT",
       inspectedAtSeconds,
@@ -258,23 +143,6 @@ export async function inspectOrderRefundProviderEffect(
       providerResult: null,
     };
   }
-
-  const retrieved = await client.retrieve(matches[0]!.id, {
-    expand: ["transfer_reversal"],
-  });
-  validateMatchedRefund(
-    retrieved,
-    claim,
-    options.providerAuthorizedAtSeconds,
-  );
-  const digest = providerEvidenceSha256({
-    claim,
-    inspectedAtSeconds,
-    scannedPageCount,
-    scannedObjectCount,
-    scannedRefunds,
-    retrievedMatch: retrieved,
-  });
   if (retrieved.status === "failed" || retrieved.status === "canceled") {
     if (retrieved.transfer_reversal || retrieved.source_transfer_reversal) {
       throw new OrderRefundProviderReconciliationRequiredError(
@@ -360,6 +228,7 @@ export async function resolveOrderRefundProviderOutcome(
   try {
     return await (options.createRefund ?? createMarketplaceRefund)({
       paymentIntentId: claim.paymentIntentId,
+      currency: claim.currency,
       resolution: "FULL",
       amountCents: claim.refundAmountCents,
       itemsSubtotalCents: claim.itemsSubtotalCents,
@@ -371,6 +240,11 @@ export async function resolveOrderRefundProviderOutcome(
       claimMetadata: claimMetadata(claim),
     });
   } catch (error) {
+    if (error instanceof StripeRefundEvidenceError) {
+      throw new OrderRefundProviderReconciliationRequiredError(
+        "Refund response requires reconciliation before another attempt",
+      );
+    }
     if (isDefinitiveStripeRefundRejection(error)) {
       throw new OrderRefundProviderReconciliationRequiredError(
         "Stripe definitively rejected the refund request; staff reconciliation is required",

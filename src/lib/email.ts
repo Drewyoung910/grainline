@@ -653,15 +653,9 @@ export function renderCaseResolvedEmail(opts: {
   const orderUrl = `${APP_URL}/dashboard/orders/${orderId}`;
   const resolutionCopy = caseResolutionCopy(resolution, refundAmountCents, currency);
 
-  const refundNote =
-    resolutionCopy.refunding
-      ? `<p style="font-size:13px;color:#6B6A66;margin:0 0 16px;">Refunds typically appear within 5–10 business days.</p>`
-      : "";
-
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your case has been resolved.</p>
     <p style="font-size:14px;line-height:1.6;margin:0 0 16px;">${esc(resolutionCopy.body)}</p>
-    ${refundNote}
     ${btn("View order", orderUrl)}
   `;
 

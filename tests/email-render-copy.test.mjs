@@ -262,6 +262,49 @@ describe("refund after a checkout we could not complete", () => {
   });
 });
 
+describe("Case decisions without a settlement status", () => {
+  for (const resolution of ["REFUND_FULL", "REFUND_PARTIAL", "DISMISSED"]) {
+    it(resolution + " tells both parties the decision without claiming settlement", async () => {
+      const notices = [], jobs = [];
+      const result = {
+        resolution, refundAmountCents: resolution === "DISMISSED" ? null : 6170,
+        currency: "usd", orderId: "order", claimId: "claim", caseId: "case",
+        buyerUserId: "buyer", sellerUserId: "maker", resolutionMessageId: "message",
+      };
+      const actions = loadWithStubs("src/lib/caseStaffResolutionFinalization.ts", {
+        "@/lib/db": { prisma: { $transaction: run => run({}) } },
+        "@/lib/caseReadAuthority": { getVisibleCaseById: () => ({ reason: "OTHER", description: "buyer report" }) },
+        "@/lib/caseStaffResolutionAuthority": { finalizeCaseStaffResolution: () => result },
+        "@/lib/caseResolutionCopy": await import("../src/lib/caseResolutionCopy.ts"),
+        "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { CASE: "case", CASE_MESSAGE: "case_message" } },
+        "@/lib/notifications": { createNotificationOrThrow: input => notices.push(input) },
+        "@/lib/userEmailDeliveryAccess": { userEmailDeliveryRecipient: (_, { userId }) => ({ email: `${userId}@example.test` }) },
+        "@/lib/email": email,
+        "@/lib/emailOutbox": { enqueueEmailOutboxOnce: input => { jobs.push(input); return { job: null }; } },
+      });
+      await actions.finalizeCaseStaffResolutionWithSideEffects("staff", { resolution, caseId: "case" });
+      assert.deepEqual(jobs.map(job => job.dedupKey), ["case-resolution:claim", "case-resolution-seller:claim"]);
+      assert.deepEqual(notices.map(n => n.userId), ["buyer", "maker"]);
+      for (const [index, user] of ["buyer", "maker"].entries()) {
+        const job = jobs[index], notice = notices[index];
+        assert.equal(job.to, `${user}@example.test`);
+        assert.match(job.html, index ? /dashboard\/sales\/order/ : /dashboard\/orders\/order/);
+        const copy = [notice.title, notice.body, job.subject, job.html].join(" ");
+        assert.doesNotMatch(copy, /refund issued|has been issued|refunded|5–10 business days/i);
+        for (const message of [notice.body, job.html]) {
+          if (resolution === "DISMISSED") {
+            assert.match(message, /dismissed/i);
+            assert.doesNotMatch(message, /refund/i);
+          } else {
+            assert.match(message, resolution === "REFUND_FULL" ? /full refund/i : /partial refund of \$61\.70/i);
+            assert.match(message, /approved/i);
+          }
+        }
+      }
+    });
+  }
+});
+
 describe("refund notices follow the evidence at recording time", () => {
   for (const checkout of [false, true]) {
     it((checkout ? "blocked checkout" : "seller refund") + " tells the buyer when completion is unknown", async () => {

@@ -191,7 +191,7 @@ describe("Order refund provider reconciliation", () => {
       now: new Date(1_700_000_100_000),
       client: client([{
           data: [refund({
-            id: "re_unrelated_a",
+            id: "re_unrelateda",
             amount: 100,
             created: 1_699_000_000,
             metadata: {},
@@ -204,7 +204,7 @@ describe("Order refund provider reconciliation", () => {
       now: new Date(1_700_000_100_000),
       client: client([{
           data: [refund({
-            id: "re_unrelated_b",
+            id: "re_unrelatedb",
             amount: 100,
             created: 1_699_000_000,
             metadata: {},
@@ -287,7 +287,7 @@ describe("Order refund provider reconciliation", () => {
 
   it("paginates by provider cursor and fails closed at the scan bound", async () => {
     const fake = client([
-      { data: [refund({ id: "re_page_1", amount: 100, metadata: {} })], has_more: true },
+      { data: [refund({ id: "re_page1", amount: 100, metadata: {} })], has_more: true },
       { data: [], has_more: false },
     ]);
     const result = await inspectOrderRefundProviderEffect(claim(), {
@@ -295,10 +295,10 @@ describe("Order refund provider reconciliation", () => {
       providerAuthorizedAtSeconds: 1_777_046_000,
     });
     assert.equal(result.disposition, "ABSENT");
-    assert.equal(fake.calls[1].params.starting_after, "re_page_1");
+    assert.equal(fake.calls[1].params.starting_after, "re_page1");
 
     const endless = client(Array.from({ length: 20 }, (_, index) => ({
-      data: [refund({ id: `re_page_${index}`, amount: 100, metadata: {} })],
+      data: [refund({ id: `re_page${index}`, amount: 100, metadata: {} })],
       has_more: true,
     })));
     await rejectsReconciliationRequired(

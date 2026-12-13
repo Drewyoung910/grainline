@@ -47,7 +47,7 @@ function metadata(input = prepared()) {
 
 function refund(overrides = {}) {
   return {
-    id: "re_case_claim",
+    id: "re_caseclaim",
     object: "refund",
     amount: 1325,
     currency: "usd",
@@ -56,7 +56,7 @@ function refund(overrides = {}) {
     created: 1_777_046_400,
     metadata: metadata(),
     transfer_reversal: {
-      id: "trr_case_claim",
+      id: "trr_caseclaim",
       object: "transfer_reversal",
       amount: 1175,
       currency: "usd",
@@ -116,11 +116,11 @@ describe("Case refund provider reconciliation", () => {
     });
     assert.equal(result.disposition, "USABLE_REFUND");
     assert.deepEqual(result.providerResult, {
-      primaryRefundId: "re_case_claim",
-      refundIds: ["re_case_claim"],
+      primaryRefundId: "re_caseclaim",
+      refundIds: ["re_caseclaim"],
       refundStatuses: ["succeeded"],
       accountingEvidence: {
-        transferReversalId: "trr_case_claim",
+        transferReversalId: "trr_caseclaim",
         transferReversalAmountCents: 1175,
       },
       requiresManualTransferReconciliation: false,
@@ -128,7 +128,7 @@ describe("Case refund provider reconciliation", () => {
     });
     assert.deepEqual(fake.calls[1], {
       operation: "retrieve",
-      id: "re_case_claim",
+      id: "re_caseclaim",
       params: { expand: ["transfer_reversal"] },
     });
   });
@@ -190,7 +190,7 @@ describe("Case refund provider reconciliation", () => {
   it("paginates by cursor and preserves raw provider failures", async () => {
     const fake = client([
       {
-        data: [refund({ id: "re_page_1", amount: 100, metadata: {} })],
+        data: [refund({ id: "re_page1", amount: 100, metadata: {} })],
         has_more: true,
       },
       { data: [], has_more: false },
@@ -200,7 +200,7 @@ describe("Case refund provider reconciliation", () => {
       providerAuthorizedAtSeconds: 1_777_046_000,
     });
     assert.equal(result.disposition, "ABSENT");
-    assert.equal(fake.calls[1].params.starting_after, "re_page_1");
+    assert.equal(fake.calls[1].params.starting_after, "re_page1");
 
     const providerError = new Error("Stripe connection reset");
     await assert.rejects(
