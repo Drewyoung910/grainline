@@ -135,6 +135,15 @@ Recheck with signed-in buyers and makers on desktop and phone, with at least
 51 conversations and an empty filtered first page, before closing the live issue.
 See the [review record](analytics-review-20261212.md).
 
+## December 12 refund and checkout acceptance
+
+Before release, prove the seller queue correction and buyer and maker refund
+states together in staging. Check a pending refund, completion and a failed
+or reversed payment against provider test events. Check pickup privacy, an
+incomplete mixed parcel, a missing amount and an explicitly free rate in both
+checkout paths. Verify private file cleanup with real staging identities.
+See the [review gates and test limits](analytics-review-20261212.md).
+
 ## December 8 Production UI regression acceptance
 
 [The correction queue](ui-regressions-20261208.md) records the 38 user reports,
