@@ -187,7 +187,10 @@ On the reviewed app, verify retries from older tabs, item and wrap price changes
 after review, and a second shop failing after the first has reserved stock.
 Test failed sends and cross-account navigation without stale sidebar details.
 Repeat map pagination on iPhone and check mixed city membership against seeded
-shops. Require the staged CI run and refreshed dependency audit before release.
+shops. On a staging map with real tiles, test an initial style failure after
+a resize and another after changing location. The full list must remain usable
+without a working map. Retry, pan to an empty area, then restore the shops.
+Check both scroll fades, Show more and keyboard focus on device. Require the staged CI run and refreshed dependency audit before release.
 
 ## December 8 Production UI regression acceptance
 

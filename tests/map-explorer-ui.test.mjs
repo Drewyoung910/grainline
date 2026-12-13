@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const explorer = readFileSync("src/components/MakersMapExplorer.tsx", "utf8");
 
 test("the shop row returns to its first card after the new order has rendered", () => {
-  assert.match(explorer, /useLayoutEffect\(\(\) => \{\s*listRef\.current\?\.scrollTo\(\{ top: 0, left: 0, behavior: "instant" \}\);\s*\}, \[visibleIds\]\)/);
+  assert.match(explorer, /useLayoutEffect\(\(\) => \{\s*listRef\.current\?\.scrollTo\(\{ top: 0, left: 0, behavior: "instant" \}\);\s*updateFade\(\);\s*\}, \[visibleIds, updateFade\]\)/);
   const callback = explorer.slice(explorer.indexOf("const onVisiblePointsChange"), explorer.indexOf("React.useLayoutEffect"));
-  assert.doesNotMatch(callback, /scrollTo/);
+  assert.doesNotMatch(callback, /scrollTo\(/);
 });
 
 test("repeat bounds keep more shops and focus, while reordering shows the first page", () => {
@@ -22,6 +23,7 @@ test("repeat bounds keep more shops and focus, while reordering shows the first 
     },
     useCallback: fn => fn,
     useMemo: fn => fn(),
+    useEffect() {},
     useLayoutEffect() {},
     useRef: current => ({ current }),
   };
@@ -37,6 +39,8 @@ test("repeat bounds keep more shops and focus, while reordering shows the first 
     const tree = nodes(Explorer({ points, initialCenter: null, initialZoom: 4 }));
     return {
       map: tree.find(el => el.type === "map-fixture").props,
+      label: tree.find(el => el.type === "h2").props.children,
+      list: tree.find(el => el.type === "ul"),
       more: tree.find(el => el.props.children === "Show more"),
       cards: tree.filter(el => el.props.point),
     };
@@ -58,6 +62,14 @@ test("repeat bounds keep more shops and focus, while reordering shows the first 
   assert.equal(moved.map.highlightedId, null);
   report([]);
   assert.equal(render().cards.length, 0);
+  assert.equal(render().label, "No shops in view");
+  report(null);
+  assert.equal(render().label, "Shops on this map");
+  assert.equal(render().cards.length, 24);
+  render().more.props.onClick();
+  report(null);
+  assert.equal(render().cards.length, 48);
+  assert.match(render().list.props.className, /maker-list-fade scrollbar-hidden relative/);
   report(ids.slice(0, 1));
   assert.equal(render().more, undefined);
 });

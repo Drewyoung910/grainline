@@ -746,6 +746,23 @@ input, textarea, select {
   }
 }
 
+/* The shop list beside (desktop) or under (phone) the makers map. Fades the
+   end that still has more: sideways on a phone, top and bottom on desktop. */
+.maker-list-fade {
+  --fade-before: 0px;
+  --fade-after: 0px;
+  --fade-direction: to right;
+  mask-image: linear-gradient(var(--fade-direction), transparent, black var(--fade-before), black calc(100% - var(--fade-after)), transparent);
+  -webkit-mask-image: linear-gradient(var(--fade-direction), transparent, black var(--fade-before), black calc(100% - var(--fade-after)), transparent);
+}
+.maker-list-fade[data-more-before] { --fade-before: 16px; }
+.maker-list-fade[data-more-after] { --fade-after: 16px; }
+@media (min-width: 1024px) {
+  .maker-list-fade { --fade-direction: to bottom; }
+  .maker-list-fade[data-more-before] { --fade-before: 32px; }
+  .maker-list-fade[data-more-after] { --fade-after: 48px; }
+}
+
 /* ── Motion (2026-10-27 polish pass) ─────────────────────────────────────
    Every animation below only runs when the visitor has not asked for reduced
    motion. Only opacity and transform animate, so nothing re-lays out the

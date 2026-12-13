@@ -62,12 +62,13 @@ export default function MakersMapExplorer({
   const [loads] = React.useState<CardLoads>(() => new Map());
   const listRef = React.useRef<HTMLUListElement>(null);
 
-  const onVisiblePointsChange = React.useCallback((ids: string[]) => {
+  const onVisiblePointsChange = React.useCallback((ids: string[] | null) => {
     // Resize and moveend can report the same ordered shops again. In that
     // case a visitor may still be reading or focusing a card on a later page.
     setList(current => {
       const previous = current.visibleIds;
-      if (previous && previous.length === ids.length && previous.every((id, i) => id === ids[i])) {
+      if (previous === ids ||
+          (previous && ids && previous.length === ids.length && previous.every((id, i) => id === ids[i]))) {
         return current;
       }
       return { visibleIds: ids, limit: LIST_STEP, highlightedId: null };
@@ -78,12 +79,35 @@ export default function MakersMapExplorer({
     setList(current => current.highlightedId === id ? current : { ...current, highlightedId: id });
   }, []);
 
+  // Fade whichever ends still have more shops past them.
+  const updateFade = React.useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const before = Math.max(list.scrollLeft, list.scrollTop);
+    const after = Math.max(
+      list.scrollWidth - list.clientWidth - list.scrollLeft,
+      list.scrollHeight - list.clientHeight - list.scrollTop,
+    );
+    list.toggleAttribute("data-more-before", before > 2);
+    list.toggleAttribute("data-more-after", after > 2);
+  }, []);
+  // Cards grow as their photos and taglines arrive.
+  React.useEffect(() => {
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateFade);
+    observer.observe(list);
+    for (const card of list.children) observer.observe(card);
+    return () => observer.disconnect();
+  }, [points, visibleIds, limit, updateFade]);
+
   // A new area starts at its first shop. This waits for the new order to be on
   // the page: a snapping row holds on to the card it was resting on, so moving
   // it any earlier leaves the list open on the second or third shop.
   React.useLayoutEffect(() => {
     listRef.current?.scrollTo({ top: 0, left: 0, behavior: "instant" });
-  }, [visibleIds]);
+    updateFade();
+  }, [visibleIds, updateFade]);
 
   const byId = React.useMemo(() => new Map(points.map((point) => [point.id, point])), [points]);
   const inView = visibleIds
@@ -111,9 +135,11 @@ export default function MakersMapExplorer({
         <section aria-label="Shops on the map" className="flex min-h-0 min-w-0 flex-col">
           <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
             <h2 aria-live="polite" className="text-sm font-semibold text-neutral-900">
-              {inView.length === 0
-                ? "No shops in this area"
-                : `${inView.length} ${inView.length === 1 ? "shop" : "shops"} in this area`}
+              {visibleIds === null
+                ? "Shops on this map"
+                : inView.length === 0
+                  ? "No shops in view"
+                  : `${inView.length} ${inView.length === 1 ? "shop" : "shops"} in view`}
             </h2>
             {!everyShop && (
               <button
@@ -133,7 +159,9 @@ export default function MakersMapExplorer({
           ) : (
             <ul
               ref={listRef}
-              className="scrollbar-hidden -mx-4 flex min-h-0 snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scroll-padding-inline:1rem] sm:-mx-6 sm:px-6 sm:[scroll-padding-inline:1.5rem] lg:mx-0 lg:flex-1 lg:snap-none lg:flex-col lg:gap-4 lg:overflow-y-auto lg:overflow-x-hidden lg:overscroll-contain lg:px-0 lg:pb-2"
+              onScroll={updateFade}
+              // Keep absolutely positioned screen reader text inside the scroll area.
+              className="maker-list-fade scrollbar-hidden relative -mx-4 flex min-h-0 snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scroll-padding-inline:1rem] sm:-mx-6 sm:px-6 sm:[scroll-padding-inline:1.5rem] lg:mx-0 lg:flex-1 lg:snap-none lg:flex-col lg:gap-4 lg:overflow-y-auto lg:overflow-x-hidden lg:overscroll-contain lg:px-0 lg:pb-2"
             >
               {shown.map((point) => (
                 <MakerListCard
