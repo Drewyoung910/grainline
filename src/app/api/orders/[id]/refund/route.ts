@@ -211,6 +211,16 @@ export async function POST(
       );
     }
     const refundAmountCents = refundClaim.refundAmountCents;
+    const holdReceipt = async () => {
+      await markOrderRefundClaimAmbiguous({
+        claim: refundClaim,
+        reason: "SELLER_PROVIDER_AMBIGUOUS",
+      });
+      return privateJson(
+        { error: "The refund needs staff review. Do not retry or ship until it is resolved." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    };
 
     let refundId: string | null = null;
     let refundIds: string[] = [];
@@ -239,6 +249,8 @@ export async function POST(
       }
     } catch (err) {
       if (refundId) {
+        // A receipt conflict is permanent for this order snapshot.
+        if (getPrismaRawSqlState(err) === "G1301") return await holdReceipt();
         Sentry.captureException(err, {
           tags: { source: "seller_refund_finalize_retry" },
           extra: { orderId, refundId, refundIds, refundAmountCents },
@@ -258,6 +270,7 @@ export async function POST(
             revalidateFeaturedMakerCaches();
           }
         } catch (dbError) {
+          if (getPrismaRawSqlState(dbError) === "G1301") return await holdReceipt();
           Sentry.captureException(dbError, {
             tags: { source: "seller_refund_finalize_retry_failed" },
             extra: { orderId, refundId, refundIds, refundAmountCents },

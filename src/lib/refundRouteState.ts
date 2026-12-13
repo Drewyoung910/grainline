@@ -124,7 +124,7 @@ export function sellerRefundPreflightConflictResponse(
       return {
         status: HTTP_STATUS.CONFLICT,
         error:
-          "A refund attempt needs manual reconciliation before another refund can be issued.",
+          "This payment needs review. Contact Grainline support with the order number before issuing or retrying a refund.",
       };
     case "RECORDED":
       return {

@@ -74,6 +74,7 @@ import {
   isOrderRefundProviderReconciliationRequiredError,
   resolveOrderRefundProviderOutcome,
 } from "@/lib/orderRefundProviderReconciliation";
+import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { markOrderRefundClaimAmbiguous } from "@/lib/orderRefundReconciliationAuthority";
 import { bindBlockedCheckoutTransfer } from "@/lib/blockedCheckoutTransferAuthority";
 import { resolveCheckoutPaymentIntentRefs } from "@/lib/checkoutPaymentIntentRefs";
@@ -782,6 +783,15 @@ export async function POST(req: Request) {
             return;
           }
 
+          // Never acknowledge this signed delivery on a receipt conflict.
+          // Staff need the exact active claim to verify the provider outcome.
+          const holdReceipt = async (error: unknown): Promise<never> => {
+            await markOrderRefundClaimAmbiguous({
+              claim: refundClaim,
+              reason: "BLOCKED_CHECKOUT_PROVIDER_AMBIGUOUS",
+            });
+            throw error;
+          };
           try {
             const refund = await resolveOrderRefundProviderOutcome(refundClaim);
             refundId = refund.primaryRefundId;
@@ -805,6 +815,7 @@ export async function POST(req: Request) {
 
           } catch (refundError) {
             if (refundId) {
+              if (getPrismaRawSqlState(refundError) === "G1301") return await holdReceipt(refundError);
               Sentry.captureException(refundError, {
                 tags: { source: "stripe_webhook_blocked_checkout_finalize_retry" },
                 extra: {
@@ -830,6 +841,7 @@ export async function POST(req: Request) {
                   revalidateFeaturedMakerCaches();
                 }
               } catch (dbError) {
+                if (getPrismaRawSqlState(dbError) === "G1301") return await holdReceipt(dbError);
                 Sentry.captureException(dbError, {
                   tags: { source: "stripe_webhook_blocked_checkout_finalize_retry_failed" },
                   extra: { stripeSessionId: sessionId, orderId: input.orderId, reason: input.reason, refundId, refundIds },

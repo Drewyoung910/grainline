@@ -202,13 +202,13 @@ for (const source of ["SELLER", "CASE"]) {
 }
 
 for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
-  for (const mode of ["record", "retry", "release", "wait", "missing evidence", "late notice",
+  for (const mode of ["record", "amount conflict", "retry", "release", "wait", "missing evidence", "late notice",
     "overlap", "lost decision response", "replay", "failed retry", "superseded", "commit proof offline", "commit confirmed",
     "release race", "inspection offline", "contradictory inspection", "refresh failed", "invalid evidence",
     "partial before release", "partial after decision", "lost hold response"]) {
     it(`${source} admin ${mode} uses only its authorized provider operation`, async () => {
       const { claim, refund, scan } = fixture(source);
-      const inspection = await scan([{ data: ["record", "invalid evidence", "missing evidence"].includes(mode) ? [refund] : [], has_more: false }]);
+      const inspection = await scan([{ data: ["record", "amount conflict", "invalid evidence", "missing evidence"].includes(mode) ? [refund] : [], has_more: false }]);
       const external = { ...refund, id: "re_external", amount: 300, status: "succeeded", metadata: {} };
       if (["retry", "late notice", "replay", "overlap", "failed retry", "superseded", "commit proof offline",
         "commit confirmed", "lost decision response", "partial after decision", "lost hold response"].includes(mode)) {
@@ -219,6 +219,9 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
       const calls = [];
       const finalize = async input => {
         calls.push(input.evidence.primaryRefundId);
+        if (mode === "amount conflict") throw Object.assign(new Error("amount changed"), {
+          name: "PrismaClientKnownRequestError", clientVersion: "fixture", code: "P2010", meta: { code: "G1301" },
+        });
         if (mode === "commit confirmed") throw new Error("finalization reply lost");
         return { restoredActiveListingCount: 0 };
       };
@@ -343,6 +346,7 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
       const result = await action.reconcileAmbiguousOrderRefund("order", null, data);
       assert.deepEqual(calls, {
         record: ["CONFIRMED_PROVIDER_EFFECT", "re_good"],
+        "amount conflict": ["CONFIRMED_PROVIDER_EFFECT", "re_good"],
         retry: ["RETRY_EXISTING_SCOPE", "second scan", [claim.claimId, claim.idempotencyScope, "reconciliation"], claim.idempotencyScope + ":full", "re_second"],
         release: ["CONFIRMED_NO_PROVIDER_EFFECT"],
         wait: [],
@@ -372,7 +376,7 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
         assert.doesNotMatch(result.error, /re_external|pi_test/);
       }
       if (mode === "inspection offline") assert.match(result.error, /inspect/i);
-      if (mode === "late notice") assert.match(result.error, /Payment evidence changed.*Do not retry or release/);
+      if (mode === "late notice" || mode === "amount conflict") assert.match(result.error, /Payment evidence changed.*Do not retry or release/);
       if (["overlap", "replay", "lost decision response", "release race"].includes(mode)) {
         assert.match(result.error, /refresh/i);
       }

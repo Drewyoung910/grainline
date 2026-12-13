@@ -174,10 +174,8 @@ async function finalizePreparedRefund(
   try {
     return await finalize();
   } catch (firstError) {
-    if (isStaleBlockedCheckoutRefundReconciliation(
-      claim.source,
-      getPrismaRawSqlState(firstError),
-    )) {
+    const state = getPrismaRawSqlState(firstError);
+    if (state === "G1301" || isStaleBlockedCheckoutRefundReconciliation(claim.source, state)) {
       throw firstError;
     }
     logServerError(firstError, {

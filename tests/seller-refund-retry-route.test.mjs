@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as sqlErrors from "../src/lib/prismaRawSqlError.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
 const require = createRequire(import.meta.url);
@@ -27,13 +28,14 @@ const refund = { primaryRefundId: "re_1", refundIds: ["re_1"] };
 
 // The real route, with the database and Stripe replaced. Which state the order
 // is in comes from these answers, as it would from the fixed SQL functions.
-function fixture({ decisions, claimResult = { ...claim, action: decisions[0] === "PROCESSING" ? "replay" : "claimed" }, provider = async () => refund }) {
+function fixture({ decisions, claimResult = { ...claim, action: decisions[0] === "PROCESSING" ? "replay" : "claimed" }, provider = async () => refund, finalizeErrors = [] }) {
   const path = "src/app/api/orders/[id]/refund/route.ts";
   const state = { claims: 0, providerCalls: 0, finalized: 0, ambiguous: [] };
   const queue = [...decisions];
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     zod: require("zod"),
+    "@/lib/prismaRawSqlError": sqlErrors,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "maker" }) },
     "@/lib/apiAccountAccess": { accountAccessErrorResponse: () => null },
@@ -70,6 +72,7 @@ function fixture({ decisions, claimResult = { ...claim, action: decisions[0] ===
     "@/lib/orderRefundFinalization": {
       finalizeSellerOrderRefund: async () => {
         state.finalized += 1;
+        if (finalizeErrors.length) throw finalizeErrors.shift();
         return { restoredActiveListingCount: 0 };
       },
     },
@@ -134,6 +137,20 @@ test("a refund Stripe says failed goes to staff at once, not back to the maker",
   const response = await subject.post();
   assert.equal(response.status, 409);
   assert.deepEqual(subject.state.ambiguous, ["SELLER_PROVIDER_AMBIGUOUS"]);
+});
+
+test("a conflicting late receipt goes to staff without another refund or a success response", async () => {
+  for (const transient of [false, true]) {
+    const error = { name: "PrismaClientKnownRequestError", code: "P2010", clientVersion: "test",
+      meta: { code: "G1301" } };
+    const subject = fixture({ decisions: ["READY"], finalizeErrors: transient ? [new Error("disconnect"), error] : [error] });
+    const response = await subject.post();
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /Do not retry or ship/);
+    assert.equal(subject.state.finalized, transient ? 2 : 1);
+    assert.equal(subject.state.providerCalls, 1);
+    assert.deepEqual(subject.state.ambiguous, ["SELLER_PROVIDER_AMBIGUOUS"]);
+  }
 });
 
 test("a dropped connection stays retryable and does not bother staff", async () => {

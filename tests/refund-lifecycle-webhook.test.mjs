@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Stripe from "stripe";
+import * as sqlErrors from "../src/lib/prismaRawSqlError.ts";
+import * as refs from "../src/lib/checkoutPaymentIntentRefs.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as signature from "../src/lib/stripeWebhookSignatureRotation.mjs";
 import * as webhook from "../src/lib/stripeWebhookState.ts";
@@ -34,8 +36,38 @@ async function deliver(payload, options = {}) {
     "next/headers": { headers: async () => new Headers({ "stripe-signature": options.bad ? "bad" : header }) },
     "next/server": { NextResponse: Response },
     "@/lib/db": { prisma: { ...db, $transaction: (run) => run(db) } },
-    "@/lib/stripe": { stripe: { webhooks: stripe.webhooks, events: { retrieve: async () => options.full } } },
+    "@/lib/stripe": { stripe: {
+      webhooks: stripe.webhooks, events: { retrieve: async () => options.full },
+      checkout: { sessions: {
+        retrieve: async () => payload.data.object, listLineItems: async () => ({ data: [], has_more: false }),
+      } },
+    } },
     "@/lib/stripeWebhookState": webhook,
+    "@/lib/prismaRawSqlError": sqlErrors,
+    ...(options.checkout ? {
+      "@/lib/security": { logSecurityEvent: () => {} },
+      "@/lib/checkoutPaymentIntentRefs": refs,
+      "@/lib/orderCheckoutExistingAuthority": { readExistingCheckoutOrder: async () => ({
+        outcome: "retry", orderId: "order", retryReason: "blocked", sellerUserIds: [],
+      }) },
+      "@/lib/orderRefundClaimAuthority": { claimBlockedCheckoutOrderRefund: async () => ({
+        claimId: "claim", claimGeneration: 2n, source: "BLOCKED_CHECKOUT",
+      }) },
+      "@/lib/orderRefundProviderReconciliation": {
+        resolveOrderRefundProviderOutcome: async () => {
+          calls.push(["provider"]);
+          return { primaryRefundId: "re_fixture", refundIds: ["re_fixture"] };
+        },
+      },
+      "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: () => ({ refundStatus: "pending" }) },
+      "@/lib/orderRefundFinalization": { finalizeBlockedCheckoutOrderRefund: async () => {
+        calls.push(["record"]);
+        if (options.errors.length) throw options.errors.shift();
+        return { restoredActiveListingCount: 0 };
+      } },
+      "@/lib/orderRefundReconciliationAuthority": { markOrderRefundClaimAmbiguous: async ({ claim, reason }) =>
+        calls.push(["review", claim.claimId, claim.claimGeneration, reason]) },
+    } : {}),
     "@/lib/orderPaymentSignedWebhook": payment,
     "@/lib/stripeWebhookSignatureRotation.mjs": signature,
     "@/lib/httpStatus": statuses, "@/lib/requestBody": body, "@/lib/stripeConnectV2": connect,
@@ -53,7 +85,12 @@ async function deliver(payload, options = {}) {
     process.env.STRIPE_WEBHOOK_SECRET = secret;
     delete process.env.STRIPE_WEBHOOK_SECRET_NEXT;
     process.env.STRIPE_SECRET_KEY = "sk_test_fixture";
-    const result = await POST(new Request("http://localhost", { method: "POST", body: requestBody }));
+    const response = POST(new Request("http://localhost", { method: "POST", body: requestBody }));
+    if (options.expectedError) {
+      await assert.rejects(response, error => error === options.expectedError);
+      return { calls };
+    }
+    const result = await response;
     return { status: result.status, calls };
   } finally {
     for (const key of ["STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET_NEXT", "STRIPE_SECRET_KEY"]) {
@@ -92,6 +129,24 @@ for (const [name, patch] of Object.entries({
     assert.deepEqual(calls.map(row => row[0]), ["reserve", "fail"]);
   });
 }
+
+test("a blocked checkout holds a mismatched receipt and keeps the signed lease retryable", async () => {
+  const checkout = { ...event, id: "evt_checkout", type: "checkout.session.completed",
+    data: { object: { id: "cs_fixture", object: "checkout.session", amount_total: 12999, amount_subtotal: 12999,
+      payment_status: "paid", currency: "usd", metadata: {}, payment_intent: {
+        id: "pi_example", latest_charge: { id: "ch_example", transfer: "tr_example" },
+      } } } };
+  const error = { name: "PrismaClientKnownRequestError", code: "P2010", clientVersion: "test", meta: { code: "G1301" } };
+  for (const transient of [false, true]) {
+    const { calls } = await deliver(checkout, { checkout: true, expectedError: error,
+      errors: transient ? [new Error("disconnect"), error] : [error] });
+    assert.deepEqual(calls.map(row => row[0]), ["reserve", "provider", "record", ...(transient ? ["record"] : []), "review", "fail"]);
+    assert.deepEqual(calls.at(-2), ["review", "claim", 2n, "BLOCKED_CHECKOUT_PROVIDER_AMBIGUOUS"]);
+  }
+  const retry = await deliver(checkout, { checkout: true, errors: [new Error("disconnect")] });
+  assert.equal(retry.status, 200);
+  assert.deepEqual(retry.calls.map(row => row[0]), ["reserve", "provider", "record", "record", "complete"]);
+});
 
 test("thin event hydration cannot change the refund identity or mode", async () => {
   const thin = { ...event, data: { object: { object: "refund", id: refund.id } } };

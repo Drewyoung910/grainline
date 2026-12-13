@@ -352,6 +352,19 @@ BEGIN
         'CASE WHEN public.grainline_refund_needs_review(source_order.id)
           THEN ''needs_review'' ELSE refund.status::text END,');
     END IF;
+    IF spec.kind IN ('preflight','claim') THEN
+      -- The participant view can reconstruct missing subtotals from items.
+      -- The claim cannot, so never issue an extras-only refund as a full one.
+      definition := replace(definition, 'IF public.grainline_refund_needs_review(locked_order.id) THEN',
+        $guard$IF public.grainline_refund_needs_review(locked_order.id)
+     OR coalesce(locked_order."itemsSubtotalCents",0) <= 0
+     OR (locked_order."chargedTotalCents" IS NOT NULL AND locked_order."chargedTotalCents" IS DISTINCT FROM
+       locked_order."itemsSubtotalCents"::bigint + coalesce(locked_order."shippingAmountCents",0)
+         + coalesce(locked_order."giftWrappingPriceCents",0) + coalesce(locked_order."taxAmountCents",0)) THEN$guard$);
+      IF strpos(definition,'locked_order."chargedTotalCents" IS DISTINCT FROM')=0 THEN
+        RAISE EXCEPTION 'Seller amount guard missed %', spec.signature;
+      END IF;
+    END IF;
     IF definition = pg_get_functiondef(routine) THEN RAISE EXCEPTION 'Reader update missed'; END IF;
     EXECUTE definition;
     IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=routine AND proowner=before_row.proowner
@@ -368,12 +381,19 @@ CREATE FUNCTION public.grainline_refund_create_allowed(p_claim text,p_scope text
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $allow$
   SELECT session_user='grainline_app_runtime' AND EXISTS (
     SELECT FROM public."Order" o
+    CROSS JOIN LATERAL (SELECT o."itemsSubtotalCents"::bigint + coalesce(o."shippingAmountCents",0)
+      + coalesce(o."giftWrappingPriceCents",0) + coalesce(o."taxAmountCents",0) AS total) amount
     WHERE (o."refundClaimId"=p_claim OR o."caseResolutionClaimId"=p_claim)
+      -- Also protect claims made before the preparation guards.
+      AND o."itemsSubtotalCents" > 0
+      AND (o."chargedTotalCents" IS NULL OR o."chargedTotalCents" = amount.total)
       AND o."sellerRefundId"='pending' AND o."sellerRefundLockedAt" IS NOT NULL
       AND NOT o."paymentRefundBlocked" AND NOT o."paymentOpenDisputeBlocked"
       AND NOT public.grainline_refund_needs_review(o.id)
       AND (
         (o."refundClaimId"=p_claim AND o."refundClaimIdempotencyScope"=p_scope
+          AND p_scope = (CASE o."refundClaimSource" WHEN 'SELLER' THEN 'seller-refund:'
+            WHEN 'BLOCKED_CHECKOUT' THEN 'blocked-checkout-refund:' END) || p_claim || ':FULL:' || amount.total::text
           AND o."refundClaimProviderAuthorizedAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '23 hours'
           -- A staff decision takes ownership of retries for this generation.
           -- Neither a delayed initial worker nor an expired decision may borrow
@@ -400,13 +420,8 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalo
               AND r."createdAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '15 minutes'
           )))
         OR EXISTS (SELECT FROM public."CaseResolutionClaim" c
-          CROSS JOIN LATERAL (SELECT o."itemsSubtotalCents"::bigint + coalesce(o."shippingAmountCents",0)
-            + coalesce(o."giftWrappingPriceCents",0) + coalesce(o."taxAmountCents",0) AS total) amount
           WHERE p_decision IS NULL AND c.id=p_claim AND o."caseResolutionClaimId"=c.id AND c."orderId"=o.id
             AND c."idempotencyScope"=p_scope AND c.status='PROVIDER_PENDING'
-            -- Also protect a replay of a claim made before the preparation guard.
-            AND o."itemsSubtotalCents" > 0
-            AND (o."chargedTotalCents" IS NULL OR o."chargedTotalCents" = amount.total)
             AND c."refundAmountCents" BETWEEN 1 AND amount.total
             AND (c.resolution='REFUND_PARTIAL'
               OR (c.resolution='REFUND_FULL' AND c."refundAmountCents" = amount.total))
@@ -429,12 +444,15 @@ DECLARE
   before_row pg_proc%ROWTYPE;
   definition text;
   expression text;
+  owner_only boolean;
   n integer;
 BEGIN
   FOR spec IN SELECT * FROM (VALUES
     ('grainline_order_refund_reconcile',2,'9db19c253da62da5ded4523df22d192a2fb4c16b3c2bea28b32a5f73f4a435ae'),
     ('grainline_order_refund_claim_mark_ambiguous',1,'a1b96152272410fd793137cfeba3c99a8e8f92f47cae722cc6056001ff420529'),
     ('grainline_seller_refund_record',2,'b0c3ecdd9b06f6b32a34fd8abb8cca1196ff6485f1ef9f146f3c52247eb34645'),
+    ('grainline_stripe_checkout_refund_review',1,'6e70c70d653846198ca514e31b5b4b1b67c3bc2c96672019edded91141b13f41'),
+    ('grainline_blocked_checkout_refund_claim',0,'487196308c1fec3e473e58ee3a7a47b90adc22e371ff398c89b2dc0499648cc8'),
     ('grainline_blocked_checkout_refund_record_core',1,'9d560d8631fea27825a69991070773b5ae09c064ff1781b505835c0d2be68b03'),
     ('grainline_case_staff_resolution_prepare',1,'6e08abcc291356055e9ddd8c00e0353758c43da70c6c52b22b278a3ea205474d'),
     ('grainline_case_staff_resolution_provider_recover',2,'24a7cfa46a7c761d22152e40b65dac54e85ead55782e5b374ad27922553478c2'),
@@ -445,6 +463,7 @@ BEGIN
     ('grainline_case_staff_resolution_provider_recovery_load',1,'764b4e40e9827676e1b2b57f02d88844883199e00ed03d3993cfc55d16c9989a')
   ) AS sources(name, notes, fingerprint)
   LOOP
+    owner_only := spec.name IN ('grainline_blocked_checkout_refund_claim','grainline_blocked_checkout_refund_record_core');
     SELECT * INTO STRICT before_row FROM pg_proc
       WHERE pronamespace='public'::regnamespace AND proname=spec.name;
     definition := pg_get_functiondef(before_row.oid);
@@ -452,13 +471,61 @@ BEGIN
        OR before_row.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
        OR encode(sha256(convert_to(definition,'UTF8')),'hex') IS DISTINCT FROM spec.fingerprint
        OR has_function_privilege('grainline_app_runtime', before_row.oid, 'EXECUTE')
-          IS DISTINCT FROM (spec.name <> 'grainline_blocked_checkout_refund_record_core')
+          IS DISTINCT FROM (NOT owner_only)
        OR EXISTS (SELECT FROM aclexplode(coalesce(before_row.proacl,acldefault('f',before_row.proowner))) a
          WHERE a.grantee <> before_row.proowner
-           AND (a.grantee <> 'grainline_app_runtime'::regrole OR a.is_grantable)) THEN
+           AND (owner_only OR a.grantee <> 'grainline_app_runtime'::regrole OR a.is_grantable)) THEN
       RAISE EXCEPTION 'Unexpected recovery routine %', spec.name;
     END IF;
-    IF spec.name='grainline_order_refund_reconcile' THEN
+    IF spec.name='grainline_stripe_checkout_refund_review' THEN
+      -- Retain the signed event and held-order checks. Append only the new
+      -- explanation, never the derived prefix or a clipped prior warning.
+      definition := replace(definition, '  UPDATE public."Order" AS target',
+        $guard$  IF outcome='state_changed' AND (
+    coalesce(source_order."itemsSubtotalCents",0) <= 0 OR
+    (source_order."chargedTotalCents" IS NOT NULL AND source_order."chargedTotalCents" IS DISTINCT FROM
+      source_order."itemsSubtotalCents"::bigint + coalesce(source_order."shippingAmountCents",0)
+        + coalesce(source_order."giftWrappingPriceCents",0) + coalesce(source_order."taxAmountCents",0))
+  ) THEN
+    source_note := 'Automatic refund paused. The order amounts need review against the original payment.';
+  ELSE
+    source_note := pg_catalog.btrim(pg_catalog.substr(source_note,pg_catalog.length(source_review_prefix)+1));
+  END IF;
+
+  UPDATE public."Order" AS target$guard$);
+      definition := replace(definition,'pg_catalog.left(source_note, 10000)',
+        'public.grainline_refund_warning(target."reviewNote", source_note)');
+      IF strpos(definition,'The order amounts need review')=0 THEN
+        RAISE EXCEPTION 'Checkout review explanation missing';
+      END IF;
+    ELSIF spec.name='grainline_blocked_checkout_refund_claim' THEN
+      -- Keep the signed checkout amount check and refuse a conflicting stored charge.
+      definition := replace(definition,'  transition_at := (',
+        $guard$  IF coalesce(locked_order."itemsSubtotalCents",0) <= 0 OR
+     (locked_order."chargedTotalCents" IS NOT NULL AND locked_order."chargedTotalCents" IS DISTINCT FROM claim_amount) THEN
+    RETURN NULL;
+  END IF;
+  transition_at := ($guard$);
+      IF strpos(definition,'locked_order."chargedTotalCents" IS DISTINCT FROM claim_amount')=0 THEN
+        RAISE EXCEPTION 'Blocked checkout amount guard missed';
+      END IF;
+    ELSIF spec.name IN ('grainline_seller_refund_record','grainline_blocked_checkout_refund_record_core') THEN
+      -- These writers record the full refund and restore stock together.
+      -- Leave an exact prior receipt replay alone. Never book a different
+      -- amount under the same claim after the provider returns.
+      definition := replace(definition, '  IF refund_amount <= 0',
+        $guard$  IF coalesce(locked_order."itemsSubtotalCents",0) <= 0
+     OR (locked_order."chargedTotalCents" IS NOT NULL AND locked_order."chargedTotalCents" IS DISTINCT FROM refund_amount)
+     OR locked_order."refundClaimIdempotencyScope" IS DISTINCT FROM
+        (CASE locked_order."refundClaimSource" WHEN 'SELLER' THEN 'seller-refund:'
+         WHEN 'BLOCKED_CHECKOUT' THEN 'blocked-checkout-refund:' END) || p_claim_id || ':FULL:' || refund_amount::text THEN
+    RAISE EXCEPTION 'Refund amount requires review' USING ERRCODE='G1301';
+  END IF;
+  IF refund_amount <= 0$guard$);
+      IF regexp_count(definition,'Refund amount requires review')<>1 THEN
+        RAISE EXCEPTION 'Refund receipt guard missed %',spec.name;
+      END IF;
+    ELSIF spec.name='grainline_order_refund_reconcile' THEN
       definition := replace(definition,'  retry_deadline :=',
         $guard$  source_now := pg_catalog.clock_timestamp() AT TIME ZONE 'UTC';
   IF provider_inspected_at < source_now - INTERVAL '10 minutes' THEN
@@ -466,6 +533,8 @@ BEGIN
   END IF;
   IF p_action IS DISTINCT FROM 'CONFIRMED_PROVIDER_EFFECT' AND (
        public.grainline_refund_needs_review(locked_order.id)
+       OR coalesce(locked_order."itemsSubtotalCents",0) <= 0
+       OR (locked_order."chargedTotalCents" IS NOT NULL AND locked_order."chargedTotalCents" IS DISTINCT FROM claim_amount)
        OR locked_order."paymentRefundBlocked" OR locked_order."paymentOpenDisputeBlocked"
        OR EXISTS (SELECT FROM public."OrderRefundReconciliation" r WHERE r."claimId"=p_claim_id
          AND r."claimGeneration"=p_claim_generation AND r.action='CONFIRMED_PROVIDER_EFFECT')
@@ -556,8 +625,8 @@ BEGIN
     END IF;
     IF spec.name IN ('grainline_order_refund_reconcile','grainline_case_staff_resolution_provider_recover')
        AND strpos(definition,'G1301')=0 THEN RAISE EXCEPTION 'Missing guard %',spec.name; END IF;
-    -- Every pinned assignment is the last SET expression before the Order predicate.
-    n := 0;
+    -- The checkout review uses target, all remaining assignments use orders.
+    n := CASE WHEN spec.name='grainline_stripe_checkout_refund_review' THEN 1 ELSE 0 END;
     FOR expression IN SELECT m[1] FROM regexp_matches(definition,
         '"reviewNote" =(.+?)(?=\n +WHERE orders\.id = locked_order\.id)', 'g') m
     LOOP
@@ -568,7 +637,8 @@ BEGIN
           substring(expression FROM position('||' IN expression)+2)
         ELSE expression END || E')\n');
     END LOOP;
-    IF n<>spec.notes OR regexp_count(definition,'public\.grainline_refund_warning\(')<>n THEN
+    IF n<>spec.notes OR regexp_count(definition,'public\.grainline_refund_warning\(')
+       <> n THEN
       RAISE EXCEPTION 'Unexpected recovery note shape %',spec.name;
     END IF;
     EXECUTE definition;

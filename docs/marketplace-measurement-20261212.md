@@ -299,6 +299,8 @@ A true reconciliation still needs a separately authorized provider inventory, ma
 
 ## Finance reporting hold
 
+Keep [seller and blocked checkout amount conflicts](analytics-review-20261212.md#december-13-seller-and-blocked-checkout-refund-amounts) out of settled refund figures pending reconciliation. A missing local receipt can coexist with a provider refund. Never infer zero refunded, a completed full refund or net proceeds from a claim, a calculated participant total or a staff review decision.
+
 A [Case refund amount conflict](analytics-review-20261212.md#december-13-case-refund-totals) can leave a recorded payment and an open case. Keep it in operational review. Count neither an inspection nor a resolution as an additional refund. No reported refund total can be inferred from the Case status alone.
 
 [Staff order evidence](analytics-review-20261212.md#december-13-staff-order-evidence) distinguishes a recorded checkout from a reconstructed total. The payment history can mix individual refund events, cumulative charge snapshots and internal records of the same money. Its timestamps show when Grainline recorded each entry. A late arrival can concern an earlier refund. Do not sum these entries, infer a remaining refundable balance or use them as a refund rate.

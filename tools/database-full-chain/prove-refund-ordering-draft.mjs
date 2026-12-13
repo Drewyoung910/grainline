@@ -21,6 +21,9 @@ import { staffPaymentView } from "../../tests/helpers/staff-payment-view.mjs";
 import * as paymentState from "../../src/lib/orderPaymentEventReadState.ts";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
 import * as context from "../../src/lib/dbUserContextState.ts";
+import * as checkoutReview from "../../src/lib/orderCheckoutRefundReviewState.ts";
+import * as participantState from "../../src/lib/orderParticipantDetailState.ts";
+import { orderTotalCents } from "../../src/lib/orderTotals.ts";
 import * as orderState from "../../src/lib/orderStaffReadState.ts";
 import * as sqlErrors from "../../src/lib/prismaRawSqlError.ts";
 import { stripeWebhookEventReservationFromRows, stripeWebhookCompletionFromRows } from "../../src/lib/stripeWebhookEventState.ts";
@@ -555,6 +558,87 @@ async function priorRetry(id) {
   return prior;
 }
 
+async function proveOrderAmounts(fixed) {
+  const modules = { "@/lib/db": { prisma: app }, "@prisma/client": { Prisma },
+    "@/lib/dbUserContextState": context, "@/lib/orderParticipantDetailState": participantState };
+  const { readSellerOrderDetail } = loadWithStubs("src/lib/orderParticipantDetailAuthority.ts", modules);
+  const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", modules);
+  const { sellerRefundPreflight } = loadWithStubs("src/lib/orderSellerRefundPreflightAuthority.ts", modules);
+  const samples = fixed
+    ? [["high",13999,10000], ["low",11999,10000], ["zero",0,10000], ["extras",null,0], ["legacy",null,10000]]
+    : [["original",13999,10000]];
+  for (const [name, charged, subtotal] of samples) {
+    const id = "amount" + name;
+    await order(id);
+    await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
+      "chargedTotalCents"=$2, "itemsSubtotalCents"=$3 WHERE id=$1`, [id, charged, subtotal]);
+    const input = { actorUserId: "maker", orderId: id };
+    const total = orderTotalCents(await readSellerOrderDetail("maker", id));
+    assert.equal(total, 12999);
+    const allow = !fixed || name === "legacy";
+    assert.equal(await sellerRefundPreflight(input), allow ? "READY" : "AMBIGUOUS");
+    const claim = await claims.claimSellerOrderRefund({ ...input, currency: "usd", amountCents: total, intent: "START" });
+    if (allow) {
+      assert.equal(claim.refundAmountCents, total);
+    } else {
+      assert.equal(claim, null);
+      assert.equal((await owner.query(`SELECT FROM public."Order" WHERE id=$1 AND "refundClaimId" IS NULL
+        AND "sellerRefundId" IS NULL AND "refundClaimGeneration"=0`, [id])).rowCount, 1);
+    }
+  }
+
+  const id = fixed ? "blockedhigh" : "blockedoriginal";
+  await order(id);
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
+    "chargedTotalCents"=13999, "blockedCheckoutRefundRequiredAt"=now() WHERE id=$1`, [id]);
+  const lease = stripeWebhookEventReservationFromRows(await app.$queryRaw`
+    SELECT * FROM public.grainline_stripe_webhook_begin(${"evt_" + id},'checkout.session.completed',${"cs_" + id})`);
+  const claim = await claims.claimBlockedCheckoutOrderRefund({ eventId: "evt_" + id,
+    eventClaimGeneration: lease.claimGeneration, sessionId: "cs_" + id, orderId: id, expectedAmountCents: 12999 });
+  if (!fixed) {
+    assert.equal(claim.refundAmountCents, 12999);
+    return;
+  }
+  assert.equal(claim, null);
+  assert.equal((await owner.query(`SELECT FROM public."Order" WHERE id=$1 AND "refundClaimId" IS NULL
+    AND "blockedCheckoutRefundRequiredAt" IS NOT NULL`, [id])).rowCount, 1);
+  const { recordCheckoutRefundReview } = loadWithStubs("src/lib/orderCheckoutRefundReviewAuthority.ts", {
+    ...modules, "./orderCheckoutRefundReviewState": checkoutReview,
+  });
+  const review = () => recordCheckoutRefundReview({ eventId: "evt_" + id, claimGeneration: lease.claimGeneration,
+    sessionId: "cs_" + id, orderId: id, action: "claim_conflict" });
+  const note = async () => (await owner.query('SELECT "reviewNote" FROM public."Order" WHERE id=$1',[id])).rows[0].reviewNote;
+  for (const previous of ["Order was held for staff review. Keep shipping warning.",
+    "Order was held for staff review.".padEnd(10000, "x")]) {
+    await owner.query(`UPDATE public."Order" SET "reviewNeeded"=true, "reviewNote"=$2 WHERE id=$1`, [id,previous]);
+    assert.equal(await review(), "state_changed");
+    const updated = await note();
+    assert.ok(updated.startsWith(previous));
+    if (previous.length === 10000) assert.equal(updated, previous);
+    else assert.match(updated, /amounts need review/);
+    assert.equal(await review(), "state_changed");
+    assert.equal(await note(), updated);
+  }
+
+  const cleanNote = "Order was held for staff review. Keep shipping warning.";
+  await owner.query(`UPDATE public."Order" SET "reviewNote"=$2, "chargedTotalCents"=12999 WHERE id=$1`, [id,cleanNote]);
+  await assert.rejects(recordCheckoutRefundReview({ eventId: "evt_" + id, claimGeneration: lease.claimGeneration + 1n,
+    sessionId: "cs_" + id, orderId: id, action: "claim_conflict" }), err => sqlErrors.getPrismaRawSqlState(err) === "42501");
+  assert.equal(await note(), cleanNote);
+  assert.equal(await review(), "state_changed");
+  assert.ok((await note()).startsWith(cleanNote));
+  assert.match(await note(), /refund or dispute state changed/);
+
+  for (const old of ["amountoriginal", "blockedoriginal"]) {
+    const { refundClaimId, refundClaimIdempotencyScope } = (await owner.query(
+      `SELECT "refundClaimId", "refundClaimIdempotencyScope" FROM public."Order" WHERE id=$1`, [old])).rows[0];
+    const [{ allowed }] = await app.$queryRaw`SELECT public.grainline_refund_create_allowed(
+      ${refundClaimId}, ${refundClaimIdempotencyScope}) AS allowed`;
+    assert.equal(allowed, false);
+  }
+  console.log("Protected seller and blocked checkout amounts, including pre-existing claims");
+}
+
 async function proveConcurrentReconciliation(fixed) {
   const modules = {
     "@/lib/db": { prisma: app }, "@/lib/orderRefundReconciliationState": decisions,
@@ -633,6 +717,11 @@ async function proveConcurrentReconciliation(fixed) {
       const seconds = Math.floor(Date.now()/1000);
       const first = await request("admin", seconds);
       const second = await request("second", seconds + 1);
+      if (fixed) {
+        await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=13999 WHERE id=$1`, [id]);
+        await assert.rejects(first(app), err => sqlErrors.getPrismaRawSqlState(err) === "G1301");
+        await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999 WHERE id=$1`, [id]);
+      }
       const { winner, result, error } = await raceDecisions(first, second);
       assert.equal(winner.action, mode === "release" ? "released_no_provider_effect" : "retry_authorized");
       const records = async () => (await owner.query(`SELECT r.id, r."actorUserId", a."adminId"
@@ -675,6 +764,12 @@ async function proveConcurrentReconciliation(fixed) {
       await owner.query(`UPDATE public."User" SET banned=true WHERE id='admin'`);
       await assert.rejects(retry(winner.reconciliationId), denied);
       await owner.query(`UPDATE public."User" SET banned=false WHERE id='admin'`);
+      // Revalidate after staff authorization, even if a legacy charge lacks a total.
+      await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=13999 WHERE id=$1`, [id]);
+      await assert.rejects(retry(winner.reconciliationId), denied);
+      await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=NULL, "taxAmountCents"=2001 WHERE id=$1`, [id]);
+      await assert.rejects(retry(winner.reconciliationId), denied);
+      await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999, "taxAmountCents"=2000 WHERE id=$1`, [id]);
       await assert.rejects(retry(winner.reconciliationId), /synthetic create/);
       assert.deepEqual(creates, [winner.reconciliationId]);
       await assert.rejects(second(app), err => sqlErrors.getPrismaRawSqlState(err) === "G1302");
@@ -747,6 +842,23 @@ async function proveConcurrentReconciliation(fixed) {
         actorUserId: current.sourceId, evidence: recording.orderRefundProviderEvidence(inspection.providerResult) };
       const record = () => source === "SELLER" ? recording.recordSellerOrderRefund(input)
         : recording.recordReconciledBlockedCheckoutOrderRefund(input);
+      // The provider effect is real, but a late receipt cannot certify a
+      // different total or return stock. Preserve the exact staff decision.
+      const snapshot = async () => (await owner.query(`SELECT to_jsonb(o) AS purchase,
+        (SELECT "stockQuantity" FROM public."Listing" WHERE id='piece') AS stock,
+        (SELECT count(*) FROM public."OrderPaymentEvent" WHERE "orderId"=o.id) AS payments,
+        (SELECT action FROM public."OrderRefundReconciliation" WHERE id=$2) AS decision
+        FROM public."Order" o WHERE o.id=$1`, [id, input.reconciliationId])).rows[0];
+      for (const [total,tax] of [[13999,2000],[null,2001]]) {
+        await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=$2, "taxAmountCents"=$3 WHERE id=$1`,
+          [id,total,tax]);
+        const before = await snapshot();
+        assert.equal(before.decision, "CONFIRMED_PROVIDER_EFFECT");
+        await assert.rejects(record(), err => sqlErrors.getPrismaRawSqlState(err) === "G1301");
+        assert.deepEqual(await snapshot(), before);
+      }
+      // Reset only this fixture, then exercise a matching receipt and its replay.
+      await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999, "taxAmountCents"=2000 WHERE id=$1`, [id]);
       assert.equal((await record()).action, "recorded");
       assert.equal((await record()).action, "replay");
       const { rows: [held] } = await owner.query(`SELECT "reviewNeeded", public.grainline_refund_needs_review(id) AS held
@@ -1795,6 +1907,7 @@ try {
   await permissions();
   await owner.query(`INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
     VALUES ('second','second','second@example.test','Second','ADMIN',false,now(),now())`);
+  await proveOrderAmounts(false);
   await proveConcurrentReconciliation(false);
   await order("reviewstale");
   const staffUrl = new URL(url);
@@ -1985,6 +2098,7 @@ try {
   await owner.query("ROLLBACK");
   await proveLateUpdates(staff, staffClient);
   await proveMatchDecision(staff, staffClient);
+  await proveOrderAmounts(true);
   await proveConcurrentReconciliation(true);
   await proveInterruptedInspection(staff, staffClient);
   await proveRestartWithPartialRefunds(staff, staffClient);

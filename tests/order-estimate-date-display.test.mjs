@@ -60,6 +60,9 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
   const Timeline = loadWithStubs(source("src/components/OrderTimeline.tsx"), {
     "@/lib/money": money, "@/lib/deliveryEstimate": estimateModule,
   }).default;
+  const SellerRefundPanel = loadWithStubs(source("src/components/SellerRefundPanel.tsx"), {
+    "@/lib/money": money, "next/navigation": { useRouter: () => ({ refresh: noOperation }) },
+  }).default;
   const actor = kind === "buyer" ? "buyer" : "maker";
   const before = structuredClone(fixtureOrder);
   const Page = loadWithStubs(source(kind === "buyer"
@@ -90,6 +93,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
     "@/lib/publicPaths": { publicListingPath: id => `/listing/${id}` },
     "@/components/LocalDate": { default: LocalDate },
     "@/components/OrderTimeline": { default: Timeline },
+    "@/components/SellerRefundPanel": { default: SellerRefundPanel },
   }).default;
   const tree = await Page({
     params: Promise.resolve(kind === "buyer" ? { id: fixtureOrder.id } : { orderId: fixtureOrder.id }),
@@ -103,6 +107,22 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
   assert.deepEqual(fixtureOrder, before, "display must not rewrite the stored estimate or order");
   return { timelineHtml, html, checks, props: timeline.props };
 }
+
+test("a reconstructed subtotal is for display only, never a seller refund confirmation", async () => {
+  const render = async (itemsSubtotalCents, sellerRefundState) => (await detail("seller",
+    order({ itemsSubtotalCents, sellerRefundState }))).html;
+  for (const subtotal of [0, null]) {
+    for (const state of ["NONE", "PROCESSING"]) {
+      const html = await render(subtotal, state);
+      assert.match(html, /Calculated total/);
+      assert.match(html, /Contact Grainline support/);
+      assert.doesNotMatch(html, /Refund in full|Try the refund again/);
+    }
+    assert.match(await render(subtotal, "RECORDED"), /Refund issued/);
+  }
+  assert.match(await render(5000, "NONE"), /Refund in full/);
+  assert.match(await render(5000, "PROCESSING"), /Try the refund again/);
+});
 
 for (const kind of ["buyer", "seller"]) {
   test(`${kind}: an on-time shipment still undelivered after its estimate is historical in both places`, async t => {

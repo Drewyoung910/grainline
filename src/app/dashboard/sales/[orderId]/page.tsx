@@ -26,7 +26,7 @@ import {
 import { caseEscalationAvailable } from "@/lib/caseActionState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
-import { orderTotalCents } from "@/lib/orderTotals";
+import { orderItemsSubtotalCents, orderTotalCents } from "@/lib/orderTotals";
 import {
   isFullRefundOnHold,
   orderPaymentPresentationLabel,
@@ -126,10 +126,8 @@ export default async function SellerOrderDetailPage({
   const myItemsSubtotal = myItems.reduce((s, it) => s + it.priceCents * it.quantity, 0);
   const shipping = order.shippingAmountCents ?? 0;
   const tax = order.taxAmountCents ?? 0;
-  const itemsSubtotal =
-    order.itemsSubtotalCents && order.itemsSubtotalCents > 0
-      ? order.itemsSubtotalCents
-      : order.items.reduce((s, it) => s + it.priceCents * it.quantity, 0);
+  const hasStoredSubtotal = (order.itemsSubtotalCents ?? 0) > 0;
+  const itemsSubtotal = orderItemsSubtotalCents(order);
   const giftWrapping = order.giftWrappingPriceCents ?? 0;
   const orderTotal = orderTotalCents(order, { itemsSubtotalCents: itemsSubtotal });
   const hasAddress =
@@ -198,7 +196,7 @@ export default async function SellerOrderDetailPage({
   const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status, claimPending);
   const providerRefundReview = externalRefund?.status === "needs_review";
   const providerRefundPending = refundProcessing && externalRefund != null;
-  const refundPanelKey = `${order.id}:${orderTotal}:${currency}:${sellerRefundState}:${externalRefund?.status}`;
+  const refundPanelKey = `${order.id}:${hasStoredSubtotal}:${orderTotal}:${currency}:${sellerRefundState}:${externalRefund?.status}`;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
     status,
@@ -589,7 +587,7 @@ export default async function SellerOrderDetailPage({
             </div>
           )}
           <div className="flex items-center justify-between pt-2 border-t border-neutral-100">
-            <span className="text-neutral-800">Order total</span>
+            <span className="text-neutral-800">{hasStoredSubtotal ? "Order total" : "Calculated total"}</span>
             <span className="text-base font-semibold">{fmtMoney(orderTotal, currency)}</span>
           </div>
           {hasRefund && refundCents != null && (
@@ -706,6 +704,7 @@ export default async function SellerOrderDetailPage({
           orderId={order.id}
           currency={currency}
           orderTotalCents={orderTotal}
+          amountNeedsReview={!hasStoredSubtotal}
           refundState="NONE"
           alreadyRefundedCents={null}
           providerRefundPending={false}
@@ -717,6 +716,7 @@ export default async function SellerOrderDetailPage({
           orderId={order.id}
           currency={currency}
           orderTotalCents={orderTotal}
+          amountNeedsReview={!hasStoredSubtotal}
           refundState={sellerRefundState}
           alreadyRefundedCents={order.sellerRefundAmountCents ?? null}
           providerRefundPending={providerRefundPending}

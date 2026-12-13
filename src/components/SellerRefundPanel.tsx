@@ -14,6 +14,7 @@ type Props = {
   alreadyRefundedCents: number | null;
   providerRefundPending: boolean;
   providerRefundReview?: boolean;
+  amountNeedsReview?: boolean;
 };
 
 function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
@@ -28,6 +29,7 @@ export default function SellerRefundPanel({
   alreadyRefundedCents,
   providerRefundPending,
   providerRefundReview,
+  amountNeedsReview,
 }: Props) {
   const router = useRouter();
   const [confirming, setConfirming] = React.useState(false);
@@ -56,6 +58,19 @@ export default function SellerRefundPanel({
         <div className="font-semibold">Refund processing</div>
         <div className="mt-1">
           We haven’t confirmed the final refund amount. Don’t issue another refund. Contact Grainline support if you need an update.
+        </div>
+      </div>
+    );
+  }
+
+  if (amountNeedsReview && (refundState === "NONE" || refundState === "PROCESSING")) {
+    return (
+      <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <div className="font-semibold">Order total needs review</div>
+        <div className="mt-1">
+          {refundProcessing ? "A refund may already be in progress. " : ""}
+          The total shown was calculated from the items. Contact Grainline support with the order number
+          to verify the payment before refunding.
         </div>
       </div>
     );

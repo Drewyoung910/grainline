@@ -23,6 +23,7 @@ const {
   refundStockRestoreQuantities,
   sellerRefundIdAfterStaleRelease,
   sellerRefundConflictResponse,
+  sellerRefundPreflightConflictResponse,
   shouldReactivateRefundedListing,
 } = await import("../src/lib/refundRouteState.ts");
 
@@ -100,6 +101,13 @@ describe("refund route state", () => {
       status: 400,
       error: "A refund has already been issued for this order.",
     });
+  });
+
+  it("directs an uncertain preflight to support without assuming a refund was attempted", () => {
+    const conflict = sellerRefundPreflightConflictResponse("AMBIGUOUS");
+    assert.equal(conflict.status, 409);
+    assert.match(conflict.error, /Contact Grainline support/);
+    assert.doesNotMatch(conflict.error, /A refund attempt/);
   });
 
   it("classifies failed refund lock acquisition from fresh order state", () => {
