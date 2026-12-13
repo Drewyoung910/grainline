@@ -1,5 +1,4 @@
 // src/app/api/shipping/quote/route.ts
-import { formatCityState } from "@/lib/locationDisplay";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
@@ -120,16 +119,12 @@ function pickupRate({
   contextId,
   buyerId,
   subjectHash,
-  pickupArea,
   ...destination
 }: {
   currency: string;
   contextId: string;
   buyerId: string;
   subjectHash: string;
-  // Display only, outside the signed fields: the maker's ship-from city and
-  // state so the buyer knows roughly where pickup is. Never a street address.
-  pickupArea?: string | null;
 } & SignedRateDestination) {
   const label = "Local Pickup (Free)";
   const { token, expiresAt } = signRate({
@@ -157,7 +152,6 @@ function pickupRate({
     token,
     expiresAt,
     subjectHash,
-    ...(pickupArea ? { pickupArea } : {}),
   };
 }
 
@@ -204,17 +198,15 @@ function pickupOnlyResponse({
   contextId,
   buyerId,
   subjectHash,
-  pickupArea,
   ...destination
 }: {
   currency: string;
   contextId: string;
   buyerId: string;
   subjectHash: string;
-  pickupArea?: string | null;
 } & SignedRateDestination) {
   return privateJson({
-    rates: [pickupRate({ currency, contextId, buyerId, subjectHash, pickupArea, ...destination })],
+    rates: [pickupRate({ currency, contextId, buyerId, subjectHash, ...destination })],
     pickupOnly: true,
     warning: "This maker only has local pickup available for this address. Choose it only if you can pick up the order in person; no shipping label will be created.",
   });
@@ -276,6 +268,7 @@ export async function POST(req: Request) {
     let sellerFreeShippingOverCents: number | null = null;
     let itemsSubtotalCents = 0;
     let totalWeightGrams = 0;
+    let packagesComplete = true;
     let lengthCm: number | null = null;
     let widthCm: number | null = null;
     let heightCm: number | null = null;
@@ -446,6 +439,11 @@ export async function POST(req: Request) {
         const wi = L.packagedWidthCm ?? seller.defaultPkgWidthCm ?? 0;
         const h = L.packagedHeightCm ?? seller.defaultPkgHeightCm ?? 0;
 
+        // Summing weights and taking the largest dimensions can mask a missing
+        // value on another piece. Never price only the known part of a cart.
+        if (![w, l, wi, h].every((value) => Number.isFinite(value) && value > 0)) {
+          packagesComplete = false;
+        }
         totalWeightGrams += w * qty;
         lengthCm = Math.max(lengthCm ?? 0, l);
         widthCm = Math.max(widthCm ?? 0, wi);
@@ -548,6 +546,7 @@ export async function POST(req: Request) {
       const wi = listing.packagedWidthCm ?? seller.defaultPkgWidthCm ?? 0;
       const h = listing.packagedHeightCm ?? seller.defaultPkgHeightCm ?? 0;
 
+      packagesComplete = [w, l, wi, h].every((value) => Number.isFinite(value) && value > 0);
       totalWeightGrams = w * qty;
       lengthCm = l;
       widthCm = wi;
@@ -594,7 +593,7 @@ export async function POST(req: Request) {
       freeShippingOverCents: sellerFreeShippingOverCents,
       itemsSubtotalCents,
     });
-    const pickupArea = formatCityState(shipFrom?.city, shipFrom?.state) || null;
+    // A shipping origin is private and need not be the agreed pickup location.
     const configuredAndPickupRates = (): Array<
       ReturnType<typeof sellerConfiguredRate> | ReturnType<typeof pickupRate>
     > => {
@@ -612,7 +611,7 @@ export async function POST(req: Request) {
         : [];
       if (sellerAllowsPickup) {
         configuredRates.push(
-          pickupRate({ currency, contextId, buyerId: me.id, subjectHash, pickupArea, ...signedDestination }),
+          pickupRate({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination }),
         );
       }
       return configuredRates;
@@ -625,40 +624,23 @@ export async function POST(req: Request) {
     // Need a valid ship-from + nonzero package for shippable rates. Pickup-only
     // sellers can still produce a signed pickup option, but it must be explicit.
     if (
-      !shipFrom?.line1 ||
-      !shipFrom.city ||
-      !shipFrom.state ||
-      !shipFrom.postal ||
-      !shipFrom.country
+      !shipFrom?.line1?.trim() ||
+      !shipFrom.city?.trim() ||
+      !shipFrom.state?.trim() ||
+      !shipFrom.postal?.trim() ||
+      !shipFrom.country?.trim() ||
+      !packagesComplete || !totalWeightGrams || !lengthCm || !widthCm || !heightCm
     ) {
-      const configuredRates = configuredAndPickupRates();
-      if (configuredRates.length > 0) {
-        return privateJson({
-          rates: configuredRates,
-          ...(sellerShippingPolicy.configuredRate === null && sellerAllowsPickup
-            ? {
-                pickupOnly: true,
-                warning: "This maker only has local pickup available for this address. Choose it only if you can pick up the order in person; no shipping label will be created.",
-              }
-            : {}),
-        });
+      if (sellerShippingPolicy.configuredRate) {
+        return privateJson({ rates: configuredAndPickupRates() });
       }
-      return privateJson({ rates: [] });
-    }
-    if (!totalWeightGrams || !lengthCm || !widthCm || !heightCm) {
-      const configuredRates = configuredAndPickupRates();
-      if (configuredRates.length > 0) {
-        return privateJson({
-          rates: configuredRates,
-          ...(sellerShippingPolicy.configuredRate === null && sellerAllowsPickup
-            ? {
-                pickupOnly: true,
-                warning: "This maker only has local pickup available for this address. Choose it only if you can pick up the order in person; no shipping label will be created.",
-              }
-            : {}),
-        });
+      if (sellerAllowsPickup) {
+        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
       }
-      return privateJson({ rates: [] });
+      return privateJson({
+        rates: [],
+        error: "Shipping isn't set up for this order yet. Contact the maker about delivery options.",
+      });
     }
 
     type ShippoShipment = { rates?: ShippoQuoteRate[] };
@@ -703,7 +685,6 @@ export async function POST(req: Request) {
             contextId,
             buyerId: me.id,
             subjectHash,
-            pickupArea,
             ...signedDestination,
           });
         }
@@ -745,7 +726,7 @@ export async function POST(req: Request) {
     });
     if (filtered.blockedByCarrierPreference) {
       if (sellerAllowsPickup) {
-        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, pickupArea, ...signedDestination });
+        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
       }
       return privateJson({
         rates: [],
@@ -820,7 +801,7 @@ export async function POST(req: Request) {
     // Local pickup option — injected as a synthetic rate if seller allows it.
     // configuredAndPickupRates() already appends it on the seller-fallback path.
     if (sellerAllowsPickup && !out.some((rate) => rate.objectId === PICKUP_RATE_OBJECT_ID)) {
-      out.unshift(pickupRate({ currency, contextId, buyerId: me.id, subjectHash, pickupArea, ...signedDestination }));
+      out.unshift(pickupRate({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination }));
     }
 
     return privateJson({

@@ -28,18 +28,6 @@ test("saved US phone numbers read the way people write them", () => {
   assert.equal(format("ext 12"), "ext 12");
 });
 
-test("the pickup city is display-only, outside the signed rate", () => {
-  const route = readFileSync("src/app/api/shipping/quote/route.ts", "utf8");
-  const signCall = route.slice(route.indexOf("signRate({", route.indexOf("function pickupRate")));
-  const signArgs = signCall.slice(0, signCall.indexOf("});"));
-  assert.doesNotMatch(signArgs, /pickupArea/u);
-  assert.match(route, /const pickupArea = formatCityState\(shipFrom\?\.city, shipFrom\?\.state\) \|\| null;/u);
-  // Only city and state: never the street lines.
-  assert.doesNotMatch(route, /pickupArea = [^;]*line1/u);
-  const selector = readFileSync("src/components/ShippingRateSelector.tsx", "utf8");
-  assert.doesNotMatch(selector.slice(selector.indexOf("function toSelectedRate")), /^\s*pickupArea:/mu);
-});
-
 test("checkout steps link back only from address and shipping", () => {
   const cart = readFileSync("src/app/cart/page.tsx", "utf8");
   assert.match(cart, /\(step === "address" \|\| step === "shipping"\)\s*&& !creatingSession/u);

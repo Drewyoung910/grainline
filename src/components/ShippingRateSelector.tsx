@@ -17,8 +17,6 @@ type QuoteRate = {
   subjectHash?: string;
   token?: string;
   expiresAt?: number;
-  // Display only (not part of the signed rate): the maker's city for pickup.
-  pickupArea?: string;
 };
 
 // The signed rate name ends with an estimate like " (4d)"; the row shows the
@@ -68,7 +66,6 @@ export default function ShippingRateSelector({
   disabled = false,
 }: Props) {
   const [rates, setRates] = useState<SelectedShippingRate[]>([]);
-  const [pickupArea, setPickupArea] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [errorMessage, setErrorMessage] = useState("Unable to get shipping rates. Check the address or try again before continuing.");
@@ -150,8 +147,6 @@ export default function ShippingRateSelector({
           return;
         }
         setRates(mapped);
-        const pickup = quoteRates.find((rate) => rate.objectId === "pickup");
-        setPickupArea(typeof pickup?.pickupArea === "string" ? pickup.pickupArea : null);
         const previousSelection = selectedRateRef.current;
         // A refreshed quote gives every rate a new id, so also match the
         // same carrier and service; otherwise an Express choice would quietly
@@ -260,7 +255,7 @@ export default function ShippingRateSelector({
                 {rateTitle(rate)}
                 {rate.objectId === "pickup" ? (
                   <span className="block text-xs text-neutral-500">
-                    {pickupArea ? `In ${pickupArea}. ` : ""}You and the maker arrange the exact spot by message.
+                    Confirm the pickup location with the maker by message before paying.
                   </span>
                 ) : rate.estDays != null && (
                   <span className="text-xs text-neutral-500 ml-1">

@@ -33,6 +33,14 @@ describe("shipping quote state helpers", () => {
     assert.equal(safeFallbackShippingCents(99999999), MAX_FALLBACK_SHIPPING_CENTS);
   });
 
+  it("requires an explicit amount, including for free shipping", () => {
+    for (const amount of [undefined, null, "", "  ", false, [], "0x10", "1e2", "-0.001", "0.001", 0.001]) {
+      assert.equal(safeProviderShippingCents(amount), null, JSON.stringify(amount));
+    }
+    assert.equal(safeProviderShippingCents(" 0.00 "), 0);
+    assert.equal(safeProviderShippingCents(" 8.50 "), 850);
+  });
+
   it("drops malformed or extreme provider shipping amounts before signing", () => {
     assert.equal(safeProviderShippingCents("12.345"), 1235);
     assert.equal(safeProviderShippingCents(0), 0);
@@ -241,7 +249,7 @@ describe("shipping quote state helpers", () => {
     assert.match(route, /if \(sellerAllowsPickup\) \{\s*return pickupOnlyResponse/s);
     assert.match(route, /No shipping rates matched this maker's carrier preferences\./);
     assert.match(route, /if \(out\.length === 0\) \{/);
-    assert.match(route, /out\.unshift\(pickupRate\(\{ currency, contextId, buyerId: me\.id, subjectHash, pickupArea, \.\.\.signedDestination \}\)\)/);
+    assert.match(route, /out\.unshift\(pickupRate\(\{ currency, contextId, buyerId: me\.id, subjectHash, \.\.\.signedDestination \}\)\)/);
   });
 
   it("keeps shipping quote provider fallback failures observable without raw console errors", () => {
