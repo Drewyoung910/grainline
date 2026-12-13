@@ -53,19 +53,29 @@ export default function MakersMapExplorer({
 }) {
   // Null until the map has opened: every shop is listed, and stays listed if
   // the map cannot load at all.
-  const [visibleIds, setVisibleIds] = React.useState<string[] | null>(null);
-  const [limit, setLimit] = React.useState(LIST_STEP);
-  const [highlightedId, setHighlightedId] = React.useState<string | null>(null);
+  const [{ visibleIds, limit, highlightedId }, setList] = React.useState<{
+    visibleIds: string[] | null;
+    limit: number;
+    highlightedId: string | null;
+  }>({ visibleIds: null, limit: LIST_STEP, highlightedId: null });
   const [showAllRequest, setShowAllRequest] = React.useState(0);
   const [loads] = React.useState<CardLoads>(() => new Map());
   const listRef = React.useRef<HTMLUListElement>(null);
 
   const onVisiblePointsChange = React.useCallback((ids: string[]) => {
-    setVisibleIds((current) =>
-      current && current.length === ids.length && current.every((id, index) => id === ids[index]) ? current : ids,
-    );
-    setLimit(LIST_STEP);
-    setHighlightedId(null);
+    // Resize and moveend can report the same ordered shops again. In that
+    // case a visitor may still be reading or focusing a card on a later page.
+    setList(current => {
+      const previous = current.visibleIds;
+      if (previous && previous.length === ids.length && previous.every((id, i) => id === ids[i])) {
+        return current;
+      }
+      return { visibleIds: ids, limit: LIST_STEP, highlightedId: null };
+    });
+  }, []);
+
+  const setHighlightedId = React.useCallback((id: string | null) => {
+    setList(current => current.highlightedId === id ? current : { ...current, highlightedId: id });
   }, []);
 
   // A new area starts at its first shop. This waits for the new order to be on
@@ -135,7 +145,11 @@ export default function MakersMapExplorer({
               ))}
               {inView.length > shown.length && (
                 <li className="flex shrink-0 items-center lg:justify-center lg:py-1">
-                  <button type="button" onClick={() => setLimit((count) => count + LIST_STEP)} className="btn btn-secondary btn-sm">
+                  <button
+                    type="button"
+                    onClick={() => setList(current => ({ ...current, limit: current.limit + LIST_STEP }))}
+                    className="btn btn-secondary btn-sm"
+                  >
                     Show more
                   </button>
                 </li>

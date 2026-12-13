@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const explorer = readFileSync("src/components/MakersMapExplorer.tsx", "utf8");
 
@@ -8,4 +9,55 @@ test("the shop row returns to its first card after the new order has rendered", 
   assert.match(explorer, /useLayoutEffect\(\(\) => \{\s*listRef\.current\?\.scrollTo\(\{ top: 0, left: 0, behavior: "instant" \}\);\s*\}, \[visibleIds\]\)/);
   const callback = explorer.slice(explorer.indexOf("const onVisiblePointsChange"), explorer.indexOf("React.useLayoutEffect"));
   assert.doesNotMatch(callback, /scrollTo/);
+});
+
+test("repeat bounds keep more shops and focus, while reordering shows the first page", () => {
+  const slots = [];
+  let cursor = 0;
+  const react = {
+    useState(initial) {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = typeof initial === "function" ? initial() : initial;
+      return [slots[i], next => { slots[i] = typeof next === "function" ? next(slots[i]) : next; }];
+    },
+    useCallback: fn => fn,
+    useMemo: fn => fn(),
+    useLayoutEffect() {},
+    useRef: current => ({ current }),
+  };
+  const Explorer = loadWithStubs("src/components/MakersMapExplorer.tsx", {
+    react, "@/components/AllSellersMap": { default: "map-fixture" },
+  }).default;
+  const points = Array.from({ length: 52 }, (_, i) => ({ id: String(i), name: `Shop ${i}` }));
+  const ids = points.map(p => p.id);
+  const nodes = el => Array.isArray(el) ? el.flatMap(nodes)
+    : el?.props ? [el, ...nodes(el.props.children)] : [];
+  function render() {
+    cursor = 0;
+    const tree = nodes(Explorer({ points, initialCenter: null, initialZoom: 4 }));
+    return {
+      map: tree.find(el => el.type === "map-fixture").props,
+      more: tree.find(el => el.props.children === "Show more"),
+      cards: tree.filter(el => el.props.point),
+    };
+  }
+  const report = render().map.onVisiblePointsChange;
+  report(ids);
+  render().more.props.onClick();
+  const expanded = render();
+  assert.equal(expanded.cards.length, 48);
+  expanded.cards[26].props.onHighlight(ids[26]);
+  report([...ids]);
+  const same = render();
+  assert.equal(same.cards.length, 48);
+  assert.equal(same.map.highlightedId, ids[26]);
+  report([...ids].reverse());
+  const moved = render();
+  assert.equal(moved.cards.length, 24);
+  assert.equal(moved.cards[0].props.point.id, ids.at(-1));
+  assert.equal(moved.map.highlightedId, null);
+  report([]);
+  assert.equal(render().cards.length, 0);
+  report(ids.slice(0, 1));
+  assert.equal(render().more, undefined);
 });
