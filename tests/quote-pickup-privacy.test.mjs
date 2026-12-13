@@ -10,7 +10,7 @@ delete process.env.SHIPPING_RATE_SECRET_PREVIOUS;
 const helpers = { zod: { z } };
 for (const name of [
   "usStates", "locationDisplay", "shippingQuoteState", "sellerOrderState", "addressFields",
-  "requestBody", "privateResponse", "httpStatus", "shippingQuoteProvider", "listingVariants",
+  "requestBody", "privateResponse", "httpStatus", "shippingQuoteProvider", "listingVariants", "orderItemSnapshot",
 ]) helpers["@/lib/" + name] = await import("../src/lib/" + name + ".ts");
 
 const listing = {
@@ -36,6 +36,7 @@ const unusableText = {
 
 for (const mode of ["cart", "single"]) {
   for (const scenario of [
+    "oversize", "oversize pickup", "oversize flat", "oversize edge", "weight boundary",
     "filtered with invalid match", "filtered with flat", "filtered with pickup", "filtered with usable match",
     ...Object.keys(unusableText), "amount fallback", "malformed container", "empty rates", "malformed sibling", "malformed filtered", "malformed only", "malformed pickup",
     "gpc", "counter down", "signing error", "filter only", "carrier fallback", "carrier outage flat", "flat", "carrier down", "carrier rates", "two units", "carrier filtered", "missing amount", "blank origin", "disabled", "blocked", "signed out", "free fallback", "missing height",
@@ -46,25 +47,30 @@ for (const mode of ["cart", "single"]) {
       const incomplete = scenario === "missing height" || scenario === "free fallback" || mixed;
       const badText = Object.hasOwn(unusableText, scenario);
       const carrierResponds = badText || scenario.startsWith("filtered with") || scenario === "amount fallback" || scenario.startsWith("malformed")
-        || ["empty rates", "filter only", "carrier rates", "two units", "carrier filtered", "missing amount"].includes(scenario);
-      const calculated = ["carrier down", "carrier fallback", "carrier outage flat"].includes(scenario) || carrierResponds || scenario === "blank origin" || incomplete;
-      const selected = incomplete ? { ...listing, packagedHeightCm: null } : listing;
+        || ["weight boundary", "empty rates", "filter only", "carrier rates", "two units", "carrier filtered", "missing amount"].includes(scenario);
+      const calculated = scenario.startsWith("oversize") || ["carrier down", "carrier fallback", "carrier outage flat"].includes(scenario) || carrierResponds || scenario === "blank origin" || incomplete;
+      const selected = incomplete ? { ...listing, packagedHeightCm: null }
+        : scenario === "oversize edge" ? { ...listing, packagedWidthCm: 1001 }
+        : scenario === "weight boundary" ? { ...listing, packagedWeightGrams: 125000, packagedLengthCm: 1000 }
+        : scenario.startsWith("oversize") ? { ...listing, packagedWeightGrams: 200000 }
+        : listing;
       const seller = {
         shipFromCity: scenario === "blank origin" ? "   " : "Originville", shipFromName: "PrivateDemoName",
         preferredCarriers: scenario.startsWith("filtered with") || ["filter only", "carrier filtered", "malformed filtered"].includes(scenario)
           ? ["FedEx"] : scenario === "malformed sibling" ? ["UPS"] : [],
         shipFromLine1: "100 ExampleOrigin Street", shipFromState: "Texas",
         shipFromCountry: "US", shipFromPostal: "77777", city: "Publicville",
-        allowLocalPickup: incomplete ? scenario === "mixed pickup" : !badText && ![
+        allowLocalPickup: scenario.startsWith("oversize") ? scenario === "oversize pickup" : incomplete ? scenario === "mixed pickup" : !badText && ![
           "filtered with invalid match", "filtered with flat", "filtered with usable match", "amount fallback", "disabled", "signing error", "filter only", "carrier fallback",
           "malformed only", "malformed container", "empty rates",
         ].includes(scenario),
-        shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated && !["carrier outage flat", "filtered with flat"].includes(scenario) ? null : 750,
+        shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated && !["oversize flat", "carrier outage flat", "filtered with flat"].includes(scenario) ? null : 750,
         defaultPkgHeightCm: scenario === "mixed defaults" ? 9 : null,
         freeShippingOverCents: null, useCalculatedShipping: calculated,
       };
       const primary = scenario === "mixed weight" ? { ...listing, packagedWeightGrams: null } : selected;
-      const quantity = scenario === "two units" ? 2 : 1;
+      const quantity = scenario === "two units" ? 2 : scenario === "weight boundary" ? 4
+        : scenario.startsWith("oversize") ? 3 : 1;
       const cart = async () => ({ id: "cart", items: [
         { id: "i", priceCents: 24000, quantity, listing: primary },
         ...(mixed ? [{ id: "j", priceCents: 24000, quantity: 1, listing: { ...listing, id: "second" } }] : []),
@@ -139,6 +145,7 @@ for (const mode of ["cart", "single"]) {
       assert.match(response.headers.get("cache-control"), /private, no-store/);
       const data = await response.json();
       const expected = {
+        oversize: "setup", "oversize edge": "setup", "oversize flat": "seller", "weight boundary": "carrier",
         "carrier rates": "carrier", "two units": "carrier", "malformed sibling": "carrier", "mixed defaults": "fallback",
         "counter down": "seller", "free fallback": "seller", "carrier outage flat": "seller", flat: "seller", disabled: "seller",
         "amount fallback": "fallback", "empty rates": "fallback", "carrier fallback": "fallback",
@@ -179,7 +186,7 @@ for (const mode of ["cart", "single"]) {
       if (expectsParcel) {
         assert.equal(parcels[0].address_from.city, "Originville");
         assert.equal(parcels[0].address_to.street1, "Rate quote only");
-        assert.equal(parcels[0].parcels[0].weight, mixed ? 400 : quantity * 200);
+        assert.equal(parcels[0].parcels[0].weight, mixed ? 400 : quantity * selected.packagedWeightGrams);
       }
       if (["empty rates", "mixed defaults", "carrier fallback", "amount fallback"].includes(scenario)) {
         assert.deepEqual(signed.map(rate => [rate.objectId, rate.amountCents]), [["fallback", 975]]);
@@ -226,7 +233,13 @@ for (const mode of ["cart", "single"]) {
         assert.doesNotMatch(data.error, /your address/i);
         assert.equal(signed.length, 0);
       }
-      if (scenario === "mixed pickup") assert.equal(data.pickupOnly, true);
+      if (scenario === "oversize" || scenario === "oversize edge") {
+        assert.deepEqual(data.rates, []);
+        assert.match(data.error, /single shipping label/i);
+        assert.equal(signed.length, 0);
+      }
+      if (scenario === "oversize flat") assert.deepEqual(data.rates.map(rate => rate.amountCents), [750]);
+      if (scenario === "mixed pickup" || scenario === "oversize pickup") assert.equal(data.pickupOnly, true);
       assert.doesNotMatch(JSON.stringify({ data, signed }), /pickupArea|Originville|Publicville|ExampleOrigin|PrivateDemoName|77777/);
     });
   }

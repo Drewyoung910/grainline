@@ -34,11 +34,16 @@ import {
 } from "@/lib/sellerCheckoutPrivateAccess";
 import { sellerListingTransactionSource } from "@/lib/sellerTransactionAccess";
 
-const CartAddSchema = z.object({
+const CartLineSchema = z.object({
   listingId: z.string().min(1),
   quantity: z.number().int().min(1).max(99).optional(),
   selectedVariantOptionIds: z.array(z.string()).max(30).optional(),
 });
+// A restore must never be interpreted by an older server as an additive click.
+const CartAddSchema = z.union([
+  z.object({ restore: CartLineSchema.required({ quantity: true }) }).strict(),
+  CartLineSchema.extend({ restore: z.never().optional() }),
+]);
 const CART_ADD_BODY_MAX_BYTES = 16 * 1024;
 const MAX_CART_DISTINCT_ITEMS = 50;
 const MAX_CART_TOTAL_QUANTITY = 200;
@@ -122,9 +127,11 @@ export async function POST(req: Request) {
       throw e;
     }
 
-    const listingId = parsed.listingId;
-    const quantity = parsed.quantity ?? 1;
-    const selectedVariantOptionIds = parsed.selectedVariantOptionIds ?? [];
+    const restoring = parsed.restore !== undefined;
+    const line = parsed.restore ?? parsed;
+    const listingId = line.listingId;
+    const quantity = line.quantity ?? 1;
+    const selectedVariantOptionIds = line.selectedVariantOptionIds ?? [];
 
     const listing = await sellerListingTransactionSource(me.id, listingId);
     if (!listing) return privateJson({ error: "Listing not found" }, { status: HTTP_STATUS.NOT_FOUND });
@@ -190,7 +197,7 @@ export async function POST(req: Request) {
     const variantKey = variantResolution.variantKey;
     const listingForCart = listing;
 
-    // Idempotent add: lock this buyer's cart row, re-read cap state inside the
+    // Serialize adds: lock this buyer's cart row, re-read cap state inside the
     // transaction, then create or increment. The row lock serializes concurrent
     // adds for one cart so distinct-item and total-quantity caps are not only
     // best-effort prechecks.
@@ -200,6 +207,11 @@ export async function POST(req: Request) {
         await lockOwnerCart(me.id, cart.id, tx);
 
         const existingCartItem = await findOwnerCartItemByVariant(me.id, cart.id, listingId, variantKey, tx);
+        // A guest line only fills a missing option. A lost response, another
+        // tab or a later retry must not increase an existing account quantity.
+        if (restoring && existingCartItem) {
+          return { item: existingCartItem, keptAccountQuantity: true };
+        }
         const cartStats = await ownerCartItemStats(me.id, cart.id, tx);
         const listingQuantityStats = await ownerCartItemListingQuantityStats(
           me.id,
@@ -265,17 +277,13 @@ export async function POST(req: Request) {
             },
             tx,
           ),
+          // Adding again is not consent to a different price. Only a new
+          // line snapshots today's price. Existing lines keep their review.
           markMadeToOrder: () => markOwnerCartItemMadeToOrder(
             me.id,
             cart.id,
             listingId,
             variantKey,
-            {
-              quantity: 1,
-              priceCents: totalPriceCents,
-              priceVersion: listingForCart.priceVersion,
-              selectedVariantOptionIds,
-            },
             tx,
           ),
           increment: () => incrementOwnerCartItemQuantity(
@@ -284,11 +292,6 @@ export async function POST(req: Request) {
             listingId,
             variantKey,
             quantity,
-            {
-              priceCents: totalPriceCents,
-              priceVersion: listingForCart.priceVersion,
-              selectedVariantOptionIds,
-            },
             tx,
           ),
           readUpdated: () => findOwnerCartItemByVariantState(
@@ -302,13 +305,13 @@ export async function POST(req: Request) {
         if (!mutation.ok) {
           throw new CartAddError("Cart quantity cannot exceed 99.");
         }
-        return mutation.item;
+        return { item: mutation.item };
       });
     }
 
-    let item;
+    let result;
     try {
-      item = await addOrIncrement();
+      result = await addOrIncrement();
     } catch (err) {
       if (err instanceof CartAddError) {
         return cartAddErrorResponse(err);
@@ -320,7 +323,7 @@ export async function POST(req: Request) {
           extra: { errCode: err instanceof Prisma.PrismaClientKnownRequestError ? err.code : null },
         });
         try {
-          item = await addOrIncrement();
+          result = await addOrIncrement();
         } catch (retryErr) {
           if (retryErr instanceof CartAddError) {
             return cartAddErrorResponse(retryErr);
@@ -332,11 +335,11 @@ export async function POST(req: Request) {
       }
     }
 
-    if (!item) {
+    if (!result.item) {
       return privateJson({ error: "Cart quantity cannot exceed 99." }, { status: HTTP_STATUS.BAD_REQUEST });
     }
 
-    return privateJson({ ok: true, item });
+    return privateJson({ ok: true, ...result });
   } catch (err) {
     if (isAccountAccessError(err)) {
       return privateJson({ error: err.message, code: err.code }, { status: err.status });

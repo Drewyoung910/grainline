@@ -13,6 +13,7 @@ import ShippingAddressForm from "@/components/ShippingAddressForm";
 import ShippingRateSelector from "@/components/ShippingRateSelector";
 import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 import {
+  anonymousCartLineKey,
   clearAnonymousCart,
   readAnonymousCartItems,
   updateAnonymousCartItem,
@@ -272,7 +273,11 @@ async function mergeAnonymousCartIntoAccount(
   rejectedCount: number;
   retryableFailure: boolean;
   errors: string[];
+  keptAccountQuantity: boolean;
+  reducedForStock: boolean;
 }> {
+  let keptAccountQuantity = false;
+  let reducedForStock = false;
   const result = await mergeAnonymousCartItemsToAccount(items, async (item) => {
     const add = async (quantity: number) => {
       accountSignal.throwIfAborted();
@@ -280,12 +285,23 @@ async function mergeAnonymousCartIntoAccount(
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          listingId: item.listingId,
-          quantity,
-          selectedVariantOptionIds: item.selectedVariantOptionIds,
+          restore: {
+            listingId: item.listingId,
+            quantity,
+            selectedVariantOptionIds: item.selectedVariantOptionIds,
+          },
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch(() => null);
+      // An interrupted success or a server predating the restore contract
+      // must leave the local line available for another attempt.
+      if (!data || (res.ok && data.ok !== true) || (res.status === 400 && data.error === "Invalid input")) {
+        throw new Error("Saved cart restore was not confirmed.");
+      }
+      if (res.ok) {
+        if (data.keptAccountQuantity === true) keptAccountQuantity = true;
+        else if (quantity < item.quantity) reducedForStock = true;
+      }
       return {
         res,
         error: typeof data?.error === "string" ? data.error : undefined,
@@ -307,14 +323,23 @@ async function mergeAnonymousCartIntoAccount(
     });
   });
 
-  if (accountSignal.aborted) return result;
-  if (result.remainingItems.length > 0) {
-    writeAnonymousCartItems(result.remainingItems);
-  } else {
-    clearAnonymousCart();
+  if (!accountSignal.aborted) {
+    // Reconcile against current storage. A slower attempt must not resurrect
+    // cleared lines or remove a new guest edit from another tab.
+    const settled = new Map(items
+      .filter(item => !result.remainingItems.includes(item))
+      .map(item => [item.lineKey, item]));
+    const current = readAnonymousCartItems();
+    const remaining = current.filter(item => {
+      const original = settled.get(item.lineKey);
+      return !original || original.addedAt !== item.addedAt || original.quantity !== item.quantity;
+    });
+    if (remaining.length < current.length) {
+      if (remaining.length) writeAnonymousCartItems(remaining);
+      else clearAnonymousCart();
+    }
   }
-
-  return result;
+  return { ...result, keptAccountQuantity, reducedForStock };
 }
 
 type CheckoutRollbackResult = {
@@ -1092,6 +1117,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         }
         if (isStale()) return;
         if (mergeResult.retryableFailure) {
+          setCartLoadFailed(true);
           setError(
             mergeResult.errors[0] ??
               "Saved cart items could not be restored right now.",
@@ -1108,6 +1134,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         if (isStale()) return;
         applyCheckoutAvailability(refreshedData);
         setItems(refreshedData.items || []);
+        if (mergeResult.keptAccountQuantity || mergeResult.reducedForStock) {
+          toast([
+            mergeResult.keptAccountQuantity && "For matching items, we kept your account quantities.",
+            mergeResult.reducedForStock && "Some items had less stock available.",
+            "Check quantities before checkout.",
+          ].filter(Boolean).join(" "), "info");
+        }
         return;
       }
 
@@ -1208,7 +1241,26 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || "Failed to update cart");
-      await load();
+      if (!routeActiveRef.current || accountSignal.aborted) return false;
+      let removedFromStorage = true;
+      if (quantity === 0) {
+        // A lost restore response can leave this exact option pending in
+        // browser storage. Remove it before load() can add it back.
+        const removed = items.find(item => item.id === cartItemId);
+        if (removed) {
+          const key = anonymousCartLineKey(removed.listing.id, removed.selectedVariantOptionIds);
+          const saved = readAnonymousCartItems();
+          if (saved.some(item => item.lineKey === key)) {
+            removedFromStorage = updateAnonymousCartItem(key, 0).ok;
+          }
+        }
+      }
+      if (removedFromStorage) {
+        await load();
+      } else {
+        setItems(current => current.filter(item => item.id !== cartItemId));
+        toast("Removed from your account. A saved copy in this browser may return on refresh.", "error");
+      }
       if (!routeActiveRef.current) return false;
       notifyCartUpdated();
       // Reset checkout state on cart change
@@ -1217,7 +1269,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       setClientSecrets([]);
       setCurrentPaymentIndex(0);
       clearCompletedCheckoutSessions();
-      return true;
+      return removedFromStorage;
     } catch (e) {
       setError((e as Error).message);
       return false;
@@ -1468,7 +1520,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return (
       <CartEmptyState
         title="We couldn't load your cart"
-        description="Your items are still saved. Check your connection and try again."
+        description="Check your connection and try again. Any pending items saved in this browser will be retried."
       >
         <button type="button" className="btn btn-primary" onClick={() => void load()}>
           Try again
@@ -1479,7 +1531,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
   if (showEmptyCart) {
     return (
-      <CartEmptyState>
+      <CartEmptyState description={error || undefined}>
         <Link href="/browse" className="btn btn-primary">
           Browse the workshop
         </Link>

@@ -37,6 +37,13 @@ const snapshot = {
 };
 
 describe("anonymous cart", () => {
+  it("keeps a stable restore identity across reads of a legacy cart without a timestamp", () => {
+    const storage = memoryStorage();
+    storage.setItem(ANONYMOUS_CART_KEY, JSON.stringify([{ listingId: "old", quantity: 1, snapshot }]));
+    assert.equal(readAnonymousCartItems(storage)[0].addedAt, 0);
+    assert.deepEqual(readAnonymousCartItems(storage), readAnonymousCartItems(storage));
+  });
+
   it("merges repeated adds by listing and normalized variant key", () => {
     const storage = memoryStorage();
     addAnonymousCartItem({

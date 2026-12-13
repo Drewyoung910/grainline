@@ -36,6 +36,7 @@ import { HTTP_STATUS } from "@/lib/httpStatus";
 import { ownerCartForShippingQuote, ownerCartForShippingQuoteById } from "@/lib/cartOwnerAccess";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
 import { sellerListingTransactionSource } from "@/lib/sellerTransactionAccess";
+import { checkoutShippingPackageSnapshot } from "@/lib/orderItemSnapshot";
 import { buildShippoCheckoutQuoteShipment } from "@/lib/shippingQuoteProvider";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { normalizeUsState } from "@/lib/usStates";
@@ -271,9 +272,9 @@ export async function POST(req: Request) {
     let itemsSubtotalCents = 0;
     let totalWeightGrams = 0;
     let packagesComplete = true;
-    let lengthCm: number | null = null;
-    let widthCm: number | null = null;
-    let heightCm: number | null = null;
+    let lengthCm = 0;
+    let widthCm = 0;
+    let heightCm = 0;
     let subjectHash = "";
 
     let shipFrom:
@@ -447,9 +448,9 @@ export async function POST(req: Request) {
           packagesComplete = false;
         }
         totalWeightGrams += w * qty;
-        lengthCm = Math.max(lengthCm ?? 0, l);
-        widthCm = Math.max(widthCm ?? 0, wi);
-        heightCm = Math.max(heightCm ?? 0, h);
+        lengthCm = Math.max(lengthCm, l);
+        widthCm = Math.max(widthCm, wi);
+        heightCm = Math.max(heightCm, h);
       }
       subjectHash = shippingRateSubjectHash({
         mode: "cart",
@@ -627,15 +628,21 @@ export async function POST(req: Request) {
       return privateJson({ rates: configuredAndPickupRates() });
     }
 
-    // Need a valid ship-from + nonzero package for shippable rates. Pickup-only
-    // sellers can still produce a signed pickup option, but it must be explicit.
+    // The label preflight applies the snapshot limits to the combined
+    // parcel. Several valid individual items can exceed them together.
+    const fitsLabel = checkoutShippingPackageSnapshot({
+      shippingWeightGrams: totalWeightGrams,
+      shippingLengthCm: lengthCm,
+      shippingWidthCm: widthCm,
+      shippingHeightCm: heightCm,
+    }).shippingPackageComplete;
     if (
       !shipFrom?.line1?.trim() ||
       !shipFrom.city?.trim() ||
       !shipFrom.state?.trim() ||
       !shipFrom.postal?.trim() ||
       !shipFrom.country?.trim() ||
-      !packagesComplete || !totalWeightGrams || !lengthCm || !widthCm || !heightCm
+      !packagesComplete || !fitsLabel
     ) {
       outcome = sellerShippingPolicy.configuredRate ? "seller" : sellerAllowsPickup ? "pickup" : "setup";
       if (sellerShippingPolicy.configuredRate) {
@@ -646,7 +653,9 @@ export async function POST(req: Request) {
       }
       return privateJson({
         rates: [],
-        error: "Shipping isn't set up for this order yet. Contact the maker about delivery options.",
+        error: packagesComplete && !fitsLabel
+          ? "This order is too large for a single shipping label. Reduce the quantity or contact the maker about delivery."
+          : "Shipping isn't set up for this order yet. Contact the maker about delivery options.",
       });
     }
 

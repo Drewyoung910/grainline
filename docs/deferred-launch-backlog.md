@@ -347,13 +347,14 @@ the original PR #804 implementation inventory as closure of those reports.
   shop updates require the existing broadcast receipt before clearing a draft.
   This still requires exact-head CI and deployment; it does not close durable
   broadcast fanout, private attachments or the message database release gate.
-- Guest-cart restoration ambiguity: the previously verified lost-acknowledgment
-  increment replay remains distinct from these UI fences (site audit P25 item 2).
-  Close it with a reviewed actor-bound restoration receipt or explicit desired
-  quantity/reconciliation contract, preserving stock, variant and cart-size
-  checks, and prove committed-but-unacknowledged retries plus overlapping loads.
-  Do not represent a serialized row lock or the new stale-response guards as
-  making incremental HTTP restoration retries idempotent.
+- Guest-cart restoration ambiguity (site audit P25 item 2). Local candidate
+  restores only missing options and preserves matching account quantities under
+  the cart lock. Six concurrent restores against PostgreSQL 17 created one line.
+  Lost replies, variant stock, stale browser storage and removal have regression
+  tests. Ship client and server together and verify the signed-in transition.
+  Old clients still send additive requests. There is no durable receipt after a
+  line is deleted, so an already dispatched restore racing a deletion in a
+  different tab can still recreate the line. Keep that risk open for review.
 - Private message attachments: require conversation-bound private storage,
   download authority and deletion/retention acceptance; never restore public-file
   upload as a shortcut.

@@ -7,6 +7,7 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
 import { preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
 import { addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount } from "../src/lib/anonymousCartMerge.ts";
+import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
 import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_CHECKOUT_UI_BASELINE_ROOT || process.cwd(), file);
@@ -255,6 +256,7 @@ test("the current saved-cart restore still reports retryable errors and reads th
   assert.equal(f.calls.filter(([name]) => name === "fetch").length, 2);
   assert.deepEqual(f.calls.filter(([name]) => name === "items"), [["items", restored.items]]);
   assert.equal(f.calls.some(([name, message]) => name === "error" && message === "Some pieces need another try"), true);
+  assert.deepEqual(f.calls.filter(([name]) => name === "failed").at(-1), ["failed", true]);
   assert.deepEqual(f.calls.slice(-2), [["loading", false], ["loaded", true]]);
 });
 
@@ -915,4 +917,78 @@ test("account clear stops later batches of an in-flight cancellation", async () 
   assert.equal(result.ok, false);
   assert.deepEqual(batches, [ids.slice(0, 20)]);
   assert.deepEqual(result.retrySessionIds, ids);
+});
+
+test("guest restore retries a lost reply without sending an incremental Add or reviving cleared items", async () => {
+  const item = { listingId: "piece", lineKey: "piece:oak", quantity: 3, addedAt: 123,
+    selectedVariantOptionIds: ["oak"], snapshot: { title: "Fixture" } };
+  const other = { ...item, listingId: "new", lineKey: "new:oak" };
+  let saved = [item];
+  const calls = [];
+  const replies = [
+    () => { throw new Error("response lost after commit"); },
+    () => Response.json({ error: "Invalid input" }, { status: 400 }),
+    () => Response.json({ ok: true, keptAccountQuantity: true }),
+    () => Response.json({ error: "busy" }, { status: 503 }),
+  ];
+  const merge = bindSourceFunction(cartFile, "mergeAnonymousCartIntoAccount", {
+    addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount,
+    fetch: async (path, options) => {
+      calls.push([path, JSON.parse(options.body)]);
+      return replies.shift()();
+    },
+    readAnonymousCartItems: () => saved,
+    clearAnonymousCart: () => { saved = []; },
+    writeAnonymousCartItems: items => { saved = items; },
+  });
+  const { signal } = new AbortController();
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await merge([item], signal)).retryableFailure, true);
+    assert.deepEqual(saved, [item]);
+  }
+  saved = [item, other];
+  assert.equal((await merge([item], signal)).keptAccountQuantity, true);
+  assert.deepEqual(saved, [other]);
+  await merge([item], signal);
+  assert.deepEqual(saved, [other]);
+  assert.deepEqual(calls, Array(4).fill(["/api/cart/add", {
+    restore: { listingId: "piece", quantity: 3, selectedVariantOptionIds: ["oak"] },
+  }]));
+});
+
+test("partial guest restore keeps the restore contract for the reduced-stock retry", async () => {
+  const item = { listingId: "piece", lineKey: "piece:", quantity: 3, addedAt: 123, snapshot: { title: "Fixture" } };
+  const quantities = [];
+  const merge = bindSourceFunction(cartFile, "mergeAnonymousCartIntoAccount", {
+    addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount,
+    fetch: async (_path, options) => {
+      quantities.push(JSON.parse(options.body).restore.quantity);
+      return quantities.length === 1 ? Response.json({ addable: 1 }, { status: 400 }) : Response.json({ ok: true });
+    },
+    readAnonymousCartItems: () => [item], clearAnonymousCart() {}, writeAnonymousCartItems() {},
+  });
+  const result = await merge([item], new AbortController().signal);
+  assert.deepEqual(quantities, [3, 1]);
+  assert.equal(result.reducedForStock, true);
+});
+
+test("Remove clears only the matching guest retry before reloading the account cart", async () => {
+  let saved = [{ lineKey: "piece:a,b" }, { lineKey: "piece:c" }];
+  const events = [];
+  const setQuantity = bindSourceFunction(cartFile, "setQuantity", {
+    routeActiveRef: { current: true }, accountSignal: new AbortController().signal,
+    needsSignIn: false, heldCheckout: null, setPendingQuantities() {}, setError() {},
+    items: [{ id: "line", listing: { id: "piece" }, selectedVariantOptionIds: ["b", "a"] }],
+    anonymousCartLineKey, readAnonymousCartItems: () => saved,
+    updateAnonymousCartItem: (key, quantity) => {
+      events.push([key, quantity]);
+      saved = saved.filter(item => item.lineKey !== key);
+      return { ok: true };
+    },
+    fetch: async () => { events.push("removed"); return Response.json({ ok: true }); },
+    load: async () => events.push(saved), notifyCartUpdated() {}, clearCartSessionStorage() {},
+    setSelectedRates() {}, setClientSecrets() {}, setCurrentPaymentIndex() {}, clearCompletedCheckoutSessions() {},
+  });
+  assert.equal(await setQuantity("line", 0), true);
+  assert.deepEqual(events, ["removed", ["piece:a,b", 0], [{ lineKey: "piece:c" }]]);
 });

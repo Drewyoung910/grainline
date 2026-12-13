@@ -173,12 +173,11 @@ export async function markOwnerCartItemMadeToOrder(
   cartId: string,
   listingId: string,
   variantKey: string,
-  data: Prisma.CartItemUpdateManyMutationInput,
   db: CartOwnerAccessClient,
 ) {
   return db.cartItem.updateMany({
     where: ownerCartItemWhere(userId, { cartId, listingId, variantKey }),
-    data,
+    data: { quantity: 1 },
   });
 }
 
@@ -188,7 +187,6 @@ export async function incrementOwnerCartItemQuantity(
   listingId: string,
   variantKey: string,
   quantity: number,
-  data: Omit<Prisma.CartItemUpdateManyMutationInput, "quantity">,
   db: CartOwnerAccessClient,
 ) {
   return db.cartItem.updateMany({
@@ -199,7 +197,6 @@ export async function incrementOwnerCartItemQuantity(
       quantity: { lte: 99 - quantity },
     }),
     data: {
-      ...data,
       quantity: { increment: quantity },
     },
   });

@@ -1471,6 +1471,7 @@ test("a Cancel race keeps complete-but-unpaid checkout processing and non-cancel
 test("changing a held line releases the hold before the server judges the change", async () => {
   const calls = [];
   const scope = {
+    items: [],
     needsSignIn: false,
     heldCheckout: { sellerIds: ["seller"], sessionIds: ["cs_1"] },
     completedSessionIds: new Set(),

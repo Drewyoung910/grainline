@@ -5,6 +5,8 @@ import test from "node:test";
 import { cartPriceReviewState } from "../src/lib/cartPriceReviewState.ts";
 
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as prisma from "@prisma/client";
+import * as sellerState from "../src/lib/sellerOrderState.ts";
 import * as zod from "zod";
 import * as variants from "../src/lib/listingVariants.ts";
 import * as body from "../src/lib/requestBody.ts";
@@ -115,4 +117,119 @@ test("quantity presses preserve the price warning until the exact displayed pric
   }
   assert.equal((await update(4, { cents: 1200, version: 2 })).status, 200);
   assert.deepEqual([line.quantity, line.priceCents, line.priceVersion], [4, 1200, 2]);
+});
+
+// Exercise the actual add route and owner accessors against a serialized cart.
+// The fake database implements the row lock, not the restore decision.
+function addFixture({ madeToOrder = false, stockQuantity = 8 } = {}) {
+  const lines = new Map();
+  const listing = {
+    id: "piece", sellerId: "maker", status: "ACTIVE", priceCents: 1000, priceVersion: 1,
+    listingType: madeToOrder ? "MADE_TO_ORDER" : "IN_STOCK", stockQuantity,
+    seller: { userId: "seller", chargesEnabled: true, stripeAccountSupported: true, ownerAccountActive: true },
+    variantGroups: [{ id: "wood", name: "Wood", options: ["oak", "ash"].map(id => ({
+      id, label: id, priceAdjustCents: 50, inStock: true,
+    })) }],
+  };
+  let tail = Promise.resolve();
+  const transaction = async (_, run) => {
+    let release;
+    let locked = false;
+    try {
+      return await run({
+        async $queryRaw(_sql, cartId, buyer) {
+          assert.deepEqual([cartId, buyer], ["cart", "buyer"]);
+          if (!locked) {
+            const previous = tail;
+            tail = new Promise(resolve => { release = resolve; });
+            await previous;
+            locked = true;
+          }
+          return [{ id: "cart" }];
+        },
+        cartItem: {
+          findFirst({ where }) {
+            assert.ok(locked);
+            assert.deepEqual(where.AND[0], { cart: { userId: "buyer" } });
+            return lines.get(where.AND[1].variantKey) ?? null;
+          },
+          aggregate() {
+            return { _sum: { quantity: [...lines.values()].reduce((n, line) => n + line.quantity, 0) },
+              _count: { id: lines.size } };
+          },
+          create({ data }) {
+            assert.ok(locked);
+            assert.ok(!lines.has(data.variantKey));
+            lines.set(data.variantKey, data);
+            return data;
+          },
+          updateMany({ where, data }) {
+            assert.ok(locked);
+            const line = lines.get(where.AND[1].variantKey);
+            const quantity = data.quantity.increment ? line.quantity + data.quantity.increment : data.quantity;
+            Object.assign(line, data, { quantity });
+            return { count: 1 };
+          },
+        },
+      });
+    } finally {
+      release?.();
+    }
+  };
+  const { POST } = loadWithStubs("src/app/api/cart/add/route.ts", {
+    zod, "@prisma/client": prisma, "@/lib/requestBody": body, "@/lib/privateResponse": responses,
+    "@/lib/httpStatus": status, "@/lib/listingVariants": variants, "@/lib/cartAddMutation": stock,
+    "@/lib/sellerOrderState": sellerState, "@/lib/serverErrorLogger": { logServerError: e => { throw e; } },
+    "@clerk/nextjs/server": { auth: () => ({ userId: "buyer" }) },
+    "@/lib/ensureUser": { ensureUserByClerkId: () => ({ id: "buyer" }), isAccountAccessError: () => false },
+    "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+    "@/lib/sellerTransactionAccess": { sellerListingTransactionSource: () => listing },
+    "@/lib/sellerCheckoutPrivateAccess": { sellerCheckoutPrivateState: () => ({ id: "maker" }) },
+    "@/lib/cartOwnerAccess": {
+      ...loadWithStubs("src/lib/cartOwnerAccess.ts"),
+      withOwnerCartTransaction: transaction,
+      upsertOwnerCart: () => ({ id: "cart" }),
+    },
+  });
+  const post = (payload) => POST(new Request("https://example.invalid/api/cart/add", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
+  }));
+  return { lines, listing, post };
+}
+
+const oak = { listingId: "piece", quantity: 1, selectedVariantOptionIds: ["oak"] };
+const ash = { ...oak, selectedVariantOptionIds: ["ash"] };
+
+for (const madeToOrder of [false, true]) {
+  test(`repeat Add preserves the reviewed price, made to order = ${madeToOrder}`, async () => {
+    const { post, listing, lines } = addFixture({ madeToOrder });
+    assert.equal((await post(oak)).status, 200);
+    listing.priceCents = 1500;
+    listing.priceVersion = 2;
+    assert.equal((await post(oak)).status, 200);
+    assert.equal((await post(ash)).status, 200);
+    assert.deepEqual([...lines.values()].map(line => [line.quantity, line.priceCents, line.priceVersion]),
+      [[madeToOrder ? 1 : 2, 1050, 1], [1, 1550, 2]]);
+  });
+}
+
+test("overlapping guest restores and a lost reply cannot increment an existing option or undo quantity edits", async () => {
+  const { post, lines } = addFixture({ stockQuantity: 4 });
+  const restore = { restore: { ...oak, quantity: 3 } };
+  const replies = await Promise.all([post(restore), post(restore)]);
+  assert.deepEqual(replies.map(response => response.status), [200, 200]);
+  const [line] = lines.values();
+  assert.equal(line.quantity, 3);
+  line.quantity = 1;
+  const retry = await post(restore);
+  assert.equal((await retry.json()).keptAccountQuantity, true);
+  assert.equal(line.quantity, 1);
+  const refused = await post({ restore: { ...ash, quantity: 4 } });
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json()).addable, 3);
+  assert.equal((await post({ restore: { ...ash, quantity: 3 } })).status, 200);
+  assert.equal((await post({ restore: ash })).status, 200);
+  assert.deepEqual([...lines.values()].map(row => row.quantity), [1, 3]);
+  assert.equal((await post({ ...oak, restore: ash })).status, 400);
+  assert.equal((await post({ restore: { ...oak, quantity: 0 } })).status, 400);
 });

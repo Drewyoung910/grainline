@@ -124,7 +124,8 @@ export function readAnonymousCartItems(storage: CartStorage | null = getBrowserS
         listingId,
         quantity: normalizeQuantity(data.quantity),
         selectedVariantOptionIds,
-        addedAt: Number.isFinite(Number(data.addedAt)) ? Number(data.addedAt) : Date.now(),
+        // Legacy rows need a stable identity across the two reads of a restore.
+        addedAt: Number.isFinite(Number(data.addedAt)) ? Number(data.addedAt) : 0,
         snapshot,
       }];
     }).slice(0, MAX_ANONYMOUS_CART_LINES);
