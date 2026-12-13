@@ -32,25 +32,23 @@ type Props = {
 };
 
 export default function BuyNowButton({
-  listingId,
-  listingTitle,
-  listingImageUrl,
-  sellerName,
-  sellerId,
-  priceCents,
-  currency = DEFAULT_CURRENCY,
-  quantity = 1,
-  offersGiftWrapping = false,
-  giftWrappingPriceCents = null,
-  selectedVariantOptionIds = [],
   variantSelectionComplete = true,
   autoOpen = false,
-  resumeOnly = false,
   signedIn,
   className = "",
   children,
+  ...purchase
 }: Props) {
-  const [isOpen, setIsOpen] = useState(false);
+  // A listing refresh must not swap options or prices in an open checkout.
+  // The server still checks stock, options, signed rates and current prices.
+  const [openSelection, setOpenSelection] = useState<typeof purchase | null>(null);
+  const {
+    currency = DEFAULT_CURRENCY,
+    quantity = 1,
+    offersGiftWrapping = false,
+    giftWrappingPriceCents = null,
+    ...piece
+  } = openSelection ?? purchase;
   const [hasOpened, setHasOpened] = useState(false);
   const openedFromRedirect = useRef(false);
   const { isSignedIn } = useUser();
@@ -63,8 +61,8 @@ export default function BuyNowButton({
     if (!variantSelectionComplete) return;
     openedFromRedirect.current = true;
     setHasOpened(true);
-    setIsOpen(true);
-  }, [autoOpen, signedInNow, variantSelectionComplete]);
+    setOpenSelection(purchase);
+  }, [autoOpen, signedInNow, variantSelectionComplete, purchase]);
 
   return (
     <>
@@ -79,7 +77,7 @@ export default function BuyNowButton({
             return;
           }
           setHasOpened(true);
-          setIsOpen(true);
+          setOpenSelection(purchase);
         }}
         className={
           className ||
@@ -91,21 +89,14 @@ export default function BuyNowButton({
 
       {hasOpened && (
         <BuyNowCheckoutModal
-          listingId={listingId}
-          listingTitle={listingTitle}
-          listingImageUrl={listingImageUrl}
-          sellerName={sellerName}
-          sellerId={sellerId}
-          priceCents={priceCents}
+          {...piece}
           currency={currency}
           quantity={quantity}
           offersGiftWrapping={offersGiftWrapping}
           giftWrappingPriceCents={giftWrappingPriceCents}
-          selectedVariantOptionIds={selectedVariantOptionIds}
-          isOpen={isOpen}
-          onClose={() => setIsOpen(false)}
+          isOpen={openSelection !== null}
+          onClose={() => setOpenSelection(null)}
           isSignedIn={signedInNow}
-          resumeOnly={resumeOnly}
         />
       )}
     </>

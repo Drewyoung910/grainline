@@ -6,7 +6,7 @@ import { isFallbackRate } from "@/types/checkout";
 import { shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
-import { calculateCheckoutAmounts } from "@/lib/checkoutAmounts";
+import { calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
 import { stripeStatementDescriptorSuffix } from "@/lib/stripeStatementDescriptor";
 import {
   acquireCheckoutLock,
@@ -96,6 +96,10 @@ const CheckoutSingleSchema = z.object({
   }),
   giftNote: z.string().max(200).optional().nullable(),
   giftWrapping: z.boolean().optional().default(false),
+  reviewedAmounts: z.object({
+    itemsCents: z.number().int().nonnegative(),
+    wrapCents: z.number().int().nonnegative(),
+  }).optional(),
   selectedVariantOptionIds: z.array(z.string()).max(30).optional().default([]),
 });
 
@@ -336,6 +340,12 @@ export async function POST(req: Request) {
       : 0;
 
     const itemsSubtotalCents = unitPriceCents * body.quantity;
+    if (checkoutPriceChanged(body.reviewedAmounts, itemsSubtotalCents, giftWrapCents)) {
+      return privateJson(
+        { code: "PRICE_CHANGED", error: "The item or gift wrapping price changed. Refresh the listing and review the new price before paying." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
     const checkoutAmounts = calculateCheckoutAmounts({
       itemsSubtotalCents,
       shippingAmountCents,
@@ -370,6 +380,7 @@ export async function POST(req: Request) {
         estDays: body.selectedRate.estDays,
       },
       giftWrapping: body.giftWrapping === true,
+      ...(body.giftWrapping ? { giftWrapCents } : {}),
       giftNote: body.giftNote ? truncateText(sanitizeText(body.giftNote), 200) : "",
     });
 

@@ -112,6 +112,10 @@ export default function BuyNowCheckoutModal({
   );
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isOpen && error) errorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [isOpen, error]);
   const creatingSessionRef = useRef(false);
   const createSessionRequestRef = useRef(0);
   const resumeSessionRequestRef = useRef(0);
@@ -230,6 +234,8 @@ export default function BuyNowCheckoutModal({
   useEffect(() => {
     if (!isOpen) {
       resetCheckoutState({ rollback: true });
+      // A later opening may have a different price or no wrapping offer.
+      setGiftWrapping(false);
     } else {
       completedRef.current = false;
     }
@@ -409,6 +415,7 @@ export default function BuyNowCheckoutModal({
           selectedRate,
           giftNote: giftNote || "",
           giftWrapping,
+          reviewedAmounts: { itemsCents: priceCents * quantity, wrapCents: giftWrapAmountCents },
           selectedVariantOptionIds,
         }),
       });
@@ -539,7 +546,7 @@ export default function BuyNowCheckoutModal({
         {/* Step content */}
         <div className="px-5 pb-5 pt-3">
           {error && (
-            <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 mb-4">
+            <div ref={errorRef} role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 mb-4">
               {error}
             </div>
           )}

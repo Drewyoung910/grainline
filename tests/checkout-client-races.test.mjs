@@ -61,6 +61,7 @@ function creationFixture(kind, response, ports = {}) {
   const scope = {
     shippingAddress: { line1: "Fixture address", city: "Austin", state: "TX", postalCode: "78701" },
     selectedRate: { objectId: "fixture-rate", token: "fixture-token" },
+    priceCents: 12500, giftWrapAmountCents: 0,
     listingId: "fixture-piece", quantity: 1, giftNote: "", giftWrapping: false, selectedVariantOptionIds: [],
     creatingSessionRef: { current: false }, createSessionRequestRef: { current: 0 },
     rollbackSessionPromiseRef: { current: null },
@@ -71,7 +72,7 @@ function creationFixture(kind, response, ports = {}) {
     rollbackCheckoutSessions: async (ids) => { calls.push(["rollback", ids]); return { ok: true }; },
     sessionIdFromClientSecret: (secret) => secret.split("_secret_")[0],
     hasBlockingCartChange: false,
-    groups: [{ sellerId: "fixture-maker", sellerName: "Fixture maker", items: [{ listing: {} }] }],
+    groups: [{ sellerId: "fixture-maker", sellerName: "Fixture maker", subtotalCents: 12500, items: [{ listing: {} }] }],
     selectedRates: { "fixture-maker": { objectId: "fixture-rate", token: "fixture-token" } }, giftBySeller: {},
     checkoutAttemptRef: { current: 0 }, newCheckoutGroupId: () => "fixture-group",
     effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: false }),
@@ -87,6 +88,21 @@ function creationFixture(kind, response, ports = {}) {
 }
 
 const readySession = () => ({ ok: true, json: async () => ({ clientSecret: "cs_fixture_secret_fixture", sessionId: "cs_fixture" }) });
+
+for (const kind of ["cart", "single"]) {
+  test(`${kind} sends the item and gift amounts shown at review separately`, async () => {
+    const f = creationFixture(kind, readySession, {
+      quantity: 2, priceCents: 6250, giftWrapping: true, giftWrapAmountCents: 425,
+      groups: [{ sellerId: "fixture-maker", subtotalCents: 12500, items: [{
+        listing: { offersGiftWrapping: true, giftWrappingPriceCents: 425 },
+      }] }],
+      effectiveCartGiftSelection: () => ({ giftNote: null, giftWrapping: true }),
+    });
+    await f.proceed();
+    const [, , options] = f.calls.find(([name]) => name === "fetch");
+    assert.deepEqual(JSON.parse(options.body).reviewedAmounts, { itemsCents: 12500, wrapCents: 425 });
+  });
+}
 
 function cartLoadFixture(response, ports = {}) {
   const calls = [];
@@ -345,6 +361,33 @@ for (const failure of ["price-change", "broken-response"]) {
     await first;
     assert.equal(f.calls.some(([name]) => ["load", "navigate", "clearStorage", "step", "rates"].includes(name)), false);
     assert.deepEqual(f.calls.filter(([name]) => name === "error"), [["error", null]]);
+  });
+}
+
+for (const released of [true, false]) {
+  test(`cart waits for the first shop's hold before reloading a changed second shop (released ${released})`, async () => {
+    let attempt = 0;
+    const rollback = deferred();
+    const f = creationFixture("cart", () => ++attempt === 1 ? readySession() : {
+      ok: false, json: async () => ({ code: "PRICE_CHANGED", error: "Review prices." }),
+    }, {
+      groups: ["one", "two"].map(sellerId => ({ sellerId, subtotalCents: 2000, items: [{ listing: {} }] })),
+      selectedRates: { one: { objectId: "a" }, two: { objectId: "b" } },
+      rollbackCheckoutSessions: async ids => { f.calls.push(["rollback", ids]); return rollback.promise; },
+      applyFailedRollbackRecovery: (_, secrets) => { f.calls.push(["recover", secrets[0].sessionId]); return "payment"; },
+    });
+    const pending = f.proceed();
+    await flush();
+    const premature = f.calls.filter(([name]) => ["load", "step", "navigate", "rates"].includes(name));
+    rollback.resolve({ ok: released });
+    await pending;
+    assert.deepEqual(premature, [], "stock must return before refreshing availability");
+    assert.deepEqual(f.calls.filter(([name]) => name === "rollback"), [["rollback", ["cs_fixture"]]]);
+    assert.equal(f.calls.some(([name]) => name === "load"), released);
+    assert.equal(f.calls.some(([name, value]) => name === "step" && value === "review"), released);
+    assert.equal(f.calls.some(([name, id]) => name === "recover" && id === "cs_fixture"), !released);
+    assert.equal(f.calls.some(([name]) => name === "clearStorage"), released);
+    assert.match(f.calls.filter(([name]) => name === "error").at(-1)[1], /Review prices/);
   });
 }
 

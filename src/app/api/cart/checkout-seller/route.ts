@@ -5,7 +5,7 @@ import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
-import { calculateCheckoutAmounts } from "@/lib/checkoutAmounts";
+import { calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents, type SelectedVariantSnapshot } from "@/lib/listingVariants";
 import { stripeStatementDescriptorSuffix } from "@/lib/stripeStatementDescriptor";
 import {
@@ -97,6 +97,10 @@ const CheckoutSellerSchema = z.object({
   }),
   giftNote: z.string().max(200).optional().nullable(),
   giftWrapping: z.boolean().optional().default(false),
+  reviewedAmounts: z.object({
+    itemsCents: z.number().int().nonnegative(),
+    wrapCents: z.number().int().nonnegative(),
+  }).optional(),
 });
 
 export const runtime = "nodejs";
@@ -487,6 +491,12 @@ export async function POST(req: Request) {
     const shippingAmountCents = body.selectedRate.amountCents;
 
     const giftWrapCents = giftWrapping ? giftWrappingPriceCents : 0;
+    if (checkoutPriceChanged(body.reviewedAmounts, itemsSubtotalCents, giftWrapCents)) {
+      return privateJson(
+        { code: "PRICE_CHANGED", error: "The item or gift wrapping price changed. Review your cart before paying." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
     const checkoutAmounts = calculateCheckoutAmounts({
       itemsSubtotalCents,
       shippingAmountCents,
@@ -523,6 +533,7 @@ export async function POST(req: Request) {
       },
       giftWrapping,
       giftNote,
+      ...(giftWrapping ? { giftWrapCents } : {}),
     });
 
     const existingCheckoutLock = await getCheckoutLock(checkoutLockKeyValue);

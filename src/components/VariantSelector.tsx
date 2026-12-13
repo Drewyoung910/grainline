@@ -26,33 +26,20 @@ function samePlace(a: SelectionInk | undefined, b: Omit<SelectionInk, "settled">
 
 export default function VariantSelector({
   groups,
-  basePriceCents,
   currency = DEFAULT_CURRENCY,
   onSelectionChange,
-  initialSelectedOptionIds = [],
+  selected,
   blockedAttemptCount = 0,
 }: {
   groups: VariantGroupForSelector[];
-  basePriceCents: number;
   currency?: string | null;
-  onSelectionChange: (selectedOptionIds: string[], totalPriceCents: number) => void;
-  initialSelectedOptionIds?: string[];
+  onSelectionChange: (groupId: string, optionId: string) => void;
+  selected: Readonly<Record<string, string>>;
   // Bumped each time the buyer tries to buy before choosing every option;
   // the reminder then appears (even with nothing chosen yet) and shakes.
   blockedAttemptCount?: number;
 }) {
   const baseId = useId();
-  // Map of groupId -> selected optionId
-  const [selected, setSelected] = useState<Record<string, string>>(() => {
-    const initialIds = new Set(initialSelectedOptionIds);
-    const next: Record<string, string> = {};
-    for (const group of groups) {
-      const option = group.options.find((opt) => initialIds.has(opt.id) && opt.inStock);
-      if (option) next[group.id] = option.id;
-    }
-    return next;
-  });
-
   const groupRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [inks, setInks] = useState<Record<string, SelectionInk>>({});
   // Groups whose last pick moved the highlight from an earlier choice. Those
@@ -62,25 +49,28 @@ export default function VariantSelector({
 
   const selectOption = useCallback(
     (groupId: string, optionId: string) => {
-      const next = { ...selected, [groupId]: optionId };
-      setSelected(next);
       const previousOptionId = selected[groupId];
       if (previousOptionId !== optionId) {
         setSliding((current) => ({ ...current, [groupId]: Boolean(previousOptionId && inks[groupId]) }));
       }
 
-      const ids = Object.values(next);
-      const adjust = ids.reduce((sum, oid) => {
-        for (const g of groups) {
-          const opt = g.options.find((o) => o.id === oid);
-          if (opt) return sum + opt.priceAdjustCents;
-        }
-        return sum;
-      }, 0);
-      onSelectionChange(ids, basePriceCents + adjust);
+      onSelectionChange(groupId, optionId);
     },
-    [selected, inks, groups, basePriceCents, onSelectionChange]
+    [selected, inks, onSelectionChange]
   );
+
+  // Both the inline and floating actions point to the first missing group.
+  // Moving focus on subsequent choices would interrupt keyboard selection.
+  const handledAttempt = useRef(0);
+  useLayoutEffect(() => {
+    if (!blockedAttemptCount || handledAttempt.current === blockedAttemptCount) return;
+    handledAttempt.current = blockedAttemptCount;
+    const missing = groups.find((group) => !selected[group.id]);
+    if (!missing) return;
+    const target = groupRefs.current[missing.id]?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center", behavior: "instant" });
+  }, [blockedAttemptCount, groups, selected]);
 
   const moveSelection = useCallback(
     (group: VariantGroupForSelector, currentOptionId: string | undefined, direction: "next" | "prev" | "first" | "last") => {

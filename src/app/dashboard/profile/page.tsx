@@ -487,7 +487,7 @@ export default async function ProfilePage({
         action={updateSellerProfile}
         preserveOnError
         warnOnUnsavedChanges
-        className="space-y-6 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:pb-0"
+        className="space-y-6 [&_:is(input,textarea,select,button)]:scroll-mt-36 [&_:is(input,textarea,select,button)]:scroll-mb-[calc(6rem+env(safe-area-inset-bottom))] [&>[role]]:scroll-mt-[min(32svh,calc(var(--site-header-offset)+3.75rem))] [&>[role]]:scroll-mb-2"
       >
         {/* ── A. Shop Identity ─────────────────────────────────────────────── */}
         <section className="card-section space-y-4 p-6">
@@ -791,17 +791,13 @@ export default async function ProfilePage({
           </div>
         </section>
 
-        {/* Pinned on every size, so a long page never hides the only Save.
-            On phones it floats clear of the bottom edge: a bar touching that
-            edge makes iOS Safari paint its toolbar area a solid colour. */}
-        <div className="fixed inset-x-[6vw] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] border border-[#2C1F1A]/10 bg-[#F7F5F0]/95 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] backdrop-blur-md sm:sticky sm:inset-x-auto sm:bottom-4 sm:flex sm:items-center sm:justify-between sm:gap-4 sm:rounded-2xl sm:px-4 sm:py-3">
+        {/* Pinned within this form only. Leave the FAQ and featured pieces
+            controls clear once the buyer-facing profile fields scroll away. */}
+        <div className="sticky mx-[2vw] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] border border-[#2C1F1A]/10 bg-[#F7F5F0]/95 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] backdrop-blur-md sm:mx-0 sm:bottom-4 sm:flex sm:items-center sm:justify-between sm:gap-4 sm:rounded-2xl sm:px-4 sm:py-3">
           <p className="hidden text-sm text-neutral-600 sm:block">Changes above save when you press Save profile.</p>
-          <button
-            type="submit"
-            className="btn btn-primary w-full sm:w-auto"
-          >
+          <SubmitButton className="btn btn-primary w-full sm:w-auto" pendingLabel="Saving…">
             Save profile
-          </button>
+          </SubmitButton>
         </div>
       </ActionForm>
 

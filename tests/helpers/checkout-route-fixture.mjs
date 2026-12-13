@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
+import * as listingVariants from "../../src/lib/listingVariants.ts";
+import * as cartPriceReview from "../../src/lib/cartPriceReviewState.ts";
+import * as checkoutAmounts from "../../src/lib/checkoutAmounts.ts";
 import { HTTP_STATUS } from "../../src/lib/httpStatus.ts";
 
 import { stripeRefusedCheckoutSessionCreate } from "../../src/lib/checkoutLockState.ts";
@@ -15,9 +18,14 @@ export function checkoutRouteFixture(path, {
   existingLock = null,
   reserveError = null,
   transactionsEnabled = true,
+  listingOverrides = {},
+  itemOverrides = {},
+  shippingToken,
+  payloadHash = () => "hash",
 } = {}) {
   const state = {
     reservations: 0,
+    lockReads: 0,
     aborts: 0,
     lockReleases: 0,
     createCalls: 0,
@@ -31,7 +39,8 @@ export function checkoutRouteFixture(path, {
   const listing = {
     id: "listing_1", sellerId: "seller", title: "Bench", status: "ACTIVE", isPrivate: false,
     reservedForUserId: null, listingType, stockQuantity: 1, currency: "usd", priceCents: 5000,
-    priceVersion: 1, variantGroups: [], photos: [], seller,
+    priceVersion: 1, variantGroups: [], photos: [], ...listingOverrides,
+    seller: { ...seller, ...listingOverrides.seller },
   };
   const reserve = async () => {
     if (reserveError) throw reserveError;
@@ -67,7 +76,7 @@ export function checkoutRouteFixture(path, {
     },
     "@/lib/addressFields": { normalizeCheckoutShippingAddress: (address) => address },
     "@/lib/usStates": { normalizeUsState: (value) => value },
-    "@/lib/shipping-token": {
+    "@/lib/shipping-token": shippingToken ?? {
       shippingRateExpiresAtIsTooFarFuture: () => false,
       shippingRateSubjectHash: () => "subject",
       verifyRate: () => ({ ok: true }),
@@ -81,31 +90,24 @@ export function checkoutRouteFixture(path, {
         id: "cart",
         items: [{
           id: "line", listingId: listing.id, quantity: 1, priceCents: 5000, priceVersion: 1,
-          selectedVariantOptionIds: [], listing,
+          selectedVariantOptionIds: [], ...itemOverrides, listing,
         }],
       }),
     },
-    "@/lib/cartPriceReviewState": { cartPriceReviewState: () => null },
+    "@/lib/cartPriceReviewState": cartPriceReview,
     "@/lib/sellerOrderState": { sellerOrderBlockReason: () => null, sellerOrderBlockMessage: () => "" },
     "@/lib/checkoutBlockState": { checkoutPairIsBlocked: async () => false, CHECKOUT_PAIR_UNAVAILABLE_MESSAGE: "" },
     "@/lib/sellerCheckoutPrivateAccess": {
       sellerCheckoutPrivateState: async () => ({ stripeAccountId: "acct" }),
     },
-    "@/lib/listingVariants": {
-      resolveListingVariantSelection: () => ({
-        ok: true, variantAdjustCents: 0, variantKey: "", selectedVariantLabels: [], selectedVariantsSnapshot: [],
-      }),
-      validateVariantUnitPriceCents: () => null,
-    },
-    "@/lib/checkoutAmounts": {
-      calculateCheckoutAmounts: () => ({ sellerTransferAmountCents: 4000, belowMinimumSellerTransfer: false }),
-    },
+    "@/lib/listingVariants": listingVariants,
+    "@/lib/checkoutAmounts": checkoutAmounts,
     "@/lib/checkoutSessionLock": {
       singleCheckoutLockKey: () => "lock",
       cartCheckoutLockKey: () => "lock",
-      checkoutPayloadHash: () => "hash",
+      checkoutPayloadHash: payloadHash,
       checkoutSessionCreateIdempotencyKey: () => "key",
-      getCheckoutLock: async () => existingLock,
+      getCheckoutLock: async () => { state.lockReads++; return existingLock; },
       acquireCheckoutLock: async () => "owner",
       markCheckoutLockReady: async () => true,
       releaseCheckoutLock: async () => true,
@@ -138,7 +140,8 @@ export function checkoutRouteFixture(path, {
       stripe: {
         checkout: {
           sessions: {
-            create: async (_params, options) => {
+            create: async (params, options) => {
+              state.lines = params.line_items;
               state.createCalls += 1;
               state.createOptions = options;
               return createSession ? createSession() : session;
@@ -178,9 +181,9 @@ export function checkoutRouteFixture(path, {
   };
   return {
     state,
-    post: () => exports.POST(new Request("https://example.test/checkout", {
+    post: (fields = {}) => exports.POST(new Request("https://example.test/checkout", {
       method: "POST",
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, ...fields }),
     })),
   };
 }

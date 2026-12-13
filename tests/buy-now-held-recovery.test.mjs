@@ -60,6 +60,13 @@ function renderPanel(props) {
   }));
 }
 
+test("a single review shows the actual piece rating with its count", () => {
+  const html = renderPanel({ ratingCount: 1, ratingDisplay: "3.5" });
+  assert.match(html, /3\.5[\s\S]*out of 5 stars/);
+  assert.match(html, /1 review/);
+  assert.doesNotMatch(renderPanel({}), /out of 5 stars/);
+});
+
 test("a buyer holding the last unit is offered their checkout, not Out of Stock", () => {
   const html = renderPanel({ canBuy: true, checkoutHeld: true });
   assert.match(html, /Finish your checkout/);
