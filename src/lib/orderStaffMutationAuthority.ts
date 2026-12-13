@@ -7,7 +7,7 @@ const ORDER_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
 const ORDER_NOTE_MAX_CHARS = 2_000;
 
 function orderId(value: string) {
-  if (!ORDER_ID_PATTERN.test(value)) {
+  if (typeof value !== "string" || !ORDER_ID_PATTERN.test(value)) {
     throw new TypeError("Staff Order mutation id is invalid");
   }
   return value;
@@ -40,17 +40,22 @@ export function markStaffOrderReviewed(
   actorUserIdInput: string,
   orderIdInput: string,
   client: StaffMutationClient,
+  version: unknown,
 ) {
   const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
   const normalizedOrderId = orderId(orderIdInput);
+  if (typeof version !== "string" || !/^[0-9a-f]{64}$/.test(version)) {
+    return Promise.resolve("stale");
+  }
   return status(
     client.$queryRaw<Array<{ status: unknown }>>`
-      SELECT public.grainline_order_staff_mark_reviewed(
+      SELECT public.grainline_order_staff_mark_reviewed_v2(
         ${actorUserId}::text,
-        ${normalizedOrderId}::text
+        ${normalizedOrderId}::text,
+        ${version}::text
       ) AS status
     `,
-    new Set(["updated", "unchanged"]),
+    new Set(["updated", "unchanged", "stale"]),
   );
 }
 

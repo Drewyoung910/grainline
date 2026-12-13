@@ -252,6 +252,7 @@ export type StaffOrderDetail = Readonly<{
   shippingService: string | null;
   reviewNeeded: boolean;
   reviewNote: string | null;
+  reviewVersion: string | null;
   giftNote: string | null;
   giftWrapping: boolean;
   giftWrappingPriceCents: number | null;
@@ -335,6 +336,9 @@ export function staffOrderDetailFromRows(rows: Array<Record<string, unknown>>): 
     shippingService: optionalText(row.shipping_service, "shipping service", 100),
     reviewNeeded: boolean(row.review_needed, "review flag"),
     reviewNote: optionalText(row.review_note, "review note", 10_000),
+    reviewVersion: row.review_needed === true
+      && typeof row.review_version === "string" && /^[0-9a-f]{64}$/.test(row.review_version)
+      ? row.review_version : null,
     giftNote: optionalText(row.gift_note, "gift note", 500),
     giftWrapping: boolean(row.gift_wrapping, "gift wrapping flag"),
     giftWrappingPriceCents: optionalInteger(row.gift_wrapping_price_cents, "gift amount", 0, MAX_CENTS),

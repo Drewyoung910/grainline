@@ -48,6 +48,7 @@ function ActionMessage({
 export default function AdminOrderActions({
   orderId,
   reviewNeeded,
+  reviewVersion,
   labelStatus,
   labelClawbackStatus,
   canReconcileRefundClaim,
@@ -55,13 +56,14 @@ export default function AdminOrderActions({
 }: {
   orderId: string;
   reviewNeeded: boolean;
+  reviewVersion: string | null;
   labelStatus: string | null;
   labelClawbackStatus: string | null;
   canReconcileRefundClaim: boolean;
   refundClaimState: "pending" | "ambiguous" | null;
 }) {
   const noteRef = useRef<HTMLTextAreaElement>(null);
-  const [reviewState, reviewAction] = useActionState(markReviewed.bind(null, orderId), initialState);
+  const [reviewState, reviewAction] = useActionState(markReviewed.bind(null, orderId, reviewVersion), initialState);
   const [labelState, labelAction] = useActionState(recordLabelVoided.bind(null, orderId), initialState);
   const [noteState, noteAction] = useActionState(appendNote.bind(null, orderId), initialState);
   const [refundState, refundAction] = useActionState(
@@ -120,14 +122,22 @@ export default function AdminOrderActions({
         </div>
       )}
 
-      {reviewNeeded && (
+      {reviewNeeded && !reviewVersion && (
+        <p className="text-sm text-amber-900">
+          This review stays open. Check the refund history, open claims, disputes and label costs.
+          If the records disagree, verify the payment in Stripe. Do not issue another refund.
+          Reload the order to check for updates.
+        </p>
+      )}
+
+      {reviewNeeded && reviewVersion && (
         <div className="space-y-2">
           <p className="text-sm text-neutral-600">
             Check refund updates and label costs first. Marking an order reviewed cannot resolve a payment exception.
           </p>
           <form action={reviewAction} className="space-y-2">
             <SubmitButton>Mark as Reviewed</SubmitButton>
-            <ActionMessage state={reviewState} />
+            <div role="status"><ActionMessage state={reviewState} /></div>
           </form>
         </div>
       )}

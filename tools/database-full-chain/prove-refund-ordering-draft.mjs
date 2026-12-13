@@ -6,7 +6,11 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
+import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
+import * as context from "../../src/lib/dbUserContextState.ts";
+import * as orderState from "../../src/lib/orderStaffReadState.ts";
+import * as sqlErrors from "../../src/lib/prismaRawSqlError.ts";
 import { stripeWebhookEventReservationFromRows, stripeWebhookCompletionFromRows } from "../../src/lib/stripeWebhookEventState.ts";
 import { orderPaymentRefundOutcomesFromRows } from "../../src/lib/orderPaymentEventReadState.ts";
 import { workshopPaymentState, ordersAwaitingFulfillment } from "../../src/lib/workshopQueue.ts";
@@ -188,7 +192,120 @@ async function reordered(id, after) {
   assert.equal(outcome, after ? "refunded" : "changed");
 }
 
-async function proveLateUpdates() {
+// Exercise both real Prisma queries and the real detail decoder. Only replace
+// Next's module aliases. The staff URL belongs to this disposable database.
+const { readStaffOrderDetail } = loadWithStubs("src/lib/orderStaffReadAuthority.ts", {
+  "@prisma/client": { Prisma }, "@/lib/dbUserContextState": context,
+  "@/lib/orderStaffReadState": orderState, "@/lib/prismaRawSqlError": sqlErrors,
+});
+const { markStaffOrderReviewed } = loadWithStubs("src/lib/orderStaffMutationAuthority.ts", {
+  "@/lib/dbUserContextState": context,
+});
+
+async function proveStaleReview(staff, staffClient, fixed) {
+  const read = async () => (await staff.query(fixed
+    ? `SELECT d.review_note, d.review_needed, public.grainline_order_staff_review_version('admin', d.order_id) AS version
+         FROM public.grainline_order_staff_detail_v2('admin','reviewstale') d`
+    : "SELECT review_note, review_needed FROM public.grainline_order_staff_detail_v2('admin','reviewstale')")).rows[0];
+  const submit = async (version) => (await staff.query(fixed
+    ? "SELECT public.grainline_order_staff_mark_reviewed_v2('admin','reviewstale',$1) AS result"
+    : "SELECT public.grainline_order_staff_mark_reviewed('admin','reviewstale') AS result",
+    fixed ? [version] : [])).rows[0].result;
+  const count = async () => (await owner.query(`SELECT count(*)::int AS n FROM public."AdminAuditLog"
+    WHERE action='MARK_ORDER_REVIEWED' AND "targetId"='reviewstale'`)).rows[0].n;
+  await owner.query(`UPDATE public."Order" SET "reviewNeeded"=true, "reviewNote"='Original' WHERE id='reviewstale'`);
+  const initial = await read();
+  const display = await readStaffOrderDetail("admin", "reviewstale", staffClient);
+  assert.equal(display.reviewNote, "Original");
+  assert.equal(display.reviewVersion, initial.version ?? null);
+  assert.equal(initial.review_note, "Original");
+  const note = "SELECT public.grainline_order_staff_append_note('admin','reviewstale','Updated review evidence') AS result";
+  assert.equal((await staff.query(note)).rows[0].result, "updated");
+  const outcome = fixed
+    ? await markStaffOrderReviewed("admin", "reviewstale", staffClient, display.reviewVersion)
+    : await submit(initial.version);
+  console.log(fixed ? "Protected" : "Predecessor", "stale review after new note:", outcome);
+  assert.equal(outcome, fixed ? "stale" : "updated");
+  const latest = await read();
+  assert.equal(latest.review_needed, fixed);
+  assert.match(latest.review_note, /Updated review evidence/);
+  assert.equal(await count(), 1);
+  if (!fixed) return;
+  assert.match(latest.version, /^[0-9a-f]{64}$/);
+  assert.notEqual(initial.version, latest.version);
+  for (const invalid of [null, "", "a".repeat(64)]) assert.equal(await submit(invalid), "stale");
+  await assert.rejects(staff.query("SELECT public.grainline_order_staff_mark_reviewed('admin','reviewstale')"), /permission denied/);
+  await assert.rejects(staff.query("SELECT public.grainline_order_staff_review_version('buyer','reviewstale')"), /active staff/);
+  await assert.rejects(app.$queryRaw`SELECT public.grainline_order_staff_review_version('admin','reviewstale')`, /permission denied/);
+  await assert.rejects(app.$queryRaw`SELECT public.grainline_order_staff_mark_reviewed_v2('admin','reviewstale',${latest.version})`, /permission denied/);
+
+  // A review that starts while a writer owns the row must recheck after waiting.
+  await owner.query("BEGIN");
+  let waiting = false;
+  let submitted;
+  try {
+    await owner.query(`UPDATE public."Order" SET "reviewNote"=repeat('x',10000) WHERE id='reviewstale'`);
+    submitted = submit(latest.version).then(result => ({ result }), error => ({ error }));
+    for (let i = 0; i < 100 && !waiting; i++) {
+      waiting = (await owner.query("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS waiting",
+        [staff.processID])).rows[0].waiting;
+      if (!waiting) await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    await owner.query("COMMIT");
+  } catch (error) {
+    await owner.query("ROLLBACK");
+    throw error;
+  }
+  assert.deepEqual(await submitted, { result: "stale" });
+  assert.equal(waiting, true);
+  assert.equal(await count(), 1);
+  const fresh = await read();
+  assert.equal(fresh.review_note.length, 10000);
+  const full = await readStaffOrderDetail("admin", "reviewstale", staffClient);
+  assert.equal(full.reviewVersion, fresh.version);
+  await owner.query(`INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+      VALUES ('reviewer','reviewer','reviewer@example.test','Reviewer','EMPLOYEE',false,now(),now())`);
+  const employee = await readStaffOrderDetail("reviewer", "reviewstale", staffClient);
+  assert.match(employee.reviewVersion, /^[0-9a-f]{64}$/);
+  assert.notEqual(employee.reviewVersion, full.reviewVersion);
+  assert.equal(await markStaffOrderReviewed("reviewer", "reviewstale", staffClient, full.reviewVersion), "stale");
+  await owner.query(`UPDATE public."User" SET banned=true WHERE id='reviewer'`);
+  await assert.rejects(markStaffOrderReviewed("reviewer", "reviewstale", staffClient, employee.reviewVersion), /active staff/);
+  // Simulate a role refresh from an older checkout and a failed audit insert.
+  // Both failures must leave the same review available to the original actor.
+  await owner.query(`GRANT EXECUTE ON FUNCTION public.grainline_order_staff_mark_reviewed(text,text)
+      TO grainline_staff_read_runtime;
+    ALTER TABLE public."AdminAuditLog" ADD CONSTRAINT test_review_failure
+      CHECK (action <> 'MARK_ORDER_REVIEWED' OR "targetId" <> 'reviewstale') NOT VALID`);
+  try {
+    assert.equal((await staff.query("SELECT public.grainline_order_staff_mark_reviewed('admin','reviewstale') AS result")).rows[0].result,
+      "unchanged");
+    await assert.rejects(submit(fresh.version), error => error.code === "23514" && error.constraint === "test_review_failure");
+    assert.deepEqual(await read(), fresh);
+    assert.equal(await count(), 1);
+  } finally {
+    await owner.query(`ALTER TABLE public."AdminAuditLog" DROP CONSTRAINT test_review_failure;
+      REVOKE EXECUTE ON FUNCTION public.grainline_order_staff_mark_reviewed(text,text)
+        FROM grainline_staff_read_runtime`);
+  }
+  assert.equal(await markStaffOrderReviewed("admin", "reviewstale", staffClient, full.reviewVersion), "updated");
+  assert.equal(await submit(fresh.version), "unchanged");
+  assert.equal((await read()).version, null);
+  assert.equal(await count(), 2);
+  assert.equal((await owner.query(`SELECT metadata->>'reviewVersion' AS version FROM public."AdminAuditLog"
+    WHERE action='MARK_ORDER_REVIEWED' AND "targetId"='reviewstale' AND metadata ? 'reviewVersion'`)).rows[0].version, fresh.version);
+  // Same note and flags, new review. The old approval must stay unusable.
+  await owner.query(`UPDATE public."Order" SET "reviewNeeded"=true WHERE id='reviewstale'`);
+  assert.equal(await submit(fresh.version), "stale");
+  assert.equal(await count(), 2);
+  await owner.query(`UPDATE public."Order" SET "labelClawbackStatus"='MANUAL_REVIEW' WHERE id='reviewstale'`);
+  assert.equal((await read()).version, null);
+  assert.equal(await submit(fresh.version), "unchanged");
+  assert.equal(await count(), 2);
+  console.log("Locked review race, full note, version replay, audit, label hold and staff isolation passed");
+}
+
+async function proveLateUpdates(staff, staffClient) {
   const lifecycle = readFileSync("docs/rls-drafts/refund-lifecycle.sql", "utf8");
   const id = "later";
   const event = {
@@ -264,13 +381,24 @@ async function proveLateUpdates() {
   assert.match(flags.reviewNote, /^Preserve evidence\nStripe refund update \(failed, re_latera\)/);
   assert.equal(flags.payments, 1);
   assert.equal(flags.observations, 4);
-  const staffUrl = new URL(url);
-  staffUrl.username = "grainline_staff_read_runtime";
-  staffUrl.password = randomUUID();
-  await owner.query("ALTER ROLE grainline_staff_read_runtime PASSWORD '" + staffUrl.password + "'");
-  const staff = new pg.Client({ connectionString: staffUrl.href });
-  await staff.connect();
-  try {
+  await proveStaleReview(staff, staffClient, true);
+  // A second notice for the same amount can leave the Order row untouched.
+  // The append-only event count must invalidate the old view anyway.
+  const partial = await readStaffOrderDetail("admin", "partial", staffClient);
+  assert.match(partial.reviewVersion, /^[0-9a-f]{64}$/);
+  const repeat = await prepare("partial", "again", now + 8, 500, 500);
+  repeat.refundId = "re_partiala";
+  assert.equal((await applySignedRefundWebhook(app, repeat)).orderUpdated, false);
+  await complete(repeat);
+  assert.equal(await markStaffOrderReviewed("admin", "partial", staffClient, partial.reviewVersion), "stale");
+  const next = await readStaffOrderDetail("admin", "partial", staffClient);
+  assert.equal(next.reviewNote, partial.reviewNote);
+  assert.equal(next.reviewNeeded, true);
+  assert.notEqual(next.reviewVersion, partial.reviewVersion);
+  const held = await readStaffOrderDetail("admin", "later", staffClient);
+  assert.equal(held.reviewVersion, null);
+  console.log("Staff Prisma read and mutation, unchanged Order with new payment evidence, and blocked display passed");
+  {
     const readStaff = async () => (await staff.query(`SELECT review_needed,review_note
       FROM public.grainline_order_staff_detail_v2('admin','later')`)).rows[0];
     const detail = await readStaff();
@@ -278,18 +406,19 @@ async function proveLateUpdates() {
     assert.match(detail.review_note, /Stripe refund update/);
     await assert.rejects(staff.query('SELECT * FROM public."RefundObservation"'), /permission denied/);
     await assert.rejects(staff.query("SELECT public.grainline_refund_needs_review('later')"), /permission denied/);
-    await assert.rejects(staff.query("SELECT public.grainline_order_staff_mark_reviewed('buyer','later')"), /active staff/);
-    await staff.query("BEGIN");
-    const { rows: [review] } = await staff.query("SELECT public.grainline_order_staff_mark_reviewed('admin','later') AS result");
-    await staff.query("ROLLBACK");
-    assert.equal(review.result, "unchanged");
+    await assert.rejects(staff.query("SELECT public.grainline_order_staff_mark_reviewed_v2('buyer','later',null)"), /active staff/);
+    for (const target of ["later", "fixed", "newid", "old", "oldid", "review", "normal", "missing"]) {
+      const { rows: [review] } = await staff.query(`SELECT
+        public.grainline_order_staff_review_version('admin',$1) AS version,
+        public.grainline_order_staff_mark_reviewed_v2('admin',$1,repeat('a',64)) AS result`, [target]);
+      assert.deepEqual(review, { version: null, result: "unchanged" });
+    }
     assert.deepEqual(await readStaff(), detail);
-  } finally {
-    await staff.end();
   }
   console.log("Late failure, conflicting updates, duplicate receipts, permissions, fulfillment and participant views passed");
 }
 
+let staff, staffClient;
 const now = Math.floor(Date.now() / 1000) - 120;
 await owner.connect();
 try {
@@ -320,6 +449,15 @@ try {
     assert.deepEqual(row, { session_user: runtime.username, direct: false, ledger: false });
   }
   await permissions();
+  await order("reviewstale");
+  const staffUrl = new URL(url);
+  staffUrl.username = "grainline_staff_read_runtime";
+  staffUrl.password = randomUUID();
+  await owner.query("ALTER ROLE grainline_staff_read_runtime PASSWORD '" + staffUrl.password + "'");
+  staff = new pg.Client({ connectionString: staffUrl.href });
+  await staff.connect();
+  staffClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: staffUrl.href }) });
+  await proveStaleReview(staff, staffClient, false);
   await reordered("old", false);
   await recurringIdentity("oldid", false);
   // Reject a drifted third definition and roll back the first two replacements.
@@ -482,9 +620,9 @@ try {
   }
   await assert.rejects(owner.query(draft), /Unexpected refund authority or privileges/);
   await owner.query("ROLLBACK");
-  await proveLateUpdates();
+  await proveLateUpdates(staff, staffClient);
   await permissions();
   console.log("Matched audit and ledger, replay, timestamp ties, forward updates and separate runtime grants");
 } finally {
-  await Promise.allSettled([app.$disconnect(), owner.end()]);
+  await Promise.allSettled([app.$disconnect(), owner.end(), staff?.end(), staffClient?.$disconnect()]);
 }

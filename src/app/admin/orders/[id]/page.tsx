@@ -489,6 +489,7 @@ export default async function AdminOrderDetailPage({
         <AdminOrderActions
           orderId={order.id}
           reviewNeeded={order.reviewNeeded}
+          reviewVersion={order.reviewVersion}
           labelStatus={order.labelStatus ?? null}
           labelClawbackStatus={order.labelClawbackStatus ?? null}
           canReconcileRefundClaim={

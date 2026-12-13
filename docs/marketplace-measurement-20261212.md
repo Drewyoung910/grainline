@@ -151,6 +151,8 @@ Never infer a sale, a failed payment or abandonment from a receipt visit, a miss
 
 ## Finance reporting hold
 
+Exclude [staff review acknowledgments](analytics-review-20261212.md#december-13-stale-staff-review) and their version digests from financial reports. A cleared flag establishes neither a settled payment nor a completed refund.
+
 The [refund ordering proof](analytics-review-20261212.md#refund-event-ordering) found a fulfillment error while checking revenue sources. The [refund recovery review](analytics-review-20261212.md#december-13-refund-recovery-and-case-notices) also distinguishes a Case approval from a settled refund. The [late update rehearsal](analytics-review-20261212.md#december-13-late-refund-updates) captures review signals only. Never count those observations as additional refunds or revenue. Keep settled refunds, net revenue and margin out of the general report until reconciled. The existing paid-order measures include later refunds and describe activity only.
 
 - `OrderPaymentEvent.amountCents` for a refund can mean one refund or the charge's running total. Adding these rows double counts. Picking the latest arrival can understate a refund. A historical maximum can also become stale. Match distinct provider refunds, their states and reversals to each charge first.

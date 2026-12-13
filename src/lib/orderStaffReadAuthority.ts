@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
 import {
   staffOrderDetailFromRows,
@@ -53,9 +54,21 @@ export async function readStaffOrderDetail(
 ) {
   const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
   const normalizedOrderId = orderId(orderIdInput);
-  const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT *
-      FROM public.grainline_order_staff_detail_v2(${actorUserId}, ${normalizedOrderId})
-  `);
+  const detail = Prisma.sql`public.grainline_order_staff_detail_v2(${actorUserId}, ${normalizedOrderId})`;
+  let rows: Array<Record<string, unknown>>;
+  try {
+    // Never fetch the version later than the note it is intended to protect.
+    rows = await client.$queryRaw(Prisma.sql`
+      SELECT d.*, CASE WHEN d.review_needed
+        THEN public.grainline_order_staff_review_version(${actorUserId}, d.order_id)
+      END AS review_version
+      FROM ${detail} AS d
+    `);
+  } catch (error) {
+    // A predecessor database can still serve Order and Case details. No
+    // version means no dismissal. Never retry a denied or failed mutation.
+    if (getPrismaRawSqlState(error) !== "42883") throw error;
+    rows = await client.$queryRaw(Prisma.sql`SELECT * FROM ${detail}`);
+  }
   return staffOrderDetailFromRows(rows);
 }

@@ -55,14 +55,21 @@ async function requireAdmin() {
   return user;
 }
 
-export async function markReviewed(orderId: string, _prevState?: unknown): Promise<AdminOrderActionState> {
+export async function markReviewed(orderId: string, version: unknown, _prevState?: unknown): Promise<AdminOrderActionState> {
   try {
     const admin = await requireAdmin();
     const status = await markStaffOrderReviewed(
       admin.id,
       orderId,
       getOrderStaffReadClient(),
+      version,
     );
+    if (status === "stale") {
+      return {
+        ok: false,
+        error: "The order changed or this page is out of date. Reload and check the latest notes and payment events before reviewing again.",
+      };
+    }
     if (status === "unchanged") {
       return {
         ok: false,

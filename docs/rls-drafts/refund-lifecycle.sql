@@ -154,8 +154,13 @@ BEGIN
       RAISE EXCEPTION 'Unexpected refund reader %', spec.signature;
     END IF;
     IF spec.kind='staff' THEN
-      definition := replace(definition, 'OR locked_order."reviewNeeded" = false',
-        'OR locked_order."reviewNeeded" = false OR public.grainline_refund_needs_review(locked_order.id)');
+      IF NOT has_function_privilege('grainline_staff_read_runtime', routine, 'EXECUTE')
+         OR EXISTS (SELECT FROM aclexplode(coalesce(before_row.proacl,acldefault('f',before_row.proowner))) a
+           WHERE a.grantee <> before_row.proowner
+             AND (a.grantee <> 'grainline_staff_read_runtime'::regrole OR a.is_grantable)) THEN
+        RAISE EXCEPTION 'Unexpected staff review grants';
+      END IF;
+      CONTINUE;
     ELSIF spec.kind='group' THEN
       definition := replace(definition, 'WHEN total.cents > 0',
         'WHEN total.cents > 0 AND NOT public.grainline_refund_needs_review(o.id)');
@@ -174,4 +179,100 @@ BEGIN
   END LOOP;
 END
 $readers$;
+-- Retire the two-argument action. Even restoring the old grant must not
+-- restore a way to acknowledge a review without its version.
+CREATE OR REPLACE FUNCTION public.grainline_order_staff_mark_reviewed(
+  p_actor_user_id text, p_order_id text
+) RETURNS text LANGUAGE sql SET search_path = pg_catalog AS $retired$
+  SELECT 'unchanged'::text
+$retired$;
+REVOKE ALL ON FUNCTION public.grainline_order_staff_mark_reviewed(text,text)
+  FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
+-- Same statement snapshot as staff detail. A version is an optimistic
+-- concurrency check, never a credential. Evidence tables are append-only.
+CREATE FUNCTION public.grainline_order_staff_review_version(p_actor text, p_order text)
+RETURNS text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $version$
+BEGIN
+  IF session_user <> 'grainline_staff_read_runtime' OR NOT EXISTS (
+    SELECT FROM public."User" WHERE id=p_actor AND role IN ('EMPLOYEE','ADMIN')
+      AND NOT banned AND "deletedAt" IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Order review requires active staff' USING ERRCODE='42501';
+  END IF;
+  RETURN (
+    SELECT encode(sha256(convert_to(jsonb_build_array(
+      p_actor, o.id, o.xmin::text, o."reviewNote", o."refundClaimGeneration", o."labelClaimGeneration",
+      (SELECT count(*) FROM public."OrderPaymentEvent" e WHERE e."orderId"=o.id),
+      (SELECT count(*) FROM public."RefundObservation" r WHERE r."orderId"=o.id)
+    )::text,'UTF8')), 'hex')
+    FROM public."Order" o
+    WHERE o.id=p_order AND o."reviewNeeded"
+      AND o."refundClaimId" IS NULL AND o."caseResolutionClaimId" IS NULL
+      AND (o."blockedCheckoutRefundRequiredAt" IS NULL OR o."blockedCheckoutRefundRecordedAt" IS NOT NULL)
+      AND NOT o."paymentOpenDisputeBlocked"
+      AND coalesce(o."labelClawbackStatus",'') NOT IN ('RETRY_PENDING','RETRYING','MANUAL_REVIEW')
+      AND NOT public.grainline_refund_needs_review(o.id)
+      -- Ordinary review can acknowledge a non-payment issue alongside
+      -- consistent history. Missing, partial or conflicting evidence belongs
+      -- in the separate reconciliation workflow, including pre-draft rows.
+      AND ((o."sellerRefundId" IS NULL AND coalesce(o."sellerRefundAmountCents",0)=0
+            AND NOT o."paymentRefundBlocked")
+        OR (o."sellerRefundId" ~ '^re_[A-Za-z0-9]+$'
+            AND o."sellerRefundAmountCents" BETWEEN 1 AND o."chargedTotalCents"
+            AND EXISTS (SELECT FROM public."OrderPaymentEvent" e
+              WHERE e."orderId"=o.id AND e."eventType"='REFUND')))
+      AND NOT EXISTS (
+        SELECT FROM public."OrderPaymentEvent" e WHERE e."orderId"=o.id AND e."eventType"='REFUND'
+          AND (e.status IS DISTINCT FROM 'succeeded'
+            OR e."stripeObjectId" IS DISTINCT FROM o."sellerRefundId"
+            OR e."amountCents" IS DISTINCT FROM o."sellerRefundAmountCents"
+            OR lower(e.currency) IS DISTINCT FROM lower(o.currency)
+            OR e.metadata->>'supersededRefundObservation'='true'
+            OR (e.metadata->>'stripeEventType'='charge.refunded'
+              AND e.metadata->>'totalRefundedCents' IS DISTINCT FROM e."amountCents"::text))
+      )
+  );
+END
+$version$;
+
+CREATE FUNCTION public.grainline_order_staff_mark_reviewed_v2(
+  p_actor text, p_order text, p_seen text
+) RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog AS $review$
+DECLARE
+  current_version text;
+BEGIN
+  IF session_user <> 'grainline_staff_read_runtime' THEN
+    RAISE EXCEPTION 'Order review requires isolated staff' USING ERRCODE='42501';
+  END IF;
+  PERFORM FROM public."User" WHERE id=p_actor AND role IN ('EMPLOYEE','ADMIN')
+    AND NOT banned AND "deletedAt" IS NULL FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Order review requires active staff' USING ERRCODE='42501';
+  END IF;
+  IF p_seen IS NULL OR p_seen !~ '^[0-9a-f]{64}$' THEN RETURN 'stale'; END IF;
+
+  PERFORM FROM public."Order" WHERE id=p_order FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'unchanged'; END IF;
+  -- A distinct statement after the lock wait observes the committed writer.
+  current_version := public.grainline_order_staff_review_version(p_actor,p_order);
+  IF current_version IS NULL THEN RETURN 'unchanged'; END IF;
+  IF current_version IS DISTINCT FROM p_seen THEN RETURN 'stale'; END IF;
+  UPDATE public."Order" SET "reviewNeeded"=false WHERE id=p_order;
+  INSERT INTO public."AdminAuditLog" (
+    id, "adminId", action, "targetType", "targetId", metadata, undone, "createdAt"
+  ) VALUES (
+    'order-staff-reviewed:' || gen_random_uuid()::text, p_actor, 'MARK_ORDER_REVIEWED',
+    'ORDER', p_order, jsonb_build_object('reviewVersion',current_version), false,
+    clock_timestamp() AT TIME ZONE 'UTC'
+  );
+  RETURN 'updated';
+END
+$review$;
+REVOKE ALL ON FUNCTION public.grainline_order_staff_review_version(text,text),
+  public.grainline_order_staff_mark_reviewed_v2(text,text,text)
+  FROM PUBLIC, grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_order_staff_review_version(text,text),
+  public.grainline_order_staff_mark_reviewed_v2(text,text,text)
+  TO grainline_staff_read_runtime;
 COMMIT;
