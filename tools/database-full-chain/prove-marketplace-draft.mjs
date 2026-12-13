@@ -297,6 +297,61 @@ try {
     WHERE id='journey_released_1'`);
   assert.deepEqual((await report())[1].reservation_outcomes, { open: 12 });
 
+  // Two groups of ten at ten shops each. Buyers 11-20 have several
+  // payments but none inside the qualifying elapsed-time window.
+  await owner.query(`
+    BEGIN;
+    SET LOCAL TIME ZONE 'UTC';
+    CREATE TEMP TABLE repeat_sample AS
+      SELECT 'repeat_'||i AS k, i,
+        date_trunc('week', now() AT TIME ZONE 'UTC') - interval '77 days' + interval '2 hours' AS joined
+        FROM generate_series(1,24) i;
+    INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+      SELECT k,k,k||'@example.test','Buyer','USER',false,joined,joined FROM repeat_sample;
+    CREATE TEMP TABLE repeat_orders AS
+      SELECT k||'_'||n AS id, k, i, n, 'mx_13_'||(1+(i-1+n)%10) AS shop,
+        joined + CASE WHEN i=21 THEN interval '30 days' ELSE interval '1 day' END
+        + CASE
+          WHEN n=0 THEN interval '0'
+          WHEN n=1 AND i=10 THEN interval '30 days' - interval '1 millisecond'
+          WHEN n=1 AND (i<=9 OR i>20) THEN interval '24 hours'
+          WHEN n=1 THEN interval '24 hours' - interval '1 millisecond'
+          WHEN n=2 AND i<=9 THEN interval '2 days'
+          WHEN n=2 THEN interval '30 days'
+          ELSE interval '5 minutes'
+        END AS paid
+      FROM repeat_sample CROSS JOIN generate_series(0,3) n;
+    INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt","stripeSessionId",
+      currency,"chargedTotalCents","itemsSubtotalCents","shippingAmountCents","taxAmountCents",
+      "buyerDataPurgedAt","fulfillmentMethod","fulfillmentStatus")
+      SELECT id,k,shop,paid,paid,'cs_'||id,'usd',1200,1000,200,0,
+        CASE WHEN i=22 AND n=0 THEN now() END,'SHIPPING','PENDING' FROM repeat_orders;
+    INSERT INTO public."OrderItem" (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
+      SELECT id,id,shop,shop,1,1000,paid FROM repeat_orders;
+    UPDATE public."User" SET "deletedAt"=now() WHERE id='repeat_23';
+    UPDATE public."User" SET role='EMPLOYEE' WHERE id='repeat_24';
+    COMMIT;`);
+  const repeat = async () => (await report())[10].early_buyers;
+  assert.deepEqual(await repeat(), { paid: 20, again: 10 });
+  // Move the first payment a few minutes, making a different shop the
+  // first for this account. Buyer counts stay fixed but there are nine
+  // distinct first shops on the non-returning side.
+  await owner.query(`UPDATE public."Order" SET "paidAt"="paidAt"+interval '6 minutes'
+    WHERE id='repeat_11_0'`);
+  assert.equal(await repeat(), null);
+  await owner.query(`UPDATE public."Order" SET "paidAt"="paidAt"-interval '6 minutes'
+    WHERE id='repeat_11_0'`);
+  assert.deepEqual(await repeat(), { paid: 20, again: 10 });
+  // Reclassifying a scrubbed order as absent could shift the first payment.
+  // Withhold the pair if either group loses its tenth buyer or first shop.
+  await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now() WHERE id='repeat_1_0'`);
+  assert.equal(await repeat(), null);
+  await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=NULL WHERE id='repeat_1_0';
+    UPDATE public."User" SET "deletedAt"=now() WHERE id='repeat_11'`);
+  assert.equal(await repeat(), null);
+  await owner.query(`UPDATE public."User" SET "deletedAt"=NULL WHERE id='repeat_11'`);
+  assert.deepEqual(await repeat(), { paid: 20, again: 10 });
+
   process.env.ADMIN_MARKETPLACE_COHORT_ENABLED = "true";
   const { readShopCohorts } = loadWithStubs("src/lib/adminMarketplaceSummary.ts", {
     "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => client },
@@ -316,6 +371,11 @@ try {
         FROM generate_series(1,3000) n;
       INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
         SELECT k,k,k||'@example.test','Maker','USER',false,started,started FROM scale_sample;
+      -- A mix of distinct and heavy repeat buyers. Use separate account
+      -- IDs and two possible follow-up outcomes in the mature signup week.
+      INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+        SELECT 'cust_'||k,'cust_'||k,'cust_'||k||'@example.test','Buyer','USER',false,started,started
+        FROM scale_sample WHERE n%6 = 4 AND (n/6)%2=0;
       INSERT INTO public."SellerProfile" (id,"userId","displayName","displayNameNormalized",
         "createdAt","updatedAt","chargesEnabled","allowLocalPickup","shippingFlatRateCents","acceptingNewOrders")
         SELECT k,k,k,k,started,started,true,(n/6)%4=2,
@@ -329,7 +389,8 @@ try {
       INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt","stripeSessionId",
         currency,"chargedTotalCents","itemsSubtotalCents","shippingAmountCents","taxAmountCents",
         "fulfillmentMethod","fulfillmentStatus")
-        SELECT k||'_'||attempt,'mx_buyer',k,started,started + attempt * interval '1 day',
+        SELECT k||'_'||attempt,CASE WHEN n%6=4 THEN 'cust_'||k ELSE 'mx_buyer' END,k,started,
+           started + attempt * CASE WHEN n%6=4 AND (n/6)%4=0 THEN interval '1 hour' ELSE interval '1 day' END,
            'cs_'||k||'_'||attempt,'usd',1200,1000,200,0,'SHIPPING','PENDING'
          FROM scale_sample CROSS JOIN generate_series(1,4) attempt WHERE (n/6)%2=0;
       INSERT INTO public."OrderItem" (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
@@ -356,6 +417,7 @@ try {
       assert.deepEqual(scaled.rows, reference);
       assert.equal(scaled.rows[9].shops_started, 580);
       assert.equal(scaled.rows[9].paid_in_30_days, 250);
+      assert.deepEqual(scaled.rows[9].early_buyers, { paid: 250, again: 125 });
       assert.equal(scaled.rows[0].reservation_outcomes.released, 3000);
       assert.equal(scaled.rows[1].reservation_outcomes.released, 3009);
     }

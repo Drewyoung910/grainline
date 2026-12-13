@@ -295,10 +295,11 @@ export default function PrivacyPage() {
               from account, shop, listing, checkout and order records to understand how shops
               get started, how often they make a sale and what buyers pay for shipping. We
               check payment and delivery setup, item availability and whether a reservation
-              led to a recorded order. We use account and shop identifiers to limit reporting
-              on small groups. The weekly reports show counts without names, addresses,
-              account identifiers or payment references. These reports work independently
-              of optional page counts.
+              led to a recorded order. We also compare signup and payment dates for the
+              same account to count how often new buyers pay again. We use account and
+              shop identifiers to limit reporting on small groups. The weekly reports
+              show counts without names, addresses, account identifiers or payment
+              references. These reports work independently of optional page counts.
             </li>
             <li>
               <strong>Personalization.</strong> To personalize your experience, including showing

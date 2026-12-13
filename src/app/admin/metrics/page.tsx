@@ -72,7 +72,7 @@ function NewShops({ data }: { data: WeeklyData }) {
   return (
     <section aria-labelledby="shops">
       <h2 id="shops" className="font-display text-2xl">New shops and first sales</h2>
-      {data.state === "unavailable" ? <p role="status">Shop trends are temporarily unavailable. Checkout and shipping counts are also unavailable.</p> : (
+      {data.state === "unavailable" ? <p role="status">Shop trends are temporarily unavailable. Checkout, shipping and repeat payment counts are also unavailable.</p> : (
         <>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
             Each week starts Monday at midnight UTC. Starts count shop profiles still on file,
@@ -232,6 +232,41 @@ function Checkout({ rows }: { rows: Week[] }) {
   );
 }
 
+function EarlyBuyers({ rows }: { rows: Week[] }) {
+  const available = rows.flatMap(({ week_start, early_buyers }) =>
+    early_buyers ? [{ week_start, ...early_buyers }] : []);
+  return (
+    <section aria-labelledby="early-buyers">
+      <h2 id="early-buyers" className="font-display text-2xl">Early repeat payments</h2>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        Among buyers who first paid within 30 days of joining, how many paid again?
+        We count another payment from 24 hours after the first until just before its
+        30-day mark. This skips most split carts and also misses same-day return visits.
+        Orders refunded later still count.
+      </p>
+      <p className="mt-2 max-w-3xl text-sm text-neutral-600">
+        We wait 60 days after the week buyers signed up. We show a week only when buyers
+        on each side of the result made their first purchases at 10 or more different shops.
+      </p>
+      {available.length ? (
+        <dl className="mt-3 divide-y divide-neutral-200 rounded-2xl bg-white px-4 text-sm">
+          {available.map(({ week_start, paid, again }) => {
+            const start = Date.parse(week_start);
+            return (
+              <div key={week_start} className="flex flex-wrap justify-between gap-2 py-4">
+                <dt>{date.formatRange(start, start + 6 * 86400000)}</dt>
+                <dd className="font-semibold tabular-nums">
+                  {`${number.format(again)} of ${number.format(paid)} (${percent.format(again / paid)})`}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      ) : <p className="mt-3 text-sm">No signup weeks meet the time and group requirements yet.</p>}
+    </section>
+  );
+}
+
 export default async function AdminMetricsPage() {
   const staff = await requireAdminPageAccess("ADMIN");
   if (!staff) return <AdminPinGate />;
@@ -256,7 +291,12 @@ export default async function AdminMetricsPage() {
       </section>
       <Snapshot stats={stats} />
       <NewShops data={cohorts} />
-      {cohorts.state === "available" && <Checkout rows={cohorts.rows} />}
+      {cohorts.state === "available" && (
+        <>
+          <Checkout rows={cohorts.rows} />
+          <EarlyBuyers rows={cohorts.rows} />
+        </>
+      )}
     </div>
   );
 }

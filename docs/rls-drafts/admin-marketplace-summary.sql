@@ -6,7 +6,7 @@ SET LOCAL statement_timeout = '5s';
 
 CREATE FUNCTION public.grainline_staff_marketplace_summary(p_actor_id text)
 RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, mature boolean,
-               setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb)
+               setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb, early_buyers jsonb)
 LANGUAGE plpgsql STABLE PARALLEL UNSAFE SECURITY DEFINER
 SET search_path = pg_catalog
 -- The cost of compilation can dominate the fixed, occasional staff read.
@@ -188,16 +188,54 @@ BEGIN
            pg_catalog.jsonb_object_agg(bucket, n) FILTER (WHERE series = 'reservation') AS outcomes,
            pg_catalog.jsonb_object_agg(bucket, n) FILTER (WHERE series = 'delivery') AS bands
     FROM cells GROUP BY started
+  ), early_orders AS (
+    -- Bound both the registration and payment windows. A cart can produce
+    -- multiple orders. Measure time between payments, never infer visits.
+    SELECT pg_catalog.date_trunc('week', b."createdAt") AS started,
+           b.id AS buyer, b."createdAt" AS joined, o."paidAt" AS paid_at,
+           o."buyerDataPurgedAt" IS NULL AND maker.id IS NOT NULL
+             AND maker."deletedAt" IS NULL AS eligible,
+           pg_catalog.first_value(o."paidAt") OVER first_order AS first_at,
+           pg_catalog.first_value(o."sellerProfileId") OVER first_order AS first_shop
+    FROM public."Order" o
+    JOIN public."User" b ON b.id = o."buyerId"
+    LEFT JOIN public."SellerProfile" s ON s.id = o."sellerProfileId"
+    LEFT JOIN public."User" maker ON maker.id = s."userId"
+    WHERE b."createdAt" >= this_monday - interval '84 days'
+      AND pg_catalog.date_trunc('week', b."createdAt") + interval '67 days' <= cutoff
+      AND b."deletedAt" IS NULL AND b.role = 'USER'
+      AND o."paidAt" >= this_monday - interval '84 days' AND o."paidAt" < cutoff
+      AND o."paidAt" >= b."createdAt" AND o."paidAt" < b."createdAt" + interval '60 days'
+      AND o."stripeSessionId" ~ '[^[:space:]]'
+    WINDOW first_order AS (PARTITION BY b.id ORDER BY o."paidAt", o.id)
+  ), buyers AS (
+    SELECT started, buyer, first_shop,
+           pg_catalog.bool_or(paid_at >= first_at + interval '24 hours') AS again
+    FROM early_orders
+    WHERE first_at < joined + interval '30 days' AND paid_at < first_at + interval '30 days'
+    GROUP BY started, buyer, first_shop
+    -- A scrubbed payment cannot be silently replaced by a later first order.
+    HAVING pg_catalog.bool_and(eligible)
+  ), repeat_payments AS (
+    SELECT started, pg_catalog.jsonb_build_object(
+      'paid', pg_catalog.count(*), 'again', pg_catalog.count(*) FILTER (WHERE again)
+    ) AS counts
+    FROM buyers GROUP BY started
+    -- One row per buyer. Ten different first shops in each outcome also
+    -- guarantees ten different buyers on both sides of the fraction.
+    HAVING pg_catalog.count(DISTINCT first_shop) FILTER (WHERE again) >= 10
+       AND pg_catalog.count(DISTINCT first_shop) FILTER (WHERE NOT again) >= 10
   )
   SELECT pg_catalog.to_char(w.start_at, 'YYYY-MM-DD'),
          CASE WHEN c.starts >= 10 THEN c.starts::integer END,
          CASE WHEN w.start_at + interval '37 days' <= cutoff
                    AND c.paid >= 10 AND c.starts - c.paid >= 10 THEN c.paid::integer END,
          w.start_at + interval '37 days' <= cutoff,
-         c.breakdown, ch.outcomes, ch.bands
+         c.breakdown, ch.outcomes, ch.bands, rp.counts
     FROM weeks AS w
     LEFT JOIN cohorts AS c ON c.started = w.start_at
     LEFT JOIN checkout AS ch ON ch.started = w.start_at
+    LEFT JOIN repeat_payments rp ON rp.started = w.start_at
    ORDER BY w.start_at DESC;
 END;
 $summary$;

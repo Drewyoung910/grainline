@@ -16,7 +16,7 @@ function fixture(t) {
   process.env[flag] = "true";
   const week = Date.UTC(2026, 11, 7);
   const now = week + 2 * day;
-  t.mock.method(Date, "now", () => now);
+  const clock = t.mock.method(Date, "now", () => now);
   const rows = Array.from({ length: 12 }, (_, i) => {
     const start = week - (i + 1) * 7 * day;
     return {
@@ -25,6 +25,7 @@ function fixture(t) {
       setup_now: i === 2 ? { payment: 10 } : null,
       reservation_outcomes: null,
       shipping_bands: null,
+      early_buyers: null,
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
     };
@@ -42,7 +43,7 @@ function fixture(t) {
       } };
     } },
   });
-  return { calls, read: lib.readShopCohorts, rows };
+  return { calls, read: lib.readShopCohorts, rows, clock };
 }
 
 test("staff reporting stays off by default, without consulting the visitor preference", async (t) => {
@@ -170,6 +171,36 @@ test("show only disclosed setup groups and keep the week and current state disti
   const suppressed = await render({ read });
   assert.doesNotMatch(suppressed.html, /Shipping configured|Pickup only|<details/);
   assert.match(suppressed.html, /Withheld/);
+});
+
+test("early buyer counts require a complete follow-up and both groups to meet the privacy floor", async (t) => {
+  const { rows, read, clock } = fixture(t);
+  for (const invalid of [
+    {}, [], { paid: 21 }, { paid: 18, again: 9 }, { paid: 19, again: 10 },
+    { paid: 30, again: 10.5 }, { paid: 22, again: "12" }, { paid: 30, again: 12, buyer: "private" },
+  ]) {
+    rows[9].early_buyers = invalid;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  rows[9].early_buyers = null;
+  rows[8].early_buyers = { paid: 20, again: 10 };
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  // Nine weeks ago is 65 days from this mocked Wednesday. Release
+  // exactly two days later without rolling over a Monday or changing the dates.
+  const friday = Date.now() + 2 * day;
+  clock.mock.mockImplementation(() => friday);
+  assert.equal((await read("admin")).state, "available");
+  rows[8].early_buyers = null;
+  rows[9].early_buyers = { paid: 25, again: 10 };
+  const { html } = await render({ read });
+  for (const label of ["Early repeat payments", "24 hours", "10 of 25", "40%", "Sep 28", "signed up"]) {
+    assert.ok(html.includes(label), label);
+  }
+  assert.doesNotMatch(html, /early_buyers|true retention rate|private/);
+  rows[9].early_buyers = null;
+  assert.match((await render({ read })).html, /No signup weeks meet/);
+  const off = await render({ read: async () => ({ state: "disabled" }) });
+  assert.doesNotMatch(off.html, /Early repeat payments/);
 });
 
 test("checkout reads reject sparse, unrecognized or out-of-window cells", async (t) => {
