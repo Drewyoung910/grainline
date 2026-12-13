@@ -385,9 +385,9 @@ The [stale staff review correction](analytics-review-20261212.md#december-13-sta
 
 ## December 13 account reporting
 
-Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` unset. The weekly draft now returns fourteen columns. Check the target signature first. Any earlier return shape requires a reviewed return-type transition and compatible application rollout. No migration ships here.
+Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` unset. The weekly draft now returns fifteen columns. Check the target signature first. Any earlier return shape requires a reviewed return-type transition and compatible application rollout. No migration ships here.
 
-Before enabling, review the notice and historical use with counsel, verify separate database grants and signed-in staff and PIN checks, compare repeated reports for small-group disclosure and measure cost against realistic account history. The schema has no dedicated `User.createdAt` index. Check query plans before adding one. This report needs no provider changes.
+Before enabling, review the notice and historical use with counsel, verify separate database grants and signed-in staff and PIN checks, compare repeated reports for small-group disclosure and measure cost against realistic account history. Include [new shop opens](marketplace-measurement-20261212.md#listing-opens-at-new-shops) in this review. Check the additional daily listing read, small differences between windows, historical coverage and the cost for high-volume sellers. The schema has no dedicated `User.createdAt` index. Check query plans before adding one. This report needs no provider changes.
 
 Check [order preparation](marketplace-measurement-20261212.md#order-preparation) with realistic order history and active cases. Verify the maximum lead time, lookback cost, late edits, label timing, partial refund exclusions and method-specific thresholds. In a signed-in test shop check long tab labels at phone widths, old tab links, deadline time zones, pending pickup, paused orders and active shipment details. The shared list projection cannot identify the method or all fulfillment holds. Preserve neutral list wording and keep actual fulfillment decisions on the detail path.
 

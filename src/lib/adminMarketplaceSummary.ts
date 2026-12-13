@@ -8,6 +8,7 @@ const reservationGroups = ["recorded", "open", "expired", "delayed_failure", "un
 const shippingGroups = ["pickup", "free", "low", "medium", "high"] as const;
 
 type Cohort = {
+  shop_opens: { days7: number | null; days30: number | null } | null;
   delivery_cases: { opened: number; without_opening: number } | null;
   commission_interest: { requests: number; with_interest: number } | null;
   early_buyers: { paid: number; again: number } | null;
@@ -71,6 +72,17 @@ function validCommissionInterest(group: Cohort["commission_interest"], start: nu
     count(group.requests) && count(group.with_interest) && group.requests - group.with_interest >= 10;
 }
 
+function validShopOpens(group: Cohort["shop_opens"], starts: number | null, start: number, now: number) {
+  if (group === null) return true;
+  if (!count(starts) || !group || typeof group !== "object" ||
+      Array.isArray(group) || Object.keys(group).length !== 2 || start + 14 * day > now) return false;
+  const { days7, days30 } = group;
+  if (days7 !== null && (!count(days7) || starts - days7 < 10)) return false;
+  if (days30 === null) return days7 !== null;
+  return start + 37 * day <= now && count(days30) && starts - days30 >= 10 &&
+    (days7 === null || days30 - days7 >= 10);
+}
+
 function validBuyers(group: Cohort["early_buyers"], accounts: number | null, start: number, now: number) {
   if (group === null) return true;
   // Allow both 30-day windows for everyone who joined during the week.
@@ -87,13 +99,14 @@ function valid(rows: Cohort[], now: number) {
   if (!Array.isArray(rows) || rows.length !== 12) return false;
   return rows.every((row, index) => {
     const start = monday - (index + 1) * 7 * day;
-    if (!row || Object.keys(row).length !== 14 ||
+    if (!row || Object.keys(row).length !== 15 ||
         row.week_start !== new Date(start).toISOString().slice(0, 10) ||
         row.mature !== (start + 37 * day <= now)) return false;
     const { shops_started: total, paid_in_30_days: paid } = row;
     if (total !== null && !count(total)) return false;
     if (row.accounts_created !== null && !count(row.accounts_created)) return false;
     if (!validSetup(row.setup_now, total) || !validBuyers(row.early_buyers, row.accounts_created, start, now) ||
+        !validShopOpens(row.shop_opens, total, start, now) ||
         !validCommissionInterest(row.commission_interest, start, now) ||
         !validCells(row.reservation_outcomes, reservationGroups) ||
         !validCells(row.shipping_bands, shippingGroups) || !validDeadlines(row.deadline_results) ||
@@ -123,7 +136,7 @@ export async function readShopCohorts(actorId: string) {
       return tx.$queryRaw<Cohort[]>`
         SELECT week_start, accounts_created, shops_started, paid_in_30_days, mature, setup_now,
                reservation_outcomes, shipping_bands, deadline_results, commission_interest, delivery_cases,
-               early_buyers, paid_in_7_days, first_paid_days_30_to_60
+               early_buyers, paid_in_7_days, first_paid_days_30_to_60, shop_opens
         FROM public.grainline_staff_marketplace_summary(${actorId}::text)
         ORDER BY week_start DESC
       `;

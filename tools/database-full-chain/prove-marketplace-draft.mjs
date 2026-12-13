@@ -142,6 +142,52 @@ try {
   // A blank reference cannot turn the ninth shop into a reportable tenth.
   // A nonblank payment intent is enough even if the Session field is blank.
   const checkWeek = async (n) => (await staff.query(sql, ["mx_admin"])).rows[n - 1];
+  assert.ok(rows.every(row => row.shop_opens === null));
+  // Starts are at 04:00 UTC. Include midnight on days 1, 7, 8 and 30.
+  // Exclude creation day, day 31, click-only counts and mismatched ownership.
+  await owner.query(`
+    INSERT INTO public."ListingViewDaily" (id,"listingId","sellerProfileId",date,views,clicks)
+    SELECT 'opens_'||k,k,CASE WHEN i=24 THEN 'mx_6_25' ELSE k END,
+      date_trunc('day',started) + interval '1 day' * CASE
+        WHEN i<=5 THEN 1 WHEN i<=10 THEN 7 WHEN i<=15 THEN 8 WHEN i<=20 THEN 30
+        WHEN i=21 THEN 0 WHEN i=22 THEN 31 ELSE 2 END,
+      CASE WHEN i=23 THEN 0 ELSE 15 END,3
+    FROM sample WHERE w IN (1,6) AND i<=24;
+    INSERT INTO public."ListingViewDaily" (id,"listingId","sellerProfileId",date,views)
+    SELECT 'repeat_'||k,k,k,date_trunc('day',started) + interval '9 days',100
+    FROM sample WHERE w=6 AND i<=5`);
+  const opens = async () => (await checkWeek(6)).shop_opens;
+  assert.equal((await checkWeek(1)).shop_opens, null);
+  assert.deepEqual(await opens(), { days7: 10, days30: 20 });
+  // Only the seven-day window is complete for the cohort two weeks ago.
+  await owner.query(`
+    BEGIN;
+    SET LOCAL TIME ZONE 'UTC';
+    UPDATE public."SellerProfile" SET "createdAt"="createdAt" + interval '28 days'
+      WHERE id IN (SELECT k FROM sample WHERE w=6);
+    UPDATE public."ListingViewDaily" SET date=date + interval '28 days'
+      WHERE "listingId" IN (SELECT k FROM sample WHERE w=6);
+    COMMIT`);
+  assert.deepEqual((await checkWeek(2)).shop_opens, { days7: 10, days30: null });
+  await owner.query(`
+    BEGIN;
+    UPDATE public."SellerProfile" SET "createdAt"="createdAt" - interval '28 days'
+      WHERE id IN (SELECT k FROM sample WHERE w=6);
+    UPDATE public."ListingViewDaily" SET date=date - interval '28 days'
+      WHERE "listingId" IN (SELECT k FROM sample WHERE w=6);
+    COMMIT`);
+  const change = (i, views) => owner.query(
+    'UPDATE public."ListingViewDaily" SET views=$1 WHERE id=$2', [views, "opens_mx_6_" + i]);
+  await change(20, 0);
+  assert.deepEqual(await opens(), { days7: 10, days30: null }, "Nine new shops by subtraction");
+  await change(20, 1);
+  await change(1, 0);
+  assert.deepEqual(await opens(), { days7: null, days30: 20 }, "Repeated later open remains");
+  await change(1, 1);
+  await change(23, 1);
+  assert.deepEqual(await opens(), { days7: 11, days30: null }, "Nine without an open");
+  await change(23, 0);
+  console.log("Shop opens passed UTC, ownership, distinct-shop and suppression checks");
   await owner.query(`UPDATE public."Order" SET "stripeSessionId"=' ', "stripePaymentIntentId"='',
     "stripeChargeId"='  ' WHERE id='mx_6_10_1';
     UPDATE public."Order" SET "stripeSessionId"=NULL WHERE id='mx_6_10_2'`);
@@ -687,6 +733,11 @@ try {
         "listingType","stockQuantity","isPrivate","createdAt","updatedAt")
         SELECT k||'_'||i,k,'Example','Fixture',1000,'usd','ACTIVE','IN_STOCK',1,false,started,started
           FROM scale_sample CROSS JOIN generate_series(1,4) AS i;
+      -- 120,000 daily rows. Four listings per shop and ten days per listing.
+      INSERT INTO public."ListingViewDaily" (id,"listingId","sellerProfileId",date,views,clicks)
+        SELECT k||'_'||i||'_'||d,k||'_'||i,k,started+d*interval '1 day',
+          CASE WHEN (n/6)%4=0 OR ((n/6)%4=1 AND d>=8) THEN 2 ELSE 0 END,1
+        FROM scale_sample CROSS JOIN generate_series(1,4) i CROSS JOIN generate_series(1,10) d;
       INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt","stripeSessionId",
         currency,"chargedTotalCents","itemsSubtotalCents","shippingAmountCents","taxAmountCents",
         "fulfillmentMethod","fulfillmentStatus")
@@ -717,6 +768,7 @@ try {
       ANALYZE public."CommissionRequest"; ANALYZE public."CommissionInterest";
       UPDATE public."Order" SET "fulfillmentStatus"='DELIVERED', "shippedAt"="paidAt",
         "deliveredAt"="paidAt"+interval '1 day' WHERE id LIKE 'scale%' AND "paidAt" < now()-interval '2 days';
+      ANALYZE public."ListingViewDaily";
       ANALYZE public."Listing"; ANALYZE public."Order"; ANALYZE public."SellerProfilePrivate";
       ANALYZE public."SellerProfile"; ANALYZE public."User";
       COMMIT;
@@ -732,6 +784,7 @@ try {
       assert.deepEqual(scaled.rows[9].commission_interest, { requests: 500, with_interest: 250 });
       assert.equal(scaled.rows[9].accounts_created, 830);
       assert.equal(scaled.rows[9].shops_started, 580);
+      assert.deepEqual(scaled.rows[9].shop_opens, { days7: 125, days30: 250 });
       assert.equal(scaled.rows[9].paid_in_30_days, 250);
       assert.equal(scaled.rows[9].paid_in_7_days, null);
       assert.equal(scaled.rows[10].paid_in_7_days, 260);

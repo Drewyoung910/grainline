@@ -30,6 +30,7 @@ function fixture(t) {
       early_buyers: null,
       commission_interest: null,
       delivery_cases: null,
+      shop_opens: null,
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
       paid_in_7_days: null,
@@ -347,6 +348,45 @@ test("show only disclosed setup groups and keep the week and current state disti
   const shops = suppressed.html.split('aria-labelledby="shops"')[1].split("</section>")[0];
   assert.doesNotMatch(shops, /Shipping configured|Pickup only|<details/);
   assert.match(suppressed.html, /Withheld/);
+});
+
+test("new shop opens use complete days and protect each published difference", async t => {
+  const { read, rows, calls } = fixture(t);
+  const row = rows[5];
+  row.shops_started = 40;
+  const both = { days7: 10, days30: 25 };
+  for (const invalid of [undefined, [], {}, { days7: 10 }, { ...both, shop: "private" },
+    { days7: null, days30: null }, { ...both, days7: "10" }, { ...both, days7: 9 },
+    { ...both, days7: 31 }, { ...both, days30: 19 }, { ...both, days30: 31 },
+    { ...both, days30: 22.5 }, { days7: null, days30: 9 }]) {
+    row.shop_opens = invalid;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  assert.match(calls[3][0], /shop_opens/);
+  row.shop_opens = both;
+  row.shops_started = null;
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  row.shops_started = 40;
+  rows[0].shop_opens = { days7: 10, days30: null };
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  rows[1].shop_opens = rows[0].shop_opens;
+  rows[0].shop_opens = null;
+  assert.equal((await read("admin")).state, "available");
+  rows[1].shop_opens.days30 = 20;
+  rows[1].shops_started = 30;
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  rows[1].shop_opens.days30 = null;
+  const section = async () => (await render({ read })).html.split("Listing opens at new shops")[1].split("<h3")[0];
+  const html = await section();
+  assert.ok(html.includes("10 of 40 (25%)") && html.includes("25 of 40 (62.5%)"));
+  assert.match(html, /full UTC days/);
+  assert.match(html, /In progress/);
+  assert.doesNotMatch(html, /days30|shop_opens|shopId|Nov 30/);
+  assert.match(html, /Nov 23/);
+  row.shop_opens = { days7: null, days30: 20 };
+  assert.match(await section(), /20 of 40/);
+  rows[1].shop_opens = row.shop_opens = null;
+  assert.match(await section(), /No start weeks meet/);
 });
 
 test("delivery weeks wait for the full case window and require two safe groups", async t => {

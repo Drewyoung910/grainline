@@ -499,6 +499,25 @@ function NewShops({ data }: { data: WeeklyData }) {
             first 7 days and at least 10 more did so in the rest of the 30 days.
           </p>
           <LaterSales rows={data.rows} />
+          <h3 className="mt-6 text-lg font-semibold">Listing opens at new shops</h3>
+          <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+            How many shops in each start week had at least one counted listing open?
+            We count the first 7 and 30 full UTC days after profile creation, skipping the partial first day.
+            Starts include shops still setting up. Missing opens can reflect unavailable listings,
+            deleted records or counting limits. These figures don’t measure search placement or unique visitors.
+          </p>
+          <WeeklyCounts rows={data.rows.slice(1)} labels={{ first: "Within 7 days", month: "Within 30 days" }}
+            select={({ shop_opens, shops_started, mature }) => shop_opens && shops_started !== null ? {
+              first: shop_opens.days7 === null ? undefined : portion(shop_opens.days7, shops_started),
+              month: !mature ? "In progress" :
+                shop_opens.days30 === null ? undefined : portion(shop_opens.days30, shops_started),
+            } : null}
+            earlierLabel="Earlier shop start weeks" empty="No start weeks meet the time and group requirements yet." />
+          <p className="mt-2 max-w-3xl text-sm text-neutral-600">
+            The most recent start week is still in progress. We wait for every shop in a week to
+            finish each window. Each result requires at least 10 shops
+            with an open and 10 without. Showing both also requires 10 more shops with an open after day 7.
+          </p>
           <h3 className="mt-6 text-lg font-semibold">Current setup by start week</h3>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
             This shows where shops stand today. Each shop counts once, under the first issue found

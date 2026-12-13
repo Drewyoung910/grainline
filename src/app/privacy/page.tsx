@@ -312,8 +312,9 @@ export default function PrivacyPage() {
               When weekly reporting is enabled, we count new Grainline accounts by week,
               excluding staff and deleted accounts. We compare commission posting and maker
               interest times to count requests that draw interest in the first 48 hours.
-              We look at how shops
-              get started, how many record their first sale in the first 30 days or
+              We use existing daily listing counts to see how many new shops have a listing
+              opened in the first 7 and 30 full days after the shop profile was created.
+              We look at how shops get started, how many record their first sale in the first 30 days or
               the following 30 days, and what buyers pay for shipping. We check payment and delivery setup, item
               availability and whether a reservation led to a recorded order, stayed
               open or was released. We group releases by reason, such as an expired
@@ -610,7 +611,8 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Listing and shop activity.</strong> We count listing opens, card clicks and
-              shop visits to help Makers understand activity and help us rank listings. Cookies
+              shop visits to help Makers understand activity and help us rank listings. Weekly
+              reporting can also use these listing counts to measure activity at new shops. Cookies
               and request limits filter repeat activity. A shared connection or a different browser
               can affect these counts. They do not tell us how many unique people visited.
               Scheduled cleanup targets daily listing and shop counts older than 730 days.

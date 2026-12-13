@@ -8,7 +8,7 @@ CREATE FUNCTION public.grainline_staff_marketplace_summary(p_actor_id text)
 RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, mature boolean,
                setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb, early_buyers jsonb,
                paid_in_7_days integer, first_paid_days_30_to_60 integer, accounts_created integer,
-               deadline_results jsonb, commission_interest jsonb, delivery_cases jsonb)
+               deadline_results jsonb, commission_interest jsonb, delivery_cases jsonb, shop_opens jsonb)
 LANGUAGE plpgsql STABLE PARALLEL UNSAFE SECURITY DEFINER
 SET search_path = pg_catalog
 -- The cost of compilation can dominate the fixed, occasional staff read.
@@ -103,6 +103,26 @@ BEGIN
       LEFT JOIN public."SellerProfilePrivate" private ON private."sellerProfileId" = shop.id
      WHERE shop."createdAt" >= this_monday - interval '84 days'
        AND shop."createdAt" < this_monday
+  ), opening_counts AS (
+    -- Daily counters cannot distinguish the time of an open on creation day.
+    -- Use the first complete UTC days, waiting for the last shop in the week.
+    SELECT r.started,
+           pg_catalog.count(*) FILTER (WHERE first_open.day < d.begin_at + interval '7 days') AS early,
+           pg_catalog.count(first_open.day) AS reached
+    FROM recent r
+    CROSS JOIN LATERAL (VALUES (pg_catalog.date_trunc('day', r.created) + interval '1 day')) d(begin_at)
+    LEFT JOIN LATERAL (
+      SELECT v.date AS day
+      FROM public."ListingViewDaily" v
+      JOIN public."Listing" l ON l.id = v."listingId" AND l."sellerId" = r.shop_id
+      WHERE v."sellerProfileId" = r.shop_id AND v.views > 0
+        AND v.date >= d.begin_at
+        AND v.date < d.begin_at + CASE WHEN r.started + interval '37 days' <= cutoff
+                                       THEN interval '30 days' ELSE interval '7 days' END
+      ORDER BY v.date LIMIT 1
+    ) first_open ON true
+    WHERE r.started + interval '14 days' <= cutoff
+    GROUP BY r.started
   ), paid_shops AS (
     -- Bound the order read once for all cohorts. One shop with several
     -- qualifying orders must contribute just one start and one outcome.
@@ -376,13 +396,23 @@ BEGIN
          -- both the additional successes and the residual if either is small.
          CASE WHEN w.start_at + interval '67 days' <= cutoff
                    AND c.paid >= 10 AND c.later >= 10 AND c.starts - c.paid - c.later >= 10
-              THEN c.later::integer END, reg.n::integer, ready.results, cw.counts, dc.counts
+              THEN c.later::integer END, reg.n::integer, ready.results, cw.counts, dc.counts,
+         -- Preserve the first week when the difference would disclose a small group.
+         CASE WHEN visible.days7 IS NOT NULL OR visible.days30 IS NOT NULL THEN
+           pg_catalog.jsonb_build_object('days7', visible.days7, 'days30', visible.days30) END
     FROM weeks AS w
     LEFT JOIN paired_outcomes dc ON dc.started = w.start_at AND dc.series = 'cases'
     LEFT JOIN readiness ready ON ready.started = w.start_at
     LEFT JOIN commission_weeks cw ON cw.started = w.start_at
     LEFT JOIN registrations reg ON reg.started = w.start_at
     LEFT JOIN cohorts AS c ON c.started = w.start_at
+    LEFT JOIN opening_counts oc ON oc.started = w.start_at
+    CROSS JOIN LATERAL (SELECT
+      CASE WHEN oc.early >= 10 AND c.starts - oc.early >= 10 THEN oc.early END AS days7,
+      CASE WHEN w.start_at + interval '37 days' <= cutoff
+             AND oc.reached >= 10 AND c.starts - oc.reached >= 10
+             AND (oc.early < 10 OR oc.reached - oc.early >= 10) THEN oc.reached END AS days30
+    ) visible
     LEFT JOIN checkout AS ch ON ch.started = w.start_at
     LEFT JOIN repeat_payments rp ON rp.started = w.start_at
    ORDER BY w.start_at DESC;
