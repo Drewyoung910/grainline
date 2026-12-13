@@ -446,3 +446,7 @@ Check [daily case follow-up](marketplace-measurement-20261212.md#daily-case-foll
 ## December 13 checkout safeguards acceptance
 
 Before release, compare [checkout safeguards](marketplace-measurement-20261212.md#operational-checks-on-held-stock) against known scheduled runs in an authorized test environment. Verify the administrator session and PIN boundary, the mixed first day of older and newer summaries, repeated warnings for a single hold, and a late order after the last flagged check. Confirm that the on-call team can reconcile the underlying records separately. No automatic financial action follows from these counts. Review the factual Privacy example before publishing. Keep the separate reconciliation and finance gates in place.
+
+## December 13 staff order evidence acceptance
+
+Before releasing the [staff presentation](analytics-review-20261212.md#december-13-staff-order-evidence), verify staff and expired PIN sessions, older orders, a delayed partial refund, pending and failed states and a case refund against authorized test records. Check long references at phone width. Keep actual settlement, fees and margin out of reporting until separate provider reconciliation establishes the amounts and coverage.

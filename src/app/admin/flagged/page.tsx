@@ -106,7 +106,14 @@ export default async function FlaggedOrdersPage({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums font-medium">
-                        {fmtMoney(total, order.currency)}
+                        {order.chargedTotalCents == null && !order.itemsSubtotalCents ? (
+                          <span className="text-xs text-neutral-600">See details</span>
+                        ) : (
+                          <>
+                            {fmtMoney(total, order.currency)}
+                            {order.chargedTotalCents == null && <div className="text-xs text-neutral-600">Calculated</div>}
+                          </>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         {fmtMoney(order.shippingAmountCents, order.currency)}

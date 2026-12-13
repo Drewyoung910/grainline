@@ -3,8 +3,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import AdminOrderActions from "./AdminOrderActions";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
-import { latestRefundLedgerEvent } from "@/lib/refundRouteState";
-import { orderTotalCents } from "@/lib/orderTotals";
+import { orderItemsSubtotalCents, orderTotalCents } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
@@ -19,6 +18,15 @@ import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 function fmtMoney(cents: number | null | undefined, currency = DEFAULT_CURRENCY) {
   if (cents == null) return "—";
   return formatCurrencyCents(cents, currency);
+}
+
+function paymentAmountLabel(event: Awaited<ReturnType<typeof staffOrderPaymentTimeline>>[number]) {
+  if (event.eventType === "DISPUTE") return "Dispute amount";
+  if (event.stripeEventId.startsWith("local:")) return "Grainline record";
+  // The signed writer stores the charge snapshot when it lacks a refund ID.
+  if (event.stripeObjectId === `external:${event.stripeEventId}`) return "Refunded on charge at event time";
+  if (event.stripeObjectId.startsWith("re_")) return "Individual refund";
+  return "Recorded amount";
 }
 
 function Field({ label, value }: { label: string; value: React.ReactNode }) {
@@ -76,6 +84,12 @@ export default async function AdminOrderDetailPage({
     || caseRecord?.resolution === "REFUND_PARTIAL";
 
   const currency = order.currency ?? DEFAULT_CURRENCY;
+  // Older orders may only retain the line prices. Never present a
+  // reconstruction as the amount observed at checkout.
+  const itemSubtotal = orderItemsSubtotalCents(order);
+  const lineTotal = orderItemsSubtotalCents({ items: order.items });
+  const canCalculate = order.itemsSubtotalCents > 0 || order.items.length > 0;
+  const components = canCalculate ? orderTotalCents({ ...order, chargedTotalCents: null }) : null;
   const total = orderTotalCents(order);
   const buyerName = order.buyerDataPurgedAt
     ? "Buyer data purged"
@@ -99,7 +113,9 @@ export default async function AdminOrderDetailPage({
     id: order.sellerProfileId ?? "legacy-order-seller",
     displayName: order.sellerDisplayName,
   }];
-  const externalRefund = latestRefundLedgerEvent(paymentEvents);
+  // This history is limited and ordered by receipt time. Older observations
+  // can arrive last, and one charge can have several overlapping records.
+  const hasRefundHistory = paymentEvents.some(event => event.eventType === "REFUND");
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -228,8 +244,8 @@ export default async function AdminOrderDetailPage({
         </ul>
         <div className="mt-3 space-y-1 border-t border-neutral-100 pt-3 text-sm">
           <div className="flex justify-between text-neutral-600">
-            <span>Items subtotal</span>
-            <span>{fmtMoney(order.itemsSubtotalCents, currency)}</span>
+            <span>Items subtotal{!order.itemsSubtotalCents && canCalculate ? " from lines" : ""}</span>
+            <span>{fmtMoney(canCalculate ? itemSubtotal : null, currency)}</span>
           </div>
           <div className="flex justify-between text-neutral-600">
             <span>
@@ -248,19 +264,36 @@ export default async function AdminOrderDetailPage({
               <span>{fmtMoney(order.giftWrappingPriceCents, currency)}</span>
             </div>
           )}
-          <div className="flex justify-between border-t border-neutral-100 pt-2 font-semibold">
-            <span>Total</span>
-            <span>{fmtMoney(total, currency)}</span>
+          <div className="flex flex-wrap justify-between gap-2 border-t border-neutral-100 pt-2 font-semibold">
+            {order.chargedTotalCents != null || canCalculate ? (
+              <>
+                <span>{order.chargedTotalCents == null ? "Calculated total" : "Recorded checkout total"}</span>
+                <span>{fmtMoney(total, currency)}</span>
+              </>
+            ) : <span>Order total unavailable</span>}
           </div>
+          {order.chargedTotalCents == null && (
+            <p className="text-xs text-neutral-600">The original checkout total was not saved. Verify the charge in Stripe.</p>
+          )}
+          {order.items.length > 0 && itemSubtotal !== lineTotal && (
+            <p className="text-sm text-amber-900">
+              Item lines add up to {fmtMoney(lineTotal, currency)}. Check the saved subtotal before acting.
+            </p>
+          )}
+          {components !== null && components !== total && (
+            <p className="text-sm text-amber-900">
+              The saved components add up to {fmtMoney(components, currency)}. Check the difference against the original charge.
+            </p>
+          )}
           {order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS" ? (
-            <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
-              <span>{order.sellerRefundState === "AMBIGUOUS" ? "Seller refund needs review" : "Seller refund processing"}</span>
+            <div className="flex flex-wrap justify-between gap-2 border-t border-neutral-100 pt-2 text-amber-800 wrap-anywhere">
+              <span>{order.sellerRefundState === "AMBIGUOUS" ? "Refund needs review" : "Refund processing"}</span>
               <span className="font-medium">{order.sellerRefundState === "AMBIGUOUS" ? "Manual review" : "Pending"}</span>
             </div>
           ) : order.sellerRefundState === "RECORDED" && order.sellerRefundId ? (
-            <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
+            <div className="flex flex-wrap justify-between gap-2 border-t border-neutral-100 pt-2 text-amber-800 wrap-anywhere">
               <span>
-                Seller refund
+                Order refund record
                 <span className="ml-1 text-xs text-neutral-500 font-normal">
                   ({order.sellerRefundId})
                 </span>
@@ -271,9 +304,9 @@ export default async function AdminOrderDetailPage({
             </div>
           ) : null}
           {hasCaseRefund && caseRecord && (
-            <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
+            <div className="flex flex-wrap justify-between gap-2 border-t border-neutral-100 pt-2 text-amber-800 wrap-anywhere">
               <span>
-                Case refund
+                Case decision
                 {caseRecord.resolution && (
                   <span className="ml-1 text-xs text-neutral-500 font-normal">
                     ({caseResolutionLabel(caseRecord.resolution)})
@@ -283,31 +316,29 @@ export default async function AdminOrderDetailPage({
               <span className="font-medium">{fmtMoney(caseRecord.refundAmountCents, currency)}</span>
             </div>
           )}
-          {order.sellerRefundState !== "RECORDED" && !hasCaseRefund && externalRefund && (
-            <div className="flex justify-between text-amber-700 border-t border-neutral-100 pt-2">
-              <span>
-                External Stripe refund
-                <span className="ml-1 text-xs text-neutral-500 font-normal">
-                  ({externalRefund.stripeObjectId ?? "refund event"})
-                </span>
-              </span>
-              <span className="font-medium">{fmtMoney(externalRefund.amountCents, currency)}</span>
-            </div>
+          {(hasRefundHistory || hasCaseRefund || order.sellerRefundState !== "NONE") && (
+            <p className="pt-2 text-xs text-neutral-600">
+              The order record can cover multiple refunds. The order, case and payment history can describe the same refund. Do not add these amounts.
+              Verify the current refund status and total in Stripe before acting.
+            </p>
           )}
         </div>
       </Section>
 
       {paymentEvents.length > 0 && (
         <Section title="Stripe Payment Events">
+          <p className="mb-3 text-sm text-neutral-600">
+            Up to 25 events, newest recorded first. Events can arrive out of order.
+          </p>
           <div className="space-y-3">
             {paymentEvents.map((event) => {
               const refundAccounting = event.refundAccounting;
               return (
                 <div
                   key={event.id}
-                  className="rounded-lg border border-neutral-100 bg-neutral-50 px-3 py-2 text-sm"
+                  className="rounded-lg border border-neutral-100 bg-neutral-50 px-3 py-2 text-sm wrap-anywhere"
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                       <div className="font-medium text-neutral-800">
                         {orderPaymentEventTypeLabel(event.eventType)}
@@ -322,11 +353,14 @@ export default async function AdminOrderDetailPage({
                         {" · "}event: <span className="font-mono">{event.stripeEventId}</span>
                       </div>
                     </div>
-                    <div className="text-right text-xs text-neutral-500">
+                    <div className="text-xs text-neutral-600 sm:shrink-0 sm:text-right">
+                      <div>{paymentAmountLabel(event)}</div>
                       <div className="text-sm font-medium text-neutral-800">
                         {fmtMoney(event.amountCents, event.currency)}
                       </div>
-                      <div>{event.createdAt.toLocaleString("en-US")}</div>
+                      <time dateTime={event.createdAt.toISOString()}>
+                        Recorded {event.createdAt.toISOString().slice(0, 19).replace("T", " ")} UTC
+                      </time>
                     </div>
                   </div>
                   {event.reason && (

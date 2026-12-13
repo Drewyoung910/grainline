@@ -299,6 +299,8 @@ A true reconciliation still needs a separately authorized provider inventory, ma
 
 ## Finance reporting hold
 
+[Staff order evidence](analytics-review-20261212.md#december-13-staff-order-evidence) distinguishes a recorded checkout from a reconstructed total. The payment history can mix individual refund events, cumulative charge snapshots and internal records of the same money. Its timestamps show when Grainline recorded each entry. A late arrival can concern an earlier refund. Do not sum these entries, infer a remaining refundable balance or use them as a refund rate.
+
 Keep refund inspection records in restricted operations only. Exclude inspection identifiers, tokens and claim-linked hashes from reporting and telemetry. An inspection can identify a refund or block a retry. Neither outcome establishes settlement. Review retention and privacy handling before enabling the draft.
 
 Keep [test match decisions](analytics-review-20261212.md#december-13-refund-decisions-and-review-notes) (`MATCH_TEST_REFUNDS` and [`MATCH_TEST_INSPECTION`](analytics-review-20261212.md#december-13-staff-recovery-after-interruption)), their digests and related staff identities out of marketplace analytics. A failure notice before a charge event has an unknown posted amount. Never count it as a zero-dollar or completed refund.

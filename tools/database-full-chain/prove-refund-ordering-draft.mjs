@@ -17,6 +17,8 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Prisma, PrismaClient } from "@prisma/client";
+import { staffPaymentView } from "../../tests/helpers/staff-payment-view.mjs";
+import * as paymentState from "../../src/lib/orderPaymentEventReadState.ts";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
 import * as context from "../../src/lib/dbUserContextState.ts";
 import * as orderState from "../../src/lib/orderStaffReadState.ts";
@@ -1757,6 +1759,20 @@ try {
   assert.deepEqual(await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes('maker', ARRAY['known'])`, []);
   const history = await app.$queryRaw`SELECT amount_cents FROM public.grainline_order_payment_staff_timeline('admin','known',25)`;
   assert.deepEqual(history.map(r => r.amount_cents).sort((a,b) => a - b), [400, 12999]);
+  // The second receipt is an older individual refund, and the first has
+  // only a cumulative charge amount. Neither implies a second full refund.
+  const { staffOrderPaymentTimeline } = loadWithStubs("src/lib/orderPaymentEventReadAuthority.ts", {
+    "@/lib/db": { prisma: app }, "@/lib/orderPaymentEventReadState": paymentState,
+  });
+  const view = await staffPaymentView({
+    order: await readStaffOrderDetail("admin", "known", staffClient),
+    events: await staffOrderPaymentTimeline("admin", "known"),
+  });
+  assert.match(view, /Recorded checkout total \$129\.99/);
+  assert.match(view, /Refunded on charge at event time \$129\.99/);
+  assert.match(view, /Individual refund \$4\.00/);
+  assert.doesNotMatch(view, /Seller refund|External Stripe refund|\$133\.99/);
+  console.log("Staff payment evidence distinguished a charge snapshot from a delayed individual refund");
   await assert.rejects(app.$queryRaw`SELECT * FROM public.grainline_order_payment_staff_timeline('buyer','known',25)`, /Staff payment timeline access denied/);
   assert.deepEqual(await claimLabel("known"), { outcome: "conflict", reason: "refunded" });
   const [{ result: preflight }] = await app.$queryRaw`SELECT public.grainline_order_seller_label_preflight('maker', 'known') AS result`;

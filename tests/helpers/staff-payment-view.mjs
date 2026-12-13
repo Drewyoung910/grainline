@@ -1,0 +1,31 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import * as money from "../../src/lib/money.ts";
+import * as totals from "../../src/lib/orderTotals.ts";
+import * as labels from "../../src/lib/orderPaymentEventLabels.ts";
+import * as refunds from "../../src/lib/refundRouteState.ts";
+import * as cases from "../../src/lib/caseLabels.ts";
+import { loadWithStubs } from "./load-with-stubs.mjs";
+
+export async function staffPaymentView({ order, events = [], caseRecord = null, access = true,
+  path = "src/app/admin/orders/[id]/page.tsx", rows = [order] }) {
+  const guard = value => {
+    if (!access) throw new Error("Read before PIN");
+    return value;
+  };
+  const Page = loadWithStubs(path, {
+    "next/link": { default: ({ children }) => React.createElement("a", null, children) },
+    "@/lib/adminPageAccess": { requireAdminPageAccess: () => access ? { id: "admin", role: "ADMIN" } : null },
+    "@/components/AdminPinGate": { default: () => "PIN required" },
+    "@/lib/orderStaffReadAuthority": {
+      readStaffOrderDetail: () => guard(order),
+      readStaffOrderPage: () => guard({ totalCount: rows.length, safePage: 1, orders: rows }),
+    },
+    "@/lib/orderPaymentEventReadAuthority": { staffOrderPaymentTimeline: () => guard(events) },
+    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: () => guard(caseRecord) },
+    "@/lib/money": money, "@/lib/orderTotals": totals, "@/lib/orderPaymentEventLabels": labels,
+    "@/lib/refundRouteState": refunds, "@/lib/caseLabels": cases,
+  }).default;
+  const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ id: order.id }), searchParams: Promise.resolve({}) }));
+  return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+}

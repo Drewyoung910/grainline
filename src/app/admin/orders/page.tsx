@@ -117,7 +117,14 @@ export default async function AllOrdersPage({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums font-medium">
-                        {fmtMoney(rowTotal, order.currency)}
+                        {order.chargedTotalCents == null && !order.itemsSubtotalCents ? (
+                          <span className="text-xs text-neutral-600">See details</span>
+                        ) : (
+                          <>
+                            {fmtMoney(rowTotal, order.currency)}
+                            {order.chargedTotalCents == null && <div className="text-xs text-neutral-600">Calculated</div>}
+                          </>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-neutral-500">
                         {fmtMoney(order.quotedShippingAmountCents, order.currency)}
