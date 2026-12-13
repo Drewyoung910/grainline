@@ -25,6 +25,21 @@ const rolledBack = (value = "2".repeat(64)) => ({
   applied_steps_count: 0,
 });
 
+test("recognizes the two original short names only with the reviewed source and ledger", () => {
+  for (const [name, digest] of [
+    ["20260423_add_listing_variants", "a54d0d3371a6149a683719963466305b449a6206ef8ddb4d5dc7eb0db1bb5d5e"],
+    ["20260424_add_performance_indexes_v2", "c603053c23da7c4c12b83e6f24c54c3d1af820cd9a8679c587a229a290915cd5"],
+  ]) {
+    const check = (migrationName, repositoryChecksum, recorded) => assertReviewedPeerMigrationLedger({
+      migrationName, repositoryChecksum, rows: [successful(recorded)],
+    });
+    assert.doesNotThrow(() => check(name, digest, digest));
+    assert.throws(() => check(name, checksum, checksum));
+    assert.throws(() => check(name, digest, checksum));
+    assert.throws(() => check("20260423_other", digest, digest));
+  }
+});
+
 test("accepts one exact successful peer and terminal zero-step attempts", () => {
   assert.deepEqual(
     assertReviewedPeerMigrationLedger({

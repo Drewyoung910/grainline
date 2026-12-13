@@ -56,6 +56,7 @@ describe("protected production psql TLS roots", () => {
       "privilege-release-production.yml:Apply reviewed privilege transaction outside Prisma's ledger",
       "resend-webhook-receipt-recovery-production.yml:Apply reviewed recovery transaction outside Prisma's ledger",
       "support-request-email-reuse-production.yml:Apply reviewed correction transaction outside Prisma's ledger",
+      "user-clerk-lifecycle-preparation-production.yml:Apply only the reviewed dormant ledger",
       "user-rls-enable-production.yml:Re-converge runtime grants after User ENABLE",
       "user-rls-force-production.yml:Re-converge runtime grants after User FORCE",
     ]);
