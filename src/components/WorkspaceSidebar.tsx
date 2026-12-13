@@ -10,7 +10,6 @@ import {
 import MediaImage from "@/components/MediaImage";
 import ScrollFadeRow from "@/components/ScrollFadeRow";
 import { avatarInitial } from "@/lib/avatarInitials";
-import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
 import {
   accountNavGroups,
   currentWorkspaceHref,
@@ -43,13 +42,14 @@ export type WorkspaceSidebarIdentity = Readonly<{
   }>;
 }>;
 
-function NavCount({ count, capped = false }: { count?: number; capped?: boolean }) {
-  if (!count) return null;
+function CountContent({ item }: { item: WorkspaceNavItem }) {
+  if (!item.count) return null;
+  const meaning = item.href === "/dashboard/sales" ? "to fulfill" : "unread";
   return (
-    <span className="ml-auto inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-[#2C1F1A] px-1.5 text-xs tabular-nums text-[#FBF8F3]">
-      <span aria-hidden="true">{count > 99 ? "99+" : capped ? `${count}+` : count}</span>
-      <span className="sr-only"> new</span>
-    </span>
+    <>
+      <span aria-hidden="true">{item.count > 99 ? "99+" : item.countCapped ? `${item.count}+` : item.count}</span>
+      <span className="sr-only">{` ${item.countCapped ? "at least " : ""}${item.count} ${meaning}`}</span>
+    </>
   );
 }
 
@@ -67,7 +67,11 @@ function SideLink({ item, current }: { item: WorkspaceNavItem; current: boolean 
     >
       <Icon size={18} className="shrink-0" />
       <span className="min-w-0 truncate">{item.label}</span>
-      <NavCount count={item.count} capped={item.countCapped} />
+      {item.count ? (
+        <span className="ml-auto inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-[#2C1F1A] px-1.5 text-xs tabular-nums text-[#FBF8F3]">
+          <CountContent item={item} />
+        </span>
+      ) : null}
     </Link>
   );
 }
@@ -88,39 +92,22 @@ function PhoneLink({ item, current }: { item: WorkspaceNavItem; current: boolean
         <span className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] tabular-nums ${
           current ? "bg-[#FBF8F3] text-[#2C1F1A]" : "bg-[#2C1F1A] text-[#FBF8F3]"
         }`}>
-          <span aria-hidden="true">
-            {item.count > 99 ? "99+" : item.countCapped ? `${item.count}+` : item.count}
-          </span>
-          <span className="sr-only"> new</span>
+          <CountContent item={item} />
         </span>
       ) : null}
     </Link>
   );
 }
 
-// Set only in an effect, which never runs on the server, so one visitor's name
-// can't reach another's page. It goes when the account does.
-let lastIdentity: WorkspaceSidebarIdentity | null = null;
-if (typeof window !== "undefined") {
-  window.addEventListener(LOCAL_ACCOUNT_STATE_CLEARED_EVENT, () => {
-    lastIdentity = null;
-  });
-}
-
 export default function WorkspaceSidebar({
   kind,
-  identity: identityProp = null,
+  identity = null,
 }: {
   kind: WorkspaceKind;
   identity?: WorkspaceSidebarIdentity | null;
 }) {
   const pathname = usePathname();
-  // Workshop and My account are separate layouts, so moving between them mounts
-  // this again and loads identity again. Show the last one until it arrives.
-  React.useEffect(() => {
-    if (identityProp) lastIdentity = identityProp;
-  }, [identityProp]);
-  const identity = identityProp ?? lastIdentity;
+  // Keep navigation available on a failed lookup without displaying a previous viewer's details.
   const groups = kind === "workshop"
     ? workshopNavGroups({ counts: identity?.counts, guildLabel: identity?.guildLabel })
     : accountNavGroups({ counts: identity?.counts, hasSeller: identity ? identity.hasSeller : null });
@@ -145,7 +132,7 @@ export default function WorkspaceSidebar({
       {/* Phones and tablets */}
       <div className="-mx-4 pt-4 sm:-mx-6 lg:hidden">
         {/* Space is reserved so the links stay still while the name loads. */}
-        <div className="flex min-h-[36px] items-center gap-2.5 px-4 pb-2 sm:px-6">
+        <div className="flex min-h-[44px] items-center gap-2.5 px-4 pb-2 sm:px-6">
           {identity?.avatarUrl ? (
             <MediaImage
               src={identity.avatarUrl}
@@ -200,7 +187,7 @@ export default function WorkspaceSidebar({
           )}
           <div className="min-w-0">
             <p className="truncate font-medium text-neutral-900">{displayName ?? navLabel}</p>
-            <p className="text-[13px] text-neutral-500">{navLabel}</p>
+            {displayName && <p className="text-[13px] text-neutral-500">{navLabel}</p>}
           </div>
         </div>
         <div className="mt-2">
