@@ -2,7 +2,7 @@ import Link from "next/link";
 import AdminPinGate from "@/components/AdminPinGate";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats";
-import { getStaffActiveCaseCountForRequest, openSupportForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
+import { getStaffActiveCaseCountForRequest, supportDeadlinesForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
 import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
 import { readShopCohorts } from "@/lib/adminMarketplaceSummary";
 
@@ -30,10 +30,22 @@ function portion(part: number, total: number) {
   return `${number.format(part)} of ${number.format(total)} (${share(part, total)})`;
 }
 
-function QueueLink({ title, count, href }: { title: string; count: number | null; href: string }) {
+function QueueLink({ title, count, href, overdue }: {
+  title: string;
+  count: number | null;
+  href: string;
+  overdue?: number | null;
+}) {
   return (
     <Link href={href} prefetch={false} className="flex items-center justify-between gap-2 rounded-2xl bg-white p-4 shadow-sm hover:shadow-md focus-visible:outline-2">
-      <span className="text-sm">{title}</span>
+      <span className="text-sm">
+        {title}
+        {overdue !== undefined && (
+          <span className={overdue ? "block font-medium text-red-800" : "block text-neutral-600"}>
+            {overdue === null ? "Overdue count unavailable" : overdue === 0 ? "None overdue" : `${number.format(overdue)} overdue`}
+          </span>
+        )}
+      </span>
       {count !== null && Number.isSafeInteger(count) && count >= 0
         ? <span className="text-xl font-semibold tabular-nums">{number.format(count)}</span>
         : <span className="text-sm text-neutral-600">Unavailable</span>}
@@ -531,7 +543,7 @@ export default async function AdminMetricsPage() {
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
     getStaffActiveCaseCountForRequest(staff.id).catch(() => null),
-    openSupportForRequest(staff.id).catch(() => null),
+    supportDeadlinesForRequest(staff.id).catch(() => null),
     readQuoteWeek(),
   ]);
 
@@ -543,7 +555,7 @@ export default async function AdminMetricsPage() {
         <div className="mt-3 grid gap-3 lg:grid-cols-3">
           <QueueLink href="/admin/flagged" title="Orders needing review" count={orders?.totalCount ?? null} />
           <QueueLink href="/admin/cases" title="Active cases" count={cases} />
-          <QueueLink href="/admin/support" title="Open support requests" count={support} />
+          <QueueLink href="/admin/support" title="Open support requests" count={support?.active ?? null} overdue={support?.overdue} />
         </div>
       </section>
       <Snapshot stats={stats} />

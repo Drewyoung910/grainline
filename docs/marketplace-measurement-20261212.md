@@ -207,6 +207,12 @@ orders, and orders still awaiting resolution. Include a separate count of missin
 New-shop activation rates need a full observation period. Keep exact financial exceptions in the
 operational queue even when a small public or reporting slice would be suppressed.
 
+### Support deadlines
+
+The administrator follow-up card counts open and in-progress support and privacy records. An overdue record has passed its stored response deadline. The same person can have several requests, including a separate provider deletion task. Use this count to open the deadline-sorted queue. It cannot tell us how many people contacted support, when they received a reply or whether a legal obligation was met.
+
+These operational counts use existing database functions after the admin and PIN checks. Only read the overdue count after a successful nonempty queue result. Since the counts can change between calls, omit the overdue number on failure or when it exceeds the active count. No new analytics events, identifiers, query dimensions or retention. See the [deadline review](analytics-review-20261212.md#december-13-support-deadlines).
+
 ### How to interpret checkout retries
 
 Never infer a sale, a failed payment or abandonment from a receipt visit, a missing browser lock, a return to the cart or a count of lookups. A single payment can produce several checks across tabs. A completed checkout may still be awaiting payment. Count qualifying recorded orders once using the existing order criteria. Track unmatched provider payments separately in restricted reconciliation. A receipt lookup error is an availability problem and says nothing about whether money moved. The [December 13 checkout tests](analytics-review-20261212.md#december-13-receipt-and-session-recovery) use no new tracking events.

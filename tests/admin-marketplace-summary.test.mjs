@@ -102,7 +102,7 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, stats, read, quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, stats, read, support, quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
@@ -115,7 +115,11 @@ async function render({ access = true, stats, read, quotes = async () => ({ stat
     "@/lib/adminQueueCounts": {
       reviewNeededForRequest: async (id) => { calls.push(["orders", id]); return { totalCount: 14 }; },
       getStaffActiveCaseCountForRequest: async (id) => { calls.push(["cases", id]); return 3; },
-      openSupportForRequest: async (id) => { calls.push(["support", id]); throw new Error("private"); },
+      supportDeadlinesForRequest: async (id) => {
+        calls.push(["support", id]);
+        if (!support) throw new Error("private");
+        return support(id);
+      },
     },
     "@/lib/homepageStats": { getCachedHomepageStats: async () => {
       calls.push("public");
@@ -537,4 +541,74 @@ test("an undisclosed later group cannot reveal a cumulative result for that week
   assert.match(html, /55 of 100 \(55%\)/);
   assert.match(html, /26 \(29\.9%\)/);
   assert.doesNotMatch(html, /of 87|of 61/);
+});
+
+test("support deadline counts require staff access and degrade independently without reading rows", async () => {
+  const calls = [];
+  let active = 4;
+  let late = 2;
+  const counts = loadWithStubs("src/lib/adminQueueCounts.ts", {
+    react: { cache: fn => fn },
+    "@/lib/supportRequestAccess": {
+      readSupportRequestStaffState: async (...args) => {
+        calls.push(args);
+        if (active === null) throw new Error("unauthorized");
+        return { activeCount: active, active: [{ message: "private note" }] };
+      },
+      overdueSupportRequestCount: async () => {
+        calls.push("overdue");
+        if (late === null) throw new Error("private failure");
+        return late;
+      },
+    },
+  });
+  const options = { support: counts.supportDeadlinesForRequest, read: async () => ({ state: "disabled" }) };
+  await render({ ...options, access: false });
+  assert.deepEqual(calls, []);
+  const { html } = await render(options);
+  assert.deepEqual(calls, [["admin-private", 1, 0, 0], "overdue"]);
+  assert.match(html, /2 overdue/);
+  assert.doesNotMatch(html, /private note/);
+  for (late of [null, 5]) {
+    const result = await render(options);
+    assert.match(result.html, /Overdue count unavailable<\/span><\/span><span[^>]*>4</);
+    assert.doesNotMatch(result.html, /None overdue|private failure/);
+  }
+  calls.length = 0;
+  active = 0;
+  assert.match((await render(options)).html, /None overdue/);
+  active = null;
+  assert.match((await render(options)).html, /Open support requests<[^>]+><[^>]+>Unavailable/);
+  assert.deepEqual(calls, [["admin-private", 1, 0, 0], ["admin-private", 1, 0, 0]]);
+});
+
+test("deadline queue distinguishes internal follow-up, preserves customer delivery state and shows UTC", async () => {
+  const request = {
+    id: "provider", status: "IN_PROGRESS", topic: "provider-deletion", kind: "DATA_REQUEST",
+    email: "owner@example.test", message: "Blocked provider deletion", createdAt: new Date("2020-01-01"),
+    slaDueAt: new Date("2020-02-15T04:15:00Z"), emailLastError: null, emailSentAt: null,
+  };
+  const Page = loadWithStubs("src/app/admin/support/page.tsx", {
+    "@/lib/adminPageAccess": { requireAdminPageAccess: async () => ({ id: "employee", role: "EMPLOYEE" }) },
+    "@/lib/queryParams": { parseBoundedPositiveIntParam: () => 1 },
+    "@/components/admin/AdminEmailForm": { AdminEmailForm: () => "Reply to customer" },
+    "@/lib/supportRequest": loadWithStubs("src/lib/supportRequest.ts"),
+    "@/lib/userStaffAccess": { userStaffAdminLabels: async () => [] },
+    "@/lib/supportRequestAccess": { readSupportRequestStaffState: async () => ({
+      activeCount: 1, active: [request],
+      recent: [{ ...request, id: "customer", status: "CLOSED", topic: "delete", message: "My original words" }],
+    }) },
+  }).default;
+  const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+  const [open, closed] = html.split("Recently closed");
+  assert.match(open, /Internal follow-up/);
+  assert.match(open, /Affected account/);
+  assert.match(open, /overdue/);
+  assert.match(open, /4:15 AM UTC/);
+  assert.doesNotMatch(open, /Pending|Reply to customer/);
+  assert.match(open, /original deadline/);
+  assert.match(closed, /Reply to customer/);
+  assert.match(closed, /Pending/);
+  assert.match(closed, /My original words/);
+  assert.doesNotMatch(closed, /overdue|Internal follow-up/);
 });
