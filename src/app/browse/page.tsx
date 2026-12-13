@@ -24,7 +24,7 @@ import RecentlyViewed from "@/components/RecentlyViewed";
 import GuildBadge from "@/components/GuildBadge";
 import ListingCard from "@/components/ListingCard";
 import { publicListingWhere } from "@/lib/listingVisibility";
-import { formatCityState } from "@/lib/locationDisplay";
+import BrowseCityLinks from "@/components/BrowseCityLinks";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
 import { publicListingPath, publicSellerPath } from "@/lib/publicPaths";
@@ -783,42 +783,5 @@ async function BrowseByCity() {
     orderBy: { name: "asc" },
   });
 
-  if (metros.length === 0) return null;
-
-  const majors = metros.filter((m) => !m.parentMetroId);
-  const children = metros.filter((m) => m.parentMetroId);
-
-  return (
-    <section className="border-t border-stone-200/70 pt-8">
-      <h2 className="text-base font-semibold text-neutral-800 mb-4">Browse by city</h2>
-      <div className="space-y-4">
-        {majors.map((major) => {
-          const subs = children.filter((c) => c.parentMetroId === major.id);
-          return (
-            <div key={major.id}>
-              <Link
-                href={`/browse/${major.slug}`}
-                className="text-sm font-medium text-neutral-900 hover:underline"
-              >
-                {formatCityState(major.name, major.state)}
-              </Link>
-              {subs.length > 0 && (
-                <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1">
-                  {subs.map((sub) => (
-                    <Link
-                      key={sub.id}
-                      href={`/browse/${sub.slug}`}
-                      className="text-xs text-neutral-500 hover:underline"
-                    >
-                      {sub.name}
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
+  return <BrowseCityLinks metros={metros} />;
 }
