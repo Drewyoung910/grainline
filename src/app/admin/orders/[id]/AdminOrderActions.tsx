@@ -66,8 +66,14 @@ function ClosedRefundCheck({ orderId }: { orderId: string }) {
           <input type="hidden" name="matchVersion" value={state.matchVersion} />
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" required name="confirmed" value="yes" className="mt-1" />
-            I checked these test refunds. Recording this match leaves the order review open.
+            I checked the test refund history. Recording this match leaves the order review open.
           </label>
+          {state.interrupted && (
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" required name="transfers" value="checked" className="mt-1" />
+              I verified that no seller transfer or reversal needs follow-up. Marking this order reviewed will resolve the interrupted check.
+            </label>
+          )}
           <button type="submit" className="btn btn-secondary btn-sm">Recheck and record match</button>
         </form>
       )}
@@ -170,7 +176,7 @@ export default function AdminOrderActions({
       {reviewNeeded && reviewVersion && (
         <div className="space-y-2">
           <p className="text-sm text-neutral-600">
-            Check all remaining warnings, including shipping and label costs. Marking the order reviewed does not change payments or fulfillment.
+            Check all remaining warnings, including seller transfers, shipping and label costs. Marking the order reviewed also closes any verified interrupted check. It does not issue a refund or change fulfillment.
           </p>
           <form action={reviewAction} className="space-y-2">
             <SubmitButton>Mark as Reviewed</SubmitButton>

@@ -44,6 +44,7 @@ export type RefundReconciliationActionState = {
   error?: string;
   message?: string;
   matchVersion?: string;
+  interrupted?: boolean;
 };
 
 const REASON_MIN_CHARS = 10;
@@ -100,7 +101,8 @@ export async function inspectClosedRefund(
     const recording = form?.has("matchVersion");
     const seen = form?.get("matchVersion");
     if (recording && (typeof seen !== "string" || !/^[a-f0-9]{64}$/.test(seen)
-      || form?.get("confirmed") !== "yes" || form.getAll("matchVersion").length !== 1)) {
+      || form?.get("confirmed") !== "yes" || form.getAll("confirmed").length !== 1
+      || form.getAll("matchVersion").length !== 1)) {
       return { ok: false, error: "Compare the test refunds and confirm your review first." };
     }
     const { stripe } = await import("@/lib/stripe");
@@ -109,14 +111,24 @@ export async function inspectClosedRefund(
     if (typeof result === "string") {
       return { ok: !recording, message: comparisonMessages[result] };
     }
+    const interrupted = "interrupted" in result && result.interrupted;
     if (!recording) {
       const amount = (result.cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+      if (interrupted) {
+        return {
+          ok: true, matchVersion: result.version, interrupted: true,
+          message: `One full test refund of ${amount} matches the interrupted check. Verify seller transfers separately in Stripe.`,
+        };
+      }
       return {
         ok: true, matchVersion: result.version,
         message: `${result.count} test refunds totaling ${amount} match. Check the payment timeline and any other order warnings.`,
       };
     }
     if (result.version !== seen) return { ok: false, error: comparisonMessages.changed };
+    if (interrupted && (form?.get("transfers") !== "checked" || form.getAll("transfers").length !== 1)) {
+      return { ok: false, error: "Check the seller transfer history before recording this match." };
+    }
     const rows = await client.$queryRaw<Array<{ result: string }>>`
       SELECT public.grainline_order_staff_match_test_refunds(
         ${admin.id}::text, ${orderId}::text, ${result.version}::text
@@ -127,6 +139,9 @@ export async function inspectClosedRefund(
     }
     revalidatePath(`/admin/orders/${orderId}`);
     revalidatePath("/admin/audit");
+    if (interrupted) {
+      return { ok: true, message: "Match recorded. The inspection stays on hold until you separately mark this order reviewed." };
+    }
     return { ok: true, message: "Match recorded. Check other warnings before closing the order review." };
   } catch (error) {
     // Provider errors can contain identifiers and request details.

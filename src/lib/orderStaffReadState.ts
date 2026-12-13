@@ -27,6 +27,7 @@ const REFUND_STATES = new Set<SellerRefundDisplayState>([
 // confers authority to dismiss a review.
 const reviewReasonText = new Map([
   ["dispute", "Check the open dispute and its deadline in Stripe."],
+  ["recovered", "A full refund was recorded after an interrupted check. Verify the payment and seller transfers before closing review."],
   ["inspection", "Refund verification has not finished. Do not retry or release the claim. Check the payment in Stripe."],
   ["conflict", "Refund history conflicts. Do not retry or release the claim. Verify the original payment in Stripe."],
   ["claim", "A refund or Case is still being processed. Check its status before taking action."],

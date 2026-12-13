@@ -103,6 +103,30 @@ test("review panel hides the action without a version and keeps the separate ref
   assert.doesNotMatch(closed, /Mark as Reviewed|Stripe reconciliation/);
 });
 
+test("only an interrupted preview asks for a separate transfer check", () => {
+  let interrupted = true;
+  const inspect = () => {};
+  const Panel = loadWithStubs("src/app/admin/orders/[id]/AdminOrderActions.tsx", {
+    "../../actions": { markReviewed: () => {}, recordLabelVoided: () => {}, appendNote: () => {} },
+    "./refundReconciliationActions": { reconcileAmbiguousOrderRefund: () => {}, inspectClosedRefund: inspect },
+    "react-dom": { useFormStatus: () => ({ pending: false }) },
+    react: { ...React, useActionState: (action, initial) => [
+      action.name === "bound inspect" ? { ok: true, matchVersion: seen, interrupted } : initial,
+      () => {}, false,
+    ] },
+  }).default;
+  const render = () => renderToStaticMarkup(React.createElement(Panel, {
+    orderId: "order", reviewNeeded: true, reviewVersion: null, refundClaimState: null, canInspectClosedRefund: true,
+  }));
+  const held = render();
+  assert.match(held, /name="transfers"/);
+  assert.match(held, /seller transfer or reversal/);
+  assert.doesNotMatch(held, /Mark as Reviewed|process refund claim/);
+  interrupted = false;
+  assert.match(render(), /Recheck and record match/);
+  assert.doesNotMatch(render(), /name="transfers"/);
+});
+
 test("detail obtains the version in the same query, and a missing draft can only fall back to reading", async () => {
   const read = loadWithStubs("src/lib/orderStaffReadAuthority.ts", {
     "@prisma/client": { Prisma }, "@/lib/dbUserContextState": context,

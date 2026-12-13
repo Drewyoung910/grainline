@@ -23,6 +23,7 @@ type Entry = {
 type Snapshot = {
   revision: string;
   matchVersion: string | null;
+  inspection: { version: string; claim: string; generation: string; source: string; scope: string } | null;
   charge: string;
   intent: string;
   currency: string;
@@ -168,6 +169,23 @@ export async function compareRefundCharge(
       && (latest.transfer?.amount_reversed !== charge.transfer?.amount_reversed
         || latest.transfer?.amount !== charge.transfer?.amount))
     || JSON.stringify(await snapshot()) !== JSON.stringify(s)) return "changed";
+  if (result === "consistent" && s.inspection != null) {
+    const { version, claim, generation, source, scope } = s.inspection;
+    const metadata = refunds.data[0]?.metadata;
+    if (s.matchVersion !== null || s.transfer !== null || charge.transfer !== null || latest.transfer !== null
+      || refunds.data.length !== 1 || s.charged !== s.recorded || s.history.length !== 1
+      || typeof version !== "string" || !/^[a-f0-9]{64}$/.test(version)
+      || typeof claim !== "string" || !/^order_refund_claim_[a-f0-9-]{36}$/.test(claim)
+      || typeof generation !== "string" || !/^[1-9][0-9]*$/.test(generation)
+      || (source !== "SELLER" && source !== "BLOCKED_CHECKOUT")
+      || scope !== `${source === "SELLER" ? "seller" : "blocked-checkout"}-refund:${claim}:FULL:${s.charged}`
+      || metadata?.grainline_refund_claim_id !== claim
+      || metadata.grainline_refund_claim_generation !== generation
+      || metadata.grainline_refund_claim_source !== source
+      || metadata.grainline_refund_idempotency_scope !== scope
+      || metadata.grainline_refund_component !== "platform") return "difference";
+    return { status: result, version, count: 1, cents: charge.amount_refunded, interrupted: true } as const;
+  }
   if (result !== "consistent" || typeof s.matchVersion !== "string"
     || !/^[a-f0-9]{64}$/.test(s.matchVersion) || s.transfer !== null || refunds.data.length < 2) return result;
   return {

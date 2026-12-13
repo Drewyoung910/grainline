@@ -36,7 +36,7 @@ function fixture() {
   const check = { evidence, list, disputes, charge, transfer, refunds, history, calls };
   const client = { async $queryRaw(parts, ...params) {
     if (parts.join("?").includes("grainline_order_staff_match_test_refunds")) {
-      assert.deepEqual(params, ["admin", "order", check.evidence.matchVersion]);
+      assert.deepEqual(params, ["admin", "order", check.evidence.inspection?.version ?? check.evidence.matchVersion]);
       calls.push("record");
       return [{ result: check.writeResult }];
     }
@@ -67,6 +67,59 @@ function fixture() {
   };
   return Object.assign(check, { client, provider, run: () => compareRefundCharge(client, provider, "admin", "order") });
 }
+
+function interruptedFixture(f = fixture(), source = "SELLER") {
+  const claim = "order_refund_claim_12345678-1234-4321-8123-123456789abc";
+  const scope = (source === "SELLER" ? "seller" : "blocked-checkout") + "-refund:" + claim + ":FULL:1000";
+  f.evidence.transfer = f.charge.transfer = f.charge.transfer_data = null;
+  f.refunds.pop();
+  f.history.pop();
+  f.charge.refunded = true;
+  f.charge.amount_refunded = f.evidence.recorded = f.history[0].amount = f.refunds[0].amount = 1000;
+  f.history[0].total = null;
+  f.evidence.reference = f.refunds[0].id;
+  f.evidence.matchVersion = null;
+  f.evidence.inspection = { version: "f".repeat(64), claim, generation: "1", source, scope };
+  f.refunds[0].metadata = {
+    grainline_refund_claim_id: claim, grainline_refund_claim_generation: "1",
+    grainline_refund_claim_source: source, grainline_refund_idempotency_scope: scope,
+    grainline_refund_component: "platform",
+  };
+  return f;
+}
+
+for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
+  test(source + " interruption needs exact refund metadata and one successful full refund", async () => {
+    const f = interruptedFixture(fixture(), source);
+    assert.deepEqual(await f.run(), { status: "consistent", interrupted: true, count: 1, cents: 1000,
+      version: f.evidence.inspection.version });
+    for (const key of Object.keys(f.refunds[0].metadata)) {
+      const row = interruptedFixture(fixture(), source);
+      delete row.refunds[0].metadata[key];
+      assert.equal(await row.run(), "difference");
+    }
+  });
+}
+
+for (const [name, change] of [
+  ["missing transfer field", f => delete f.charge.transfer],
+  ["incomplete provider history", f => f.list.has_more = true],
+  ["additional history", f => f.history.push({ ...f.history[0], event: "other" })],
+  ["pending status", f => f.refunds[0].status = "pending"],
+  ["claim generation drift", f => f.evidence.inspection.generation = "2"],
+  ["inconsistent local authorities", f => f.evidence.matchVersion = "a".repeat(64)],
+  ["wrong scope", f => f.refunds[0].metadata.grainline_refund_idempotency_scope = f.evidence.inspection.scope = "wrong"],
+  ["partial refund", f => { f.charge.amount_captured = f.charge.amount = f.evidence.charged = 1500; f.charge.refunded = false; }],
+  ["dispute", f => f.charge.disputed = true],
+  ["stale inspection", f => { f.provider.disputes.list = async () => {
+    f.evidence.inspection.version = "e".repeat(64);
+    return f.disputes;
+  }; }],
+]) test("no interrupted decision with " + name, async () => {
+  const f = interruptedFixture();
+  change(f);
+  assert.equal(typeof await f.run(), "string");
+});
 
 test("counts distinct partial refunds once across repeated ledger entries and notices", async () => {
   const f = fixture();
@@ -282,6 +335,26 @@ test("recording requires a fresh match, PIN, confirmation and a successful datab
     assert.equal(state.matchVersion, undefined);
     assert.deepEqual(f.calls.slice(-7), ["staff", "charge", "refunds", "disputes", "charge", "staff", "record"]);
     assert.deepEqual(paths, ["/admin/orders/order", "/admin/audit"]);
+
+    // Exclude the two writes from the multi-refund case (stale and recorded).
+    f.calls.length = 0;
+    interruptedFixture(f);
+    const recovery = await inspect("order", {}, new FormData());
+    assert.equal(recovery.interrupted, true);
+    assert.match(recovery.message, /seller transfers/);
+    assert.doesNotMatch(JSON.stringify(recovery), /claim_|re_0|pi_buyer|ch_paid|FULL:/);
+    form.set("matchVersion", recovery.matchVersion);
+    assert.equal((await submit()).ok, false);
+    form.append("transfers", "checked");
+    form.append("transfers", "checked");
+    assert.equal((await submit()).ok, false);
+    form.set("transfers", "checked");
+    f.refunds[0].metadata.grainline_refund_claim_generation = "2";
+    assert.equal((await submit()).ok, false);
+    assert.equal(f.calls.filter(call => call === "record").length, 0);
+    f.refunds[0].metadata.grainline_refund_claim_generation = "1";
+    assert.match((await submit()).message, /stays on hold/);
+    assert.equal(f.calls.filter(call => call === "record").length, 1);
   } finally {
     for (const [key, value] of Object.entries(env)) {
       if (value === undefined) delete process.env[key];
