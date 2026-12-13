@@ -139,6 +139,14 @@ orders, and orders still awaiting resolution. Include a separate count of missin
 New-shop activation rates need a full observation period. Keep exact financial exceptions in the
 operational queue even when a small public or reporting slice would be suppressed.
 
+## Finance reporting hold
+
+The [refund ordering proof](analytics-review-20261212.md#refund-event-ordering) found a fulfillment error while checking revenue sources. Keep settled refunds, net revenue and margin out of the general report until reconciled. The existing paid-order measures include later refunds and describe activity only.
+
+- `OrderPaymentEvent.amountCents` for a refund can mean one refund or the charge's running total. Adding these rows double counts. Picking the latest arrival can understate a refund. A historical maximum can also become stale. Match distinct provider refunds, their states and reversals to each charge first.
+- [Current checkout math](../src/lib/checkoutAmounts.ts) rounds five percent of the item subtotal. [Buy Now](../src/app/api/cart/checkout/single/route.ts#L671) and [cart](../src/app/api/cart/checkout-seller/route.ts#L729) specify a transfer amount. This estimates the intended split. It does not establish earned fees or processing costs. Keep missing historical amounts unknown and separate merchandise from shipping, wrapping and tax.
+- Before publishing any financial series, reconcile a restricted sample with provider settlement evidence and review legacy coverage, partial refunds, disputes and multi-shop orders. Separate finance permissions from aggregate marketplace access. Do not pull raw payment details into analytics.
+
 ## Delivery order and access controls
 
 | Stage | Deliverable and decision | Database and RLS consequence |
