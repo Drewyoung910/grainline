@@ -20,6 +20,7 @@ export type {
 type ReconciliationClient = Pick<typeof prisma, "$queryRaw">;
 
 export type OrderRefundReconciliationClaim = OrderRefundClaim & {
+  orderId: string;
   providerAuthorizedAtSeconds: number;
   state: "RETRY_PENDING" | "RECONCILIATION_REQUIRED";
 };
@@ -162,6 +163,7 @@ function validatePreparedClaim(
   }
 
   return {
+    orderId,
     claimId,
     claimGeneration,
     source,
@@ -222,7 +224,7 @@ function validateTransitionResult(
     : action === "CONFIRMED_PROVIDER_EFFECT"
       ? ["provider_effect_authorized", "replay"]
       : ["released_no_provider_effect", "replay"];
-  if (!expectedActions.includes(String(resultAction))) {
+  if (typeof resultAction !== "string" || !expectedActions.includes(resultAction)) {
     throw new TypeError("Order refund reconciliation transition action drifted");
   }
   if (
@@ -244,7 +246,7 @@ function validateTransitionResult(
       191,
     ),
     orderId: string(row.orderId, "Order refund reconciliation result Order", 191),
-    action: resultAction as string,
+    action: resultAction,
   };
 }
 
@@ -280,7 +282,11 @@ export async function reconcileOrderRefundClaim(
   if (rows.length !== 1) {
     throw new TypeError("Order refund reconciliation transition returned an invalid row count");
   }
-  return validateTransitionResult(rows[0]?.result, input.claim, input.action);
+  const result = validateTransitionResult(rows[0]?.result, input.claim, input.action);
+  if (result.orderId !== input.claim.orderId) {
+    throw new TypeError("Order refund reconciliation result changed Order identity");
+  }
+  return result;
 }
 
 export async function markOrderRefundClaimAmbiguous(

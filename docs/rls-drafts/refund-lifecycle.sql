@@ -293,6 +293,19 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Existing payment evidence requires review' USING ERRCODE='G1301';
   END IF;
+  -- Under the order lock, recheck recent authorizations across actors and
+  -- inspection digests. Allow an actual discovery to supersede an empty scan.
+  -- Wait out the existing 15-minute refund lock before taking over a retry.
+  IF (p_action='RETRY_EXISTING_SCOPE' AND locked_order."sellerRefundId"='pending'
+      AND locked_order."sellerRefundLockedAt" >= source_now - INTERVAL '15 minutes')
+     OR EXISTS (
+       SELECT FROM public."OrderRefundReconciliation" r
+       WHERE r."claimId"=p_claim_id AND r."claimGeneration"=p_claim_generation
+         AND r."createdAt" >= source_now - INTERVAL '15 minutes'
+         AND (p_action <> 'CONFIRMED_PROVIDER_EFFECT' OR r.action='CONFIRMED_PROVIDER_EFFECT')
+     ) THEN
+    RAISE EXCEPTION 'Recent refund operation requires fresh inspection' USING ERRCODE='G1302';
+  END IF;
   retry_deadline :=$guard$);
     ELSIF spec.name IN ('grainline_case_staff_resolution_finalize','grainline_case_staff_resolution_recovery_finalize') THEN
       -- This message goes to both participants. Approval alone cannot prove settlement.

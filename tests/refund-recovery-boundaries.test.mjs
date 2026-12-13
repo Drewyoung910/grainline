@@ -202,11 +202,14 @@ for (const source of ["SELLER", "CASE"]) {
 }
 
 for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
-  for (const mode of ["record", "retry", "release", "wait", "missing evidence", "late notice"]) {
+  for (const mode of ["record", "retry", "release", "wait", "missing evidence", "late notice",
+    "overlap", "lost decision response", "replay", "failed retry", "release race", "inspection offline", "contradictory inspection", "refresh failed", "invalid evidence"]) {
     it(`${source} admin ${mode} uses only its authorized provider operation`, async () => {
       const { claim, refund, scan } = fixture(source);
-      const inspection = await scan([{ data: mode === "record" || mode === "missing evidence" ? [refund] : [], has_more: false }]);
-      if (mode === "retry" || mode === "late notice") inspection.inspectedAtSeconds = clock + 60;
+      const inspection = await scan([{ data: ["record", "invalid evidence", "missing evidence"].includes(mode) ? [refund] : [], has_more: false }]);
+      if (["retry", "late notice", "replay", "overlap", "failed retry", "lost decision response"].includes(mode)) {
+        inspection.inspectedAtSeconds = clock + 60;
+      }
       if (mode === "wait") inspection.inspectedAtSeconds = clock + 24 * 3600;
       if (mode === "missing evidence") inspection.providerResult = null;
       const calls = [];
@@ -233,11 +236,13 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
         "@/lib/stripe": { stripe: { refunds: {
           list: async () => {
             calls.push("second scan");
+            if (mode === "failed retry") throw new Error("response lost after authorization");
             return { data: [], has_more: false };
           },
         } } },
       });
       const action = loadWithStubs("src/app/admin/orders/[id]/refundReconciliationActions.ts", {
+        "next/cache": { revalidatePath: () => { if (mode === "refresh failed") throw new Error("cache offline"); } },
         "@clerk/nextjs/server": { auth: async () => ({ userId: "staff", sessionId: "session" }) },
         "next/headers": { cookies: async () => ({ get: () => ({ value: "pin" }) }) },
         "@/lib/adminPin": { verifyAdminPinCookieValue: () => true },
@@ -249,20 +254,34 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
           ...decisions,
           prepareOrderRefundReconciliation: () => claim,
           reconcileOrderRefundClaim: input => {
-            if (mode === "late notice") {
+            if (mode === "lost decision response") throw new Error("decision response lost");
+            if (["late notice", "overlap", "release race"].includes(mode)) {
               throw Object.assign(new Error("local evidence"), { name: "PrismaClientKnownRequestError",
-                clientVersion: "fixture", code: "P2010", meta: { code: "G1301" } });
+                clientVersion: "fixture", code: "P2010", meta: { code: ({ "late notice": "G1301", overlap: "G1302", "release race": "40001" })[mode] } });
             }
             calls.push(input.action);
-            return { reconciliationId: "reconciliation" };
+            return { reconciliationId: "reconciliation", action: mode === "replay" ? "replay" : ({
+              CONFIRMED_PROVIDER_EFFECT: "provider_effect_authorized", RETRY_EXISTING_SCOPE: "retry_authorized",
+              CONFIRMED_NO_PROVIDER_EFFECT: "released_no_provider_effect",
+            })[input.action] };
           },
           markOrderRefundClaimAmbiguous: () => calls.push("held"),
         },
         "@/lib/orderRefundProviderReconciliation": {
-          inspectOrderRefundProviderEffect: () => inspection,
+          isOrderRefundProviderReconciliationRequiredError: replay.isOrderRefundProviderReconciliationRequiredError,
+          inspectOrderRefundProviderEffect: () => {
+            if (mode === "inspection offline") throw new Error("connection interrupted");
+            if (mode === "contradictory inspection") {
+              throw new replay.OrderRefundProviderReconciliationRequiredError("multiple refunds");
+            }
+            return inspection;
+          },
           resolveOrderRefundProviderOutcome: replay.resolveOrderRefundProviderOutcome,
         },
-        "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: value => value },
+        "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: value => {
+          if (mode === "invalid evidence") throw new TypeError("Malformed provider evidence");
+          return value;
+        } },
         "@/lib/orderRefundFinalization": {
           finalizeSellerOrderRefund: finalize,
           finalizeBlockedCheckoutOrderRefund: finalize,
@@ -278,10 +297,42 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
         release: ["CONFIRMED_NO_PROVIDER_EFFECT"],
         wait: [],
         "missing evidence": ["held"],
+        "invalid evidence": ["held"],
         "late notice": [],
+        "inspection offline": [],
+        "contradictory inspection": ["held"],
+        overlap: [],
+        "lost decision response": [],
+        "release race": [],
+        "refresh failed": ["CONFIRMED_NO_PROVIDER_EFFECT"],
+        replay: ["RETRY_EXISTING_SCOPE"],
+        "failed retry": ["RETRY_EXISTING_SCOPE", "second scan", "held"],
       }[mode]);
-      assert.equal(result.ok, ["record", "retry", "release"].includes(mode));
+      assert.equal(result.ok, ["record", "retry", "release", "refresh failed"].includes(mode));
+      if (mode === "inspection offline") assert.match(result.error, /inspect/i);
       if (mode === "late notice") assert.match(result.error, /Payment evidence changed/);
+      if (["overlap", "replay", "lost decision response", "release race"].includes(mode)) {
+        assert.match(result.error, /refresh/i);
+      }
     });
   }
 }
+
+it("binds a staff decision to the exact order and a scalar result before retry", async () => {
+  const { reconcileOrderRefundClaim } = loadWithStubs("src/lib/orderRefundReconciliationAuthority.ts", {
+    "@/lib/orderRefundReconciliationState": decisions,
+  });
+  const { claim } = fixture("SELLER");
+  const input = {
+    actorUserId: "admin", claim: { ...claim, orderId: "order" },
+    action: "RETRY_EXISTING_SCOPE", reason: "Inspect the original payment.",
+    inspection: { disposition: "ABSENT", inspectedAtSeconds: clock + 1, providerEvidenceSha256: "a".repeat(64) },
+  };
+  const run = changes => reconcileOrderRefundClaim(input, { $queryRaw: async () => [{ result: {
+    reconciliationId: "decision", orderId: "order", claimId: claim.claimId, claimGeneration: 1,
+    status: input.action, action: "retry_authorized", ...changes,
+  } }] });
+  assert.equal((await run({})).action, "retry_authorized");
+  await assert.rejects(run({ action: ["retry_authorized"] }), /action drifted/);
+  await assert.rejects(run({ orderId: "another" }), /Order identity/);
+});

@@ -7,6 +7,7 @@ import * as amounts from "../../src/lib/checkoutAmounts.ts";
 import * as decisions from "../../src/lib/orderRefundReconciliationState.ts";
 import * as crypto from "node:crypto";
 import * as scan from "../../src/lib/refundProviderScan.ts";
+import { inspectOrderRefundProviderEffect } from "../../src/lib/orderRefundProviderReconciliation.ts";
 import * as providerErrors from "../../src/lib/stripeRefundProviderErrors.ts";
 import * as marketplace from "../../src/lib/marketplaceRefunds.ts";
 import { randomUUID } from "node:crypto";
@@ -386,8 +387,6 @@ async function proveMatchDecision(staff, staffClient) {
   await assert.rejects(staff.query("SELECT public.grainline_refund_match_version('admin','matched')"), /permission denied/);
   await assert.rejects(staff.query("SELECT public.grainline_refund_warning('','')"), /permission denied/);
   await assert.rejects(submit(version, "buyer"), e => e.code === "42501");
-  await owner.query(`INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
-    VALUES ('second','second','second@example.test','Second','ADMIN',false,now(),now())`);
   assert.equal(await submit(version, "second"), "stale");
   for (const target of ["later","partial","preservefull","normal","missing","preservedispute"]) {
     assert.equal((await snapshot(target))?.matchVersion ?? null, null);
@@ -513,7 +512,124 @@ async function proveMatchDecision(staff, staffClient) {
   console.log("Two-admin match, independent dismissal, audit failure, label race, stale and repeated decisions and fulfillment passed");
 }
 
-async function proveClaimRecovery() {
+// Prove the second request actually waited for the first transaction, without
+// relying on launch order or sleeps for correctness. Both callers use runtime.
+async function raceDecisions(first, second) {
+  const { winner, pending } = await app.$transaction(async tx => {
+    const [{ pid }] = await tx.$queryRaw`SELECT pg_backend_pid() AS pid`;
+    const winner = await first(tx);
+    const pending = app.$transaction(second).then(result => ({ result }), error => ({ error }));
+    for (let i = 0; i < 150; i++) {
+      const waiting = await owner.query(`SELECT FROM pg_stat_activity
+        WHERE usename=$1 AND $2::int=ANY(pg_blocking_pids(pid))`, [runtime.username,pid]);
+      if (waiting.rowCount === 1) return { winner, pending };
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail("second runtime did not wait on the first");
+  });
+  return { winner, ...await pending };
+}
+
+async function proveConcurrentReconciliation(fixed) {
+  const modules = { "@/lib/db": { prisma: app }, "@/lib/orderRefundReconciliationState": decisions };
+  const recovery = loadWithStubs("src/lib/orderRefundReconciliationAuthority.ts", modules);
+  const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", { ...modules, "@prisma/client": { Prisma } });
+  for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
+    for (const mode of fixed ? ["ambiguous", "stalled", "release"] : ["ambiguous"]) {
+      const id = (fixed ? "after" : "before") + source.toLowerCase().replace("_", "") + mode;
+      await order(id);
+      await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id WHERE id=$1`, [id]);
+      let claim;
+      if (source === "SELLER") {
+        claim = await claims.claimSellerOrderRefund({ actorUserId: "maker", orderId: id,
+          currency: "usd", amountCents: 12999, intent: "START" });
+      } else {
+        await owner.query(`UPDATE public."Order" SET "blockedCheckoutRefundRequiredAt"=now() WHERE id=$1`, [id]);
+        const lease = stripeWebhookEventReservationFromRows(await app.$queryRaw`
+          SELECT * FROM public.grainline_stripe_webhook_begin(${"evt_" + id},'checkout.session.completed',${"cs_" + id})`);
+        claim = await claims.claimBlockedCheckoutOrderRefund({ eventId: "evt_" + id,
+          eventClaimGeneration: lease.claimGeneration, sessionId: "cs_" + id, orderId: id, expectedAmountCents: 12999 });
+        const [{ result }] = await app.$queryRaw`SELECT public.grainline_stripe_webhook_fail(
+          ${claim.sourceId}, ${claim.sourceGeneration}, 'Refund needs review') AS result`;
+        assert.equal(result, "failed");
+      }
+      if (mode === "ambiguous") {
+        await recovery.markOrderRefundClaimAmbiguous({ claim, reason: source + "_PROVIDER_AMBIGUOUS" });
+      } else {
+        // An initial provider attempt is still in progress. Even with no
+        // previous admin audit, staff cannot authorize a second request.
+        const live = await recovery.prepareOrderRefundReconciliation({ actorUserId: "admin", orderId: id });
+        await assert.rejects(recovery.reconcileOrderRefundClaim({
+          actorUserId: "admin", claim: live, action: "RETRY_EXISTING_SCOPE",
+          reason: "Inspect the still-active attempt.",
+          inspection: await inspectOrderRefundProviderEffect(live, {
+            client: { list: async () => ({ data: [], has_more: false }) },
+            providerAuthorizedAtSeconds: live.providerAuthorizedAtSeconds,
+          }),
+        }), err => sqlErrors.getPrismaRawSqlState(err) === "G1302");
+        await owner.query(`UPDATE public."Order" SET "sellerRefundLockedAt"=now()-interval '16 minutes',
+          "refundClaimProviderAuthorizedAt"=now()-$2::interval WHERE id=$1`, [id, mode === "release" ? "26 hours" : "17 minutes"]);
+      }
+      const request = async (actorUserId, seconds) => {
+        const prepared = await recovery.prepareOrderRefundReconciliation({ actorUserId, orderId: id });
+        assert.equal(prepared.claimId, claim.claimId);
+        const inspection = await inspectOrderRefundProviderEffect(prepared, {
+          client: { list: async () => ({ data: [], has_more: false }) },
+          now: new Date(seconds * 1000), providerAuthorizedAtSeconds: prepared.providerAuthorizedAtSeconds,
+        });
+        return tx => recovery.reconcileOrderRefundClaim({
+          actorUserId, claim: prepared, action: mode === "release" ? "CONFIRMED_NO_PROVIDER_EFFECT" : "RETRY_EXISTING_SCOPE", inspection,
+          reason: "Check provider on the original scope.",
+        }, tx);
+      };
+      const seconds = Math.floor(Date.now()/1000);
+      const first = await request("admin", seconds);
+      const second = await request("second", seconds + 1);
+      const { winner, result, error } = await raceDecisions(first, second);
+      assert.equal(winner.action, mode === "release" ? "released_no_provider_effect" : "retry_authorized");
+      const records = async () => (await owner.query(`SELECT r.id, r."actorUserId", a."adminId"
+        FROM public."OrderRefundReconciliation" r JOIN public."AdminAuditLog" a ON a.id=r."auditLogId"
+        WHERE r."claimId"=$1 AND a."targetId"=$1`, [claim.claimId])).rows;
+      console.log(fixed ? "Protected" : "Predecessor", source, mode, "concurrent decisions", (await records()).length);
+      if (!fixed) {
+        if (error) throw error;
+        assert.equal(result.action, "retry_authorized");
+        assert.equal((await records()).length, 2);
+        continue;
+      }
+      assert.equal(sqlErrors.getPrismaRawSqlState(error), mode === "release" ? "40001" : "G1302");
+      assert.deepEqual(await records(), [{ id: winner.reconciliationId, actorUserId: "admin", adminId: "admin" }]);
+      assert.deepEqual(await first(app), { ...winner, action: "replay" });
+      const prepare = () => recovery.prepareOrderRefundReconciliation({ actorUserId: "second", orderId: id });
+      assert.equal((await owner.query(`SELECT FROM public."OrderPaymentEvent" WHERE "orderId"=$1`, [id])).rowCount, 0);
+      if (mode === "release") {
+        assert.equal(await prepare(), null);
+        continue;
+      }
+      const active = await prepare();
+      assert.equal(active.state, "RETRY_PENDING");
+      assert.equal(active.idempotencyScope, claim.idempotencyScope);
+      // The replay was read-only. Even a lost response and an ambiguous marker
+      // must not clear the interval for a new retry under a different actor.
+      await recovery.markOrderRefundClaimAmbiguous({ claim, reason: "ADMIN_RECONCILIATION_INTERRUPTED" });
+      await assert.rejects(second(app), err => sqlErrors.getPrismaRawSqlState(err) === "G1302");
+      assert.equal((await records()).length, 1);
+      // A new positive discovery should always supersede an empty inspection.
+      const discovery = await recovery.reconcileOrderRefundClaim({
+        actorUserId: "second", claim: active, action: "CONFIRMED_PROVIDER_EFFECT",
+        reason: "An existing refund was discovered.",
+        inspection: { disposition: "USABLE_REFUND", inspectedAtSeconds: seconds + 2,
+          providerEvidenceSha256: "c".repeat(64), providerResult: { primaryRefundId: "re_" + id } },
+      });
+      assert.equal(discovery.action, "provider_effect_authorized");
+      const [{ allowed }] = await app.$queryRaw`SELECT public.grainline_refund_create_allowed(
+        ${claim.claimId},${claim.idempotencyScope}) AS allowed`;
+      assert.equal(allowed, false);
+    }
+  }
+}
+
+async function proveClaimRecovery(duringCreate) {
   const modules = {
     "node:crypto": crypto, "@/lib/db": { prisma: app }, "@prisma/client": { Prisma },
     "@/lib/checkoutAmounts": amounts, "@/lib/orderRefundReconciliationState": decisions,
@@ -538,7 +654,7 @@ async function proveClaimRecovery() {
   };
   const requiresReview = error => sqlErrors.getPrismaRawSqlState(error) === "G1301";
   for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
-    const id = "race" + source.toLowerCase().replace("_", "");
+    const id = (duringCreate ? "inflight" : "race") + source.toLowerCase().replace("_", "");
     await order(id);
     await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id,
       "reviewNeeded"=true, "reviewNote"='Keep original evidence',
@@ -580,14 +696,20 @@ async function proveClaimRecovery() {
     const injected = { ...modules, "@/lib/stripe": { stripe: { refunds: {
       list: async () => {
         scanned++;
-        await notice();
+        if (!duringCreate) await notice();
         return { data: [], has_more: false };
       },
     } } } };
     const isCase = source === "CASE";
     const resolver = loadWithStubs(isCase ? "src/lib/caseRefundProviderReconciliation.ts"
       : "src/lib/orderRefundProviderReconciliation.ts", injected);
-    const options = { createRefund: async () => { creates++; throw new Error("synthetic create"); } };
+    const options = { createRefund: async request => {
+      assert.equal(request.idempotencyKeyBase, claim.idempotencyScope);
+      creates++;
+      // The final read already passed. A new notice cannot recall an in-flight request.
+      if (duringCreate) await notice();
+      throw new Error("synthetic create");
+    } };
     const replay = { ...claim, action: "replay" };
     const resolve = input => isCase ? resolver.resolveCaseRefundProviderOutcome("admin", input, options)
       : resolver.resolveOrderRefundProviderOutcome(input, options);
@@ -599,7 +721,7 @@ async function proveClaimRecovery() {
     creates = 0;
     const failure = await resolve(replay).catch(error => error);
     assert.equal(scanned, 1);
-    console.log(source, "synthetic creates after failure", creates, "held", required(failure));
+    console.log(source, duringCreate ? "during create" : "during scan", "additional creates", creates, "held", required(failure));
     assert.ok(required(failure));
     await assert.rejects(resolve(claim), required);
     assert.equal(creates, 0);
@@ -608,7 +730,9 @@ async function proveClaimRecovery() {
       FROM public."Order" WHERE id=$1`, [id])).rows[0];
     const evidence = (await state()).reviewNote;
     assert.match(evidence, /^Keep original evidence\nStripe refund update/);
-    const refund = { object: "refund", id: "re_found" + id, created: Math.floor(Date.now()/1000),
+    // In the in-flight variant, lookup still reports pending for the same
+    // ID that has a failed webhook. Preserve both observations under review.
+    const refund = { object: "refund", id: (duringCreate ? "re_" : "re_found") + id, created: Math.floor(Date.now()/1000),
       amount: 12999, currency: "usd", payment_intent: claim.paymentIntentId, charge: "ch_" + id,
       status: "pending", transfer_reversal: null, source_transfer_reversal: null,
       metadata: { grainline_refund_claim_id: claim.claimId, grainline_refund_claim_generation: "1",
@@ -625,9 +749,13 @@ async function proveClaimRecovery() {
       const inspection = await resolver.inspectCaseRefundProviderEffect(prepared, {
         client, providerAuthorizedAtSeconds: inspectedAtSeconds,
       });
-      const discovered = await cases.recoverCaseStaffResolutionProvider("admin", prepared, {
+      const other = await cases.loadCaseStaffResolutionProviderRecovery({ actorUserId: "second",
+        caseId: claim.caseId, resolution: claim.resolution, partialRefundAmountCents: null });
+      const authorize = (actor, snapshot) => tx => cases.recoverCaseStaffResolutionProvider(actor, snapshot, {
         ...inspection, action: "RECORD_DISCOVERED_EFFECT",
-      });
+      }, tx);
+      const { winner: discovered, error } = await raceDecisions(authorize("admin", prepared), authorize("second", other));
+      assert.equal(sqlErrors.getPrismaRawSqlState(error), "42501");
       const record = () => cases.recordCaseStaffResolutionProvider("admin", discovered, {
         ...inspection.providerResult, ...inspection.providerResult.accountingEvidence,
       });
@@ -666,7 +794,18 @@ async function proveClaimRecovery() {
       const inspection = await resolver.inspectOrderRefundProviderEffect(prepared, {
         client, providerAuthorizedAtSeconds: prepared.providerAuthorizedAtSeconds,
       });
-      const decision = await reconcile("CONFIRMED_PROVIDER_EFFECT", inspection);
+      const other = await recovery.prepareOrderRefundReconciliation({ actorUserId: "second", orderId: id });
+      const rescan = await resolver.inspectOrderRefundProviderEffect(other, {
+        client, providerAuthorizedAtSeconds: other.providerAuthorizedAtSeconds,
+        now: new Date((inspection.inspectedAtSeconds + 1) * 1000),
+      });
+      const authorize = (actorUserId, snapshot, evidence) => tx => recovery.reconcileOrderRefundClaim({
+        actorUserId, claim: snapshot, inspection: evidence, action: "CONFIRMED_PROVIDER_EFFECT",
+        reason: "Record the existing provider evidence.",
+      }, tx);
+      const { winner: decision, error } = await raceDecisions(
+        authorize("admin", prepared, inspection), authorize("second", other, rescan));
+      assert.equal(sqlErrors.getPrismaRawSqlState(error), "G1302");
       const input = { orderId: id, claim: prepared, reconciliationId: decision.reconciliationId,
         actorUserId: prepared.sourceId, evidence: recording.orderRefundProviderEvidence(inspection.providerResult) };
       if (source === "SELLER") {
@@ -685,9 +824,15 @@ async function proveClaimRecovery() {
     const entries = await owner.query(`SELECT "stripeObjectId" AS ref,status FROM public."OrderPaymentEvent"
       WHERE "orderId"=$1 AND "eventType"='REFUND'`, [id]);
     assert.deepEqual(entries.rows, [{ ref: refund.id, status: "pending" }]);
+    const outcomes = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes(
+      'buyer', ARRAY[${id}])`;
+    assert.equal(orderPaymentRefundOutcomesFromRows(outcomes).get(id)?.status, "needs_review");
+    assert.deepEqual(await app.$queryRaw`SELECT * FROM public.grainline_order_payment_seller_refund_outcomes(
+      'maker', ARRAY[${id}])`, outcomes);
     console.log(source, "existing effect recorded once, unresolved warning retained");
   }
 
+  if (duringCreate) return;
   // Run the ordinary finalizer as well, with a full note and a partial approval.
   const id = "casepartial";
   await order(id);
@@ -939,6 +1084,9 @@ try {
     assert.deepEqual(row, { session_user: runtime.username, direct: false, ledger: false });
   }
   await permissions();
+  await owner.query(`INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+    VALUES ('second','second','second@example.test','Second','ADMIN',false,now(),now())`);
+  await proveConcurrentReconciliation(false);
   await order("reviewstale");
   const staffUrl = new URL(url);
   staffUrl.username = "grainline_staff_read_runtime";
@@ -1114,7 +1262,9 @@ try {
   await owner.query("ROLLBACK");
   await proveLateUpdates(staff, staffClient);
   await proveMatchDecision(staff, staffClient);
-  await proveClaimRecovery();
+  await proveConcurrentReconciliation(true);
+  await proveClaimRecovery(false);
+  await proveClaimRecovery(true);
   await permissions();
   console.log("Matched audit and ledger, replay, timestamp ties, forward updates and separate runtime grants");
 } finally {

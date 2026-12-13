@@ -26,6 +26,7 @@ import {
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import {
   inspectOrderRefundProviderEffect,
+  isOrderRefundProviderReconciliationRequiredError,
   resolveOrderRefundProviderOutcome,
 } from "@/lib/orderRefundProviderReconciliation";
 import { orderRefundProviderEvidence } from "@/lib/orderRefundRecordAuthority";
@@ -179,6 +180,7 @@ export async function reconcileAmbiguousOrderRefund(
   let preparedClaim: Awaited<ReturnType<
     typeof prepareOrderRefundReconciliation
   >> = null;
+  let phase: "prepare" | "inspect" | "validate" | "decide" | "record" | "complete" = "prepare";
   try {
     const admin = await requirePinnedAdmin();
     const reason = sanitizeText(String(formData.get("reason") ?? ""));
@@ -206,10 +208,12 @@ export async function reconcileAmbiguousOrderRefund(
       };
     }
 
+    phase = "inspect";
     const inspection = await inspectOrderRefundProviderEffect(preparedClaim, {
       providerAuthorizedAtSeconds:
         preparedClaim.providerAuthorizedAtSeconds,
     });
+    phase = "validate";
     const decision = chooseOrderRefundReconciliationAction(
       preparedClaim,
       inspection,
@@ -233,6 +237,9 @@ export async function reconcileAmbiguousOrderRefund(
     if ((decision.action === "CONFIRMED_PROVIDER_EFFECT") !== Boolean(inspectedEvidence)) {
       throw new Error("Refund decision does not match the inspected evidence");
     }
+    // A rejected or unconfirmed decision cannot authorize changing a different
+    // worker's pending claim. Only the request that won may run the next step.
+    phase = "decide";
     const reconciled = await reconcileOrderRefundClaim({
       actorUserId: admin.id,
       claim: preparedClaim,
@@ -241,7 +248,11 @@ export async function reconcileAmbiguousOrderRefund(
       inspection,
     });
 
+    if (reconciled.action === "replay") {
+      return { ok: false, error: "This decision was already recorded. Refresh the order to check its status." };
+    }
     if (decision.action === "CONFIRMED_NO_PROVIDER_EFFECT") {
+      phase = "complete";
       revalidatePath(`/admin/orders/${orderId}`);
       revalidatePath("/admin/flagged");
       revalidatePath("/admin/orders");
@@ -252,6 +263,7 @@ export async function reconcileAmbiguousOrderRefund(
       };
     }
 
+    phase = "record";
     const evidence = decision.action === "RETRY_EXISTING_SCOPE"
       ? orderRefundProviderEvidence(await resolveOrderRefundProviderOutcome(preparedClaim))
       : inspectedEvidence;
@@ -262,6 +274,7 @@ export async function reconcileAmbiguousOrderRefund(
       reconciled.reconciliationId,
       evidence,
     );
+    phase = "complete";
     if (finalized.restoredActiveListingCount > 0) {
       revalidateListingSearchCaches();
       revalidateFeaturedMakerCaches();
@@ -299,6 +312,29 @@ export async function reconcileAmbiguousOrderRefund(
           "The checkout refund changed while reconciliation was being recorded. Refresh and run reconciliation again so the current claim is prepared before Stripe is inspected.",
       };
     }
+    if (phase === "complete") {
+      logServerError(new Error("Refund view refresh failed"), { source: "admin_refund_refresh" });
+      return { ok: true, message: "The decision was recorded. Refresh the order to see the current payment status." };
+    }
+    if (phase === "inspect" && !isOrderRefundProviderReconciliationRequiredError(error)) {
+      // A read outage does not establish a conflicting payment. A different
+      // worker may still be recording the authorized request.
+      logServerError(new Error("Refund inspection unavailable"), { source: "admin_refund_inspection" });
+      return { ok: false, error: "Could not inspect the refund. Refresh the order and check again before retrying." };
+    }
+    if (phase === "decide") {
+      if (getPrismaRawSqlState(error) === "G1302") {
+        return {
+          ok: false,
+          error: "A refund operation is already in progress or was recently authorized. Refresh the order and check again in 15 minutes if still pending.",
+        };
+      }
+      logServerError(new Error("Refund decision unconfirmed"), {
+        source: "admin_order_refund_decision_unconfirmed",
+        extra: { claimSource: preparedClaim?.source ?? null, sqlState: getPrismaRawSqlState(error) },
+      });
+      return { ok: false, error: "Could not confirm the decision. Refresh the order and check the payment timeline before retrying." };
+    }
     if (preparedClaim) {
       try {
         await markOrderRefundClaimAmbiguous({
@@ -332,7 +368,7 @@ export async function reconcileAmbiguousOrderRefund(
     return {
       ok: false,
       error:
-        "Reconciliation stopped safely. The claim remains blocked for staff review; refresh before retrying.",
+        "Reconciliation was interrupted. Refresh the order and check the payment timeline before taking further action.",
     };
   }
 }
