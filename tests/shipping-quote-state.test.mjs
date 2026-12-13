@@ -174,6 +174,20 @@ describe("shipping quote state helpers", () => {
     }]);
   });
 
+  it("keeps the cheapest eligible service even when it arrives after twelve expensive quotes", () => {
+    const rate = { currency: "USD", provider: "UPS", service: "Express", amount: "270.00" };
+    const response = [
+      ...Array.from({ length: 12 }, (_, i) => ({ ...rate, object_id: String(i) })),
+      { ...rate, object_id: "other", provider: "USPS", amount: "1.00" },
+      { ...rate, object_id: "ground", service: "Ground", amount: "122.00" },
+    ];
+    const filtered = filterShippoRatesForCheckout({ currency: "usd", preferredCarriers: ["UPS"], rates: response });
+    const shown = normalizeShippoRatesForCheckout(filtered.rates).slice(0, 12);
+    assert.equal(shown.length, 12);
+    assert.deepEqual(shown.slice(0, 3).map(r => r.objectId), ["quote-only:ground", "quote-only:0", "quote-only:1"]);
+    assert.equal(preferredAutomaticShippingRate(shown).amountCents, 12200);
+  });
+
   it("keeps usable rates when one carrier returns a malformed row", () => {
     const good = { currency: "USD", provider: "UPS", service: "Ground", amount: "8.75", object_id: "ok" };
     for (const invalid of [

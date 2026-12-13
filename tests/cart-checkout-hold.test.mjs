@@ -6,7 +6,7 @@ import ts from "typescript";
 import { mapWithConcurrency } from "../src/lib/concurrency.ts";
 import * as repairPolicy from "../src/lib/checkoutStockReservationRepairState.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
-import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
+import { cartQuantityLimit, heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
 // The cart page's checkout functions also read the route-lifetime and
 // status-check refs; give each extracted function current defaults.
@@ -28,6 +28,17 @@ const openEntry = {
   secret: "cs_1_secret_x",
   sessionId: "cs_1",
 };
+
+test("a checkout holding stock still lets a buyer go from three to two without guessing extra stock", () => {
+  for (const available of [0, 1, 2]) {
+    const limit = cartQuantityLimit(3, available, true);
+    assert.equal(limit, 3);
+    assert.equal(Math.min(3 - 1, limit), 2);
+  }
+  assert.equal(cartQuantityLimit(3, 1, false), 1);
+  assert.equal(cartQuantityLimit(3, 4, true), 4);
+  assert.equal(cartQuantityLimit(1, 105, false), 99);
+});
 
 test("an open session is a hold; a finished one is not", () => {
   assert.deepEqual(
@@ -1600,6 +1611,8 @@ test("accepting new prices ends a checkout built on the old ones, before the upd
       {
         id: "line",
         quantity: 1,
+        livePriceCents: 3250,
+        livePriceVersion: 3,
         priceChanged: true,
         variantUnavailable: false,
       },
@@ -1619,7 +1632,10 @@ test("accepting new prices ends a checkout built on the old ones, before the upd
       };
     },
     replaceWithCompletedCheckout() {},
-    fetch: async (url) => {
+    fetch: async (url, options) => {
+      assert.deepEqual(JSON.parse(options.body), {
+        cartItemId: "line", quantity: 1, acceptPrice: { cents: 3250, version: 3 },
+      });
       calls.push(["update", url]);
       return { ok: true, json: async () => ({}) };
     },

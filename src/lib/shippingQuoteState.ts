@@ -205,7 +205,9 @@ export function normalizeShippoRatesForCheckout(rates: readonly unknown[]) {
     normalized.push({ objectId, amountCents, carrier, service, estDays, label });
   }
 
-  return normalized;
+  // The route signs at most 12 options. Provider order is not a price
+  // guarantee. Rank eligible services before that cut, keeping ties stable.
+  return normalized.sort((a, b) => a.amountCents - b.amountCents);
 }
 
 export function preferredAutomaticShippingRate<

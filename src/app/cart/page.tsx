@@ -37,6 +37,7 @@ import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import {
+  cartQuantityLimit,
   heldCheckoutFromResume,
   type HeldCheckout,
 } from "@/lib/cartCheckoutHold";
@@ -1293,7 +1294,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     acceptingPricesRef.current = true;
     setAcceptingPrices(true);
     setError(null);
-    let acceptedAny = false;
+    let needsReload = false;
     try {
       // The open checkout has the old price, and it holds the stock this is judged against.
       if (heldCheckout) {
@@ -1331,12 +1332,15 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           body: JSON.stringify({
             cartItemId: item.id,
             quantity: item.quantity,
+            acceptPrice: { cents: item.livePriceCents, version: item.livePriceVersion },
           }),
         });
         const data = await res.json().catch(() => null);
-        if (!res.ok)
+        if (!res.ok) {
+          if (res.status === 409) needsReload = true;
           throw new Error(data?.error || "Failed to refresh cart prices");
-        acceptedAny = true;
+        }
+        needsReload = true;
       }
       await load();
       if (!routeActiveRef.current) return;
@@ -1352,9 +1356,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       // Each line saves on its own, so some may already be accepted: reload
       // so the cart shows which, and a retry starts from the rest. The reload
       // clears errors, so the refusal is shown again after it.
-      if (acceptedAny) {
+      if (needsReload && routeActiveRef.current) {
         await load().catch(() => {});
-        setError(message);
+        if (routeActiveRef.current) setError(message);
       }
     } finally {
       acceptingPricesRef.current = false;
@@ -1396,12 +1400,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
   // While a reload, a quantity change or a removal is in flight, quantity
   // and Remove controls wait, so two updates (and their reloads) cannot race.
-  const cartBusy =
-    loading ||
-    acceptingPrices ||
-    removingIds.size > 0 ||
-    pendingQuantities.size > 0 ||
-    stepDrafts.size > 0;
+  const holdActionBusy =
+    loading || resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
+    removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0;
+  // A processing payment can still be checked, but its cart cannot be edited.
+  const cartBusy = holdActionBusy || heldCheckout?.processing === true;
 
   const removeItem = (cartItemId: string) => {
     if (removingIds.has(cartItemId)) return;
@@ -1534,7 +1537,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     hasStockExceeded ||
     hasMixedCurrencies;
 
-  // Render seller item list (used in review and shipping steps)
+  // Quantities are edited in review, before requesting fresh shipping rates.
   const sellerSections = groups.map((g) => (
     <section key={g.sellerId}>
       <header className="flex items-center justify-between border-b border-neutral-200/70 pb-3">
@@ -1570,31 +1573,39 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
               className={`cart-row${removingIds.has(i.id) ? " cart-row-leaving" : ""}`}
               aria-busy={removingIds.has(i.id) || undefined}
             >
-              <div className="cart-row-content flex items-center gap-3 py-3">
+              <div className="cart-row-content flex gap-4 py-4">
                 {img ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={img}
                     alt=""
-                    className="h-16 w-16 rounded object-cover"
+                    className="size-20 shrink-0 rounded-xl object-cover sm:size-24"
                   />
                 ) : (
-                  <div className="h-16 w-16 rounded bg-neutral-100" />
+                  <div className="size-20 shrink-0 rounded-xl bg-neutral-100 sm:size-24" />
                 )}
 
-                <div className="min-w-0 flex-1">
-                  {listingIsActive ? (
-                    <Link
-                      href={publicListingPath(i.listing.id, i.listing.title)}
-                      className="block truncate text-sm font-medium hover:underline"
-                    >
-                      {i.listing.title}
-                    </Link>
-                  ) : (
-                    <span className="block truncate text-sm font-medium text-neutral-700">
-                      {i.listing.title}
-                    </span>
-                  )}
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex items-start justify-between gap-3">
+                    {listingIsActive ? (
+                      <Link
+                        href={publicListingPath(i.listing.id, i.listing.title)}
+                        className="line-clamp-2 min-w-0 text-sm font-medium hover:underline"
+                      >
+                        {i.listing.title}
+                      </Link>
+                    ) : (
+                      <span className="line-clamp-2 min-w-0 text-sm font-medium text-neutral-700">
+                        {i.listing.title}
+                      </span>
+                    )}
+                    <div className="shrink-0 text-sm font-medium">
+                      <RollingAmount
+                        cents={lineCents}
+                        currency={i.listing.currency}
+                      />
+                    </div>
+                  </div>
                   {(i.variantLabels ?? []).length > 0 && (
                     <p className="text-xs text-neutral-500 mt-0.5">
                       {(i.variantLabels ?? []).join(" · ")}
@@ -1639,36 +1650,43 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                       </div>
                     ))}
 
-                  <div className="mt-1 flex items-center gap-2 flex-wrap text-sm text-neutral-700">
-                    <span className="shrink-0">
-                      {formatCurrencyCents(unitPriceCents, i.listing.currency)}{" "}
-                      each
-                    </span>
-                    {i.priceChanged && !i.variantUnavailable && (
-                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs text-amber-800">
-                        Updated from{" "}
-                        {formatCurrencyCents(i.priceCents, i.listing.currency)}
+                  {(i.quantity > 1 || (i.priceChanged && !i.variantUnavailable)) && (
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-neutral-600">
+                      <span className="shrink-0">
+                        {formatCurrencyCents(unitPriceCents, i.listing.currency)}{" "}
+                        each
                       </span>
-                    )}
+                      {i.priceChanged && !i.variantUnavailable && (
+                        <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs text-amber-800">
+                          Updated from{" "}
+                          {formatCurrencyCents(i.priceCents, i.listing.currency)}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
+                  {/* Keep the quantity controls together when Remove wraps. */}
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2 text-sm text-neutral-700">
                     {(() => {
-                      const maxQty = Math.max(
-                        1,
-                        i.quantity,
-                        i.listing.maxQuantity ?? 99,
-                      );
-                      // When the listing's max is 1 (MADE_TO_ORDER or a single
-                      // remaining in-stock unit), the dropdown only has one
-                      // option which is confusing. Show a static label instead.
-                      if (maxQty === 1) {
+                      const held = heldSellerIds.has(i.listing.sellerId);
+                      const stockLimit = cartQuantityLimit(i.quantity, i.listing.maxQuantity, held);
+                      // Explain why the buyer cannot increase a single unit.
+                      // An open checkout already holds some of the stock.
+                      if (i.quantity === 1 && stockLimit === 1) {
                         return (
-                          <span className="text-xs text-neutral-500 shrink-0">
+                          <span className="min-w-0 text-xs text-neutral-500">
                             Qty {i.quantity}
                             {i.listing.listingType === "MADE_TO_ORDER"
-                              ? " · Made to order"
-                              : i.sharedStock
-                                ? ""
-                                : " · only one available"}
+                              ? " · Made to order, one at a time"
+                              : held
+                                ? heldCheckout?.processing
+                                  ? " · payment processing"
+                                  : " · cancel checkout to check stock"
+                                : i.stockExceeded
+                                  ? ""
+                                  : i.sharedStock
+                                    ? " · stock shared across options"
+                                    : " · only one available"}
                           </span>
                         );
                       }
@@ -1677,22 +1695,19 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                         (pendingQuantities.get(i.id) || i.quantity);
                       // Busy elsewhere waits; this line's own presses keep
                       // counting and collapse into one more save.
-                      const controlsWait = cartBusy && !stepDrafts.has(i.id);
+                      const controlsWait = heldCheckout?.processing === true ||
+                        (cartBusy && !stepDrafts.has(i.id));
                       const atLeast = controlsWait || shownQuantity <= 1;
                       // A line can be over stock after someone else buys. One
                       // press brings it down to what's available, because the
                       // server would refuse every quantity in between.
-                      const stockLimit = Math.max(
-                        1,
-                        i.listing.maxQuantity ?? 99,
-                      );
                       const atMost =
                         controlsWait || shownQuantity >= stockLimit;
                       return (
                         <div
                           role="group"
                           aria-label={`Quantity of ${i.listing.title}`}
-                          className="inline-flex shrink-0 items-center rounded-md border border-neutral-200 bg-white"
+                          className="inline-flex shrink-0 items-center overflow-hidden rounded-full border border-neutral-300 bg-white"
                         >
                           {/* aria-disabled rather than disabled, so a keyboard
                               user keeps focus on the button while it saves. */}
@@ -1711,15 +1726,29 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                           >
                             <span aria-hidden="true">−</span>
                           </button>
-                          <span
-                            aria-live="polite"
-                            className="min-w-7 px-1 text-center text-sm font-medium text-neutral-900"
-                          >
-                            <RollingNumber
+                          <label className="relative flex min-h-11 min-w-11 items-center justify-center gap-1 text-sm font-medium text-neutral-900 focus-within:bg-[#EFEAE0] focus-within:ring-2 focus-within:ring-inset focus-within:ring-neutral-600">
+                            <span aria-live="polite" aria-atomic="true">
+                              <RollingNumber
+                                value={shownQuantity}
+                                grouped={false}
+                              />
+                            </span>
+                            <ChevronRight aria-hidden="true" size={13} className="rotate-90" />
+                            <select
+                              aria-label={`Change quantity of ${i.listing.title}`}
                               value={shownQuantity}
-                              grouped={false}
-                            />
-                          </span>
+                              disabled={controlsWait}
+                              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                              onChange={(event) => void stepQuantity(i.id, Number(event.target.value))}
+                            >
+                              {shownQuantity > stockLimit && (
+                                <option value={shownQuantity} disabled>{shownQuantity} (in cart)</option>
+                              )}
+                              {Array.from({ length: stockLimit }, (_, index) => (
+                                <option key={index + 1} value={index + 1}>{index + 1}</option>
+                              ))}
+                            </select>
+                          </label>
                           <button
                             type="button"
                             aria-label="One more"
@@ -1738,7 +1767,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
                     <button
                       type="button"
-                      className="inline-flex min-h-11 shrink-0 items-center rounded-md px-3 text-xs font-medium text-red-700 underline underline-offset-2 hover:bg-red-50 hover:text-red-800 disabled:opacity-50"
+                      className="inline-flex min-h-11 shrink-0 items-center pl-4 text-xs font-medium text-red-700 underline underline-offset-2 hover:text-red-800 disabled:opacity-50"
                       disabled={cartBusy}
                       onClick={() => removeItem(i.id)}
                     >
@@ -1747,12 +1776,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   </div>
                 </div>
 
-                <div className="text-sm font-medium shrink-0">
-                  <RollingAmount
-                    cents={lineCents}
-                    currency={i.listing.currency}
-                  />
-                </div>
               </div>
             </li>
           );
@@ -2123,14 +2146,14 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   ? heldCheckout.processing
                     ? "Your payment is still processing. Your pieces remain held while we wait for confirmation."
                     : "Checkout cleanup needs another try before you can change this cart."
-                  : "You have a checkout in progress. Your pieces are held for you until it finishes or expires."}
+                  : "Your pieces are held for checkout. Editing the cart ends this checkout. Cancel checkout to check available stock before adding more."}
               </span>
               <div className="flex shrink-0 flex-wrap gap-2">
                 {heldCheckout.processing ? (
                   <button
                     type="button"
                     onClick={() => void continueHeldCheckout()}
-                    disabled={resumingCheckout || cancellingHeldCheckout}
+                    disabled={holdActionBusy}
                     className="btn btn-secondary btn-sm"
                   >
                     {resumingCheckout ? "Checking..." : "Check payment status"}
@@ -2139,7 +2162,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   <button
                     type="button"
                     onClick={() => void continueHeldCheckout()}
-                    disabled={resumingCheckout || cancellingHeldCheckout}
+                    disabled={holdActionBusy}
                     className="btn btn-primary btn-sm"
                   >
                     Continue to payment
@@ -2149,7 +2172,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   <button
                     type="button"
                     onClick={() => void cancelHeldCheckout()}
-                    disabled={resumingCheckout || cancellingHeldCheckout}
+                    disabled={holdActionBusy}
                     className="btn btn-secondary btn-sm"
                   >
                     {cancellingHeldCheckout
@@ -2300,9 +2323,17 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           <div className="flex flex-col lg:flex-row gap-8">
             {/* Shipping rate selectors */}
             <div className="flex-1 space-y-6">
-              <h2 className="font-display text-xl text-neutral-900">
-                Choose shipping
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-x-3">
+                <h2 className="font-display text-xl text-neutral-900">Choose shipping</h2>
+                <button
+                  type="button"
+                  disabled={creatingSession}
+                  className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4 disabled:opacity-50"
+                  onClick={() => revisitStep("review")}
+                >
+                  Edit cart quantities
+                </button>
+              </div>
               {groups.map((g) => (
                 <ShippingRateSelector
                   key={g.sellerId}

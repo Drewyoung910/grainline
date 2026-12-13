@@ -40,3 +40,11 @@ export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
     ...(processing.length > 0 ? { cleanupOnly: true, processing: true } : {}),
   });
 }
+
+// A shop's available stock excludes units held by this checkout. We know
+// the cart quantity, not the reserved quantity per line. Allow a one-unit
+// decrease without promising any additional units. The server checks the
+// actual stock after releasing the hold.
+export function cartQuantityLimit(quantity: number, available: number | undefined, held: boolean) {
+  return Math.min(99, Math.max(1, available ?? 99, held ? quantity : 0));
+}

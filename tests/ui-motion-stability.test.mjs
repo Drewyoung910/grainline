@@ -56,7 +56,7 @@ describe("motion stability guardrails", () => {
     );
     assert.match(
       cart,
-      /className="cart-row-content flex items-center gap-3 py-3"/,
+      /className="cart-row-content flex gap-4 py-4"/,
     );
     assert.match(css, /\.cart-row\s*\{[\s\S]*grid-template-rows: 1fr/);
     assert.match(css, /\.cart-row-leaving\s*\{[\s\S]*grid-template-rows: 0fr/);
