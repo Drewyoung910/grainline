@@ -530,10 +530,37 @@ async function raceDecisions(first, second) {
   return { winner, ...await pending };
 }
 
+// Insert historical, immutable evidence once, without changing any existing
+// audit row or replacing the clock used by the actual recovery functions.
+async function priorRetry(id) {
+  const prior = "order-refund-reconcile:" + randomUUID();
+  await owner.query(`WITH audit AS (
+    INSERT INTO public."AdminAuditLog" (id,"adminId",action,"targetType","targetId",reason,metadata,undone,"createdAt")
+    SELECT $2,'second','RETRY_EXISTING_SCOPE','ORDER_REFUND_CLAIM',"refundClaimId",
+      'Check original payment.', '{}', false,"sellerRefundLockedAt" FROM public."Order" WHERE id=$1
+    RETURNING id
+  )
+  INSERT INTO public."OrderRefundReconciliation" (id,"orderId","claimId","claimGeneration","claimSource",
+    "claimSourceId","claimSourceGeneration","idempotencyScope",action,"actorUserId","providerInspectedAt",
+    "providerDisposition","providerEvidenceSha256",reason,"auditLogId","createdAt")
+  SELECT $3,o.id,o."refundClaimId",o."refundClaimGeneration",o."refundClaimSource",
+    o."refundClaimSourceId",o."refundClaimSourceGeneration",o."refundClaimIdempotencyScope",
+    'RETRY_EXISTING_SCOPE','second',o."sellerRefundLockedAt",'ABSENT',repeat('d',64),'Check original payment.',
+    audit.id,o."sellerRefundLockedAt" FROM public."Order" o CROSS JOIN audit WHERE o.id=$1`,
+  [id, "order-refund-reconcile-audit:" + randomUUID(), prior]);
+  return prior;
+}
+
 async function proveConcurrentReconciliation(fixed) {
-  const modules = { "@/lib/db": { prisma: app }, "@/lib/orderRefundReconciliationState": decisions };
+  const modules = {
+    "@/lib/db": { prisma: app }, "@/lib/orderRefundReconciliationState": decisions,
+    "@/lib/prismaRawSqlError": sqlErrors, "@/lib/checkoutAmounts": amounts, "@prisma/client": { Prisma },
+    "node:crypto": crypto, "./refundProviderScan.ts": scan, "./marketplaceRefunds.ts": marketplace,
+    "./stripeRefundProviderErrors.ts": providerErrors,
+  };
   const recovery = loadWithStubs("src/lib/orderRefundReconciliationAuthority.ts", modules);
-  const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", { ...modules, "@prisma/client": { Prisma } });
+  const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", modules);
+  const recording = loadWithStubs("src/lib/orderRefundRecordAuthority.ts", modules);
   for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
     for (const mode of fixed ? ["ambiguous", "stalled", "release"] : ["ambiguous"]) {
       const id = (fixed ? "after" : "before") + source.toLowerCase().replace("_", "") + mode;
@@ -570,6 +597,22 @@ async function proveConcurrentReconciliation(fixed) {
         await owner.query(`UPDATE public."Order" SET "sellerRefundLockedAt"=now()-interval '16 minutes',
           "refundClaimProviderAuthorizedAt"=now()-$2::interval WHERE id=$1`, [id, mode === "release" ? "26 hours" : "17 minutes"]);
       }
+      const prior = mode === "stalled" ? await priorRetry(id) : null;
+      const creates = [];
+      const resolver = loadWithStubs("src/lib/orderRefundProviderReconciliation.ts", {
+        ...modules,
+        "@/lib/stripe": { stripe: { refunds: { list: async () => ({ data: [], has_more: false }) } } },
+      });
+      const retry = reconciliationId => resolver.resolveOrderRefundProviderOutcome({ ...claim, action: "replay" }, {
+        reconciliationId,
+        createRefund: async request => {
+          assert.equal(request.idempotencyKeyBase, claim.idempotencyScope);
+          creates.push(reconciliationId);
+          throw new Error("synthetic create");
+        },
+      });
+      const denied = resolver.isOrderRefundProviderReconciliationRequiredError;
+      if (prior) await assert.rejects(retry(prior), denied);
       const request = async (actorUserId, seconds) => {
         const prepared = await recovery.prepareOrderRefundReconciliation({ actorUserId, orderId: id });
         assert.equal(prepared.claimId, claim.claimId);
@@ -589,12 +632,15 @@ async function proveConcurrentReconciliation(fixed) {
       assert.equal(winner.action, mode === "release" ? "released_no_provider_effect" : "retry_authorized");
       const records = async () => (await owner.query(`SELECT r.id, r."actorUserId", a."adminId"
         FROM public."OrderRefundReconciliation" r JOIN public."AdminAuditLog" a ON a.id=r."auditLogId"
-        WHERE r."claimId"=$1 AND a."targetId"=$1`, [claim.claimId])).rows;
+        WHERE r."claimId"=$1 AND a."targetId"=$1 AND r.id IS DISTINCT FROM $2::text`, [claim.claimId, prior])).rows;
       console.log(fixed ? "Protected" : "Predecessor", source, mode, "concurrent decisions", (await records()).length);
       if (!fixed) {
         if (error) throw error;
         assert.equal(result.action, "retry_authorized");
         assert.equal((await records()).length, 2);
+        await recovery.markOrderRefundClaimAmbiguous({ claim, reason: "ADMIN_RECONCILIATION_INTERRUPTED" });
+        const overwritten = await recovery.prepareOrderRefundReconciliation({ actorUserId: "admin", orderId: id });
+        assert.equal(overwritten.state, "RECONCILIATION_REQUIRED");
         continue;
       }
       assert.equal(sqlErrors.getPrismaRawSqlState(error), mode === "release" ? "40001" : "G1302");
@@ -609,22 +655,77 @@ async function proveConcurrentReconciliation(fixed) {
       const active = await prepare();
       assert.equal(active.state, "RETRY_PENDING");
       assert.equal(active.idempotencyScope, claim.idempotencyScope);
-      // The replay was read-only. Even a lost response and an ambiguous marker
-      // must not clear the interval for a new retry under a different actor.
-      await recovery.markOrderRefundClaimAmbiguous({ claim, reason: "ADMIN_RECONCILIATION_INTERRUPTED" });
+      // A delayed retry and the original seller/webhook cannot use the new
+      // decision, even though all attempts share a provider idempotency key.
+      await assert.rejects(retry(prior ?? "order-refund-reconcile:" + randomUUID()), denied);
+      await assert.rejects(retry(undefined), denied);
+      for (const reason of ["ADMIN_RECONCILIATION_INTERRUPTED", source + "_PROVIDER_AMBIGUOUS"]) {
+        // The previous app executes the same three-argument SQL after a rejected decision.
+        await assert.rejects(app.$queryRaw`SELECT public.grainline_order_refund_claim_mark_ambiguous(
+          ${claim.claimId},${claim.claimGeneration},${reason})`,
+          err => sqlErrors.getPrismaRawSqlState(err) === "G1302");
+        assert.deepEqual(await recovery.markOrderRefundClaimAmbiguous({ claim, reason }), { action: "under_review" });
+      }
+      assert.equal((await prepare()).state, "RETRY_PENDING");
+      await owner.query(`UPDATE public."User" SET banned=true WHERE id='admin'`);
+      await assert.rejects(retry(winner.reconciliationId), denied);
+      await owner.query(`UPDATE public."User" SET banned=false WHERE id='admin'`);
+      await assert.rejects(retry(winner.reconciliationId), /synthetic create/);
+      assert.deepEqual(creates, [winner.reconciliationId]);
       await assert.rejects(second(app), err => sqlErrors.getPrismaRawSqlState(err) === "G1302");
       assert.equal((await records()).length, 1);
-      // A new positive discovery should always supersede an empty inspection.
+      if (source === "BLOCKED_CHECKOUT" && prior) {
+        // A new delivery can reclaim the event before it resumes the order.
+        const next = stripeWebhookEventReservationFromRows(await app.$queryRaw`
+          SELECT * FROM public.grainline_stripe_webhook_begin(${claim.sourceId},'checkout.session.completed',${"cs_" + id})`);
+        assert.ok(next.claimGeneration > claim.sourceGeneration);
+        await assert.rejects(retry(winner.reconciliationId), denied);
+        claim = await claims.claimBlockedCheckoutOrderRefund({ eventId: claim.sourceId,
+          eventClaimGeneration: next.claimGeneration, sessionId: "cs_" + id, orderId: id, expectedAmountCents: 12999 });
+        assert.equal(claim.action, "replay");
+        await assert.rejects(retry(winner.reconciliationId), denied);
+        await assert.rejects(retry(undefined), denied);
+        const [{ result: failed }] = await app.$queryRaw`SELECT public.grainline_stripe_webhook_fail(
+          ${claim.sourceId}, ${claim.sourceGeneration}, 'Refund needs review') AS result`;
+        assert.equal(failed, "failed");
+      }
+      // A fresh inspection can still record the original payment after a
+      // lost response, including when a new webhook delivery changed leases.
+      const current = await prepare();
+      assert.equal(current.sourceGeneration, claim.sourceGeneration);
+      const refund = { object: "refund", id: "re_" + id, created: seconds + 1,
+        amount: 12999, currency: "usd", payment_intent: current.paymentIntentId, charge: "ch_" + id,
+        status: "pending", transfer_reversal: null, source_transfer_reversal: null,
+        metadata: { grainline_refund_claim_id: claim.claimId, grainline_refund_claim_generation: String(claim.claimGeneration),
+          grainline_refund_claim_source: source, grainline_refund_idempotency_scope: claim.idempotencyScope,
+          grainline_refund_component: "platform" } };
+      const inspection = await inspectOrderRefundProviderEffect(current, {
+        client: { list: async () => ({ data: [refund], has_more: false }), retrieve: async () => refund },
+        providerAuthorizedAtSeconds: current.providerAuthorizedAtSeconds, now: new Date((seconds + 2) * 1000),
+      });
       const discovery = await recovery.reconcileOrderRefundClaim({
-        actorUserId: "second", claim: active, action: "CONFIRMED_PROVIDER_EFFECT",
-        reason: "An existing refund was discovered.",
-        inspection: { disposition: "USABLE_REFUND", inspectedAtSeconds: seconds + 2,
-          providerEvidenceSha256: "c".repeat(64), providerResult: { primaryRefundId: "re_" + id } },
+        actorUserId: "second", claim: current, action: "CONFIRMED_PROVIDER_EFFECT",
+        reason: "An existing refund was discovered.", inspection,
       });
       assert.equal(discovery.action, "provider_effect_authorized");
+      await assert.rejects(retry(winner.reconciliationId), denied);
+      await assert.rejects(retry(discovery.reconciliationId), denied);
+      assert.deepEqual(creates, [winner.reconciliationId]);
       const [{ allowed }] = await app.$queryRaw`SELECT public.grainline_refund_create_allowed(
         ${claim.claimId},${claim.idempotencyScope}) AS allowed`;
       assert.equal(allowed, false);
+      const input = { orderId: id, claim: current, reconciliationId: discovery.reconciliationId,
+        actorUserId: current.sourceId, evidence: recording.orderRefundProviderEvidence(inspection.providerResult) };
+      const record = () => source === "SELLER" ? recording.recordSellerOrderRefund(input)
+        : recording.recordReconciledBlockedCheckoutOrderRefund(input);
+      assert.equal((await record()).action, "recorded");
+      assert.equal((await record()).action, "replay");
+      assert.equal(await recovery.orderRefundReconciliationCommitted({
+        orderId: id, claimId: claim.claimId, claimGeneration: claim.claimGeneration,
+      }), true);
+      const entries = await owner.query(`SELECT "stripeObjectId" AS ref,status FROM public."OrderPaymentEvent"
+        WHERE "orderId"=$1 AND "eventType"='REFUND'`, [id]);
+      assert.deepEqual(entries.rows, [{ ref: refund.id, status: "pending" }]);
     }
   }
 }

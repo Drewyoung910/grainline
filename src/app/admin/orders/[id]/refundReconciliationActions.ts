@@ -265,7 +265,9 @@ export async function reconcileAmbiguousOrderRefund(
 
     phase = "record";
     const evidence = decision.action === "RETRY_EXISTING_SCOPE"
-      ? orderRefundProviderEvidence(await resolveOrderRefundProviderOutcome(preparedClaim))
+      ? orderRefundProviderEvidence(await resolveOrderRefundProviderOutcome(preparedClaim, {
+          reconciliationId: reconciled.reconciliationId,
+        }))
       : inspectedEvidence;
     if (!evidence) throw new Error("Missing inspected refund");
     const finalized = await finalizePreparedRefund(
@@ -336,29 +338,44 @@ export async function reconcileAmbiguousOrderRefund(
       return { ok: false, error: "Could not confirm the decision. Refresh the order and check the payment timeline before retrying." };
     }
     if (preparedClaim) {
+      // An authorized decision already put this order under review. Its
+      // response may arrive after another decision or even after commit.
+      // Never clear a pending lock on the strength of a lost response.
+      if (phase !== "record") {
+        try {
+          await markOrderRefundClaimAmbiguous({
+            claim: preparedClaim,
+            reason: "ADMIN_RECONCILIATION_INTERRUPTED",
+          });
+        } catch (markError) {
+          logServerError(markError, {
+            source: "admin_order_refund_reconciliation_ambiguous_record",
+            extra: { orderId, claimSource: preparedClaim.source },
+          });
+        }
+      }
+      let completed = false;
       try {
-        await markOrderRefundClaimAmbiguous({
-          claim: preparedClaim,
-          reason: "ADMIN_RECONCILIATION_INTERRUPTED",
-        });
-      } catch (markError) {
-        const completed = await orderRefundReconciliationCommitted({
+        completed = await orderRefundReconciliationCommitted({
           orderId,
           claimId: preparedClaim.claimId,
           claimGeneration: preparedClaim.claimGeneration,
         });
-        if (completed) {
-          revalidatePath(`/admin/orders/${orderId}`);
-          return {
-            ok: true,
-            message:
-              "The refund record committed. Any pending notification or email remains in its durable delivery queue.",
-          };
-        }
-        logServerError(markError, {
-          source: "admin_order_refund_reconciliation_ambiguous_record",
-          extra: { orderId, claimSource: preparedClaim.source },
+      } catch {
+        logServerError(new Error("Refund commit check unavailable"), {
+          source: "admin_order_refund_commit_check",
         });
+      }
+      if (completed) {
+        try {
+          revalidatePath(`/admin/orders/${orderId}`);
+        } catch {
+          logServerError(new Error("Refund view refresh failed"), { source: "admin_refund_refresh" });
+        }
+        return {
+          ok: true,
+          message: "The refund record committed. Refresh the order to see its current payment status.",
+        };
       }
     }
     logServerError(error, {

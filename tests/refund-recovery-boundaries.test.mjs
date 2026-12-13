@@ -203,11 +203,12 @@ for (const source of ["SELLER", "CASE"]) {
 
 for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
   for (const mode of ["record", "retry", "release", "wait", "missing evidence", "late notice",
-    "overlap", "lost decision response", "replay", "failed retry", "release race", "inspection offline", "contradictory inspection", "refresh failed", "invalid evidence"]) {
+    "overlap", "lost decision response", "replay", "failed retry", "superseded", "commit proof offline", "commit confirmed",
+    "release race", "inspection offline", "contradictory inspection", "refresh failed", "invalid evidence"]) {
     it(`${source} admin ${mode} uses only its authorized provider operation`, async () => {
       const { claim, refund, scan } = fixture(source);
       const inspection = await scan([{ data: ["record", "invalid evidence", "missing evidence"].includes(mode) ? [refund] : [], has_more: false }]);
-      if (["retry", "late notice", "replay", "overlap", "failed retry", "lost decision response"].includes(mode)) {
+      if (["retry", "late notice", "replay", "overlap", "failed retry", "superseded", "commit proof offline", "commit confirmed", "lost decision response"].includes(mode)) {
         inspection.inspectedAtSeconds = clock + 60;
       }
       if (mode === "wait") inspection.inspectedAtSeconds = clock + 24 * 3600;
@@ -215,6 +216,7 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
       const calls = [];
       const finalize = async input => {
         calls.push(input.evidence.primaryRefundId);
+        if (mode === "commit confirmed") throw new Error("finalization reply lost");
         return { restoredActiveListingCount: 0 };
       };
       // Run the retry logic against a second, empty page. Even a still-valid
@@ -232,17 +234,28 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
             },
           ),
         },
-        "@/lib/db": { prisma: clockClient },
+        "@/lib/db": { prisma: {
+          $queryRaw: async (_sql, creating, claimId, scope, decision) => {
+            if (creating) {
+              calls.push([claimId, scope, decision]);
+              if (mode === "superseded") return [{ provider_authorized_at: new Date(), creation_allowed: false }];
+            }
+            return clockClient.$queryRaw();
+          },
+        } },
         "@/lib/stripe": { stripe: { refunds: {
           list: async () => {
             calls.push("second scan");
-            if (mode === "failed retry") throw new Error("response lost after authorization");
+            if (["failed retry", "commit proof offline"].includes(mode)) throw new Error("response lost after authorization");
             return { data: [], has_more: false };
           },
         } } },
       });
       const action = loadWithStubs("src/app/admin/orders/[id]/refundReconciliationActions.ts", {
-        "next/cache": { revalidatePath: () => { if (mode === "refresh failed") throw new Error("cache offline"); } },
+        "next/cache": { revalidatePath: () => {
+          if (mode === "commit confirmed") calls.push("refresh after commit");
+          if (mode === "refresh failed" || mode === "commit confirmed") throw new Error("cache offline");
+        } },
         "@clerk/nextjs/server": { auth: async () => ({ userId: "staff", sessionId: "session" }) },
         "next/headers": { cookies: async () => ({ get: () => ({ value: "pin" }) }) },
         "@/lib/adminPin": { verifyAdminPinCookieValue: () => true },
@@ -266,6 +279,11 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
             })[input.action] };
           },
           markOrderRefundClaimAmbiguous: () => calls.push("held"),
+          orderRefundReconciliationCommitted: () => {
+            calls.push("check commitment");
+            if (mode === "commit proof offline") throw new Error("read unavailable");
+            return mode === "commit confirmed";
+          },
         },
         "@/lib/orderRefundProviderReconciliation": {
           isOrderRefundProviderReconciliationRequiredError: replay.isOrderRefundProviderReconciliationRequiredError,
@@ -293,22 +311,26 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
       const result = await action.reconcileAmbiguousOrderRefund("order", null, data);
       assert.deepEqual(calls, {
         record: ["CONFIRMED_PROVIDER_EFFECT", "re_good"],
-        retry: ["RETRY_EXISTING_SCOPE", "second scan", claim.idempotencyScope + ":full", "re_second"],
+        retry: ["RETRY_EXISTING_SCOPE", "second scan", [claim.claimId, claim.idempotencyScope, "reconciliation"], claim.idempotencyScope + ":full", "re_second"],
         release: ["CONFIRMED_NO_PROVIDER_EFFECT"],
         wait: [],
-        "missing evidence": ["held"],
-        "invalid evidence": ["held"],
+        "missing evidence": ["held", "check commitment"],
+        "invalid evidence": ["held", "check commitment"],
         "late notice": [],
         "inspection offline": [],
-        "contradictory inspection": ["held"],
+        "contradictory inspection": ["held", "check commitment"],
         overlap: [],
         "lost decision response": [],
         "release race": [],
         "refresh failed": ["CONFIRMED_NO_PROVIDER_EFFECT"],
         replay: ["RETRY_EXISTING_SCOPE"],
-        "failed retry": ["RETRY_EXISTING_SCOPE", "second scan", "held"],
+        "failed retry": ["RETRY_EXISTING_SCOPE", "second scan", "check commitment"],
+        "commit proof offline": ["RETRY_EXISTING_SCOPE", "second scan", "check commitment"],
+        "commit confirmed": ["RETRY_EXISTING_SCOPE", "second scan", [claim.claimId, claim.idempotencyScope, "reconciliation"],
+          claim.idempotencyScope + ":full", "re_second", "re_second", "check commitment", "refresh after commit"],
+        superseded: ["RETRY_EXISTING_SCOPE", "second scan", [claim.claimId, claim.idempotencyScope, "reconciliation"], "check commitment"],
       }[mode]);
-      assert.equal(result.ok, ["record", "retry", "release", "refresh failed"].includes(mode));
+      assert.equal(result.ok, ["record", "retry", "release", "refresh failed", "commit confirmed"].includes(mode));
       if (mode === "inspection offline") assert.match(result.error, /inspect/i);
       if (mode === "late notice") assert.match(result.error, /Payment evidence changed/);
       if (["overlap", "replay", "lost decision response", "release race"].includes(mode)) {

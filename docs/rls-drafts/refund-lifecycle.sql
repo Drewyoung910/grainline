@@ -215,7 +215,7 @@ END
 $readers$;
 -- Pair this boolean with the exact actor/source/generation clock in one
 -- statement. Keep historical inspection available even when creation stops.
-CREATE FUNCTION public.grainline_refund_create_allowed(p_claim text,p_scope text)
+CREATE FUNCTION public.grainline_refund_create_allowed(p_claim text,p_scope text,p_decision text DEFAULT NULL)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $allow$
   SELECT session_user='grainline_app_runtime' AND EXISTS (
     SELECT FROM public."Order" o
@@ -226,11 +226,32 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalo
       AND (
         (o."refundClaimId"=p_claim AND o."refundClaimIdempotencyScope"=p_scope
           AND o."refundClaimProviderAuthorizedAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '23 hours'
+          -- A staff decision takes ownership of retries for this generation.
+          -- Neither a delayed initial worker nor an expired decision may borrow
+          -- the current lock. Discovery still wins, even in the same millisecond.
           AND NOT EXISTS (SELECT FROM public."OrderRefundReconciliation" r
             WHERE r."claimId"=p_claim AND r."claimGeneration"=o."refundClaimGeneration"
-              AND r.action='CONFIRMED_PROVIDER_EFFECT'))
+              AND (p_decision IS NULL OR r.action <> 'RETRY_EXISTING_SCOPE'))
+          AND (p_decision IS NULL OR EXISTS (
+            SELECT FROM public."OrderRefundReconciliation" r
+            JOIN public."User" actor ON actor.id=r."actorUserId"
+            WHERE actor.role='ADMIN' AND NOT actor.banned AND actor."deletedAt" IS NULL
+              AND r.id=p_decision AND r."orderId"=o.id AND r."claimId"=p_claim
+              AND r."claimGeneration"=o."refundClaimGeneration" AND r."idempotencyScope"=p_scope
+              AND r."claimSource"=o."refundClaimSource" AND r."claimSourceId"=o."refundClaimSourceId"
+              AND r."claimSourceGeneration" IS NOT DISTINCT FROM o."refundClaimSourceGeneration"
+              AND (r."claimSource"='SELLER' OR EXISTS (
+                SELECT FROM public."StripeWebhookEvent" e
+                WHERE e.id=r."claimSourceId" AND e."claimGeneration"=r."claimSourceGeneration"
+                  AND e.type IN ('checkout.session.completed','checkout.session.async_payment_succeeded')
+                  AND e."sourceObjectId"=o."stripeSessionId"
+                  AND e."processingStartedAt" IS NULL AND e."processedAt" IS NULL
+              ))
+              AND r.action='RETRY_EXISTING_SCOPE' AND r."createdAt"=o."sellerRefundLockedAt"
+              AND r."createdAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '15 minutes'
+          )))
         OR EXISTS (SELECT FROM public."CaseResolutionClaim" c
-          WHERE c.id=p_claim AND o."caseResolutionClaimId"=c.id AND c."orderId"=o.id
+          WHERE p_decision IS NULL AND c.id=p_claim AND o."caseResolutionClaimId"=c.id AND c."orderId"=o.id
             AND c."idempotencyScope"=p_scope AND c.status='PROVIDER_PENDING'
             AND c."providerRecoveryAction" IS DISTINCT FROM 'RECORD_DISCOVERED_EFFECT'
             AND c."orderPaymentEventId" IS NULL AND c."providerRecordedAt" IS NULL
@@ -238,9 +259,9 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalo
       )
   )
 $allow$;
-REVOKE ALL ON FUNCTION public.grainline_refund_create_allowed(text,text)
+REVOKE ALL ON FUNCTION public.grainline_refund_create_allowed(text,text,text)
   FROM PUBLIC, grainline_staff_read_runtime;
-GRANT EXECUTE ON FUNCTION public.grainline_refund_create_allowed(text,text)
+GRANT EXECUTE ON FUNCTION public.grainline_refund_create_allowed(text,text,text)
   TO grainline_app_runtime;
 
 -- Keep the existing claim identities, owner and ACLs. Only change the locked
@@ -307,6 +328,18 @@ BEGIN
     RAISE EXCEPTION 'Recent refund operation requires fresh inspection' USING ERRCODE='G1302';
   END IF;
   retry_deadline :=$guard$);
+    ELSIF spec.name='grainline_order_refund_claim_mark_ambiguous' THEN
+      -- Legacy callers only know the claim, not which staff decision won.
+      -- Staff already set reviewNeeded and the recovery note under this lock.
+      definition := replace(definition,'  review_note := CASE p_reason_code',
+        $guard$  IF locked_order."sellerRefundId"='pending' AND EXISTS (
+    SELECT FROM public."OrderRefundReconciliation" r
+    WHERE r."claimId"=p_claim_id AND r."claimGeneration"=p_claim_generation
+  ) THEN
+    RAISE EXCEPTION 'Staff review already owns this claim' USING ERRCODE='G1302';
+  END IF;
+  review_note := CASE p_reason_code$guard$);
+      IF strpos(definition,'G1302')=0 THEN RAISE EXCEPTION 'Missing staff decision guard'; END IF;
     ELSIF spec.name IN ('grainline_case_staff_resolution_finalize','grainline_case_staff_resolution_recovery_finalize') THEN
       -- This message goes to both participants. Approval alone cannot prove settlement.
       definition := replace(definition, 'Grainline resolved this case with a full refund to the buyer.',

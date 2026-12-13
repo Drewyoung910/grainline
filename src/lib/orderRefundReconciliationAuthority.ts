@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import type { OrderRefundClaim } from "@/lib/orderRefundClaimAuthority";
 import type {
   OrderRefundProviderInspection,
@@ -296,13 +297,20 @@ export async function markOrderRefundClaimAmbiguous(
   },
   client: ReconciliationClient = prisma,
 ) {
-  const rows = await client.$queryRaw<Array<{ result: unknown }>>`
-    SELECT public.grainline_order_refund_claim_mark_ambiguous(
-      ${input.claim.claimId}::text,
-      ${input.claim.claimGeneration}::bigint,
-      ${input.reason}::text
-    ) AS result
-  `;
+  let rows: Array<{ result: unknown }>;
+  try {
+    rows = await client.$queryRaw<Array<{ result: unknown }>>`
+      SELECT public.grainline_order_refund_claim_mark_ambiguous(
+        ${input.claim.claimId}::text,
+        ${input.claim.claimGeneration}::bigint,
+        ${input.reason}::text
+      ) AS result
+    `;
+  } catch (error) {
+    // Late seller or webhook failures must leave the staff decision intact.
+    if (getPrismaRawSqlState(error) === "G1302") return { action: "under_review" } as const;
+    throw error;
+  }
   if (rows.length !== 1) {
     throw new TypeError("Order refund ambiguous transition returned an invalid row count");
   }

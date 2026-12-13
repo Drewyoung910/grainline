@@ -180,6 +180,7 @@ async function activeClaimProviderAuthorizedAt(
   claim: OrderRefundClaim,
   forCreation = false,
   client?: RefundClockClient,
+  reconciliationId?: string,
 ) {
   const prisma = client ?? (await import("@/lib/db")).prisma;
   const rows = await prisma.$queryRaw<Array<{
@@ -187,7 +188,9 @@ async function activeClaimProviderAuthorizedAt(
     creation_allowed: boolean;
   }>>`
     SELECT provider_authorized_at, CASE WHEN ${forCreation}::boolean
-      THEN public.grainline_refund_create_allowed(${claim.claimId}::text, ${claim.idempotencyScope}::text)
+      THEN public.grainline_refund_create_allowed(
+        ${claim.claimId}::text, ${claim.idempotencyScope}::text, ${reconciliationId ?? null}::text
+      )
       ELSE false END AS creation_allowed
       FROM public.grainline_order_refund_claim_provider_clock(
         ${claim.claimId},
@@ -218,6 +221,7 @@ export async function resolveOrderRefundProviderOutcome(
   options: {
     createRefund?: typeof createMarketplaceRefund;
     clockClient?: RefundClockClient;
+    reconciliationId?: string;
   } = {},
 ) {
   if (claim.action === "replay") {
@@ -242,7 +246,7 @@ export async function resolveOrderRefundProviderOutcome(
 
   // The provider scan may have raced a signed update. Only a create needs
   // this second read. Recording a discovered refund stays possible.
-  const current = await activeClaimProviderAuthorizedAt(claim, true, options.clockClient);
+  const current = await activeClaimProviderAuthorizedAt(claim, true, options.clockClient, options.reconciliationId);
   if (Date.now() - current.getTime() >= SAFE_IDEMPOTENCY_RETRY_MS) {
     throw new OrderRefundProviderReconciliationRequiredError("Refund authorization expired before creation");
   }
