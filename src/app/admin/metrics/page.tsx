@@ -17,6 +17,19 @@ const number = new Intl.NumberFormat("en-US");
 const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
 const date = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
 
+// Keep a small but observable outcome distinct from none, and a nearly
+// complete one distinct from everyone. Callers pass already disclosed counts.
+function share(part: number, total: number) {
+  const fraction = part / total;
+  if (part > 0 && fraction < 0.001) return "less than 0.1%";
+  if (part < total && fraction > 0.999) return "over 99.9%";
+  return percent.format(fraction);
+}
+
+function portion(part: number, total: number) {
+  return `${number.format(part)} of ${number.format(total)} (${share(part, total)})`;
+}
+
 function QueueLink({ title, count, href }: { title: string; count: number | null; href: string }) {
   return (
     <Link href={href} prefetch={false} className="flex items-center justify-between gap-2 rounded-2xl bg-white p-4 shadow-sm hover:shadow-md focus-visible:outline-2">
@@ -73,20 +86,26 @@ function LaterSales({ rows }: { rows: Week[] }) {
     if (later === null || shops_started === null || paid_in_30_days === null) return [];
     const waiting = shops_started - paid_in_30_days;
     return (
-      <div key={week_start} className="flex flex-wrap justify-between gap-2 py-3">
-        <dt>Week of {date.format(Date.parse(week_start))}</dt>
-        <dd className="font-semibold tabular-nums">
-          {`${number.format(later)} of ${number.format(waiting)} (${percent.format(later / waiting)})`}
+      <div key={week_start} className="grid gap-3 py-4 tabular-nums lg:grid-cols-[11rem_1fr_1fr]">
+        <dt className="font-medium">Week of {date.format(Date.parse(week_start))}</dt>
+        <dd>
+          <span className="block text-neutral-600">All shops by day 60</span>
+          <strong>{portion(paid_in_30_days + later, shops_started)}</strong>
+        </dd>
+        <dd>
+          <span className="block text-neutral-600">Of those still waiting at day 30</span>
+          <strong>{portion(later, waiting)}</strong>
         </dd>
       </div>
     );
   });
   return (
     <>
-      <h3 className="mt-6 text-lg font-semibold">First sales after 30 days</h3>
+      <h3 className="mt-6 text-lg font-semibold">First sales within 60 days</h3>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
-        Of the shops without a sale in their first 30 days, how many made their first sale
-        in the next 30 days? We wait 60 days after the start week ends. At least 10 shops must
+        The first figure covers all shops that started that week. The second shows how many
+        shops with no sale in their first 30 days made a first sale in the next 30 days.
+        We wait 60 days after the start week ends. At least 10 shops must
         have made a first sale in each period, and at least 10 must still have no sale at 60 days.
       </p>
       {results.length ? (
@@ -124,7 +143,7 @@ function NewShops({ data }: { data: WeeklyData }) {
                   <td className="text-right">
                     {!mature ? "In progress" : paid_in_30_days === null || !shops_started ? "Withheld" :
                       <>
-                        {`${number.format(paid_in_30_days)} (${percent.format(paid_in_30_days / shops_started)})`}
+                        {`${number.format(paid_in_30_days)} (${share(paid_in_30_days, shops_started)})`}
                         {paid_in_7_days !== null && (
                           <span className="mt-1 block text-xs text-neutral-600">
                             {number.format(paid_in_7_days)} within 7 days,{" "}
@@ -269,7 +288,7 @@ function DeliveryOptions({ week }: { week: QuoteWeek }) {
         <>
           <p className="mt-3 font-semibold tabular-nums">
             {number.format(week.noOption)} of {number.format(week.total)} observed requests
-            returned no option ({percent.format(week.noOption / week.total)}).
+            returned no option ({share(week.noOption, week.total)}).
           </p>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
             {date.formatRange(week.start, week.start + 6 * 86400000)} UTC.
@@ -357,7 +376,7 @@ function EarlyBuyers({ rows }: { rows: Week[] }) {
               <div key={week_start} className="flex flex-wrap justify-between gap-2 py-4">
                 <dt>{date.formatRange(start, start + 6 * 86400000)}</dt>
                 <dd className="font-semibold tabular-nums">
-                  {`${number.format(again)} of ${number.format(paid)} (${percent.format(again / paid)})`}
+                  {portion(again, paid)}
                 </dd>
               </div>
             );

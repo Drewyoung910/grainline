@@ -67,6 +67,10 @@ Confirm production and preview values in Vercel:
 
 Use distinct production secrets. Rotate any credential that appeared in terminal output.
 
+### Optional measurement
+
+No optional flag or counter database is required for launch. Verify the deployed build settings independently. Keep `NEXT_PUBLIC_SITE_ANALYTICS_ENABLED`, `ADMIN_MARKETPLACE_COHORT_ENABLED` and `QUOTE_RELIABILITY_ENABLED` off unless each feature has its own approved [privacy and release evidence](marketplace-measurement-20261212.md). Never copy the rate limiter credentials into the optional counter configuration. Check the [quote release conditions](deferred-launch-backlog.md#december-13-buyer-quote-measurement) before assigning `QUOTE_REDIS_REST_URL` and `QUOTE_REDIS_REST_TOKEN`.
+
 ## Vendor Setup
 
 - Clerk: production domain configured.

@@ -11,7 +11,8 @@ const flag = "QUOTE_RELIABILITY_ENABLED";
 function fixture(t) {
   const env = {
     [flag]: "true", VERCEL_ENV: "production",
-    UPSTASH_REDIS_REST_URL: "https://quote.invalid", UPSTASH_REDIS_REST_TOKEN: "test",
+    UPSTASH_REDIS_REST_URL: "https://checkout.upstash.io", UPSTASH_REDIS_REST_TOKEN: "locks-only",
+    QUOTE_REDIS_REST_URL: "https://quote.upstash.io", QUOTE_REDIS_REST_TOKEN: "counts-only",
   };
   for (const [name, value] of Object.entries(env)) {
     const old = process.env[name];
@@ -28,7 +29,7 @@ function fixture(t) {
   // Use the installed transport with only its network replaced. Redis hash
   // values arrive as strings in the encoding requested by the SDK.
   const fetch = t.mock.method(globalThis, "fetch", async (url, init) => {
-    requests.push({ url, commands: JSON.parse(init.body), cache: init.cache, signal: init.signal });
+    requests.push({ url, auth: new Headers(init.headers).get("authorization"), commands: JSON.parse(init.body), cache: init.cache, signal: init.signal });
     if (url.endsWith("/multi-exec")) return Response.json([{ result: 1 }, { result: 1 }]);
     return Response.json(days.map(values => ({
       result: values.map(n => n === null ? null : Buffer.from(String(n)).toString("base64")),
@@ -56,6 +57,43 @@ test("requires exact enablement in Production and refuses unlisted fields", asyn
   assert.equal(requests.length, 0);
 });
 
+test("a missing, shared or malformed counter configuration cannot use checkout Redis", async t => {
+  const { countQuoteOutcome, readQuoteWeek, tasks, requests } = fixture(t);
+  for (const [url, token] of [
+    ["", ""], ["", "counts-only"], ["https://quote.upstash.io", ""],
+    ["https://checkout.upstash.io", "different"],
+    ["https://CHECKOUT.upstash.io:443/", "different"],
+    ["https://checkout.upstash.io.", "different"],
+    ["https://quote.upstash.io", "locks-only"],
+    ["https://quote.upstash.io", " locks-only "],
+    ["not a url", "test"], ["http://quote.upstash.io", "test"],
+    ["https://quote.upstash.io/private", "test"], ["https://quote.upstash.io?private", "test"],
+    ["https://user@quote.upstash.io", "test"], ["https://quote.invalid", "test"],
+  ]) {
+    process.env.QUOTE_REDIS_REST_URL = url;
+    process.env.QUOTE_REDIS_REST_TOKEN = token;
+    countQuoteOutcome("pickup");
+    assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+    assert.equal(tasks.length, 0);
+    assert.equal(requests.length, 0);
+  }
+});
+
+test("no counter tasks or reads if the checkout store cannot be identified", async t => {
+  const { countQuoteOutcome, readQuoteWeek, tasks, requests } = fixture(t);
+  for (const [url, token] of [
+    ["", "locks-only"], ["invalid", "locks-only"], ["https://checkout.upstash.io", ""],
+    ["https://QUOTE.UPSTASH.IO.:443", "locks-only"],
+  ]) {
+    process.env.UPSTASH_REDIS_REST_URL = url;
+    process.env.UPSTASH_REDIS_REST_TOKEN = token;
+    countQuoteOutcome("carrier");
+    assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+  }
+  assert.equal(tasks.length, 0);
+  assert.equal(requests.length, 0);
+});
+
 test("one deferred atomic increment with an absolute expiry, even across UTC midnight", async t => {
   const { countQuoteOutcome, tasks, requests, clock } = fixture(t);
   clock.mock.mockImplementation(() => monday - 1);
@@ -66,7 +104,8 @@ test("one deferred atomic increment with an absolute expiry, even across UTC mid
   for (const task of tasks) await task();
   assert.equal(requests.length, fields.length);
   for (const [i, { url, commands, cache, signal }] of requests.entries()) {
-    assert.equal(url, "https://quote.invalid/multi-exec");
+    assert.equal(url, "https://quote.upstash.io/multi-exec");
+    assert.equal(requests[i].auth, "Bearer counts-only");
     assert.equal(cache, "no-store");
     assert.ok(signal instanceof AbortSignal);
     assert.deepEqual(commands, [
@@ -97,7 +136,8 @@ test("one bounded read across the year boundary, with no current week or unliste
     counts: { carrier: 630, seller: 0, fallback: 0, pickup: 0, setup: 0, filtered: 0, invalid: 0, error: 70 },
   });
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, "https://quote.invalid/pipeline");
+  assert.equal(requests[0].url, "https://quote.upstash.io/pipeline");
+  assert.equal(requests[0].auth, "Bearer counts-only");
   assert.deepEqual(requests[0].commands, [
     "2025-12-29", "2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04",
   ].map(date => ["hmget", "quote-health:v1:" + date, ...fields]));

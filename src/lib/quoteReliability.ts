@@ -15,10 +15,27 @@ function enabled() {
   return process.env.QUOTE_RELIABILITY_ENABLED === "true" && process.env.VERCEL_ENV === "production";
 }
 
-function store() {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) throw new Error("Quote counts unavailable");
+// Quote statistics must not spend the checkout lock and rate-limit budget.
+// Reject accidental host or credential reuse. Distinct provider quotas and
+// aliases still need verification before rollout.
+function counterConfig() {
+  const url = process.env.QUOTE_REDIS_REST_URL;
+  const token = process.env.QUOTE_REDIS_REST_TOKEN;
+  const primary = process.env.UPSTASH_REDIS_REST_URL;
+  const primaryToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (!url || !token || !primary || !primaryToken || /\s/.test(token) || token === primaryToken ||
+      !/^https:\/\/[a-z0-9-]+\.upstash\.io\/?$/i.test(url)) return null;
+  try {
+    const host = new URL(primary).hostname.replace(/\.$/, "");
+    const counter = new URL(url);
+    if (!host || host === counter.hostname) return null;
+    return { url: counter.origin, token };
+  } catch {
+    return null;
+  }
+}
+
+function store({ url, token }: { url: string; token: string }) {
   // The rate limiter retries. An ambiguous write here must never be replayed.
   return new Redis({
     url, token, retry: { retries: 0 }, signal: () => AbortSignal.timeout(500),
@@ -28,12 +45,14 @@ function store() {
 
 export function countQuoteOutcome(outcome: QuoteOutcome) {
   if (!enabled() || !outcomes.includes(outcome)) return;
+  const config = counterConfig();
+  if (!config) return;
   const start = Math.floor(Date.now() / day) * day;
   try {
     after(async () => {
       try {
         const name = key(start);
-        await store().multi().hincrby(name, outcome, 1)
+        await store(config).multi().hincrby(name, outcome, 1)
           .expireat(name, (start + 14 * day) / 1000).exec();
       } catch {
         // Best effort. Never log a request, a store error or a retry payload.
@@ -56,7 +75,9 @@ export async function readQuoteWeek(): Promise<QuoteWeek> {
   try {
     const today = Math.floor(Date.now() / day) * day;
     const start = today - (7 + (new Date(today).getUTCDay() + 6) % 7) * day;
-    const pipeline = store().pipeline();
+    const config = counterConfig();
+    if (!config) return { state: "unavailable" };
+    const pipeline = store(config).pipeline();
     for (let offset = 0; offset < 7; offset++) {
       pipeline.hmget(key(start + offset * day), ...outcomes);
     }

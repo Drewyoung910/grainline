@@ -332,6 +332,12 @@ Keep the weekly report disabled pending review. The [measurement specification](
 - Review linking signup dates to payment times under the same account separately from processing a sale. Check the justification for the 12-week lookback, exclusion of deleted identities and scrubbed orders, permitted staff use and response to an objection. No per-buyer output or saved tracking profile. Do not describe a payment gap as a verified new visit.
 - Check whether the proposed use constitutes a material change under section 12 of Grainline’s own draft Privacy Policy. That text promises at least 30 days of advance notice by email and a prominent site notice for material changes. If applicable, record the notices, audience, applicable version and earliest effective date. Review any additional choice or consent requirements separately. Keep the report disabled pending publication review.
 
+### Delivery option counters and first-sale reporting
+
+The weekly shop report can calculate the share reaching a first payment within 60 days using the two already disclosed monthly groups. Both day-60 measures must share the same suppression rules. Verify the calculation and the reporting purpose against the candidate Privacy notice.
+
+Treat the [quote counter](marketplace-measurement-20261212.md#delivery-options-per-request) separately from the staff database report. This optional feature sends incremental counts to Upstash. Before enabling, record the dedicated database, region, access scope, processing terms, backups, command logs and expiry evidence. Verify whether timing or logs could link records to individuals. Check the Global Privacy Control exclusion through the deployed proxy, assess any other required choices with counsel and reconcile the actual behavior with the notice. Verify no writes after shutdown and expiry of the last retained day. A database for security or checkout operations does not establish approval for measurement.
+
 ## Release Rule
 
 The launch owner must attach evidence for every L0 closure to one dated release record. Counsel or an

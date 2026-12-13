@@ -363,6 +363,9 @@ test("a second-month first payment rate needs both mature non-overlapping outcom
   clock.mock.mockImplementation(() => boundary);
   const { html } = await render({ read });
   assert.match(html, /10 of 25 .*40%/);
+  assert.match(html, /30 of 45 \(66\.7%\)/);
+  assert.match(html, /all shops by day 60/i);
+  assert.match(html, /still waiting at day 30/i);
   assert.match(html, /in the next 30 days/);
   assert.match(html, /10 within 7 days/);
   for (const change of [
@@ -374,6 +377,35 @@ test("a second-month first payment rate needs both mature non-overlapping outcom
   }
   Object.assign(row, data, { first_paid_days_30_to_60: null });
   const hidden = await render({ read });
-  assert.doesNotMatch(hidden.html, /10 of 25/);
+  assert.doesNotMatch(hidden.html, /10 of 25|30 of 45|66\.7%/);
   assert.ok(hidden.html.includes("20 (44.4%)"));
+});
+
+test("report never rounds a nonzero group to zero or a partial one to 100 percent", async t => {
+  const { rows, read, calls } = fixture(t);
+  Object.assign(rows[9], {
+    shops_started: 100010, paid_in_30_days: 10, first_paid_days_30_to_60: 99990,
+    early_buyers: { paid: 100000, again: 10 },
+  });
+  const quotes = async () => ({
+    state: "available", start: Date.UTC(2026, 10, 30), total: 100000, noOption: 10, counts: null,
+  });
+  const { html } = await render({ read, quotes });
+  assert.match(html, /10 \(less than 0\.1%\)/);
+  assert.match(html, /10 of 100,000 \(less than 0\.1%\)/);
+  assert.match(html, /returned no option \(less than 0\.1%\)/);
+  assert.match(html, /99,990 of 100,000 \(over 99\.9%\)/);
+  assert.match(html, /100,000 of 100,010 \(over 99\.9%\)/);
+  assert.equal(calls.filter(value => value === "staff").length, 1);
+});
+
+test("an undisclosed later group cannot reveal a cumulative result for that week", async t => {
+  const { rows, read } = fixture(t);
+  Object.assign(rows[9], { shops_started: 100, paid_in_30_days: 40, first_paid_days_30_to_60: 15 });
+  Object.assign(rows[10], { shops_started: 87, paid_in_30_days: 26 });
+  const { html } = await render({ read });
+  assert.match(html, /15 of 60 \(25%\)/);
+  assert.match(html, /55 of 100 \(55%\)/);
+  assert.match(html, /26 \(29\.9%\)/);
+  assert.doesNotMatch(html, /of 87|of 61/);
 });
