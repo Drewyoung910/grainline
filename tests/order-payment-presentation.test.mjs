@@ -50,7 +50,7 @@ describe("order payment presentation", () => {
     );
     assert.match(
       salesDetail,
-      /refundProcessing[\s\S]*?Stripe is still processing this refund\. It is not final yet\.[\s\S]*?This amount has been deducted from your Stripe balance\./,
+      /refundProcessing[\s\S]*?We haven’t confirmed the final refund amount yet\.[\s\S]*?Check your Stripe balance history for any related adjustments\./,
     );
     assert.match(
       salesDetail,
@@ -67,7 +67,7 @@ describe("order payment presentation", () => {
     );
     assert.match(
       refundPanel,
-      /Stripe has not confirmed this refund yet\. It is not final, and no additional refund is needed\./,
+      /We haven’t confirmed the final refund amount\. Don’t issue another refund\./,
     );
   });
 

@@ -596,10 +596,10 @@ export default async function SellerOrderDetailPage({
               </div>
               <p className="text-xs text-neutral-500">
                 {refundProcessing
-                  ? "Stripe is still processing this refund. It is not final yet."
+                  ? "We haven’t confirmed the final refund amount yet."
                   : sellerPrivate.manualStripeReconciliationNeeded
-                  ? "This refund is recorded; staff may need to reconcile the connected-account transfer manually."
-                  : "This amount has been deducted from your Stripe balance."}
+                  ? "We recorded the refund. Grainline staff may need to reconcile the connected-account transfer manually."
+                  : "Check your Stripe balance history for any related adjustments."}
               </p>
             </>
           )}

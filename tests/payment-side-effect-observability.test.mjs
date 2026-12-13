@@ -465,7 +465,8 @@ describe("payment and fulfillment side-effect observability", () => {
     assert.match(salesPage, /sellerOwnerPrivateState\(me\.id, seller\.sellerProfileId\)/);
     assert.match(salesPage, /sellerPrivate\.manualStripeReconciliationNeeded/);
     assert.match(salesPage, /staff may need to reconcile the connected-account transfer manually/);
-    assert.match(salesPage, /This amount has been deducted from your Stripe balance/);
+    assert.match(salesPage, /Check your Stripe balance history for any related adjustments/);
+    assert.doesNotMatch(salesPage, /This amount has been deducted from your Stripe balance/);
   });
 
   it("blocks fulfillment state changes on database-maintained payment projections", () => {

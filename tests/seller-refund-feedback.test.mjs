@@ -51,7 +51,10 @@ test("the same click handler cannot submit twice before React paints", async t =
   p.requests[0].resolve(Response.json({ ok: true, orderId: "order", refundFinal: false, currency: "usd", refundAmountCents: 5000 }));
   await new Promise(resolve => setImmediate(resolve));
   assert.doesNotMatch(p.render(), /issued|Confirm full refund|Try the refund again/i);
-  assert.match(p.render({ providerRefundPending: true, refundState: "RECORDED" }), /Stripe has not confirmed/);
+  const uncertain = p.render({ providerRefundPending: true, refundState: "RECORDED" });
+  assert.match(uncertain, /Don’t issue another refund/);
+  assert.match(uncertain, /Contact Grainline support/);
+  assert.doesNotMatch(uncertain, /Refund issued|<button|no additional refund is needed/);
   assert.match(p.render({ providerRefundPending: false, alreadyRefundedCents: 5000 }), /Refund issued/);
   assert.equal(p.refreshes(), 1);
 });

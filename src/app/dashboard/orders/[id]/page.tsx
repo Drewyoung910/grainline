@@ -381,14 +381,14 @@ export default async function BuyerOrderDetailPage({
             {refundCents != null ? fmtMoney(refundCents, currency) : "an amount"}
           </span>{" "}
           {paymentState === "REFUND_PROCESSING"
-            ? "is processing. This page will update when the provider confirms it."
+            ? "is awaiting confirmation. If you need an update, contact Grainline support with your order number."
             : "has been issued to your original payment method. Please allow 5–10 business days."}
         </div>
       )}
 
       {order.reviewNeeded && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Grainline support is reviewing this order.
+          This order has been flagged for review.
         </div>
       )}
 
