@@ -1812,7 +1812,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return sum + (g.items[0]?.listing.giftWrappingPriceCents ?? 0);
   }, 0);
 
-  const allRatesSelected = groups.every((g) => selectedRates[g.sellerId]);
+  const allRatesSelected = groups.length > 0 && groups.every((g) => selectedRates[g.sellerId]);
 
   // Create checkout sessions for all sellers
   async function handleProceedToPayment() {
@@ -1823,6 +1823,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       router.replace("/cart", { scroll: false });
       return;
     }
+    // Check every shop before the first session can reserve stock.
+    if (!allRatesSelected) return;
     creatingSessionRef.current = true;
     setCreatingSession(true);
     clearCompletedCheckoutSessions();

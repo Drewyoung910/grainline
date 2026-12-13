@@ -1211,6 +1211,7 @@ test("a mixed rollback after partial checkout creation preserves only live payme
   const scope = {
     shippingAddress: { line1: "1 Main" },
     hasBlockingCartChange: false,
+    allRatesSelected: true,
     groups: [
       {
         sellerId: "first",

@@ -24,13 +24,18 @@ function bindSourceFunction(file, name, scope) {
   const text = readFileSync(source(file), "utf8");
   const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let handler;
+  let ratesCheck = "";
   const visit = (node) => {
     if (ts.isFunctionDeclaration(node) && node.name?.text === name) handler = node.getText(tree);
+    if (name === "handleProceedToPayment" && ts.isVariableDeclaration(node)
+        && node.name.getText(tree) === "allRatesSelected") {
+      ratesCheck = "const " + node.getText(tree) + ";";
+    }
     ts.forEachChild(node, visit);
   };
   visit(tree);
   assert.ok(handler);
-  const compiled = ts.transpileModule(handler, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const compiled = ts.transpileModule(ratesCheck + handler, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   return new Function(...Object.keys(scope), `${compiled}; return ${name};`)(...Object.values(scope));
 }
 
@@ -91,6 +96,15 @@ function creationFixture(kind, response, ports = {}) {
   const proceed = bindSourceFunction(file, "handleProceedToPayment", scope);
   return { calls, scope, proceed };
 }
+
+test("a cleared quote at the second maker cannot start the first maker's checkout", async () => {
+  const f = creationFixture("cart", readySession, {
+    groups: ["first", "second"].map(sellerId => ({ sellerId, sellerName: sellerId, items: [{ listing: {} }] })),
+    selectedRates: { first: { objectId: "a", token: "first" } },
+  });
+  await f.proceed();
+  assert.deepEqual(f.calls.filter(([name]) => ["fetch", "clearCompleted", "creating", "rollback"].includes(name)), []);
+});
 
 const readySession = () => ({ ok: true, json: async () => ({ clientSecret: "cs_fixture_secret_fixture", sessionId: "cs_fixture" }) });
 

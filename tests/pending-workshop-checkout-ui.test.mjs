@@ -467,6 +467,24 @@ test("Buy Now explicit close still requests cancellation of a resumed payment", 
   assert.equal(f.requests.filter((r) => r.url.endsWith("/rollback")).length, 1);
 });
 
+test("Buy Now stops payment until a replacement shipping rate is chosen", async t => {
+  const f = buyNowDialog(t);
+  f.view();
+  await flush();
+  f.get("address-form").onConfirm({ name: "Test" });
+  const button = () => f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props;
+  f.get("rates").onSelect({ objectId: "rate", amountCents: 750 });
+  assert.equal(button().disabled, false);
+  f.get("rates").onSelect(null);
+  assert.equal(button().disabled, true);
+  const before = f.requests.length;
+  await button().onClick();
+  assert.equal(f.requests.length, before);
+  f.get("rates").onSelect({ objectId: "rate", amountCents: 1750 });
+  assert.equal(button().disabled, false);
+  assert.equal(f.get("rates").selectedRate.amountCents, 1750);
+});
+
 test("Buy Now browser history restore cannot replay a form after pagehide cancellation", async (t) => {
   const f = buyNowDialog(t);
   f.view();
