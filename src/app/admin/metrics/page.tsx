@@ -3,6 +3,7 @@ import AdminPinGate from "@/components/AdminPinGate";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats";
 import { getStaffActiveCaseCountForRequest, openSupportForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
+import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
 import { readShopCohorts } from "@/lib/adminMarketplaceSummary";
 
 const measures = [
@@ -247,7 +248,57 @@ function WeeklyCounts<Key extends string>({ rows, labels, select, empty }: {
   );
 }
 
-function Checkout({ rows }: { rows: Week[] }) {
+const quoteLabels = {
+  carrier: "Carrier rate",
+  seller: "Maker pricing, including free shipping",
+  fallback: "Platform fallback",
+  pickup: "Pickup only",
+  setup: "Incomplete shipping setup",
+  filtered: "No preferred carrier",
+  invalid: "Unusable carrier response",
+  error: "Internal error",
+} as const;
+
+function DeliveryOptions({ week }: { week: QuoteWeek }) {
+  if (week.state === "disabled") return null;
+  const counts = week.state === "available" ? week.counts : null;
+  return (
+    <section aria-labelledby="quote-health">
+      <h2 id="quote-health" className="font-display text-2xl">Delivery options at checkout</h2>
+      {week.state === "available" ? (
+        <>
+          <p className="mt-3 font-semibold tabular-nums">
+            {number.format(week.noOption)} of {number.format(week.total)} observed requests
+            returned no option ({percent.format(week.noOption / week.total)}).
+          </p>
+          <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+            {date.formatRange(week.start, week.start + 6 * 86400000)} UTC.
+            Pickup alone counts as an option. Each retry or automatic refresh counts again.
+            Some requests may be missing. These counts can’t tell us if a buyer left or paid.
+          </p>
+          {counts ? (
+            <dl className="mt-4 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
+              {(Object.keys(quoteLabels) as (keyof typeof quoteLabels)[]).map(key => (
+                <div key={key} className="flex justify-between gap-2">
+                  <dt>{quoteLabels[key]}</dt>
+                  <dd className="font-semibold tabular-nums">{number.format(counts[key])}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : <p className="mt-3 text-sm">Breakdown withheld because a group is small.</p>}
+        </>
+      ) : (
+        <p role="status" className="mt-2 text-sm">
+          {week.state === "withheld" ? "Last week’s counts are withheld to protect small groups."
+            : week.state === "incomplete" ? "Last week has days with no observations. No rate is shown."
+            : "Delivery option counts are temporarily unavailable."}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Checkout({ rows, quotesDisabled }: { rows: Week[]; quotesDisabled: boolean }) {
   return (
     <section aria-labelledby="checkout">
       <h2 id="checkout" className="font-display text-2xl">Checkout and shipping</h2>
@@ -264,10 +315,12 @@ function Checkout({ rows }: { rows: Week[] }) {
       </p>
       <WeeklyCounts rows={rows.slice(0, 2)} labels={outcomeLabels}
         select={(week) => week.reservation_outcomes} empty="Reservation counts withheld." />
-      <p className="mt-3 max-w-3xl text-sm text-neutral-600">
-        <strong>Quote failure rate unavailable.</strong> Reservations start after the quote step.
-        We don’t have a count of all buyer quote requests.
-      </p>
+      {quotesDisabled && (
+        <p className="mt-3 max-w-3xl text-sm text-neutral-600">
+          <strong>Quote failure rate unavailable.</strong> Reservations start after the quote step.
+          We don’t have a count of all buyer quote requests.
+        </p>
+      )}
       <h3 className="mt-6 text-lg font-semibold">Shipping on paid orders</h3>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         Orders by shipping cost as a share of the item subtotal before tax and gift wrap, by payment week.
@@ -318,12 +371,13 @@ function EarlyBuyers({ rows }: { rows: Week[] }) {
 export default async function AdminMetricsPage() {
   const staff = await requireAdminPageAccess("ADMIN");
   if (!staff) return <AdminPinGate />;
-  const [stats, cohorts, orders, cases, support] = await Promise.all([
+  const [stats, cohorts, orders, cases, support, quotes] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
     getStaffActiveCaseCountForRequest(staff.id).catch(() => null),
     openSupportForRequest(staff.id).catch(() => null),
+    readQuoteWeek(),
   ]);
 
   return (
@@ -339,9 +393,10 @@ export default async function AdminMetricsPage() {
       </section>
       <Snapshot stats={stats} />
       <NewShops data={cohorts} />
+      <DeliveryOptions week={quotes} />
       {cohorts.state === "available" && (
         <>
-          <Checkout rows={cohorts.rows} />
+          <Checkout rows={cohorts.rows} quotesDisabled={quotes.state === "disabled"} />
           <EarlyBuyers rows={cohorts.rows} />
         </>
       )}

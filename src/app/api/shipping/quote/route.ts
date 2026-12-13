@@ -1,5 +1,6 @@
 // src/app/api/shipping/quote/route.ts
 import { auth } from "@clerk/nextjs/server";
+import { countQuoteOutcome, type QuoteOutcome } from "@/lib/quoteReliability";
 import { prisma } from "@/lib/db";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
@@ -227,6 +228,7 @@ function quoteBlockedResponse(error: string, status = HTTP_STATUS.BAD_REQUEST) {
  *   { rates: [{ label, amountCents, currency, carrier?, service?, estDays?, taxBehavior? }] }
  */
 export async function POST(req: Request) {
+  let outcome: QuoteOutcome | null = null;
   try {
     const crossOriginRejection = getExplicitCrossOriginPostRejection(req);
     if (crossOriginRejection) {
@@ -587,6 +589,9 @@ export async function POST(req: Request) {
     const contextId: string =
       mode === "single" ? (body.listingId ?? "") : (sellerId ?? "");
 
+    // One observation per eligible delivery request. All account, ownership,
+    // listing and destination checks above stay outside this denominator.
+    outcome = "error";
     const sellerShippingPolicy = resolveSellerCheckoutShippingPolicy({
       useCalculatedShipping: sellerUseCalculatedShipping,
       flatRateCents: sellerFlatRateCents,
@@ -618,6 +623,7 @@ export async function POST(req: Request) {
     };
 
     if (!sellerShippingPolicy.useCalculatedShipping) {
+      outcome = "seller";
       return privateJson({ rates: configuredAndPickupRates() });
     }
 
@@ -631,6 +637,7 @@ export async function POST(req: Request) {
       !shipFrom.country?.trim() ||
       !packagesComplete || !totalWeightGrams || !lengthCm || !widthCm || !heightCm
     ) {
+      outcome = sellerShippingPolicy.configuredRate ? "seller" : sellerAllowsPickup ? "pickup" : "setup";
       if (sellerShippingPolicy.configuredRate) {
         return privateJson({ rates: configuredAndPickupRates() });
       }
@@ -677,6 +684,7 @@ export async function POST(req: Request) {
         source: "shipping_quote_shippo_fallback",
         extra: { mode, sellerId, contextId },
       });
+      outcome = sellerShippingPolicy.configuredRate ? "seller" : sellerAllowsPickup ? "pickup" : "fallback";
       const configuredRates = configuredAndPickupRates();
       if (configuredRates.length > 0) {
         if (sellerShippingPolicy.configuredRate === null && sellerAllowsPickup) {
@@ -718,9 +726,12 @@ export async function POST(req: Request) {
 
     // A malformed response must not authorize a new platform charge.
     // Preserve explicit pickup and the existing policy for a real empty array.
-    const unusableQuote = () => sellerAllowsPickup
-      ? pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination })
-      : privateJson({ rates: [], error: "Shipping rates are temporarily unavailable. Please try again." });
+    const unusableQuote = () => {
+      outcome = sellerAllowsPickup ? "pickup" : "invalid";
+      return sellerAllowsPickup
+        ? pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination })
+        : privateJson({ rates: [], error: "Shipping rates are temporarily unavailable. Please try again." });
+    };
     if (!Array.isArray(rates)) return unusableQuote();
 
     // Filter by seller's preferred carriers (if set) before signing.
@@ -732,6 +743,7 @@ export async function POST(req: Request) {
       preferredCarriers: sellerPreferredCarriers,
     });
     if (filtered.blockedByCarrierPreference) {
+      outcome = sellerAllowsPickup ? "pickup" : "filtered";
       if (sellerAllowsPickup) {
         return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
       }
@@ -815,6 +827,8 @@ export async function POST(req: Request) {
       out.unshift(pickupRate({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination }));
     }
 
+    outcome = pickupOnly ? "pickup" : validRates.length > 0 ? "carrier"
+      : sellerShippingPolicy.configuredRate ? "seller" : "fallback";
     return privateJson({
       rates: out,
       ...(pickupOnly
@@ -825,11 +839,19 @@ export async function POST(req: Request) {
         : {}),
     });
   } catch (err) {
+    if (outcome !== null) outcome = "error";
     const accountResponse = accountAccessErrorResponse(err);
     if (accountResponse) return accountResponse;
 
     logServerError(err, { source: "shipping_quote_route" });
     // Fail closed: checkout requires a signed rate from this endpoint.
     return privateJson({ rates: [] });
+  } finally {
+    // An exception escaping finally would replace even a successfully signed quote.
+    try {
+      if (outcome !== null && !req.headers.has("sec-gpc")) countQuoteOutcome(outcome);
+    } catch {
+      // Optional measurement must never change the buyer's response.
+    }
   }
 }

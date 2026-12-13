@@ -304,6 +304,13 @@ export default function PrivacyPage() {
               references. These reports work independently of optional page counts.
             </li>
             <li>
+              <strong>Delivery option checks.</strong> When enabled, we count how often a
+              checkout request returns shipping rates, pickup alone or no delivery option.
+              These daily counters include retries. They contain no buyer or shop identifier,
+              address or price. We skip this count when we receive a Global Privacy Control
+              header on the request. This check is separate from optional page counts.
+            </li>
+            <li>
               <strong>Personalization.</strong> To personalize your experience, including showing
               relevant listings, search results, and recommendations.
             </li>
@@ -402,7 +409,8 @@ export default function PrivacyPage() {
               <strong>Upstash</strong> — Rate limiting and security infrastructure. Upstash receives
               pseudonymous request identifiers (hashed IP addresses and user IDs) to enforce rate
               limits and prevent abuse. Grainline does not intentionally send profile, message,
-              payment, or order content for rate limiting.{" "}
+              payment, or order content for rate limiting. When delivery option checks are
+              enabled, Upstash also stores daily totals by outcome.{" "}
               <a href="https://upstash.com/privacy" target="_blank" rel="noopener noreferrer" className="underline">upstash.com/privacy</a>
             </li>
             <li>
@@ -621,7 +629,7 @@ export default function PrivacyPage() {
             When your browser signals Global Privacy Control (GPC) to our page, optional
             Vercel page counts stay off even if you previously allowed them. GPC does not delete
             an earlier permission. You can clear it in the privacy choices above.
-            GPC does not currently switch off first-party activity counting or browser storage.
+            GPC does not currently switch off other first-party activity counting or browser storage.
           </p>
           <p className="mt-3">
             Regardless of DNT or GPC settings, we do not engage in cross-site tracking, third-party
@@ -710,6 +718,11 @@ export default function PrivacyPage() {
               for safety, fraud-prevention, legal, and marketplace-integrity purposes. Account deletion
               removes or anonymizes personal data from these records where legally permitted while
               preserving records needed to understand abuse patterns, disputes, and safety decisions.
+            </li>
+            <li>
+              <strong>Delivery option checks.</strong> We set the daily counters to expire
+              14 days after the start of each UTC day. These counters are separate from
+              delivery records for an order.
             </li>
             <li>
               <strong>Seller performance metrics.</strong> Calculated seller metrics are refreshed

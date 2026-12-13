@@ -26,24 +26,24 @@ const listing = {
 for (const mode of ["cart", "single"]) {
   for (const scenario of [
     "malformed container", "empty rates", "malformed sibling", "malformed filtered", "malformed only", "malformed pickup",
-    "flat", "carrier down", "carrier rates", "carrier filtered", "missing amount", "blank origin", "disabled", "blocked", "signed out", "free fallback", "missing height",
+    "gpc", "counter down", "signing error", "filter only", "carrier fallback", "carrier outage flat", "flat", "carrier down", "carrier rates", "carrier filtered", "missing amount", "blank origin", "disabled", "blocked", "signed out", "free fallback", "missing height",
     ...(mode === "cart" ? ["mixed weight", "mixed dimension", "mixed pickup", "mixed defaults"] : []),
   ]) {
     test(`pickup locality stays private for ${mode} when ${scenario}`, async () => {
       const mixed = scenario.startsWith("mixed");
       const incomplete = scenario === "missing height" || scenario === "free fallback" || mixed;
       const carrierResponds = scenario.startsWith("malformed")
-        || ["empty rates", "carrier rates", "carrier filtered", "missing amount"].includes(scenario);
-      const calculated = scenario === "carrier down" || carrierResponds || scenario === "blank origin" || incomplete;
+        || ["empty rates", "filter only", "carrier rates", "carrier filtered", "missing amount"].includes(scenario);
+      const calculated = ["carrier down", "carrier fallback", "carrier outage flat"].includes(scenario) || carrierResponds || scenario === "blank origin" || incomplete;
       const selected = incomplete ? { ...listing, packagedHeightCm: null } : listing;
       const seller = {
         shipFromCity: scenario === "blank origin" ? "   " : "Originville", shipFromName: "PrivateDemoName",
-        preferredCarriers: ["carrier filtered", "malformed filtered"].includes(scenario)
+        preferredCarriers: ["filter only", "carrier filtered", "malformed filtered"].includes(scenario)
           ? ["FedEx"] : scenario === "malformed sibling" ? ["UPS"] : [],
         shipFromLine1: "100 ExampleOrigin Street", shipFromState: "Texas",
         shipFromCountry: "US", shipFromPostal: "77777", city: "Publicville",
-        allowLocalPickup: incomplete ? scenario === "mixed pickup" : !["disabled", "malformed only", "malformed container", "empty rates"].includes(scenario),
-        shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated ? null : 750,
+        allowLocalPickup: incomplete ? scenario === "mixed pickup" : !["disabled", "signing error", "filter only", "carrier fallback", "malformed only", "malformed container", "empty rates"].includes(scenario),
+        shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated && scenario !== "carrier outage flat" ? null : 750,
         defaultPkgHeightCm: scenario === "mixed defaults" ? 9 : null,
         freeShippingOverCents: null, useCalculatedShipping: calculated,
       };
@@ -53,9 +53,14 @@ for (const mode of ["cart", "single"]) {
         ...(mixed ? [{ id: "j", priceCents: 24000, quantity: 1, listing: { ...listing, id: "second" } }] : []),
       ] });
       const parcels = [];
+      const outcomes = [];
       const signed = [];
       const { POST } = loadWithStubs("src/app/api/shipping/quote/route.ts", {
         ...helpers,
+        "@/lib/quoteReliability": { countQuoteOutcome: (...args) => {
+          outcomes.push(args);
+          if (scenario === "counter down") throw new Error("measurement unavailable");
+        } },
         "@/lib/db": { prisma: { siteConfig: { findUnique: async () => ({ fallbackShippingCents: 975 }) } } },
         "@clerk/nextjs/server": { auth: async () => ({ userId: scenario === "signed out" ? null : "auth" }) },
         "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
@@ -66,7 +71,11 @@ for (const mode of ["cart", "single"]) {
         "@/lib/sellerShippingPrivateAccess": { sellerShippingQuoteState: async () => seller },
         "@/lib/money": { DEFAULT_CURRENCY: "usd" },
         "@/lib/shipping-token": {
-          signRate: (fields) => { signed.push(fields); return signRate(fields); },
+          signRate: (fields) => {
+            if (scenario === "signing error") throw new Error("signing failed");
+            signed.push(fields);
+            return signRate(fields);
+          },
           shippingRateSubjectHash,
         },
         "@/lib/shippo": { shippoRequest: async (_url, options) => {
@@ -88,13 +97,29 @@ for (const mode of ["cart", "single"]) {
         } },
       });
       const response = await POST(new Request("https://example.invalid/api/shipping/quote", {
-        method: "POST", headers: { "content-type": "application/json" },
+        method: "POST", headers: { "content-type": "application/json", ...(scenario === "gpc" ? { "Sec-GPC": "1" } : {}) },
         body: JSON.stringify({ mode, listingId: listing.id, sellerId: "maker",
           toCity: "Sampleton", toPostal: "55555", toState: "IL", toCountry: "US" }),
       }));
       assert.equal(response.status, scenario === "signed out" ? 401 : scenario === "blocked" ? 400 : 200);
       assert.match(response.headers.get("cache-control"), /private, no-store/);
       const data = await response.json();
+      const expected = {
+        "carrier rates": "carrier", "malformed sibling": "carrier", "mixed defaults": "fallback",
+        "counter down": "seller", "free fallback": "seller", "carrier outage flat": "seller", flat: "seller", disabled: "seller",
+        "empty rates": "fallback", "carrier fallback": "fallback",
+        "missing height": "setup", "mixed weight": "setup", "mixed dimension": "setup",
+        "malformed container": "invalid", "malformed only": "invalid",
+        "filter only": "filtered", "signing error": "error",
+      }[scenario] ?? "pickup";
+      assert.deepEqual(outcomes, response.ok && scenario !== "gpc" ? [[expected]] : []);
+      if (scenario === "counter down") {
+        assert.ok(data.rates.some(rate => rate.objectId === "quote-only:seller-flat" && rate.amountCents === 750));
+      }
+      if (scenario === "signing error" || scenario === "filter only") {
+        assert.deepEqual(data.rates, []);
+        assert.equal(signed.length, 0);
+      }
       const pickup = data.rates?.find((rate) => rate.objectId === "pickup");
       assert.equal(Boolean(pickup), response.ok && seller.allowLocalPickup);
       if (pickup) {
@@ -103,14 +128,15 @@ for (const mode of ["cart", "single"]) {
         assert.ok(verifyRate(fields, pickup.token, pickup.expiresAt).ok);
         assert.ok(signed.some((rate) => rate.objectId === "pickup" && rate.buyerId === "buyer"));
       }
-      const expectsParcel = carrierResponds || scenario === "carrier down" || scenario === "mixed defaults";
+      const expectsParcel = carrierResponds ||
+        ["carrier down", "carrier fallback", "carrier outage flat", "mixed defaults"].includes(scenario);
       assert.equal(parcels.length, expectsParcel ? 1 : 0, "only request a rate for a complete parcel");
       if (expectsParcel) {
         assert.equal(parcels[0].address_from.city, "Originville");
         assert.equal(parcels[0].address_to.street1, "Rate quote only");
         assert.equal(parcels[0].parcels[0].weight, mixed ? 400 : 200);
       }
-      if (scenario === "empty rates") {
+      if (["empty rates", "mixed defaults", "carrier fallback"].includes(scenario)) {
         assert.deepEqual(signed.map(rate => [rate.objectId, rate.amountCents]), [["fallback", 975]]);
       }
       if (scenario === "malformed only" || scenario === "malformed container") {

@@ -100,11 +100,12 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, stats, read }) {
+async function render({ access = true, stats, read, quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
     "@/components/AdminPinGate": { default: () => "PIN required" },
+    "@/lib/quoteReliability": { readQuoteWeek: quotes },
     "@/lib/adminPageAccess": { requireAdminPageAccess: async (role) => {
       calls.push(role);
       return access ? { id: "admin-private" } : null;
@@ -128,9 +129,32 @@ async function render({ access = true, stats, read }) {
 }
 
 test("PIN challenge is rendered before either read", async () => {
-  const { html, calls } = await render({ access: false });
+  const { html, calls } = await render({ access: false, quotes: () => assert.fail("quote read before PIN") });
   assert.deepEqual(calls, ["ADMIN"]);
   assert.equal(html, "PIN required");
+});
+
+test("quote health is independently gated and separates withheld, missing and unavailable", async () => {
+  const read = async () => ({ state: "disabled" });
+  const detail = async week => (await render({ read, quotes: async () => week })).html;
+  assert.doesNotMatch(await detail({ state: "disabled" }), /Delivery options at checkout/);
+  for (const [state, message] of [["unavailable", "temporarily unavailable"], ["incomplete", "no observations"],
+    ["withheld", "withheld to protect small groups"]]) {
+    const html = await detail({ state });
+    assert.ok(html.includes(message));
+    assert.doesNotMatch(html, /observed requests|0%|Platform fallback/);
+  }
+  const weekly = { state: "available", start: Date.UTC(2026, 10, 30), noOption: 10, total: 100, counts: null };
+  const hidden = await detail(weekly);
+  assert.match(hidden, /10 of 100 observed requests returned no option \(10%\)/);
+  assert.match(hidden, /Breakdown withheld/);
+  assert.doesNotMatch(hidden, /Platform fallback/);
+  const html = await detail({ ...weekly, counts: {
+    carrier: 60, seller: 10, fallback: 10, pickup: 10, setup: 0, filtered: 0, invalid: 0, error: 10,
+  } });
+  for (const part of ["Nov 30", "Dec 6", "Each retry", "Pickup only", "Carrier rate", "Platform fallback",
+    "Internal error", "Incomplete shipping setup"]) assert.ok(html.includes(part), part);
+  assert.doesNotMatch(html, /admin-private|Quote failure rate unavailable|Checkout reservations/);
 });
 
 test("admin report keeps zero, unknown, withheld and immature results distinct", async (t) => {

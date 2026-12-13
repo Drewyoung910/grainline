@@ -1,0 +1,132 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Redis } from "@upstash/redis";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+
+const monday = Date.UTC(2026, 0, 5);
+const day = 86400000;
+const fields = ["carrier", "seller", "fallback", "pickup", "setup", "filtered", "invalid", "error"];
+const flag = "QUOTE_RELIABILITY_ENABLED";
+
+function fixture(t) {
+  const env = {
+    [flag]: "true", VERCEL_ENV: "production",
+    UPSTASH_REDIS_REST_URL: "https://quote.invalid", UPSTASH_REDIS_REST_TOKEN: "test",
+  };
+  for (const [name, value] of Object.entries(env)) {
+    const old = process.env[name];
+    t.after(() => {
+      if (old === undefined) delete process.env[name];
+      else process.env[name] = old;
+    });
+    process.env[name] = value;
+  }
+  const clock = t.mock.method(Date, "now", () => monday);
+  const tasks = [];
+  const requests = [];
+  const days = Array.from({ length: 7 }, () => [90, null, null, null, null, null, null, 10]);
+  // Use the installed transport with only its network replaced. Redis hash
+  // values arrive as strings in the encoding requested by the SDK.
+  const fetch = t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push({ url, commands: JSON.parse(init.body), cache: init.cache, signal: init.signal });
+    if (url.endsWith("/multi-exec")) return Response.json([{ result: 1 }, { result: 1 }]);
+    return Response.json(days.map(values => ({
+      result: values.map(n => n === null ? null : Buffer.from(String(n)).toString("base64")),
+    })));
+  });
+  const lib = loadWithStubs("src/lib/quoteReliability.ts", {
+    "@upstash/redis": { Redis },
+    "next/server": { after: task => tasks.push(task) },
+  });
+  return { ...lib, clock, tasks, requests, days, fetch };
+}
+
+test("requires exact enablement in Production and refuses unlisted fields", async t => {
+  const { countQuoteOutcome, readQuoteWeek, tasks, requests } = fixture(t);
+  for (const flagValue of ["1", "TRUE", "false", "true", undefined]) {
+    if (flagValue === undefined) delete process.env[flag];
+    else process.env[flag] = flagValue;
+    process.env.VERCEL_ENV = flagValue === "true" ? "preview" : "production";
+    countQuoteOutcome("pickup");
+    assert.deepEqual(await readQuoteWeek(), { state: "disabled" });
+  }
+  process.env[flag] = "true";
+  for (const value of ["buyer@example.test", "unknown", "__proto__", ["carrier"], {}, null]) countQuoteOutcome(value);
+  assert.equal(tasks.length, 0);
+  assert.equal(requests.length, 0);
+});
+
+test("one deferred atomic increment with an absolute expiry, even across UTC midnight", async t => {
+  const { countQuoteOutcome, tasks, requests, clock } = fixture(t);
+  clock.mock.mockImplementation(() => monday - 1);
+  for (const field of fields) countQuoteOutcome(field);
+  assert.equal(requests.length, 0);
+  assert.equal(tasks.length, fields.length);
+  clock.mock.mockImplementation(() => monday + 1000);
+  for (const task of tasks) await task();
+  assert.equal(requests.length, fields.length);
+  for (const [i, { url, commands, cache, signal }] of requests.entries()) {
+    assert.equal(url, "https://quote.invalid/multi-exec");
+    assert.equal(cache, "no-store");
+    assert.ok(signal instanceof AbortSignal);
+    assert.deepEqual(commands, [
+      ["hincrby", "quote-health:v1:2026-01-04", fields[i], 1],
+      ["expireat", "quote-health:v1:2026-01-04", (monday + 13 * day) / 1000],
+    ]);
+  }
+});
+
+test("scheduling and storage failures stay isolated and ambiguous writes are never retried", async t => {
+  const { countQuoteOutcome, tasks, fetch, readQuoteWeek } = fixture(t);
+  fetch.mock.mockImplementation(async () => { throw new Error("lost reply"); });
+  countQuoteOutcome("error");
+  await tasks[0]();
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+  assert.equal(fetch.mock.callCount(), 2);
+  tasks.push = () => { throw new Error("shutdown"); };
+  assert.doesNotThrow(() => countQuoteOutcome("seller"));
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("one bounded read across the year boundary, with no current week or unlisted fields", async t => {
+  const { readQuoteWeek, requests, clock } = fixture(t);
+  clock.mock.mockImplementation(() => monday + 7 * day - 1);
+  assert.deepEqual(await readQuoteWeek(), {
+    state: "available", start: monday - 7 * day, total: 700, noOption: 70,
+    counts: { carrier: 630, seller: 0, fallback: 0, pickup: 0, setup: 0, filtered: 0, invalid: 0, error: 70 },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "https://quote.invalid/pipeline");
+  assert.deepEqual(requests[0].commands, [
+    "2025-12-29", "2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04",
+  ].map(date => ["hmget", "quote-health:v1:" + date, ...fields]));
+});
+
+test("withholds sparse complements, entire small weeks, and ambiguous or corrupt coverage", async t => {
+  const { readQuoteWeek, days } = fixture(t);
+  for (const row of days) row.splice(0, 8, null, null, null, null, null, null, null, 13);
+  days[0][0] = 9;
+  assert.deepEqual(await readQuoteWeek(), { state: "withheld" });
+  for (const row of days) row.splice(0, 8, 10, null, null, null, null, null, null, null);
+  for (const [yes, no] of [[89, 10], [91, 9], [100, 0]]) {
+    days[0][0] = yes - 60;
+    days[0][7] = no || null;
+    assert.deepEqual(await readQuoteWeek(), { state: "withheld" });
+  }
+  days[0][0] = 30;
+  days[0][7] = 10;
+  assert.equal((await readQuoteWeek()).counts.error, 10);
+  days[0][4] = 1;
+  assert.deepEqual(await readQuoteWeek(), {
+    state: "available", start: monday - 7 * day, total: 101, noOption: 11, counts: null,
+  });
+  for (const bad of [0, -1, 1.2, "other", Number.MAX_SAFE_INTEGER]) {
+    days[0][4] = bad;
+    assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+  }
+  days[0].fill(null);
+  assert.deepEqual(await readQuoteWeek(), { state: "incomplete" });
+  days.pop();
+  assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+});
