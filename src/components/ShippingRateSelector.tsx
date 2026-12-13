@@ -148,16 +148,19 @@ export default function ShippingRateSelector({
         }
         setRates(mapped);
         const previousSelection = selectedRateRef.current;
-        // A refreshed quote gives every rate a new id, so also match the
-        // same carrier and service; otherwise an Express choice would quietly
-        // turn back into the cheapest option.
-        const matchingFreshRate = previousSelection
-          ? mapped.find((rate) => rate.objectId === previousSelection.objectId)
-            ?? mapped.find((rate) =>
-              rate.carrier === previousSelection.carrier
-              && rate.displayName === previousSelection.displayName)
-          : null;
-        selectFromQuote(matchingFreshRate ?? preferredAutomaticShippingRate(mapped));
+        // Pickup is an explicit choice. Renew its token only if still offered.
+        if (previousSelection?.objectId === "pickup") {
+          selectFromQuote(mapped.find((rate) => rate.objectId === "pickup") ?? null);
+        } else {
+          // Carrier IDs can change on refresh. Keep the chosen service if possible.
+          const matchingFreshRate = previousSelection
+            ? mapped.find((rate) => rate.objectId === previousSelection.objectId)
+              ?? mapped.find((rate) =>
+                rate.objectId !== "pickup" && rate.carrier === previousSelection.carrier
+                && rate.displayName === previousSelection.displayName)
+            : null;
+          selectFromQuote(matchingFreshRate ?? preferredAutomaticShippingRate(mapped));
+        }
 
         // Refresh one minute before the first signed rate expires. A buyer can
         // legitimately spend longer than 30 minutes reviewing a cart; do not
@@ -228,7 +231,7 @@ export default function ShippingRateSelector({
     <fieldset className="space-y-2" disabled={disabled} aria-busy={disabled || undefined}>
       <legend className="text-sm font-medium text-neutral-500">Shipping from {sellerDisplayName}</legend>
       {warningMessage && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        <div role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           {warningMessage}
         </div>
       )}

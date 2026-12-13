@@ -211,12 +211,13 @@ export function normalizeShippoRatesForCheckout(rates: readonly unknown[]) {
 export function preferredAutomaticShippingRate<
   T extends { objectId: string; amountCents: number },
 >(rates: readonly T[]): T | null {
-  if (rates.length === 0) return null;
-  const shippableRates = rates.filter((rate) => !isPickupRateObjectId(rate.objectId));
-  const candidates = shippableRates.length > 0 ? shippableRates : rates;
-  return candidates.reduce((cheapest, rate) =>
-    rate.amountCents < cheapest.amountCents ? rate : cheapest,
-  );
+  // Pickup requires a trip to the maker, even when it is the only free option.
+  let cheapest: T | null = null;
+  for (const rate of rates) {
+    if (isPickupRateObjectId(rate.objectId)) continue;
+    if (!cheapest || rate.amountCents < cheapest.amountCents) cheapest = rate;
+  }
+  return cheapest;
 }
 
 function normalizeCarrier(value: string) {

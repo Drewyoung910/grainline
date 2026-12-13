@@ -2357,7 +2357,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                         currency={cartCurrency}
                       />
                     ) : (
-                      "Selecting..."
+                      "Choose an option"
                     )}
                   </span>
                 </div>

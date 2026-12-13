@@ -589,7 +589,7 @@ test("a confirmed resumed payment clears the earlier failure, while an absent se
   }
 });
 
-function shippingFixture(t, oldResponse) {
+function shippingFixture(t, oldResponse, { mode = "cart", refresh } = {}) {
   const original = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
   t.after(() => Object.assign(globalThis, original));
   let timerId = 0;
@@ -601,7 +601,7 @@ function shippingFixture(t, oldResponse) {
   const fresh = { label: "New address shipping", objectId: "fresh-rate", token: "fresh-token", amountCents: 1234, carrier: "fixture", service: "ground", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
   globalThis.fetch = async (_url, options) => {
     requests.push(options);
-    return requests.length === 1 ? oldResponse : { ok: true, json: async () => ({ rates: [fresh] }) };
+    return requests.length === 1 ? oldResponse : refresh ?? { ok: true, json: async () => ({ rates: [fresh] }) };
   };
   const slots = [];
   let cursor = 0;
@@ -631,15 +631,92 @@ function shippingFixture(t, oldResponse) {
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
   }).default;
-  const render = (postalCode) => {
+  const render = (postalCode, selectedRate = null) => {
     cursor = 0;
     effects = [];
-    const tree = Selector({ sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate: null });
+    const tree = Selector({ sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
+      quoteBodyExtra: mode === "single" ? { mode, listingId: "fixture", quantity: 1 } : undefined });
     for (const effect of effects) effect();
     return tree;
   };
   return { render, requests, selections, timers };
 }
+
+function pickupQuote(token) {
+  return { ok: true, json: async () => ({
+    rates: [{ label: "Local Pickup (Free)", objectId: "pickup", carrier: "pickup", amountCents: 0, token, expiresAt: Math.floor(Date.now() / 1000) + 1800 }],
+    pickupOnly: true,
+  }) };
+}
+
+function findRadio(node) {
+  if (Array.isArray(node)) return node.map(findRadio).find(Boolean);
+  if (!node?.props) return;
+  if (node.type === "input" && node.props.type === "radio") return node;
+  return findRadio(node.props.children);
+}
+
+for (const mode of ["cart", "single"]) {
+  test(`${mode} pickup requires a buyer choice and refresh preserves that choice`, async t => {
+    const f = shippingFixture(t, pickupQuote("initial"), { mode, refresh: pickupQuote("renewed") });
+    f.render("78701");
+    await flush();
+    assert.equal(JSON.parse(f.requests[0].body).mode, mode);
+    assert.deepEqual(f.selections, [null]);
+    const radio = findRadio(f.render("78701"));
+    assert.equal(radio.props.checked, false);
+    radio.props.onChange();
+    const chosen = f.selections.at(-1);
+    assert.equal(chosen.token, "initial");
+    assert.equal(findRadio(f.render("78701", chosen)).props.checked, true);
+    f.timers.values().next().value();
+    f.render("78701", chosen);
+    await flush();
+    assert.equal(f.selections.at(-1)?.token, "renewed");
+  });
+
+  test(`${mode} pickup cannot replace shipping when the automatic refresh loses delivery`, async t => {
+    const ground = { label: "Ground", objectId: "ground", carrier: "fixture", amountCents: 750, token: "ship", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
+    const f = shippingFixture(t, { ok: true, json: async () => ({ rates: [ground] }) }, { mode, refresh: pickupQuote("pickup") });
+    f.render("78701");
+    await flush();
+    const selected = f.selections.at(-1);
+    assert.equal(selected.objectId, "ground");
+    f.render("78701", selected);
+    f.timers.values().next().value();
+    f.render("78701", selected);
+    await flush();
+    assert.equal(f.requests.length, 2);
+    assert.equal(f.selections.at(-1), null);
+    assert.equal(findRadio(f.render("78701")).props.checked, false);
+  });
+}
+
+test("a vanished pickup choice needs a new selection before charging shipping", async t => {
+  const f = shippingFixture(t, pickupQuote("initial"));
+  f.render("78701");
+  await flush();
+  findRadio(f.render("78701")).props.onChange();
+  const chosen = f.selections.at(-1);
+  f.render("78701", chosen);
+  f.timers.values().next().value();
+  f.render("78701", chosen);
+  await flush();
+  assert.equal(f.selections.at(-1), null);
+  const shipping = findRadio(f.render("78701"));
+  assert.equal(shipping.props.checked, false);
+  shipping.props.onChange();
+  assert.equal(f.selections.at(-1).objectId, "fresh-rate");
+});
+
+test("a refreshed carrier ID preserves the buyer's express choice over cheaper shipping", async t => {
+  const ground = { label: "Ground", objectId: "ground", carrier: "fixture", amountCents: 750, token: "ship", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
+  const express = { ...ground, label: "Express", objectId: "new", amountCents: 1300, token: "new" };
+  const f = shippingFixture(t, { ok: true, json: async () => ({ rates: [ground, express] }) });
+  f.render("78701", { ...express, objectId: "old", displayName: "Express", token: "old" });
+  await flush();
+  assert.equal(f.selections.at(-1).token, "new");
+});
 
 test("a late old-address quote cannot replace the newer shipping selection", async (t) => {
   const body = deferred();

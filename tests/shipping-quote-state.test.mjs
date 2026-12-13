@@ -232,7 +232,7 @@ describe("shipping quote state helpers", () => {
     const priority = { objectId: "quote-only:priority", amountCents: 1400 };
 
     assert.equal(preferredAutomaticShippingRate([pickup, priority, ground]), ground);
-    assert.equal(preferredAutomaticShippingRate([pickup]), pickup);
+    assert.equal(preferredAutomaticShippingRate([pickup]), null);
     assert.equal(preferredAutomaticShippingRate([]), null);
   });
 
