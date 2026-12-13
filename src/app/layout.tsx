@@ -173,6 +173,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     <li><Link href="/about" className="text-neutral-600 hover:text-neutral-900 hover:underline">About</Link></li>
                     <li><Link href="/terms" className="text-neutral-600 hover:text-neutral-900 hover:underline">Terms of Service</Link></li>
                     <li><Link href="/privacy" className="text-neutral-600 hover:text-neutral-900 hover:underline">Privacy Policy</Link></li>
+                    <li><Link href="/privacy#analytics-choice" className="text-neutral-600 hover:text-neutral-900 hover:underline">Privacy choices</Link></li>
                     <li><Link href="/legal/data-request" className="text-neutral-600 hover:text-neutral-900 hover:underline">Data request</Link></li>
                   </ul>
                 </nav>
@@ -189,7 +190,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </div>
           </footer>
         </Providers>
-        <SiteAnalytics />
+        <Suspense fallback={null}><SiteAnalytics /></Suspense>
       </body>
     </html>
   );

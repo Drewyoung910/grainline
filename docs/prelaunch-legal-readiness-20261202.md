@@ -33,8 +33,11 @@ business better than broad public claims.
 
 ### L0-1 — Accepted legal version does not identify the displayed text
 
-- `/terms` and `/privacy` now say `Last Updated: December 2, 2026`; their displayed text had already
-  changed after the accepted version was frozen.
+- This review branch keeps the December 2 Terms and updates the December 12 Privacy draft on
+  location, storage, activity counts and Guild decisions. Both already differed from the accepted
+  package. Reconcile the Guild review language with counsel before publication. A separate
+  Terms proposal remains at eb6125062. This record cannot establish what any particular user saw.
+  Review the [measurement and release checklist](marketplace-measurement-20261212.md) before publication.
 - `CURRENT_TERMS_VERSION`, the owner mutation function, and provenance inspection all identify the
   accepted package as `2026-06-14`.
 - The acceptance record stores a version and timestamp, but not a digest or immutable snapshot of the
@@ -165,6 +168,8 @@ Closure evidence for any allowed high-risk category:
 - counsel-approved Made in USA and product-claim guidance.
 
 ### L0-8 — Privacy promises require provider-side proof
+
+Keep optional Web Analytics disabled until the [provider traffic, retention and withdrawal checks](analytics-review-20261212.md) and legal review are complete.
 
 The application has substantial account export/deletion and retention controls, but provider copies
 and legacy media remain an acknowledged launch gap. The prior Privacy text also inaccurately described

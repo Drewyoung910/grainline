@@ -19,7 +19,7 @@ const REQUIRED_HEADER_VALUES = [
   ["x-dns-prefetch-control", "on"],
   ["x-frame-options", "SAMEORIGIN"],
   ["x-content-type-options", "nosniff"],
-  ["referrer-policy", "strict-origin-when-cross-origin"],
+  ["referrer-policy", "strict-origin"],
   ["cross-origin-opener-policy", "same-origin-allow-popups"],
   ["cross-origin-resource-policy", "same-site"],
   ["permissions-policy", "camera=(), microphone=(), geolocation=(self)"],

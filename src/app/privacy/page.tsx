@@ -1,4 +1,5 @@
 // src/app/privacy/page.tsx
+import AnalyticsPreference from "@/components/AnalyticsPreference";
 import PublicPageHeader from "@/components/PublicPageHeader";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -138,8 +139,19 @@ export default function PrivacyPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">2.7 Location Data</h3>
           <p>
-            We collect approximate location data (city, state, country) derived from your IP address
-            for general analytics and to improve location-based features. For map features, Makers
+            Our hosting provider can estimate a location from your IP address. We use the
+            country provided with a request, when available, to check whether the Platform
+            is available in your region.
+          </p>
+          <p className="mt-3">
+            If you choose to find nearby shops or listings, your browser may ask for permission to
+            share device coordinates. We round the point for your search or map link. The link can
+            reveal your area to anyone you share it with and can appear in browser history and
+            request logs. Older links and saved searches may contain more precise coordinates.
+            You can browse without using your device location.
+          </p>
+          <p className="mt-3">
+            For map features, Makers
             may optionally provide precise workshop location coordinates. Your precise GPS coordinates
             are stored securely. Grainline displays an approximate point by default. A Maker may
             separately choose to publish the exact saved pin after reviewing an explicit warning that
@@ -222,7 +234,9 @@ export default function PrivacyPage() {
           <p>
             If you save a search, we store your search filters including search query, category,
             listing type, price range, shipping speed, rating, location radius, sort, and tags.
-            You may delete saved searches at any time from your account.
+            A saved distance filter includes the center coordinates as well as the radius.
+            You can delete a saved search from your account. This does not clear links from browser
+            history or copies you have shared.
           </p>
         </section>
 
@@ -287,9 +301,10 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Seller performance evaluation.</strong> We automatically calculate seller
-              performance metrics to determine eligibility for the Guild Verification Program. While
-              metrics are calculated automatically, all badge approval and revocation decisions include
-              human review.
+              performance metrics to determine eligibility for the Guild Verification Program.
+              Automated checks can remove badges based on shop activity or performance without
+              prior staff review. You can contact <a href="/support" className="underline">support</a>
+              {" "}if you think we used incorrect information.
             </li>
             <li>
               <strong>Algorithmic recommendations.</strong> We use Platform activity data (views,
@@ -405,10 +420,12 @@ export default function PrivacyPage() {
             <li>
               <strong>Vercel</strong> — Cloud hosting and infrastructure. The Platform is hosted on
               Vercel&apos;s servers. Vercel processes web requests and may access request data
-              including IP addresses in the course of providing hosting services. We also use
-              Vercel Web Analytics to count visitors and page views. It does not set cookies, and we
-              send it page paths without search terms, order numbers, or conversation identifiers. It
-              is not used on cart, checkout, or staff pages.{" "}
+              including IP addresses in the course of providing hosting services. With your permission, we may use
+              Vercel Web Analytics to count visitors and page views on selected public pages.
+              This can include the page path, referring site, browser, device type and approximate
+              location inferred from network information. We exclude searches with query parameters,
+              individual listings, checkout, sign-in, account, messaging and staff pages from these
+              counts. You can change your <a className="underline" href="#analytics-choice">privacy choices</a> below.{" "}
               <a href="https://vercel.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="underline">vercel.com/legal/privacy-policy</a>
             </li>
             <li>
@@ -506,8 +523,8 @@ export default function PrivacyPage() {
             express interest in a Commission Request); your follower count (publicly visible on your
             profile); and your shop&apos;s reviews, ratings, and active listings (publicly visible).
             Additionally, if you purchase from another Maker, your name and review will be visible to
-            that Maker. Detailed seller analytics (views, clicks, conversion data) are visible only
-            to the individual Maker.
+            that Maker. Your detailed analytics dashboard shows your own shop&apos;s views, clicks and sales.
+            Other Makers cannot see your dashboard.
           </p>
         </section>
 
@@ -518,38 +535,40 @@ export default function PrivacyPage() {
             We use cookies and similar tracking technologies to operate and improve the Platform.
           </p>
 
-          <h3 className="text-base font-semibold mt-6 mb-2">5.1 Types of Cookies We Use</h3>
+          <AnalyticsPreference />
+
+          <h3 className="text-base font-semibold mt-6 mb-2">5.1 Cookies and Browser Storage</h3>
           <ul className="list-disc pl-6 mt-3 space-y-2">
             <li>
-              <strong>Essential cookies.</strong> Necessary for the Platform to function. These include
-              authentication session cookies (managed by Clerk) and shopping cart cookies. You cannot
-              opt out of essential cookies while using the Platform.
+              <strong>Sign-in and security.</strong> Our providers use cookies to maintain your session
+              and help prevent abuse. Blocking these can prevent sign-in or checkout.
+              We also keep your signed-in account ID in local storage so we can detect sign-out
+              or a change of account and clear local shopping and search history on that browser.
             </li>
             <li>
-              <strong>Functional cookies.</strong> Remember your preferences and settings, such as
-              recently viewed listings (stored as a client-side cookie) and notification preferences.
+              <strong>Shopping and checkout.</strong> We use local storage for the guest cart.
+              It can persist between visits and items may transfer to your account when you sign in.
+              During checkout we use session storage for shipping address, rate selections, gift
+              details and checkout progress. On shared devices, sign out and clear site data.
             </li>
             <li>
-              <strong>Analytics cookies.</strong> Help us understand how users interact with the
-              Platform. We use this data in aggregate to improve our features. These cookies are
-              optional.
+              <strong>Optional analytics.</strong> Vercel Web Analytics does not use cookies.
+              It is off by default. If you opt in, we save that permission in this browser’s local
+              storage until you withdraw it or clear site data. It contains no account ID.
+              Clearing permission stops future optional page counts and does not erase earlier reports.
             </li>
             <li>
-              <strong>Rate limiting cookies.</strong> We use httpOnly cookies to prevent abuse of view
-              and click tracking endpoints. These cookies store capped lists of recent listing
-              identifiers for deduplication, contain no directly identifying personal information,
-              and expire within 24 hours.
+              <strong>Listing and shop activity.</strong> We count listing opens, card clicks and
+              shop visits to help Makers understand activity and help us rank listings. Cookies
+              and request limits filter repeat activity. A shared connection or a different browser
+              can affect these counts. They do not tell us how many unique people visited.
+              Scheduled cleanup targets daily listing and shop counts older than 730 days.
+              Separate cumulative counters can remain longer.
             </li>
             <li>
-              <strong>Recently viewed cookie.</strong> We store a client-side cookie containing the
-              IDs of up to 10 recently viewed listings to display your browsing history. This cookie
-              expires after 30 days and contains only listing identifiers — no personal information.
-            </li>
-            <li>
-              <strong>Payment processing cookies.</strong> Stripe.js, our payment processor&apos;s
-              client-side library, may set cookies and collect device fingerprint information on pages
-              where payment functionality is present. This data is used by Stripe for fraud prevention
-              and is governed by Stripe&apos;s Privacy Policy and Cookie Policy.
+              <strong>Payment processing cookies.</strong> Stripe.js can set cookies and collect
+              device information for payment processing and fraud prevention when it loads, even
+              if you do not complete a purchase.
             </li>
           </ul>
           <p className="mt-4">
@@ -559,10 +578,10 @@ export default function PrivacyPage() {
           <ul className="list-disc pl-6 mt-3 space-y-2">
             <li><strong>Clerk authentication cookies:</strong> Session cookies set by our authentication provider to maintain your logged-in state. These are essential cookies that expire when your session ends or after the period configured by Clerk.</li>
             <li><strong>Cloudflare security cookies (__cf_bm):</strong> Set by Cloudflare to distinguish humans from bots and protect against DDoS attacks. Expires after 30 minutes of inactivity.</li>
-            <li><strong>Stripe cookies:</strong> Set by Stripe&apos;s client-side library (Stripe.js) on pages with payment functionality for fraud prevention and payment processing. Governed by Stripe&apos;s Cookie Policy.</li>
-            <li><strong>Grainline rate-limiting cookies:</strong> httpOnly cookies that store up to 50 recently viewed or clicked listing IDs to prevent duplicate tracking counts. Expire within 24 hours.</li>
-            <li><strong>Grainline recent-search history:</strong> Up to 5 of your recent searches, kept in your browser&apos;s local storage so the search box can offer them again. The list stays on your device and is cleared when you sign out or clear it from the search box.</li>
-            <li><strong>Grainline recently-viewed cookie:</strong> Client-side cookie containing listing IDs (up to 10) for your browsing history display. Expires after 30 days. Contains only listing identifiers — no personal information.</li>
+            <li><strong>Stripe cookies:</strong> Set when Stripe&apos;s client-side library (Stripe.js) loads for fraud prevention and payment processing. Governed by Stripe&apos;s Cookie Policy.</li>
+            <li><strong>Grainline rate-limiting cookies:</strong> Each HttpOnly cookie can hold up to 50 recent listing or shop identifiers to reduce duplicate counts. Each update resets a 24-hour expiration.</li>
+            <li><strong>Grainline recent-search history:</strong> Up to 5 of your recent searches, kept in your browser&apos;s local storage so the search box can offer them again. The history list stays on your device. Running a search sends the search terms and filters to Grainline. You can clear the list from the search box or sign out.</li>
+            <li><strong>Grainline recently-viewed cookie:</strong> Client-side cookie containing listing IDs (up to 10) for your browsing history display. Each update resets a 30-day expiration. Anyone using that browser may see these items.</li>
           </ul>
           <p className="mt-3">
             This list may change as we add or remove features. We will update this policy to reflect
@@ -584,12 +603,10 @@ export default function PrivacyPage() {
             currently respond to DNT signals.
           </p>
           <p className="mt-3">
-            Global Privacy Control (GPC) is a separate browser signal recognized by certain state
-            privacy laws. Grainline does not sell personal information, share personal information for
-            cross-context behavioral advertising, or run third-party behavioral advertising, so the
-            current Platform does not require a separate sale/sharing opt-out toggle for GPC to change.
-            If Grainline adds any feature that would involve sale or sharing of personal information,
-            we will honor applicable GPC opt-out requirements before enabling that feature.
+            When your browser signals Global Privacy Control (GPC) to our page, optional
+            Vercel page counts stay off even if you previously allowed them. GPC does not delete
+            an earlier permission. You can clear it in the privacy choices above.
+            GPC does not currently switch off first-party activity counting or browser storage.
           </p>
           <p className="mt-3">
             Regardless of DNT or GPC settings, we do not engage in cross-site tracking, third-party
@@ -733,7 +750,9 @@ export default function PrivacyPage() {
 
           <h3 className="text-base font-semibold mt-6 mb-2">7.1 How to Exercise Your Rights</h3>
           <p>
-            To exercise any of the rights described in this section, please contact us at{" "}
+            Use our <a href="/legal/data-request" className="underline">data request form</a>
+            {" "}for access, correction, deletion, a copy of your data, an opt-out or an appeal.
+            You can also email{" "}
             <a href="mailto:privacy@thegrainline.com" className="underline">privacy@thegrainline.com</a>.
             We will respond within the timeframe required by applicable law. We may need to verify
             your identity before processing your request.
@@ -745,11 +764,11 @@ export default function PrivacyPage() {
             apply to Grainline, California residents may have the following rights:
           </p>
           <ul className="list-disc pl-6 mt-3 space-y-2">
-            <li><strong>Right to know</strong> — the categories and specific pieces of personal information we have collected, used, disclosed, or sold about you in the past 12 months</li>
+            <li><strong>Right to know</strong> — ask about categories and specific pieces of personal information we collect, how we use them and who receives them</li>
             <li><strong>Right to delete</strong> — personal information we have collected, subject to certain exceptions</li>
             <li><strong>Right to correct</strong> — inaccurate personal information we maintain about you</li>
-            <li><strong>Right to opt out of sale or sharing</strong> — we do not sell or share personal information for cross-context behavioral advertising, so this right is not applicable</li>
-            <li><strong>Right to limit use of sensitive personal information</strong> — we do not use sensitive personal information beyond what is necessary to provide the Platform</li>
+            <li><strong>Right to opt out of sale or sharing</strong> — request that your information not be sold or shared for cross-context behavioral advertising</li>
+            <li><strong>Right to limit use of sensitive personal information</strong> — request limits on certain uses and disclosures of your sensitive information</li>
             <li><strong>Right to non-discrimination</strong> — we will not discriminate against you for exercising your CCPA/CPRA rights</li>
           </ul>
           <p className="mt-3">
@@ -800,9 +819,11 @@ export default function PrivacyPage() {
             laws, including rights to access, correct, delete, and port personal data, and to opt out
             of targeted advertising and data sales. We do not sell personal data or engage in targeted
             advertising. To exercise any privacy right regardless of your state of residence, contact
-            us at privacy@thegrainline.com. We will respond within the timeframe required by your
-            applicable state law (typically 30–45 days). If we decline a request, you may have the
-            right to appeal — contact us for appeal instructions.
+            us at <a href="mailto:privacy@thegrainline.com" className="underline">privacy@thegrainline.com</a>.
+            We will respond within the timeframe required by applicable law. If you disagree
+            with our decision, choose “Appeal a decision” on the{" "}
+            <a href="/legal/data-request" className="underline">data request form</a> and
+            identify the original request. Please do not include passwords or payment details.
           </p>
         </section>
 

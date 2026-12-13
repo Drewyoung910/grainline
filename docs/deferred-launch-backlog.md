@@ -96,7 +96,7 @@ finding or an implicit change to automatic dismissal behavior.
 | Sentry cron alerting | Launch blocker | Provider/runtime evidence for Sentry cron monitors and alert routing. | `npm run audit:sentry-crons` passes with live read-only Sentry credentials and a retained sanitized artifact showing every `vercel.json` cron has a matching monitor plus alert-routing configuration for `cron_ops_health`, `AccountDeletionSideEffect`, direct-upload cleanup, webhook failure spikes, and CSP; dashboard screenshots or exported evidence show actual notification delivery/routing. |
 | Cloudflare R2 posture and smoke | Launch blocker | ListBucket/public bucket posture plus production upload smoke/public-availability proof. | Dashboard/CLI evidence shows no public listing/ListBucket exposure; `npm run audit:r2-upload` passes with production-like credentials and a retained sanitized evidence artifact. |
 | HSTS preload | Decision required | Actual preload submission/status, not just source-configured header. | Decide whether to submit `thegrainline.com`; if yes, record hstspreload.org pending/preloaded status; if no, record the legal/ops reason. |
-| Vercel Analytics and Speed Insights | Analytics approved by Drew 2026-12-12; Speed Insights still decision required | Product/privacy decision before introducing Vercel telemetry. | Web Analytics: installed through `src/components/SiteAnalytics.tsx`, disclosed in the Privacy Policy and listed in `docs/checkout-script-inventory.md`; attorney review of the added disclosure remains with the general policy review. Speed Insights: keep absent, or update privacy/product docs and tests first. |
+| Vercel Analytics and Speed Insights | Web Analytics approved by Drew 2026-12-12, off pending [provider checks](analytics-review-20261212.md) | Provider traffic and attorney review of the disclosure. | Explicit opt-in only on reviewed public pages. Speed Insights still requires a separate decision. |
 | Homepage browser a11y/runtime proof | Launch blocker | Browser proof beyond static source guardrails. | Playwright or manual browser evidence covers desktop/mobile first viewport, reduced motion, keyboard nav, skip link, and no incoherent overlap. |
 | Deployed security headers | Launch blocker | Runtime proof beyond `next.config.ts` and static tests. | `npm run audit:deployed-headers` passes against `https://thegrainline.com` with a retained sanitized artifact, and securityheaders.com, SSL Labs, and hstspreload.org evidence are retained separately. |
 
@@ -134,6 +134,21 @@ The local correction keeps the open thread, filters and workspace while paging.
 Recheck with signed-in buyers and makers on desktop and phone, with at least
 51 conversations and an empty filtered first page, before closing the live issue.
 See the [review record](analytics-review-20261212.md).
+
+## December 12 refund and checkout acceptance
+
+Before release, prove the seller queue correction and buyer and maker refund
+states together in staging. Check a pending refund, completion and a failed
+or reversed payment against provider test events. Check pickup privacy, an
+incomplete mixed parcel, a missing amount and an explicitly free rate in both
+checkout paths. Verify private file cleanup with real staging identities.
+See the [integration evidence](analytics-review-20261212.md#integration-after-838-and-839).
+
+On the reviewed app, verify retries from older tabs, item and wrap price changes
+after review, and a second shop failing after the first has reserved stock.
+Test failed sends and cross-account navigation without stale sidebar details.
+Repeat map pagination on iPhone and check mixed city membership against seeded
+shops. Require the staged CI run and refreshed dependency audit before release.
 
 ## December 8 Production UI regression acceptance
 

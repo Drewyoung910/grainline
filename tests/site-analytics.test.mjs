@@ -1,0 +1,179 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import React from "react";
+import { createRequire } from "node:module";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as paths from "../src/lib/analyticsPath.ts";
+
+// Use the SDK's CommonJS entry so the hook mock also reaches its React import.
+const { Analytics } = createRequire(import.meta.url)("@vercel/analytics/react");
+const flag = "NEXT_PUBLIC_SITE_ANALYTICS_ENABLED";
+const origin = "https://thegrainline.com";
+const url = origin + "/browse";
+const key = "grainline:vercel-pageviews:v1";
+
+function fixture(t) {
+  const values = new Map();
+  const old = process.env[flag];
+  const oldEnv = process.env.NODE_ENV;
+  const scripts = [];
+  const browser = Object.assign(new EventTarget(), {
+    location: new URL(url), navigator: {},
+    localStorage: {
+      getItem: (k) => values.get(k) ?? null,
+      setItem: (k, v) => values.set(k, v),
+      removeItem: (k) => values.delete(k),
+    },
+  });
+  const doc = {
+    referrer: "",
+    head: { querySelector: () => null, appendChild: (el) => scripts.push(el) },
+    createElement: (name) => ({ name, dataset: {} }),
+  };
+  globalThis.window = browser;
+  globalThis.document = doc;
+  process.env.NODE_ENV = "production";
+  process.env[flag] = "true";
+  t.after(() => {
+    if (old === undefined) delete process.env[flag];
+    else process.env[flag] = old;
+    if (oldEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = oldEnv;
+    delete globalThis.window;
+    delete globalThis.document;
+  });
+
+  let subscribe;
+  const modules = {
+    react: { ...React, useSyncExternalStore: (sub, snapshot) => {
+      subscribe = sub;
+      return snapshot();
+    } },
+    "@/lib/analyticsPath": paths,
+    "@vercel/analytics/react": { Analytics },
+    "next/navigation": {
+      usePathname: () => browser.location.pathname,
+      useSearchParams: () => browser.location.searchParams,
+    },
+  };
+  const pref = loadWithStubs("src/lib/analyticsPreference.ts", modules);
+  modules["@/lib/analyticsPreference"] = pref;
+  const Site = loadWithStubs("src/components/SiteAnalytics.tsx", modules).default;
+  const Control = loadWithStubs("src/components/AnalyticsPreference.tsx", modules).default;
+  const render = () => {
+    const node = Site();
+    return node && node.type(node.props);
+  };
+  const control = () => renderToStaticMarkup(React.createElement(Control));
+  return { values, browser, doc, pref, render, control, scripts, subscribe: (fn) => subscribe(fn) };
+}
+
+test("default off even with existing permission, preview off, no grant or analytics on disabled builds", (t) => {
+  const { browser, pref, render, control, values } = fixture(t);
+  values.set(key, "allow");
+  for (const setting of [undefined, "false", "1", "TRUE"]) {
+    if (setting === undefined) delete process.env[flag];
+    else process.env[flag] = setting;
+    assert.equal(render(), null);
+    assert.doesNotMatch(control(), /Allow page counts/);
+    assert.equal(pref.setAnalyticsChoice(true), false);
+  }
+  process.env[flag] = "true";
+  browser.location = new URL("https://preview.example/browse");
+  assert.equal(render(), null);
+  assert.equal(pref.setAnalyticsChoice(false), true);
+  assert.equal(values.size, 0);
+});
+
+test("require positive consent and send only a clean, matching page view through the installed SDK", (t) => {
+  const { render, pref, values, browser, control, scripts } = fixture(t);
+  assert.equal(render(), null);
+  assert.equal(values.size, 0);
+  assert.match(control(), /Off for this browser/);
+  values.set(key, "yes");
+  assert.equal(render(), null);
+  assert.equal(pref.setAnalyticsChoice(true), true);
+  assert.deepEqual([...values], [[key, "allow"]]);
+  assert.match(control(), /On for this browser/);
+  const node = render();
+  assert.equal(node.type, Analytics);
+  // Run the package's actual script injector and route effects against an inert DOM.
+  t.mock.method(React, "useEffect", (effect) => effect());
+  node.type(node.props);
+  assert.equal(scripts.length, 1);
+  assert.equal(scripts[0].src, "/_vercel/insights/script.js");
+  assert.equal(scripts[0].dataset.disableAutoTrack, "1");
+  const [[hook, send], [kind, view]] = browser.vaq;
+  assert.equal(hook, "beforeSend");
+  assert.equal(kind, "pageview");
+  assert.deepEqual(view, { path: "/browse", route: "/browse" });
+  assert.deepEqual(send({ type: "pageview", url, extra: "private" }), { type: "pageview", url });
+  assert.equal(send({ type: "event", url }), null);
+  assert.equal(send({ type: "pageview", url: origin + "/about" }), null);
+  assert.equal(send({ type: "pageview", url: url + "?private" }), null);
+});
+
+test("a retained callback fails closed on navigation, signal change, loss of consent and private referrers", (t) => {
+  const { render, browser, doc, pref, values, control } = fixture(t);
+  pref.setAnalyticsChoice(true);
+  const send = render().props.beforeSend;
+  const event = { type: "pageview", url };
+  for (const path of ["/listing/a", "/admin", "/cart", "/messages/id", "/sign-in", "/browse?key=browse", "/browse#private"]) {
+    browser.location = new URL(origin + path);
+    assert.equal(render(), null);
+    assert.equal(send(event), null);
+    assert.equal(send({ ...event, url: browser.location.href }), null);
+  }
+  browser.location = new URL(url);
+  doc.referrer = origin + "/account/orders/private?name=example";
+  assert.equal(render(), null);
+  assert.equal(send(event), null);
+  doc.referrer = origin + "/";
+  assert.deepEqual(send(event), event);
+  browser.navigator.globalPrivacyControl = true;
+  assert.equal(render(), null);
+  assert.match(control(), /Global Privacy Control/);
+  assert.equal(pref.setAnalyticsChoice(true), false);
+  assert.equal(send(event), null);
+  assert.equal(pref.setAnalyticsChoice(false), true);
+  browser.navigator.globalPrivacyControl = false;
+  assert.equal(send(event), null);
+  pref.setAnalyticsChoice(true);
+  values.clear(); // another tab, before this tab has received the storage event
+  assert.equal(send(event), null);
+});
+
+test("same-tab, cross-tab and page restoration changes notify subscribers and detach cleanly", (t) => {
+  const { pref, browser, render, subscribe } = fixture(t);
+  render();
+  const observed = [];
+  const unsubscribe = subscribe(() => observed.push(pref.analyticsChoice()));
+  pref.setAnalyticsChoice(true);
+  browser.localStorage.removeItem(key);
+  browser.dispatchEvent(new Event("storage"));
+  browser.navigator.globalPrivacyControl = true;
+  browser.dispatchEvent(new Event("pageshow"));
+  unsubscribe();
+  browser.dispatchEvent(new Event("pageshow"));
+  assert.deepEqual(observed, ["on", "off", "gpc"]);
+});
+
+test("denied storage, failed grant and failed withdrawal never enable sending in this tab", (t) => {
+  const { browser, render, pref, values } = fixture(t);
+  const denied = () => { throw new Error("browser storage unavailable"); };
+  browser.localStorage.setItem = denied;
+  assert.equal(pref.setAnalyticsChoice(true), false);
+  assert.equal(render(), null);
+  values.set(key, "allow");
+  const send = render().props.beforeSend;
+  browser.localStorage.removeItem = denied;
+  assert.equal(pref.setAnalyticsChoice(false), false);
+  assert.equal(send({ type: "pageview", url }), null);
+  assert.equal(render(), null);
+  browser.localStorage.removeItem = (k) => values.delete(k);
+  assert.equal(pref.setAnalyticsChoice(false), true);
+  Object.defineProperty(browser, "localStorage", { get: denied });
+  assert.equal(pref.analyticsChoice(), "unavailable");
+  assert.equal(render(), null);
+});
