@@ -143,9 +143,9 @@ export default function WorkspaceSidebar({
   return (
     <>
       {/* Phones and tablets */}
-      <div className="-mx-4 pt-4 sm:-mx-6 lg:hidden">
+      <div className="-mx-4 sm:-mx-6 lg:hidden">
         {/* Space is reserved so the links stay still while the name loads. */}
-        <div className="flex min-h-[36px] items-center gap-2.5 px-4 pb-2 sm:px-6">
+        <div className="flex min-h-[60px] items-center gap-2.5 px-4 sm:px-6">
           {identity?.avatarUrl ? (
             <MediaImage
               src={identity.avatarUrl}

@@ -85,7 +85,9 @@ export default function ScrollFadeRow({
     <div
       ref={setScrollElement}
       onScroll={updateEdgeState}
-      className={`${fadeClass} ${directChildren ? "scroll-fade-direct" : ""} scrollbar-hidden ${className}`}
+      // `relative` keeps the cards' hidden screen-reader text inside the row;
+      // otherwise it widens the whole page and a phone zooms out to fit it.
+      className={`relative ${fadeClass} ${directChildren ? "scroll-fade-direct" : ""} scrollbar-hidden ${className}`}
     >
       {children}
       {directChildren && <span aria-hidden="true" className="scroll-fade-spacer" />}

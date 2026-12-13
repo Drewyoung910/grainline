@@ -63,10 +63,10 @@ describe("header, favorite, cart, and review regressions", () => {
   it("makes the cart fallback match its progress, items, gift, total, and action layout", () => {
     const cart = source("src/app/cart/page.tsx");
     assert.match(cart, /aria-label="Loading cart"/);
-    assert.match(cart, /h-9 w-\[18rem\].*rounded-full/);
+    assert.match(cart, /h-10 w-full max-w-md animate-pulse rounded-xl/);
     assert.match(cart, /border-b border-neutral-200\/70 pb-3/);
-    assert.match(cart, /h-16 w-16 shrink-0 animate-pulse/);
-    assert.match(cart, /space-y-2 border-t border-neutral-100 px-4 py-3/);
-    assert.match(cart, /h-11 w-full animate-pulse rounded-md/);
+    assert.match(cart, /size-20 shrink-0 animate-pulse/);
+    assert.match(cart, /space-y-2 border-t border-neutral-200\/60 py-4/);
+    assert.match(cart, /h-11 w-full animate-pulse rounded-full/);
   });
 });

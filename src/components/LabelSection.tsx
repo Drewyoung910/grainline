@@ -142,7 +142,7 @@ export default function LabelSection({
             {error}
           </div>
         )}
-        <ul className="divide-y rounded border bg-white">
+        <ul className="divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200 bg-white">
           {rates.map((r) => (
             <li key={r.objectId}>
               <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-neutral-50 has-disabled:cursor-wait has-disabled:opacity-70">
@@ -173,13 +173,15 @@ export default function LabelSection({
         </ul>
         <div className="flex items-center gap-3">
           <button
+            type="button"
             onClick={confirmRate}
             disabled={!selectedRate || confirming}
-            className="rounded-full bg-[#2C1F1A] px-4 py-2 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-50"
+            className="btn btn-primary btn-sm"
           >
             {confirming ? "Purchasing…" : "Purchase label"}
           </button>
           <button
+            type="button"
             onClick={() => { setRates(null); setSelectedRate(null); setError(null); }}
             disabled={confirming}
             className="text-sm text-neutral-500 hover:text-neutral-800"
@@ -200,9 +202,10 @@ export default function LabelSection({
         </div>
       )}
       <button
+        type="button"
         onClick={() => purchaseLabel()}
         disabled={loading}
-        className="rounded-full bg-[#2C1F1A] px-4 py-2 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-50"
+        className="btn btn-primary btn-sm"
       >
         {loading ? "Getting rates…" : "Purchase Label"}
       </button>

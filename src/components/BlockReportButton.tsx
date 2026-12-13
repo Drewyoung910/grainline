@@ -261,7 +261,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
         onClick={open ? handleClose : handleOpen}
         className={appearance === "button"
           ? `btn btn-sm btn-secondary size-[38px] p-0! pointer-coarse:size-11 ${open ? "bg-[#F3EEE5]!" : ""}`
-          : `inline-flex min-h-10 min-w-10 items-center justify-center rounded-full text-neutral-500 transition-[background-color,color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-neutral-900/10 hover:text-neutral-800 active:bg-neutral-900/10 motion-safe:active:scale-[0.92] ${open ? "bg-neutral-900/10 text-neutral-800" : ""}`}
+          : `inline-flex min-h-10 min-w-10 items-center justify-center rounded-full text-neutral-500 transition-[background-color,color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-neutral-900/10 hover:text-neutral-800 active:bg-neutral-900/10 press ${open ? "bg-neutral-900/10 text-neutral-800" : ""}`}
         aria-label="More options"
         aria-expanded={open}
         aria-haspopup="dialog"

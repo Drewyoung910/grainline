@@ -174,7 +174,18 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     &:active {
-      scale: 0.97;
+      scale: var(--press, 0.97);
+    }
+  }
+}
+/* The shared press-in, for controls that are neither a <button> nor `.btn`
+   (links styled as controls) or that set their own transition. --press comes
+   from PressDepth, so every control moves in by the same number of pixels.
+   Never write an active:scale-* percentage by hand. */
+@utility press {
+  @media (prefers-reduced-motion: no-preference) {
+    &:active {
+      scale: var(--press, 0.97);
     }
   }
 }
@@ -414,8 +425,10 @@ html {
       transition-duration: 120ms;
       transition-timing-function: ease-out;
     }
-    button:not(:disabled):not([class*="cl-"]):active {
-      scale: 0.97;
+    button:not(:disabled):not([class*="cl-"]):active,
+    /* Links shaped like buttons press like them. */
+    a[class*="rounded-full"]:not([class*="cl-"]):active {
+      scale: var(--press, 0.97);
     }
   }
 }
@@ -746,6 +759,23 @@ input, textarea, select {
   }
 }
 
+/* The shop list beside (desktop) or under (phone) the makers map. Fades the
+   end that still has more: sideways on a phone, top and bottom on desktop. */
+.maker-list-fade {
+  --fade-before: 0px;
+  --fade-after: 0px;
+  --fade-direction: to right;
+  mask-image: linear-gradient(var(--fade-direction), transparent, black var(--fade-before), black calc(100% - var(--fade-after)), transparent);
+  -webkit-mask-image: linear-gradient(var(--fade-direction), transparent, black var(--fade-before), black calc(100% - var(--fade-after)), transparent);
+}
+.maker-list-fade[data-more-before] { --fade-before: 16px; }
+.maker-list-fade[data-more-after] { --fade-after: 16px; }
+@media (min-width: 1024px) {
+  .maker-list-fade { --fade-direction: to bottom; }
+  .maker-list-fade[data-more-before] { --fade-before: 32px; }
+  .maker-list-fade[data-more-after] { --fade-after: 48px; }
+}
+
 /* ── Motion (2026-10-27 polish pass) ─────────────────────────────────────
    Every animation below only runs when the visitor has not asked for reduced
    motion. Only opacity and transform animate, so nothing re-lays out the
@@ -1035,7 +1065,7 @@ input, textarea, select {
 @media (prefers-reduced-motion: no-preference) {
   /* Checkout: each step's content rises in when the step changes; the
      current step's pill springs in. */
-  [data-cart-steps] > :nth-child(n + 3) {
+  [data-cart-steps] > [data-step-content] {
     animation: step-in 0.4s var(--motion-ease-out) backwards;
   }
   .step-pill-in {

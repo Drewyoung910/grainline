@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import ShippingAddressForm from "./ShippingAddressForm";
 import ShippingRateSelector from "./ShippingRateSelector";
+import CheckoutSteps from "./CheckoutSteps";
 import GiftNoteSection from "./GiftNoteSection";
 import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
@@ -22,6 +23,12 @@ const EmbeddedCheckoutPanel = dynamic(() => import("./EmbeddedCheckoutPanel"), {
 });
 
 type ModalStep = "address" | "shipping" | "payment";
+
+const BUY_NOW_STEPS = [
+  { key: "address", label: "Address" },
+  { key: "shipping", label: "Shipping" },
+  { key: "payment", label: "Payment" },
+] as const;
 
 type Props = {
   listingId: string;
@@ -500,7 +507,8 @@ export default function BuyNowCheckoutModal({
           </div>
           <button
             onClick={onClose}
-            className="text-neutral-500 hover:text-neutral-600 ml-3 flex-shrink-0"
+            type="button"
+            className="-mr-2.5 ml-3 inline-flex size-11 flex-shrink-0 items-center justify-center rounded-full text-neutral-600 hover:bg-[#EFEAE0] hover:text-neutral-900"
             aria-label="Close"
           >
             <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
@@ -514,30 +522,17 @@ export default function BuyNowCheckoutModal({
           </button>
         </div>
 
-        {/* Step indicator */}
-        <div className="flex items-center gap-2 text-xs px-5 pt-3 pb-1">
-          {[
-            { key: "address", label: "Address" },
-            { key: "shipping", label: "Shipping" },
-            { key: "payment", label: "Payment" },
-          ].map((s, i) => (
-            <span key={s.key} className="flex items-center gap-2">
-              {i > 0 && <ChevronRight size={13} className="shrink-0 text-neutral-300" />}
-              <span
-                className={
-                  step === s.key
-                    ? "text-neutral-900 font-medium"
-                    : "text-neutral-500"
-                }
-              >
-                {s.label}
-              </span>
-            </span>
-          ))}
+        <div className="px-5 pt-4">
+          <CheckoutSteps
+            steps={BUY_NOW_STEPS}
+            current={step}
+            canRevisit={(key) => key === "address" && step === "shipping" && !creatingSession}
+            onRevisit={handleReturnToAddress}
+          />
         </div>
 
         {/* Step content */}
-        <div className="px-5 pb-5 pt-3">
+        <div className="px-5 pb-5 pt-5">
           {error && (
             <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 mb-4">
               {error}
@@ -568,18 +563,19 @@ export default function BuyNowCheckoutModal({
           {/* Step 2: Shipping */}
           {!resumingSession && !rollingBackSession && step === "shipping" && shippingAddress && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between p-3 rounded-md bg-white border border-neutral-200 text-sm">
-                <span className="text-neutral-600 truncate mr-3 text-xs">
+              <div className="flex items-center justify-between gap-4 rounded-xl bg-[#EFEAE0] px-4 py-2 text-sm">
+                <span className="min-w-0 text-neutral-600">
                   <span className="font-medium text-neutral-900">
                     Delivering to:
                   </span>{" "}
-                  {shippingAddress.line1}, {shippingAddress.city},{" "}
+                  {shippingAddress.name}, {shippingAddress.line1},{" "}
+                  {shippingAddress.city},{" "}
                   {shippingAddress.state} {shippingAddress.postalCode}
                 </span>
                 <button
                   onClick={handleReturnToAddress}
                   disabled={creatingSession}
-                  className="text-xs text-neutral-500 hover:text-neutral-700 whitespace-nowrap flex-shrink-0"
+                  className="-mx-2 inline-flex min-h-11 shrink-0 items-center px-2 text-sm text-neutral-700 underline underline-offset-2 hover:text-neutral-900 disabled:opacity-50"
                 >
                   Change
                 </button>
@@ -639,9 +635,7 @@ export default function BuyNowCheckoutModal({
                         )
                       )
                     ) : (
-                      <span className="text-neutral-500 text-xs italic">
-                        Calculating...
-                      </span>
+                      "Choose one"
                     )}
                   </span>
                 </div>
@@ -656,9 +650,9 @@ export default function BuyNowCheckoutModal({
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between text-xs text-neutral-500">
+                <div className="flex justify-between text-neutral-600">
                   <span>Tax</span>
-                  <span>Calculated at payment</span>
+                  <span>Added at payment</span>
                 </div>
                 {selectedRate && (
                   <div className="flex justify-between font-medium text-neutral-900 pt-2 border-t border-neutral-200 text-sm">
@@ -670,7 +664,6 @@ export default function BuyNowCheckoutModal({
                           giftWrapAmountCents,
                         displayCurrency,
                       )}
-                      +
                     </span>
                   </div>
                 )}
@@ -694,7 +687,7 @@ export default function BuyNowCheckoutModal({
               <button
                 onClick={handleReturnToAddress}
                 disabled={creatingSession}
-                className="w-full text-sm text-neutral-500 hover:text-neutral-700"
+                className="min-h-11 w-full text-sm text-neutral-600 hover:text-neutral-900"
               >
                 ← Back to address
               </button>
@@ -728,6 +721,17 @@ export default function BuyNowCheckoutModal({
                   router.replace(`/checkout/success?session_id=${sessionId}`);
                 }}
               />
+              {/* Cancels this payment first, as closing the dialog does. An
+                  earlier checkout has no address here to go back to. */}
+              {!resumedEarlierSession && shippingAddress && (
+                <button
+                  type="button"
+                  onClick={() => resetCheckoutState({ rollback: true })}
+                  className="mt-2 min-h-11 w-full text-sm text-neutral-600 hover:text-neutral-900"
+                >
+                  ← Back to shipping
+                </button>
+              )}
               </>
             )}
 

@@ -47,14 +47,18 @@ export default function MessageComposer({
 
   // On a slow connection, say the message is still on its way. A quick send
   // finishes before this appears.
-  const [sendingSlowly, setSendingSlowly] = React.useState(false);
+  const [sendingFor, setSendingFor] = React.useState<"moment" | "while" | null>(null);
   React.useEffect(() => {
     if (!pending) {
-      setSendingSlowly(false);
+      setSendingFor(null);
       return;
     }
-    const timer = window.setTimeout(() => setSendingSlowly(true), 600);
-    return () => window.clearTimeout(timer);
+    const soon = window.setTimeout(() => setSendingFor("moment"), 600);
+    const later = window.setTimeout(() => setSendingFor("while"), 8000);
+    return () => {
+      window.clearTimeout(soon);
+      window.clearTimeout(later);
+    };
   }, [pending]);
 
   // Grow with the text up to 160px. Measured after every value change,
@@ -153,7 +157,7 @@ export default function MessageComposer({
         {canSend ? (
           <SubmitButton
             pendingLabel={<span className="opacity-60">{sendIcon}</span>}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#2C1F1A] text-[#FBF8F3] transition-[background-color,scale] hover:bg-[#3A2A24] disabled:opacity-60 motion-safe:active:scale-95"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#2C1F1A] text-[#FBF8F3] transition-[background-color,scale] hover:bg-[#3A2A24] disabled:opacity-60 press"
             aria-label="Send message"
           >
             {sendIcon}
@@ -170,8 +174,8 @@ export default function MessageComposer({
         )}
       </div>
 
-      <p role="status" className={sendingSlowly ? "mt-1.5 px-2 text-xs text-neutral-500" : "sr-only"}>
-        {sendingSlowly ? "Sending…" : ""}
+      <p role="status" className={sendingFor ? "mt-1.5 px-2 text-xs text-neutral-600" : "sr-only"}>
+        {sendingFor === "while" ? "Still sending. Your connection looks slow, so keep this page open." : sendingFor ? "Sending…" : ""}
       </p>
       {nearLimit ? (
         <p id="message-length" aria-live="polite" className="mt-1.5 px-2 text-right text-xs tabular-nums text-neutral-500">

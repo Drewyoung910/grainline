@@ -87,7 +87,7 @@ function ReceiptLines({
         </div>
         <div className="flex items-center justify-between text-sm">
           <div className="text-neutral-600">
-            Shipping{order.shippingTitle ? ` (${order.shippingTitle})` : ""}
+            Shipping{order.shippingTitle ? ` · ${order.shippingTitle}` : ""}
           </div>
           <div className="font-medium">{fmtMoney(order.shippingAmountCents, orderCurrency)}</div>
         </div>
@@ -210,12 +210,13 @@ export default async function CheckoutSuccessPage({
       const hasMixedCurrencies = currencies.length > 1;
 
       return (
-        <main className="mx-auto max-w-3xl p-8 space-y-6">
+        <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
           <CartCountRefresh />
           <header className="space-y-1">
             <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
             <p className="text-neutral-600 text-sm">
-              {orders.length} {orders.length === 1 ? "order has" : "orders have"} been paid.
+              {orders.length} {orders.length === 1 ? "order has" : "orders have"} been paid. We&apos;ll
+              email you when each one is on its way or ready for pickup.
             </p>
           </header>
 
@@ -268,9 +269,9 @@ export default async function CheckoutSuccessPage({
             </div>
           </section>
 
-          <div className="flex gap-3">
-            <Link href="/dashboard/orders" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">View my orders</Link>
-            <Link href="/browse" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">Keep shopping</Link>
+          <div className="flex flex-wrap gap-3">
+            <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+            <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
           </div>
         </main>
       );
@@ -289,13 +290,14 @@ export default async function CheckoutSuccessPage({
   const totalChargedCents = calculateOrderTotalCents(order);
 
   return (
-    <main className="mx-auto max-w-3xl p-8 space-y-6">
+    <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
       <CartCountRefresh />
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
         <p className="text-neutral-600 text-sm">
           Order <span className="font-mono">#{order.id.slice(-8)}</span>{" "}
-          has been paid.
+          has been paid. We&apos;ll email you when it&apos;s on its way or ready
+          for pickup.
         </p>
       </header>
 
@@ -311,9 +313,9 @@ export default async function CheckoutSuccessPage({
         <ReceiptLines order={order} includeTotal />
       </section>
 
-      <div className="flex gap-3">
-        <Link href="/dashboard/orders" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">View my orders</Link>
-        <Link href="/browse" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">Keep shopping</Link>
+      <div className="flex flex-wrap gap-3">
+        <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+        <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
       </div>
     </main>
   );
@@ -322,7 +324,7 @@ export default async function CheckoutSuccessPage({
 // Shown when payment went through but the order is not recorded yet.
 function PaymentProcessing({ orderCount }: { orderCount: number }) {
   return (
-    <main className="mx-auto max-w-3xl p-8 space-y-6">
+    <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
       <ProcessingRefresh />
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-semibold">
@@ -334,16 +336,16 @@ function PaymentProcessing({ orderCount }: { orderCount: number }) {
             : "Your order is being processed. This page will show it once it's recorded."}
         </p>
       </header>
-      <div className="flex gap-3">
+      <div className="flex flex-wrap gap-3">
         <Link
           href="/dashboard/orders"
-          className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
+          className="btn btn-primary"
         >
           View my orders
         </Link>
         <Link
           href="/browse"
-          className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
+          className="btn btn-secondary"
         >
           Keep shopping
         </Link>

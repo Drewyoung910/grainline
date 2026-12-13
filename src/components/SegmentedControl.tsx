@@ -14,7 +14,8 @@ export type SegmentOption = {
 };
 
 // The motion study's sliding toggle: a cream track with a white thumb that
-// springs to the chosen option. Radio mode is a keyboard radiogroup (arrow
+// glides to the chosen option. No bounce: it carried the thumb past the last
+// option and into the gap that frames it. Radio mode is a keyboard radiogroup (arrow
 // keys, Home, End); link mode moves the thumb as soon as an option is clicked,
 // before the next page arrives.
 export default function SegmentedControl({
@@ -80,6 +81,8 @@ export default function SegmentedControl({
       const element = optionRefs.current.get(activeValue);
       if (!element) return;
       setThumb((previous) => ({
+        // Layout offsets, not getBoundingClientRect: the option is usually
+        // still springing back from its own press when this runs.
         left: element.offsetLeft,
         width: element.offsetWidth,
         animate: previous !== null,
@@ -88,8 +91,11 @@ export default function SegmentedControl({
     measure();
     const track = trackRef.current;
     if (!track || typeof ResizeObserver === "undefined") return;
+    // The options too: a late font or a changed count resizes them without
+    // resizing a full-width track.
     const observer = new ResizeObserver(measure);
     observer.observe(track);
+    for (const element of optionRefs.current.values()) observer.observe(element);
     return () => observer.disconnect();
   }, [activeValue, optionKey]);
 
@@ -223,7 +229,7 @@ export default function SegmentedControl({
           aria-hidden="true"
           className={`pointer-events-none absolute bottom-1 left-0 top-1 rounded-full bg-white shadow-[0_1px_2px_rgba(44,31,26,0.12),0_0_0_0.5px_rgba(44,31,26,0.06)] ${
             thumb.animate
-              ? "transition-[translate,width] duration-[420ms] ease-[cubic-bezier(0.34,1.2,0.64,1)] motion-reduce:transition-none"
+              ? "transition-[translate,width] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
               : ""
           }`}
           style={{ width: thumb.width, translate: `${thumb.left}px 0` }}

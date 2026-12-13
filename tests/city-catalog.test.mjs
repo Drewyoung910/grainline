@@ -41,3 +41,24 @@ test("an existing city never answers page not found for having nothing listed", 
   assert.doesNotMatch(page, /listingCount === 0\) (?:return )?notFound\(\)/);
   assert.match(page, /robots: listingCount === 0 \? \{ index: false, follow: true \}/);
 });
+
+test("a city with a shop but nothing listed is not linked anywhere", async () => {
+  const metro = (id, name, latitude) => ({ id, slug: `${id}-mo`, name, state: "MO", parentMetroId: null, latitude, longitude: -90.6, radiusMiles: 45 });
+  const tagged = metro("union", "Union", 38.4);
+  const shopsOnly = [metro("st-peters", "St. Peters", 38.7), metro("rolla", "Rolla", 37.9)];
+  const { citiesWithPieces } = loadWithStubs("src/lib/cityCatalog.ts", {
+    "next/cache": { unstable_cache: (read) => read },
+    "@/lib/db": { prisma: { metro: { findMany: async ({ where }) => (where.OR ? [tagged] : shopsOnly.filter((m) => where.slug.in.includes(m.slug))) } } },
+    "@/lib/listingVisibility": { publicListingWhere: () => ({}) },
+    "@/lib/sellerProfilePublicAccess": { sellerPublicMetroStaticSlugs: async () => [tagged, ...shopsOnly].map(({ slug }) => ({ slug })) },
+    "@/lib/concurrency": { mapWithConcurrency: (items, _limit, run) => Promise.allSettled(items.map(run)) },
+    // St. Peters has one piece nearby that never got the city; Rolla has none.
+    "@/lib/listingPublicCatalogAccess": { listingPublicCatalogCount: async (_viewer, filter) => (filter.locationLat === 38.7 ? 1 : 0) },
+  });
+  assert.deepEqual((await citiesWithPieces()).map((city) => city.name), ["St. Peters", "Union"]);
+});
+
+test("the footer and the browse page share that one list of cities", () => {
+  assert.match(readFileSync("src/lib/footerMetros.ts", "utf8"), /citiesWithPieces\(\)/);
+  assert.match(readFileSync("src/app/browse/page.tsx", "utf8"), /await citiesWithPieces\(\)/);
+});
