@@ -102,13 +102,14 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, stats, read, support, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, stats, read, support, coverage, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
     "@/components/AdminPinGate": { default: () => "PIN required" },
     "@/lib/quoteReliability": { readQuoteWeek: quotes },
     "@/lib/adminOpsSnapshot": { readOpsSnapshot: operations },
+    "@/lib/adminCatalogCoverage": { readCatalogCoverage: coverage },
     "@/lib/adminPageAccess": { requireAdminPageAccess: async (role) => {
       calls.push(role);
       return access ? { id: "admin-private" } : null;
@@ -132,14 +133,38 @@ async function render({ access = true, stats, read, support, operations = async 
       return read(id);
     } },
   }).default;
-  return { html: renderToStaticMarkup(await Page()), calls };
+  return { html: renderToStaticMarkup(await Page({ searchParams: Promise.resolve(search) })), calls };
 }
 
 test("PIN challenge is rendered before any reporting read", async () => {
   const { html, calls } = await render({ access: false, quotes: () => assert.fail("quote read before PIN"),
-    operations: () => assert.fail("operations read before PIN") });
+    operations: () => assert.fail("operations read before PIN"), search: { coverage: "1" },
+    coverage: () => assert.fail("category counts read before PIN") });
   assert.deepEqual(calls, ["ADMIN"]);
   assert.equal(html, "PIN required");
+});
+
+test("category counts run only on explicit request and isolate failures from other admin work", async () => {
+  const read = async () => ({ state: "disabled" });
+  const search = { coverage: "1" };
+  for (const query of [{}, { coverage: ["1", "1"] }, { coverage: "other" }]) {
+    const { html } = await render({ read, search: query, coverage: () => assert.fail("unexpected read") });
+    assert.match(html, /href="\/admin\/metrics\?coverage=1#category-coverage"/);
+  }
+  const failed = await render({ read, search, coverage: async () => null });
+  assert.match(failed.html, /Category counts are temporarily unavailable/);
+  assert.match(failed.html, /Orders needing review/);
+  assert.doesNotMatch(failed.html, /Requests only/);
+  const { html } = await render({ read, search, coverage: async () => [
+    { key: "TOOLS", label: "Home & Office", listings: 0, requests: 1 },
+    { key: "OTHER", label: "Other", listings: 0, requests: 0 },
+    { key: "ART", label: "Art", listings: 2, requests: 10 },
+  ] });
+  assert.match(html, /Read .+ at [0-9]{2}:[0-9]{2} UTC/);
+  assert.equal(html.match(/Requests only/g)?.length, 1);
+  assert.match(html, /href="\/commission\?category=TOOLS"/);
+  assert.doesNotMatch(html, /category=OTHER/);
+  assert.match(html, /Home &amp; Office/);
 });
 
 test("quote health is independently gated and separates withheld, missing and unavailable", async () => {

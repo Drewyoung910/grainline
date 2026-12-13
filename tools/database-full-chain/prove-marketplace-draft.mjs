@@ -28,6 +28,7 @@ staffUrl.password = randomUUID();
 appUrl.password = randomUUID();
 const staff = new pg.Client({ connectionString: staffUrl.href });
 const app = new pg.Client({ connectionString: appUrl.href });
+const publicClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: appUrl.href }) });
 const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: staffUrl.href }) });
 await owner.connect();
 try {
@@ -696,8 +697,41 @@ try {
   }
   await owner.query(`UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_admin'`);
   assert.deepEqual(await readShopCohorts("mx_admin"), { state: "unavailable" });
+  // The on-demand public counts use the app login, even with cohorts disabled.
+  // Exercise the actual reader above the relevance limit and alongside excluded rows.
+  const { readCatalogCoverage } = loadWithStubs("src/lib/adminCatalogCoverage.ts", {
+    "@/lib/db": { prisma: publicClient },
+    "@/lib/categories": loadWithStubs("src/lib/categories.ts"),
+  });
+  assert.equal((await publicClient.$queryRaw`SELECT session_user AS role`)[0].role, appUrl.username);
+  const baseline = await readCatalogCoverage();
+  assert.ok(baseline?.length);
+  await owner.query(`
+    INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+      VALUES ('coverage','coverage','coverage@example.test','Maker','USER',false,now(),now());
+    INSERT INTO public."SellerProfile" (id,"userId","ownerAccountActive","displayName",
+      "displayNameNormalized","createdAt","updatedAt","chargesEnabled","stripeAccountSupported","vacationMode")
+      VALUES ('coverage','coverage',true,'Coverage','coverage',now(),now(),true,true,false);
+    INSERT INTO public."Listing" (id,"sellerId",title,description,"priceCents",currency,status,
+      "listingType","stockQuantity","isPrivate","createdAt","updatedAt",category,"archivedAt")
+      SELECT 'coverage_'||n,'coverage','Proof','Example',1000,'usd',
+        CASE WHEN n=205 THEN 'DRAFT' ELSE 'ACTIVE' END::public."ListingStatus",
+        'IN_STOCK',5,n=203,now(),now(),CASE WHEN n=202 THEN NULL ELSE 'ART' END::public."Category",
+        CASE WHEN n=204 THEN now() END FROM generate_series(1,205) n;
+    INSERT INTO public."CommissionRequest" (id,"buyerId","buyerAccountActive",title,description,category,"expiresAt","updatedAt",status)
+      SELECT 'coverage_'||n,'mx_buyer',true,'Proof','Example',
+        CASE WHEN n=1 THEN NULL ELSE 'TOOLS' END::public."Category",
+        CASE WHEN n=3 THEN now()-interval '1 day' END,now(),
+        CASE WHEN n=4 THEN 'CLOSED' ELSE 'OPEN' END::public."CommissionStatus" FROM generate_series(1,4) n;
+  `);
+  const boardOnly = baseline.map(row => row.key === "TOOLS" ? { ...row, requests: row.requests + 1 } : row);
+  assert.deepEqual(await readCatalogCoverage(),
+    boardOnly.map(row => row.key === "ART" ? { ...row, listings: row.listings + 201 } : row));
+  await owner.query(`UPDATE public."SellerProfile" SET "vacationMode"=true WHERE id='coverage'`);
+  assert.deepEqual(await readCatalogCoverage(), boardOnly);
+  console.log("Public category counts passed with the app login");
   console.log("Owner delivery comparison enabled", withOwnerSetup);
   console.log("PG17 marketplace draft passed: session and role isolation, UTC, mature weeks, duplicate and late payments, both suppressed groups, real Prisma read");
 } finally {
-  await Promise.allSettled([client.$disconnect(), staff.end(), app.end(), owner.end()]);
+  await Promise.allSettled([publicClient.$disconnect(), client.$disconnect(), staff.end(), app.end(), owner.end()]);
 }

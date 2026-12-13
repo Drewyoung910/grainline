@@ -5,6 +5,7 @@ import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats"
 import { getStaffActiveCaseCountForRequest, supportDeadlinesForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
 import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
 import { readOpsSnapshot, type OpsSnapshot } from "@/lib/adminOpsSnapshot";
+import { readCatalogCoverage } from "@/lib/adminCatalogCoverage";
 import { readShopCohorts } from "@/lib/adminMarketplaceSummary";
 
 const measures = [
@@ -593,10 +594,81 @@ function EarlyBuyers({ rows }: { rows: Week[] }) {
   );
 }
 
-export default async function AdminMetricsPage() {
+function CategoryCoverage({ rows, readAt }: {
+  rows: Awaited<ReturnType<typeof readCatalogCoverage>> | undefined;
+  readAt: Date | null;
+}) {
+  return (
+    <section id="category-coverage" aria-labelledby="coverage-title" className="scroll-mt-24">
+      <h2 id="coverage-title" className="font-display text-2xl">Category coverage</h2>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        Compare public listings with open Commission Room requests by category.
+        These are signed-out counts. Items without a category are excluded.
+      </p>
+      {rows === undefined ? (
+        <Link href="/admin/metrics?coverage=1#category-coverage" prefetch={false}
+          className="inline-block py-3 text-sm font-medium underline underline-offset-4">
+          Check categories now
+        </Link>
+      ) : rows === null ? (
+        <p className="mt-3 text-sm" role="status">Category counts are temporarily unavailable.</p>
+      ) : (
+        <>
+          {readAt && (
+            <time className="mt-2 block text-xs text-neutral-600" dateTime={readAt.toISOString()}>
+              Read {date.format(readAt)} at {readAt.toISOString().slice(11, 16)} UTC
+            </time>
+          )}
+          <div className="mt-3 rounded-2xl bg-white px-3 sm:px-4">
+            <table className="w-full table-fixed text-left text-sm tabular-nums [overflow-wrap:anywhere]">
+              <caption className="sr-only">Public listings and open custom requests by category</caption>
+              <thead>
+                <tr>
+                  <th scope="col" className="w-2/5 py-3">Category</th>
+                  <th scope="col" className="py-3 text-right">Listings</th>
+                  <th scope="col" className="py-3 text-right">Requests</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(({ key, label, listings, requests }) => (
+                  <tr key={key} className="border-t border-neutral-100">
+                    <th scope="row" className="py-2 font-medium">
+                      {label}
+                      {listings === 0 && requests > 0 && (
+                        <span className="block text-xs text-amber-900">Requests only</span>
+                      )}
+                    </th>
+                    <td className="text-right">{number.format(listings)}</td>
+                    <td className="text-right">{requests > 0 ? (
+                      <Link href={`/commission?category=${key}`} prefetch={false}
+                        aria-label={`View ${label} requests (${number.format(requests)} public)`}
+                        className="inline-block min-w-10 py-2 underline underline-offset-4">
+                        {number.format(requests)}
+                      </Link>
+                    ) : 0}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 max-w-3xl text-sm text-neutral-600">
+            A listing can be out of stock. A request may already have replies.
+            Open a count to review the requests visible to your account.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+export default async function AdminMetricsPage({ searchParams }: {
+  searchParams: Promise<{ coverage?: string | string[] }>;
+}) {
   const staff = await requireAdminPageAccess("ADMIN");
   if (!staff) return <AdminPinGate />;
-  const [stats, cohorts, orders, cases, support, quotes, operations] = await Promise.all([
+  const showCoverage = (await searchParams).coverage === "1";
+  const coverageReadAt = showCoverage ? new Date() : null;
+  const [stats, cohorts, orders, cases, support, quotes, operations, coverage] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
@@ -604,6 +676,7 @@ export default async function AdminMetricsPage() {
     supportDeadlinesForRequest(staff.id).catch(() => null),
     readQuoteWeek(),
     readOpsSnapshot(),
+    showCoverage ? readCatalogCoverage() : undefined,
   ]);
 
   return (
@@ -619,6 +692,7 @@ export default async function AdminMetricsPage() {
         <Operations snapshot={operations} />
       </section>
       <Snapshot stats={stats} />
+      <CategoryCoverage rows={coverage} readAt={coverageReadAt} />
       {cohorts.state === "available" && <NewAccounts rows={cohorts.rows} />}
       <NewShops data={cohorts} />
       <DeliveryOptions week={quotes} />

@@ -10,7 +10,7 @@ The #839 base includes the earlier seller reports and location controls from #83
 
 The seller dashboard uses the existing seller reports. It shows dates in UTC, repeat buyers alongside eligible buyers, and item and traffic definitions. Card clicks and orders per 100 counted opens are ratios of events. They can exceed 100. They do not track people moving through a funnel. The dashboard withholds those ratios below 20 opens and avoids dividing lifetime orders by a shorter traffic history. Daily counters have a 730-day cleanup target. Lifetime counters have a different scope. Where no hourly traffic series exists, the hourly response leaves that information unavailable.
 
-The #839 base already rounds device coordinates, cleans sign-in return links and filters diagnostic data. The local candidate explains what links and saved searches contain, requests lower accuracy and discards stale replies. It adds a staff report using existing totals. The weekly shop, reservation and buyer measures use one isolated SQL draft. A separate disabled experiment counts delivery options in the existing Redis service. No new tracking service, persistent history, marketing tag or analytics migration is included. The other measures remain proposals. Even the existing stored activity needs a purpose and legal review. The separate seller refund queue correction has its own database release.
+The #839 base already rounds device coordinates, cleans sign-in return links and filters diagnostic data. The local candidate explains what links and saved searches contain, requests lower accuracy and discards stale replies. It adds a staff report using existing totals. The weekly shop, reservation and buyer measures use one isolated SQL draft. A separate disabled experiment counts delivery options in the existing Redis service. No new tracking service, persistent history, marketing tag or analytics migration is included. Staff can also [check public category counts](#category-coverage) on demand. The other measures remain proposals. Even the existing stored activity needs a purpose and legal review. The separate seller refund queue correction has its own database release.
 
 ### First admin report on the isolated review branch
 
@@ -206,6 +206,14 @@ The first weekly report should separate new shop starts, shops currently able to
 orders, and orders still awaiting resolution. Include a separate count of missing or late records.
 New-shop activation rates need a full observation period. Keep exact financial exceptions in the
 operational queue even when a small public or reporting slice would be suppressed.
+
+### Category coverage
+
+In Marketplace metrics, select **Check categories now**. A row marked **Requests only** is a prompt to read the public briefs before recruiting makers. Listings answer what the public catalog shows. Open requests answer what people have asked makers to build. A custom request can have replies and a listing can be out of stock. Neither count establishes a lost sale, a failed search or local availability.
+
+- Use the signed-out catalog and the full public Commission Room without a location filter. Count each visible listing or open request in its named category. Omit uncategorized records, including unassigned commissions that could expire between calls. Never assign them to Other. Links open the normal board under the viewer’s own account, so blocks and subsequent changes can affect the results.
+- These are public counts, separate from withheld private cohorts. No buyer or shop identifiers, browsing events, coordinates, search text, images or request content are returned to the report. The timestamp marks the report request in UTC. Homepage totals can be older and include uncategorized listings.
+- The default metrics page adds no category query. Loading the explicit report URL adds one app transaction and one count statement with a two-second statement limit. A zero-size page avoids fetching products, but the catalog still considers all eligible rows and each category needs a board count. No polling, prefetch or scheduled snapshots. Recheck cost before more frequent use. A failed read displays unavailable. Do not infer zero.
 
 ### Hourly operations check
 
