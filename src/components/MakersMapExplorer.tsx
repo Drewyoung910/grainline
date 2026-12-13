@@ -66,9 +66,14 @@ export default function MakersMapExplorer({
     );
     setLimit(LIST_STEP);
     setHighlightedId(null);
-    // A new area starts at its first shop, not wherever the last one was left.
-    listRef.current?.scrollTo({ top: 0, left: 0 });
   }, []);
+
+  // A new area starts at its first shop. This waits for the new order to be on
+  // the page: a snapping row holds on to the card it was resting on, so moving
+  // it any earlier leaves the list open on the second or third shop.
+  React.useLayoutEffect(() => {
+    listRef.current?.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [visibleIds]);
 
   const byId = React.useMemo(() => new Map(points.map((point) => [point.id, point])), [points]);
   const inView = visibleIds
