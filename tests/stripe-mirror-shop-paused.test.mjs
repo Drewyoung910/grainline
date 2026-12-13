@@ -39,8 +39,17 @@ function fixture({ wasEnabled = true, ownerActive = true, sendFails = false } = 
     exports, console,
     require: (name) => dependencies[name] ?? stub(),
   }, { filename: path });
-  return { state, mirror: (chargesEnabled) => exports.mirrorStripeChargesEnabled({ accountId: "acct", chargesEnabled }) };
+  return { state, mirror: (chargesEnabled, expectedSellerId) => exports.mirrorStripeChargesEnabled({ accountId: "acct", chargesEnabled, expectedSellerId }) };
 }
+
+test("an owner refresh never updates a different seller after an account change", async () => {
+  const subject = fixture();
+  assert.equal((await subject.mirror(false, "another-seller")).matched, false);
+  assert.equal(subject.state.updates, 0);
+  assert.equal(subject.state.sent.length, 0);
+  assert.equal((await subject.mirror(false, "seller")).matched, true);
+  assert.equal(subject.state.updates, 1);
+});
 
 test("the maker is told when Stripe pauses their shop", async () => {
   const subject = fixture();

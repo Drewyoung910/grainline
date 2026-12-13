@@ -43,13 +43,17 @@ export async function GET() {
     const mirrorResult = await mirrorStripeChargesEnabled({
       accountId: seller.stripeAccountId,
       chargesEnabled,
+      expectedSellerId: seller.id,
       route: "/api/stripe/connect/status",
     });
 
-    return privateJson({
-      hasStripeAccount: true,
-      chargesEnabled: mirrorResult.matched ? mirrorResult.chargesEnabled : chargesEnabled,
-    });
+    if (!mirrorResult.matched || mirrorResult.sellerId !== seller.id) {
+      return privateJson(
+        { hasStripeAccount: false, chargesEnabled: false, error: "Your connection changed. Refresh and try again." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
+    return privateJson({ hasStripeAccount: true, chargesEnabled: mirrorResult.chargesEnabled });
   } catch (error) {
     logServerError(error, {
       source: "stripe_connect_status_refresh",

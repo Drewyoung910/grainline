@@ -6,8 +6,9 @@ import { mirrorStripeChargesEnabled } from "@/lib/stripeWebhookMirror";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { safeRateLimit, stripeConnectRatelimit } from "@/lib/ratelimit";
 import type { Metadata } from "next";
-import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
-import { sellerOwnerOnboardingState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
+import { isSupportedStripeConnectAccountVersion } from "@/lib/stripeConnectV2State";
+import { sellerOwnerDeliveryState } from "@/lib/sellerDeliveryReadiness";
+import { sellerOwnerOnboardingState } from "@/lib/sellerOwnerPrivateAccess";
 
 export const metadata: Metadata = {
   title: "Set Up Your Shop",
@@ -22,21 +23,20 @@ export default async function OnboardingPage({
   const { seller } = await ensureSeller();
   const params = await searchParams;
 
-  const [sp, shopSettings] = await Promise.all([
+  const [sp, delivery] = await Promise.all([
     sellerOwnerOnboardingState(seller.id, seller.userId),
-    sellerOwnerShopSettingsState(seller.id, seller.userId),
+    sellerOwnerDeliveryState(seller.id, seller.userId),
   ]);
-  const deliveryReady = shopSettings ? sellerDeliveryReady(shopSettings) : false;
 
-  if (!sp || sp.onboardingComplete) {
+  if (!sp || !delivery || sp.onboardingComplete) {
     redirect("/dashboard");
   }
 
   // Check actual Stripe account status (charges_enabled), not just whether an account ID exists
-  let chargesEnabled = !!sp.stripeAccountId && sp.chargesEnabled;
-  let hasStripeAccount = !!sp.stripeAccountId;
+  const hasStripeAccount = !!sp.stripeAccountId?.trim() && isSupportedStripeConnectAccountVersion(sp.stripeAccountVersion);
+  let chargesEnabled = hasStripeAccount && sp.chargesEnabled;
   // Over the limit, show the saved status rather than calling Stripe on every load.
-  const mayAskStripe = !!sp.stripeAccountId
+  const mayAskStripe = hasStripeAccount
     // Keep passive page refreshes from consuming the account-creation/status
     // endpoint's allowance for the same user.
     && (await safeRateLimit(stripeConnectRatelimit, `onboarding:${seller.userId}`)).success;
@@ -46,18 +46,16 @@ export default async function OnboardingPage({
       const mirrorResult = await mirrorStripeChargesEnabled({
         accountId: sp.stripeAccountId,
         chargesEnabled: account.charges_enabled ?? false,
+        expectedSellerId: seller.id,
         route: "/dashboard/onboarding",
       });
-      chargesEnabled = mirrorResult.matched
-        ? mirrorResult.chargesEnabled
-        : (account.charges_enabled ?? false);
+      chargesEnabled = mirrorResult.matched && mirrorResult.sellerId === seller.id && mirrorResult.chargesEnabled;
     } catch (error) {
       logServerError(error, {
         source: "onboarding_stripe_connect_status_refresh",
         extra: { sellerId: seller.id, hasStripeAccountId: true },
       });
-      // Stripe account may be invalid; treat as not connected
-      hasStripeAccount = false;
+      // A failed refresh does not unlink an existing account. Keep the status retry available.
       chargesEnabled = false;
     }
   }
@@ -79,9 +77,9 @@ export default async function OnboardingPage({
       hasStripeAccount={hasStripeAccount}
       chargesEnabled={chargesEnabled}
       stripeReturn={params.stripe_return != null}
-      listingCount={sp._count.listings}
-      latestListing={sp.listings[0] ?? null}
-      deliveryReady={deliveryReady}
+      listingCount={delivery.hasListing ? sp._count.listings : 0}
+      latestListing={delivery.hasListing ? sp.listings[0] ?? null : null}
+      deliveryReady={delivery.deliveryReady}
     />
   );
 }

@@ -31,7 +31,7 @@ interface Props {
   stripeReturn?: boolean;
   listingCount: number;
   latestListing: { id: string; title: string; status: string } | null;
-  /** A buyer can get at least one delivery option (flat rate, pickup, or calculated rates). */
+  /** Configured independently of publication status and any individual carrier response. */
   deliveryReady: boolean;
 }
 
@@ -70,15 +70,13 @@ export default function OnboardingWizard({
   const [completed, setCompleted] = useState({
     step1: profileStepFilled(bio, tagline, avatarImageUrl),
     step2: shopStepFilled(city, state),
-    step3: chargesEnabled,
-    step4: listingCount > 0,
   });
 
   // Step 1 of 4 fills a quarter of the bar.
   const progressPct = Math.round((step / (TOTAL_STEPS - 1)) * 100);
-  const hasListing = listingCount > 0 || completed.step4;
-  const stripeReady = chargesEnabled || completed.step3;
-  const canComplete = stripeReady && listingCount > 0;
+  const hasListing = listingCount > 0;
+  const stripeReady = hasStripeAccount && chargesEnabled;
+  const canComplete = stripeReady && listingCount > 0 && deliveryReady;
   const latestListingTitle = latestListing?.title?.trim() || "Your latest listing";
 
   useEffect(() => {
@@ -91,9 +89,10 @@ export default function OnboardingWizard({
         if (!res.ok) return;
         const data = (await res.json()) as { chargesEnabled?: boolean };
         if (cancelled) return;
-        if (data.chargesEnabled) {
-          setCompleted((current) => ({ ...current, step3: true }));
-          router.replace("/dashboard/onboarding", { scroll: false });
+        if (data.chargesEnabled === true) {
+          // Refresh the authoritative props instead of latching a positive result across account changes.
+          if (stripeReturn) router.replace("/dashboard/onboarding", { scroll: false });
+          else router.refresh();
         }
       } catch {
         // Status refresh is best effort; the Connect button remains available.
@@ -481,8 +480,8 @@ export default function OnboardingWizard({
                 </p>
                 <p className="mt-0.5 text-neutral-600">
                   {deliveryReady
-                    ? "Buyers will see your options at checkout."
-                    : "Choose at least one: a flat shipping rate, local pickup, or a ship-from address for live carrier rates. Buyers can't check out until you do."}
+                    ? "Available options depend on the piece and the buyer’s address."
+                    : "Choose a flat rate or local pickup. For live rates, add a ship-from address and the packed weight and dimensions in shop settings or on each piece."}
                 </p>
                 {!deliveryReady && (
                   <a href="/dashboard/seller?section=shipping" className="mt-2 inline-flex font-medium text-[#2C1F1A] underline underline-offset-4">
@@ -659,12 +658,12 @@ export default function OnboardingWizard({
               Show buyers what you make. You can always add more later.
             </p>
 
-            {listingCount > 0 || completed.step4 ? (
+            {hasListing ? (
               <>
                 <div className="flex items-center gap-3 rounded-md bg-green-50 border border-green-200 px-4 py-4 mb-6">
                   <span className="text-green-600 text-lg">✓</span>
                   <div>
-                    <p className="font-medium text-green-800">You&apos;ve already listed something.</p>
+                    <p className="font-medium text-green-800">You&apos;ve saved a listing.</p>
                     <p className="text-sm text-green-700">
                       {listingCount} listing{listingCount !== 1 ? "s" : ""} in your shop.
                     </p>
@@ -713,14 +712,12 @@ export default function OnboardingWizard({
           <div className="card-section p-8 text-center">
             <div className="flex justify-center mb-4 text-neutral-600"><Store size={48} /></div>
             <h2 className="text-2xl font-semibold font-display mb-2">
-              {canComplete && deliveryReady ? "Your shop is ready" : "Finish your shop setup"}
+              {canComplete ? "Ready to finish setup" : "Finish your shop setup"}
             </h2>
             <p className="text-neutral-600 mb-6">
-              {canComplete && deliveryReady
-                ? "Here's a summary of what you set up:"
-                : canComplete
-                  ? "One more thing: add a way to get pieces to buyers so they can check out."
-                  : "Complete the remaining items below before opening your dashboard."}
+              {canComplete
+                ? "Finishing setup leaves your drafts private. Check your shop status in the Workshop."
+                : "Check the items below to finish setup. You can still manage existing orders in the Workshop."}
             </p>
 
             <div className="text-left rounded-lg border border-neutral-200 divide-y divide-neutral-100 mb-8 overflow-hidden">
@@ -776,7 +773,7 @@ export default function OnboardingWizard({
                 <span className="text-sm flex-1">
                   {deliveryReady
                     ? "Delivery options set"
-                    : "Delivery options: buyers can't check out until you add a flat rate, local pickup, or your ship-from address"}
+                    : "Choose a flat rate or pickup, or check your ship-from address and package details."}
                 </span>
                 <Link href="/dashboard/seller?section=shipping" className="btn btn-secondary btn-sm shrink-0">
                   {deliveryReady ? "View" : "Set up"}
@@ -793,7 +790,7 @@ export default function OnboardingWizard({
                   {hasListing ? "✓" : "○"}
                 </span>
                 <span className="text-sm flex-1">
-                  {latestListing ? `First listing created: ${latestListingTitle}` : "First listing created"}
+                  {latestListing ? `Latest listing • ${latestListingTitle}` : "First listing created"}
                 </span>
                 {latestListing ? (
                   <Link
@@ -814,7 +811,7 @@ export default function OnboardingWizard({
               </div>
             </div>
 
-            {latestListing && !stripeReady && (
+            {latestListing?.status === "DRAFT" && !stripeReady && (
               <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-800">
                 Your draft listing is saved. You can keep editing it while Stripe setup is pending.
                 <Link href={`/dashboard/listings/${latestListing.id}/edit`} className="ml-1 font-semibold underline">
@@ -846,16 +843,21 @@ export default function OnboardingWizard({
 
             <button
               onClick={handleComplete}
-              disabled={loading || !stripeReady || listingCount < 1}
+              disabled={loading || !canComplete}
               className="group inline-flex items-center justify-center gap-1 btn btn-primary w-full"
             >
               {loading ? "Loading…" : (
                 <>
-                  Go to My Dashboard
+                  Finish setup
                   <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                 </>
               )}
             </button>
+            {!canComplete && (
+              <Link href="/dashboard" className="btn btn-secondary w-full mt-3">
+                Go to Workshop
+              </Link>
+            )}
           </div>
         )}
       </div>
