@@ -331,6 +331,14 @@ export default function PrivacyPage() {
               references. These reports work independently of optional page counts.
             </li>
             <li>
+              <strong>Search result counts.</strong> When enabled, we count how often a first
+              page of search results has no matches, one to three matches or four or more.
+              We distinguish requests with filters from those without to help improve search.
+              These counters contain no search words, filter values, location or account or
+              device identifier. We skip this count when we receive a Global Privacy Control
+              header. This is separate from optional page counts.
+            </li>
+            <li>
               <strong>Delivery option checks.</strong> When enabled, we count how often a
               checkout request returns shipping rates, pickup alone or no delivery option.
               We group rates by source (carrier, maker or platform backup) and count broad
@@ -438,7 +446,7 @@ export default function PrivacyPage() {
               <strong>Upstash</strong> — Rate limiting and security infrastructure. Upstash receives
               pseudonymous request identifiers (hashed IP addresses and user IDs) to enforce rate
               limits and prevent abuse. Grainline does not intentionally send profile, message,
-              payment, or order content for rate limiting. When delivery option checks are
+              payment, or order content for rate limiting. When search result counts or delivery option checks are
               enabled, Upstash also stores daily totals by outcome.{" "}
               <a href="https://upstash.com/privacy" target="_blank" rel="noopener noreferrer" className="underline">upstash.com/privacy</a>
             </li>
@@ -750,7 +758,7 @@ export default function PrivacyPage() {
               preserving records needed to understand abuse patterns, disputes, and safety decisions.
             </li>
             <li>
-              <strong>Delivery option checks.</strong> We set the daily counters to expire
+              <strong>Search result counts and delivery option checks.</strong> We set the daily counters to expire
               14 days after the start of each UTC day. These counters are separate from
               delivery records for an order.
             </li>

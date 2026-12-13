@@ -391,6 +391,15 @@ Before enabling, review the notice and historical use with counsel, verify separ
 
 Check [order preparation](marketplace-measurement-20261212.md#order-preparation) with realistic order history and active cases. Verify the maximum lead time, lookback cost, late edits, label timing, partial refund exclusions and method-specific thresholds. In a signed-in test shop check long tab labels at phone widths, old tab links, deadline time zones, pending pickup, paused orders and active shipment details. The shared list projection cannot identify the method or all fulfillment holds. Preserve neutral list wording and keep actual fulfillment decisions on the detail path.
 
+## December 13 search result counts
+
+Leave `SEARCH_COVERAGE_ENABLED` off. Review the [candidate definition](marketplace-measurement-20261212.md#first-page-search-results) and the independent [quote counter checks](#december-13-buyer-quote-measurement) before activation.
+
+- Have counsel review this purpose, the notice and effective version, privacy choices, provider terms, log retention and expiry. Verify the hosted path preserves Global Privacy Control and excludes query values from counter requests and diagnostics. Test anonymous and signed-in sessions, including denial of access without a current ADMIN session and PIN.
+- On an authorized production-like build, compare direct entry, search submission, filter edits, history navigation, redirects and speculative loads against synthetic observations. Next can hide internal prefetch headers. Leave disabled if background renders make comparisons unreliable. Verify all seven days across UTC rollover. Do not infer a loss of demand from a partial week.
+- Check the isolated store’s command budget, expiry and access controls with both series running. Measure latency, function usage and throttling under peak and bot traffic. Prove counters can fail without interrupting Browse, quote responses, checkout locks or rate limits. Turn off the search flag independently on drift or overload. Let its keys expire, preserving unrelated data.
+- Revisit coarse product grouping only if these totals plus public supply and commission coverage leave an actionable gap. Do not collect terms to classify later. Verifying stock, shipping and local availability requires separate evidence. Avoid speculative catalog reruns on each search.
+
 ## December 13 buyer quote measurement
 
 Keep `QUOTE_RELIABILITY_ENABLED` off. The [candidate counter](marketplace-measurement-20261212.md#delivery-options-per-request) measures requests independently of [reservation outcomes](analytics-review-20261212.md#december-13-checkout-reservation-outcomes). Local [lab results](analytics-review-20261212.md#december-13-delivery-option-counts) cover behavior with synthetic data.

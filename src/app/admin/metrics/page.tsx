@@ -3,6 +3,7 @@ import AdminPinGate from "@/components/AdminPinGate";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats";
 import { getStaffActiveCaseCountForRequest, supportDeadlinesForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
+import { readSearchWeek, type SearchWeek } from "@/lib/searchCoverage";
 import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
 import { readCheckoutChecks } from "@/lib/adminCheckoutChecks";
 import { readCaseBatches } from "@/lib/adminCaseBatches";
@@ -625,7 +626,7 @@ function WeeklyCounts<Key extends string, Value extends number | string>({
   );
 }
 
-function QuoteBreakdown({ title, total, rows }: {
+function CountBreakdown({ title, total, rows }: {
   title: string;
   total: number;
   rows: [string, number][];
@@ -643,6 +644,46 @@ function QuoteBreakdown({ title, total, rows }: {
         ))}
       </dl>
     </div>
+  );
+}
+
+function SearchResults({ week }: { week: SearchWeek }) {
+  if (week.state === "disabled") return null;
+  function breakdown(title: string, counts: { empty: number; few: number; many: number }) {
+    return <CountBreakdown title={title} total={counts.empty + counts.few + counts.many} rows={[
+      ["No matches", counts.empty], ["1–3 matches", counts.few], ["4 or more matches", counts.many],
+    ]} />;
+  }
+  return (
+    <section aria-labelledby="search-coverage">
+      <h2 id="search-coverage" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Search results</h2>
+      {week.state === "available" ? (
+        <>
+          <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+            {date.formatRange(week.start, week.start + 6 * 86400000)} UTC. We counted {number.format(week.total)} first-page
+            requests with search text. Reloads, filter changes and background loads can count again.
+            Some requests may be missing.
+          </p>
+          <div className="mt-4 grid gap-5 rounded-2xl bg-white p-4 shadow-sm lg:grid-cols-3">
+            {breakdown("All searches", week.overall)}
+            {week.split ? <>
+              {breakdown("Without filters", week.split.plain)}
+              {breakdown("With filters", week.split.filtered)}
+            </> : <p className="text-sm text-neutral-600">Filter breakdown withheld because a group is small.</p>}
+          </div>
+          <p className="mt-2 max-w-3xl text-sm text-neutral-600">
+            Featured suggestions don’t count as matches. These figures measure catalog results.
+            They can’t tell us whether a shopper saw, liked or could buy a piece.
+          </p>
+        </>
+      ) : (
+        <p role="status" className="mt-2 text-sm">
+          {week.state === "withheld" ? "Last week’s results are withheld. Reporting needs at least 100 requests and 10 in each nonempty group."
+            : week.state === "incomplete" ? "Last week has days with no search observations. No rate is shown."
+            : "Search counts are temporarily unavailable."}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -677,12 +718,12 @@ function DeliveryOptions({ week }: { week: QuoteWeek }) {
                 {counts.fallback > 0 && " A platform fallback can follow an empty rate list or a carrier error."}
               </p>
               <div className="mt-5 grid gap-5 lg:grid-cols-2 lg:gap-8">
-                <QuoteBreakdown title="Where shipping rates came from" total={shipping} rows={[
+                <CountBreakdown title="Where shipping rates came from" total={shipping} rows={[
                   ["Carrier rate", counts.carrier],
                   ["Maker pricing, including free shipping", counts.seller],
                   ["Platform fallback", counts.fallback],
                 ]} />
-                <QuoteBreakdown title="Why no option was returned" total={week.noOption} rows={[
+                <CountBreakdown title="Why no option was returned" total={week.noOption} rows={[
                   ["Incomplete shipping setup", counts.setup],
                   ["No match for preferred carriers", counts.filtered],
                   ["Unusable carrier response", counts.invalid],
@@ -938,12 +979,17 @@ function CategoryCoverage({ rows, readAt }: {
   );
 }
 
-function ReportIndex({ trends, quotes }: { trends: WeeklyData["state"]; quotes: QuoteWeek["state"] }) {
+function ReportIndex({ trends, quotes, searches }: {
+  searches: SearchWeek["state"];
+  trends: WeeklyData["state"];
+  quotes: QuoteWeek["state"];
+}) {
   const sections = [
     ["follow-up", "Follow up"],
     ["snapshot", "Marketplace totals"],
     ["coverage-title", "Category coverage"],
   ];
+  if (searches !== "disabled") sections.push(["search-coverage", "Search results"]);
   if (trends === "available") sections.push(["new-accounts", "New accounts"]);
   if (trends !== "disabled") sections.push(["shops", "Shops and first sales"]);
   if (quotes !== "disabled") sections.push(["quote-health", "Delivery options"]);
@@ -973,7 +1019,7 @@ export default async function AdminMetricsPage({ searchParams }: {
   if (!staff) return <AdminPinGate />;
   const showCoverage = (await searchParams).coverage === "1";
   const coverageReadAt = showCoverage ? new Date() : null;
-  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, checks, coverage, workload] = await Promise.all([
+  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, checks, coverage, workload, searches] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
@@ -986,13 +1032,14 @@ export default async function AdminMetricsPage({ searchParams }: {
     readCheckoutChecks(),
     showCoverage ? readCatalogCoverage() : undefined,
     readRefundWorkload(staff.id),
+    readSearchWeek(),
   ]);
 
   return (
     <div className="space-y-8">
       <div>
         <h1 className="font-display text-3xl">Marketplace metrics</h1>
-        <ReportIndex trends={cohorts.state} quotes={quotes.state} />
+        <ReportIndex trends={cohorts.state} quotes={quotes.state} searches={searches.state} />
       </div>
       <section aria-labelledby="follow-up">
         <h2 id="follow-up" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Follow up</h2>
@@ -1009,6 +1056,7 @@ export default async function AdminMetricsPage({ searchParams }: {
       </section>
       <Snapshot stats={stats} />
       <CategoryCoverage rows={coverage} readAt={coverageReadAt} />
+      <SearchResults week={searches} />
       {cohorts.state === "available" && <NewAccounts rows={cohorts.rows} />}
       <NewShops data={cohorts} />
       <DeliveryOptions week={quotes} />

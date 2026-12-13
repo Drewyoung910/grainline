@@ -105,11 +105,12 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, stats, read, support, coverage, workload = async () => ({ state: "disabled" }), checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, searches = async () => ({ state: "disabled" }), stats, read, support, coverage, workload = async () => ({ state: "disabled" }), checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
     "@/components/AdminPinGate": { default: () => "PIN required" },
+    "@/lib/searchCoverage": { readSearchWeek: searches },
     "@/lib/quoteReliability": { readQuoteWeek: quotes },
     "@/lib/adminRefundWorkload": { readRefundWorkload: workload },
     "@/lib/adminOpsSnapshot": { readOpsSnapshot: operations },
@@ -145,6 +146,7 @@ async function render({ access = true, stats, read, support, coverage, workload 
 
 test("PIN challenge is rendered before any reporting read", async () => {
   const { html, calls } = await render({ access: false,
+    searches: () => assert.fail("search read before PIN"),
     workload: () => assert.fail("refund read before PIN"), quotes: () => assert.fail("quote read before PIN"),
     checks: () => assert.fail("checkout checks before PIN"),
     caseBatches: () => assert.fail("case summary read before PIN"),
@@ -158,10 +160,11 @@ test("PIN challenge is rendered before any reporting read", async () => {
 test("report navigation reaches exactly the rendered sections without loading categories", async t => {
   const { read } = fixture(t);
   for (const state of ["disabled", "unavailable", "available"]) {
-    for (const quote of ["disabled", "incomplete"]) {
+    for (const [quote, searchState] of [["disabled", "incomplete"], ["incomplete", "disabled"]]) {
       const { html } = await render({
         read: state === "available" ? read : async () => ({ state }),
         stats: quote === "disabled" ? null : { measuredAt: "2026-12-13T03:04:00Z", members: 30, makers: 17 },
+        searches: async () => ({ state: searchState }),
         quotes: async () => ({ state: quote }),
         coverage: () => assert.fail("opening the index must not load category counts"),
       });
@@ -170,6 +173,7 @@ test("report navigation reaches exactly the rendered sections without loading ca
       const links = [...menu.matchAll(/href="#([^"]+)"/g)].map(m => m[1]);
       assert.deepEqual(links, [...html.matchAll(/<h2 id="([^"]+)"/g)].map(m => m[1]));
       assert.equal(new Set(links).size, links.length);
+      assert.equal(links.includes("search-coverage"), searchState !== "disabled");
       assert.equal(links.includes("quote-health"), quote !== "disabled");
       assert.equal(links.includes("shops"), state !== "disabled");
       assert.equal(links.includes("early-buyers"), state === "available");
@@ -964,5 +968,25 @@ test("admin metrics distinguish capped alerts, last clean sample and missing or 
     assert.ok(html.includes(message), state);
     assert.doesNotMatch(html, /No issues reported/);
     assert.match(html, /Orders needing review/);
+  }
+});
+
+test("search coverage shows comparable rates with their own denominators and no misleading zero", async () => {
+  const section = async week => (await render({ read: async () => ({ state: "disabled" }),
+    searches: async () => week })).html.split('aria-labelledby="search-coverage"')[1].split("</section>")[0];
+  const week = { state: "available", start: Date.UTC(2026, 11, 7), total: 120,
+    overall: { empty: 20, few: 20, many: 80 },
+    split: { plain: { empty: 10, few: 10, many: 70 }, filtered: { empty: 10, few: 10, many: 10 } } };
+  const html = await section(week);
+  for (const label of ["20 of 120 (16.7%)", "10 of 90 (11.1%)", "10 of 30 (33.3%)", "Featured suggestions"]) {
+    assert.ok(html.includes(label), label);
+  }
+  const partial = await section({ ...week, split: null });
+  assert.match(partial, /Filter breakdown withheld/);
+  assert.doesNotMatch(partial, /10 of 90|Without filters/);
+  for (const state of ["unavailable", "incomplete", "withheld"]) {
+    const hidden = await section({ state });
+    assert.match(hidden, /role="status"/);
+    assert.doesNotMatch(hidden, /0%|No matches|Without filters/);
   }
 });

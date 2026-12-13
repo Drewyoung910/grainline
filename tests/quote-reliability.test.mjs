@@ -10,7 +10,7 @@ const flag = "QUOTE_RELIABILITY_ENABLED";
 
 function fixture(t) {
   const env = {
-    [flag]: "true", VERCEL_ENV: "production",
+    [flag]: "true", SEARCH_COVERAGE_ENABLED: "false", VERCEL_ENV: "production",
     UPSTASH_REDIS_REST_URL: "https://checkout.upstash.io", UPSTASH_REDIS_REST_TOKEN: "locks-only",
     QUOTE_REDIS_REST_URL: "https://quote.upstash.io", QUOTE_REDIS_REST_TOKEN: "counts-only",
   };
@@ -35,11 +35,19 @@ function fixture(t) {
       result: values.map(n => n === null ? null : Buffer.from(String(n)).toString("base64")),
     })));
   });
-  const lib = loadWithStubs("src/lib/quoteReliability.ts", {
+  const counters = loadWithStubs("src/lib/weeklyCounters.ts", {
     "@upstash/redis": { Redis },
     "next/server": { after: task => tasks.push(task) },
   });
-  return { ...lib, clock, tasks, requests, days, fetch };
+  const lib = loadWithStubs("src/lib/quoteReliability.ts", { "@/lib/weeklyCounters": counters });
+  const request = new Headers({ "user-agent": "Mozilla/5.0", referer: "https://example.test/?q=private" });
+  const headerReads = [];
+  const search = loadWithStubs("src/lib/searchCoverage.ts", {
+    "@/lib/weeklyCounters": counters,
+    "@/lib/botUserAgent": loadWithStubs("src/lib/botUserAgent.ts"),
+    "next/headers": { headers: async () => { headerReads.push(true); return request; } },
+  });
+  return { ...lib, ...search, counters, request, headerReads, clock, tasks, requests, days, fetch };
 }
 
 test("requires exact enablement in Production and refuses unlisted fields", async t => {
@@ -185,4 +193,91 @@ test("withholds sparse complements, entire small weeks, and ambiguous or corrupt
   assert.deepEqual(await readQuoteWeek(), { state: "incomplete" });
   days.pop();
   assert.deepEqual(await readQuoteWeek(), { state: "unavailable" });
+});
+
+test("search has a separate switch, excludes privacy signals and never writes to checkout Redis", async t => {
+  const { countSearchResults, readSearchWeek, tasks, requests, request, headerReads, counters } = fixture(t);
+  for (const value of ["false", "1", "TRUE", "true"]) {
+    process.env.SEARCH_COVERAGE_ENABLED = value;
+    process.env.VERCEL_ENV = value === "true" ? "preview" : "production";
+    await countSearchResults(2, true);
+    assert.deepEqual(await readSearchWeek(), { state: "disabled" });
+  }
+  assert.equal(headerReads.length, 0);
+  process.env.VERCEL_ENV = "production";
+  for (const [key, value] of [["sec-gpc", ""], ["sec-gpc", "1"], ["next-action", "post"],
+    ["sec-purpose", "prefetch;prerender"], ["purpose", "Prefetch"], ["x-middleware-prefetch", "1"]]) {
+    request.set(key, value);
+    await countSearchResults(1, false);
+    request.delete(key);
+  }
+  for (const agent of ["Googlebot", ""]) {
+    request.set("user-agent", agent);
+    await countSearchResults(1, false);
+  }
+  request.set("user-agent", "Mozilla/5.0");
+  for (const n of [-1, 0.5, "1", NaN, Number.MAX_SAFE_INTEGER + 1]) await countSearchResults(n, false);
+  await countSearchResults(1, "private");
+  counters.incrementCounter("search-coverage", "private");
+  counters.incrementCounter("search-coverage", "pickup");
+  counters.incrementCounter("quote-health", "many");
+  process.env.QUOTE_REDIS_REST_URL = process.env.UPSTASH_REDIS_REST_URL;
+  await countSearchResults(1, false);
+  assert.deepEqual(await readSearchWeek(), { state: "unavailable" });
+  assert.equal(tasks.length, 0);
+  assert.equal(requests.length, 0);
+});
+
+test("only six fixed search fields reach the isolated store after render", async t => {
+  const { countQuoteOutcome, countSearchResults, tasks, requests, fetch, clock } = fixture(t);
+  process.env[flag] = "false";
+  process.env.SEARCH_COVERAGE_ENABLED = "true";
+  countQuoteOutcome("carrier");
+  const outcomes = ["empty", "few", "few", "many", "filteredEmpty", "filteredFew", "filteredFew", "filteredMany"];
+  for (const filtered of [false, true]) {
+    for (const n of [0, 1, 3, 4]) await countSearchResults(n, filtered);
+  }
+  assert.equal(requests.length, 0);
+  assert.equal(tasks.length, outcomes.length);
+  clock.mock.mockImplementation(() => monday + day);
+  for (const task of tasks) await task();
+  for (const [i, field] of outcomes.entries()) {
+    assert.equal(requests[i].url, "https://quote.upstash.io/multi-exec");
+    assert.deepEqual(requests[i].commands, [
+      ["hincrby", "search-coverage:v1:2026-01-05", field, 1],
+      ["expireat", "search-coverage:v1:2026-01-05", (monday + 14 * day) / 1000],
+    ]);
+  }
+  fetch.mock.mockImplementation(async () => { throw new Error("counter offline"); });
+  await countSearchResults(4000, true);
+  await tasks.at(-1)();
+  assert.equal(fetch.mock.callCount(), outcomes.length + 1);
+  tasks.push = () => { throw new Error("shutdown"); };
+  await countSearchResults(1, false);
+});
+
+test("weekly search reports suppress small differences, incomplete days and malformed counts", async t => {
+  const { readSearchWeek, days, requests } = fixture(t);
+  process.env.SEARCH_COVERAGE_ENABLED = "true";
+  const start = monday - 7 * day;
+  days.fill([null, null, 10, null, null, null]);
+  days[0] = [10, 10, 10, 10, 10, 10];
+  const overall = { empty: 20, few: 20, many: 80 };
+  assert.deepEqual(await readSearchWeek(), { state: "available", start, total: 120, overall,
+    split: { plain: { empty: 10, few: 10, many: 70 }, filtered: { empty: 10, few: 10, many: 10 } } });
+  assert.deepEqual(requests[0].commands, [
+    "2025-12-29", "2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04",
+  ].map(date => ["hmget", "search-coverage:v1:" + date, "empty", "few", "many", "filteredEmpty", "filteredFew", "filteredMany"]));
+  days[0] = [19, 10, 10, 1, 10, 10];
+  assert.deepEqual(await readSearchWeek(), { state: "available", start, total: 120, overall, split: null });
+  days[0] = [9, 10, 10, null, 10, 10];
+  assert.deepEqual(await readSearchWeek(), { state: "withheld" });
+  days[0] = [null, null, 39, null, null, null];
+  assert.deepEqual(await readSearchWeek(), { state: "withheld" });
+  days[0][2] = 40;
+  assert.equal((await readSearchWeek()).overall.empty, 0);
+  days[0] = [null, null, null, null, null, null];
+  assert.deepEqual(await readSearchWeek(), { state: "incomplete" });
+  days[0][0] = -1;
+  assert.deepEqual(await readSearchWeek(), { state: "unavailable" });
 });

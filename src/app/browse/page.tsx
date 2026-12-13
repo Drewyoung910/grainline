@@ -46,6 +46,7 @@ import {
 } from "@/lib/sellerProfilePublicAccess";
 import { ownerFavoriteListingIds } from "@/lib/favoriteAccess";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
+import { countSearchResults } from "@/lib/searchCoverage";
 import { searchWordForms } from "@/lib/searchWordForms";
 import {
   listingPublicCatalogPage,
@@ -461,6 +462,12 @@ async function BrowseContent({
     </div>
   );
 
+  // Use the requested page before clamping. Never count invalid input,
+  // inconsistent seller cards or the featured suggestions as search results.
+  const measureSearch = q && !invalidPriceRange && (rawParams.page === undefined || rawParams.page === "1")
+    && listings.length === Math.min(PAGE_SIZE, total);
+  const filtered = activeFilterChips.length > 0;
+
   // ── No results experience ──────────────────────────────────────────────────
   if (total === 0) {
     const featuredPage = await listingPublicCatalogPage(
@@ -478,6 +485,7 @@ async function BrowseContent({
     ]);
     savedSet = featuredFavorites;
     sellerRatings = featuredRatings;
+    if (measureSearch) await countSearchResults(0, filtered);
 
     return (
       <div className="bg-[#F7F5F0] min-h-[100svh]">
@@ -671,10 +679,8 @@ async function BrowseContent({
 
 
   // ── Page render ────────────────────────────────────────────────────────────
-  const activeFilterCount = [
-    categoryFilter, typeFilter, shipsFilter, ratingFilter, hasLocationFilter ? "loc" : null,
-    priceChipLabel ? "price" : null, ...selectedTags,
-  ].filter(Boolean).length;
+  if (measureSearch) await countSearchResults(total, filtered);
+  const activeFilterCount = activeFilterChips.length;
 
   return (
     <div className="bg-[#F7F5F0] min-h-[100svh]">
