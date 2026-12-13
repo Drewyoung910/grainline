@@ -306,6 +306,8 @@ export default function PrivacyPage() {
             <li>
               <strong>Delivery option checks.</strong> When enabled, we count how often a
               checkout request returns shipping rates, pickup alone or no delivery option.
+              We group rates by source (carrier, maker or platform backup) and count broad
+              reasons an option was unavailable, such as incomplete shipping setup.
               These daily counters include retries. They contain no buyer or shop identifier,
               address or price. We skip this count when we receive a Global Privacy Control
               header on the request. This check is separate from optional page counts.

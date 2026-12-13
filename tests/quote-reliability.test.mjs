@@ -143,6 +143,22 @@ test("one bounded read across the year boundary, with no current week or unliste
   ].map(date => ["hmget", "quote-health:v1:" + date, ...fields]));
 });
 
+test("one week of mixed offers counts each response once and hides the whole split for a rare pickup", async t => {
+  const { readQuoteWeek, requests, days } = fixture(t);
+  days.fill([90, null, null, 20, null, null, null, null]);
+  days[0] = [110, 100, 50, 30, 20, 10, 10, 10];
+  const totals = { state: "available", start: monday - 7 * day, total: 1000, noOption: 50 };
+  assert.deepEqual(await readQuoteWeek(), {
+    ...totals,
+    counts: { carrier: 650, seller: 100, fallback: 50, pickup: 150, setup: 20, filtered: 10, invalid: 10, error: 10 },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].commands.length, 7);
+  days.fill([110, null, null, null, null, null, null, null]);
+  days[0] = [131, 100, 50, 9, 20, 10, 10, 10];
+  assert.deepEqual(await readQuoteWeek(), { ...totals, counts: null });
+});
+
 test("withholds sparse complements, entire small weeks, and ambiguous or corrupt coverage", async t => {
   const { readQuoteWeek, days } = fixture(t);
   for (const row of days) row.splice(0, 8, null, null, null, null, null, null, null, 13);

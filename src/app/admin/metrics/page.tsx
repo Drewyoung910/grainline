@@ -267,48 +267,84 @@ function WeeklyCounts<Key extends string>({ rows, labels, select, empty }: {
   );
 }
 
-const quoteLabels = {
-  carrier: "Carrier rate",
-  seller: "Maker pricing, including free shipping",
-  fallback: "Platform fallback",
-  pickup: "Pickup only",
-  setup: "Incomplete shipping setup",
-  filtered: "No preferred carrier",
-  invalid: "Unusable carrier response",
-  error: "Internal error",
-} as const;
+function QuoteBreakdown({ title, total, rows }: {
+  title: string;
+  total: number;
+  rows: [string, number][];
+}) {
+  if (!total) return null;
+  return (
+    <div>
+      <h3 className="font-semibold">{title}</h3>
+      <dl className="mt-2 divide-y divide-neutral-200 text-sm">
+        {rows.map(([label, count]) => (
+          <div key={label} className="flex flex-wrap justify-between gap-x-3 py-2">
+            <dt>{label}</dt>
+            <dd className="font-medium tabular-nums">{portion(count, total)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
 
 function DeliveryOptions({ week }: { week: QuoteWeek }) {
   if (week.state === "disabled") return null;
   const counts = week.state === "available" ? week.counts : null;
+  // Derive shipping only from disclosed outcomes. A withheld pickup count is unknown.
+  const shipping = counts && counts.carrier + counts.seller + counts.fallback;
   return (
     <section aria-labelledby="quote-health">
       <h2 id="quote-health" className="font-display text-2xl">Delivery options at checkout</h2>
       {week.state === "available" ? (
         <>
-          <p className="mt-3 font-semibold tabular-nums">
-            {number.format(week.noOption)} of {number.format(week.total)} observed requests
-            returned no option ({share(week.noOption, week.total)}).
-          </p>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
             {date.formatRange(week.start, week.start + 6 * 86400000)} UTC.
-            Pickup alone counts as an option. Each retry or automatic refresh counts again.
-            Some requests may be missing. These counts can’t tell us if a buyer left or paid.
+            Cart requests count separately for each shop. Each retry or automatic refresh counts again. Some requests may be missing.
+            These counts can’t tell us if a buyer left or paid.
           </p>
-          {counts ? (
-            <dl className="mt-4 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
-              {(Object.keys(quoteLabels) as (keyof typeof quoteLabels)[]).map(key => (
-                <div key={key} className="flex justify-between gap-2">
-                  <dt>{quoteLabels[key]}</dt>
-                  <dd className="font-semibold tabular-nums">{number.format(counts[key])}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : <p className="mt-3 text-sm">Breakdown withheld because a group is small.</p>}
+          {counts && shipping !== null ? (
+            <>
+              <dl className="mt-4 grid gap-3 sm:grid-cols-3">
+                {([["Shipping offered", shipping], ["Pickup only", counts.pickup], ["No option", week.noOption]] as const)
+                  .map(([label, count]) => (
+                    <div key={label} className="rounded-2xl bg-white p-4 shadow-sm">
+                      <dt className="text-sm text-neutral-600">{label}</dt>
+                      <dd className="mt-1 font-semibold tabular-nums">{portion(count, week.total)}</dd>
+                    </div>
+                  ))}
+              </dl>
+              <p className="mt-2 text-sm text-neutral-600">
+                Requests offering both shipping and pickup count once under shipping.
+                {counts.fallback > 0 && " A platform fallback can follow an empty rate list or a carrier error."}
+              </p>
+              <div className="mt-5 grid gap-5 lg:grid-cols-2 lg:gap-8">
+                <QuoteBreakdown title="Where shipping rates came from" total={shipping} rows={[
+                  ["Carrier rate", counts.carrier],
+                  ["Maker pricing, including free shipping", counts.seller],
+                  ["Platform fallback", counts.fallback],
+                ]} />
+                <QuoteBreakdown title="Why no option was returned" total={week.noOption} rows={[
+                  ["Incomplete shipping setup", counts.setup],
+                  ["No match for preferred carriers", counts.filtered],
+                  ["Unusable carrier response", counts.invalid],
+                  ["Internal error", counts.error],
+                ]} />
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="mt-3 font-semibold tabular-nums">
+                {number.format(week.noOption)} of {number.format(week.total)} observed requests
+                returned no option ({share(week.noOption, week.total)}).
+              </p>
+              <p className="mt-1 text-sm">Pickup alone counts as an option. Breakdown withheld because a group is small.</p>
+            </>
+          )}
         </>
       ) : (
         <p role="status" className="mt-2 text-sm">
-          {week.state === "withheld" ? "Last week’s counts are withheld to protect small groups."
+          {week.state === "withheld" ? "Last week’s counts are withheld to protect small groups. Reporting needs at least 100 requests, including 10 with an option and 10 without."
             : week.state === "incomplete" ? "Last week has days with no observations. No rate is shown."
             : "Delivery option counts are temporarily unavailable."}
         </p>

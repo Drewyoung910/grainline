@@ -148,13 +148,48 @@ test("quote health is independently gated and separates withheld, missing and un
   const hidden = await detail(weekly);
   assert.match(hidden, /10 of 100 observed requests returned no option \(10%\)/);
   assert.match(hidden, /Breakdown withheld/);
-  assert.doesNotMatch(hidden, /Platform fallback/);
+  assert.doesNotMatch(hidden, /Platform fallback|Pickup only|Shipping offered|Carrier rate|Internal error/);
   const html = await detail({ ...weekly, counts: {
     carrier: 60, seller: 10, fallback: 10, pickup: 10, setup: 0, filtered: 0, invalid: 0, error: 10,
   } });
   for (const part of ["Nov 30", "Dec 6", "Each retry", "Pickup only", "Carrier rate", "Platform fallback",
     "Internal error", "Incomplete shipping setup"]) assert.ok(html.includes(part), part);
   assert.doesNotMatch(html, /admin-private|Quote failure rate unavailable|Checkout reservations/);
+});
+
+test("delivery report separates shipping from pickup and uses the correct denominator for each breakdown", async () => {
+  let reads = 0;
+  const counts = { carrier: 650, seller: 100, fallback: 50, pickup: 150, setup: 20, filtered: 10, invalid: 10, error: 10 };
+  const report = async () => {
+    const { html } = await render({
+      read: async () => ({ state: "disabled" }),
+      quotes: async () => {
+        reads++;
+        return { state: "available", start: Date.UTC(2026, 10, 30), noOption: 50, total: 1000, counts };
+      },
+    });
+    return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  };
+  const mixed = await report();
+  assert.equal(reads, 1);
+  for (const value of [
+    "Shipping offered 800 of 1,000 (80%)", "Pickup only 150 of 1,000 (15%)",
+    "No option 50 of 1,000 (5%)", "Carrier rate 650 of 800 (81.3%)",
+    "Platform fallback 50 of 800 (6.3%)", "Incomplete shipping setup 20 of 50 (40%)",
+    "Internal error 10 of 50 (20%)",
+  ]) assert.ok(mixed.includes(value), value);
+
+  Object.assign(counts, { pickup: 950, carrier: 0, seller: 0, fallback: 0 });
+  const local = await report();
+  assert.match(local, /Shipping offered 0 of 1,000 \(0%\)/);
+  assert.match(local, /Pickup only 950 of 1,000 \(95%\)/);
+  assert.doesNotMatch(local, /NaN|Infinity|of 0 |Platform fallback/);
+
+  Object.assign(counts, { pickup: 0, carrier: 950 });
+  const shipped = await report();
+  assert.match(shipped, /Pickup only 0 of 1,000 \(0%\)/);
+  assert.match(shipped, /Carrier rate 950 of 950 \(100%\)/);
+  assert.match(shipped, /Platform fallback 0 of 950 \(0%\)/);
 });
 
 test("admin report keeps zero, unknown, withheld and immature results distinct", async (t) => {
