@@ -20,16 +20,16 @@ BEGIN
   FOR spec IN SELECT * FROM (VALUES
     ('public.grainline_order_payment_signed_refund_apply(text,bigint,text,bigint,integer,text,text,integer,text,bigint,text)', 'writer',
      '16eeb08159372d9d255fe7dfc7ad8bfb435df5cc196d1eabc92c70f7aaec9147',
-     'ad981a3c8f012b979868d8e90315d1b9f2405243fe905451458586c7a7f977c6'),
+     '664b864a22d2f52b90bf87e4a204bb9690d2ce04e0e5d4bb10e960183c94c42b'),
     ('public.grainline_order_payment_buyer_refund_outcomes(text,text[])','payment',
      'c258773af169fc40bcb8719cf9124bac1dd43645b5cd0dec748a2a48765de068',
-     'ba4f789b1c3d8950a017afbd0fcd2a5ab33b0c2f9a69934c07c7b4f7b2a87210'),
+     'f728fe05390a916ae9d03b047f2dc02a58bac98806b92b500bdfaf22229e29bb'),
     ('public.grainline_order_payment_seller_refund_outcomes(text,text[])','payment',
      '7fa1844be9af9f6dafc3fd1bb7fe32de4240e82375b68ded9ec51c2ff3bb95ed',
-     'e52506138e9c32e6a217d3af1dacd8ded3d39b774e9cd69dc2d6f1cf9362e4e4'),
+     'c75141f5f18d9d3d4a70113e8796770c9868cffb24970097d3c054f46c09ac38'),
     ('public.grainline_order_seller_list_group(text)','p',
      'd36e377825c7d40f900fabf5cacba1da570ae0c6e143199b4f0ad28a747599bb',
-     'c214b5608c14f0d75b0404df5238a3dec68a15fcb1319a89395d12f78742986c')
+     '73495ea252a0336f924d12eec4a811544118bd8c4b9feb82f01c428be9e57c56')
   ) AS signatures(signature, source_alias, old_hash, new_hash)
   LOOP
     routine := spec.signature::regprocedure;
@@ -50,31 +50,60 @@ BEGIN
     IF spec.source_alias = 'writer' THEN
       definition := replace(definition, $old$  event_metadata jsonb;$old$, $new$  event_metadata jsonb;
   superseded boolean;$new$);
-      definition := replace(definition, $old$  payment_event_id := pg_catalog.gen_random_uuid()::text;$old$, $new$  -- Keep stale observations as audit evidence without making them current.
-  superseded := COALESCE(source_order."sellerRefundId" LIKE 'external:%'
-    AND EXISTS (
-      -- The order lock is already held. Only trust the signed observation
-      -- that exactly backs this order's current external placeholder.
-      SELECT 1 FROM public."OrderPaymentEvent" prior
-       WHERE prior."stripeEventId" = pg_catalog.substr(source_order."sellerRefundId", 10)
-         AND prior."orderId" = source_order.id
-         AND prior."stripeObjectId" = source_order."sellerRefundId"
-         AND prior."stripeObjectType" = 'refund' AND prior."eventType" = 'REFUND'
-         AND prior.currency = normalized_currency
-         AND prior.metadata->>'stripeEventType' = 'charge.refunded'
-         AND prior.metadata->>'chargeId' = p_charge_id
-         AND prior.metadata->>'totalRefundedCents' = source_order."sellerRefundAmountCents"::text
-         AND (prior."stripeEventCreatedSeconds" > p_event_created_seconds
-              OR (prior."stripeEventCreatedSeconds" = p_event_created_seconds
-                  AND source_order."sellerRefundAmountCents" > p_amount_refunded_cents))
-    ), false);
+      -- One successful object may be repeated while the cumulative amount
+      -- increases. Only equal amounts confirm the recorded local total.
+      definition := replace(definition, $old$    has_local_refund AND source_order."sellerRefundId" = refund_object_id;$old$, $new$    has_local_refund AND source_order."sellerRefundId" = refund_object_id
+    AND source_order."sellerRefundAmountCents" IS NOT DISTINCT FROM p_amount_refunded_cents;$new$);
+      definition := replace(definition, $old$  payment_event_id := pg_catalog.gen_random_uuid()::text;$old$, $new$  -- A charge snapshot cannot authorize releasing a larger existing
+  -- refund hold. Keep all provider evidence for separate reconciliation.
+  superseded := COALESCE(NOT has_active_claim
+    AND source_order."sellerRefundId" NOT IN ('pending','ambiguous_refund_pending_reconciliation')
+    AND source_order."sellerRefundAmountCents" > p_amount_refunded_cents, false);
   IF superseded THEN
     event_metadata := event_metadata || '{"supersededRefundObservation":true}'::jsonb;
+    classification_reason := 'refund_total_decreased';
+    event_description := 'Lower charge refund total retained for staff reconciliation.';
   END IF;
 
   payment_event_id := pg_catalog.gen_random_uuid()::text;$new$);
-      definition := replace(definition, $old$  IF source_order."sellerRefundId" = refund_object_id OR has_active_claim THEN$old$, $new$  IF superseded OR source_order."sellerRefundId" = refund_object_id OR has_active_claim THEN$new$);
+      definition := replace(definition, $old$  IF source_order."sellerRefundId" = refund_object_id OR has_active_claim THEN
+    did_update := false;
+  ELSIF is_additional_external_refund THEN$old$, $new$  IF superseded THEN
+    IF NOT COALESCE(source_order."reviewNeeded", false) THEN
+      UPDATE public."Order" SET "reviewNeeded" = true,
+        "reviewNote" = pg_catalog.left(pg_catalog.concat_ws(E'\n', NULLIF("reviewNote",''),
+          'Stripe reported a lower charge refund total. Check provider records before fulfillment.'), 10000)
+      WHERE id = source_order.id;
+      did_update := true;
+    END IF;
+  ELSIF has_active_claim OR is_known_local_refund THEN
+    did_update := false;
+  ELSIF source_order."sellerRefundId" = refund_object_id THEN
+    -- Previously the matching-ID branch made no change. Preserve its
+    -- identity, locks and review evidence while blocking a larger refund.
+    UPDATE public."Order" SET "reviewNeeded" = true,
+      "sellerRefundAmountCents" = p_amount_refunded_cents,
+      "reviewNote" = pg_catalog.left(pg_catalog.concat_ws(E'\n', NULLIF("reviewNote",''),
+        'Stripe reported a larger charge refund total for an existing refund ID. Check all refunds before fulfillment.'), 10000)
+    WHERE id = source_order.id;
+    did_update := true;
+  ELSIF is_additional_external_refund THEN$new$);
     ELSE
+      -- A single successful refund only proves its own amount. Keep the raw
+      -- status on the ledger but do not mark the entire charge settled.
+      IF spec.source_alias = 'payment' THEN
+        definition := replace(definition, $old$      payment.status,$old$, $new$      CASE WHEN payment.metadata->>'stripeEventType' = 'charge.refunded'
+                  AND (payment.metadata->>'totalRefundedCents' IS DISTINCT FROM payment."amountCents"::text
+                       OR source_order."sellerRefundAmountCents" > payment."amountCents")
+                  AND pg_catalog.lower(payment.status) = 'succeeded'
+             THEN 'refunded' ELSE payment.status END AS status,$new$);
+      ELSE
+        definition := replace(definition, $old$SELECT p.id, p.status, p."amountCents"$old$, $new$SELECT p.id, CASE WHEN p.metadata->>'stripeEventType' = 'charge.refunded'
+                         AND (p.metadata->>'totalRefundedCents' IS DISTINCT FROM p."amountCents"::text
+                              OR o."sellerRefundAmountCents" > p."amountCents")
+                         AND pg_catalog.lower(p.status) = 'succeeded'
+                    THEN 'refunded' ELSE p.status END AS status, p."amountCents"$new$);
+      END IF;
       predicate := spec.source_alias || '."eventType" = ''REFUND''';
       definition := replace(definition, predicate, predicate || E'\n       AND (' ||
         spec.source_alias || $filter$.metadata->'supersededRefundObservation') IS DISTINCT FROM 'true'::jsonb$filter$);

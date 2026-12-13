@@ -7,8 +7,13 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
+import { stripeWebhookEventReservationFromRows, stripeWebhookCompletionFromRows } from "../../src/lib/stripeWebhookEventState.ts";
+import { orderPaymentRefundOutcomesFromRows } from "../../src/lib/orderPaymentEventReadState.ts";
+import { workshopPaymentState, ordersAwaitingFulfillment } from "../../src/lib/workshopQueue.ts";
+import { latestSuccessfulRefund } from "../../src/lib/stripeWebhookState.ts";
 import { applySignedRefundWebhook } from "../../src/lib/orderPaymentSignedWebhook.ts";
 import { isFullRefundOnHold, orderPaymentPresentationState } from "../../src/lib/orderPaymentPresentation.ts";
+import { proveCaseRefundRecoveryFindings } from "./scenarios/case-refund-recovery.mjs";
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
 
 const url = assertDisposablePostgresTarget(process.env.DATABASE_FULL_CHAIN_PROOF_DATABASE_URL,
@@ -32,17 +37,30 @@ async function order(id) {
   await owner.query(`INSERT INTO public."OrderItem"
     (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
     VALUES ($1,$1,'piece','shop',1,10000,now())`, [id]);
+  await owner.query(`UPDATE public."Order" SET "shippoRateObjectId"='rate_'||id,
+    "quotedShippingAmountCents"=999 WHERE id=$1`, [id]);
   await owner.query("COMMIT");
+}
+
+async function begin(eventId, chargeId) {
+  return stripeWebhookEventReservationFromRows(await app.$queryRaw`
+    SELECT action, claim_generation FROM public.grainline_stripe_webhook_begin(
+      ${eventId}, 'charge.refunded', ${chargeId})`);
+}
+
+async function complete({ eventId, chargeId, claimGeneration }) {
+  assert.equal(stripeWebhookCompletionFromRows(await app.$queryRaw`
+    SELECT public.grainline_stripe_webhook_complete(${eventId}, ${claimGeneration}) AS result`), "completed");
+  assert.equal((await begin(eventId, chargeId)).action, "processed");
 }
 
 async function prepare(id, suffix, seconds, total, individual = null) {
   const eventId = "evt_" + id + suffix;
   const chargeId = "ch_" + id;
-  await owner.query(`INSERT INTO public."StripeWebhookEvent"
-    (id,type,"sourceObjectId","claimGeneration","processingStartedAt","createdAt","updatedAt")
-    VALUES ($1,'charge.refunded',$2,1,now(),now(),now())`, [eventId, chargeId]);
+  const lease = await begin(eventId, chargeId);
+  assert.equal(lease.action, "process");
   const input = {
-    eventId, chargeId, claimGeneration: 1n, eventCreatedSeconds: seconds,
+    eventId, chargeId, claimGeneration: lease.claimGeneration, eventCreatedSeconds: seconds,
     amountRefundedCents: total, currency: "usd",
     refundId: individual ? "re_" + id + suffix : null, refundAmountCents: individual,
     refundStatus: individual ? "succeeded" : null, refundCreatedSeconds: individual ? seconds : null,
@@ -54,7 +72,7 @@ async function prepare(id, suffix, seconds, total, individual = null) {
 async function observe(...params) {
   const input = await prepare(...params);
   const { eventId, amountRefundedCents: total, refundAmountCents: individual } = input;
-  const id = input.chargeId.slice(3);
+  const [id] = params;
   const result = await app.$transaction(tx => applySignedRefundWebhook(tx, input));
   assert.equal(result.action, "inserted");
   assert.equal(result.orderId, id);
@@ -67,6 +85,7 @@ async function observe(...params) {
       ON a.metadata->>'orderPaymentEventId'=e.id AND a.action='STRIPE_REFUND_RECORDED'
     WHERE e."stripeEventId"=$1 AND a."targetId"=e."orderId"`, [eventId]);
   assert.deepEqual(record, { amount: individual ?? total, total: String(total), changed: result.orderUpdated });
+  await complete(input);
   return result.orderUpdated;
 }
 
@@ -82,6 +101,66 @@ async function ship(id) {
   const [{ result }] = await app.$queryRaw`SELECT public.grainline_order_seller_fulfillment_transition(
     'maker', ${id}::text, 'shipped', 'Other', 'TestOnly12345') AS result`;
   return result.outcome === "changed" ? "changed" : result.reason;
+}
+
+async function claimLabel(id) {
+  const [{ result }] = await app.$queryRaw`SELECT public.grainline_order_seller_label_claim(
+    'maker', ${id}::text, NULL) AS result`;
+  return result;
+}
+
+async function pickup(id) {
+  const [{ result }] = await app.$queryRaw`SELECT public.grainline_order_seller_fulfillment_transition(
+    'maker', ${id}::text, 'ready_for_pickup', NULL, NULL) AS result`;
+  return result.reason ?? result.outcome;
+}
+
+async function recurringIdentity(id, after) {
+  await order(id);
+  await observe(id, "a", now, 500, 500);
+  if (after) {
+    await owner.query(`UPDATE public."Order" SET "reviewNote"='Keep the prior transfer reference' WHERE id=$1`, [id]);
+  }
+  const older = { id: "re_" + id + "a", status: "succeeded", amount: 500, created: now };
+  const pending = { id: "re_" + id + "b", status: "pending", amount: 12499, created: now + 1 };
+  const picked = latestSuccessfulRefund([pending, older]);
+  assert.equal(picked, older);
+  const input = await prepare(id, "b", now + 1, 12999);
+  Object.assign(input, {
+    refundId: picked.id, refundAmountCents: picked.amount,
+    refundStatus: picked.status, refundCreatedSeconds: picked.created,
+  });
+  const result = await app.$transaction(tx => applySignedRefundWebhook(tx, input));
+  assert.equal((await applySignedRefundWebhook(app, input)).action, "replay");
+  await assert.rejects(applySignedRefundWebhook(app, { ...input, amountRefundedCents: 12000 }),
+    /Signed refund replay payload is inconsistent/);
+  await complete(input);
+  const stored = await summary(id);
+  const outcome = await ship(id);
+  console.log("Same individual ID", stored.cents, "shipment", outcome);
+  assert.equal(stored.ref, older.id);
+  assert.equal(stored.cents, after ? 12999 : 500);
+  assert.equal(result.orderUpdated, after);
+  assert.equal(outcome, after ? "refunded" : "changed");
+  if (after) {
+    assert.match((await owner.query(`SELECT "reviewNote" FROM public."Order" WHERE id=$1`, [id])).rows[0].reviewNote,
+      /^Keep the prior transfer reference\nStripe reported a larger/);
+    assert.deepEqual(await claimLabel(id), { outcome: "conflict", reason: "refunded" });
+    const outcomes = orderPaymentRefundOutcomesFromRows(await app.$queryRaw`
+      SELECT * FROM public.grainline_order_payment_seller_refund_outcomes('maker', ARRAY[${id}::text])`);
+    const buyers = orderPaymentRefundOutcomesFromRows(await app.$queryRaw`
+      SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes('buyer', ARRAY[${id}::text])`);
+    assert.deepEqual(outcomes, buyers);
+    const { rows: [queueOrder] } = await owner.query(`SELECT id, "paidAt", "itemsSubtotalCents", "shippingAmountCents",
+      "taxAmountCents", "giftWrappingPriceCents", "sellerRefundAmountCents", "fulfillmentStatus" FROM public."Order" WHERE id=$1`, [id]);
+    assert.equal(workshopPaymentState(queueOrder, outcomes.get(id)), "ON_HOLD");
+    assert.deepEqual(ordersAwaitingFulfillment([queueOrder], outcomes), []);
+    const { rows: [raw] } = await owner.query(`SELECT status, "amountCents", metadata->>'totalRefundedCents' AS total
+      FROM public."OrderPaymentEvent" WHERE "stripeEventId"=$1`, [input.eventId]);
+    assert.deepEqual(raw, { status: "succeeded", amountCents: 500, total: "12999" });
+    const { rows: [group] } = await owner.query("SELECT public.grainline_order_seller_list_group($1) AS state", [id]);
+    assert.equal(group.state, "TO_SHIP");
+  }
 }
 
 async function reordered(id, after) {
@@ -127,6 +206,8 @@ try {
       VALUES ('admin','admin','admin@example.test','Admin','ADMIN',false,now(),now());
     INSERT INTO public."SellerProfile" (id,"userId","displayName","displayNameNormalized","createdAt","updatedAt")
       VALUES ('shop','maker','Maker','maker',now(),now());
+    INSERT INTO public."SellerProfilePrivate" ("sellerProfileId","updatedAt")
+      VALUES ('shop',now()) ON CONFLICT DO NOTHING;
     INSERT INTO public."Listing" (id,"sellerId",title,description,"priceCents",currency,status,
       "listingType","stockQuantity","isPrivate","createdAt","updatedAt")
       VALUES ('piece','shop','Test','Fixture',10000,'usd','ACTIVE','IN_STOCK',1,false,now(),now());`);
@@ -138,6 +219,7 @@ try {
   }
   await permissions();
   await reordered("old", false);
+  await recurringIdentity("oldid", false);
   // Reject a drifted third definition and roll back the first two replacements.
   const mismatch = draft.replace("7fa1844be9af9f6d", "0fa1844be9af9f6d");
   assert.notEqual(mismatch, draft);
@@ -171,6 +253,8 @@ try {
   const outcome = await receipt.settled;
   if (outcome.error) throw outcome.error;
   assert.equal(outcome.result.orderUpdated, false);
+  await complete(first);
+  await complete(delayed);
   assert.equal((await summary("race")).cents, 12999);
   assert.equal(await ship("race"), "refunded");
   await order("tie");
@@ -180,8 +264,8 @@ try {
   assert.equal(larger.cents, 12999);
   assert.equal(await observe("tie", "c", now, 500), false);
   assert.deepEqual(await summary("tie"), larger);
-  assert.equal(await observe("tie", "d", now + 5, 700), true);
-  assert.equal((await summary("tie")).cents, 700);
+  assert.equal(await observe("tie", "d", now + 5, 700), false);
+  assert.deepEqual(await summary("tie"), larger);
   await order("known");
   await observe("known", "a", now, 12999);
   assert.equal(await observe("known", "b", now - 10, 400, 400), false);
@@ -197,6 +281,32 @@ try {
   const history = await app.$queryRaw`SELECT amount_cents FROM public.grainline_order_payment_staff_timeline('admin','known',25)`;
   assert.deepEqual(history.map(r => r.amount_cents).sort((a,b) => a - b), [400, 12999]);
   await assert.rejects(app.$queryRaw`SELECT * FROM public.grainline_order_payment_staff_timeline('buyer','known',25)`, /Staff payment timeline access denied/);
+  assert.deepEqual(await claimLabel("known"), { outcome: "conflict", reason: "refunded" });
+  const [{ result: preflight }] = await app.$queryRaw`SELECT public.grainline_order_seller_label_preflight('maker', 'known') AS result`;
+  assert.deepEqual(preflight, { outcome: "conflict", reason: "refunded" });
+  for (const id of ["pickup", "clear"]) {
+    await order(id);
+    await owner.query(`UPDATE public."Order" SET "fulfillmentMethod"='PICKUP', "shippingAmountCents"=0,
+      "chargedTotalCents"=12000, "shippoRateObjectId"='pickup',"quotedShippingAmountCents"=0 WHERE id=$1`, [id]);
+  }
+  await observe("pickup", "a", now, 12000);
+  await observe("pickup", "b", now - 1, 500);
+  assert.equal(await pickup("pickup"), "refunded");
+  assert.equal(await pickup("clear"), "changed");
+
+  await order("label");
+  const claim = await claimLabel("label");
+  assert.equal(claim.outcome, "claimed");
+  await observe("label", "a", now, 12999);
+  await observe("label", "b", now - 1, 500);
+  const [{ result: recorded }] = await app.$queryRaw`SELECT public.grainline_order_seller_label_provider_record(
+    'maker','label',${claim.claimId}::text,${claim.claimGeneration}::bigint,'SUCCESS','txn_label',
+    'https://example.test/label','rate_label',999,'usd','USPS','TestOnly12345',NULL) AS result`;
+  assert.equal(recorded.outcome, "recorded");
+  assert.equal(recorded.clawbackStatus, "MANUAL_REVIEW");
+  assert.deepEqual((await owner.query(`SELECT "shippoTransactionId","fulfillmentStatus","trackingNumber",
+    "shippedAt","reviewNeeded" FROM public."Order" WHERE id='label'`)).rows[0],
+  { shippoTransactionId: "txn_label", fulfillmentStatus: "PENDING", trackingNumber: null, shippedAt: null, reviewNeeded: true });
   await order("partial");
   await observe("partial", "a", now, 500, 500);
   assert.equal(await ship("partial"), "changed");
@@ -205,6 +315,69 @@ try {
   await observe("normal", "b", now + 1, 12999, 12499);
   assert.equal((await summary("normal")).cents, 12999);
   assert.equal((await summary("normal")).ref, "re_normalb");
+  await recurringIdentity("newid", true);
+  // The same charge can contain a second, entirely successful refund.
+  // A single object's success alone does not confirm that total.
+  const [normal] = await app.$queryRaw`SELECT status FROM public.grainline_order_payment_buyer_refund_outcomes('buyer', ARRAY['normal'])`;
+  assert.equal(normal.status, "refunded");
+  // Reverse the timing and use the older timestamp for the larger notice.
+  await order("backwards");
+  await observe("backwards", "a", now, 500);
+  await observe("backwards", "b", now - 1, 12999);
+  assert.equal(await ship("backwards"), "refunded");
+  await order("individual");
+  await observe("individual", "a", now, 12999, 12999);
+  assert.equal(await observe("individual", "b", now + 1, 500), false);
+  assert.equal((await summary("individual")).cents, 12999);
+  assert.equal(await ship("individual"), "refunded");
+  const [final] = await app.$queryRaw`SELECT status FROM public.grainline_order_payment_buyer_refund_outcomes('buyer', ARRAY['individual'])`;
+  assert.equal(final.status, "succeeded");
+  await order("unchanged");
+  await observe("unchanged", "a", now, 500, 500);
+  const equal = await prepare("unchanged", "b", now + 1, 500, 500);
+  equal.refundId = "re_unchangeda";
+  assert.equal((await applySignedRefundWebhook(app, equal)).orderUpdated, false);
+  await complete(equal);
+  assert.equal(await ship("unchanged"), "changed");
+
+  await order("review");
+  await owner.query(`UPDATE public."Order" SET "sellerRefundId"='re_earlier',
+    "sellerRefundAmountCents"=12999, "reviewNeeded"=false, "reviewNote"='Keep earlier evidence'
+    WHERE id='review'`);
+  assert.equal(await observe("review", "a", now, 500), true);
+  assert.equal((await summary("review")).ref, "re_earlier");
+  assert.match((await owner.query(`SELECT "reviewNote" FROM public."Order" WHERE id='review'`)).rows[0].reviewNote,
+    /^Keep earlier evidence\nStripe reported a lower/);
+  assert.equal(await ship("review"), "refunded");
+
+  // Reuse existing Case/dispute scenarios with an actual second database login.
+  // Route their runtime queries to that client, leaving seed/check queries on the owner.
+  const client = new pg.Client({ connectionString: runtime.href });
+  await client.connect();
+  try {
+    let restricted = false;
+    const database = { query(sql, args) {
+      if (sql === "SET SESSION AUTHORIZATION grainline_app_runtime") {
+        assert.equal(restricted, false);
+        restricted = true;
+        return;
+      }
+      if (sql === "RESET SESSION AUTHORIZATION") {
+        assert.equal(restricted, true);
+        restricted = false;
+        return;
+      }
+      return (restricted ? client : owner).query(sql, args);
+    } };
+    await proveCaseRefundRecoveryFindings({
+      database, seller: { sellerProfileId: "shop" },
+      expectDisputeFirstEventCase: true, scenarioNamespace: "refund_ordering",
+    });
+    assert.equal(restricted, false);
+    console.log("Six Case refund and dispute scenarios passed on distinct logins");
+  } finally {
+    await client.end();
+  }
   await assert.rejects(owner.query(draft), /Unexpected refund authority or privileges/);
   await owner.query("ROLLBACK");
   await permissions();
