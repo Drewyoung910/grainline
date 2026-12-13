@@ -36,6 +36,7 @@ const unusableText = {
 
 for (const mode of ["cart", "single"]) {
   for (const scenario of [
+    "filtered with invalid match", "filtered with flat", "filtered with pickup", "filtered with usable match",
     ...Object.keys(unusableText), "amount fallback", "malformed container", "empty rates", "malformed sibling", "malformed filtered", "malformed only", "malformed pickup",
     "gpc", "counter down", "signing error", "filter only", "carrier fallback", "carrier outage flat", "flat", "carrier down", "carrier rates", "carrier filtered", "missing amount", "blank origin", "disabled", "blocked", "signed out", "free fallback", "missing height",
     ...(mode === "cart" ? ["mixed weight", "mixed dimension", "mixed pickup", "mixed defaults"] : []),
@@ -44,21 +45,21 @@ for (const mode of ["cart", "single"]) {
       const mixed = scenario.startsWith("mixed");
       const incomplete = scenario === "missing height" || scenario === "free fallback" || mixed;
       const badText = Object.hasOwn(unusableText, scenario);
-      const carrierResponds = badText || scenario === "amount fallback" || scenario.startsWith("malformed")
+      const carrierResponds = badText || scenario.startsWith("filtered with") || scenario === "amount fallback" || scenario.startsWith("malformed")
         || ["empty rates", "filter only", "carrier rates", "carrier filtered", "missing amount"].includes(scenario);
       const calculated = ["carrier down", "carrier fallback", "carrier outage flat"].includes(scenario) || carrierResponds || scenario === "blank origin" || incomplete;
       const selected = incomplete ? { ...listing, packagedHeightCm: null } : listing;
       const seller = {
         shipFromCity: scenario === "blank origin" ? "   " : "Originville", shipFromName: "PrivateDemoName",
-        preferredCarriers: ["filter only", "carrier filtered", "malformed filtered"].includes(scenario)
+        preferredCarriers: scenario.startsWith("filtered with") || ["filter only", "carrier filtered", "malformed filtered"].includes(scenario)
           ? ["FedEx"] : scenario === "malformed sibling" ? ["UPS"] : [],
         shipFromLine1: "100 ExampleOrigin Street", shipFromState: "Texas",
         shipFromCountry: "US", shipFromPostal: "77777", city: "Publicville",
         allowLocalPickup: incomplete ? scenario === "mixed pickup" : !badText && ![
-          "amount fallback", "disabled", "signing error", "filter only", "carrier fallback",
+          "filtered with invalid match", "filtered with flat", "filtered with usable match", "amount fallback", "disabled", "signing error", "filter only", "carrier fallback",
           "malformed only", "malformed container", "empty rates",
         ].includes(scenario),
-        shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated && scenario !== "carrier outage flat" ? null : 750,
+        shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated && !["carrier outage flat", "filtered with flat"].includes(scenario) ? null : 750,
         defaultPkgHeightCm: scenario === "mixed defaults" ? 9 : null,
         freeShippingOverCents: null, useCalculatedShipping: calculated,
       };
@@ -102,6 +103,14 @@ for (const mode of ["cart", "single"]) {
             amount: scenario === "missing amount" ? null : "8.75", currency: "USD", provider: "UPS", servicelevel: { name: "Ground" },
             object_id: "synthetic", messages: ["Originville"], address_from: seller,
           };
+          if (scenario.startsWith("filtered with")) {
+            const preferred = { ...rate, provider: "FedEx", object_id: "preferred", amount: null };
+            const rates = [rate, preferred];
+            if (scenario === "filtered with usable match") {
+              rates.push({ ...preferred, object_id: "allowed", amount: "9.50" });
+            }
+            return { rates };
+          }
           if (badText) return { rates: [scenario === "empty row" ? {} : { ...rate, ...unusableText[scenario] }] };
           if (scenario === "amount fallback") return { rates: [{ ...rate, amount: null }] };
           if (scenario.startsWith("malformed")) {
@@ -128,8 +137,18 @@ for (const mode of ["cart", "single"]) {
         "amount fallback": "fallback", "empty rates": "fallback", "carrier fallback": "fallback",
         "missing height": "setup", "mixed weight": "setup", "mixed dimension": "setup",
         "malformed container": "invalid", "malformed only": "invalid",
+        "filtered with invalid match": "filtered", "filtered with flat": "filtered", "filtered with pickup": "pickup", "filtered with usable match": "carrier",
         "filter only": "filtered", "signing error": "error",
       }[scenario] ?? (badText ? "invalid" : "pickup");
+      if (scenario === "filtered with invalid match" || scenario === "filtered with flat") {
+        assert.deepEqual(signed.map(rate => [rate.objectId, rate.amountCents]), []);
+        assert.deepEqual(data.rates, []);
+        assert.match(data.error, /carrier preferences/i);
+      }
+      if (scenario === "filtered with usable match") {
+        assert.deepEqual(signed.map(rate => [rate.objectId, rate.amountCents]), [["quote-only:allowed", 950]]);
+        assert.deepEqual(data.rates.map(rate => rate.objectId), ["quote-only:allowed"]);
+      }
       if (badText) assert.deepEqual(signed.map(rate => [rate.objectId, rate.amountCents]), []);
       assert.deepEqual(outcomes, response.ok && scenario !== "gpc" ? [[expected]] : []);
       if (scenario === "counter down") {
@@ -176,7 +195,7 @@ for (const mode of ["cart", "single"]) {
         assert.equal(verifyRate({ ...signed[0], amountCents: 0 }, token, expiresAt).ok, false);
         assert.equal(data.pickupOnly, undefined);
       }
-      if (["carrier filtered", "malformed filtered", "malformed pickup", "blank origin", "missing amount"].includes(scenario)) {
+      if (["filtered with pickup", "carrier filtered", "malformed filtered", "malformed pickup", "blank origin", "missing amount"].includes(scenario)) {
         assert.deepEqual(data.rates.map(rate => rate.objectId), ["pickup"]);
         assert.equal(data.pickupOnly, true);
         assert.deepEqual(signed.map(rate => rate.objectId), ["pickup"]);

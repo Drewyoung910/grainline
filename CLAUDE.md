@@ -3937,7 +3937,7 @@ Shippo integration (`src/lib/shippo.ts`) provides live rate quotes and label gen
 
 `shippoRatesMultiPiece` returns `{ shipmentId, rates[] }`. Each rate includes `objectId` (the Shippo rate object ID). Buyer-facing quote responses prefix Shippo rate IDs with `quote-only:` before HMAC signing and checkout metadata storage, because those rates were produced from a minimized destination payload. The Stripe webhook preserves that `shippoRateObjectId` on the `Order`, and `POST /api/orders/[id]/label` must reject the prefix as non-purchasable so seller label purchase re-quotes with the full saved order recipient address.
 
-When Shippo returns no usable rates, `checkout/single` falls back to `SiteConfig.fallbackShippingCents` (default $15.00). The `checkout-seller` route falls back to the seller's flat-rate / pickup options.
+Cart and Buy Now use the same `/api/shipping/quote` policy. A carrier outage or empty rate list can use configured maker pricing, pickup or a bounded platform fallback. If carrier preferences excluded the only usable same-currency offers, return permitted pickup or a carrier-preference message. Never sign a fallback just because a selected carrier also returned a row with an unusable price.
 
 ## Maps (Maplibre GL)
 
@@ -4201,7 +4201,7 @@ Sellers can restrict shipping quotes to specific carriers.
 ### Quote route filtering (`POST /api/shipping/quote`)
 - `preferredCarriers` added to seller select in both cart and single mode queries
 - Carrier filter applied to raw Shippo rates BEFORE the `.map()` that signs them (before HMAC signing, so filtered rates never get signed unnecessarily)
-- Uses case-insensitive `.includes()` matching (e.g. "usps" matches "USPS" in carrier name)
+- Matches the carrier name case-insensitively, either exactly or followed by a space (UPS Ground matches UPS, UPSERT does not)
 - Local pickup option always passes through regardless of carrier preferences
 
 ## Reporting & Admin Email (2026-04-21)

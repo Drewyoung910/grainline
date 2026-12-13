@@ -231,6 +231,11 @@ export function carrierMatchesPreference(rate: ShippoQuoteRate, preferredCarrier
   return carrier === preferred || carrier.startsWith(`${preferred} `);
 }
 
+function usableCheckoutRate(rate: ShippoQuoteRate) {
+  const text = checkoutRateText(rate);
+  return text !== null && safeProviderShippingCents(text.amount) !== null;
+}
+
 export function filterShippoRatesForCheckout(input: {
   rates: readonly unknown[];
   currency: string;
@@ -248,8 +253,12 @@ export function filterShippoRatesForCheckout(input: {
           preferredCarriers.some((carrier) => carrierMatchesPreference(rate, carrier)),
         );
 
-  return {
-    rates: filteredRates,
-    blockedByCarrierPreference: preferredCarriers.length > 0 && currencyRates.length > 0 && filteredRates.length === 0,
-  };
+  // An unusable response from a preferred carrier must not turn an
+  // otherwise filtered quote into a signed platform or seller fallback.
+  const excludedCarrier = filteredRates.length < currencyRates.length;
+  const blockedByCarrierPreference = excludedCarrier && (
+    filteredRates.length === 0 ||
+    (!filteredRates.some(usableCheckoutRate) && currencyRates.some(usableCheckoutRate))
+  );
+  return { rates: filteredRates, blockedByCarrierPreference };
 }

@@ -252,6 +252,24 @@ describe("shipping quote state helpers", () => {
     });
   });
 
+  it("checks usable preferred prices independently of carrier order, currency and free shipping", () => {
+    const good = { currency: "USD", provider: "UPS", service: "Ground", amount: "8.75", object_id: "ok" };
+    const preferred = { ...good, provider: "FedEx", object_id: "preferred" };
+    const blocked = rates => filterShippoRatesForCheckout({
+      currency: "usd", preferredCarriers: ["FedEx"], rates,
+    }).blockedByCarrierPreference;
+    for (const amount of [null, "", -1, "5000.01", "0.001"]) {
+      const bad = { ...preferred, amount };
+      assert.equal(blocked([good, bad]), true);
+      assert.equal(blocked([bad, good]), true);
+      assert.equal(blocked([bad]), false);
+      assert.equal(blocked([bad, { ...good, currency: "CAD" }]), false);
+      assert.equal(blocked([bad, good, { ...preferred, amount: "0.00" }]), false);
+    }
+    assert.equal(blocked([good, { ...preferred, service: " " }]), true);
+    assert.equal(blocked([good, { ...preferred, object_id: null }]), true);
+  });
+
   it("does not mark empty carrier matches when no same-currency rates exist", () => {
     const result = filterShippoRatesForCheckout({
       currency: "usd",
