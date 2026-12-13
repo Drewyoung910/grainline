@@ -266,6 +266,9 @@ export type StaffOrderDetail = Readonly<{
   reviewNote: string | null;
   reviewVersion: string | null;
   reviewReason: string | null;
+  // Advisory only. Unknown or unavailable reasons must not suggest a new
+  // payment while a flagged order may have a higher-priority hold.
+  refundDecisionHeld: boolean;
   giftNote: string | null;
   giftWrapping: boolean;
   giftWrappingPriceCents: number | null;
@@ -350,6 +353,7 @@ export function staffOrderDetailFromRows(rows: Array<Record<string, unknown>>): 
     shippingService: optionalText(row.shipping_service, "shipping service", 100),
     reviewNeeded: boolean(row.review_needed, "review flag"),
     reviewNote: optionalText(row.review_note, "review note", 10_000),
+    refundDecisionHeld: row.review_needed === true && reason !== "claim",
     reviewReason: row.review_needed === true && typeof reason === "string"
       ? reviewReasonText.get(reason) ?? null : null,
     reviewVersion: row.review_needed === true

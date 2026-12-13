@@ -77,6 +77,15 @@ test("staff queues label calculated amounts and never present shipping alone as 
   assert.equal(await staffPaymentView({ order, access: false }), "PIN required");
 });
 
+test("staff can spot conflicting totals and missing subtotals from either paginated queue", async () => {
+  for (const path of ["src/app/admin/orders/page.tsx", "src/app/admin/flagged/page.tsx"]) {
+    const show = changes => staffPaymentView({ path, order: { ...order, ...changes } });
+    assert.match(await show({ chargedTotalCents: 1500 }), /Check totals/);
+    assert.match(await show({ itemsSubtotalCents: 0 }), /Missing subtotal/);
+    assert.doesNotMatch(await show({}), /Check totals|Missing subtotal/);
+  }
+});
+
 test("a staff review flag alone does not imply blocked fulfillment or a successful refund", async () => {
   const show = (state, events = []) => staffPaymentView({ order: { ...order, reviewNeeded: true,
     reviewReason: "Check original evidence", sellerRefundState: state }, events });

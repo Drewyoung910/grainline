@@ -1,7 +1,7 @@
 import LocalDate from "@/components/LocalDate";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { orderTotalCents } from "@/lib/orderTotals";
+import { orderTotalCents, staffTotalWarning } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
@@ -77,6 +77,7 @@ export default async function AllOrdersPage({
                     giftWrappingPriceCents: order.giftWrappingPriceCents,
                   });
                   const sellerName = order.sellerLabel;
+                  const warning = staffTotalWarning(order);
                   const itemSummary = order.items
                     .slice(0, 3)
                     .map((item) => `${item.quantity}× ${item.title}`)
@@ -125,6 +126,7 @@ export default async function AllOrdersPage({
                             {order.chargedTotalCents == null && <div className="text-xs text-neutral-600">Calculated</div>}
                           </>
                         )}
+                        {warning && <div className="text-xs text-amber-900">{warning}</div>}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-neutral-500">
                         {fmtMoney(order.quotedShippingAmountCents, order.currency)}

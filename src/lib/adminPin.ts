@@ -84,3 +84,11 @@ export async function verifyAdminPinCookieValue(
   const expected = await signPayload(`${userId}.${sessionId}.${expiresAtRaw}`, secret);
   return constantTimeEqual(signature, expected);
 }
+
+// Used only after fresh session, PIN and role checks on both submissions.
+// Separate the review signature from the PIN cookie format.
+export async function signAdminRefundReview(snapshot: string) {
+  const secret = getCookieSecret();
+  if (!secret) throw new Error(ADMIN_PIN_COOKIE_SECRET_ERROR);
+  return signPayload("grainline:admin-refund-review:v1:" + snapshot, secret);
+}

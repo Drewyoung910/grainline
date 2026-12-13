@@ -35,6 +35,8 @@ export type OrderRefundProviderInspection = {
   disposition: OrderRefundProviderDisposition;
   inspectedAtSeconds: number;
   providerEvidenceSha256: string;
+  // Same canonical evidence without the scan clock, only for a second staff check.
+  reviewDigest?: string;
   providerResult: {
     primaryRefundId: string;
     refundIds: string[];
@@ -114,6 +116,7 @@ export async function inspectOrderRefundProviderEffect(
   claim: OrderRefundClaim,
   options: {
     client?: RefundProviderClient;
+    forStaffReview?: boolean;
     conflictClient?: RefundClockClient;
     now?: Date;
     providerAuthorizedAtSeconds: number;
@@ -141,12 +144,16 @@ export async function inspectOrderRefundProviderEffect(
       : options.client ? undefined : async () => (await import("@/lib/db")).prisma,
   );
   const digest = providerEvidenceSha256({ claim, inspectedAtSeconds, ...scan });
+  const reviewDigest = options.forStaffReview
+    ? providerEvidenceSha256({ claim, inspectedAtSeconds: 0, ...scan })
+    : undefined;
   const retrieved = scan.retrievedMatch;
   if (!retrieved) {
     return {
       disposition: "ABSENT",
       inspectedAtSeconds,
       providerEvidenceSha256: digest,
+      ...(reviewDigest && { reviewDigest }),
       providerResult: null,
     };
   }
@@ -155,6 +162,7 @@ export async function inspectOrderRefundProviderEffect(
       disposition: "TERMINAL_NO_EFFECT",
       inspectedAtSeconds,
       providerEvidenceSha256: digest,
+      ...(reviewDigest && { reviewDigest }),
       providerResult: null,
     };
   }
@@ -172,6 +180,7 @@ export async function inspectOrderRefundProviderEffect(
     disposition: "USABLE_REFUND",
     inspectedAtSeconds,
     providerEvidenceSha256: digest,
+    ...(reviewDigest && { reviewDigest }),
     providerResult: providerResult(retrieved),
   };
 }

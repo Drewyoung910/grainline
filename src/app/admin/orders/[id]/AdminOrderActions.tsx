@@ -104,7 +104,7 @@ export default function AdminOrderActions({
   const [reviewState, reviewAction] = useActionState(markReviewed.bind(null, orderId, reviewVersion), initialState);
   const [labelState, labelAction] = useActionState(recordLabelVoided.bind(null, orderId), initialState);
   const [noteState, noteAction] = useActionState(appendNote.bind(null, orderId), initialState);
-  const [refundState, refundAction] = useActionState(
+  const [refundState, refundAction, refundPending] = useActionState<RefundReconciliationActionState, FormData>(
     reconcileAmbiguousOrderRefund.bind(null, orderId),
     initialState,
   );
@@ -126,11 +126,8 @@ export default function AdminOrderActions({
               Refund claim requires exact Stripe reconciliation
             </p>
             <p className="mt-1 text-sm text-red-900">
-              <strong>This action may issue a refund.</strong> Check Stripe for
-              partial refunds and transfer reversals before continuing.
-              Grainline can record an existing refund, retry the original
-              request, or release the claim after the waiting period.
-              Conflicting evidence requires manual review.
+              Check Stripe first. This step can hold a claim for review. It cannot issue a refund,
+              record one or release the claim. A separate retry may issue a refund.
             </p>
             <p className="mt-1 text-xs text-red-800">
               Current local state: {refundClaimState === "ambiguous"
@@ -138,33 +135,39 @@ export default function AdminOrderActions({
                 : "refund finalization is pending"}.
             </p>
           </div>
-          <form action={refundAction} className="space-y-2">
-            <label
-              htmlFor="refund-reconciliation-reason"
-              className="block text-sm font-medium text-red-950"
-            >
-              Reconciliation reason
-            </label>
-            <textarea
-              id="refund-reconciliation-reason"
-              name="reason"
-              rows={3}
-              minLength={10}
-              maxLength={1000}
-              required
-              placeholder="Explain why this refund needs review."
-              className="w-full rounded-md border border-red-200 bg-white px-3 py-2 text-sm"
-            />
-            <SubmitButton>Check Stripe and process refund claim</SubmitButton>
-            <ActionMessage state={refundState} />
+          <form action={refundAction}>
+            <button type="submit" disabled={refundPending} className="btn btn-secondary btn-sm">
+              {refundPending ? "Checking…" : "Check Stripe without issuing a refund"}
+            </button>
           </form>
+          {!refundPending && refundState.proposal && (
+            <form key={refundState.proposal.version} action={refundAction} className="space-y-3">
+              <p role="status" className="text-sm text-red-950">{refundState.proposal.explanation}</p>
+              <input type="hidden" name="version" value={refundState.proposal.version} />
+              <label htmlFor="refund-reconciliation-reason" className="block text-sm font-medium text-red-950">
+                Reason for this decision
+              </label>
+              <textarea id="refund-reconciliation-reason" name="confirmationReason" rows={3}
+                minLength={10} maxLength={1000} required
+                className="w-full rounded-md border border-red-200 bg-white px-3 py-2 text-sm"
+              />
+              <label className="flex items-start gap-2 text-sm text-red-950">
+                <input type="checkbox" name="confirmed" value="yes" required className="mt-1" />
+                I verified the original charge, partial refunds and seller transfer reversals in Stripe.
+              </label>
+              <p className="text-xs text-red-900">Confirm within five minutes. Grainline will recheck the claim and payment first.</p>
+              <SubmitButton>{refundState.proposal.label}</SubmitButton>
+            </form>
+          )}
         </div>
       )}
+
+      {!refundPending && !refundState.proposal && <ActionMessage state={refundState} />}
 
       {reviewNeeded && !reviewVersion && (
         <p className="text-sm text-amber-900">
           This review stays open. Check the refund history, open claims, disputes and label costs.
-          If the records disagree, verify the payment in Stripe. Do not issue another refund.
+          If the records disagree, do not issue another refund. Verify the payment in Stripe.
           Reload the order to check for updates.
         </p>
       )}

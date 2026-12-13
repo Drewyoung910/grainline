@@ -522,6 +522,7 @@ export default async function AdminOrderDetailPage({
       {/* Admin actions */}
       <Section title="Admin Actions">
         <AdminOrderActions
+          key={order.id}
           orderId={order.id}
           reviewNeeded={order.reviewNeeded}
           reviewVersion={order.reviewVersion}

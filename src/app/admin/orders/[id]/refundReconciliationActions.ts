@@ -1,16 +1,20 @@
 "use server";
 
+import { timingSafeEqual } from "node:crypto";
 import { auth } from "@clerk/nextjs/server";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
+import { readStaffOrderDetail } from "@/lib/orderStaffReadAuthority";
+import { formatCurrencyCents } from "@/lib/money";
 import { adminPinExpiredActionState } from "@/lib/adminPinApi";
 import { compareRefundCharge } from "@/lib/refundChargeComparison";
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import {
   ADMIN_PIN_COOKIE_NAME,
   verifyAdminPinCookieValue,
+  signAdminRefundReview,
 } from "@/lib/adminPin";
 import { adminActionRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { sanitizeText } from "@/lib/sanitize";
@@ -45,6 +49,7 @@ export type RefundReconciliationActionState = {
   message?: string;
   matchVersion?: string;
   interrupted?: boolean;
+  proposal?: { version: string; label: string; explanation: string };
 };
 
 const REASON_MIN_CHARS = 10;
@@ -71,7 +76,7 @@ async function requirePinnedAdmin() {
   ) {
     throw new Error("Forbidden");
   }
-  return admin;
+  return { id: admin.id, sessionId };
 }
 
 const comparisonMessages = {
@@ -197,19 +202,22 @@ export async function reconcileAmbiguousOrderRefund(
   let phase: "prepare" | "inspect" | "validate" | "decide" | "record" | "complete" = "prepare";
   try {
     const admin = await requirePinnedAdmin();
-    const reason = sanitizeText(String(formData.get("reason") ?? ""));
-    if (reason.length < REASON_MIN_CHARS) {
-      return {
-        ok: false,
-        error: `Enter at least ${REASON_MIN_CHARS} characters explaining the reconciliation.`,
-      };
+    const confirming = formData.has("version") || formData.has("confirmed");
+    const seen = formData.get("version");
+    const rawReason = formData.get("confirmationReason");
+    const reason = typeof rawReason === "string" ? sanitizeText(rawReason).trim() : "";
+    const changed = { ok: false, error: "The check expired or the refund changed. Check Stripe again before deciding." };
+    if (confirming) {
+      if (typeof seen !== "string" || !/^[0-9]{13}\.[A-Za-z0-9_-]{43}$/.test(seen)
+        || formData.getAll("version").length !== 1 || formData.getAll("confirmed").length !== 1
+        || formData.get("confirmed") !== "yes") return changed;
+      if (formData.getAll("confirmationReason").length !== 1 || reason.length < REASON_MIN_CHARS || reason.length > REASON_MAX_CHARS) {
+        return { ok: false, error: "Check Stripe again and enter a reason between 10 and 1,000 characters." };
+      }
     }
-    if (reason.length > REASON_MAX_CHARS) {
-      return {
-        ok: false,
-        error: `Reconciliation reasons are limited to ${REASON_MAX_CHARS.toLocaleString("en-US")} characters.`,
-      };
-    }
+    const checkedAt = confirming ? Number(String(seen).slice(0, 13)) : Date.now();
+    const expired = () => checkedAt > Date.now() || Date.now() - checkedAt >= 5 * 60_000;
+    if (expired()) return changed;
 
     preparedClaim = await prepareOrderRefundReconciliation({
       actorUserId: admin.id,
@@ -222,8 +230,20 @@ export async function reconcileAmbiguousOrderRefund(
       };
     }
 
+    const detail = await readStaffOrderDetail(admin.id, orderId, getOrderStaffReadClient());
+    if (!detail || detail.id !== orderId || !detail.paidAt
+      || detail.refundClaimState !== (preparedClaim.state === "RETRY_PENDING" ? "PENDING" : "AMBIGUOUS")
+      || detail.currency !== preparedClaim.currency || detail.itemsSubtotalCents <= 0
+      || detail.itemsSubtotalCents !== preparedClaim.itemsSubtotalCents
+      || detail.taxAmountCents !== preparedClaim.taxAmountCents
+      || detail.shippingAmountCents !== preparedClaim.shippingAmountCents
+      || detail.giftWrappingPriceCents !== preparedClaim.giftWrappingPriceCents
+      || (detail.chargedTotalCents !== null && detail.chargedTotalCents !== preparedClaim.refundAmountCents)) {
+      return { ok: false, error: "The claim and payment cannot be verified together. Do not retry or release this refund. Check the original charge." };
+    }
     phase = "inspect";
     const inspection = await inspectOrderRefundProviderEffect(preparedClaim, {
+      forStaffReview: true,
       providerAuthorizedAtSeconds:
         preparedClaim.providerAuthorizedAtSeconds,
     });
@@ -243,6 +263,13 @@ export async function reconcileAmbiguousOrderRefund(
       };
     }
 
+    if (decision.action !== "CONFIRMED_PROVIDER_EFFECT" && detail.refundDecisionHeld) {
+      return {
+        ok: false,
+        error: "This payment is on hold. Do not retry or release the claim. Check the order warnings and the original charge in Stripe.",
+      };
+    }
+
     // Only an explicit retry can call the create-capable resolver. A second
     // empty scan must never turn permission to record into a new request.
     const inspectedEvidence = inspection.providerResult
@@ -250,6 +277,41 @@ export async function reconcileAmbiguousOrderRefund(
       : null;
     if ((decision.action === "CONFIRMED_PROVIDER_EFFECT") !== Boolean(inspectedEvidence)) {
       throw new Error("Refund decision does not match the inspected evidence");
+    }
+    // Bind the proposed operation to the current staff session, the exact
+    // claim and the complete provider scan. The audit keeps the fresh timed
+    // digest. Neither previous React state nor a form field chooses the action.
+    if (!inspection.reviewDigest || !/^[0-9a-f]{64}$/.test(inspection.reviewDigest)) return changed;
+    const signature = await signAdminRefundReview(JSON.stringify([
+      admin.id, admin.sessionId, orderId, checkedAt,
+      preparedClaim.claimId, preparedClaim.claimGeneration.toString(), preparedClaim.state,
+      preparedClaim.source, preparedClaim.sourceId, preparedClaim.sourceGeneration?.toString(),
+      preparedClaim.paymentIntentId, preparedClaim.idempotencyScope, preparedClaim.providerAuthorizedAtSeconds,
+      preparedClaim.canReverseTransfer, preparedClaim.currency, preparedClaim.refundAmountCents,
+      detail.reviewNeeded, detail.refundDecisionHeld, detail.reviewReason,
+      detail.chargedTotalCents, detail.itemsSubtotalCents, detail.shippingAmountCents,
+      detail.taxAmountCents, detail.giftWrappingPriceCents,
+      inspection.reviewDigest, inspection.disposition, decision.action,
+    ]));
+    const version = `${checkedAt}.${signature}`;
+    if (expired() || (confirming && !timingSafeEqual(Buffer.from(String(seen)), Buffer.from(version)))) {
+      return changed;
+    }
+    if (!confirming) {
+      const amount = formatCurrencyCents(preparedClaim.refundAmountCents, preparedClaim.currency);
+      const context = preparedClaim.source === "SELLER" ? "Maker refund." : "Blocked checkout refund.";
+      const warning = detail.chargedTotalCents === null
+        ? " The amount is calculated. Verify the original charge in Stripe." : "";
+      const status = inspection.providerResult?.refundStatuses[0];
+      const statusText = status === "pending" ? "pending"
+        : status === "requires_action" ? "requires action"
+        : status === "succeeded" ? "succeeded" : "status unavailable";
+      const [label, explanation] = decision.action === "RETRY_EXISTING_SCOPE"
+        ? [`Retry ${amount} refund`, "No matching refund was found. Retrying may send money to the buyer."]
+        : decision.action === "CONFIRMED_PROVIDER_EFFECT"
+          ? [`Record existing ${amount} refund`, `Matching refund (${statusText}). Recording it may restore stock. This does not issue a second refund or confirm settlement.`]
+          : [`Release ${amount} claim`, "No effective refund was found after the waiting period. Releasing the claim can allow a future refund attempt."];
+      return { ok: true, proposal: { version, label, explanation: `${context} ${explanation}${warning}` } };
     }
     // A rejected or unconfirmed decision cannot authorize changing a different
     // worker's pending claim. Only the request that won may run the next step.
@@ -305,6 +367,10 @@ export async function reconcileAmbiguousOrderRefund(
         : "The refund was recorded after checking the original retry scope.",
     };
   } catch (error) {
+    if (phase === "prepare") {
+      return adminPinExpiredActionState(error)
+        ?? { ok: false, error: "Could not verify access or load the claim. Refresh the order and check your admin session." };
+    }
     if (preparedClaim && getPrismaRawSqlState(error) === "G1301") {
       return {
         ok: false,

@@ -93,6 +93,20 @@ function client(pages, retrieved = refund()) {
 }
 
 describe("Order refund provider reconciliation", () => {
+  it("binds a second staff check to the evidence without freezing the audit clock", async () => {
+    const check = (seconds, match = refund()) => inspectOrderRefundProviderEffect(claim(), {
+      client: client([{ data: [match], has_more: false }], match),
+      now: new Date(seconds * 1000), providerAuthorizedAtSeconds: 1_777_046_000, forStaffReview: true,
+    });
+    const first = await check(1_777_046_500);
+    const again = await check(1_777_046_560);
+    assert.match(first.reviewDigest, /^[a-f0-9]{64}$/);
+    assert.equal(first.reviewDigest, again.reviewDigest);
+    assert.notEqual(first.providerEvidenceSha256, again.providerEvidenceSha256);
+    assert.notEqual(first.reviewDigest, (await check(1_777_046_560, refund({ status: "pending" }))).reviewDigest);
+    assert.notEqual(first.reviewDigest, (await check(1_777_046_560, refund({ id: "re_other" }))).reviewDigest);
+  });
+
   it("classifies a complete bounded scan with only a separate clean failure as absent", async () => {
     const fake = client([{
       data: [refund({ id: "re_other", amount: 100, metadata: {}, status: "failed", transfer_reversal: null })],

@@ -88,8 +88,8 @@ test("review panel hides the action without a version and keeps the separate ref
   assert.match(blocked, /Stripe reconciliation/);
   for (const active of [blocked, render(null, false, "pending")]) {
     assert.match(active, /may issue a refund/);
-    assert.match(active, /partial refunds/);
-    assert.match(active, /Check Stripe and process refund claim/);
+    assert.doesNotMatch(active, /name="confirmed"|name="confirmationReason"|name="version"/);
+    assert.match(active, /Check Stripe without issuing a refund/);
     assert.doesNotMatch(active, /only safe result/);
   }
   assert.match(blocked, /review stays open/i);
@@ -101,6 +101,30 @@ test("review panel hides the action without a version and keeps the separate ref
   assert.match(closed, diagnostic);
   assert.match(closed, /cannot clear a hold or issue a refund/);
   assert.doesNotMatch(closed, /Mark as Reviewed|Stripe reconciliation/);
+});
+
+test("the active claim panel names only the reviewed decision and drops it while checking", () => {
+  let pending = false;
+  const preview = () => {};
+  const proposal = { version: seen, label: "Retry $12.00 refund", explanation: "May send money." };
+  const Panel = loadWithStubs("src/app/admin/orders/[id]/AdminOrderActions.tsx", {
+    "../../actions": { markReviewed: () => {}, recordLabelVoided: () => {}, appendNote: () => {} },
+    "./refundReconciliationActions": { reconcileAmbiguousOrderRefund: preview, inspectClosedRefund: () => {} },
+    "react-dom": { useFormStatus: () => ({ pending: false }) },
+    react: { ...React, useActionState: (action, initial) => [
+      action.name === "bound preview" ? { ok: true, proposal } : initial, () => {}, pending,
+    ] },
+  }).default;
+  const render = () => renderToStaticMarkup(React.createElement(Panel, {
+    orderId: "order", reviewNeeded: true, reviewVersion: null, refundClaimState: "ambiguous", canReconcileRefundClaim: true,
+  }));
+  const checked = render();
+  for (const text of [proposal.label, proposal.explanation, 'name="confirmationReason"', 'name="confirmed"', 'name="version"']) {
+    assert.ok(checked.includes(text));
+  }
+  assert.doesNotMatch(checked, /name="reason"|Mark as Reviewed/);
+  pending = true;
+  assert.doesNotMatch(render(), /Retry|name="confirmed"|name="version"/);
 });
 
 test("only an interrupted preview asks for a separate transfer check", () => {

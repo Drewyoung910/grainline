@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { publicSellerPath } from "@/lib/publicPaths";
-import { orderTotalCents } from "@/lib/orderTotals";
+import { orderTotalCents, staffTotalWarning } from "@/lib/orderTotals";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import AdminPinGate from "@/components/AdminPinGate";
@@ -79,6 +79,7 @@ export default async function FlaggedOrdersPage({
                     taxAmountCents: order.taxAmountCents,
                     giftWrappingPriceCents: order.giftWrappingPriceCents,
                   });
+                  const warning = staffTotalWarning(order);
                   const itemSummary = order.items
                     .slice(0, 3)
                     .map((item) => `${item.quantity}× ${item.title}`)
@@ -114,6 +115,7 @@ export default async function FlaggedOrdersPage({
                             {order.chargedTotalCents == null && <div className="text-xs text-neutral-600">Calculated</div>}
                           </>
                         )}
+                        {warning && <div className="text-xs text-amber-900">{warning}</div>}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         {fmtMoney(order.shippingAmountCents, order.currency)}

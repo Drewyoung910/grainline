@@ -39,3 +39,14 @@ export function orderTotalCents(
     (order.giftWrappingPriceCents ?? 0)
   );
 }
+
+// Queue rows have only a sample of item titles. Never reconstruct the
+// subtotal from them or present a missing subtotal as a verified total.
+export function staffTotalWarning(order: Omit<OrderTotalInput, "items">) {
+  if (!order.itemsSubtotalCents) return "Missing subtotal";
+  if (order.chargedTotalCents != null &&
+      orderTotalCents({ ...order, chargedTotalCents: null }) !== order.chargedTotalCents) {
+    return "Check totals";
+  }
+  return null;
+}

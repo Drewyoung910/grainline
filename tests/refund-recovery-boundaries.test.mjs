@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as pin from "../src/lib/adminPin.ts";
+import * as money from "../src/lib/money.ts";
 import * as crypto from "node:crypto";
 import * as scanProvider from "../src/lib/refundProviderScan.ts";
 import * as errors from "../src/lib/stripeRefundProviderErrors.ts";
@@ -47,6 +49,7 @@ function fixture(source) {
   function scan(pages, retrieved = refund) {
     return inspect(claim, {
       providerAuthorizedAtSeconds: clock,
+      forStaffReview: true,
       now: new Date((clock + 26 * 3600) * 1000),
       client: {
         list: async () => pages.shift(),
@@ -208,6 +211,7 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
     "partial before release", "partial after decision", "lost hold response"]) {
     it(`${source} admin ${mode} uses only its authorized provider operation`, async () => {
       const { claim, refund, scan } = fixture(source);
+      Object.assign(claim, { orderId: "order", state: "RECONCILIATION_REQUIRED" });
       const inspection = await scan([{ data: ["record", "amount conflict", "invalid evidence", "missing evidence"].includes(mode) ? [refund] : [], has_more: false }]);
       const external = { ...refund, id: "re_external", amount: 300, status: "succeeded", metadata: {} };
       if (["retry", "late notice", "replay", "overlap", "failed retry", "superseded", "commit proof offline",
@@ -272,17 +276,32 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
           },
         } } },
       });
+      let sessionId = "session";
+      let verified = true;
+      let role = "ADMIN";
+      let charged = 1200;
+      let held = mode === "record";
       const action = loadWithStubs("src/app/admin/orders/[id]/refundReconciliationActions.ts", {
+        "@/lib/adminPinApi": { adminPinExpiredActionState: () => null },
+        "node:crypto": crypto,
+        "@/lib/money": money,
+        "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => ({}) },
+        "@/lib/orderStaffReadAuthority": { readStaffOrderDetail: () => ({
+          id: "order", paidAt: new Date(), currency: "usd", itemsSubtotalCents: 1200,
+          shippingAmountCents: 0, taxAmountCents: 0, giftWrappingPriceCents: 0,
+          chargedTotalCents: charged, refundClaimState: "AMBIGUOUS",
+          reviewNeeded: true, refundDecisionHeld: held, reviewReason: held ? "Check dispute" : "Check claim",
+        }) },
         "next/cache": { revalidatePath: () => {
           if (mode === "commit confirmed") calls.push("refresh after commit");
           if (mode === "refresh failed" || mode === "commit confirmed") throw new Error("cache offline");
         } },
-        "@clerk/nextjs/server": { auth: async () => ({ userId: "staff", sessionId: "session" }) },
+        "@clerk/nextjs/server": { auth: async () => ({ userId: "staff", sessionId }) },
         "next/headers": { cookies: async () => ({ get: () => ({ value: "pin" }) }) },
-        "@/lib/adminPin": { verifyAdminPinCookieValue: () => true },
+        "@/lib/adminPin": { ...pin, verifyAdminPinCookieValue: () => verified },
         "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
         "@/lib/sanitize": { sanitizeText: value => value },
-        "@/lib/userIdentityAccess": { userClerkGate: () => ({ role: "ADMIN", id: "admin" }) },
+        "@/lib/userIdentityAccess": { userClerkGate: () => ({ role, id: "admin" }) },
         "@/lib/prismaRawSqlError": sqlErrors,
         "@/lib/orderRefundReconciliationAuthority": {
           ...decisions,
@@ -343,7 +362,82 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
       const data = new FormData();
       data.set("reason", "Verify the original payment");
       data.set("action", "RETRY_EXISTING_SCOPE");
-      const result = await action.reconcileAmbiguousOrderRefund("order", null, data);
+      // A reason or a browser-supplied action alone must never authorize money movement.
+      const check = await action.reconcileAmbiguousOrderRefund("order", null, data);
+      let result = check;
+      if (check.proposal) {
+        assert.deepEqual(calls, []);
+        assert.doesNotMatch(JSON.stringify(check), /pi_test|re_good|order_refund_claim_|maker/);
+        data.set("version", check.proposal.version);
+        data.delete("reason");
+        data.set("confirmationReason", "Verify the original payment");
+        data.set("confirmed", "yes");
+        if (mode === "record") assert.match(check.proposal.explanation, /pending/);
+        if (mode === "release") {
+          held = true;
+          assert.match((await action.reconcileAmbiguousOrderRefund("order", check, data)).error, /on hold/);
+          assert.deepEqual(calls, []);
+          held = false;
+        }
+        if (mode === "retry") {
+          const refuse = async () => {
+            const response = await action.reconcileAmbiguousOrderRefund("order", check, data);
+            assert.equal(response.ok, false);
+            assert.equal(response.proposal, undefined);
+            assert.deepEqual(calls, []);
+          };
+          const original = check.proposal.version;
+          data.delete("confirmed");
+          await refuse();
+          data.set("confirmed", "yes");
+          data.append("version", original);
+          await refuse();
+          data.set("version", `${Date.now() - 310_000}${original.slice(13)}`);
+          await refuse();
+          data.set("version", original.slice(0, 14) + "A".repeat(43));
+          await refuse();
+          data.set("version", original);
+          data.delete("confirmationReason");
+          data.set("reason", "Legacy reason field");
+          await refuse();
+          data.delete("reason");
+          data.set("confirmationReason", "Verify the original payment");
+          sessionId = "other";
+          await refuse();
+          sessionId = "session";
+          verified = false;
+          await refuse();
+          verified = true;
+          role = "BUYER";
+          await refuse();
+          role = "ADMIN";
+          held = true;
+          await refuse();
+          held = false;
+          charged = 1300;
+          await refuse();
+          charged = null;
+          await refuse();
+          const historical = await action.reconcileAmbiguousOrderRefund("order", null, new FormData());
+          assert.match(historical.proposal.explanation, /calculated/);
+          charged = 1200;
+          claim.claimGeneration++;
+          await refuse();
+          claim.claimGeneration--;
+          const originalDigest = inspection.reviewDigest;
+          inspection.reviewDigest = "b".repeat(64);
+          await refuse();
+          inspection.reviewDigest = originalDigest;
+          // Even unchanged evidence must not let a retry become a release.
+          inspection.inspectedAtSeconds = clock + 26 * 3600;
+          await refuse();
+          inspection.inspectedAtSeconds = clock + 120;
+        }
+        result = await action.reconcileAmbiguousOrderRefund("order", null, data);
+      } else if (["record", "retry", "release"].includes(mode)) {
+        assert.deepEqual(calls, [], "checking Stripe must not process a claim");
+        assert.fail("Missing decision preview");
+      }
       assert.deepEqual(calls, {
         record: ["CONFIRMED_PROVIDER_EFFECT", "re_good"],
         "amount conflict": ["CONFIRMED_PROVIDER_EFFECT", "re_good"],

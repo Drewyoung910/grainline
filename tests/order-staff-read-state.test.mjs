@@ -116,6 +116,10 @@ describe("Order staff read state", () => {
     assert.match(read("notice").reviewReason, /refund update/);
     assert.match(read("label").reviewReason, /label cost/);
     assert.match(read("claim").reviewReason, /Case/);
+    assert.equal(read("claim").refundDecisionHeld, false);
+    for (const hold of ["conflict", "dispute", "inspection", "unknown", null, undefined]) {
+      assert.equal(read(hold).refundDecisionHeld, true);
+    }
     assert.match(read("recovered").reviewReason, /seller transfers/);
     assert.match(read("inspection").reviewReason, /not finished/);
     assert.match(read("conflict").reviewReason, /Do not retry or release/);

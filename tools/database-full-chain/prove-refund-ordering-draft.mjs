@@ -2,6 +2,8 @@
 // No network provider. The owner seeds and inspects. A separate runtime login
 // executes the unchanged application wrapper under the database permissions.
 import assert from "node:assert/strict";
+import * as pin from "../../src/lib/adminPin.ts";
+import * as money from "../../src/lib/money.ts";
 import * as messageRows from "../../src/lib/caseMessagePageResult.ts";
 import * as amounts from "../../src/lib/checkoutAmounts.ts";
 import * as decisions from "../../src/lib/orderRefundReconciliationState.ts";
@@ -211,7 +213,7 @@ async function reordered(id, after) {
 
 // Exercise both real Prisma queries and the real detail decoder. Only replace
 // Next's module aliases. The staff URL belongs to this disposable database.
-const { readStaffOrderDetail } = loadWithStubs("src/lib/orderStaffReadAuthority.ts", {
+const { readStaffOrderDetail, readStaffOrderPage } = loadWithStubs("src/lib/orderStaffReadAuthority.ts", {
   "@prisma/client": { Prisma }, "@/lib/dbUserContextState": context,
   "@/lib/orderStaffReadState": orderState, "@/lib/prismaRawSqlError": sqlErrors,
 });
@@ -673,6 +675,90 @@ async function proveOrderAmounts(fixed) {
   console.log("Protected seller and blocked checkout amounts, including pre-existing claims");
 }
 
+// Exercise the actual action across two distinct, PIN-verified staff sessions.
+// No Stripe credentials or create-capable client are loaded.
+async function proveStaffPreview(id, modules, recovery, recording) {
+  const queue = await readStaffOrderPage("admin", "REVIEW_NEEDED", 1, 50, staffClient);
+  assert.ok(queue.orders.some(row => row.id === id), "held refund must be visible to staff");
+  let sessionId = "first";
+  let scans = 0;
+  const { reconcileAmbiguousOrderRefund } = loadWithStubs("src/app/admin/orders/[id]/refundReconciliationActions.ts", {
+    ...modules,
+    "next/cache": { revalidatePath: () => {} },
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => staffClient },
+    "@/lib/orderStaffReadAuthority": { readStaffOrderDetail },
+    "@/lib/orderRefundReconciliationAuthority": recovery,
+    "@/lib/orderRefundRecordAuthority": recording,
+    "@/lib/orderRefundProviderReconciliation": { inspectOrderRefundProviderEffect: (claim, options) =>
+      inspectOrderRefundProviderEffect(claim, { ...options, conflictClient: app, client: {
+        list: async () => { scans++; return { data: [], has_more: false }; },
+      } }),
+    },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "staff", sessionId }) },
+    "next/headers": { cookies: async () => {
+      const value = await pin.createAdminPinSessionCookieValue("staff", sessionId);
+      return { get: () => ({ value }) };
+    } },
+    "@/lib/adminPin": pin, "@/lib/money": money,
+    "@/lib/adminPinApi": { adminPinExpiredActionState: error => { throw error; } },
+    "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+    "@/lib/sanitize": { sanitizeText: value => value },
+    "@/lib/userIdentityAccess": { userClerkGate: () => ({ role: "ADMIN", id: "admin" }) },
+  });
+  const data = new FormData();
+  const check = await reconcileAmbiguousOrderRefund(id, null, data);
+  assert.equal(check.proposal?.label, "Retry $129.99 refund", JSON.stringify(check));
+  sessionId = "second";
+  data.set("version", check.proposal.version);
+  data.set("confirmed", "yes");
+  data.set("confirmationReason", "Test another session");
+  const rejected = await reconcileAmbiguousOrderRefund(id, check, data);
+  assert.match(rejected.error, /expired or the refund changed/);
+  assert.equal(scans, 2);
+  assert.equal((await owner.query('SELECT 1 FROM public."OrderRefundReconciliation" WHERE "orderId"=$1', [id])).rowCount, 0);
+  sessionId = "first";
+  if (id.endsWith("disputed")) {
+    const eventId = "evt_" + id + "dispute";
+    const disputeId = "du_" + id;
+    const lease = stripeWebhookEventReservationFromRows(await app.$queryRaw`
+      SELECT * FROM public.grainline_stripe_webhook_begin(${eventId}, 'charge.dispute.updated', ${disputeId})`);
+    assert.equal(lease.action, "process");
+    const result = await applySignedDisputeWebhook(app, {
+      eventId, claimGeneration: lease.claimGeneration, disputeId, status: "needs_response", chargeId: "ch_" + id,
+      amountCents: 1300, currency: "usd", reason: "fraudulent", eventCreatedSeconds: now,
+    });
+    assert.equal(result.action, "applied");
+    await app.$queryRaw`SELECT public.grainline_stripe_webhook_complete(${eventId}, ${lease.claimGeneration})`;
+    assert.match((await readStaffOrderDetail("admin", id, staffClient)).reviewReason, /dispute/);
+    const disputed = await reconcileAmbiguousOrderRefund(id, null, new FormData());
+    assert.equal(disputed.proposal, undefined, "do not offer a retry when staff must check a dispute");
+    assert.match(disputed.error, /on hold/);
+    assert.equal((await reconcileAmbiguousOrderRefund(id, check, data)).ok, false);
+    assert.equal((await owner.query('SELECT 1 FROM public."OrderRefundReconciliation" WHERE "orderId"=$1', [id])).rowCount, 0);
+    console.log("Verified staff preview suppressed during dispute", id);
+    return;
+  }
+  // Move the fixture past the release window between reads. The old
+  // permission to retry cannot become permission to release.
+  await owner.query(`UPDATE public."Order" SET "sellerRefundLockedAt"=now()-interval '26 hours',
+    "refundClaimProviderAuthorizedAt"=now()-interval '26 hours' WHERE id=$1`, [id]);
+  assert.match((await reconcileAmbiguousOrderRefund(id, check, data)).error, /expired or the refund changed/);
+  const next = await reconcileAmbiguousOrderRefund(id, null, new FormData());
+  assert.equal(next.proposal?.label, "Release $129.99 claim");
+  assert.equal((await owner.query('SELECT 1 FROM public."OrderRefundReconciliation" WHERE "orderId"=$1', [id])).rowCount, 0);
+  data.set("version", next.proposal.version);
+  data.set("confirmationReason", "Confirmed no effect after waiting");
+  const result = await reconcileAmbiguousOrderRefund(id, null, data);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.match(result.message, /claim was released/);
+  assert.equal((await reconcileAmbiguousOrderRefund(id, next, data)).ok, false);
+  assert.deepEqual((await owner.query(`SELECT r.action, a."adminId" FROM public."OrderRefundReconciliation" r
+    JOIN public."AdminAuditLog" a ON a.id=r."auditLogId" WHERE r."orderId"=$1`, [id])).rows,
+    [{ action: "CONFIRMED_NO_PROVIDER_EFFECT", adminId: "admin" }]);
+  assert.equal((await owner.query('SELECT 1 FROM public."OrderPaymentEvent" WHERE "orderId"=$1', [id])).rowCount, 0);
+  console.log("Verified staff preview, queue, session rejection, changed decision and one audited release", id);
+}
+
 async function proveConcurrentReconciliation(fixed) {
   const modules = {
     "@/lib/db": { prisma: app }, "@/lib/orderRefundReconciliationState": decisions,
@@ -684,7 +770,7 @@ async function proveConcurrentReconciliation(fixed) {
   const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", modules);
   const recording = loadWithStubs("src/lib/orderRefundRecordAuthority.ts", modules);
   for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
-    for (const mode of fixed ? ["ambiguous", "stalled", "release"] : ["ambiguous"]) {
+    for (const mode of fixed ? ["ambiguous", "stalled", "release", "staff", "disputed"] : ["ambiguous"]) {
       const id = (fixed ? "after" : "before") + source.toLowerCase().replace("_", "") + mode;
       await order(id);
       await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id WHERE id=$1`, [id]);
@@ -702,8 +788,12 @@ async function proveConcurrentReconciliation(fixed) {
           ${claim.sourceId}, ${claim.sourceGeneration}, 'Refund needs review') AS result`;
         assert.equal(result, "failed");
       }
-      if (mode === "ambiguous") {
+      if (mode === "ambiguous" || mode === "staff" || mode === "disputed") {
         await recovery.markOrderRefundClaimAmbiguous({ claim, reason: source + "_PROVIDER_AMBIGUOUS" });
+        if (mode === "staff" || mode === "disputed") {
+          await proveStaffPreview(id, modules, recovery, recording);
+          continue;
+        }
       } else {
         // An initial provider attempt is still in progress. Even with no
         // previous admin audit, staff cannot authorize a second request.
