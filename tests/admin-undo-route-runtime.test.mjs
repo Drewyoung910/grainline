@@ -64,6 +64,22 @@ test("staff see why an undo failed when they can act on it", async () => {
   }
 });
 
+test("a committed undo shows its exact sync outcome without exposing internal errors", async () => {
+  for (const [message, status] of [
+    ["Database undo succeeded. Clerk synchronization is queued for retry.", 503],
+    ["Database undo succeeded. Clerk synchronization is unconfirmed. Ask an operator to review it.", 503],
+    ["A newer account action took precedence. Refresh before retrying.", 409],
+  ]) {
+    const subject = undoFailingWith(message);
+    const response = await subject.run();
+    assert.equal(response.status, status);
+    const body = await response.json();
+    assert.equal(body.error, message);
+    assert.equal(body.undoApplied === true, status === 503);
+    assert.equal(subject.logged.length, 0);
+  }
+});
+
 test("an unexpected failure stays generic and is logged", async () => {
   const subject = undoFailingWith("connect ECONNREFUSED 10.0.0.1");
   const response = await subject.run();

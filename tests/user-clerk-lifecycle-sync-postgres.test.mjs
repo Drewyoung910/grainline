@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import pg from "pg";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import {
   assertUserClerkLifecycleCatalog,
   readUserClerkLifecycleCatalog,
@@ -29,6 +31,76 @@ function roleUrl(value, role, password) {
   parsed.username = role;
   parsed.password = password;
   return parsed.toString();
+}
+
+// Use the same Prisma conversion of bigint, uuid, boolean and nullable columns
+// as the app, with real logins. The only external calls are test doubles.
+async function exerciseWorker({ safeUrl, runtimePassword, staffPassword, actorId, targetId, owner }) {
+  const { PrismaClient, Prisma } = await import("@prisma/client");
+  const connect = (role, password) => new PrismaClient({
+    adapter: new PrismaPg({ connectionString: roleUrl(safeUrl, role, password) }),
+  });
+  const app = connect(RUNTIME_ROLE, runtimePassword);
+  const staff = connect(STAFF_ROLE, staffPassword);
+  let providerCalls = 0;
+  const worker = loadWithStubs("src/lib/userClerkLifecycleSync.ts", {
+    "@prisma/client": { Prisma },
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => staff },
+    "@/lib/emailOutboxSanitize": loadWithStubs("src/lib/emailOutboxSanitize.ts"),
+    "@clerk/nextjs/errors": { isClerkAPIResponseError: (error) => error.status === 422 },
+    "@/lib/clerkUserLifecycle": {
+      unbanClerkUser: async (id) => {
+        assert.equal(id, `clerk_${targetId}`);
+        providerCalls++;
+        if (providerCalls === 1) {
+          throw Object.assign(new Error("bad user@example.com https://example.com/private"), { status: 422 });
+        }
+        if (providerCalls === 2) {
+          // Another staff request commits while the first is at the provider.
+          assert.equal(await request(), 6n);
+          assert.equal((await worker.claimUserClerkLifecycleSync(targetId)).action, "unavailable");
+        }
+        if (providerCalls === 4) throw new Error("provider timeout");
+      },
+    },
+  });
+  const request = () => app.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_catalog.set_config('app.user_id', ${actorId}, true)`;
+    return worker.enqueueUnbanConvergence(tx, { actorId, targetId });
+  });
+  const run = (expectedGeneration) => worker.processUserClerkLifecycleSyncBatch({
+    targetUserId: targetId, take: 1, expectedGeneration,
+  });
+  try {
+    assert.equal(await request(), 4n);
+    const rejected = await run(4n);
+    assert.equal(rejected.failed, 1);
+    assert.equal(rejected.idleAction, null);
+    const retry = await owner.query(
+      `SELECT "lastError", "claimToken", "nextAttemptAt" > "updatedAt" AS delayed
+         FROM public."UserClerkLifecycleSync" WHERE "userId" = $1`, [targetId],
+    );
+    assert.deepEqual(retry.rows, [{ lastError: "bad [email] [url]", claimToken: null, delayed: true }]);
+    assert.equal(await request(), 5n);
+    assert.equal((await run(5n)).superseded, 1);
+    assert.equal((await run(6n)).completed, 1);
+    assert.equal((await run(6n)).idleAction, "done");
+    assert.equal((await run(5n)).superseded, 1);
+    assert.equal(await request(), 7n);
+    assert.equal((await run(7n)).failed, 1);
+    assert.equal(await request(), 8n);
+    assert.equal((await run(8n)).idleAction, "unavailable");
+    assert.equal(providerCalls, 4);
+    const held = await owner.query(
+      `SELECT "claimGeneration", "desiredGeneration", "appliedGeneration", "claimToken" IS NOT NULL AS held
+         FROM public."UserClerkLifecycleSync" WHERE "userId" = $1`, [targetId],
+    );
+    assert.deepEqual(held.rows, [{
+      claimGeneration: "7", desiredGeneration: "8", appliedGeneration: "6", held: true,
+    }]);
+  } finally {
+    await Promise.all([app.$disconnect(), staff.$disconnect()]);
+  }
 }
 
 async function expectSqlState(promise, code, message = null) {
@@ -523,6 +595,7 @@ test(
         staleClaimCount: 0,
         overdueRetryCount: 0,
       });
+      await exerciseWorker({ safeUrl, runtimePassword, staffPassword, actorId: undoAdminId, targetId, owner });
     } catch (error) {
       testError = error;
     } finally {

@@ -15,6 +15,8 @@ export type ExpireOpenCheckoutSessionsResult = {
   checked: number;
   expired: number;
   failed: number;
+  // A failed list or capped scan cannot certify a seller's open sessions.
+  incomplete?: true;
 };
 
 // Unlike the best-effort seller/listing sweeps below, signed terminal account
@@ -138,7 +140,7 @@ export async function expireOpenCheckoutSessionsForSeller({
         tags: { source: `${source}_checkout_session_list` },
         extra: { sellerId, stripeAccountId },
       });
-      return result;
+      return { ...result, incomplete: true };
     }
 
     for (const session of sessions.data) {
@@ -159,7 +161,14 @@ export async function expireOpenCheckoutSessionsForSeller({
 
     pages += 1;
     startingAfter = sessions.has_more ? sessions.data.at(-1)?.id : undefined;
-  } while (startingAfter && pages < 10);
+    if (sessions.has_more && (!startingAfter || pages >= 10)) {
+      Sentry.captureMessage("Seller checkout scan incomplete", {
+        level: "warning", tags: { source: `${source}_checkout_session_list` },
+        extra: { sellerId, pages },
+      });
+      return { ...result, incomplete: true };
+    }
+  } while (startingAfter);
 
   return result;
 }

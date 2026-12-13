@@ -1,10 +1,12 @@
 import * as Sentry from "@sentry/nextjs";
-import { banClerkUserAndRevokeSessions } from "@/lib/clerkUserLifecycle";
 import { expireOpenCheckoutSessionsForSeller } from "@/lib/checkoutSessionExpiry";
 import { readBanAuditMetadata } from "@/lib/banAuditMetadata";
-import { sanitizeEmailOutboxError } from "@/lib/emailOutboxSanitize";
 import { userBanRepairTarget } from "@/lib/userStaffAccess";
 import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
+import {
+  enqueueBanRepairUserClerkLifecycleSync,
+  processUserClerkLifecycleSyncBatch,
+} from "@/lib/userClerkLifecycleSync";
 import {
   adminAuditLogBanRepairCandidates,
   adminAuditLogBanRepairState,
@@ -37,76 +39,92 @@ async function createBanSideEffectAuditLog(input: {
   }
 }
 
-export async function repairBanUserExternalSideEffects(input: {
-  originalActionId: string;
-  targetId: string;
-}) {
-  const staffClient = getOrderStaffReadClient();
-  const repairState = await adminAuditLogBanRepairState(staffClient, {
-    originalActionId: input.originalActionId,
-    targetId: input.targetId,
-  });
-  const latestSyncAction = repairState.latestSyncAction;
+type BanRepairInput = { originalActionId: string; targetId: string };
 
-  const target = await userBanRepairTarget(staffClient, {
-    originalActionId: input.originalActionId,
-    targetId: input.targetId,
-  });
+export async function repairBanCheckoutSessions(input: BanRepairInput) {
+  const staffClient = getOrderStaffReadClient();
+  const repairState = await adminAuditLogBanRepairState(staffClient, input);
+  const target = await userBanRepairTarget(staffClient, input);
   if (!target || target.deletedAt || !target.banned) return { status: "skipped_target_state" as const };
 
-  let checkoutRepaired = false;
-  let checkoutFailed = false;
-  if (target.sellerProfileId && target.stripeAccountId) {
-    const checkoutAlreadyExpired = repairState.checkoutExpired;
-    if (!checkoutAlreadyExpired) {
-      try {
-        const expiryResult = await expireOpenCheckoutSessionsForSeller({
-          sellerId: target.sellerProfileId,
-          stripeAccountId: target.stripeAccountId,
-          source: "ban_user_repair",
-        });
-        await createBanSideEffectAuditLog({
-          action: "BAN_USER_CHECKOUT_SESSIONS_EXPIRED",
-          targetId: input.targetId,
-          originalActionId: input.originalActionId,
-          metadata: {
-            retry: true,
-            sellerId: target.sellerProfileId,
-            stripeAccountId: target.stripeAccountId,
-            ...expiryResult,
-          },
-        });
-        checkoutRepaired = true;
-      } catch (error) {
-        checkoutFailed = true;
-        Sentry.captureException(error, {
-          tags: { source: "ban_user_repair_checkout_session_expiry" },
-          extra: {
-            targetId: input.targetId,
-            originalActionId: input.originalActionId,
-            sellerId: target.sellerProfileId,
-          },
-        });
-      }
-    }
+  const { latestSyncAction, checkoutExpired } = repairState;
+  if (!target.sellerProfileId || !target.stripeAccountId || checkoutExpired) {
+    return { status: "skipped" as const, latestSyncAction };
   }
+  try {
+    const expiryResult = await expireOpenCheckoutSessionsForSeller({
+      sellerId: target.sellerProfileId,
+      stripeAccountId: target.stripeAccountId,
+      source: "ban_user_repair",
+    });
+    if (expiryResult.incomplete || expiryResult.failed !== 0) {
+      return { status: "failed" as const, latestSyncAction };
+    }
+    await createBanSideEffectAuditLog({
+      action: "BAN_USER_CHECKOUT_SESSIONS_EXPIRED",
+      targetId: input.targetId,
+      originalActionId: input.originalActionId,
+      metadata: {
+        retry: true,
+        sellerId: target.sellerProfileId,
+        stripeAccountId: target.stripeAccountId,
+        ...expiryResult,
+      },
+    });
+    return { status: "repaired" as const, latestSyncAction };
+  } catch (error) {
+    Sentry.captureException(error, {
+      tags: { source: "ban_user_repair_checkout_session_expiry" },
+      extra: { targetId: input.targetId, originalActionId: input.originalActionId, sellerId: target.sellerProfileId },
+    });
+    return { status: "failed" as const, latestSyncAction };
+  }
+}
 
-  if (latestSyncAction === "BAN_USER_CLERK_SYNC") {
+export async function repairBanUserExternalSideEffects(input: BanRepairInput) {
+  const checkout = await repairBanCheckoutSessions(input);
+  if (checkout.status === "skipped_target_state") return checkout;
+  const checkoutFailed = checkout.status === "failed";
+  if (checkout.latestSyncAction === "BAN_USER_CLERK_SYNC") {
     if (checkoutFailed) return { status: "failed" as const };
-    if (checkoutRepaired) return { status: "repaired" as const };
+    if (checkout.status === "repaired") return { status: "repaired" as const };
     return { status: "skipped_synced" as const };
   }
 
+  const staffClient = getOrderStaffReadClient();
   try {
-    const result = await banClerkUserAndRevokeSessions(target.clerkId);
+    const expectedGeneration = await enqueueBanRepairUserClerkLifecycleSync({
+      sourceAuditLogId: input.originalActionId,
+      targetId: input.targetId,
+    }, staffClient);
+    const result = await processUserClerkLifecycleSyncBatch({
+      take: 1,
+      targetUserId: input.targetId,
+      expectedGeneration,
+    });
+    if (result.failed > 0) {
+      await createBanSideEffectAuditLog({
+        action: "BAN_USER_CLERK_SYNC_FAILED",
+        targetId: input.targetId,
+        originalActionId: input.originalActionId,
+        metadata: {
+          retry: true,
+          durableLifecycleSync: true,
+        },
+      });
+      return { status: "failed" as const };
+    }
+    if (result.completed === 0 && result.idleAction !== "done") {
+      if (checkoutFailed) return { status: "failed" as const };
+      return { status: "skipped_pending" as const };
+    }
     await createBanSideEffectAuditLog({
       action: "BAN_USER_CLERK_SYNC",
       targetId: input.targetId,
       originalActionId: input.originalActionId,
       metadata: {
         retry: true,
-        clerkUserId: target.clerkId,
-        revokedSessionCount: result.revokedSessionCount,
+        durableLifecycleSync: true,
       },
     });
     if (checkoutFailed) return { status: "failed" as const };
@@ -114,17 +132,7 @@ export async function repairBanUserExternalSideEffects(input: {
   } catch (error) {
     Sentry.captureException(error, {
       tags: { source: "ban_user_repair_clerk_sync" },
-      extra: { targetId: input.targetId, originalActionId: input.originalActionId, clerkUserId: target.clerkId },
-    });
-    await createBanSideEffectAuditLog({
-      action: "BAN_USER_CLERK_SYNC_FAILED",
-      targetId: input.targetId,
-      originalActionId: input.originalActionId,
-      metadata: {
-        retry: true,
-        clerkUserId: target.clerkId,
-        error: sanitizeEmailOutboxError(error),
-      },
+      extra: { targetId: input.targetId, originalActionId: input.originalActionId },
     });
     return { status: "failed" as const };
   }

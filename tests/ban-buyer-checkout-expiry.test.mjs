@@ -75,12 +75,35 @@ test("one failure is reported and does not stop the rest of the sweep", async ()
   assert.deepEqual(calls.reported, ["ban_user_buyer_checkout_session_expire"]);
 });
 
-test("banning an account sweeps its checkouts as a buyer, even with no shop", async () => {
+test("a seller checkout scan distinguishes an empty result from interrupted pagination", async () => {
+  for (const mode of ["empty", "listFailure", "pageLimit", "missingCursor"]) {
+    let calls = 0;
+    const { expireOpenCheckoutSessionsForSeller } = load("src/lib/checkoutSessionExpiry.ts", {
+      "@/lib/stripe": { stripe: { checkout: { sessions: {
+        list: async () => {
+          calls++;
+          if (mode === "listFailure") throw new Error("provider unavailable");
+          return {
+            has_more: mode !== "empty",
+            data: mode === "pageLimit" ? [{ id: "other_" + calls, metadata: { sellerId: "other" } }] : [],
+          };
+        },
+      } } } },
+    });
+    const result = await expireOpenCheckoutSessionsForSeller({ sellerId: "seller", source: "ban_user" });
+    assert.equal(calls, mode === "pageLimit" ? 10 : 1);
+    assert.equal(result.incomplete === true, mode !== "empty", mode);
+  }
+});
+
+async function applyBan(sellerExpiry = null) {
   const swept = [];
+  const events = [];
+  const seller = sellerExpiry ? { id: "seller", stripeAccountId: "acct" } : null;
   const exports = load("src/lib/ban.ts", {
     "./checkoutSessionExpiry": {
       expireOpenCheckoutSessionsForBuyer: async (input) => swept.push(input),
-      expireOpenCheckoutSessionsForSeller: async () => ({ checked: 0, expired: 0, failed: 0 }),
+      expireOpenCheckoutSessionsForSeller: async () => sellerExpiry,
     },
     "./userStaffAccess": {
       userStaffBanTarget: async () => ({ banned: false, deletedAt: null, role: "USER", clerkId: "clerk" }),
@@ -88,8 +111,8 @@ test("banning an account sweeps its checkouts as a buyer, even with no shop", as
       userStaffBanApply: async () => ({ clerkId: "clerk" }),
     },
     "./sellerStaffPrivateAccess": {
-      sellerStaffOrderabilityState: async () => null,
-      transitionSellerStaffOrderability: async () => null,
+      sellerStaffOrderabilityState: async () => seller,
+      transitionSellerStaffOrderability: async () => seller,
     },
     "./orderBanReviewAuthority": {
       mintBanReviewCapability: async () => "review",
@@ -97,7 +120,7 @@ test("banning an account sweeps its checkouts as a buyer, even with no shop", as
     },
     "./adminAuditLogAccess": {
       appendAdminAuditLog: async () => ({ id: "audit" }),
-      appendAdminAuditLogForActor: async () => ({ id: "audit-sync" }),
+      appendAdminAuditLogForActor: async (event) => events.push(event),
     },
     "./dbUserContext": {
       withDbUserContext: (_id, callback) => callback({
@@ -106,10 +129,37 @@ test("banning an account sweeps its checkouts as a buyer, even with no shop", as
       }),
     },
     "./banAuditMetadata": { buildBanAuditMetadata: () => ({}) },
-    "./clerkUserLifecycle": { banClerkUserAndRevokeSessions: async () => ({ revokedSessionCount: 1 }) },
+    "./userClerkLifecycleSync": {
+      enqueueUserClerkLifecycleSync: async (_tx, input) => {
+        assert.equal(input.sourceAuditLogId, "audit");
+        assert.equal(input.targetId, "buyer");
+        assert.equal(input.desiredBanned, true);
+        return 1n;
+      },
+      processUserClerkLifecycleSyncBatch: async ({ targetUserId, expectedGeneration }) => {
+        assert.equal(expectedGeneration, 1n);
+        assert.equal(targetUserId, "buyer");
+        return { completed: 1 };
+      },
+    },
     "./db": { prisma: { adminAuditLog: { create: async () => ({ id: "log" }) } } },
   });
-  await exports.banUser({ userId: "buyer", adminId: "admin", reason: "reason" });
+  const result = await exports.banUser({ userId: "buyer", adminId: "admin", reason: "reason" });
+  return { swept, events, warning: result?.warning };
+}
+
+test("bans only record complete seller checkout sweeps as expired", async () => {
+  for (const result of [{ failed: 1 }, { failed: 0, incomplete: true }, { failed: 0 }]) {
+    const { swept, events, warning } = await applyBan(result);
+    assert.equal(Boolean(warning), Boolean(result.failed || result.incomplete));
+    assert.equal(swept.length, 1);
+    assert.equal(events.some(({ action }) => action === "BAN_USER_CHECKOUT_SESSIONS_EXPIRED"),
+      result.failed === 0 && !result.incomplete);
+  }
+});
+
+test("banning an account sweeps its checkouts as a buyer, even with no shop", async () => {
+  const { swept } = await applyBan();
   assert.equal(swept.length, 1);
   assert.equal(swept[0].buyerId, "buyer");
 });

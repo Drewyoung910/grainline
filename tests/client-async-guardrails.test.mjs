@@ -337,8 +337,8 @@ describe("client async guardrails", () => {
       "src/components/admin/DeleteReviewButton.tsx",
       "src/components/DeleteOwnReviewButton.tsx",
       "src/components/ReviewListingButtons.tsx",
-      "src/components/BanUserButton.tsx",
-      "src/components/UndoActionButton.tsx",
+      // Ban and undo recheck the committed action before retry. Their
+      // network recovery is exercised in listing-review-disclosure-state.
     ];
 
     for (const path of guardedActions) {

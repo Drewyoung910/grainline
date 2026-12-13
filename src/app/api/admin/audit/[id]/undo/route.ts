@@ -54,6 +54,13 @@ export async function POST(
     return privateJson({ ok: true })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Action could not be undone'
+    if (message === 'A newer account action took precedence. Refresh before retrying.') {
+      return privateJson({ error: message }, { status: HTTP_STATUS.CONFLICT })
+    }
+    if (message === 'Database undo succeeded. Clerk synchronization is queued for retry.' ||
+        message === 'Database undo succeeded. Clerk synchronization is unconfirmed. Ask an operator to review it.') {
+      return privateJson({ error: message, undoApplied: true }, { status: HTTP_STATUS.SERVICE_UNAVAILABLE })
+    }
     const safeMessages = new Set([
       'Action not found',
       'Already undone',
@@ -66,8 +73,6 @@ export async function POST(
       'Listing changed before undo could be applied',
       'This person deleted their account and it is waiting for cleanup, so it cannot be unbanned.',
       'Clerk could not be reached, so nothing was changed. Try again.',
-      'Database undo succeeded, but Clerk could not be unbanned. Retry the undo or contact support.',
-      'Database undo already succeeded, but Clerk still could not be unbanned. Retry the undo or contact support.',
       'Cannot retry Clerk unban because the account is currently banned',
     ])
     const safeMessage = safeMessages.has(message) || message.endsWith('cannot be undone')

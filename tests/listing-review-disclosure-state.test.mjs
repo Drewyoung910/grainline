@@ -176,3 +176,31 @@ for (const config of cases) {
     assert.equal(f.requests.length, 0); assert.equal(f.refreshes(), 0);
   });
 }
+
+for (const action of cases.filter(({ label }) => label === "Ban" || label === "Undo")) {
+  test(`${action.label}: check current state before staff repeat an uncertain request`, async t => {
+    const f = fixture(t, action.path, action.export);
+    for (const network of [false, true]) {
+      const owner = f.mount(action.props);
+      owner.click(action.label);
+      nodes(owner.tree).find(node => node.type === "textarea").props.onChange({ target: { value: "Reviewed" } });
+      owner.render();
+      nodes(owner.tree).find(node => node.type === "form").props.onSubmit({ preventDefault() {} });
+      await f.answer(owner, { ok: false, network, data: { error: "Sync unconfirmed", undoApplied: true } });
+      assert.equal(nodes(owner.tree).some(node => node.type === "form"), false);
+      if (network) assert.match(f.toasts.at(-1)[0], /check|verify/i);
+      else {
+        assert.equal(f.toasts.at(-1)[0], "Sync unconfirmed");
+        if (action.label === "Undo") assert.equal(text(owner.tree), "Undone");
+        else {
+          assert.equal(owner.button("Ban").props["aria-expanded"], false);
+          owner.props = { ...action.props, isBanned: true };
+          owner.render();
+          assert.equal(owner.button("Unban").props["aria-expanded"], false);
+        }
+      }
+    }
+    assert.equal(f.refreshes(), 2);
+    assert.equal(f.requests.length, 2);
+  });
+}

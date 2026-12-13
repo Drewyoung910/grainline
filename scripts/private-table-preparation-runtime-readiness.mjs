@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash } from "node:crypto";
+import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 
@@ -16,6 +17,9 @@ import {
   assertVercelRuntimeDatabaseIsolation,
 } from "./guard-runtime-db-env.mjs";
 import { postgresChannelBindingClientOptions } from "./postgres-url-safety.mjs";
+import {
+  reviewedUserClerkLifecycleSource,
+} from "./user-clerk-lifecycle-production-inspect.mjs";
 
 const { Client } = pg;
 export const PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS = Object.freeze([
@@ -104,10 +108,32 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
   return Object.freeze([...latestByRoleAndIdentity.values()]);
 }
 
+// The historical replay moves this file aside before running the app tests.
+// Keep Vercel on the canonical file. Both paths verify the same reviewed SHA.
+export function clerkReadinessReplayPath(env = process.env) {
+  if (env.GITHUB_ACTIONS !== "true" || env.VERCEL || env.VERCEL_ENV
+    || !env.RUNNER_TEMP || !isAbsolute(env.RUNNER_TEMP)) return undefined;
+  const held = join(env.RUNNER_TEMP, "user-clerk-lifecycle-sync", "migration", "migration.sql");
+  return env.USER_CLERK_LIFECYCLE_SYNC_MIGRATION_PATH === held ? held : undefined;
+}
+
+const userClerkLifecycleSource = reviewedUserClerkLifecycleSource(process.cwd(), clerkReadinessReplayPath());
+export const USER_CLERK_LIFECYCLE_RUNTIME_READINESS_FUNCTIONS = Object.freeze(
+  userClerkLifecycleSource.functions.map((entry) => Object.freeze({
+    identity: entry.signature.replace(/^public\./u, ""),
+    executeRole: entry.role,
+    sourceSha256: entry.sourceSha256,
+    sourceSha256s: Object.freeze([entry.sourceSha256]),
+  })),
+);
+
 export const PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS = Object.freeze(
-  privateTableRuntimeReadinessFunctionsForSelections(
-    PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS,
-  ),
+  [
+    ...privateTableRuntimeReadinessFunctionsForSelections(
+      PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS,
+    ),
+    ...USER_CLERK_LIFECYCLE_RUNTIME_READINESS_FUNCTIONS,
+  ],
 );
 
 const stopped = () => new Error(

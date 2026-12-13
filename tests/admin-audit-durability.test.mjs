@@ -26,7 +26,11 @@ describe("admin audit durability", () => {
     assert.match(audit, /source: 'admin_undo_stripe_account_verify'/);
     assert.match(audit, /console\.error\('Failed to verify Stripe account during admin undo:', sanitizeEmailOutboxError\(err\)\)/);
     assert.doesNotMatch(audit, /console\.error\('Failed to verify Stripe account during admin undo:', err\)/);
-    assert.match(audit, /error: sanitizeEmailOutboxError\(error\)/);
+    // Provider errors now go to the fenced worker, outside the undo transaction.
+    const worker = source("src/lib/userClerkLifecycleSync.ts");
+    assert.match(worker, /const sanitizedError = sanitizeEmailOutboxError\(error\)/);
+    assert.match(worker, /grainline_user_clerk_lifecycle_fail\([\s\S]*\$\{sanitizedError\}::text/);
+    assert.doesNotMatch(audit, /await unbanClerkUser\(/);
     assert.doesNotMatch(audit, /error: error instanceof Error \? error\.message : String\(error\)/);
   });
 

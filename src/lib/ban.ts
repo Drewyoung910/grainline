@@ -1,6 +1,7 @@
 import { stripe } from './stripe'
 import { buildBanAuditMetadata } from './banAuditMetadata'
-import { banClerkUserAndRevokeSessions, clerkUserExists, unbanClerkUser } from './clerkUserLifecycle'
+import { repairBanCheckoutSessions } from './banSideEffectRepair'
+import { clerkUserExists } from './clerkUserLifecycle'
 import {
   expireOpenCheckoutSessionsForBuyer,
   expireOpenCheckoutSessionsForSeller,
@@ -23,7 +24,6 @@ import {
 import { getOrderStaffReadClient } from './orderStaffReadDb'
 import { sanitizeEmailOutboxError } from './emailOutboxSanitize'
 import { sanitizeAdminAuditReason } from './audit'
-import { repairBanUserExternalSideEffects } from './banSideEffectRepair'
 import { withDbUserContext } from './dbUserContext'
 import {
   mintUserStaffCapability,
@@ -42,6 +42,12 @@ import {
 } from './adminAuditLogAccess'
 import * as Sentry from '@sentry/nextjs'
 import { refreshRatingSummariesForReviewer } from '@/lib/sellerRatingSummary'
+import {
+  enqueueBanRepairUserClerkLifecycleSync,
+  enqueueUnbanConvergence,
+  enqueueUserClerkLifecycleSync,
+  processUserClerkLifecycleSyncBatch,
+} from './userClerkLifecycleSync'
 
 export class BanUserPolicyError extends Error {
   status: number;
@@ -58,6 +64,20 @@ export class BanUserExternalSyncError extends BanUserPolicyError {
     super(message, 503);
     this.name = "BanUserExternalSyncError";
   }
+}
+
+function requireImmediateClerkLifecycleConvergence(
+  result: Awaited<ReturnType<typeof processUserClerkLifecycleSyncBatch>>,
+  localOutcome: string,
+) {
+  if (result.completed > 0 || result.idleAction === 'done') return
+  if (result.superseded > 0) {
+    throw new BanUserPolicyError('A newer account action took precedence. Refresh before retrying.', 409)
+  }
+  const nextStep = result.failed > 0 && result.idleAction === null
+    ? 'Clerk synchronization is queued for retry.'
+    : 'Clerk synchronization is unconfirmed. Ask an operator to review it.'
+  throw new BanUserExternalSyncError(`${localOutcome} ${nextStep}`)
 }
 
 function throwBanAuthorityPolicyError(error: unknown): never {
@@ -112,12 +132,10 @@ async function requireBanReviewTarget(
 async function convergeAlreadyBannedExternalSideEffects({
   userId,
   adminId,
-  clerkId,
   bannedAt,
 }: {
   userId: string
   adminId: string
-  clerkId: string
   bannedAt: Date | null
 }) {
   const recentBanLogs = await adminAuditLogStaffBanRows(
@@ -136,48 +154,49 @@ async function convergeAlreadyBannedExternalSideEffects({
   })
 
   if (matchingBanLog) {
-    const result = await repairBanUserExternalSideEffects({
+    // Staff may repair a different admin's decision. Keep the original
+    // source, and record the actual requester only on the sync result.
+    const expectedGeneration = await enqueueBanRepairUserClerkLifecycleSync({
+      targetId: userId,
+      sourceAuditLogId: matchingBanLog.id,
+    }, getOrderStaffReadClient())
+    const result = await processUserClerkLifecycleSyncBatch({
+      take: 1,
+      targetUserId: userId,
+      expectedGeneration,
+    })
+    if (result.completed > 0 || result.idleAction === 'done' || result.failed > 0) {
+      await logClerkSyncResult({
+        adminId,
+        action: result.failed > 0 ? 'BAN_USER_CLERK_SYNC_FAILED' : 'BAN_USER_CLERK_SYNC',
+        targetId: userId,
+        originalActionId: matchingBanLog.id,
+        metadata: { retry: true, durableLifecycleSync: true },
+      })
+    }
+    // A Clerk-only retry can leave a seller's open payment sessions untouched.
+    // Recheck the original ban before retrying expiry, never a newer action.
+    const checkout = result.superseded > 0 ? null : await repairBanCheckoutSessions({
       originalActionId: matchingBanLog.id,
       targetId: userId,
     })
-    if (result.status === 'failed') {
-      throw new BanUserExternalSyncError('User remains banned locally, but external ban side effects could not be repaired. Try again or contact support.')
+    if (checkout?.status === 'skipped_target_state') {
+      throw new BanUserPolicyError('A newer account action took precedence. Refresh before retrying.', 409)
+    }
+    requireImmediateClerkLifecycleConvergence(
+      result,
+      checkout?.status === 'failed'
+        ? 'User remains banned locally. Some checkout sessions may still be open.'
+        : 'User remains banned locally.',
+    )
+    if (checkout?.status === 'failed') {
+      throw new BanUserExternalSyncError('User remains banned locally. Some checkout sessions may still be open. Retry the repair.')
     }
     return
   }
-
-  await invalidateAccountStateCache(clerkId, 'ban_user_account_state_cache_invalidate')
-  try {
-    const result = await banClerkUserAndRevokeSessions(clerkId)
-    await logClerkSyncResult({
-      adminId,
-      action: 'BAN_USER_CLERK_SYNC',
-      targetId: userId,
-      metadata: {
-        clerkUserId: clerkId,
-        revokedSessionCount: result.revokedSessionCount,
-        idempotentConvergence: true,
-        unmatchedHistoricalBan: true,
-      },
-    })
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: 'ban_user_clerk_sync' },
-      extra: { userId, adminId, clerkUserId: clerkId, idempotentConvergence: true },
-    })
-    await logClerkSyncResult({
-      adminId,
-      action: 'BAN_USER_CLERK_SYNC_FAILED',
-      targetId: userId,
-      metadata: {
-        clerkUserId: clerkId,
-        idempotentConvergence: true,
-        unmatchedHistoricalBan: true,
-        error: sanitizeEmailOutboxError(error),
-      },
-    })
-    throw new BanUserExternalSyncError('User remains banned locally, but Clerk still could not be updated. Try again or contact support.')
-  }
+  throw new BanUserExternalSyncError(
+    'User is already banned, but the historical ban has no durable Clerk synchronization source. Contact support.',
+  )
 }
 
 async function logClerkSyncResult({
@@ -189,11 +208,9 @@ async function logClerkSyncResult({
 }: {
   adminId: string
   action:
+    | 'BAN_USER_CHECKOUT_SESSIONS_EXPIRED'
     | 'BAN_USER_CLERK_SYNC'
     | 'BAN_USER_CLERK_SYNC_FAILED'
-    | 'BAN_USER_CHECKOUT_SESSIONS_EXPIRED'
-    | 'UNBAN_USER_CLERK_SYNC'
-    | 'UNBAN_USER_CLERK_SYNC_FAILED'
   targetId: string
   originalActionId?: string
   metadata: Record<string, unknown>
@@ -214,43 +231,6 @@ async function logClerkSyncResult({
       tags: { source: 'ban_clerk_sync_audit' },
       extra: { action, targetId },
     })
-  }
-}
-
-async function convergeAlreadyUnbannedClerkTarget({
-  userId,
-  adminId,
-  clerkId,
-}: {
-  userId: string
-  adminId: string
-  clerkId: string
-}) {
-  await invalidateAccountStateCache(clerkId, 'unban_user_account_state_cache_invalidate')
-  try {
-    await unbanClerkUser(clerkId)
-    await logClerkSyncResult({
-      adminId,
-      action: 'UNBAN_USER_CLERK_SYNC',
-      targetId: userId,
-      metadata: { clerkUserId: clerkId, idempotentConvergence: true },
-    })
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: 'unban_user_clerk_sync' },
-      extra: { userId, adminId, clerkUserId: clerkId, idempotentConvergence: true },
-    })
-    await logClerkSyncResult({
-      adminId,
-      action: 'UNBAN_USER_CLERK_SYNC_FAILED',
-      targetId: userId,
-      metadata: {
-        clerkUserId: clerkId,
-        idempotentConvergence: true,
-        error: sanitizeEmailOutboxError(error),
-      },
-    })
-    throw new BanUserExternalSyncError("User is unbanned locally, but Clerk still could not be updated. Try the unban action again or contact support.")
   }
 }
 
@@ -307,7 +287,6 @@ export async function banUser({ userId, adminId, reason }: {
     await convergeAlreadyBannedExternalSideEffects({
       userId,
       adminId,
-      clerkId: reviewedTarget.clerkId,
       bannedAt: reviewedTarget.bannedAt,
     })
     return
@@ -391,7 +370,14 @@ export async function banUser({ userId, adminId, reason }: {
         removedCommissionInterestRequestIds,
       }
     })
+    const expectedGeneration = await enqueueUserClerkLifecycleSync(tx, {
+      actorId: adminId,
+      targetId: userId,
+      sourceAuditLogId: banAuditLog.id,
+      desiredBanned: true,
+    })
     return {
+      expectedGeneration,
       clerkId: target.clerkId,
       banAuditLogId: banAuditLog.id,
       sellerCheckoutExpiry: sellerProfile?.stripeAccountId
@@ -407,12 +393,17 @@ export async function banUser({ userId, adminId, reason }: {
   await invalidateAccountStateCache(clerkSync.clerkId, 'ban_user_account_state_cache_invalidate')
   revalidateAccountStateSearchCaches('ban_user_search_cache_revalidate', userId)
 
+  let checkoutWarning: string | undefined
   if (clerkSync.sellerCheckoutExpiry) {
     try {
       const expiryResult = await expireOpenCheckoutSessionsForSeller({
         ...clerkSync.sellerCheckoutExpiry,
         source: 'ban_user',
       })
+      // Any such audit event suppresses future repair for this ban.
+      if (expiryResult.incomplete || expiryResult.failed !== 0) {
+        throw new Error('Seller checkout expiration is incomplete')
+      }
       await logClerkSyncResult({
         adminId,
         action: 'BAN_USER_CHECKOUT_SESSIONS_EXPIRED',
@@ -424,6 +415,7 @@ export async function banUser({ userId, adminId, reason }: {
         },
       })
     } catch (error) {
+      checkoutWarning = 'Some checkout sessions may still be open. Check the ban repair status.'
       Sentry.captureException(error, {
         tags: { source: 'ban_user_checkout_session_expiry' },
         extra: { userId, adminId, ...clerkSync.sellerCheckoutExpiry },
@@ -441,53 +433,27 @@ export async function banUser({ userId, adminId, reason }: {
     userId,
   )
 
-  try {
-    const result = await banClerkUserAndRevokeSessions(clerkSync.clerkId)
-    await logClerkSyncResult({
-      adminId,
-      action: 'BAN_USER_CLERK_SYNC',
-      targetId: userId,
-      originalActionId: clerkSync.banAuditLogId,
-      metadata: {
-        clerkUserId: clerkSync.clerkId,
-        revokedSessionCount: result.revokedSessionCount,
-      },
-    })
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: 'ban_user_clerk_sync' },
-      extra: { userId, adminId, clerkUserId: clerkSync.clerkId },
-    })
-    await logClerkSyncResult({
-      adminId,
-      action: 'BAN_USER_CLERK_SYNC_FAILED',
-      targetId: userId,
-      originalActionId: clerkSync.banAuditLogId,
-      metadata: {
-        clerkUserId: clerkSync.clerkId,
-        error: sanitizeEmailOutboxError(error),
-      },
-    })
-    throw new BanUserExternalSyncError("User was banned locally, but active Clerk sessions could not be revoked. Try the ban action again or contact support.")
-  }
-
   await refreshRatingSummariesForReviewer(userId)
+  const lifecycleResult = await processUserClerkLifecycleSyncBatch({
+    take: 1,
+    targetUserId: userId,
+    expectedGeneration: clerkSync.expectedGeneration,
+  })
+  requireImmediateClerkLifecycleConvergence(
+    lifecycleResult,
+    checkoutWarning ? `User was banned locally. ${checkoutWarning}` : 'User was banned locally.',
+  )
+  return { warning: checkoutWarning }
 }
 
 export async function unbanUser({ userId, adminId, reason }: {
   userId: string; adminId: string; reason: string
 }) {
   const target = await requireBanReviewTarget(adminId, userId, 'unban')
-  if (!target.banned) {
-    await convergeAlreadyUnbannedClerkTarget({
-      userId,
-      adminId,
-      clerkId: target.clerkId,
-    })
-    return { sellerRestoreWarning: null }
-  }
   // A person who deleted their Clerk account while orders were open stays banned
-  // here until cleanup. Unbanning would reopen a buyable shop nobody can sign in to.
+  // here until cleanup. Apply the same fence to idempotent convergence so it
+  // cannot create a permanently retrying job for an identity that no longer
+  // exists at the provider.
   let hasLogin: boolean
   try {
     hasLogin = await clerkUserExists(target.clerkId)
@@ -503,6 +469,23 @@ export async function unbanUser({ userId, adminId, reason }: {
       'This person deleted their account and it is waiting for cleanup, so it cannot be unbanned.',
       409,
     )
+  }
+  if (!target.banned) {
+    const expectedGeneration = await withDbUserContext(adminId, (tx) => enqueueUnbanConvergence(tx, {
+      actorId: adminId,
+      targetId: userId,
+    }))
+    await invalidateAccountStateCache(target.clerkId, 'unban_user_account_state_cache_invalidate')
+    const lifecycleResult = await processUserClerkLifecycleSyncBatch({
+      take: 1,
+      targetUserId: userId,
+      expectedGeneration,
+    })
+    requireImmediateClerkLifecycleConvergence(
+      lifecycleResult,
+      'User is unbanned locally.',
+    )
+    return { sellerRestoreWarning: null }
   }
   const staffClient = getOrderStaffReadClient()
   const seller = await sellerStaffOrderabilityState(staffClient, {
@@ -631,44 +614,32 @@ export async function unbanUser({ userId, adminId, reason }: {
         sellerRestoreError,
       }
     })
+    const expectedGeneration = await enqueueUserClerkLifecycleSync(tx, {
+      actorId: adminId,
+      targetId: userId,
+      sourceAuditLogId: unbanAuditLog.id,
+      desiredBanned: false,
+    })
     return {
+      expectedGeneration,
       clerkId: previousUser.clerkId,
       sellerRestoreWarning,
-      unbanAuditLogId: unbanAuditLog.id,
     }
   })
 
   await invalidateAccountStateCache(clerkSync.clerkId, 'unban_user_account_state_cache_invalidate')
   revalidateAccountStateSearchCaches('unban_user_search_cache_revalidate', userId)
 
-  try {
-    await unbanClerkUser(clerkSync.clerkId)
-    await logClerkSyncResult({
-      adminId,
-      action: 'UNBAN_USER_CLERK_SYNC',
-      targetId: userId,
-      originalActionId: clerkSync.unbanAuditLogId,
-      metadata: { clerkUserId: clerkSync.clerkId },
-    })
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: { source: 'unban_user_clerk_sync' },
-      extra: { userId, adminId, clerkUserId: clerkSync.clerkId },
-    })
-    await logClerkSyncResult({
-      adminId,
-      action: 'UNBAN_USER_CLERK_SYNC_FAILED',
-      targetId: userId,
-      originalActionId: clerkSync.unbanAuditLogId,
-      metadata: {
-        clerkUserId: clerkSync.clerkId,
-        error: sanitizeEmailOutboxError(error),
-      },
-    })
-    throw new BanUserExternalSyncError("User was unbanned locally, but Clerk still could not be updated. Try the unban action again or contact support.")
-  }
-
   await refreshRatingSummariesForReviewer(userId)
+  const lifecycleResult = await processUserClerkLifecycleSyncBatch({
+    take: 1,
+    targetUserId: userId,
+    expectedGeneration: clerkSync.expectedGeneration,
+  })
+  requireImmediateClerkLifecycleConvergence(
+    lifecycleResult,
+    'User was unbanned locally.',
+  )
 
   return {
     sellerRestoreWarning: clerkSync.sellerRestoreWarning,

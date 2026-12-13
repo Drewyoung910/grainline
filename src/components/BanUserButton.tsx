@@ -52,10 +52,22 @@ export function BanUserButton({
         router.refresh();
       } else {
         const data = await res.json().catch(() => null);
+        if (res.status === 409 || res.status >= 500) {
+          // A local change can commit before provider sync. Do not invert
+          // the ban optimistically, or keep an old confirmation open.
+          setPending(null);
+          setOpen(false);
+          setReason("");
+          router.refresh();
+        }
         toast(data?.error || "Failed", "error");
       }
     } catch {
-      toast("Network error. Please try again.", "error");
+      setPending(null);
+      setOpen(false);
+      setReason("");
+      router.refresh();
+      toast("Could not confirm the change. Check the account status before retrying.", "error");
     } finally {
       setLoading(false);
     }

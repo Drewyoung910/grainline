@@ -1,9 +1,9 @@
 # User Clerk Lifecycle Convergence
 
 Date: 2026-12-02
-Status: source preparation plus a protected Production release candidate;
-application conversion, deployment and Production execution remain separate
-gates. Nothing in this document authorizes a Production database write.
+Updated December 12, 2026. This branch contains the application conversion
+above the separate database preparation at `008b0b26b`. Neither candidate is
+authorized for merge, deployment or a Production write.
 
 ## Problem
 
@@ -32,11 +32,11 @@ undo or repeated unban request. Identity comes from the application transaction.
 The separate staff login can enqueue an existing ban for repair, claim and
 finish work, and read aggregate backlog health.
 
-`src/lib/userClerkLifecycleSync.ts` prepares the dormant worker adapter. It
-claims one generation, calls the existing Clerk ban plus session-revocation or
-unban operation, then completes or fails that exact token. It is deliberately
-not imported by the current ban route or cron, so merging this preparation does
-not require an unapplied migration and does not change live behavior.
+The preparation commit leaves `src/lib/userClerkLifecycleSync.ts` dormant.
+This worker branch imports it from staff and cron paths. It requires the
+database preparation before deployment. Its build checks the exact bodies
+and required execution rights for two application and five staff functions.
+The protected preparation workflow and migration bytes remain unchanged.
 
 ## Ordering Invariant
 
@@ -48,9 +48,9 @@ becomes immediately claimable and is applied last.
 
 A definite provider rejection can release the token with bounded backoff. A process that
 disappears while it owns a token leaves an explicit unavailable claim. That is
-a visible repair condition, not an automatic concurrent retry. Activation must
-add alerting and a controlled repair procedure that first proves the original
-worker is gone before releasing or reconciling the claim.
+a condition for operator review. Follow the
+[abandoned claim runbook](user-clerk-lifecycle-abandoned-claim-runbook.md)
+before any reconciliation.
 
 ## Source Evidence
 
@@ -151,16 +151,93 @@ before the Clerk transaction. The independent hosted CI, release, provider
 testing and promotion gates remain open. Never enable the worker from a
 preparation-only release.
 
+## December 12 worker review on the same main base
+
+The candidate `codex/clerk-worker-main-839-20261212` ports the worker from
+`6c2983ec1` for draft #825, which is still based on an earlier release branch.
+It preserves the preparation at `008b0b26b` and the main checkout separately.
+Do not deploy the old draft or use its migration over a recorded version.
+
+### Staff and customer impact
+
+- A staff action commits the local change, evidence and desired generation
+  together. Its outcome can only be confirmed by that generation. Legacy
+  ban repair reuses the current source audit, including when a different
+  administrator retries. Repeated unban records a request, not another
+  account transition. No competing direct ban or unban caller remains in `src`.
+- A known Clerk rejection that the database records as failed can be retried.
+  Ambiguous responses and failed completion writes require verification.
+  Staff no longer see an automatic retry promise for held, busy or missing
+  work. The undo API accepts only the reviewed messages for these outcomes.
+  The controls refresh after an uncertain request and close the original
+  confirmation. The local rating refresh also runs on Clerk failure.
+- A seller session listing error previously returned an empty success.
+  A partial sweep or a ten-page cutoff could also generate an expiration
+  event that suppressed further repair. Write that event only on a complete
+  scan with zero failures. Manual repair checks the same current ban again
+  before seller expiry. A busy Clerk claim can no longer mask a checkout
+  failure. Historical audit events were left intact. This does not reconcile
+  earlier sessions or prove a payment outcome.
+- The existing half-hour job allows ten lifecycle and ten legacy attempts.
+  An uncertain call stops work on that account. After one uncertain call the
+  background batch may process another account. Two consecutive uncertain
+  calls stop that batch to limit new holds during a provider outage. The
+  hourly health job reports stale claims and overdue retries.
+
+### Evidence and limits
+
+- New regression cases failed on the imported worker for retry reporting,
+  acknowledgement failures, unrelated account progress, checkout repair and
+  stale staff controls. The preexisting audit test expected a removed error
+  write. It now checks the actual worker path and a real database test proves
+  the persisted message redacts an email and a URL.
+- The 78-file selection covered 626 tests. 624 passed and both database checks
+  passed separately. PostgreSQL 16.16 and 17.12 each passed the 470-migration
+  chain and real-login proof. Prisma and the worker used the isolated staff
+  and application connections. Test doubles simulated provider responses.
+  A newer request overtook generation five. Six completed, seven timed out
+  and eight stayed blocked. The synthetic rows were removed. The synthetic
+  grant audit passed independently on PostgreSQL 17.
+- TypeScript, scoped lint and repository lint passed. The existing cart
+  dependency warning and JSX resolver diagnostic remain on this base.
+  The first isolated build could not bind its compiler port or download
+  fonts. The next lacked a database for sitemap generation. The optimized
+  build passed with the restricted app login on a fresh local chain and
+  placeholder provider settings. Its manifest included ban, undo, repair
+  and health. Existing Sentry import and middleware deprecations remain.
+- Reproduced a missing migration during the historical CI replay in a
+  temporary copy. The readiness loader now accepts only the expected held
+  path under the Actions runner temp directory during replay. The normal
+  path and held path both enforce the reviewed digest. Eight checks passed.
+  Changed held bytes were rejected and Vercel refused the held path.
+- The app candidate `1144f7fa7` applied in a temporary copy. The seller
+  delivery candidate `2a1fe9a50` needs reconciliation in
+  `scripts/private-table-preparation-runtime-readiness.mjs` and its
+  corresponding test. Retain all three seller checks and all seven Clerk
+  checks. Also review the shared CI, runtime role setup and inventory.
+  The first scratch setup missed two Sentry config files. After including
+  them, TypeScript passed, 123 of 124 integration tests passed with one
+  synthetic database test skipped, and all nine readiness tests passed
+  with both migrations held. A second disposable copy passed the full
+  471-migration PostgreSQL 17 test, the worker with distinct application
+  and staff logins, the skipped synthetic grant test and the optimized
+  build as the restricted application role. Built Privacy HTML retained
+  the analytics choice without a Vercel insights script tag. This checks
+  the generated HTML only. No hosted traffic or provider was exercised.
+  Repeat the checks on the actual ordered release branches before shipping.
+  No combined release branch was created.
+
 ## Remaining Activation Sequence
 
 1. Review and merge the dormant source preparation and protected release
    package with exact-head CI green.
 2. Under separate Production migration authorization, apply the migration and
    prove the exact policyless FORCE/table/function grant posture.
-3. Convert staff ban and unban workflows so their committed database and audit
-   result enqueues the matching generation; remove direct competing Clerk calls.
-4. Add the isolated worker schedule, stuck-claim alert and controlled repair
-   procedure without granting direct table access.
+3. Reconcile the worker and seller checks on the reviewed base. Require
+   hosted checks on the resulting commits and verify both database logins.
+4. Verify the worker schedule, health alerts and controlled repair procedure
+   without granting direct access. Confirm old deployments and already running
+   cron invocations cannot issue competing unfenced Clerk changes.
 5. Prove opposing concurrent actions, provider failure, process interruption,
    session revocation and final Clerk state in a non-Production environment.
 6. Deploy and run Production postflight only under its separately authorized

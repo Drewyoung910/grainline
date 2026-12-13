@@ -54,14 +54,14 @@ export async function POST(
   const { reason } = body
   if (id === admin.id) return privateJson({ error: 'Cannot ban yourself' }, { status: HTTP_STATUS.BAD_REQUEST })
   try {
-    await banUser({ userId: id, adminId: admin.id, reason })
+    const result = await banUser({ userId: id, adminId: admin.id, reason })
+    return privateJson({ ok: true, warning: result?.warning })
   } catch (error) {
     if (error instanceof BanUserPolicyError) {
       return privateJson({ error: error.message }, { status: error.status })
     }
     throw error
   }
-  return privateJson({ ok: true })
 }
 
 export async function DELETE(

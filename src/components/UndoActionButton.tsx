@@ -1,5 +1,6 @@
 "use client";
 import { useId, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useToast } from "@/components/Toast";
 
 export function UndoActionButton({
@@ -21,6 +22,13 @@ export function UndoActionButton({
   const [reason, setReason] = useState("");
   const reasonPanelId = useId();
   const { toast } = useToast();
+  const router = useRouter();
+
+  function refreshStatus() {
+    setOpen(false);
+    setReason("");
+    router.refresh();
+  }
 
   if (retrySync && !done) {
     return (
@@ -41,13 +49,15 @@ export function UndoActionButton({
               toast("Account sync finished.", "success");
             } else {
               const data = await res.json().catch(() => null);
+              if (res.status === 409 || res.status >= 500) refreshStatus();
               const message = data?.error === "Already undone"
                 ? "Nothing left to retry: this undo already finished."
                 : data?.error || "Retry failed";
               toast(message, "error");
             }
           } catch {
-            toast("Network error. Please try again.", "error");
+            refreshStatus();
+            toast("Could not confirm the sync. Check the account status before retrying.", "error");
           } finally {
             setLoading(false);
           }
@@ -87,10 +97,13 @@ export function UndoActionButton({
         setReason("");
       } else {
         const data = await res.json().catch(() => null);
+        if (data?.undoApplied === true) setDone(true);
+        if (res.status === 409 || res.status >= 500) refreshStatus();
         toast(data?.error || "Failed to undo", "error");
       }
     } catch {
-      toast("Network error. Please try again.", "error");
+      refreshStatus();
+      toast("Could not confirm the undo. Check the audit log before retrying.", "error");
     } finally {
       setLoading(false);
     }
