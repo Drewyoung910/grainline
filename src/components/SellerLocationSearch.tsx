@@ -63,7 +63,7 @@ export default function SellerLocationSearch({
             setLoading(false);
           }}
           onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
             event.preventDefault();
             if (loading || query.trim().length < 2) return;
             void search();
