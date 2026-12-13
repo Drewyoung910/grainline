@@ -182,7 +182,8 @@ describe("Case recipient-read application authority", () => {
     const buyerOrder = groupedSources[3][1];
     const sellerOrder = groupedSources[4][1];
     assert.match(adminCase, /getVisibleCaseById/);
-    assert.match(adminLayout, /getStaffActiveCaseCount/);
+    assert.match(adminLayout, /getStaffActiveCaseCountForRequest\(user\.id\)/);
+    assert.match(fs.readFileSync("src/lib/adminQueueCounts.ts", "utf8"), /getStaffActiveCaseCount\(actorId\)/);
     assert.match(adminOrder, /getVisibleCaseByOrderId/);
     for (const participantPage of [buyerOrder, sellerOrder]) {
       assert.match(participantPage, /getVisibleCaseByOrderId/);

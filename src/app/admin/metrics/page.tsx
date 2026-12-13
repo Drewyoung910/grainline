@@ -1,0 +1,125 @@
+import Link from "next/link";
+import AdminPinGate from "@/components/AdminPinGate";
+import { requireAdminPageAccess } from "@/lib/adminPageAccess";
+import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats";
+import { getStaffActiveCaseCountForRequest, openSupportForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
+import { readShopCohorts } from "@/lib/adminMarketplaceSummary";
+
+const measures = [
+  ["members", "Accounts", "Excludes banned and deleted accounts. Includes staff."],
+  ["makers", "Active shops", "Active owner, supported payments enabled, off vacation and at least one active public listing. Stock and delivery can still vary."],
+  ["pieces", "Public listings", "Pieces in the public browse catalog, counted once per listing."],
+  ["fulfilledOrders", "Fulfilled orders", "All-time paid orders delivered or picked up, excluding recorded seller refunds and refund blocks."],
+] as const;
+
+const number = new Intl.NumberFormat("en-US");
+const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+const date = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+
+function QueueLink({ title, count, href }: { title: string; count: number | null; href: string }) {
+  return (
+    <Link href={href} prefetch={false} className="flex items-center justify-between gap-2 rounded-2xl bg-white p-4 shadow-sm hover:shadow-md focus-visible:outline-2">
+      <span className="text-sm">{title}</span>
+      {count !== null && Number.isSafeInteger(count) && count >= 0
+        ? <span className="text-xl font-semibold tabular-nums">{number.format(count)}</span>
+        : <span className="text-sm text-neutral-600">Unavailable</span>}
+    </Link>
+  );
+}
+
+function Snapshot({ stats }: { stats: HomepageStats | null }) {
+  if (!stats) return <p role="status">Marketplace totals are temporarily unavailable.</p>;
+  const time = Date.parse(stats.measuredAt);
+  return (
+    <section aria-labelledby="snapshot">
+      <h2 id="snapshot" className="font-display text-2xl">Marketplace totals</h2>
+      <p className="mt-1 text-sm text-neutral-600">
+        {Number.isFinite(time)
+          ? <>Read <time dateTime={stats.measuredAt}>{date.format(time)} at {new Date(time).toISOString().slice(11, 16)} UTC</time>. </>
+          : "Read time unavailable. "}
+        Uses the homepage counts, refreshed about every five minutes.
+      </p>
+      <dl className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {measures.map(([key, title, hint]) => (
+          <div key={key} className="rounded-2xl bg-white p-5 shadow-sm">
+            <dt className="text-sm font-medium text-neutral-700">{title}</dt>
+            <dd className="my-2 text-3xl font-semibold tabular-nums">
+              {Number.isSafeInteger(stats[key]) && stats[key] >= 0 ? number.format(stats[key]) : "Unavailable"}
+            </dd>
+            <dd className="text-sm text-neutral-600">{hint}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+function NewShops({ data }: { data: Awaited<ReturnType<typeof readShopCohorts>> }) {
+  if (data.state === "disabled") return null;
+  return (
+    <section aria-labelledby="shops">
+      <h2 id="shops" className="font-display text-2xl">New shops and first sales</h2>
+      {data.state === "unavailable" ? <p role="status">Shop trends are temporarily unavailable.</p> : (
+        <>
+          <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+            Each week starts Monday at midnight UTC. Starts count shop profiles still on file,
+            including incomplete setups. A sale counts once per shop if a paid order with a
+            payment reference appears in its first 30 days, even if later refunded.
+          </p>
+          <table className="my-4 w-full text-left text-sm tabular-nums">
+            <caption className="sr-only">Shop starts and payment outcomes for the last 12 complete weeks</caption>
+            <thead><tr className="border-b border-neutral-300">
+              <th scope="col" className="py-3">Week of</th>
+              <th scope="col" className="px-2 text-right">Starts</th>
+              <th scope="col" className="text-right">Paid within 30 days</th>
+            </tr></thead>
+            <tbody>
+              {data.rows.map(({ week_start, shops_started, paid_in_30_days, mature }) => (
+                <tr className="border-b border-neutral-200" key={week_start}>
+                  <th scope="row" className="py-3 font-medium"><time dateTime={week_start}>{date.format(Date.parse(week_start))}</time></th>
+                  <td className="px-2 text-right">{shops_started === null ? "Withheld" : number.format(shops_started)}</td>
+                  <td className="text-right">
+                    {!mature ? "In progress" : paid_in_30_days === null || !shops_started ? "Withheld" :
+                      `${number.format(paid_in_30_days)} (${percent.format(paid_in_30_days / shops_started)})`}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="max-w-3xl text-sm text-neutral-600">
+            In progress means some shops have had less than 30 days. We withhold weeks with fewer
+            than 10 starts, including zero, and results unless at least 10 shops made a sale and at least 10 did not.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+export default async function AdminMetricsPage() {
+  const staff = await requireAdminPageAccess("ADMIN");
+  if (!staff) return <AdminPinGate />;
+  const [stats, cohorts, orders, cases, support] = await Promise.all([
+    getCachedHomepageStats().catch(() => null),
+    readShopCohorts(staff.id),
+    reviewNeededForRequest(staff.id).catch(() => null),
+    getStaffActiveCaseCountForRequest(staff.id).catch(() => null),
+    openSupportForRequest(staff.id).catch(() => null),
+  ]);
+
+  return (
+    <div className="space-y-8">
+      <h1 className="font-display text-3xl">Marketplace metrics</h1>
+      <section aria-labelledby="follow-up">
+        <h2 id="follow-up" className="font-display text-2xl">Follow up</h2>
+        <div className="mt-3 grid gap-3 lg:grid-cols-3">
+          <QueueLink href="/admin/flagged" title="Orders needing review" count={orders?.totalCount ?? null} />
+          <QueueLink href="/admin/cases" title="Active cases" count={cases} />
+          <QueueLink href="/admin/support" title="Open support requests" count={support} />
+        </div>
+      </section>
+      <Snapshot stats={stats} />
+      <NewShops data={cohorts} />
+    </div>
+  );
+}

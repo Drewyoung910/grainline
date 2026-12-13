@@ -1,0 +1,185 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+
+const day = 86400000;
+const flag = "ADMIN_MARKETPLACE_COHORT_ENABLED";
+
+function fixture(t) {
+  const old = process.env[flag];
+  t.after(() => {
+    if (old === undefined) delete process.env[flag];
+    else process.env[flag] = old;
+  });
+  process.env[flag] = "true";
+  const week = Date.UTC(2026, 11, 7);
+  const now = week + 2 * day;
+  t.mock.method(Date, "now", () => now);
+  const rows = Array.from({ length: 12 }, (_, i) => {
+    const start = week - (i + 1) * 7 * day;
+    return {
+      week_start: new Date(start).toISOString().slice(0, 10),
+      shops_started: 25,
+      mature: start + 37 * day <= now,
+      paid_in_30_days: i === 4 ? 10 : null,
+    };
+  });
+  const calls = [];
+  const lib = loadWithStubs("src/lib/adminMarketplaceSummary.ts", {
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient() {
+      calls.push("staff");
+      return { $transaction: async (fn, options) => {
+        calls.push(options);
+        return fn({ $queryRaw: async (parts, ...values) => {
+          calls.push([parts.join("?"), ...values]);
+          return rows;
+        } });
+      } };
+    } },
+  });
+  return { calls, read: lib.readShopCohorts, rows };
+}
+
+test("staff reporting stays off by default, without consulting the visitor preference", async (t) => {
+  const { read, calls } = fixture(t);
+  for (const value of ["false", "TRUE", "1", ""]) {
+    process.env[flag] = value;
+    assert.deepEqual(await read("admin"), { state: "disabled" });
+  }
+  delete process.env[flag];
+  assert.deepEqual(await read("admin"), { state: "disabled" });
+  assert.deepEqual(calls, []);
+});
+
+test("one isolated read per admin with bound actor, transaction timeout and no shared response", async (t) => {
+  const { read, calls, rows } = fixture(t);
+  assert.deepEqual(await read("actor_one"), { state: "available", rows });
+  assert.equal(calls[0], "staff");
+  assert.deepEqual(calls[1], { maxWait: 1000, timeout: 3000 });
+  assert.match(calls[2][0], /set_config\('statement_timeout', '2000', true\)/);
+  assert.match(calls[3][0], /grainline_staff_marketplace_summary\(\?::text\)/);
+  assert.deepEqual(calls[3].slice(1), ["actor_one"]);
+  await read("actor_two");
+  assert.deepEqual(calls[7].slice(1), ["actor_two"]);
+  assert.equal(calls.length, 8);
+});
+
+test("reject stale, partial, identifying or insufficiently suppressed data at the app boundary", async (t) => {
+  const { read, rows } = fixture(t);
+  for (const change of [
+    { mature: false }, { week_start: rows[3].week_start }, { shops_started: 9, paid_in_30_days: null },
+    { shops_started: null }, { shops_started: 19 }, { paid_in_30_days: 9 },
+    { paid_in_30_days: 16 }, { paid_in_30_days: 11.5 }, { paid_in_30_days: "10" },
+    { shop_id: "never-visible" },
+  ]) {
+    const row = rows[4];
+    rows[4] = { ...row, ...change };
+    assert.deepEqual(await read("actor"), { state: "unavailable" });
+    rows[4] = row;
+  }
+  rows[0].paid_in_30_days = 12;
+  assert.deepEqual(await read("actor"), { state: "unavailable" });
+  rows[0].paid_in_30_days = null;
+  rows.pop();
+  assert.deepEqual(await read("actor"), { state: "unavailable" });
+});
+
+async function render({ access = true, stats, read }) {
+  const calls = [];
+  const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
+    "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
+    "@/components/AdminPinGate": { default: () => "PIN required" },
+    "@/lib/adminPageAccess": { requireAdminPageAccess: async (role) => {
+      calls.push(role);
+      return access ? { id: "admin-private" } : null;
+    } },
+    "@/lib/adminQueueCounts": {
+      reviewNeededForRequest: async (id) => { calls.push(["orders", id]); return { totalCount: 14 }; },
+      getStaffActiveCaseCountForRequest: async (id) => { calls.push(["cases", id]); return 3; },
+      openSupportForRequest: async (id) => { calls.push(["support", id]); throw new Error("private"); },
+    },
+    "@/lib/homepageStats": { getCachedHomepageStats: async () => {
+      calls.push("public");
+      if (!stats) throw new Error("internal details");
+      return stats;
+    } },
+    "@/lib/adminMarketplaceSummary": { readShopCohorts: async (id) => {
+      calls.push(id);
+      return read(id);
+    } },
+  }).default;
+  return { html: renderToStaticMarkup(await Page()), calls };
+}
+
+test("PIN challenge is rendered before either read", async () => {
+  const { html, calls } = await render({ access: false });
+  assert.deepEqual(calls, ["ADMIN"]);
+  assert.equal(html, "PIN required");
+});
+
+test("admin report keeps zero, unknown, withheld and immature results distinct", async (t) => {
+  const { rows, read } = fixture(t);
+  rows[6].shops_started = null;
+  const { html, calls } = await render({ read, stats: {
+    measuredAt: "2026-12-09T00:01:12.000Z", members: 1234, makers: 0, fulfilledOrders: 25, pieces: -1,
+  } });
+  assert.deepEqual(calls, ["ADMIN", "public", "admin-private",
+    ["orders", "admin-private"], ["cases", "admin-private"], ["support", "admin-private"]]);
+  assert.match(html, /Orders needing review<[^>]+><[^>]+>14</);
+  assert.match(html, /Active cases<[^>]+><[^>]+>3</);
+  assert.match(html, /Open support requests<[^>]+><[^>]+>Unavailable</);
+  for (const part of ["1,234", ">0<", "Unavailable", "00:01 UTC", "Withheld", "In progress",
+    "10 (40%)", "/admin/flagged", "/admin/cases", "/admin/support"]) {
+    assert.ok(html.includes(part), part);
+  }
+  assert.doesNotMatch(html, /admin-private|<script|>-1</);
+});
+
+test("a missing staff connection and a failed totals read never fabricate zeros or show private errors", async () => {
+  const { html } = await render({ read: async () => ({ state: "unavailable" }) });
+  assert.match(html, /totals are temporarily unavailable/);
+  assert.match(html, /trends are temporarily unavailable/);
+  assert.doesNotMatch(html, /internal details|>0<|<table/);
+  const off = await render({ read: async () => ({ state: "disabled" }) });
+  assert.doesNotMatch(off.html, /trends|first sales|<table/);
+  assert.match(off.html, /Follow up/);
+});
+
+test("navigation and metrics share counts by actor within one render and retain no row content", async () => {
+  const calls = [];
+  const staff = {};
+  // One mock per render. Simulate React's per-request cache, with no module-level actor map.
+  const renderCounts = () => loadWithStubs("src/lib/adminQueueCounts.ts", {
+    react: { cache(fn) {
+      const byActor = new Map();
+      return (id) => {
+        if (!byActor.has(id)) byActor.set(id, fn(id));
+        return byActor.get(id);
+      };
+    } },
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => staff },
+    "@/lib/orderStaffReadAuthority": {
+      readStaffOrderPage: async (...args) => {
+        calls.push(args);
+        return args[0] === "gone" ? null : { totalCount: 13, orders: [{ name: "private" }] };
+      },
+    },
+    "@/lib/caseReadAuthority": { getStaffActiveCaseCount: async (id) => { calls.push([id]); return 0; } },
+    "@/lib/supportRequestAccess": { readSupportRequestStaffState: async (...args) => {
+      calls.push(args);
+      return { activeCount: 4, active: [{ message: "private" }] };
+    } },
+  });
+  const counts = renderCounts();
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await counts.reviewNeededForRequest("one"), { totalCount: 13 });
+    assert.equal(await counts.openSupportForRequest("one"), 4);
+    assert.equal(await counts.getStaffActiveCaseCountForRequest("one"), 0);
+  }
+  assert.deepEqual(calls, [["one", "REVIEW_NEEDED", 1, 1, staff], ["one", 1, 0, 0], ["one"]]);
+  assert.equal(await counts.reviewNeededForRequest("gone"), null);
+  assert.deepEqual(await renderCounts().reviewNeededForRequest("one"), { totalCount: 13 });
+  assert.equal(calls.length, 5);
+});

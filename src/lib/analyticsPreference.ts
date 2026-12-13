@@ -48,6 +48,19 @@ function subscribe(update: () => void) {
   };
 }
 
+// Only the Privacy page needs to check for a past choice while counting is off.
+function hasSavedPermission() {
+  try {
+    return window.localStorage.getItem(KEY) === "allow";
+  } catch {
+    return false;
+  }
+}
+
+export function useSavedAnalyticsPermission() {
+  return useSyncExternalStore(subscribe, hasSavedPermission, () => false);
+}
+
 export function useAnalyticsChoice() {
   return useSyncExternalStore(subscribe, analyticsChoice, () => "loading" as const);
 }

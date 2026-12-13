@@ -289,6 +289,12 @@ export default function PrivacyPage() {
               provide technical support.
             </li>
             <li>
+              <strong>Marketplace reporting.</strong> Our administrators can review totals
+              from existing account, shop, listing and order records to understand how the
+              marketplace is growing and how often new shops make a sale. This reporting
+              works independently of optional page counts.
+            </li>
+            <li>
               <strong>Personalization.</strong> To personalize your experience, including showing
               relevant listings, search results, and recommendations.
             </li>
@@ -425,7 +431,7 @@ export default function PrivacyPage() {
               This can include the page path, referring site, browser, device type and approximate
               location inferred from network information. We exclude searches with query parameters,
               individual listings, checkout, sign-in, account, messaging and staff pages from these
-              counts. You can change your <a className="underline" href="#analytics-choice">privacy choices</a> below.{" "}
+              counts. See the <a className="underline" href="#analytics-choice">page count setting</a> below.{" "}
               <a href="https://vercel.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="underline">vercel.com/legal/privacy-policy</a>
             </li>
             <li>

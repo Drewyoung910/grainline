@@ -34,9 +34,12 @@ business better than broad public claims.
 ### L0-1 — Accepted legal version does not identify the displayed text
 
 - This review branch keeps the December 2 Terms and updates the December 12 Privacy draft on
-  location, storage, activity counts and Guild decisions. Both already differed from the accepted
-  package. Reconcile the Guild review language with counsel before publication. A separate
-  measurement proposal remains at eb6125062. See the December 12 addendum for the dispute draft.
+  location, storage, activity counts, internal marketplace reporting and Guild decisions.
+  Both already differed from the accepted package. Review the use of existing order and shop
+  records for reporting separately from the optional public page-count pilot. The weekly
+  shop summary is a disabled draft. Align the notice with what actually ships, including
+  storage, withdrawal, retention and who can read each result. Reconcile the Guild language
+  with counsel before publication. See the December 12 addendum for the dispute draft.
   This record cannot establish what any particular user saw.
   Review the [measurement and release checklist](marketplace-measurement-20261212.md) before publication.
 - `CURRENT_TERMS_VERSION`, the owner mutation function, and provenance inspection all identify the

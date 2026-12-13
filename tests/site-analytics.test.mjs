@@ -69,6 +69,23 @@ function fixture(t) {
   return { values, browser, doc, pref, render, control, scripts, subscribe: (fn) => subscribe(fn) };
 }
 
+test("no prompt when disabled or GPC, with withdrawal only for a previous grant", (t) => {
+  const { values, browser, control, pref, render, scripts } = fixture(t);
+  for (const gpc of [false, true]) {
+    process.env[flag] = String(gpc);
+    browser.navigator.globalPrivacyControl = gpc;
+    assert.match(control(), /id="analytics-choice"/);
+    assert.doesNotMatch(control(), /<button|Help us understand|allow page counts/i);
+    values.set(key, "allow");
+    assert.match(control(), /Clear saved permission/);
+    assert.doesNotMatch(control(), /Allow page counts/);
+    assert.equal(render(), null);
+    assert.equal(pref.setAnalyticsChoice(false), true);
+    assert.doesNotMatch(control(), /<button/);
+  }
+  assert.deepEqual(scripts, []);
+});
+
 test("default off even with existing permission, preview off, no grant or analytics on disabled builds", (t) => {
   const { browser, pref, render, control, values } = fixture(t);
   values.set(key, "allow");

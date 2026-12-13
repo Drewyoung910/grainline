@@ -11,6 +11,7 @@ export type HomepageStats = {
   makers: number;
   members: number;
   fulfilledOrders: number;
+  measuredAt: string;
 };
 
 async function loadHomepageStats(): Promise<HomepageStats> {
@@ -26,6 +27,7 @@ async function loadHomepageStats(): Promise<HomepageStats> {
     makers: marketplaceCounts.activeSellerCount,
     members,
     fulfilledOrders,
+    measuredAt: new Date().toISOString(),
   };
 }
 

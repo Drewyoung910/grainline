@@ -22,6 +22,7 @@ export default function AdminSidebarLink({
   return (
     <Link
       href={href}
+      prefetch={href === "/admin/metrics" ? false : undefined}
       aria-current={active ? "page" : undefined}
       className={`${className} ${
         active ? "bg-[#2C1F1A] text-white" : "text-neutral-700 hover:bg-neutral-100"

@@ -86,6 +86,7 @@ describe("admin server action guardrails", () => {
       ["src/app/admin/blog/page.tsx", "prisma.blogPost.findMany"],
       ["src/app/admin/verification/page.tsx", "makerVerificationStaffPendingPage("],
       ["src/app/admin/audit/page.tsx", "adminAuditLogStaffCount("],
+      ["src/app/admin/metrics/page.tsx", "getCachedHomepageStats("],
       ["src/app/admin/users/page.tsx", "userStaffDirectoryCount("],
       ["src/app/admin/reviews/page.tsx", "prisma.review.count"],
       ["src/app/admin/review/page.tsx", "sellerProfileStaffListingReviewQueue("],
@@ -96,7 +97,7 @@ describe("admin server action guardrails", () => {
       const pageStart = text.indexOf("export default async function");
       const pageText = text.slice(pageStart);
       assert.match(text, /requireAdminPageAccess/, `${path} must import/call the admin page guard`);
-      const accessCall = /\/admin\/(?:audit|users)\//.test(path)
+      const accessCall = /\/admin\/(?:audit|metrics|users)\//.test(path)
         ? 'await requireAdminPageAccess("ADMIN")' : "await requireAdminPageAccess()";
       assert.ok(
         pageText.indexOf(accessCall) >= 0 &&
