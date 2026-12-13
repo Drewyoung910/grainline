@@ -36,7 +36,8 @@ business better than broad public claims.
 - This review branch keeps the December 2 Terms and updates the December 12 Privacy draft on
   location, storage, activity counts and Guild decisions. Both already differed from the accepted
   package. Reconcile the Guild review language with counsel before publication. A separate
-  Terms proposal remains at eb6125062. This record cannot establish what any particular user saw.
+  measurement proposal remains at eb6125062. See the December 12 addendum for the dispute draft.
+  This record cannot establish what any particular user saw.
   Review the [measurement and release checklist](marketplace-measurement-20261212.md) before publication.
 - `CURRENT_TERMS_VERSION`, the owner mutation function, and provenance inspection all identify the
   accepted package as `2026-06-14`.
@@ -283,11 +284,13 @@ are ready.
 
 ## December 12 addendum for review before publication
 
-The local Terms, handbook and Help copy propose changes to payment disputes and case timing.
-Review Sections 5.6, 5.8, 8.4, 9 and 10 as a single decision with marketplace counsel. The
-earlier text simultaneously required Grainline review first, threatened suspension for skipping
-it and described a dispute following an adverse decision as fraudulent. The draft separates
-intentional misrepresentation from a good-faith payment dispute. Verify provider deadlines,
+Commit `c73bef29a` proposed changes to payment disputes and case timing. Commit `2e9e65850`
+restored the Terms wording under attorney review and kept the handbook and Help changes.
+Review the current text in Sections 5.6, 5.8, 8.4, 9 and 10 alongside those pages with
+marketplace counsel. The Terms still ask buyers to use Grainline first, mention suspension for
+skipping that step and describe a dispute following an adverse decision as fraudulent. Section
+5.8 also recognizes direct disputes with the issuer at any time. The proposal at `c73bef29a`
+separates intentional misrepresentation from a good-faith payment dispute. Verify provider deadlines,
 buyer notices, staff procedures, fee allocation, appeal handling, the proposed review timelines
 and all remedies before committing to a policy. The [FTC’s credit card billing guidance](https://consumer.ftc.gov/articles/what-do-if-youre-billed-things-you-never-got-or-you-get-unordered-products)
 explains why waiting for an internal decision could jeopardize an independent deadline.

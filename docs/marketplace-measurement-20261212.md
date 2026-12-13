@@ -10,7 +10,7 @@ The #839 base includes the earlier seller reports and location controls from #83
 
 The seller dashboard uses the existing seller reports. It shows dates in UTC, repeat buyers alongside eligible buyers, and item and traffic definitions. Card clicks and orders per 100 counted opens are ratios of events. They can exceed 100. They do not track people moving through a funnel. The dashboard withholds those ratios below 20 opens and avoids dividing lifetime orders by a shorter traffic history. Daily counters have a 730-day cleanup target. Lifetime counters have a different scope. Where no hourly traffic series exists, the hourly response leaves that information unavailable.
 
-The local change also narrows location in generated URLs, cleans sign-in return links and filters diagnostic data. It introduces no new tracking service, cross-shop report, consent record, marketing tag or analytics database grant. Treat the other measures below as proposals. Even the existing stored activity needs a purpose and legal review. The separate seller refund queue correction has its own database release.
+The #839 base already rounds device coordinates, cleans sign-in return links and filters diagnostic data. The local candidate explains what links and saved searches contain, requests lower accuracy and discards stale replies. It introduces no new tracking service, cross-shop report, consent record, marketing tag or analytics database grant. Treat the other measures below as proposals. Even the existing stored activity needs a purpose and legal review. The separate seller refund queue correction has its own database release.
 
 ## What the team should read first
 
