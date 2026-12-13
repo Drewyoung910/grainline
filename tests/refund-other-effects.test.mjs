@@ -45,6 +45,57 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
   });
 
   describe(source + " recovery on a payment with another refund", () => {
+    it("keeps a conflict after contradictory evidence or interrupted retrieval", async () => {
+      const writes = [];
+      const conflictClient = { $queryRaw: async (sql, ...values) => {
+        assert.match(sql.join(""), /grainline_refund_inspection_conflict/);
+        writes.push(values);
+        return [{ held: true }];
+      } };
+      const check = (client, db = conflictClient) => inspect(claim, {
+        providerAuthorizedAtSeconds: clock, client, conflictClient: db,
+      });
+      const offline = async () => { throw new Error("offline"); };
+      await assert.rejects(check({ list: offline }), /offline/);
+      await assert.rejects(check({ list: async ({ starting_after }) => starting_after
+        ? offline() : { data: [{ ...other, status: "failed", created: clock - 3600 }], has_more: true } }), /offline/);
+      assert.equal((await check({ list: async () => ({ data: [], has_more: false }) })).disposition, "ABSENT");
+      assert.deepEqual(writes, []);
+      const list = async () => ({ data: [exact], has_more: false });
+      await assert.rejects(check({ list, retrieve: offline }), required);
+      await assert.rejects(check({ list, retrieve: async () => ({ ...exact, status: "failed" }) }), required);
+      await assert.rejects(check({ list: async () => ({ data: [other], has_more: false }) }), required);
+      await assert.rejects(check({
+        list: async () => ({ data: [{ ...exact, status: "failed" }], has_more: false }),
+        retrieve: async () => exact,
+      }), required);
+      assert.deepEqual(writes, Array(4).fill([claimId, claim.idempotencyScope]));
+      let attempts = 0;
+      await assert.rejects(check({ list, retrieve: offline }, { $queryRaw: async (_, id, scope) => {
+        assert.deepEqual([id, scope], [claimId, claim.idempotencyScope]);
+        if (++attempts === 1) throw new Error("commit reply lost");
+        return [{ held: true }];
+      } }), error => required(error) && /not be fully verified/.test(error.message));
+      assert.equal(attempts, 2);
+      const messages = [];
+      const original = console.error;
+      try {
+        console.error = (...args) => messages.push(args);
+        for (const result of [[], [{ held: false }], [{ held: "true" }], [{ held: true }, { held: true }], null]) {
+          let calls = 0;
+          await assert.rejects(check({ list, retrieve: offline }, { $queryRaw: async () => {
+            calls++;
+            if (!result) throw new Error("database failure for " + claimId);
+            return result;
+          } }), error => required(error) && /Unable to confirm/.test(error.message));
+          assert.equal(calls, result ? 1 : 2);
+        }
+      } finally {
+        console.error = original;
+      }
+      assert.deepEqual(messages, Array(5).fill(["[refund_inspection_hold_unconfirmed] Manual verification required"]));
+    });
+
     for (const [name, rows] of [
       ["two partial refunds across pages", [other, { ...other, id: "re_rest", amount: amount - other.amount }]],
       ["pending partial", [{ ...other, status: "pending" }]],

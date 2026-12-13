@@ -82,6 +82,12 @@ function consistentReversal(
   return typeof before === "string" || (typeof after === "object" && before.amount === after.amount);
 }
 
+function possibleEffect(refund: Stripe.Refund) {
+  return (refund?.status !== "failed" && refund?.status !== "canceled")
+    || refund.transfer_reversal != null || refund.source_transfer_reversal != null
+    || refund.failure_balance_transaction != null || refund.failure_reason != null;
+}
+
 // Both absence and presence can authorize a money action. A partial response
 // cannot prove either. Keep network errors distinct from contradictory evidence.
 export async function scanRefundProvider(
@@ -91,9 +97,47 @@ export async function scanRefundProvider(
   matchesMetadata: (metadata: Stripe.Metadata | null) => boolean,
   Required: new (message: string) => Error,
   partialCase = false,
+  conflictClient?: () => Promise<Pick<import("@prisma/client").PrismaClient, "$queryRaw">>,
 ) {
-  const matches: Stripe.Refund[] = [];
+  let sawEvidence = false;
+  try {
+    return await readRefunds(client, claim, providerAuthorizedAtSeconds, matchesMetadata,
+      Required, partialCase, () => { sawEvidence = true; });
+  } catch (error) {
+    // No rows on an unavailable connection is not evidence of a refund.
+    // Once we have seen an effect, even a later network failure must not
+    // allow a different worker to treat an empty response as clearance.
+    if (!conflictClient || !sawEvidence) throw error;
+    try {
+      const db = await conflictClient();
+      const persist = () => db.$queryRaw<Array<{ held: boolean }>>`
+        SELECT public.grainline_refund_inspection_conflict(${claim.claimId}, ${claim.idempotencyScope}) AS held`;
+      // A commit can succeed even when its reply is lost. This writes only
+      // the same claim-bound hold, never another provider request.
+      const rows = await persist().catch(() => persist());
+      if (rows.length !== 1 || rows[0]?.held !== true) throw new Error("Inactive refund claim");
+    } catch {
+      // Routes may handle the reconciliation error without logging it. Keep
+      // claim, payment and database details out of the operational signal.
+      console.error("[refund_inspection_hold_unconfirmed] Manual verification required");
+      throw new Required("Unable to confirm the refund inspection hold. Manual verification required.");
+    }
+    if (error instanceof Required) throw error;
+    throw new Required("Stripe refund history could not be fully verified");
+  }
+}
+
+async function readRefunds(
+  client: RefundProviderClient,
+  claim: ScanClaim,
+  providerAuthorizedAtSeconds: number,
+  matchesMetadata: (metadata: Stripe.Metadata | null) => boolean,
+  Required: new (message: string) => Error,
+  partialCase: boolean,
+  markEvidence: () => void,
+) {
   const scannedRefunds: Stripe.Refund[] = [];
+  const matches: Stripe.Refund[] = [];
   const seen = new Set<string>();
   let startingAfter: string | undefined;
   let scannedPageCount = 0;
@@ -119,6 +163,9 @@ export async function scanRefundProvider(
   function validateMatch(refund: Stripe.Refund) {
     // A returned balance or a refund on another account needs a separate
     // accounting check. Neither is proof that no provider action occurred.
+    if ((refund.status === "failed" || refund.status === "canceled") && refund.transfer_reversal) {
+      throw new Required("Stripe terminal refund retains transfer-reversal evidence");
+    }
     if (refund.failure_balance_transaction != null || refund.failure_reason != null
       || refund.source_transfer_reversal != null) {
       throw new Required("Stripe refund requires balance or account reconciliation");
@@ -146,14 +193,19 @@ export async function scanRefundProvider(
       ...(startingAfter ? { starting_after: startingAfter } : {}),
     });
     scannedPageCount += 1;
-    if (!Array.isArray(page?.data) || typeof page.has_more !== "boolean" || page.data.length > PAGE_SIZE) {
+    if (!Array.isArray(page?.data)) throw new Required("Incomplete Stripe refund page");
+    if (typeof page.has_more !== "boolean" || page.data.length > PAGE_SIZE) {
+      if (page.data.length) markEvidence();
       throw new Required("Incomplete Stripe refund page");
     }
     for (const refund of page.data) {
+      // A clean, unrelated failed attempt alone should not leave a permanent
+      // hold when the next page times out. Validation still rejects bad rows.
+      if (possibleEffect(refund)) markEvidence();
+      scannedRefunds.push(refund);
       validateRow(refund);
       if (seen.has(refund.id)) throw new Required("Repeated Stripe refund during pagination");
       seen.add(refund.id);
-      scannedRefunds.push(refund);
       if (refund.metadata?.grainline_refund_claim_id === claim.claimId
         || refund.metadata?.grainline_refund_idempotency_scope === claim.idempotencyScope) {
         validateMatch(refund);
@@ -167,9 +219,7 @@ export async function scanRefundProvider(
             ? "Stripe returned a plausible untagged Case refund"
             : "Stripe returned a plausible untagged refund");
         }
-        if ((refund.status !== "failed" && refund.status !== "canceled")
-          || refund.transfer_reversal != null || refund.source_transfer_reversal != null
-          || refund.failure_balance_transaction != null || refund.failure_reason != null) {
+        if (possibleEffect(refund)) {
           throw new Required("Another refund on this payment needs reconciliation");
         }
       }
@@ -187,6 +237,7 @@ export async function scanRefundProvider(
   if (!listed) return { ...evidence, retrievedMatch: null };
 
   const retrieved = await client.retrieve(listed.id, { expand: ["transfer_reversal"] });
+  if (possibleEffect(retrieved)) markEvidence();
   validateRow(retrieved);
   validateMatch(retrieved);
   if (listed.id !== retrieved.id || listed.created !== retrieved.created

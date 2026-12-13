@@ -294,7 +294,7 @@ export async function reconcileAmbiguousOrderRefund(
     if (preparedClaim && getPrismaRawSqlState(error) === "G1301") {
       return {
         ok: false,
-        error: "Payment evidence changed. Check the payment timeline before retrying or releasing this refund.",
+        error: "Payment evidence changed. Do not retry or release this refund. Compare Stripe with the payment timeline.",
       };
     }
     if (

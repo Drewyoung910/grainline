@@ -599,9 +599,10 @@ async function proveConcurrentReconciliation(fixed) {
       }
       const prior = mode === "stalled" ? await priorRetry(id) : null;
       const creates = [];
+      let visible = [];
       const resolver = loadWithStubs("src/lib/orderRefundProviderReconciliation.ts", {
         ...modules,
-        "@/lib/stripe": { stripe: { refunds: { list: async () => ({ data: [], has_more: false }) } } },
+        "@/lib/stripe": { stripe: { refunds: { list: async () => ({ data: visible, has_more: false }) } } },
       });
       const retry = reconciliationId => resolver.resolveOrderRefundProviderOutcome({ ...claim, action: "replay" }, {
         reconciliationId,
@@ -699,6 +700,15 @@ async function proveConcurrentReconciliation(fixed) {
         metadata: { grainline_refund_claim_id: claim.claimId, grainline_refund_claim_generation: String(claim.claimGeneration),
           grainline_refund_claim_source: source, grainline_refund_idempotency_scope: claim.idempotencyScope,
           grainline_refund_component: "platform" } };
+      if (mode === "ambiguous") {
+        // The authorized worker saw a separate partial effect after losing a
+        // create response. Even that same decision cannot issue another call.
+        visible = [{ ...refund, id: "re_external" + id, amount: 200, metadata: {} }];
+        await assert.rejects(retry(winner.reconciliationId), denied);
+        visible = [];
+        await assert.rejects(retry(winner.reconciliationId), denied);
+        assert.deepEqual(creates, [winner.reconciliationId]);
+      }
       const inspection = await inspectOrderRefundProviderEffect(current, {
         client: { list: async () => ({ data: [refund], has_more: false }), retrieve: async () => refund },
         providerAuthorizedAtSeconds: current.providerAuthorizedAtSeconds, now: new Date((seconds + 2) * 1000),
@@ -720,6 +730,14 @@ async function proveConcurrentReconciliation(fixed) {
         : recording.recordReconciledBlockedCheckoutOrderRefund(input);
       assert.equal((await record()).action, "recorded");
       assert.equal((await record()).action, "replay");
+      if (mode === "ambiguous") {
+        const { rows: [held] } = await owner.query(`SELECT "reviewNeeded", public.grainline_refund_needs_review(id) AS held
+          FROM public."Order" WHERE id=$1`, [id]);
+        assert.deepEqual(held, { reviewNeeded: true, held: true });
+        const [late] = await app.$queryRaw`SELECT public.grainline_refund_inspection_conflict(
+          ${claim.claimId}, ${claim.idempotencyScope}) AS accepted`;
+        assert.equal(late.accepted, false);
+      }
       assert.equal(await recovery.orderRefundReconciliationCommitted({
         orderId: id, claimId: claim.claimId, claimGeneration: claim.claimGeneration,
       }), true);
@@ -732,7 +750,16 @@ async function proveConcurrentReconciliation(fixed) {
 
 // Simulate a lost response followed by a fresh worker. Keep only the
 // payment history and the database state, never pass the old claim forward.
-async function proveRestartWithPartialRefunds() {
+async function proveRestartWithPartialRefunds(staff, staffClient) {
+  const { rows: [permissions] } = await owner.query(`SELECT relrowsecurity, relforcerowsecurity
+    FROM pg_class WHERE oid='public."RefundInspectionConflict"'::regclass`);
+  assert.deepEqual(permissions, { relrowsecurity: true, relforcerowsecurity: true });
+  for (const role of ["grainline_app_runtime", "grainline_staff_read_runtime"]) {
+    const { rows } = await owner.query(`SELECT p FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE',
+      'TRUNCATE','REFERENCES','TRIGGER']) p WHERE has_table_privilege($1, 'public."RefundInspectionConflict"', p)`, [role]);
+    assert.deepEqual(rows, []);
+  }
+  await assert.rejects(staff.query("SELECT public.grainline_refund_inspection_conflict('x','y')"), /permission denied/);
   for (const source of ["SELLER", "BLOCKED_CHECKOUT", "CASE"]) {
     const id = "restart" + source.toLowerCase().replace("_", "");
     await order(id);
@@ -751,6 +778,17 @@ async function proveRestartWithPartialRefunds() {
     for (const restart of [false, true]) {
       const worker = new PrismaClient({ adapter: new PrismaPg({ connectionString: runtime.href }) });
       try {
+        let writes = 0;
+        const db = {
+          async $queryRaw(sql, ...args) {
+            const rows = await worker.$queryRaw(sql, ...args);
+            if (sql.join("").includes("grainline_refund_inspection_conflict") && ++writes === 1) {
+              assert.deepEqual(rows, [{ held: true }]);
+              throw new Error("synthetic lost hold response after commit");
+            }
+            return rows;
+          },
+        };
         const modules = {
           "node:crypto": crypto, "@/lib/db": { prisma: worker }, "@prisma/client": { Prisma },
           "@/lib/checkoutAmounts": amounts, "./refundProviderScan.ts": scan, "./marketplaceRefunds.ts": marketplace,
@@ -781,7 +819,7 @@ async function proveRestartWithPartialRefunds() {
         }
         assert.equal(claim.action === "replay", restart);
         const resolver = loadWithStubs(isCase ? "src/lib/caseRefundProviderReconciliation.ts"
-          : "src/lib/orderRefundProviderReconciliation.ts", modules);
+          : "src/lib/orderRefundProviderReconciliation.ts", { ...modules, "@/lib/db": { prisma: db } });
         const options = { createRefund: async () => {
           creates++;
           throw new Error("synthetic lost reply");
@@ -803,11 +841,24 @@ async function proveRestartWithPartialRefunds() {
         } else {
           const required = isCase ? resolver.isCaseRefundProviderReconciliationRequiredError
             : resolver.isOrderRefundProviderReconciliationRequiredError;
+          const flag = scope => worker.$queryRaw`SELECT public.grainline_refund_inspection_conflict(
+            ${claim.claimId}, ${scope}) AS held`;
+          const count = async () => (await owner.query(`SELECT count(*)::int AS n FROM public."RefundInspectionConflict"
+            WHERE "orderId"=$1 AND "claimId"=$2`, [id, claim.claimId])).rows[0].n;
+          assert.deepEqual(await flag("stale"), [{ held: false }]);
+          assert.equal(await count(), 0);
           const result = await run().catch(error => error);
           console.log(source, "restart with external refunds", "additional creates", creates - 1);
           assert.equal(creates, 1);
           assert.ok(required(result));
           assert.ok(scans > 0);
+          assert.equal(writes, 2);
+          assert.equal(await count(), 1);
+          assert.deepEqual(await flag(claim.idempotencyScope), [{ held: true }]);
+          assert.equal(await count(), 1);
+          const [gate] = await worker.$queryRaw`SELECT public.grainline_refund_create_allowed(
+            ${claim.claimId}, ${claim.idempotencyScope}, NULL) AS allowed`;
+          assert.equal(gate.allowed, false);
           if (isCase) await cases.recordAmbiguousCaseStaffResolutionProvider("admin", claim);
           else {
             const recovery = loadWithStubs("src/lib/orderRefundReconciliationAuthority.ts", {
@@ -821,6 +872,41 @@ async function proveRestartWithPartialRefunds() {
           assert.equal(rows[0].reviewNeeded, true);
           assert.equal(rows[0].entries, 0);
           assert.equal(isCase ? rows[0].caseResolutionClaimId : rows[0].refundClaimId, claim.claimId);
+          const staffView = await readStaffOrderDetail("admin", id, staffClient);
+          assert.match(staffView.reviewReason, /Do not retry or release/);
+          assert.equal(staffView.reviewVersion, null);
+          // A later empty scan cannot erase evidence from the previous worker.
+          const held = error => sqlErrors.getPrismaRawSqlState(error) === "G1301";
+          if (isCase) {
+            await assert.rejects(cases.recoverCaseStaffResolutionProvider("admin", claim, {
+              action: "RETRY_EXISTING_SCOPE", inspectedAtSeconds: Math.floor(Date.now()/1000),
+              providerEvidenceSha256: "a".repeat(64),
+            }), held);
+          } else {
+            if (source === "BLOCKED_CHECKOUT") {
+              const [{ result }] = await worker.$queryRaw`SELECT public.grainline_stripe_webhook_fail(
+                ${claim.sourceId}, ${claim.sourceGeneration}, 'Refund needs review') AS result`;
+              assert.equal(result, "failed");
+            }
+            const recovery = loadWithStubs("src/lib/orderRefundReconciliationAuthority.ts", {
+              ...modules, "@/lib/orderRefundReconciliationState": decisions, "@/lib/prismaRawSqlError": sqlErrors,
+            });
+            for (const action of ["RETRY_EXISTING_SCOPE", "CONFIRMED_NO_PROVIDER_EFFECT"]) {
+              if (action === "CONFIRMED_NO_PROVIDER_EFFECT") {
+                await owner.query(`UPDATE public."Order" SET "refundClaimProviderAuthorizedAt"=now()-interval '26 hours'
+                  WHERE id=$1`, [id]);
+              }
+              const current = await recovery.prepareOrderRefundReconciliation({ actorUserId: "admin", orderId: id });
+              const inspection = await inspectOrderRefundProviderEffect(current, {
+                client: { list: async () => ({ data: [], has_more: false }) },
+                providerAuthorizedAtSeconds: current.providerAuthorizedAtSeconds,
+              });
+              assert.equal(inspection.disposition, "ABSENT");
+              await assert.rejects(recovery.reconcileOrderRefundClaim({
+                actorUserId: "admin", claim: current, action, inspection, reason: "Check the original payment evidence.",
+              }), held);
+            }
+          }
         }
       } finally {
         await worker.$disconnect();
@@ -1463,7 +1549,7 @@ try {
   await proveLateUpdates(staff, staffClient);
   await proveMatchDecision(staff, staffClient);
   await proveConcurrentReconciliation(true);
-  await proveRestartWithPartialRefunds();
+  await proveRestartWithPartialRefunds(staff, staffClient);
   await proveClaimRecovery(false);
   await proveClaimRecovery(true);
   await permissions();

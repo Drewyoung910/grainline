@@ -130,6 +130,7 @@ export async function inspectCaseRefundProviderEffect(
   prepared: PreparedCaseStaffResolution,
   options: {
     client?: RefundProviderClient;
+    conflictClient?: RefundClockClient;
     now?: Date;
     providerAuthorizedAtSeconds: number;
   },
@@ -143,6 +144,7 @@ export async function inspectCaseRefundProviderEffect(
       "Case refund provider inspection requires the database provider clock",
     );
   }
+  const { conflictClient } = options;
   const client = options.client ?? (await import("@/lib/stripe")).stripe.refunds;
   const inspectedAtSeconds = Math.floor(
     (options.now ?? new Date()).getTime() / 1000,
@@ -154,6 +156,8 @@ export async function inspectCaseRefundProviderEffect(
     metadata => metadataMatchesClaim(metadata, prepared),
     CaseRefundProviderReconciliationRequiredError,
     prepared.resolution === "REFUND_PARTIAL",
+    conflictClient ? async () => conflictClient
+      : options.client ? undefined : async () => (await import("@/lib/db")).prisma,
   );
   const digest = providerEvidenceSha256({ prepared, inspectedAtSeconds, ...scan });
   const retrieved = scan.retrievedMatch;
@@ -166,11 +170,6 @@ export async function inspectCaseRefundProviderEffect(
     };
   }
   if (retrieved.status === "failed" || retrieved.status === "canceled") {
-    if (retrieved.transfer_reversal || retrieved.source_transfer_reversal) {
-      throw new CaseRefundProviderReconciliationRequiredError(
-        "Stripe terminal Case refund retains transfer-reversal evidence",
-      );
-    }
     return {
       disposition: "TERMINAL_NO_EFFECT",
       inspectedAtSeconds,
@@ -271,6 +270,7 @@ export async function resolveCaseRefundProviderOutcome(
     );
     const inspection = await inspectCaseRefundProviderEffect(prepared, {
       providerAuthorizedAtSeconds: Math.floor(authorizedAt.getTime() / 1000),
+      conflictClient: options.clockClient,
     });
 
     if (inspection.disposition === "TERMINAL_NO_EFFECT") {

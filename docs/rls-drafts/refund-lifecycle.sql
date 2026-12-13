@@ -111,11 +111,59 @@ REVOKE ALL ON FUNCTION public.grainline_order_refund_observe(text,bigint,text,bi
 GRANT EXECUTE ON FUNCTION public.grainline_order_refund_observe(text,bigint,text,bigint,text,text,text,integer,text,text)
   TO grainline_app_runtime;
 
+-- A provider read is not a signed webhook. Keep only a durable stop flag
+-- for this claim, independent of editable staff notes and webhook receipts.
+CREATE TABLE public."RefundInspectionConflict" (
+  "orderId" text NOT NULL REFERENCES public."Order"(id) ON DELETE RESTRICT,
+  "claimId" text NOT NULL,
+  "recordedAt" timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY ("orderId","claimId")
+);
+REVOKE ALL ON public."RefundInspectionConflict" FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+ALTER TABLE public."RefundInspectionConflict" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."RefundInspectionConflict" FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION public.grainline_refund_inspection_conflict(p_claim text,p_scope text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $hold$
+DECLARE
+  target text;
+BEGIN
+  IF session_user <> 'grainline_app_runtime' OR p_claim IS NULL OR p_scope IS NULL THEN
+    RETURN false;
+  END IF;
+  SELECT o.id INTO STRICT target FROM public."Order" o
+  WHERE o."sellerRefundId" IN ('pending','ambiguous_refund_pending_reconciliation')
+    AND ((o."refundClaimId"=p_claim AND o."refundClaimIdempotencyScope"=p_scope)
+      OR (o."caseResolutionClaimId"=p_claim AND EXISTS (
+        SELECT FROM public."CaseResolutionClaim" c
+        WHERE c.id=p_claim AND c."orderId"=o.id AND c."idempotencyScope"=p_scope
+          AND c.status IN ('PROVIDER_PENDING','RECONCILIATION_REQUIRED','PROVIDER_RECORDED')
+      )))
+  FOR UPDATE OF o;
+  INSERT INTO public."RefundInspectionConflict" ("orderId","claimId") VALUES (target,p_claim)
+    ON CONFLICT DO NOTHING;
+  IF FOUND THEN
+    UPDATE public."Order" SET "reviewNeeded"=true,
+      "reviewNote"=public.grainline_refund_warning("reviewNote",
+        'Conflicting refund history. Verify the original payment before taking action.')
+    WHERE id=target;
+  END IF;
+  RETURN true;
+EXCEPTION WHEN no_data_found THEN
+  RETURN false;
+END
+$hold$;
+REVOKE ALL ON FUNCTION public.grainline_refund_inspection_conflict(text,text)
+  FROM PUBLIC, grainline_staff_read_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_refund_inspection_conflict(text,text)
+  TO grainline_app_runtime;
+
 -- Owner-only. A contradictory success snapshot or one for another refund
 -- cannot cancel an exception. Do not promote any payment based on arrival order.
 CREATE FUNCTION public.grainline_refund_needs_review(p_order text)
 RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog AS $check$
-  SELECT EXISTS (SELECT FROM public."RefundObservation" r
+  SELECT EXISTS (SELECT FROM public."RefundInspectionConflict" WHERE "orderId"=p_order)
+    OR EXISTS (SELECT FROM public."RefundObservation" r
     WHERE r."orderId"=p_order AND (r.status IN ('failed','canceled','requires_action')
       OR NOT EXISTS (SELECT FROM public."OrderPaymentEvent" e
         WHERE e."orderId"=p_order AND e."eventType"='REFUND'
@@ -470,6 +518,7 @@ BEGIN
   RETURN (
     SELECT CASE
       WHEN o."paymentOpenDisputeBlocked" THEN 'dispute'
+      WHEN EXISTS (SELECT FROM public."RefundInspectionConflict" WHERE "orderId"=o.id) THEN 'conflict'
       WHEN o."refundClaimId" IS NOT NULL OR o."caseResolutionClaimId" IS NOT NULL
         OR (o."blockedCheckoutRefundRequiredAt" IS NOT NULL AND o."blockedCheckoutRefundRecordedAt" IS NULL)
         THEN 'claim'

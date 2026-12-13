@@ -114,6 +114,7 @@ export async function inspectOrderRefundProviderEffect(
   claim: OrderRefundClaim,
   options: {
     client?: RefundProviderClient;
+    conflictClient?: RefundClockClient;
     now?: Date;
     providerAuthorizedAtSeconds: number;
   },
@@ -124,6 +125,7 @@ export async function inspectOrderRefundProviderEffect(
   ) {
     throw new TypeError("Order refund provider inspection requires the database provider clock");
   }
+  const { conflictClient } = options;
   const client = options.client ?? (await import("@/lib/stripe")).stripe.refunds;
   const inspectedAtSeconds = Math.floor(
     (options.now ?? new Date()).getTime() / 1000,
@@ -134,6 +136,9 @@ export async function inspectOrderRefundProviderEffect(
     options.providerAuthorizedAtSeconds,
     metadata => metadataMatchesClaim(metadata, claim),
     OrderRefundProviderReconciliationRequiredError,
+    false,
+    conflictClient ? async () => conflictClient
+      : options.client ? undefined : async () => (await import("@/lib/db")).prisma,
   );
   const digest = providerEvidenceSha256({ claim, inspectedAtSeconds, ...scan });
   const retrieved = scan.retrievedMatch;
@@ -146,11 +151,6 @@ export async function inspectOrderRefundProviderEffect(
     };
   }
   if (retrieved.status === "failed" || retrieved.status === "canceled") {
-    if (retrieved.transfer_reversal || retrieved.source_transfer_reversal) {
-      throw new OrderRefundProviderReconciliationRequiredError(
-        "Stripe terminal refund retains transfer-reversal evidence; manual accounting reconciliation is required",
-      );
-    }
     return {
       disposition: "TERMINAL_NO_EFFECT",
       inspectedAtSeconds,
@@ -228,6 +228,7 @@ export async function resolveOrderRefundProviderOutcome(
     const authorizedAt = await activeClaimProviderAuthorizedAt(claim, false, options.clockClient);
     const inspection = await inspectOrderRefundProviderEffect(claim, {
       providerAuthorizedAtSeconds: Math.floor(authorizedAt.getTime() / 1000),
+      conflictClient: options.clockClient,
     });
     if (inspection.disposition === "USABLE_REFUND") {
       return inspection.providerResult!;
