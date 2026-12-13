@@ -21,14 +21,14 @@ function fixture(t, options = {}) {
     clearTimeout: (id) => timers.delete(id),
   };
   const cleanups = [];
-  const { useOutsidePress } = loadWithStubs("src/hooks/useOutsidePress.ts", {
+  const { useOutsidePress: mount } = loadWithStubs("src/hooks/useOutsidePress.ts", {
     react: { useRef: (current) => ({ current }), useEffect: (run) => { const stop = run(); if (stop) cleanups.push(stop); } },
   });
   const card = new FakeNode();
   const trigger = new FakeNode();
   const page = new FakeNode();
   let closes = 0;
-  useOutsidePress({
+  mount({
     active: true,
     inside: [{ current: card }, { current: trigger }],
     onOutsidePress: () => { closes += 1; },
