@@ -67,6 +67,34 @@ const setupLabels = {
 type WeeklyData = Awaited<ReturnType<typeof readShopCohorts>>;
 type Week = Extract<WeeklyData, { state: "available" }>["rows"][number];
 
+function LaterSales({ rows }: { rows: Week[] }) {
+  const results = rows.flatMap(({ week_start, shops_started, paid_in_30_days, first_paid_days_30_to_60: later }) => {
+    if (later === null || shops_started === null || paid_in_30_days === null) return [];
+    const waiting = shops_started - paid_in_30_days;
+    return (
+      <div key={week_start} className="flex flex-wrap justify-between gap-2 py-3">
+        <dt>Week of {date.format(Date.parse(week_start))}</dt>
+        <dd className="font-semibold tabular-nums">
+          {`${number.format(later)} of ${number.format(waiting)} (${percent.format(later / waiting)})`}
+        </dd>
+      </div>
+    );
+  });
+  return (
+    <>
+      <h3 className="mt-6 text-lg font-semibold">First sales after 30 days</h3>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        Of the shops without a sale in their first 30 days, how many made their first sale
+        in the next 30 days? We wait 60 days after the start week ends. At least 10 shops must
+        have made a first sale in each period, and at least 10 must still have no sale at 60 days.
+      </p>
+      {results.length ? (
+        <dl className="mt-3 divide-y divide-neutral-200 rounded-2xl bg-white px-4 text-sm">{results}</dl>
+      ) : <p className="mt-3 text-sm">No start weeks meet the time and group requirements yet.</p>}
+    </>
+  );
+}
+
 function NewShops({ data }: { data: WeeklyData }) {
   if (data.state === "disabled") return null;
   return (
@@ -77,8 +105,8 @@ function NewShops({ data }: { data: WeeklyData }) {
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
             Each week starts Monday at midnight UTC. Starts count shop profiles still on file,
             including incomplete setups. We count each shop once, at its first recorded payment
-            with a nonblank payment reference within 30 days of profile creation. A later
-            refund does not change that date.
+            with a nonblank payment reference. We measure time from profile creation.
+            A later refund does not change the first payment date.
           </p>
           <table className="my-4 w-full text-left text-sm tabular-nums">
             <caption className="sr-only">Shop starts and payment outcomes for the last 12 complete weeks</caption>
@@ -114,6 +142,7 @@ function NewShops({ data }: { data: WeeklyData }) {
             We show timing only when at least 10 shops recorded their first sale in the
             first 7 days and at least 10 more did so in the rest of the 30 days.
           </p>
+          <LaterSales rows={data.rows} />
           <h3 className="mt-6 text-lg font-semibold">Current setup by start week</h3>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
             This shows where shops stand today. Each shop counts once, under the first issue found

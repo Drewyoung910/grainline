@@ -66,7 +66,7 @@ try {
       SELECT 'mx_'||w||'_'||i AS k, w, i,
         date_trunc('week',now() AT TIME ZONE 'UTC') - w*interval '7 days' + interval '4 hours' AS started,
         paid
-      FROM (VALUES (1,22,11),(6,20,10),(7,19,10),(8,21,9),(9,9,3),(11,30,20),(12,23,12),(13,25,12))
+      FROM (VALUES (1,22,11),(6,30,10),(7,19,10),(8,21,9),(9,9,3),(11,30,20),(12,32,12),(13,25,12))
           v(w,size,paid) CROSS JOIN LATERAL generate_series(1,size) i;
     INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
       SELECT k,k,k||'@example.test','Maker','USER',false,started,started FROM sample;
@@ -85,6 +85,7 @@ try {
                WHEN i <= 10 THEN interval '7 days' - interval '1 millisecond'
                ELSE interval '7 days' END
           WHEN i <= paid THEN started + (attempt-1) * interval '1 day'
+          WHEN w=6 AND i <= paid + 10 THEN started + interval '30 days'
           WHEN i = paid + 1 THEN started + interval '30 days' END,
         'cs_'||k||'_'||attempt,'usd',1200,1000,200,0,'SHIPPING','PENDING'
         FROM sample CROSS JOIN generate_series(1,2) attempt
@@ -108,11 +109,11 @@ try {
     return [mature, shops_started, paid_in_30_days];
   };
   assert.deepEqual(at(1), [false,22,null]);
-  assert.deepEqual(at(6), [true,20,10]);
+  assert.deepEqual(at(6), [true,30,10]);
   assert.deepEqual(at(7), [true,19,null]);
   assert.deepEqual(at(8), [true,21,null]);
   assert.deepEqual(at(9), [true,null,null]);
-  assert.deepEqual(at(12), [true,23,12]);
+  assert.deepEqual(at(12), [true,32,12]);
   assert.ok(rows.every((row) => row.setup_now === null), "A single setup group stays private");
   // One repeat buyer across many sellers must not disclose a delivery cell.
   assert.ok(rows.every((row) => row.shipping_bands === null && row.reservation_outcomes === null));
@@ -145,6 +146,51 @@ try {
     await owner.query(`UPDATE public."Order" SET "paidAt"="createdAt"+$1::interval WHERE id=$2`, [original,id]);
     assert.equal((await checkWeek(11)).paid_in_7_days, 10);
   }
+  // Week 6 has enough in all three groups but follow-up is incomplete.
+  // Week 12 below has 12 early payers, 10 first sales in the next 30 days
+  // and 10 still without a sale.
+  // Duplicate orders must not count twice. A payment at exactly 60 days is too late.
+  assert.ok(rows.every(row => row.first_paid_days_30_to_60 === null));
+  await owner.query(`UPDATE public."Order" o SET "paidAt"=s.started + CASE
+    WHEN i=12 THEN interval '41 days'
+    WHEN i=13 THEN interval '30 days'
+    WHEN i=22 THEN interval '60 days' - interval '1 millisecond'
+    WHEN i=23 THEN interval '60 days'
+    ELSE interval '38 days' END
+    FROM sample s WHERE s.k=o."sellerProfileId" AND w=12 AND i BETWEEN 12 AND 23
+      AND (i<>12 OR o.id='mx_12_12_2')`);
+  const secondMonth = async () => {
+    const row = await checkWeek(12);
+    assert.equal(row.paid_in_30_days, 12);
+    return row.first_paid_days_30_to_60;
+  };
+  assert.equal(await secondMonth(), 10);
+  // Keep session keys unique while containing only whitespace.
+  await owner.query(`UPDATE public."Order" SET "stripeSessionId"=repeat(' ', length(id)+right(id,1)::int)
+    WHERE "sellerProfileId"='mx_12_22'`);
+  assert.equal(await secondMonth(), null);
+  await owner.query(`UPDATE public."Order" SET "stripeSessionId"='cs_'||id WHERE "sellerProfileId"='mx_12_22'`);
+  assert.equal(await secondMonth(), 10);
+  for (const [shop, offset, original] of [[22, "60 days", "60 days -1 millisecond"], [23, "35 days", "60 days"]]) {
+    const update = delay => owner.query(`UPDATE public."Order" SET "paidAt"="createdAt"+$1::interval
+      WHERE "sellerProfileId"=$2`, [delay, "mx_12_" + shop]);
+    await update(offset);
+    assert.equal(await secondMonth(), null);
+    await update(original);
+    assert.equal(await secondMonth(), 10);
+  }
+  // Nine early payers, ten later and thirteen waiting. Preserve the
+  // first-month suppression even though the other two cells are large.
+  // Commit the fixture before reading it through the distinct staff login.
+  const shiftEarly = delay => owner.query(`UPDATE public."Order"
+    SET "paidAt"="createdAt"+(right(id,1)::int-1+$1::int)*interval '1 day'
+    WHERE "sellerProfileId" IN ('mx_12_1','mx_12_2','mx_12_3')`, [delay]);
+  await shiftEarly(60);
+  const smallEarly = await checkWeek(12);
+  assert.equal(smallEarly.paid_in_30_days, null);
+  assert.equal(smallEarly.first_paid_days_30_to_60, null);
+  await shiftEarly(0);
+  assert.equal(await secondMonth(), 10);
   // A second, mature week with no orders. Keep it independent of the sale sample.
   await owner.query(`
     BEGIN;
@@ -452,6 +498,7 @@ try {
       assert.equal(scaled.rows[9].paid_in_30_days, 250);
       assert.equal(scaled.rows[9].paid_in_7_days, null);
       assert.equal(scaled.rows[10].paid_in_7_days, 260);
+      assert.equal(scaled.rows[11].first_paid_days_30_to_60, 10);
       assert.deepEqual(scaled.rows[9].early_buyers, { paid: 250, again: 125 });
       assert.equal(scaled.rows[0].reservation_outcomes.released, 3000);
       assert.equal(scaled.rows[1].reservation_outcomes.released, 3009);

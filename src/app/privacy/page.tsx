@@ -293,8 +293,8 @@ export default function PrivacyPage() {
             <li>
               <strong>Marketplace reporting.</strong> Our administrators can review totals
               from account, shop, listing, checkout and order records to understand how shops
-              get started, how many record a first sale, how soon that happens and what
-              buyers pay for shipping. We check payment and delivery setup, item
+              get started, how many record their first sale in the first 30 days or
+              the following 30 days, and what buyers pay for shipping. We check payment and delivery setup, item
               availability and whether a reservation
               led to a recorded order. We also compare signup and payment dates for the
               same account to count how often new buyers pay again. We use account and

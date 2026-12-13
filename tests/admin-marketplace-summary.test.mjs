@@ -29,6 +29,7 @@ function fixture(t) {
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
       paid_in_7_days: null,
+      first_paid_days_30_to_60: null,
     };
   });
   const calls = [];
@@ -317,4 +318,30 @@ test("first-week payment counts require mature groups on both sides of each cuto
   assert.doesNotMatch((await render({ read })).html, /11 within 7 days|10 later/);
   delete row.paid_in_7_days;
   assert.deepEqual(await read("admin"), { state: "unavailable" });
+});
+
+test("a second-month first payment rate needs both mature non-overlapping outcomes", async (t) => {
+  const { rows, read, clock } = fixture(t);
+  const data = { shops_started: 45, paid_in_30_days: 20, paid_in_7_days: 10, first_paid_days_30_to_60: 10 };
+  const row = rows[8];
+  Object.assign(row, data);
+  const boundary = Date.parse(row.week_start) + 67 * day;
+  clock.mock.mockImplementation(() => boundary - 1);
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  clock.mock.mockImplementation(() => boundary);
+  const { html } = await render({ read });
+  assert.match(html, /10 of 25 .*40%/);
+  assert.match(html, /in the next 30 days/);
+  assert.match(html, /10 within 7 days/);
+  for (const change of [
+    ...[0, 9, 10.5, 16, 25, "10", undefined].map(value => ({ first_paid_days_30_to_60: value })),
+    { paid_in_30_days: null, paid_in_7_days: null }, { shops_started: 39 },
+  ]) {
+    Object.assign(row, data, change);
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  Object.assign(row, data, { first_paid_days_30_to_60: null });
+  const hidden = await render({ read });
+  assert.doesNotMatch(hidden.html, /10 of 25/);
+  assert.ok(hidden.html.includes("20 (44.4%)"));
 });

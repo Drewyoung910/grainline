@@ -7,7 +7,7 @@ SET LOCAL statement_timeout = '5s';
 CREATE FUNCTION public.grainline_staff_marketplace_summary(p_actor_id text)
 RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, mature boolean,
                setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb, early_buyers jsonb,
-               paid_in_7_days integer)
+               paid_in_7_days integer, first_paid_days_30_to_60 integer)
 LANGUAGE plpgsql STABLE PARALLEL UNSAFE SECURITY DEFINER
 SET search_path = pg_catalog
 -- The cost of compilation can dominate the fixed, occasional staff read.
@@ -106,18 +106,21 @@ BEGIN
     -- Bound the order read once for all cohorts. One shop with several
     -- qualifying orders must contribute just one start and one outcome.
     SELECT r.shop_id,
-           pg_catalog.bool_or(sale."paidAt" < r.created + interval '7 days') AS first_week
+           pg_catalog.min(sale."paidAt") AS first_paid
     FROM recent r
     JOIN public."Order" sale ON sale."sellerProfileId" = r.shop_id
     WHERE r.started + interval '37 days' <= cutoff
       AND sale."paidAt" >= this_monday - interval '84 days' AND sale."paidAt" < cutoff
-      AND sale."paidAt" >= r.created AND sale."paidAt" < r.created + interval '30 days'
+      AND sale."paidAt" >= r.created AND sale."paidAt" < r.created +
+        CASE WHEN r.started + interval '67 days' <= cutoff THEN interval '60 days' ELSE interval '30 days' END
       AND (sale."stripeSessionId" ~ '[^[:space:]]' OR sale."stripePaymentIntentId" ~ '[^[:space:]]'
            OR sale."stripeChargeId" ~ '[^[:space:]]')
     GROUP BY r.shop_id
   ), groups AS (
-    SELECT r.started, r.setup, pg_catalog.count(*) AS n, pg_catalog.count(p.shop_id) AS paid,
-           pg_catalog.count(*) FILTER (WHERE p.first_week) AS early
+    SELECT r.started, r.setup, pg_catalog.count(*) AS n,
+           pg_catalog.count(*) FILTER (WHERE p.first_paid < r.created + interval '30 days') AS paid,
+           pg_catalog.count(*) FILTER (WHERE p.first_paid < r.created + interval '7 days') AS early,
+           pg_catalog.count(*) FILTER (WHERE p.first_paid >= r.created + interval '30 days') AS later
     FROM recent r LEFT JOIN paid_shops p ON p.shop_id = r.shop_id
     GROUP BY r.started, r.setup
   ), ranked AS (
@@ -126,6 +129,7 @@ BEGIN
       FROM groups
   ), cohorts AS (
     SELECT started, pg_catalog.sum(n) AS starts, pg_catalog.sum(paid) AS paid, pg_catalog.sum(early) AS early,
+           pg_catalog.sum(later) AS later,
            -- Never expose a small residual by subtracting the visible cells
            -- from the weekly total. Also hide a single homogeneous group.
            pg_catalog.jsonb_object_agg(setup, n) FILTER (
@@ -240,7 +244,12 @@ BEGIN
          -- the split when all three outcomes clear the same shop threshold.
          CASE WHEN w.start_at + interval '37 days' <= cutoff
                    AND c.early >= 10 AND c.paid - c.early >= 10 AND c.starts - c.paid >= 10
-              THEN c.early::integer END
+              THEN c.early::integer END,
+         -- Only split an already reportable 30-day complement. Withhold
+         -- both the additional successes and the residual if either is small.
+         CASE WHEN w.start_at + interval '67 days' <= cutoff
+                   AND c.paid >= 10 AND c.later >= 10 AND c.starts - c.paid - c.later >= 10
+              THEN c.later::integer END
     FROM weeks AS w
     LEFT JOIN cohorts AS c ON c.started = w.start_at
     LEFT JOIN checkout AS ch ON ch.started = w.start_at
