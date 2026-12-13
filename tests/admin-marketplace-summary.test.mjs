@@ -31,6 +31,7 @@ function fixture(t) {
       commission_interest: null,
       delivery_cases: null,
       shop_opens: null,
+      shop_sales: null,
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
       paid_in_7_days: null,
@@ -178,6 +179,7 @@ test("report navigation reaches exactly the rendered sections without loading ca
       assert.equal(links.includes("quote-health"), quote !== "disabled");
       assert.equal(links.includes("shops"), state !== "disabled");
       assert.equal(links.includes("early-buyers"), state === "available");
+      assert.equal(links.includes("shop-sales"), state === "available");
       assert.ok(links.includes("coverage-title"));
       for (const id of links) {
         assert.equal(html.split(`id="${id}"`).length, 2);
@@ -378,6 +380,58 @@ test("show only disclosed setup groups and keep the week and current state disti
   const shops = suppressed.html.split('aria-labelledby="shops"')[1].split("</section>")[0];
   assert.doesNotMatch(shops, /Shipping configured|Pickup only|<details/);
   assert.match(suppressed.html, /Withheld/);
+});
+
+test("shop sales advance once per four completed UTC weeks", async t => {
+  const { rows, read, clock } = fixture(t);
+  for (let offset = 0; offset <= 4; offset++) {
+    const monday = Date.UTC(2026, 10, 23) + offset * 7 * day;
+    clock.mock.mockImplementation(() => monday + 2 * day);
+    for (const [index, row] of rows.entries()) {
+      row.week_start = new Date(monday - (index + 1) * 7 * day).toISOString().slice(0, 10);
+      row.shop_sales = null;
+    }
+    const snapshot = { continued: { sold: 12, quiet: 13 } };
+    rows[offset % 4].shop_sales = snapshot;
+    assert.equal((await read("admin")).state, "available");
+    rows[offset % 4].shop_sales = null;
+    rows[(offset + 1) % 4].shop_sales = snapshot;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+});
+
+test("shop sales use three fixed four-week periods with independent disclosure checks", async t => {
+  const { read, rows, calls } = fixture(t);
+  const results = { continued: { sold: 15, quiet: 10 }, returned: { sold: 10, quiet: 30 } };
+  const section = async () => (await render({ read })).html.split('<section aria-labelledby="shop-sales">')[1]?.split("</section>")[0];
+  assert.match(await section(), /No groups meet/);
+  assert.match(calls[3][0], /shop_sales/);
+  // Dec 7 is two weeks after the last fixed block ended on Nov 23 UTC.
+  const last = rows[2];
+  last.shop_sales = results;
+  const visible = await section();
+  assert.match(visible, /15 of 25 \(60%\)/);
+  assert.match(visible, /10 of 40 \(25%\)/);
+  assert.match(visible, /Oct 26/);
+  assert.match(visible, /Nov 22/);
+  assert.doesNotMatch(visible, /Nov 23|shop_sales|sellerId/);
+  last.shop_sales = { returned: results.returned };
+  assert.doesNotMatch(await section(), /15 of 25/);
+  assert.match(await section(), /Withheld/);
+  for (const bad of [undefined, {}, [], 42, { unknown: results.returned }, { returned: null },
+    { ...results, buyer: "private" }, { continued: { sold: 10, quiet: 9 } },
+    { returned: { sold: 9, quiet: 10 } }, { continued: { sold: "10", quiet: 10 } },
+    { returned: { sold: 10, quiet: 10, id: "private" } },
+    { continued: { sold: 10, quiet: Number.MAX_SAFE_INTEGER } }]) {
+    last.shop_sales = bad;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  last.shop_sales = null;
+  for (const i of [0, 1, 3, 6]) {
+    rows[i].shop_sales = results;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+    rows[i].shop_sales = null;
+  }
 });
 
 test("new shop opens use complete days and protect each published difference", async t => {

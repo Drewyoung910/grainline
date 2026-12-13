@@ -49,6 +49,11 @@ try {
   await owner.query(readFileSync("docs/rls-drafts/admin-marketplace-summary.sql", "utf8"));
   await staff.connect();
   await app.connect();
+  process.env.ADMIN_MARKETPLACE_COHORT_ENABLED = "true";
+  const { readShopCohorts } = loadWithStubs("src/lib/adminMarketplaceSummary.ts", {
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => client },
+  });
+
   for (const [conn, role, allowed] of [[app, appUrl.username, false], [staff, staffUrl.username, true]]) {
     const [row] = (await conn.query(`SELECT session_user, has_function_privilege($1,'EXECUTE') AS permitted,
       has_table_privilege('public."SellerProfile"', 'SELECT') AS direct`,
@@ -58,6 +63,78 @@ try {
     for (const table of ["CommissionRequest", "CommissionInterest"]) {
       await assert.rejects(conn.query(`SELECT id FROM public."${table}" LIMIT 0`), { code: "42501" });
     }
+  }
+  {
+    // Exercise the fixed periods before unrelated order fixtures can enter
+    // either denominator. Makers and buyers predate the registration windows.
+    await owner.query(`
+      BEGIN;
+      CREATE TEMP TABLE periods AS
+        SELECT date_bin(interval '28 days', now() AT TIME ZONE 'UTC', timestamp '1970-01-05') AS finish;
+      INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+        SELECT k,k,k||'@example.test','Proof',CASE WHEN i=0 THEN 'ADMIN'::public."Role" ELSE 'USER' END,
+          false,now() - interval '180 days',now()
+        FROM generate_series(0,82) i CROSS JOIN LATERAL (SELECT 'period_'||i AS k) label;
+      INSERT INTO public."SellerProfile" (id,"userId","ownerAccountActive","displayName",
+        "displayNameNormalized","createdAt","updatedAt","chargesEnabled","stripeAccountSupported","vacationMode")
+        SELECT id,id,true,id,id,"createdAt",now(),true,true,false FROM public."User" WHERE id LIKE 'period!_%' ESCAPE '!';
+      INSERT INTO public."Listing" (id,"sellerId",title,description,"priceCents",currency,status,
+        "listingType","stockQuantity","isPrivate","createdAt","updatedAt")
+        SELECT id,id,'Proof','Sample',1000,'usd','DRAFT','IN_STOCK',5,false,"createdAt",now()
+        FROM public."SellerProfile";
+      INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt","stripeSessionId",
+        currency,"chargedTotalCents","itemsSubtotalCents","shippingAmountCents","taxAmountCents",
+        "fulfillmentMethod","fulfillmentStatus")
+        SELECT k,'period_'||(i+41),'period_'||i,paid,paid,'cs_'||k,'usd',1200,1000,200,0,'SHIPPING','PENDING'
+        FROM periods CROSS JOIN generate_series(1,41) i CROSS JOIN generate_series(0,4) n
+        CROSS JOIN LATERAL (SELECT 'period_'||i||'_'||n AS k,finish +
+          CASE WHEN n=0 AND i<=20 THEN interval '-56 days'
+               WHEN n=0 AND i<=40 THEN interval '-84 days'
+               WHEN n=0 THEN interval '-84 days' - interval '1 millisecond'
+               WHEN n=1 THEN interval '-28 days'
+               WHEN n=2 THEN interval '-1 millisecond'
+               WHEN n=3 THEN interval '0'
+               ELSE interval '-70 days' END AS paid) d
+        WHERE n IN (0,3) OR (n=4 AND i<=20) OR (n IN (1,2) AND (i<=10 OR i BETWEEN 21 AND 30 OR i=41));
+      INSERT INTO public."OrderItem" (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
+        SELECT id,id,"sellerProfileId","sellerProfileId",1,1000,"createdAt" FROM public."Order";
+      COMMIT;
+    `);
+    const end = (await owner.query("SELECT to_char(finish - interval '7 days','YYYY-MM-DD') AS week FROM periods")).rows[0].week;
+    const latestSales = async () => {
+      const weeks = (await staff.query(sql, ["period_0"])).rows;
+      assert.ok(weeks.every(w => w.week_start === end || w.shop_sales === null));
+      return weeks.find(w => w.week_start === end).shop_sales;
+    };
+    const pair = { sold: 10, quiet: 10 };
+    const complete = { continued: pair, returned: pair };
+    assert.deepEqual(await latestSales(), complete);
+    const observedSales = await readShopCohorts("period_0");
+    assert.equal(observedSales.state, "available");
+    assert.deepEqual(observedSales.rows.filter(w => w.shop_sales).map(w => w.shop_sales), [complete]);
+    assert.ok(!JSON.stringify(observedSales).includes("period_"));
+    const periodChange = async (change, undo, expected) => {
+      await owner.query(change);
+      assert.deepEqual(await latestSales(), expected);
+      await owner.query(undo);
+      assert.deepEqual(await latestSales(), complete);
+    };
+    await periodChange(`UPDATE public."Order" SET "buyerId"='period_43' WHERE id IN ('period_1_1','period_1_2')`,
+      `UPDATE public."Order" SET "buyerId"='period_42' WHERE id IN ('period_1_1','period_1_2')`, { returned: pair });
+    await periodChange(`UPDATE public."Order" SET "buyerId"='period_42' WHERE id='period_2_0'`,
+      `UPDATE public."Order" SET "buyerId"='period_43' WHERE id='period_2_0'`, { returned: pair });
+    await periodChange(`UPDATE public."Order" SET "buyerDataPurgedAt"=now() WHERE id='period_40_0'`,
+      `UPDATE public."Order" SET "buyerDataPurgedAt"=NULL WHERE id='period_40_0'`, { continued: pair });
+    await periodChange(`UPDATE public."User" SET "deletedAt"=now() WHERE id IN ('period_1','period_62')`,
+      `UPDATE public."User" SET "deletedAt"=NULL WHERE id IN ('period_1','period_62')`, null);
+    await periodChange(`UPDATE public."Order" SET "chargedTotalCents"=NULL WHERE id IN ('period_21_1','period_21_2')`,
+      `UPDATE public."Order" SET "chargedTotalCents"=1200 WHERE id IN ('period_21_1','period_21_2')`, { continued: pair });
+    // Two sales at shop 10: losing just one order still counts the shop once.
+    await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now() WHERE id='period_10_1'`);
+    assert.deepEqual(await latestSales(), complete);
+    await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now() WHERE id LIKE 'period!_%' ESCAPE '!'`);
+    assert.equal(await latestSales(), null);
+    console.log("Shop sale periods, repeated orders, independent buyers and withheld outcomes passed");
   }
   await owner.query(`
     BEGIN;
@@ -556,10 +633,6 @@ try {
   await owner.query(`UPDATE public."User" SET "deletedAt"=NULL WHERE id='repeat_11'`);
   assert.deepEqual(await repeat(), { paid: 20, again: 10 });
 
-  process.env.ADMIN_MARKETPLACE_COHORT_ENABLED = "true";
-  const { readShopCohorts } = loadWithStubs("src/lib/adminMarketplaceSummary.ts", {
-    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => client },
-  });
   assert.deepEqual(await readShopCohorts("mx_admin"), { state: "available", rows: (await staff.query(sql, ["mx_admin"])).rows });
   assert.deepEqual(await readShopCohorts("mx_buyer"), { state: "unavailable" });
   // Deadlines group by the promised processing week, independent of the

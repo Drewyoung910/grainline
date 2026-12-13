@@ -34,6 +34,7 @@ Open `Admin → Metrics` as an active administrator with a current session PIN. 
 | [Category coverage](#category-coverage) | Compare public listings with visible open commission requests. | Load on demand. Listings may be sold out and requests may already have replies. |
 | [Refund work in progress](#refund-work-in-progress) | Which paid orders still have an active refund step, including orders outside staff review? | Disabled staff-only snapshot. A closed claim does not establish settlement. |
 | [Hourly operations](#hourly-operations-check) and [scheduled emails](#scheduled-email-batches) | Spot a missed check or recurring delays. | Job summaries describe attempts. They cannot confirm inbox delivery. |
+| [Shops selling again](#shops-selling-again) | Do shops keep selling or return after a quiet four weeks? | Disabled staff draft. No login or visitor history. |
 | Early repeat payments | Among buyers paying within 30 days of signup, how many have another payment at least 24 hours later and before 30 days elapse after the first? | Only mature weeks, with ten different first shops on both sides. A time interval cannot establish separate visits. |
 
 The [draft function](rls-drafts/admin-marketplace-summary.sql) counts shop profiles still present, including incomplete setups and any internal or demo shops. One profile per owner is enforced by the existing unique key. It uses the previous 12 complete UTC weeks, starting Monday. The initial 30-day result requires a recorded paid order with a provider reference from profile creation until just before 30 days later. Count the shop once even after multiple sales. Later refunds still count toward first payment. Profiles removed after the fact and late or corrected orders may change past weeks. This cannot establish payment sessions with missing orders, verified new customers, or when a profile became purchasable.
@@ -162,6 +163,17 @@ Use the Monday UTC week of the stored processing deadline. This keeps overdue or
 
 If deadlines slip, compare shipping and pickup trends and check whether lead times and fulfillment tools fit the work. Use restricted operations for individual issues. Do not infer carrier delivery or seller payouts from these percentages.
 
+#### Shops selling again
+
+Compare the last three completed 28-day periods, starting on Mondays at midnight UTC, anchored on January 5, 1970. Read the result on the last week of the newest completed period. The comparison advances once every four weeks. The shipping breakdown keeps its own 12-week window.
+
+- **Continued sales.** Of shops with a qualifying sale in the middle period, what share sold again in the latest period?
+- **Sales after a gap.** Of shops with a sale in the oldest period and none in the middle, what share sold in the latest period? First-time sellers in the latest period enter neither denominator.
+
+Count each shop once per comparison using retained USD orders that meet the paid shipping or pickup checks above, including refunded orders. Exclude self-purchases, staff and deleted participants. Do not condition the sample on current shop readiness. For each comparison, both outcomes need at least ten shops and ten different baseline buyers each. Shops selling again also need ten different buyers in the latest period. Withhold the whole comparison if any check fails. Return counts only. Late orders, scrubbing or changed account records can revise a result.
+
+Compare with first sales, supply, delivery coverage and seasonality before changing how buyers find makers. No qualifying sale does not mean a maker left. This report cannot identify shops to contact or measure logins, payout or net revenue.
+
 #### Early repeat payments
 
 For marketplace planning, compare early repeat payments across weeks of account creation. A drop can justify investigating order quality or stock availability. No customer list, score or individual follow-up is produced.
@@ -201,6 +213,7 @@ Start with existing authorized totals. Keep unavailable cells blank with a reaso
 | Are they activated quickly? | Reached first purchasable state within 7 and 30 days / shops old enough to observe the entire window. Median and 90th percentile time among those reaching it, with the unreached share. | Prospective. Record first success once, with a definition version. Daily snapshots alone establish a first observed day, not an exact time. Count abandonment only after a specified idle period. |
 | Who gets a first sale? | First qualifying paid order by 30/60/90 days from opening / eligible shops with full follow-up. Also report first non-refunded completed order. | The disabled draft measures first payments over 7, 30 and 60 days from profile creation. Opening time, 90 days and first non-refunded completion remain separate work. Report delay due to moderation separately from time waiting for a buyer. |
 | Are new shops getting a chance? | Share of eligible shops with no counted view, no inquiry or no order in 7/30 days. Compare share of eligible listings with share of exposure and order value. | The disabled [new shop measure](#listing-opens-at-new-shops) starts at profile creation. Exposure after a shop first becomes eligible still needs historical readiness. Avoid publishing competitor totals in thin markets. |
+| Do makers keep selling? | [Continued sales and sales after a gap](#shops-selling-again) across fixed periods. | Disabled. Compare paid activity only, without monitoring maker visits. |
 | Do buyers return? | Share of first-time paid buyers with a second distinct purchase occasion within 30/90/180 days. Use only mature cohorts. Also track time to a second purchase from another shop. | The disabled early repeat measure uses elapsed time as a proxy. True purchase occasions and longer follow-up remain unmeasured. One multi-maker checkout represents a purchase occasion with multiple seller orders. If a reliable group cannot be linked, report seller orders instead. Never join by email, IP, name, address or reused email history. |
 | What demand is unmet? | First-page searches in a fixed product taxonomy with zero, one-to-three or four-plus usable results / measured first-page searches. Count no-stock, unavailable delivery, out-of-area and overly tight filters separately. | The disabled [first-page report](#first-page-search-results) measures catalog matches and filter presence. Product categories, purchasability and explanations for zero results remain separate questions. Never infer product demand from the count alone. |
 | Is the map helping? | Compare [public shop coverage](#map-coverage). Separately assess near-me attempts, empty results, permission refused, technical failure and successful opens of a shop. | Visitor outcomes remain prospective. No pins, IP geolocation, home ZIP, route trails or raw search. Treat denied permission as a choice. Use region-level reporting or suppress it. |
@@ -222,7 +235,7 @@ The ten broad areas are useful. The earlier conversation also proposed an indivi
 visit duration, device and referral detail, identity and fraud signals, service integrations and
 a staff dashboard.
 
-Keep all 19 reporting questions across the ten business areas. Leave out individual browsing histories, trust scores, session recordings, email-open pixels and cross-device tracking. Defer the “How did you hear about us?” prompt. Use unknown when no reliable aggregate source exists. No shopper prompt is planned for this rollout.
+Keep all 20 reporting questions across the ten business areas. Leave out individual browsing histories, trust scores, session recordings, email-open pixels and cross-device tracking. Defer the “How did you hear about us?” prompt. Use unknown when no reliable aggregate source exists. No shopper prompt is planned for this rollout.
 
 | Proposal | Product decision for this candidate | How to evaluate it |
 |---|---|---|

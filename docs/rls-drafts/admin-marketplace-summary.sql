@@ -8,7 +8,8 @@ CREATE FUNCTION public.grainline_staff_marketplace_summary(p_actor_id text)
 RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, mature boolean,
                setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb, early_buyers jsonb,
                paid_in_7_days integer, first_paid_days_30_to_60 integer, accounts_created integer,
-               deadline_results jsonb, commission_interest jsonb, delivery_cases jsonb, shop_opens jsonb)
+               deadline_results jsonb, commission_interest jsonb, delivery_cases jsonb, shop_opens jsonb,
+               shop_sales jsonb)
 LANGUAGE plpgsql STABLE PARALLEL UNSAFE SECURITY DEFINER
 SET search_path = pg_catalog
 -- The cost of compilation can dominate the fixed, occasional staff read.
@@ -20,6 +21,8 @@ AS $summary$
 DECLARE
   cutoff timestamp := pg_catalog.statement_timestamp() AT TIME ZONE 'UTC';
   this_monday timestamp := pg_catalog.date_trunc('week', cutoff);
+  -- Fixed four-week periods starting Monday UTC. Never show a moving partial period.
+  sales_end timestamp := pg_catalog.date_bin(interval '28 days', cutoff, timestamp '1970-01-05');
 BEGIN
   IF SESSION_USER <> 'grainline_staff_read_runtime'
      OR p_actor_id IS NULL OR p_actor_id !~ '^[A-Za-z0-9._:-]{1,191}$'
@@ -188,7 +191,7 @@ BEGIN
     FROM public."CheckoutStockReservation" r
     LEFT JOIN public."Order" o ON o."stripeSessionId" = r."stripeSessionId"
     WHERE r."createdAt" >= this_monday - interval '14 days' AND r."createdAt" < this_monday
-  ), shipping AS (
+  ), shipping AS MATERIALIZED (
     -- Payment week is independent of reservation week. Use integer cents
     -- and widen before multiplication, including on legacy high-value rows.
     SELECT pg_catalog.date_trunc('week', o."paidAt") AS started,
@@ -202,7 +205,7 @@ BEGIN
              ELSE 'high'
            END AS bucket
     FROM public."Order" o
-    WHERE o."paidAt" >= this_monday - interval '84 days' AND o."paidAt" < this_monday
+    WHERE o."paidAt" >= sales_end - interval '84 days' AND o."paidAt" < this_monday
       AND o."buyerDataPurgedAt" IS NULL
       AND o."stripeSessionId" ~ '[^[:space:]]' AND pg_catalog.lower(o.currency) = 'usd'
       AND o."itemsSubtotalCents" > 0 AND o."shippingAmountCents" >= 0 AND o."taxAmountCents" >= 0
@@ -211,6 +214,39 @@ BEGIN
       AND COALESCE(o."giftWrappingPriceCents",0) >= 0
       AND o."chargedTotalCents" = o."itemsSubtotalCents"::bigint + o."shippingAmountCents"
             + o."taxAmountCents" + COALESCE(o."giftWrappingPriceCents",0)
+  ), sale_weeks AS MATERIALIZED (
+    -- Reuse the validated paid checkout amounts. Keep participants inside SQL.
+    SELECT DISTINCT p.started, p.shop, p.buyer
+    FROM shipping p
+    JOIN public."User" b ON b.id = p.buyer
+    JOIN public."SellerProfile" s ON s.id = p.shop
+    JOIN public."User" m ON m.id = s."userId"
+    WHERE p.bucket IS NOT NULL AND p.started < sales_end
+      AND p.buyer ~ '[^[:space:]]' AND p.shop ~ '[^[:space:]]'
+      AND b."deletedAt" IS NULL AND m."deletedAt" IS NULL
+      AND b.role = 'USER' AND m.role = 'USER' AND b.id <> m.id
+  ), selling_shops AS (
+    -- Only shops with a baseline sale qualify. A first sale in the latest
+    -- period is neither a continued sale nor a return after a gap.
+    SELECT shop, CASE WHEN pg_catalog.bool_or(started >= sales_end - interval '56 days'
+                    AND started < sales_end - interval '28 days') THEN 'continued' ELSE 'returned' END AS segment,
+           pg_catalog.bool_or(started >= sales_end - interval '28 days') AS sold
+    FROM sale_weeks GROUP BY shop
+    HAVING pg_catalog.min(started) < sales_end - interval '28 days'
+  ), shop_outcomes AS (
+    SELECT s.segment, s.sold, pg_catalog.count(DISTINCT s.shop) AS n
+    FROM selling_shops s JOIN sale_weeks p ON p.shop = s.shop
+    GROUP BY s.segment, s.sold
+    HAVING pg_catalog.count(DISTINCT s.shop) >= 10
+       AND pg_catalog.count(DISTINCT p.buyer) FILTER (WHERE
+             CASE WHEN s.segment = 'continued' THEN p.started >= sales_end - interval '56 days'
+                  AND p.started < sales_end - interval '28 days'
+                ELSE p.started < sales_end - interval '56 days' END) >= 10
+       AND (NOT s.sold OR pg_catalog.count(DISTINCT p.buyer)
+            FILTER (WHERE p.started >= sales_end - interval '28 days') >= 10)
+  ), shop_pairs AS (
+    SELECT segment, pg_catalog.jsonb_object_agg(CASE WHEN sold THEN 'sold' ELSE 'quiet' END, n) AS counts
+    FROM shop_outcomes GROUP BY segment HAVING pg_catalog.count(*) = 2
   ), deadlines AS (
     -- Group by deadline, not when a maker acted. A missed deadline with
     -- no action yet belongs in the denominator. A terminal status without
@@ -271,7 +307,7 @@ BEGIN
     FROM (
       SELECT 'reservation' AS series, * FROM reservations
       UNION ALL
-      SELECT 'delivery', * FROM shipping
+      SELECT 'delivery', * FROM shipping WHERE started >= this_monday - interval '84 days'
       UNION ALL
       SELECT method, started, buyer, shop, bucket FROM deadlines
       UNION ALL
@@ -399,7 +435,10 @@ BEGIN
               THEN c.later::integer END, reg.n::integer, ready.results, cw.counts, dc.counts,
          -- Preserve the first week when the difference would disclose a small group.
          CASE WHEN visible.days7 IS NOT NULL OR visible.days30 IS NOT NULL THEN
-           pg_catalog.jsonb_build_object('days7', visible.days7, 'days30', visible.days30) END
+           pg_catalog.jsonb_build_object('days7', visible.days7, 'days30', visible.days30) END,
+         -- Attach the snapshot to the last completed week in the sales period.
+         CASE WHEN w.start_at = sales_end - interval '7 days'
+              THEN (SELECT pg_catalog.jsonb_object_agg(segment, counts) FROM shop_pairs) END
     FROM weeks AS w
     LEFT JOIN paired_outcomes dc ON dc.started = w.start_at AND dc.series = 'cases'
     LEFT JOIN readiness ready ON ready.started = w.start_at

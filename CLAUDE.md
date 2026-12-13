@@ -2003,7 +2003,7 @@ Useful for order history display, dispute resolution, and archival even if the l
 
 ### `/admin/metrics`
 
-Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` off pending the [reporting gates](docs/deferred-launch-backlog.md#december-13-account-reporting). The administrator and PIN checks precede the restricted read. Weekly accounts count local records, which can lag signup. Preserve suppression across related totals and payment ratios. The SQL under `docs/rls-drafts` is a rehearsal, with no release authority.
+Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` off pending the [reporting gates](docs/deferred-launch-backlog.md#december-13-account-reporting). The administrator and PIN checks precede the restricted read. Weekly accounts count local records, which can lag signup. Preserve suppression across related totals and payment ratios. Compare [shops selling again](docs/marketplace-measurement-20261212.md#shops-selling-again) in fixed UTC periods only. Missing sales do not establish inactivity. The SQL under `docs/rls-drafts` is a rehearsal, with no release authority.
 
 Keep `ADMIN_REFUND_WORKLOAD_ENABLED` off pending [refund reporting review](docs/deferred-launch-backlog.md#december-13-refund-workload). The current count is restricted to administrators with a PIN. It measures paid orders with open work, never money returned. Preserve the separate staff login and keep exact operational counts out of weekly summaries and telemetry.
 

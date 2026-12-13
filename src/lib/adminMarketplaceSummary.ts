@@ -8,6 +8,7 @@ const reservationGroups = ["recorded", "open", "expired", "delayed_failure", "un
 const shippingGroups = ["pickup", "free", "low", "medium", "high"] as const;
 
 type Cohort = {
+  shop_sales: Partial<Record<"continued" | "returned", { sold: number; quiet: number }>> | null;
   shop_opens: { days7: number | null; days30: number | null } | null;
   delivery_cases: { opened: number; without_opening: number } | null;
   commission_interest: { requests: number; with_interest: number } | null;
@@ -52,6 +53,18 @@ function validCells(value: unknown, allowed: readonly string[]) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const entries = Object.entries(value);
   return entries.length > 0 && entries.every(([key, n]) => allowed.includes(key) && count(n));
+}
+
+function validShopSales(value: Cohort["shop_sales"], start: number, now: number) {
+  if (value === null) return true;
+  const anchor = Date.UTC(1970, 0, 5);
+  const end = now - (now - anchor) % (28 * day);
+  if (start !== end - 7 * day || !value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return entries.length > 0 && entries.every(([segment, pair]) =>
+    (segment === "continued" || segment === "returned") && pair && typeof pair === "object" &&
+    !Array.isArray(pair) && Object.keys(pair).length === 2 &&
+    count(pair.sold) && count(pair.quiet) && Number.isSafeInteger(pair.sold + pair.quiet));
 }
 
 function validDeadlines(value: Cohort["deadline_results"]) {
@@ -99,13 +112,14 @@ function valid(rows: Cohort[], now: number) {
   if (!Array.isArray(rows) || rows.length !== 12) return false;
   return rows.every((row, index) => {
     const start = monday - (index + 1) * 7 * day;
-    if (!row || Object.keys(row).length !== 15 ||
+    if (!row || Object.keys(row).length !== 16 ||
         row.week_start !== new Date(start).toISOString().slice(0, 10) ||
         row.mature !== (start + 37 * day <= now)) return false;
     const { shops_started: total, paid_in_30_days: paid } = row;
     if (total !== null && !count(total)) return false;
     if (row.accounts_created !== null && !count(row.accounts_created)) return false;
     if (!validSetup(row.setup_now, total) || !validBuyers(row.early_buyers, row.accounts_created, start, now) ||
+        !validShopSales(row.shop_sales, start, now) ||
         !validShopOpens(row.shop_opens, total, start, now) ||
         !validCommissionInterest(row.commission_interest, start, now) ||
         !validCells(row.reservation_outcomes, reservationGroups) ||
@@ -136,7 +150,7 @@ export async function readShopCohorts(actorId: string) {
       return tx.$queryRaw<Cohort[]>`
         SELECT week_start, accounts_created, shops_started, paid_in_30_days, mature, setup_now,
                reservation_outcomes, shipping_bands, deadline_results, commission_interest, delivery_cases,
-               early_buyers, paid_in_7_days, first_paid_days_30_to_60, shop_opens
+               early_buyers, paid_in_7_days, first_paid_days_30_to_60, shop_opens, shop_sales
         FROM public.grainline_staff_marketplace_summary(${actorId}::text)
         ORDER BY week_start DESC
       `;

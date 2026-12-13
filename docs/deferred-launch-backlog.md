@@ -387,7 +387,7 @@ The [stale staff review correction](analytics-review-20261212.md#december-13-sta
 
 ## December 13 account reporting
 
-Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` unset. The weekly draft now returns fifteen columns. Check the target signature first. Any earlier return shape requires a reviewed return-type transition and compatible application rollout. No migration ships here.
+Keep `ADMIN_MARKETPLACE_COHORT_ENABLED` unset. The weekly draft now returns sixteen columns. Recheck the [shop sales periods](marketplace-measurement-20261212.md#shops-selling-again), buyer and shop thresholds, disclosure across repeated reads, UTC rollover, staff PIN gate, load and privacy notice with the release reviewers before activation. Check the target signature first. Any earlier return shape requires a reviewed return-type transition and compatible application rollout. No migration ships here.
 
 Before enabling, review the notice and historical use with counsel, verify separate database grants and signed-in staff and PIN checks, compare repeated reports for small-group disclosure and measure cost against realistic account history. Include [new shop opens](marketplace-measurement-20261212.md#listing-opens-at-new-shops) in this review. Check the additional daily listing read, small differences between windows, historical coverage and the cost for high-volume sellers. The schema has no dedicated `User.createdAt` index. Check query plans before adding one. This report needs no provider changes.
 

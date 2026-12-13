@@ -317,7 +317,9 @@ export default function PrivacyPage() {
               We use existing daily listing counts to see how many new shops have a listing
               opened in the first 7 and 30 full days after the shop profile was created.
               We look at how shops get started, how many record their first sale in the first 30 days or
-              the following 30 days, and what buyers pay for shipping. We check payment and delivery setup, item
+              the following 30 days, and what buyers pay for shipping. We compare paid orders
+              across three four-week periods to count shops that keep selling and shops that
+              sell again after a period without a recorded sale. We check payment and delivery setup, item
               availability and whether a reservation led to a recorded order, stayed
               open or was released. We group releases by reason, such as an expired
               checkout session or a failed delayed payment. We compare account creation and

@@ -873,6 +873,43 @@ function CommissionInterest({ rows }: { rows: Week[] }) {
   );
 }
 
+function ShopSales({ rows }: { rows: Week[] }) {
+  const snapshot = rows.find(row => row.shop_sales);
+  const end = snapshot ? Date.parse(snapshot.week_start) + 7 * 86400000 : 0;
+  const period = (n: number) => date.formatRange(end - n * 28 * 86400000, end - ((n - 1) * 28 + 1) * 86400000);
+  const result = (pair: { sold: number; quiet: number } | undefined) =>
+    pair ? portion(pair.sold, pair.sold + pair.quiet) : "Withheld";
+  return (
+    <section aria-labelledby="shop-sales">
+      <h2 id="shop-sales" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Shops selling again</h2>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        Compare paid orders across three complete four-week periods in UTC. Count each shop once.
+        A shop without a qualifying sale may still be open and taking orders.
+      </p>
+      {snapshot?.shop_sales ? (
+        <>
+          <h3 className="mt-4 text-base font-semibold">Sold during {period(1)}</h3>
+          <dl className="mt-2 divide-y divide-neutral-200 rounded-2xl bg-white px-4 text-sm tabular-nums">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 py-4">
+              <dt>Of shops that sold in the preceding period ({period(2)})</dt>
+              <dd className="font-semibold">{result(snapshot.shop_sales.continued)}</dd>
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-2 py-4">
+              <dt>Of shops that sold {period(3)} but had no qualifying sale in the following four weeks</dt>
+              <dd className="font-semibold">{result(snapshot.shop_sales.returned)}</dd>
+            </div>
+          </dl>
+        </>
+      ) : <p className="mt-3 text-sm">No groups meet the reporting requirements yet.</p>}
+      <p className="mt-2 max-w-3xl text-sm text-neutral-600">
+        Each comparison needs at least 10 shops with a sale and 10 without, plus at least
+        10 distinct buyers in each qualifying group and period. Refunded orders count.
+        Missing or anonymized records can change the results.
+      </p>
+    </section>
+  );
+}
+
 function EarlyBuyers({ rows }: { rows: Week[] }) {
   const available = rows.flatMap(({ week_start, accounts_created, early_buyers }) =>
     accounts_created !== null && early_buyers ? [{ week_start, accounts_created, ...early_buyers }] : []);
@@ -1063,6 +1100,7 @@ function ReportIndex({ trends, quotes, searches }: {
   if (searches !== "disabled") sections.push(["search-coverage", "Search results"]);
   if (trends === "available") sections.push(["new-accounts", "New accounts"]);
   if (trends !== "disabled") sections.push(["shops", "Shops and first sales"]);
+  if (trends === "available") sections.push(["shop-sales", "Shops selling again"]);
   if (quotes !== "disabled") sections.push(["quote-health", "Delivery options"]);
   if (trends === "available") sections.push(
     ["checkout", "Checkout and shipping"],
@@ -1134,6 +1172,7 @@ export default async function AdminMetricsPage({ searchParams }: {
       <SearchResults week={searches} />
       {cohorts.state === "available" && <NewAccounts rows={cohorts.rows} />}
       <NewShops data={cohorts} />
+      {cohorts.state === "available" && <ShopSales rows={cohorts.rows} />}
       <DeliveryOptions week={quotes} />
       {cohorts.state === "available" && (
         <>
