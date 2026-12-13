@@ -101,14 +101,23 @@ function orderRowRenderer(path) {
     (node) => ts.isArrowFunction(node) && node.getText(sf).includes("formatStatus(order.fulfillmentStatus)"),
     "order row renderer",
   );
+  // My Account shares one payment helper between its top line and its rows.
+  const paymentFor = row.includes("paymentFor(order)")
+    ? smallest(
+        sf,
+        (node) => ts.isFunctionDeclaration(node) && node.name?.text === "paymentFor",
+        "paymentFor",
+      )
+    : "";
   return (order) => renderToStaticMarkup(run(
-    `${formatStatus}\n${statusColor}\nconst __result = (${row})(__order);`,
+    `${formatStatus}\n${statusColor}\n${paymentFor}\nconst __result = (${row})(__order);`,
     {
       __order: order,
       Link,
       LocalDate,
       publicListingPath: (id) => `/listing/${id}`,
       refundOutcomes: new Map(),
+      refunds: new Map(),
       orderTotalCents,
       fulfillmentStatusLabel,
       formatCurrencyCents: money.formatCurrencyCents,
@@ -201,6 +210,9 @@ describe("buyer order detail early Case access (#1224)", () => {
     },
   );
   const activeMaker = {
+    paidAt: new Date("2026-11-01T12:00:00Z"),
+    sellerRefundState: "NONE",
+    reviewNeeded: false,
     sellerUserId: "maker",
     deauthorizedCaseAccess: false,
     caseOpenLabelBlocked: false,
@@ -215,11 +227,61 @@ describe("buyer order detail early Case access (#1224)", () => {
     assert.equal(canOpenCase(activeMaker, { deliveryPassed: true }), true);
   });
 
+  it("uses the estimate where present, even for early delivery or pickup", () => {
+    const estimate = smallest(
+      sf,
+      (node) => ts.isVariableStatement(node) && node.getText(sf).startsWith("const deliveryPassed"),
+      "deliveryPassed",
+    );
+    const now = new Date("2026-11-10T12:00:00Z");
+    function eligible(status, estimatedDeliveryDate) {
+      const order = { ...activeMaker, estimatedDeliveryDate };
+      const deliveryPassed = run(estimate + "\nconst __result = deliveryPassed;", {
+        status, order, now, isTerminal: ["DELIVERED", "PICKED_UP"].includes(status),
+      });
+      return canOpenCase(order, { deliveryPassed });
+    }
+    for (const status of ["PENDING", "SHIPPED", "READY_FOR_PICKUP", "DELIVERED", "PICKED_UP"]) {
+      assert.equal(eligible(status, new Date(now.getTime() + 1)), false, status);
+      assert.equal(eligible(status, new Date(now.getTime() - 1)), true, status);
+      assert.equal(eligible(status, now), status !== "PENDING", status);
+      assert.equal(eligible(status, null), status !== "PENDING", status);
+    }
+  });
+
+  it("allows a flagged order early while preserving payment and existing case fences", () => {
+    const flagged = { ...activeMaker, reviewNeeded: true };
+    assert.equal(canOpenCase(flagged), true);
+    assert.equal(canOpenCase({ ...flagged, paidAt: null }), false);
+    assert.equal(canOpenCase(flagged, { activeCase: { id: "existing" } }), false);
+    for (const sellerRefundState of ["PROCESSING", "AMBIGUOUS", "RECORDED"]) {
+      assert.equal(canOpenCase({ ...flagged, sellerRefundState }, { deliveryPassed: true }), false);
+    }
+  });
+
   it("keeps the refusals the database also applies", () => {
     const banned = { ...activeMaker, sellerUserId: null };
     assert.equal(canOpenCase({ ...banned, caseOpenLabelBlocked: true }), false);
     assert.equal(canOpenCase(banned, { caseWindowClosed: true }), false);
     assert.equal(canOpenCase(banned, { hasRefund: true }), false);
+  });
+});
+
+describe("buyer case submission help", () => {
+  it("keeps the unsent report open and passes no purchase data in the support link", () => {
+    const form = parse("src/components/OpenCaseForm.tsx");
+    const guidance = smallest(
+      form,
+      (node) => ts.isJsxElement(node) && node.openingElement.tagName.getText(form) === "p"
+        && node.getText(form).includes('href="/support"'),
+      "submission help",
+    );
+    const html = renderToStaticMarkup(run("const __result = (" + guidance + ");", {
+      Link: (props) => React.createElement("a", props),
+    }));
+    assert.match(html, /href="\/support" target="_blank" rel="noopener noreferrer"/);
+    assert.match(html, /new tab/);
+    assert.match(html, /does not open a case or extend the deadline/);
   });
 });
 
@@ -278,7 +340,12 @@ describe("buyer order detail refund presentation (#1257)", () => {
         deliveryInFuture: true,
         hasRefund,
         messageHref: "/messages/convo_1",
-        order: { estimatedDeliveryDate: new Date("2026-11-20T12:00:00Z") },
+        order: {
+          estimatedDeliveryDate: new Date("2026-11-20T12:00:00Z"),
+          paidAt: new Date("2026-11-01T12:00:00Z"),
+          sellerRefundState: "NONE",
+          caseOpenLabelBlocked: false,
+        },
         Link,
         LocalDate,
       },
@@ -287,6 +354,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
     assert.doesNotMatch(refunded, /You can open a case/);
     assert.match(refunded, /contact the maker directly via messages/);
     assert.match(renderGuidance(false), /You can open a case/);
+    assert.match(renderGuidance(false), /<a href="\/support"[^>]*>contact support now<\/a>/);
   });
 });
 

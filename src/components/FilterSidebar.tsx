@@ -231,7 +231,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
       (pos) => {
         if (geoRequest !== geoRequestRef.current) return;
         focusDistanceRef.current = true;
-        setGeo({ lat: pos.coords.latitude.toFixed(5), lng: pos.coords.longitude.toFixed(5) });
+        setGeo({ lat: pos.coords.latitude.toFixed(2), lng: pos.coords.longitude.toFixed(2) });
         setLocating(false);
       },
       (error) => {
@@ -425,6 +425,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
             top instead of below every commercial refinement. */}
         <fieldset>
           <legend className={legendClass}>Near location</legend>
+          <p className="mb-2 text-xs text-neutral-600">We round your location to about a mile.</p>
           <div className="space-y-2.5">
             {!hasLocation ? (
               <button type="button" onClick={detectLocation} disabled={locating} className="btn btn-sm btn-secondary">

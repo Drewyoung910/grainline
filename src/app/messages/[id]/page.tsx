@@ -1,6 +1,7 @@
 // src/app/messages/[id]/page.tsx
 import { auth } from "@clerk/nextjs/server";
 import { messageInboxReturnPath, messageInboxActionPath } from "@/lib/messageInboxNavigation";
+import { firstSearchParams } from "@/lib/queryParams";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect, notFound } from "next/navigation";
@@ -62,9 +63,11 @@ export default async function ThreadPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ listing?: string; returnTo?: string }>;
+  searchParams: Promise<{ listing?: string | string[]; returnTo?: string | string[] }>;
 }) {
-  const [{ id }, { listing: requestedListingParam, returnTo: requestedReturnTo }] = await Promise.all([params, searchParams]);
+  const [{ id }, queryParams] = await Promise.all([params, searchParams]);
+  const { listing: requestedListingParam, returnTo: requestedReturnTo } = firstSearchParams(queryParams);
+  if (!messageRouteId(id) || id === "." || id === "..") return notFound();
 
   const { userId, sessionId } = await auth();
   if (!userId) redirect(`/sign-in?redirect_url=/messages/${id}`);
@@ -182,10 +185,11 @@ export default async function ThreadPage({
     "use server";
 
     const { userId } = await auth();
-    if (!userId) return { ok: false };
+    // Every refusal says so: a message must never look sent when it wasn't.
+    if (!userId) return { ok: false, error: "You're signed out, so this didn't send. Sign in again and resend it." };
 
     const me = await userClerkActor(prisma, userId);
-    if (!me) return { ok: false };
+    if (!me) return { ok: false, error: "We couldn't load your account, so this didn't send. Refresh and try again." };
     if (me.banned || me.deletedAt) return { ok: false, error: "Your account has been suspended." };
 
     // Rate limit: 30 messages per 5 minutes
@@ -232,7 +236,7 @@ export default async function ThreadPage({
     if (
       !c
       || (c.userAId !== me.id && c.userBId !== me.id)
-    ) return { ok: false };
+    ) return { ok: false, error: "This conversation isn't available, so your message didn't send." };
 
     const recipientId = c.userAId === me.id ? c.userBId : c.userAId;
     const currentParticipants = await userConversationParticipants(prisma, {
@@ -245,7 +249,7 @@ export default async function ThreadPage({
 
     // Block check — reject if either user has blocked the other
     if (await userBlockPairIsBlocked(me.id, recipientId)) {
-      return { ok: false, error: "blocked" };
+      return { ok: false, error: "You can't message this person, so this didn't send." };
     }
 
     const verifiedUploads: Array<{ id: string; name: string | null }> = [];
@@ -621,8 +625,13 @@ export default async function ThreadPage({
           <ActionForm
             id={messageComposerFormId}
             action={sendMessage}
-            // The sent message appearing in the thread is the confirmation.
+            // The thread itself confirms it: the message only ever appears once
+            // it is saved, marked "Sent".
             successToast={null}
+            connectionErrorMessage={{
+              offline: "You're offline, so this didn't send. It's still here; send it when you're back online.",
+              unconfirmed: "We couldn't reach Grainline, so we can't tell if this sent. If it isn't in the conversation in a moment, send it again.",
+            }}
             className="w-full min-w-0 max-w-full shrink-0"
           >
             <MessageComposer

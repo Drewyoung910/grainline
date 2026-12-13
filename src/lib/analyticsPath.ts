@@ -13,6 +13,17 @@ export function analyticsPath(pathname: string): string | null {
   return pathname;
 }
 
+// Pages that differ only by which listing, shop or post they show are counted
+// together under one route; the path still says which one it was.
+const ONE_OF_MANY = new Set(["listing", "seller", "blog", "commission", "tag", "makers", "browse"]);
+
+/** The route a reported path belongs to, for example /listing/[id]. */
+export function analyticsRoute(path: string): string {
+  const [section, item, ...rest] = path.split("/").filter(Boolean);
+  if (!section || !item || !ONE_OF_MANY.has(section)) return path;
+  return `/${[section, "[id]", ...rest].join("/")}`;
+}
+
 /** A page-view URL without its query string or hash, which can carry tokens. */
 export function analyticsUrl(rawUrl: string): string | null {
   try {

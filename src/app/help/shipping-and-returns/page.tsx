@@ -55,13 +55,20 @@ export default function ShippingAndReturnsHelpPage() {
         <h2>If something arrives damaged, late, or wrong</h2>
         <p>
           Open a case from your order page. Go to <Link href="/account/orders">Orders in My Account</Link>,
-          open the order, and look for the &ldquo;Open a case&rdquo; button. It appears once the piece
-          should have arrived.
+          open the order, and choose &ldquo;Open a Case.&rdquo; This usually becomes available
+          after the estimated delivery date.
         </p>
         <p>
-          The seller has 48 hours to respond. Plenty of cases end right there, and the seller can
-          refund you in full. If you can&apos;t agree, escalate the case to Grainline staff, who can
-          decide on a full refund, a partial refund, or no refund.
+          The usual deadline is 30 days after the recorded delivery or pickup. If neither is
+          recorded, count 30 days from the estimated delivery date, even if the order never shipped.
+          If your piece arrived early, a date is missing, or the button is unavailable,{" "}
+          <Link href="/support">contact support now</Link>. Contacting support does not open a
+          case or extend the deadline.
+        </p>
+        <p>
+          The seller has 48 hours to respond. If there is no reply, the case goes to staff.
+          If you start a discussion and cannot agree, either of you can ask staff to step in
+          after 48 hours of discussion. Staff can decide on a full refund, a partial refund, or no refund.
         </p>
 
         <h2>Refunds</h2>
@@ -86,8 +93,9 @@ export default function ShippingAndReturnsHelpPage() {
 
         <h2>Lost or stolen packages</h2>
         <p>
-          If tracking says delivered and you have no package, open a case. Staff look at each one
-          individually.
+          If tracking says delivered but you have no package, open a case. If &ldquo;Item not
+          received&rdquo; is missing, select &ldquo;Other&rdquo; and explain what happened.
+          If you cannot open a case, <Link href="/support">contact support now</Link>.
         </p>
 
         <h2>Still need help?</h2>

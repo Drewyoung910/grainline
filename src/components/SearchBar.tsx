@@ -3,7 +3,7 @@
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import SearchParamsListener from "@/components/SearchParamsListener";
-import { Clock, Edit, Grid, Package, Search, Sparkles, Store, Tag, X } from "@/components/icons";
+import { BookOpen, Clock, Grid, Package, Search, Sparkles, Store, Tag, X } from "@/components/icons";
 import MediaImage from "@/components/MediaImage";
 import { safeInternalPath } from "@/lib/internalReturnUrl";
 import { LOCAL_ACCOUNT_STATE_CLEARED_EVENT } from "@/lib/localAccountState";
@@ -280,7 +280,7 @@ function SearchOptionContent({ option, query }: { option: SearchOption; query: s
     case "blog":
       return (
         <>
-          <SuggestionThumb src={option.coverImageUrl} fallback={<Edit size={14} />} />
+          <SuggestionThumb src={option.coverImageUrl} fallback={<BookOpen size={14} />} />
           <span className="min-w-0 flex-1">
             <span className="block truncate"><HighlightedText text={option.label} query={query} /></span>
             {option.readingTimeMinutes ? (
@@ -958,7 +958,7 @@ export default function SearchBar({
               refreshSuggestionsForOpen();
               openDropdown();
             }}
-            placeholder="Search pieces, shops, and more…"
+            placeholder="Search pieces & shops"
             className="min-w-0 flex-1 bg-transparent py-2.5 pl-0 pr-2 text-[15px] text-current placeholder:text-current placeholder:opacity-70 focus:outline-none focus-visible:outline-none focus-visible:shadow-none"
             autoComplete="off"
             enterKeyHint="search"

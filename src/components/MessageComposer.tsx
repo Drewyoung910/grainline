@@ -45,6 +45,18 @@ export default function MessageComposer({
     return () => form.removeEventListener("submit", onSubmit);
   }, []);
 
+  // On a slow connection, say the message is still on its way. A quick send
+  // finishes before this appears.
+  const [sendingSlowly, setSendingSlowly] = React.useState(false);
+  React.useEffect(() => {
+    if (!pending) {
+      setSendingSlowly(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSendingSlowly(true), 600);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+
   // Grow with the text up to 160px. Measured after every value change,
   // including the ones a send makes, and whenever the field's width changes
   // (rotation, a resized pane), since the same text then wraps differently.
@@ -158,6 +170,9 @@ export default function MessageComposer({
         )}
       </div>
 
+      <p role="status" className={sendingSlowly ? "mt-1.5 px-2 text-xs text-neutral-500" : "sr-only"}>
+        {sendingSlowly ? "Sending…" : ""}
+      </p>
       {nearLimit ? (
         <p id="message-length" aria-live="polite" className="mt-1.5 px-2 text-right text-xs tabular-nums text-neutral-500">
           {valueLength.toLocaleString("en-US")} / {MESSAGE_MAX_LENGTH.toLocaleString("en-US")}

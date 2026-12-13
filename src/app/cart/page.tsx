@@ -1705,7 +1705,7 @@ function CartPage() {
 
                     <button
                       type="button"
-                      className="inline-flex min-h-11 shrink-0 items-center rounded-md px-3 text-xs font-medium text-neutral-500 underline underline-offset-2 hover:bg-[#EFEAE0] hover:text-neutral-800 disabled:opacity-50"
+                      className="inline-flex min-h-11 shrink-0 items-center rounded-md px-3 text-xs font-medium text-red-700 underline underline-offset-2 hover:bg-red-50 hover:text-red-800 disabled:opacity-50"
                       disabled={cartBusy}
                       onClick={() => removeItem(i.id)}
                     >

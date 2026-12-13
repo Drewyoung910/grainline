@@ -65,7 +65,7 @@ test("the additive correction changes only the PENDING delivery fence", () => {
   const terms = readFileSync("src/app/terms/page.tsx", "utf8");
   assert.match(
     buyerPage,
-    /isTerminal \|\| \(order\.estimatedDeliveryDate != null && order\.estimatedDeliveryDate < now\)/u,
+    /const deliveryPassed = status === "PENDING"\s*\? order\.estimatedDeliveryDate != null && order\.estimatedDeliveryDate < now\s*: order\.estimatedDeliveryDate == null \|\| order\.estimatedDeliveryDate <= now/u,
   );
   assert.match(
     terms,
@@ -111,7 +111,7 @@ test("disposable PostgreSQL proves the corrected eligibility and all retained fe
     await database.exec(`
       CREATE ROLE grainline_app_runtime;
       CREATE TYPE public."FulfillmentStatus" AS ENUM (
-        'PENDING', 'SHIPPED', 'DELIVERED', 'PICKED_UP'
+        'PENDING', 'SHIPPED', 'READY_FOR_PICKUP', 'DELIVERED', 'PICKED_UP'
       );
       CREATE TYPE public."LabelStatus" AS ENUM ('PENDING', 'PURCHASED');
       CREATE TYPE public."CaseStatus" AS ENUM (
@@ -256,6 +256,22 @@ test("disposable PostgreSQL proves the corrected eligibility and all retained fe
         ('review-future', 'buyer', pg_catalog.timezone('UTC', pg_catalog.clock_timestamp()) - INTERVAL '1 day',
          'PENDING', 'PENDING', pg_catalog.timezone('UTC', pg_catalog.clock_timestamp()) + INTERVAL '1 day', true, NULL, NULL);
 
+      INSERT INTO public."Order" (
+        id, "buyerId", "paidAt", "fulfillmentStatus", "labelStatus", "estimatedDeliveryDate",
+        "deliveredAt", "pickedUpAt"
+      )
+      SELECT example.id, 'buyer', t - INTERVAL '40 days', example.status::public."FulfillmentStatus",
+             'PENDING', t + estimate, t + delivered, t + picked_up
+        FROM (SELECT pg_catalog.timezone('UTC', pg_catalog.clock_timestamp()) AS t) AS clock
+       CROSS JOIN (VALUES
+         ('shipped-no-date', 'SHIPPED', NULL, NULL, NULL),
+         ('ready-no-date', 'READY_FOR_PICKUP', NULL, NULL, NULL),
+         ('delivered-recent', 'DELIVERED', INTERVAL '-34 days', INTERVAL '-1 day', NULL),
+         ('pickup-old', 'PICKED_UP', INTERVAL '-5 days', NULL, INTERVAL '-31 days'),
+         ('delivered-early', 'DELIVERED', INTERVAL '1 day', INTERVAL '-1 day', NULL),
+         ('pickup-early', 'PICKED_UP', INTERVAL '1 day', NULL, INTERVAL '-1 day')
+       ) AS example(id, status, estimate, delivered, picked_up);
+
       INSERT INTO public."OrderItem" (id, "orderId", "listingId")
       SELECT 'item-' || source.id, source.id, 'listing'
         FROM public."Order" AS source;
@@ -263,16 +279,27 @@ test("disposable PostgreSQL proves the corrected eligibility and all retained fe
       VALUES ('refund-event-row', 'refund-event', 'REFUND', 'succeeded');
     `);
 
-    await database.exec(migration);
-
-    const open = (orderId) =>
+    const open = (orderId, reason = "NOT_RECEIVED") =>
       database.query(
         `SELECT public.grainline_case_open(
-         'buyer', $1, 'NOT_RECEIVED',
+         'buyer', $1, $2,
          'The order has not arrived after its promised delivery date.'
        ) AS result`,
-        [orderId],
+        [orderId, reason],
       );
+
+    // The last documented deployment held this correction. Keep the same
+    // overdue order on both sides of the change and verify the refusal is clean.
+    await assert.rejects(open("past"), /Case-open Order has not shipped/u);
+    assert.equal((await database.query('SELECT id FROM public."Case"')).rows.length, 0);
+    await database.exec(migration);
+    assert.equal((await open("shipped-no-date")).rows[0].result.action, "created");
+    assert.equal((await open("ready-no-date", "OTHER")).rows[0].result.action, "created");
+    assert.equal((await open("delivered-recent", "DAMAGED")).rows[0].result.action, "created");
+    await assert.rejects(open("pickup-old", "DAMAGED"), /Case-open window has closed/u);
+    for (const id of ["delivered-early", "pickup-early"]) {
+      await assert.rejects(open(id, "DAMAGED"), /Case-open estimated delivery is in the future/u);
+    }
 
     const past = await open("past");
     assert.equal(past.rows[0].result.action, "created");

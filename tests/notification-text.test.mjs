@@ -16,3 +16,10 @@ test("text without a coded amount is unchanged", () => {
     assert.equal(presentNotificationText(text), text);
   }
 });
+
+test("formatted amounts are handled as a whole and partial numbers never become money", () => {
+  assert.equal(presentNotificationText("Refund 1,250.00 USD and 1,002,005.50 CAD"), "Refund $1,250.00 and CA$1,002,005.50");
+  for (const text of ["$1,250.00 USD", "1,25.00 USD", "01.23.45 USD", "1,250.00 USDT", "1234567890123.00 USD"]) {
+    assert.equal(presentNotificationText(text), text);
+  }
+});

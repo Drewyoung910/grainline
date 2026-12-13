@@ -16,7 +16,7 @@ import {
 
 // CI moves some migrations aside while historical guards run; it keeps the
 // complete source set at DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR. Stage that
-// set (or the live tree) so the sealed 469-source count is what's checked.
+// set (or the live tree) so the sealed 470-source count is what's checked.
 const fullMigrationRoot = path.resolve(
   process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR ?? "prisma/migrations",
 );
@@ -59,7 +59,7 @@ function catalog(state, owner = "neondb_owner") {
   }));
 }
 
-test("sources are the reviewed 469 with this migration sealed", () => {
+test("sources are the reviewed 470 with this migration sealed", () => {
   assert.equal(sources.size, EXPECTED_SOURCE_COUNT);
   assert.equal(sources.get(MIGRATION).checksum, MIGRATION_SHA256);
   assert.equal(HELD_MIGRATIONS.length, 4);
@@ -67,10 +67,10 @@ test("sources are the reviewed 469 with this migration sealed", () => {
 
 test("ledger accepts the exact pending predecessor and applied successor", () => {
   assert.deepEqual(assertUsabilityLedger(pending, sources), {
-    state: "pending", sourceCount: 469, appliedCount: 464, pending: [...HELD_MIGRATIONS, MIGRATION].sort(),
+    state: "pending", sourceCount: 470, appliedCount: 465, pending: [...HELD_MIGRATIONS, MIGRATION].sort(),
   });
   assert.deepEqual(assertUsabilityLedger(applied, sources), {
-    state: "applied", sourceCount: 469, appliedCount: 465, pending: [...HELD_MIGRATIONS].sort(),
+    state: "applied", sourceCount: 470, appliedCount: 466, pending: [...HELD_MIGRATIONS].sort(),
   });
 });
 
@@ -96,12 +96,12 @@ test("a held release, a changed target or an unknown applied row stops the relea
   );
 });
 
-test("catalog: pending holds only the predecessor Case queue; applied pins all five", () => {
+test("catalog: both states pin all five functions and only grouping may change", () => {
   assertUsabilityCatalog(catalog("pending"), sources, "pending");
   assertUsabilityCatalog(catalog("applied"), sources, "applied");
   // The predecessor body is not accepted after release, nor the successor before.
   assert.throws(() => assertUsabilityCatalog(catalog("pending"), sources, "applied"));
-  assert.throws(() => assertUsabilityCatalog(catalog("applied").slice(0, 1), sources, "pending"));
+  assert.throws(() => assertUsabilityCatalog(catalog("applied"), sources, "pending"));
   for (const [name, patch] of [
     ["grainline_order_seller_list_group", { runtime_execute: true }],
     ["grainline_order_seller_group_page", { runtime_execute: false }],

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { MapPin } from "@/components/icons";
 
 // Centres the makers map on the visitor. The position stays in the browser
-// and the URL, rounded to about 100 m; nothing is stored.
+// and the URL, rounded to about a kilometre; nothing is stored.
 export default function MapNearMeButton() {
   const router = useRouter();
   const [locating, setLocating] = React.useState(false);
@@ -30,7 +30,7 @@ export default function MapNearMeButton() {
       ({ coords }) => {
         window.clearTimeout(giveUp);
         const url = new URL("/map", window.location.origin);
-        url.searchParams.set("near", `${coords.latitude.toFixed(3)},${coords.longitude.toFixed(3)}`);
+        url.searchParams.set("near", `${coords.latitude.toFixed(2)},${coords.longitude.toFixed(2)}`);
         url.searchParams.set("zoom", "10");
         router.push(`${url.pathname}${url.search}`);
         busyRef.current = false;

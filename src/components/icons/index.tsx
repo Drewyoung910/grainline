@@ -158,8 +158,8 @@ export const Hammer = icon(<>
   <path d="M20.91 11.7l-1.25-1.25c-.6-.6-.93-1.4-.93-2.25v-.86L16.01 4.6a5.56 5.56 0 0 0-3.94-1.64H9l.92.82A6.18 6.18 0 0 1 12 8.4v1.56l2 2h2.47a2.26 2.26 0 0 1 1.44.51l1 .85" />
 </>);
 
-// Custom work: a carpenter's square with a drafting pencil (commissions and
-// custom orders: a piece designed to someone's request).
+// Custom work: a carpenter's square with a drafting pencil (a custom order
+// asked of one shop). The Commission Room has its own icon; see Commission.
 export const CustomWork = icon(<>
   <path d="M4 4h3.25v12.75H20V20H4z" />
   <path d="M5.6 8.5h1.65M5.6 12.5h1.65M11 18.4v-1.65M15 18.4v-1.65" />
@@ -276,6 +276,11 @@ export const Edit = icon(<>
   <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
   <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
 </>);
+
+// The Commission Room, everywhere it appears: write down what you want made.
+// Same drawing as Edit, named so the two can part ways later. The blog uses
+// BookOpen, so a pencil never means two places.
+export const Commission = Edit;
 
 export const Share = icon(<>
   <circle cx="18" cy="5" r="3" />

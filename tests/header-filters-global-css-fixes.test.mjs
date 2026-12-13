@@ -60,7 +60,7 @@ describe("mobile menu landmarks and focus return (UI-26)", () => {
   });
 
   it("returns keyboard focus without leaving a pointer focus halo", () => {
-    assert.match(header, /ref=\{menuButtonRef\}\s*onClick=\{openDrawer\}/);
+    assert.match(header, /ref=\{menuButtonRef\}\s*onClick=\{\(\) => \(drawerOpen && !drawerClosing \? closeDrawer\(\) : openDrawer\(\)\)\}/);
     // Escape restores focus for keyboard users. Pointer-close paths retain
     // the default false value so mobile Safari does not leave a halo behind.
     assert.match(header, /if \(e\.key === "Escape"\) \{\s*closeDrawer\(true\)/);
@@ -111,7 +111,7 @@ describe("mobile filter and sort sheets (UI-17 / #1234)", () => {
 
   it("gives phone filters the same finished controls as desktop", () => {
     assert.doesNotMatch(sheets, /<select/);
-    assert.match(sheets, /aria-controls=\{`\$\{baseId\}-mobile-category-options`\}/);
+    assert.match(sheets, /aria-controls=\{categoryOpen \? `\$\{baseId\}-mobile-category-options` : undefined\}/);
     assert.match(sheets, /const SHIPS_WITHIN_OPTIONS = \["3", "7", "14", "30"\]/);
     assert.match(sheets, /const RATING_OPTIONS = \["4", "3", "2"\]/);
     assert.match(sheets, /const RADIUS_OPTIONS = \["10", "25", "50", "100"\]/);

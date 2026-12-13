@@ -54,10 +54,10 @@ describe("Sentry beforeSend filtering", () => {
       "x-trace-id": "trace-123",
     });
     assert.deepEqual(event.request.cookies, {});
-    assert.equal(event.request.query_string, "token=[redacted]&safe=value");
+    assert.equal(event.request.query_string, undefined);
     assert.equal(
       event.request.url,
-      "https://thegrainline.com/unsubscribe?signature=[redacted]&email=[redacted-email]",
+      "https://thegrainline.com/unsubscribe",
     );
     assert.deepEqual(event.user, { id: "user_123" });
   });
@@ -82,12 +82,12 @@ describe("Sentry beforeSend filtering", () => {
 
     assert.equal(
       event.message,
-      "Request failed for /legal/data-request?email=[redacted-email]",
+      "Request failed for /legal/data-request",
     );
-    assert.equal(event.request.query_string, "email=[redacted-email]&safe=value");
+    assert.equal(event.request.query_string, undefined);
     assert.equal(
       event.request.url,
-      "https://thegrainline.com/legal/data-request?email=[redacted-email]",
+      "https://thegrainline.com/legal/data-request",
     );
   });
 
@@ -101,13 +101,10 @@ describe("Sentry beforeSend filtering", () => {
       },
     });
 
-    assert.equal(
-      event.request.query_string,
-      "redirect_url=[redacted-email]&safe=value",
-    );
+    assert.equal(event.request.query_string, undefined);
     assert.equal(
       event.request.url,
-      "https://thegrainline.com/sign-in?redirect_url=[redacted-email]&safe=value",
+      "https://thegrainline.com/sign-in",
     );
 
     const safeNested = "%2Fbrowse%3Fq%3Dwalnut";
@@ -116,10 +113,7 @@ describe("Sentry beforeSend filtering", () => {
         query_string: `redirect_url=${safeNested}&safe=value`,
       },
     });
-    assert.equal(
-      safeEvent.request.query_string,
-      `redirect_url=${safeNested}&safe=value`,
-    );
+    assert.equal(safeEvent.request.query_string, undefined);
   });
 
   it("redacts address autocomplete query text from request context", () => {
@@ -131,11 +125,11 @@ describe("Sentry beforeSend filtering", () => {
       },
     });
 
-    assert.equal(event.transaction, "GET /api/address/autocomplete?q=[redacted]&safe=1");
-    assert.equal(event.request.query_string, "q=[redacted]&safe=1");
+    assert.equal(event.transaction, "GET /api/address/autocomplete");
+    assert.equal(event.request.query_string, undefined);
     assert.equal(
       event.request.url,
-      "https://thegrainline.com/api/address/autocomplete?q=[redacted]&safe=1",
+      "https://thegrainline.com/api/address/autocomplete",
     );
   });
 
@@ -199,9 +193,9 @@ describe("Sentry beforeSend filtering", () => {
 
     assert.equal(
       event.message,
-      "Failed to email [redacted-email] for /checkout/success?session_id=[redacted] after [redacted-url]",
+      "Failed to email [redacted-email] for /checkout/success after [redacted-url]",
     );
-    assert.equal(event.transaction, "GET /unsubscribe?token=[redacted]&email=[redacted-email]");
+    assert.equal(event.transaction, "GET /unsubscribe");
     assert.equal(
       event.exception.values[0].value,
       "Stripe rejected customer [redacted-email] with client_secret=[redacted], transfer [redacted-token], event [redacted-token], cuid [redacted-token], and [redacted-token]",
@@ -222,7 +216,7 @@ describe("Sentry beforeSend filtering", () => {
       },
     });
 
-    assert.equal(breadcrumb.message, "POST /api/account/export?token=[redacted]");
+    assert.equal(breadcrumb.message, "POST /api/account/export");
     assert.equal(
       breadcrumb.data.url,
       "[redacted-url]",
@@ -232,4 +226,54 @@ describe("Sentry beforeSend filtering", () => {
       "x-trace-id": "trace-123",
     });
   });
+});
+
+describe("location and search privacy", () => {
+  it("removes bodies, raw params, fragment and coordinates from error diagnostics", () => {
+    for (const query_string of ["lat=36.98765&q=canary", [["lng", "-96.12345"]], { near: "canary" }]) {
+      const result = beforeSend({
+        transaction: "GET /browse?lat=36.98765&q=canary",
+        request: { url: "https://canary:abc@thegrainline.com/browse?lat=36.98765#canary", query_string,
+          data: { address: "canary" }, env: { QUERY_STRING: "canary" } },
+        breadcrumbs: [{ data: { from: "/map?near=canary", to: "/browse?tag=canary" } }],
+        contexts: { map: { latitude: 36.98765, lng: -96.12345, q: "canary" } },
+      });
+      assert.doesNotMatch(JSON.stringify(result), /canary|36\.98765|96\.12345/);
+      assert.equal(result.request.url, "https://thegrainline.com/browse");
+      assert.equal(result.transaction, "GET /browse");
+    }
+  });
+  it("keeps trace identifiers but strips nested location and search data", async () => {
+    const { beforeSendTransaction, beforeSendSpan } = await import("../src/lib/sentryFilter.ts");
+    const span = { span_id: "fabcfa1234567890", trace_id: "a".repeat(32),
+      description: "GET /browse?q=canary", data: { "url.query": "q=canary", "url.fragment": "canary", lat: 36.98765 } };
+    const filtered = beforeSendSpan(span);
+    const trace = beforeSendTransaction({ type: "transaction", transaction: "/map?near=canary",
+      request: { data: "canary" }, contexts: { trace: { trace_id: span.trace_id, data: span.data } }, spans: [span] });
+    assert.doesNotMatch(JSON.stringify([trace, filtered]), /canary|36\.98765/);
+    assert.equal(trace.contexts.trace.trace_id, span.trace_id);
+    assert.equal(trace.spans[0].trace_id, span.trace_id);
+    assert.equal(filtered.span_id, span.span_id);
+  });
+});
+
+it("does not forward routing and location headers in requests, spans or breadcrumbs", async () => {
+  const { beforeSendTransaction, beforeSendSpan } = await import("../src/lib/sentryFilter.ts");
+  const headers = {
+    "x-vercel-ip-latitude": "34.67891",
+    "X-Vercel-IP-City": "city-canary",
+    "x-nextjs-matched-path": "/map?near=city-canary",
+    "x-unknown-contact": "street-canary",
+    "x-trace-id": "trace-123",
+  };
+  const event = beforeSendTransaction({
+    transaction: "POST /map",
+    request: { headers },
+    contexts: { trace: { data: { "http.request.header.x-vercel-ip-city": "city-canary" } } },
+  });
+  const breadcrumb = beforeBreadcrumb({ data: { requestHeaders: headers } });
+  const span = beforeSendSpan({ data: { "http.request.header.x-contact": "street-canary" } });
+  assert.doesNotMatch(JSON.stringify([event, breadcrumb, span]), /34\.67891|canary/);
+  assert.equal(event.request.headers["x-trace-id"], "trace-123");
+  assert.equal(breadcrumb.data.requestHeaders["x-trace-id"], "trace-123");
 });

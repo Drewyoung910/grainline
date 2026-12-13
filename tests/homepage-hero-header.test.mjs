@@ -114,7 +114,7 @@ describe("homepage hero and header contracts", () => {
     assert.match(header, /id=\{mobileSearchId\}/);
     assert.match(header, /data-mobile-search-popup/);
     assert.match(header, /left-3 right-3 top-\[calc\(100%\+0\.5rem\)\]/);
-    assert.match(header, /onClick=\{\(\) => closeMobileSearch\(\)\}/);
+    assert.match(header, /inside: \[mobileSearchPopupRef, mobileSearchTriggerRef\],\s+onOutsidePress: closeMobileSearch/);
     assert.match(header, /searchClosing \? "animate-search-pop-out pointer-events-none" : "animate-search-pop-in"/);
     assert.match(header, /<SearchBar autoFocus tone="solid" \/>/);
     // Sticky elements and actual anchor targets clear the pinned header
@@ -331,7 +331,7 @@ describe("homepage hero and header contracts", () => {
   it("turns the search box solid on focus and keeps its interaction contract", () => {
     const search = source("src/components/SearchBar.tsx");
 
-    assert.match(search, /placeholder="Search pieces, shops, and more…"/);
+    assert.match(search, /placeholder="Search pieces & shops"/);
     assert.match(search, /role="search"/);
     assert.match(search, /aria-label="Search Grainline"/);
     assert.match(search, /autoFocus = false,[\s\S]*tone = "solid",[\s\S]*autoFocus\?: boolean;[\s\S]*tone\?: SearchBarTone;/);

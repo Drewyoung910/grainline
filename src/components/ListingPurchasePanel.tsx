@@ -194,8 +194,8 @@ export default function ListingPurchasePanel({
           )}
         </div>
         {/* This piece's own reviews. The maker's shop rating sits with the
-            maker card below. Under three reviews an average says little, so
-            only the count shows. */}
+            maker card below. The average always shows; under three reviews
+            it is one star and the number, with the count right beside it. */}
         {ratingCount > 0 && (
           <a href="#reviews" className="group flex items-center gap-1.5 text-sm text-neutral-700">
             {ratingDisplay && ratingCount >= 3 ? (
@@ -214,7 +214,18 @@ export default function ListingPurchasePanel({
                 <span className="text-neutral-400" aria-hidden="true">·</span>
               </>
             ) : (
-              <span className="text-amber-500" aria-hidden="true">★</span>
+              <>
+                <span className="text-amber-500" aria-hidden="true">★</span>
+                {ratingDisplay && (
+                  <>
+                    <span className="font-medium">
+                      {ratingDisplay}
+                      <span className="sr-only"> out of 5 stars</span>
+                    </span>
+                    <span className="text-neutral-400" aria-hidden="true">·</span>
+                  </>
+                )}
+              </>
             )}
             <span className="text-neutral-600 group-hover:underline">
               {ratingCount === 1 ? "1 review" : `${ratingCount} reviews`} of this piece
@@ -353,12 +364,13 @@ export default function ListingPurchasePanel({
         <div
           aria-hidden={!buyBarVisible}
           inert={!buyBarVisible}
-          // A floating pill, never flush with the bottom edge: iOS Safari tints
-          // its toolbar to match any fixed bar touching that edge, which hid
-          // the page behind the toolbar. Hidden means invisible, not just
-          // transparent, for the same reason.
-          className={`fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] bg-white/90 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] ring-1 ring-stone-200/80 backdrop-blur-md transition-[translate,opacity,visibility] duration-300 ease-out motion-reduce:transition-none md:hidden ${
-            buyBarVisible ? "visible translate-y-0 opacity-100" : "pointer-events-none invisible translate-y-[calc(100%+1.5rem)] opacity-0"
+          // A floating pill, never a bottom bar in Safari's eyes: iOS paints a
+          // solid strip behind its toolbar for any pinned element that touches
+          // the bottom edge and spans 90% of the width, even for one frame. So
+          // it is 88% wide and rises a few pixels in place instead of sliding
+          // up through the edge. Hidden means invisible, not just transparent.
+          className={`fixed inset-x-[6vw] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] bg-white/90 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] ring-1 ring-stone-200/80 backdrop-blur-md transition-[translate,opacity,visibility] duration-300 ease-out motion-reduce:transition-none md:hidden ${
+            buyBarVisible ? "visible translate-y-0 opacity-100" : "pointer-events-none invisible translate-y-2 opacity-0"
           }`}
         >
           <div className="flex gap-2">

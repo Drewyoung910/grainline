@@ -84,6 +84,7 @@ function fixture(t, { mobile = false, query = "" } = {}) {
       }
     },
   };
+  let onEscape;
   const source = mobile ? "MobileFilterBar" : "FilterSidebar";
   const Component = loadWithStubs(`${process.env.BROWSE_FILTER_SOURCE_ROOT ?? "."}/src/components/${source}.tsx`, {
     react: hooks, "react/jsx-runtime": jsx, "react-dom": { createPortal: tree => tree },
@@ -93,7 +94,7 @@ function fixture(t, { mobile = false, query = "" } = {}) {
     "@/lib/browseSortOptions": sorts, "@/lib/listingAvailabilityFilter": availability,
     "@/lib/photoMotion": loadWithStubs("src/lib/photoMotion.ts"),
     "@/lib/searchSuggestionResults": { humanizeSearchTag: value => value.replaceAll("-", " ") },
-    "@/lib/dialogFocus": { useBodyScrollLock() {}, useDialogFocus() {} },
+    "@/lib/dialogFocus": { useBodyScrollLock() {}, useDialogFocus(open, _ref, close) { if (open) onEscape = close; } },
     "@/hooks/useBreakpointChange": { useBreakpointChange() {} },
     "@/components/SegmentedControl": { default: "segmented" },
     "@/components/BrowsePendingQuery": { useBrowsePendingQuery: () => queryContext },
@@ -141,6 +142,7 @@ function fixture(t, { mobile = false, query = "" } = {}) {
   render();
   return {
     click, navigations, positionRequests, scrolls,
+    escape() { onEscape(); render(); },
     all: () => nodes(tree),
     input: name => nodes(tree).find(node => node.type === "input" && node.props.name === name),
     alerts: () => nodes(tree).filter(node => node.props?.role === "alert").map(text),
@@ -461,4 +463,30 @@ test("shared owner: Browse's real server wrapper contains the owner above both r
   const provider = nodes(tree).find(node => node.type === "browse-query-owner");
   assert.ok(provider);
   assert.equal(provider.props.children.type.name, "BrowseContent");
+});
+
+test("mobile Escape dismisses categories before the sheet and keeps the draft", t => {
+  const f = fixture(t, { mobile: true });
+  f.click("Filters");
+  f.click("3 days");
+  f.click("All categories");
+  const hasPicker = () => f.all().some(node => node.props?.role === "radiogroup");
+  assert.equal(hasPicker(), true);
+  f.escape();
+  assert.equal(hasPicker(), false);
+  assert.equal(f.input("ships")?.props.value, "3");
+  assert.equal(f.navigations.length, 0);
+  f.escape();
+  assert.equal(f.input("ships"), undefined);
+});
+
+test("mobile surfaces the location control before price and shipping speed", t => {
+  const f = fixture(t, { mobile: true });
+  f.click("Filters");
+  const labels = f.all().filter(node => node.type === "legend").map(text);
+  assert.ok(labels.includes("Near location"));
+  for (const other of ["Price (USD)", "Ships within"]) {
+    assert.ok(labels.indexOf("Near location") < labels.indexOf(other));
+  }
+  assert.equal(f.positionRequests.length, 0);
 });

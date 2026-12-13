@@ -4,12 +4,15 @@ import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
 
+import { parseMessageCursor } from "../src/lib/messageCursor.ts";
+import * as navigation from "../src/lib/messageInboxNavigation.ts";
 import { privateJson, privateResponse } from "../src/lib/privateResponse.ts";
 
 const routePath = "src/app/api/messages/inbox/route.ts";
 
 function row(index, { unreadCount = 0, latestFromMe = false } = {}) {
   return {
+    updatedAt: new Date(1710000000000),
     id: `conversation-${index}`,
     userAId: "me",
     userA: { id: "me", name: "Me", imageUrl: null },
@@ -39,12 +42,8 @@ async function get(rows, totalUnread, search = "", optionsSeen = []) {
       countActorUnreadMessages: async () => totalUnread,
     },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "me" }) },
-    "@/lib/messageCursor": {
-      parseMessageCursor: (timestamp, id, options = {}) => {
-        if (!timestamp || (options.requireId && !id)) return null;
-        return { createdAt: new Date(Number(timestamp)), id: id || null };
-      },
-    },
+    "@/lib/messageCursor": { parseMessageCursor },
+    "@/lib/messageInboxNavigation": navigation,
     "@/lib/messageInputState": { messageSearchQuery: (value) => value ?? "" },
     "@/lib/messageSnippet": { formatSnippet: (body) => body },
     "@/lib/privateResponse": { privateJson, privateResponse },
@@ -107,4 +106,32 @@ test("the rail stays on the full inbox page that opened the thread", async () =>
   assert.equal(optionsSeen[0].cursor.createdAt.getTime(), 1710000000000);
   assert.equal(optionsSeen[0].cursor.id, "conversation-50");
   assert.equal(optionsSeen[1].cursor, null);
+});
+
+test("a filtered-out page advances at row 50 even when all timestamps tie", async () => {
+  for (const tab of ["unread", "sent", "archived"]) {
+    const path = "/messages?workspace=workshop&tab=" + tab + "&q=oak";
+    const rows = Array.from({ length: 51 }, (_, i) =>
+      row(99 - i, { unreadCount: i === 50 ? 1 : 0, latestFromMe: i === 50 }));
+    const page = await get(rows, 1, new URL(path, "https://example.test").search);
+    assert.equal(page.conversations.length, tab === "archived" ? 50 : 0);
+    assert.deepEqual(page.nextCursor, { before: "1710000000000", beforeId: "conversation-50" });
+    const next = navigation.messageInboxPagePath(path, page.nextCursor);
+    assert.equal(next, path + "&before=1710000000000&beforeId=conversation-50");
+    const calls = [];
+    const last = await get(rows.slice(50), 1, new URL(next, "https://example.test").search, calls);
+    assert.equal(calls[0].query, "oak");
+    assert.equal(calls[0].archived, tab === "archived");
+    assert.equal(calls[0].cursor.id, "conversation-50");
+    assert.deepEqual(last.conversations.map(row => row.id), ["conversation-49"]);
+    assert.equal(last.nextCursor, null);
+    assert.equal(navigation.messageInboxPagePath(next, null), path);
+  }
+});
+
+test("the rail will not follow a malformed cursor or leave the inbox", async () => {
+  const page = await get(Array.from({ length: 50 }, (_, i) => row(i)), 0);
+  assert.equal(page.nextCursor, null);
+  assert.equal(navigation.messageInboxPagePath("/messages?workspace=account", { before: "1", beforeId: "../bad" }), null);
+  assert.equal(navigation.messageInboxPagePath("//other.test/messages", null), "/messages");
 });

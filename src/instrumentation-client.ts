@@ -3,7 +3,7 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
-import { beforeBreadcrumb, beforeSend } from "@/lib/sentryFilter";
+import { beforeBreadcrumb, beforeSend, beforeSendSpan, beforeSendTransaction } from "@/lib/sentryFilter";
 import { resolveClientSentryDsn } from "@/lib/sentryDsn";
 
 Sentry.init({
@@ -21,6 +21,8 @@ Sentry.init({
   sendDefaultPii: false,
 
   beforeSend,
+  beforeSendSpan,
+  beforeSendTransaction,
   beforeBreadcrumb,
 });
 

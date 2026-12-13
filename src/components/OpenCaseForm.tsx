@@ -1,5 +1,6 @@
 // src/components/OpenCaseForm.tsx
 "use client";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { codePointLength } from "@/lib/textLength";
@@ -126,6 +127,13 @@ export default function OpenCaseForm({
       </div>
 
       {error && <p id={errorId} role="alert" className="text-sm text-red-700">{error}</p>}
+
+      <p className="text-sm text-neutral-700">
+        Trouble submitting?{" "}
+        <Link href="/support" target="_blank" rel="noopener noreferrer" className="underline">
+          Contact support (opens in a new tab)
+        </Link>. A support request does not open a case or extend the deadline.
+      </p>
 
       <div className="flex gap-2">
         <button

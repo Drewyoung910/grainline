@@ -21,6 +21,28 @@ export default function SectionTabs({
   const listRef = React.useRef<HTMLDivElement>(null);
   const tabRefs = React.useRef(new Map<string, HTMLAnchorElement>());
   const [indicator, setIndicator] = React.useState<{ left: number; width: number } | null>(null);
+  // Pin the bar only once it has reached the upper half of the screen. A
+  // sticky bar counts as pinned even while it is still scrolling in from below,
+  // and iOS Safari remembers the last pinned bar it saw at the bottom edge and
+  // paints a solid strip behind its toolbar from then on.
+  const [pinned, setPinned] = React.useState(false);
+  React.useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof IntersectionObserver === "undefined") {
+      setPinned(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry) return;
+        const line = entry.rootBounds?.bottom ?? window.innerHeight / 2;
+        setPinned(entry.isIntersecting || entry.boundingClientRect.top < line);
+      },
+      { rootMargin: "0px 0px -50% 0px" },
+    );
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [sectionKey]);
   // While a tab click is gliding the page, the scroll spy would flicker the
   // underline across every section it passes; hold it until the glide ends.
   const spyPausedUntilRef = React.useRef(0);
@@ -137,7 +159,7 @@ export default function SectionTabs({
     <nav
       ref={navRef}
       aria-label={label}
-      className="sticky top-[var(--site-header-offset)] z-30"
+      className={pinned ? "sticky top-[var(--site-header-offset)] z-30" : "relative z-30"}
     >
       <div className="w-full border-b border-stone-200/70 bg-[#F7F5F0]/90 backdrop-blur-xl">
       <ScrollFadeRow

@@ -16,10 +16,8 @@ import { getBlockedSellerProfileIdsFor } from "@/lib/blocks";
 import { safeJsonLd } from "@/lib/json-ld";
 import { publicListingPath } from "@/lib/publicPaths";
 import { publicListingWhere } from "@/lib/listingVisibility";
-import {
-  listingPublicCatalogCount,
-  listingPublicCatalogPage,
-} from "@/lib/listingPublicCatalogAccess";
+import { listingPublicCatalogPage } from "@/lib/listingPublicCatalogAccess";
+import { cityLocationFilter } from "@/lib/cityCatalog";
 import {
   sellerPublicListingCards,
   sellerPublicMetroCount,
@@ -48,7 +46,7 @@ export async function generateMetadata({
   const { metroSlug } = await params;
   const metro = await prisma.metro.findUnique({
     where: { slug: metroSlug },
-    select: { id: true, name: true, state: true, parentMetroId: true },
+    select: { id: true, name: true, state: true, parentMetroId: true, latitude: true, longitude: true, radiusMiles: true },
   });
   if (!metro) notFound();
 
@@ -56,22 +54,20 @@ export async function generateMetadata({
   const cityName = formatCityState(metro.name, metro.state);
 
   // Count listings and sellers for description
-  const [listingCount, sellerCount] = await Promise.all([
-    listingPublicCatalogCount(
-      null,
-      isMajor ? { metroId: metro.id } : { cityMetroId: metro.id },
-    ),
+  const [{ count: listingCount }, sellerCount] = await Promise.all([
+    cityLocationFilter(null, metro),
     sellerPublicMetroCount(null, metro.id, isMajor, false),
   ]);
-  // The page itself 404s with no listings; say so here, before streaming starts.
-  if (listingCount === 0) notFound();
 
   const title = `Handmade Woodworking in ${cityName} | Grainline`;
-  const description = `Discover ${listingCount} handmade piece${listingCount !== 1 ? "s" : ""} from ${sellerCount} local maker${sellerCount !== 1 ? "s" : ""} in ${cityName}. Custom furniture, cutting boards, home decor and more from artisans near you.`;
+  // A city with a shop but nothing listed yet still gets a page (its link is
+  // in the footer), kept out of the search index until it has something.
+  const description = listingCount === 0 ? `Handmade woodworking from shops in and around ${cityName}.` : `Discover ${listingCount} handmade piece${listingCount !== 1 ? "s" : ""} from ${sellerCount} local maker${sellerCount !== 1 ? "s" : ""} in ${cityName}. Custom furniture, cutting boards, home decor and more from artisans near you.`;
 
   return {
     title: { absolute: title },
     description,
+    robots: listingCount === 0 ? { index: false, follow: true } : undefined,
     alternates: { canonical: `${BASE_URL}/browse/${metroSlug}` },
     openGraph: { title, description, url: `${BASE_URL}/browse/${metroSlug}`, images: defaultOpenGraphImages() },
   };
@@ -110,6 +106,7 @@ async function BrowseMetroContent({
       state: true,
       latitude: true,
       longitude: true,
+      radiusMiles: true,
       parentMetroId: true,
       parentMetro: { select: { id: true, slug: true, name: true } },
       childMetros: { select: { id: true, slug: true, name: true } },
@@ -134,7 +131,7 @@ async function BrowseMetroContent({
     : {};
 
   const catalogFilter = {
-    ...(isMajorMetro ? { metroId: metro.id } : { cityMetroId: metro.id }),
+    ...(await cityLocationFilter(meDbId, metro)).filter,
     sort,
     includeCategoryCounts: true,
   };
@@ -148,8 +145,9 @@ async function BrowseMetroContent({
     total: listingCount,
     categoryCounts,
   } = catalogPage;
-  if (listingCount === 0) return notFound();
-  const listingCards = await sellerPublicListingCards(meDbId, listingRows.map((listing) => listing.id));
+  const listingCards = listingRows.length > 0
+    ? await sellerPublicListingCards(meDbId, listingRows.map((listing) => listing.id))
+    : [];
   const listingCardById = new Map(listingCards.map((seller) => [seller.listingId, seller]));
   const listings = listingRows.flatMap((listing) => {
     const seller = listingCardById.get(listing.id);
@@ -232,6 +230,19 @@ async function BrowseMetroContent({
         Handmade Woodworking in {cityName}
       </h1>
 
+      {listingCount === 0 && (
+        <div className="mb-10 mt-6 max-w-xl rounded-2xl bg-[#EFEAE0]/60 px-6 py-7">
+          <p className="text-[15px] text-neutral-700">
+            {sellerCount > 0 ? `There's a shop in ${metro.name}, but nothing is listed yet.` : `Nothing is listed around ${metro.name} right now.`}
+          </p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Link href="/browse" className="btn btn-primary btn-sm">Browse everything</Link>
+            <Link href="/commission/new" className="btn btn-secondary btn-sm">Ask for a piece</Link>
+          </div>
+        </div>
+      )}
+
+      {listingCount > 0 && (<>
       <p className="text-neutral-600 text-sm mb-6">
         Discover {listingCount} handmade piece{listingCount !== 1 ? "s" : ""} from {sellerCount} local maker{sellerCount !== 1 ? "s" : ""} in {cityName}. From custom furniture to kitchen accessories, connect directly with makers in the {metro.name} area.
       </p>
@@ -292,6 +303,8 @@ async function BrowseMetroContent({
           </ClickTracker>
         ))}
       </ul>
+
+      </>)}
 
       {listingCount > 24 && (
         <div className="text-center mb-10">

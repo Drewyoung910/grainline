@@ -77,7 +77,7 @@ test("high-friction visual controls use intentional icons and interactions", asy
     source("src/components/BlockReportButton.tsx"),
     source("src/app/dashboard/analytics/page.tsx"),
   ]);
-  assert.match(header, /<CustomWork/);
+  assert.match(header, /<Commission size/);
   assert.doesNotMatch(header, /<Wrench|<Hammer/);
   assert.match(favorite, /favorite-glass/);
   assert.match(map, /cooperativeGestures:\s*embedded && window\.matchMedia\("\(pointer: coarse\)"\)\.matches/);
@@ -139,7 +139,7 @@ test("workspace and account utilities remain practical on narrow screens", async
   assert.match(shell, /contents lg:block lg:min-w-0/);
   assert.match(sidebar, /sticky top-\[var\(--site-header-offset\)\]/);
   assert.match(security, /toast\("Couldn’t open sign-in & security\. Please try again\."/);
-  assert.match(profile, /fixed inset-x-3 bottom-\[calc\(0\.75rem\+env\(safe-area-inset-bottom\)\)\]/);
+  assert.match(profile, /fixed inset-x-\[6vw\] bottom-\[calc\(0\.75rem\+env\(safe-area-inset-bottom\)\)\]/);
   assert.match(profile, /5rem\+env\(safe-area-inset-bottom\)/);
   assert.match(reviews, /flex flex-wrap items-center gap-x-2 gap-y-1/);
   assert.match(reviews, /<ImageLightbox[^\n]*itemLabel="review photo"/);

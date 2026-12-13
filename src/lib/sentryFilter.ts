@@ -1,4 +1,4 @@
-import type { Breadcrumb, BreadcrumbHint, ErrorEvent, EventHint } from "@sentry/core";
+import type { Breadcrumb, BreadcrumbHint, ErrorEvent, EventHint, TransactionEvent, SpanJSON } from "@sentry/core";
 
 const NOISY_PATTERNS = [
   /ResizeObserver loop/i,
@@ -18,14 +18,15 @@ const EMAIL_QUERY_PATTERN = /(^|[?&\s])((?:[^?&=\s]*email[^?&=\s]*)=)[^&\s,]+/gi
 const QUERY_VALUE_PATTERN = /(^|[?&\s])([^?&=\s]+)=([^&\s,]+)/gi;
 const URL_PATTERN = /https?:\/\/[^\s"'<>]+/gi;
 const TOKEN_QUERY_PATTERN = /(^|[?&\s])((?:token|signature|sig|code|session_id|client_secret)=)[^&\s,]+/gi;
-const ADDRESS_AUTOCOMPLETE_PATH_PATTERN = /\/api\/address\/autocomplete\b/i;
-const ADDRESS_AUTOCOMPLETE_QUERY_PATTERN = /(^|[?&])q=[^&#\s]*/gi;
+const PRIVATE_FIELD = /(?:^|[._-])(?:lat|lng|lon|longitude|latitude|near|coordinates|q|query|query_string|search|fragment|redirect_url|body|address|request_body|response_body|statement)$/i;
+const PATH_QUERY_OR_FRAGMENT = /(^|[\s"'(=:])((?:\.{0,2}\/)[^\s"'<>?#]*)[?#][^\s"'<>]*/g;
 const PROVIDER_TOKEN_PATTERN = /\b(?:acct_|ch_|cs_|cu_|evt_|in_|pi_|po_|re_|rk_|seti_|sk_|pk_|tr_|txn_|whsec_|svix_|v1_|eyJ)[A-Za-z0-9._~+/=-]{12,}\b/g;
 const CUID_PATTERN = /\bc[a-z0-9]{24,}\b/g;
 const LONG_HEX_PATTERN = /\b[a-f0-9]{32,}\b/gi;
 const EMAIL_HASH_KEY_PATTERN = /(^|[_-])emailHash$/i;
 const EMAIL_HASH_VALUE_PATTERN = /^sha256:[a-f0-9]{24}$/;
-const IP_HEADER_PATTERN = /^(?:x-forwarded-for|forwarded|x-real-ip|cf-connecting-ip|true-client-ip)$/i;
+const HEADER_BAG = /^(?:(?:http[._-])?(?:request|response)[._-]?)?headers$/i;
+const HEADER_ATTRIBUTE = /^(?:http[._-])?(?:request|response)[._-]headers?[._-]/i;
 
 function eventText(event: ErrorEvent, hint?: EventHint) {
   const exceptionValues = event.exception?.values?.map((value) => value.value).filter(Boolean).join(" ") ?? "";
@@ -97,17 +98,10 @@ function scrubString(value: string, opts: { redactUrls?: boolean } = {}) {
     .replace(TOKEN_QUERY_PATTERN, "$1$2[redacted]");
   if (opts.redactUrls) scrubbed = scrubbed.replace(URL_PATTERN, "[redacted-url]");
   return scrubbed
+    .replace(PATH_QUERY_OR_FRAGMENT, "$1$2")
     .replace(PROVIDER_TOKEN_PATTERN, "[redacted-token]")
     .replace(CUID_PATTERN, "[redacted-token]")
     .replace(LONG_HEX_PATTERN, "[redacted-token]");
-}
-
-function isAddressAutocompleteValue(value: unknown) {
-  return typeof value === "string" && ADDRESS_AUTOCOMPLETE_PATH_PATTERN.test(value);
-}
-
-function scrubAddressAutocompleteQuery(value: string) {
-  return value.replace(ADDRESS_AUTOCOMPLETE_QUERY_PATTERN, "$1q=[redacted]");
 }
 
 function scrubValue(value: unknown, depth = 0): unknown {
@@ -118,20 +112,38 @@ function scrubValue(value: unknown, depth = 0): unknown {
 
   const out: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (HEADER_BAG.test(key)) {
+      out[key] = child && typeof child === "object" && !Array.isArray(child)
+        ? scrubHeaders(child as Record<string, unknown>) : "[redacted]";
+      continue;
+    }
+    if (HEADER_ATTRIBUTE.test(key)) {
+      out[key] = "[redacted]";
+      continue;
+    }
     const preserveHashedEmail = EMAIL_HASH_KEY_PATTERN.test(key) &&
       typeof child === "string" &&
       EMAIL_HASH_VALUE_PATTERN.test(child);
-    out[key] = preserveHashedEmail ? child : SECRET_KEY_PATTERN.test(key) ? "[redacted]" : scrubValue(child, depth + 1);
+    // Preserve SDK correlation IDs, which would otherwise match the long hex filter.
+    const traceId = key === "trace_id" && typeof child === "string" && /^[0-9a-f]{32}$/i.test(child);
+    out[key] = preserveHashedEmail || traceId ? child
+      : SECRET_KEY_PATTERN.test(key) || PRIVATE_FIELD.test(key) ? "[redacted]" : scrubValue(child, depth + 1);
   }
   return out;
 }
 
-function scrubHeaders(headers: Record<string, string>) {
+function scrubHeaders(headers: Record<string, unknown>) {
   const scrubbed: Record<string, string> = {};
   for (const [key, value] of Object.entries(headers)) {
-    scrubbed[key] = SECRET_KEY_PATTERN.test(key) || IP_HEADER_PATTERN.test(key)
-      ? "[redacted]"
-      : scrubString(value, { redactUrls: true });
+    // Request headers can include location, routing state and arbitrary input.
+    // Keep only bounded trace values. Bot classification runs before this.
+    if (/^x-(trace|request)-id$/i.test(key) && typeof value === "string" && /^[a-z0-9_-]{8,128}$/i.test(value)) {
+      scrubbed[key] = scrubString(value, { redactUrls: true });
+    } else if (/^referer$/i.test(key)) {
+      scrubbed[key] = "[redacted-url]";
+    } else if (SECRET_KEY_PATTERN.test(key) || /^x-forwarded-for$/i.test(key)) {
+      scrubbed[key] = "[redacted]";
+    }
   }
   return scrubbed;
 }
@@ -141,40 +153,49 @@ export function beforeSend(event: ErrorEvent, hint?: EventHint): ErrorEvent | nu
   if (isBotStripeLoadFailure(event, text)) return null;
   if (NOISY_PATTERNS.some((pattern) => pattern.test(text))) return null;
 
-  if (typeof event.message === "string") event.message = scrubString(event.message, { redactUrls: true });
-  const isAddressAutocompleteRequest =
-    isAddressAutocompleteValue(event.request?.url) ||
-    isAddressAutocompleteValue(event.transaction);
-  if (typeof event.transaction === "string") {
-    const transaction = scrubString(event.transaction, { redactUrls: true });
-    event.transaction = isAddressAutocompleteValue(transaction)
-      ? scrubAddressAutocompleteQuery(transaction)
-      : transaction;
+  return sanitizeEvent(event);
+}
+
+function requestPath(value: string) {
+  try {
+    const url = new URL(value, "https://local.invalid");
+    if (url.protocol !== "https:" && url.protocol !== "http:") return "[redacted-url]";
+    const origin = value.startsWith("/") ? "" : url.origin;
+    return scrubString(origin + url.pathname);
+  } catch {
+    return "[redacted-url]";
   }
+}
+
+export function beforeSendSpan(span: SpanJSON): SpanJSON {
+  // Keep timing, status and trace IDs intact.
+  const result = { ...span };
+  if (result.description) result.description = scrubString(result.description, { redactUrls: true });
+  if (result.data) result.data = scrubValue(result.data) as SpanJSON["data"];
+  return result;
+}
+
+export function beforeSendTransaction(event: TransactionEvent): TransactionEvent {
+  return sanitizeEvent(event);
+}
+
+function sanitizeEvent<T extends ErrorEvent | TransactionEvent>(event: T): T {
+  if (typeof event.message === "string") event.message = scrubString(event.message, { redactUrls: true });
+  if (typeof event.transaction === "string") event.transaction = scrubString(event.transaction, { redactUrls: true });
   if (event.exception) event.exception = scrubValue(event.exception) as ErrorEvent["exception"];
+  if (event.spans) event.spans = event.spans.map(beforeSendSpan);
+  if (event.breadcrumbs) event.breadcrumbs = scrubValue(event.breadcrumbs) as ErrorEvent["breadcrumbs"];
 
   if (event.request) {
-    if (event.request.headers) event.request.headers = scrubHeaders(event.request.headers);
-    if (event.request.cookies) event.request.cookies = {};
-    if (typeof event.request.query_string === "string") {
-      const queryString = scrubString(event.request.query_string);
-      event.request.query_string = isAddressAutocompleteRequest
-        ? scrubAddressAutocompleteQuery(queryString)
-        : queryString;
-    } else if (Array.isArray(event.request.query_string)) {
-      event.request.query_string = event.request.query_string.map(([key, value]) => [
-        key,
-        SECRET_KEY_PATTERN.test(key) || (isAddressAutocompleteRequest && key === "q")
-          ? "[redacted]"
-          : scrubString(value),
-      ]);
-    }
-    if (typeof event.request.url === "string") {
-      const url = scrubString(event.request.url);
-      event.request.url = isAddressAutocompleteValue(url)
-        ? scrubAddressAutocompleteQuery(url)
-        : url;
-    }
+    // Rebuild from a small allowlist. The SDK allows query strings in multiple
+    // representations, and a body or server environment can include arbitrary user data.
+    const { url, method, headers, cookies } = event.request;
+    event.request = {
+      ...(method && { method }),
+      ...(url && { url: requestPath(url) }),
+      ...(headers && { headers: scrubHeaders(headers) }),
+      ...(cookies && { cookies: {} }),
+    };
   }
 
   if (event.user) {

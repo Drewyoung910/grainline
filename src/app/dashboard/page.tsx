@@ -21,7 +21,7 @@ import { sellerOwnerPrivateState, sellerOwnerProfileEditorState, sellerOwnerShop
 import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerDashboardState } from "@/lib/sellerProfileOwnerAccess";
 import { readWorkshopListingAttention, readWorkshopOrderQueue } from "@/lib/workshopData";
-import { orderRefundedAway, workshopAttentionRows, workshopShopStatus, type WorkshopAttentionRow } from "@/lib/workshopQueue";
+import { orderRefundedAway, workshopPaymentState, workshopAttentionRows, workshopShopStatus, type WorkshopAttentionRow } from "@/lib/workshopQueue";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { getCaseSellerActiveCount } from "@/lib/caseSellerAggregateAuthority";
 
@@ -262,6 +262,8 @@ async function DashboardPageContent({
         ) : (
           <ul className="divide-y divide-neutral-100">
             {orderQueue.recent.map((order) => {
+              const refund = orderQueue.refundOutcomes.get(order.id) ?? null;
+              const refundHold = workshopPaymentState(order, refund) === "ON_HOLD";
               const item = order.items[0];
               const extraItems = order.itemCount - 1;
               return (
@@ -286,7 +288,7 @@ async function DashboardPageContent({
                       </span>
                     </span>
                     <span className="hidden shrink-0 rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[12.5px] font-medium text-neutral-700 sm:inline">
-                      {orderRefundedAway(order, orderQueue.refundOutcomes.get(order.id) ?? null)
+                      {refundHold ? "Refund processing" : orderRefundedAway(order, refund)
                         ? "Fully refunded"
                         : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING", { audience: "seller" })}
                     </span>
@@ -299,7 +301,7 @@ async function DashboardPageContent({
                       </span>
                       {/* Below sm the pill is hidden, so keep the status readable. */}
                       <span className="text-xs text-neutral-500 sm:hidden">
-                        {orderRefundedAway(order, orderQueue.refundOutcomes.get(order.id) ?? null)
+                        {refundHold ? "Refund processing" : orderRefundedAway(order, refund)
                           ? "Fully refunded"
                           : fulfillmentStatusLabel(order.fulfillmentStatus ?? "PENDING", { audience: "seller" })}
                       </span>

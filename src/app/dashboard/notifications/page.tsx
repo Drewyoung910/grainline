@@ -27,12 +27,13 @@ import {
   Package,
   MessageCircle,
   Heart,
+  BookOpen,
+  Commission,
   CustomWork,
   AlertTriangle,
   CheckCircle,
   XCircle,
   Star,
-  Edit,
   User,
 } from "@/components/icons";
 import type { NotificationType } from "@prisma/client";
@@ -84,6 +85,8 @@ function typeIcon(type: NotificationType) {
     case "CUSTOM_ORDER_REQUEST":
     case "CUSTOM_ORDER_LINK":
       return { Icon: CustomWork, color: "text-amber-700" };
+    case "COMMISSION_INTEREST":
+      return { Icon: Commission, color: "text-teal-600" };
     // Good news shouldn't wear a warning sign.
     case "CASE_RESOLVED":
     case "REFUND_ISSUED":
@@ -105,7 +108,7 @@ function typeIcon(type: NotificationType) {
       return { Icon: Star, color: "text-amber-500" };
     case "NEW_BLOG_COMMENT":
     case "BLOG_COMMENT_REPLY":
-      return { Icon: Edit, color: "text-neutral-500" };
+      return { Icon: BookOpen, color: "text-neutral-500" };
     case "NEW_FOLLOWER":
       return { Icon: User, color: "text-neutral-500" };
     default:
@@ -143,7 +146,7 @@ export default async function NotificationsPage({
   const { page: pageStr, filter: rawFilter } = await searchParams;
   const requestedPage = parseBoundedPositiveIntParam(pageStr, 1, 1000);
   const requestedFilter =
-    typeof rawFilter === "string" && rawFilter in FILTER_PARAMS ? rawFilter : "all";
+    typeof rawFilter === "string" && Object.hasOwn(FILTER_PARAMS, rawFilter) ? rawFilter : "all";
 
   // Filters need the filtered database function; before that release is
   // applied, fall back to the unfiltered list and hide the filter control.

@@ -62,6 +62,7 @@ export default function ActionForm({
   warnOnUnsavedChanges = false,
   errorAsToast = false,
   successToast = "Saved",
+  connectionErrorMessage,
 }: {
   action: (prevState: unknown, formData: FormData) => Promise<{ ok: boolean; error?: string }>;
   children: React.ReactNode;
@@ -77,8 +78,26 @@ export default function ActionForm({
   /** Toast shown on success; null for forms whose result is already on screen
    * (a sent message appears in the thread). */
   successToast?: string | null;
+  /** What to say when the request never got an answer (no signal, dropped
+   * Wi-Fi). Without it such a failure leaves the page for the error screen;
+   * with it the form stays put with everything still typed in. */
+  connectionErrorMessage?: { offline: string; unconfirmed: string };
 }) {
-  const [state, formAction] = useActionState(action, { ok: false });
+  const [state, formAction] = useActionState(
+    async (previous: { ok: boolean; error?: string }, formData: FormData) => {
+      if (!connectionErrorMessage) return action(previous, formData);
+      try {
+        return await action(previous, formData);
+      } catch (error) {
+        if (isNextNavigationSignal(error)) throw error;
+        return {
+          ok: false,
+          error: navigator.onLine === false ? connectionErrorMessage.offline : connectionErrorMessage.unconfirmed,
+        };
+      }
+    },
+    { ok: false },
+  );
   const formRef = useRef<HTMLFormElement>(null);
   // Photo uploads inside this form report when they start and finish; Save
   // waits for them, or it would send the image that was there before.
@@ -241,6 +260,13 @@ export default function ActionForm({
       </form>
     </>
   );
+}
+
+// redirect() and notFound() inside a server action arrive as thrown signals
+// for the router, not as failures.
+function isNextNavigationSignal(error: unknown) {
+  const digest = error && typeof error === "object" && "digest" in error ? error.digest : null;
+  return typeof digest === "string" && digest.startsWith("NEXT_");
 }
 
 function restoreFormValues(

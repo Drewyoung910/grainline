@@ -297,9 +297,18 @@ export function MakerMapSkeleton() {
         <Pulse className="h-7 w-40" />
         <Pulse className="h-4 w-80 max-w-full" />
       </header>
-      <section className="overflow-hidden rounded-lg border border-stone-200/60">
-        <Pulse className="h-[520px] w-full rounded-none" />
-      </section>
+      {/* Same frame as MakersMapExplorer, so the map lands where this was. */}
+      <div className="grid gap-5 lg:h-[clamp(30rem,74dvh,46rem)] lg:grid-cols-[minmax(0,1fr)_21rem] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_23rem]">
+        <Pulse className="h-[min(52dvh,26rem)] w-full rounded-2xl lg:h-full" />
+        <div className="min-w-0 overflow-hidden">
+          <Pulse className="mb-3 h-8 w-40" />
+          <div className="flex gap-3 lg:flex-col lg:gap-4">
+            {Array.from({ length: 3 }).map((_, index) => (
+              <Pulse key={index} className="h-52 w-[16.5rem] shrink-0 rounded-lg lg:w-full" />
+            ))}
+          </div>
+        </div>
+      </div>
       <section className="space-y-4 border-t border-neutral-100 pt-6">
         <Pulse className="h-4 w-44" />
         {Array.from({ length: 4 }).map((_, index) => (

@@ -12,11 +12,12 @@ import SearchBar from "@/components/SearchBar";
 import SearchParamsListener from "@/components/SearchParamsListener";
 import NotificationBell from "@/components/NotificationBell";
 import UserAvatarMenu from "@/components/UserAvatarMenu";
-import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, CustomWork, BookOpen, Package, MapPin } from "@/components/icons";
+import { MessageCircle, ShoppingBag, Menu, X, Search, Rss, User, Store, Shield, Commission, BookOpen, Package, MapPin } from "@/components/icons";
 import { anonymousCartCount } from "@/lib/anonymousCart";
 import { subscribeCartUpdated } from "@/lib/cartEvents";
 import { avatarInitial } from "@/lib/avatarInitials";
 import { signOutWithRetry } from "@/lib/signOutWithRetry";
+import { useOutsidePress } from "@/hooks/useOutsidePress";
 
 export default function Header() {
   const pathname = usePathname();
@@ -235,6 +236,19 @@ export default function Header() {
       return true;
     });
   }, [searchOpen, mobileSearchId]);
+  const mobileSearchPopupRef = React.useRef<HTMLDivElement>(null);
+  // Both popovers close on a press anywhere else. There is deliberately no
+  // full-screen layer in here; see useOutsidePress for what it did to Safari.
+  useOutsidePress({
+    active: drawerOpen && !drawerClosing,
+    inside: [drawerRef, menuButtonRef],
+    onOutsidePress: closeDrawer,
+  });
+  useOutsidePress({
+    active: searchOpen && !searchClosing,
+    inside: [mobileSearchPopupRef, mobileSearchTriggerRef],
+    onOutsidePress: closeMobileSearch,
+  });
   const openMobileSearch = React.useCallback(() => {
     clearMobileSearchCloseTimer();
     setSearchClosing(false);
@@ -513,9 +527,11 @@ export default function Header() {
     "group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
   const mobileIconButtonClass =
     "relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
+  // Words press down by one pixel instead of shrinking: a percentage moves a
+  // long label much further than a short one. Round icons, all one size, scale.
   const navLinkClass = (href: string) => {
     const current = pathname === href || pathname.startsWith(`${href}/`);
-    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[scale,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 motion-safe:active:scale-[0.97] ${
+    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[translate,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 motion-safe:active:translate-y-px ${
       current ? "after:scale-x-100" : "after:scale-x-0"
     }`;
   };
@@ -537,7 +553,7 @@ export default function Header() {
           not this viewport-attached layer. Safari extends fixed/sticky edge
           paint into its native toolbar, even when that paint later fades. */}
       {/* Frosted paper lives on its own layer: a backdrop-filter on the
-          header itself would trap the menu's fixed click-catcher inside the
+          header itself would trap the menu's fixed card inside the
           header's box. It fades in as soon as the homepage starts scrolling. */}
       <span
         aria-hidden="true"
@@ -626,7 +642,7 @@ export default function Header() {
                   isLoaded ? (
                     <Link
                       href={signInHref}
-                      className="inline-flex h-10 items-center whitespace-nowrap rounded-full border border-current/35 px-4 text-sm font-medium text-current transition-[background-color,border-color,scale] duration-200 hover:bg-current/10 motion-safe:active:scale-[0.97]"
+                      className="inline-flex h-10 items-center whitespace-nowrap rounded-full border border-current/35 px-4 text-sm font-medium text-current transition-[background-color,border-color,translate] duration-200 hover:bg-current/10 motion-safe:active:translate-y-px"
                     >
                       Sign in
                     </Link>
@@ -701,8 +717,8 @@ export default function Header() {
           {/* Hamburger */}
           <button
             ref={menuButtonRef}
-            onClick={openDrawer}
-            aria-label="Open menu"
+            onClick={() => (drawerOpen && !drawerClosing ? closeDrawer() : openDrawer())}
+            aria-label={drawerOpen && !drawerClosing ? "Close menu" : "Open menu"}
             aria-expanded={drawerOpen}
             aria-haspopup="dialog"
             aria-controls={drawerOpen ? drawerId : undefined}
@@ -718,14 +734,9 @@ export default function Header() {
       {/* ── Mobile search dropdown ─────────────────────────────────────── */}
       {searchOpen && (
         <>
-          {/* Transparent backdrop — click outside closes the bar */}
-          <div
-            className="fixed inset-0 z-40 lg:hidden"
-            onClick={() => closeMobileSearch()}
-            aria-hidden="true"
-          />
           <div
             id={mobileSearchId}
+            ref={mobileSearchPopupRef}
             data-mobile-search-popup
             className={`absolute left-3 right-3 top-[calc(100%+0.5rem)] z-50 lg:hidden motion-reduce:animate-none sm:left-6 sm:right-6 ${
               searchClosing ? "animate-search-pop-out pointer-events-none" : "animate-search-pop-in"
@@ -739,17 +750,6 @@ export default function Header() {
       {/* ── Mobile drawer ─────────────────────────────────────────────── */}
       {drawerOpen && (
         <>
-          {/* Click-catcher — transparent on purpose. A painted full-screen
-              overlay compositing in/out is what made mobile
-              Safari's top/bottom browser bars flash on open, close, and
-              navigation; the notifications popover has no painted backdrop
-              and no flash. touch-none still swallows scroll gestures here. */}
-          <div
-            className="fixed inset-0 z-[1000] touch-none"
-            onClick={() => closeDrawer()}
-            aria-hidden="true"
-          />
-
           {/* Panel — floating card anchored top-right, sized to content */}
           <div
             id={drawerId}
@@ -760,7 +760,7 @@ export default function Header() {
             onBlur={(e) => {
               // Close when keyboard focus leaves the popover (popover
               // pattern). relatedTarget is null for pointer taps on
-              // non-focusable areas — the click-catcher handles those.
+              // non-focusable areas — useOutsidePress handles those.
               if (
                 e.relatedTarget instanceof Node &&
                 drawerRef.current &&
@@ -825,7 +825,7 @@ export default function Header() {
                   className={`flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2.5 text-[15px] text-neutral-800 ${drawerItemHover}`}
                   onClick={() => closeDrawer()}
                 >
-                  <CustomWork size={18} className={drawerIconText} />
+                  <Commission size={18} className={drawerIconText} />
                   Commission Room
                 </Link>
 
@@ -943,7 +943,7 @@ export default function Header() {
               >
                 {/* Avatar + name row — display only */}
                 <div className="flex items-center gap-3 px-3 py-2">
-                  <div className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full ${(avatarImageUrl ?? imageUrl) ? "bg-neutral-200" : "bg-[#2C1F1A]"}`}>
+                  <div className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-sm ring-1 ring-black/25 ${(avatarImageUrl ?? imageUrl) ? "bg-neutral-200" : "bg-[#2C1F1A]"}`}>
                     {(avatarImageUrl ?? imageUrl) ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img

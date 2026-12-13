@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { useToast } from "@/components/Toast";
 import { useDialogFocus } from "@/lib/dialogFocus";
+import { useOutsidePress } from "@/hooks/useOutsidePress";
 import { ChevronDown, MoreHorizontal } from "@/components/icons";
 
 type Props = {
@@ -33,25 +34,6 @@ const REPORT_REASONS = [
 const MENU_WIDTH = 264;
 const MENU_MARGIN = 8;
 const MENU_MIN_SPACE = 240;
-
-// The press that dismisses the menu must not also open the photo or link
-// underneath it. Cancels only the click that belongs to the current press.
-function swallowClickOfThisPress() {
-  const onClick = (event: MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  const stop = () => {
-    document.removeEventListener("pointerup", stopSoon, true);
-    document.removeEventListener("pointercancel", stop, true);
-    document.removeEventListener("click", onClick, true);
-  };
-  // The click event follows pointerup in the same task sequence.
-  const stopSoon = () => window.setTimeout(stop, 50);
-  document.addEventListener("click", onClick, true);
-  document.addEventListener("pointerup", stopSoon, true);
-  document.addEventListener("pointercancel", stop, true);
-}
 
 export default function BlockReportButton({ targetUserId, targetName, initialBlocked = false, targetType, targetId, afterBlockHref, appearance = "icon" }: Props) {
   const router = useRouter();
@@ -151,22 +133,11 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
     setOpen(true);
   }
 
-  // Close on a press outside the menu and its trigger. There is no covering
-  // layer: the trigger must receive its own second click so it can toggle and
-  // play the same press as the header icons.
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (dialogRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
-      swallowClickOfThisPress();
-      handleClose();
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
-    // handleClose reads live state through refs and setters.
-  }, [open]);
+  useOutsidePress({
+    active: open,
+    inside: [dialogRef, triggerRef],
+    onOutsidePress: handleClose,
+  });
 
   // Reposition on scroll/resize while open.
   useEffect(() => {
@@ -286,6 +257,7 @@ export default function BlockReportButton({ targetUserId, targetName, initialBlo
     <>
       <button
         ref={triggerRef}
+        type="button"
         onClick={open ? handleClose : handleOpen}
         className={appearance === "button"
           ? `btn btn-sm btn-secondary size-[38px] p-0! pointer-coarse:size-11 ${open ? "bg-[#F3EEE5]!" : ""}`

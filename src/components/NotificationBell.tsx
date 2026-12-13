@@ -10,18 +10,20 @@ import {
   Package,
   MessageCircle,
   Heart,
+  BookOpen,
+  Commission,
   CustomWork,
   AlertTriangle,
   CheckCircle,
   XCircle,
   Star,
-  Edit,
   User,
 } from "@/components/icons";
 import { safeNotificationPath } from "@/lib/notificationLinks";
 import IconHoverTip from "@/components/IconHoverTip";
 import { truncateText } from "@/lib/sanitize";
 import { presentNotificationText } from "@/lib/notificationText";
+import { useOutsidePress } from "@/hooks/useOutsidePress";
 
 type NotificationItem = {
   id: string;
@@ -32,6 +34,9 @@ type NotificationItem = {
   read: boolean;
   createdAt: string;
 };
+
+// Matches the `md` breakpoint where the list stops being a phone card.
+const isPhoneWidth = () => window.innerWidth < 768;
 
 const NOTIFICATION_CHANNEL = "grainline:notifications";
 const MAX_NOTIFICATION_ITEMS = 20;
@@ -94,14 +99,14 @@ function typeIcon(type: NotificationType) {
     case "NEW_BLOG_COMMENT":
     case "BLOG_COMMENT_REPLY":
     case "FOLLOWED_MAKER_NEW_BLOG":
-      return { Icon: Edit, color: "text-neutral-500" };
+      return { Icon: BookOpen, color: "text-neutral-500" };
     case "NEW_FOLLOWER":
       return { Icon: User, color: "text-neutral-500" };
     case "FOLLOWED_MAKER_NEW_LISTING":
     case "SELLER_BROADCAST":
       return { Icon: Bell, color: "text-teal-600" };
     case "COMMISSION_INTEREST":
-      return { Icon: CustomWork, color: "text-teal-600" };
+      return { Icon: Commission, color: "text-teal-600" };
     case "LISTING_APPROVED":
       return { Icon: CheckCircle, color: "text-green-600" };
     case "LISTING_REJECTED":
@@ -436,6 +441,15 @@ export default function NotificationBell({
     return () => document.removeEventListener("keydown", onKey);
   }, [closeDropdown, open]);
 
+  // On phones the press that closes the list is used up, so it can't also open
+  // the photo or link behind it.
+  useOutsidePress({
+    active: open && !closing,
+    inside: [containerRef],
+    onOutsidePress: closeDropdown,
+    when: isPhoneWidth,
+  });
+
   // Close on outside click
   React.useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -561,19 +575,6 @@ export default function NotificationBell({
       {open && (
         <>
           <div
-            aria-hidden="true"
-            className="fixed inset-0 z-40 md:hidden"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              closeDropdown();
-            }}
-          />
-          <div
             ref={dropdownRef}
             id={dropdownId}
             role="dialog"
@@ -642,11 +643,11 @@ export default function NotificationBell({
           </ul>
 
           {/* Footer */}
-          <div className={`px-4 py-2 ${notificationFooterClass}`}>
+          <div className={`p-1.5 ${notificationFooterClass}`}>
             <Link
               href="/dashboard/notifications"
               onClick={closeDropdown}
-              className="block text-center text-xs font-medium text-neutral-700 hover:text-neutral-900 hover:underline"
+              className="flex min-h-10 items-center justify-center rounded-xl text-[13px] font-medium text-neutral-700 transition-[background-color,color,scale] duration-150 hover:bg-[#F7F5F0] hover:text-neutral-900 active:bg-[#EFEAE0] motion-safe:active:scale-[0.97]"
             >
               See all notifications
             </Link>

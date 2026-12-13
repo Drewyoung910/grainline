@@ -8,6 +8,8 @@ import { formatSnippet } from "@/lib/messageSnippet";
 import { MessageCircle } from "@/components/icons";
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import { firstSearchParams } from "@/lib/queryParams";
+import { messageInboxNextCursor, messageInboxPagePath } from "@/lib/messageInboxNavigation";
 import { parseMessageCursor } from "@/lib/messageCursor";
 import { countActorUnreadMessages, listActorConversationInbox } from "@/lib/conversationMessageAuthority";
 import { sellerConversationParticipantCards } from "@/lib/sellerProfileParticipantAccess";
@@ -18,7 +20,7 @@ import ConversationListItem from "@/components/ConversationListItem";
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 type MessagesPageProps = {
-  searchParams: Promise<{ tab?: string; q?: string; before?: string; beforeId?: string; workspace?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
 function MessagesInboxSkeleton() {
@@ -63,7 +65,7 @@ export default function MessagesPage(props: MessagesPageProps) {
 async function MessagesInbox({
   searchParams,
 }: MessagesPageProps) {
-  const { tab: rawTab = "inbox", q: qParam = "", before, beforeId, workspace: rawWorkspace } = await searchParams;
+  const { tab: rawTab = "inbox", q: qParam = "", before, beforeId, workspace: rawWorkspace } = firstSearchParams(await searchParams);
   const workspace = rawWorkspace === "account" || rawWorkspace === "workshop" ? rawWorkspace : undefined;
   const tab: MessageInboxTab = rawTab === "unread" || rawTab === "sent" || rawTab === "archived"
     ? rawTab
@@ -132,18 +134,6 @@ async function MessagesInbox({
   const list =
     tab === "unread" ? unreadList : tab === "sent" ? sentList : tab === "archived" ? enrich : inboxList;
 
-  const oldestConversation = convos[convos.length - 1];
-  const olderConversationsHref = oldestConversation
-    ? (() => {
-        const params = new URLSearchParams();
-        if (workspace) params.set("workspace", workspace);
-        if (tab !== "inbox") params.set("tab", tab);
-        if (q) params.set("q", q);
-        params.set("before", String(oldestConversation.updatedAt.getTime()));
-        params.set("beforeId", oldestConversation.id);
-        return `/messages?${params.toString()}`;
-      })()
-    : null;
   const currentInboxParams = new URLSearchParams();
   if (workspace) currentInboxParams.set("workspace", workspace);
   if (tab !== "inbox") currentInboxParams.set("tab", tab);
@@ -154,6 +144,9 @@ async function MessagesInbox({
   }
   const currentInboxSuffix = currentInboxParams.toString();
   const currentInboxPath = currentInboxSuffix ? `/messages?${currentInboxSuffix}` : "/messages";
+  const olderConversationsHref = hasMoreConversations
+    ? messageInboxPagePath(currentInboxPath, messageInboxNextCursor(convos.at(-1)))
+    : null;
 
   return (
     <main className="lg:h-full">
@@ -177,14 +170,14 @@ async function MessagesInbox({
         <div className="overflow-hidden border-t border-dashed border-stone-200/80">
         {list.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-neutral-600">
-          {q ? (
+          {hasMoreConversations || pageCursor ? (
+            <>No matching conversations on this page.</>
+          ) : q ? (
             <>
               No results for “<span className="font-medium">{q}</span>”.
             </>
           ) : tab === "archived" ? (
             <>No archived conversations.</>
-          ) : hasMoreConversations ? (
-            <>None among these conversations. Older ones are below.</>
           ) : tab === "unread" ? (
             <>No unread messages.</>
           ) : tab === "sent" ? (
@@ -218,14 +211,18 @@ async function MessagesInbox({
           })}
           </ul>
         )}
-        {hasMoreConversations && olderConversationsHref && (
-          <div className="mt-4 flex justify-center">
-            <Link
-              href={olderConversationsHref}
-              className="btn btn-sm btn-secondary"
-            >
-              Older conversations
-            </Link>
+        {(pageCursor || olderConversationsHref) && (
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            {pageCursor && (
+              <Link href={messageInboxPagePath(currentInboxPath, null)} className="btn btn-sm btn-secondary">
+                Newest
+              </Link>
+            )}
+            {olderConversationsHref && (
+              <Link href={olderConversationsHref} className="btn btn-sm btn-secondary">
+                Older conversations
+              </Link>
+            )}
           </div>
         )}
         </div>
