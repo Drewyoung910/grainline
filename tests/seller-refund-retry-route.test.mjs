@@ -20,12 +20,14 @@ function compile(source) {
 class ReconciliationRequired extends Error {}
 class TerminalStatus extends Error {}
 
-const claim = { claimId: "order_refund_claim_1", claimGeneration: 1n, refundAmountCents: 5000, action: "replay" };
+const fresh = { type: "FULL", intent: "START", amountCents: 5000, currency: "usd" };
+const retry = { ...fresh, intent: "RETRY" };
+const claim = { currency: "usd", claimId: "order_refund_claim_1", claimGeneration: 1n, refundAmountCents: 5000, action: "replay" };
 const refund = { primaryRefundId: "re_1", refundIds: ["re_1"] };
 
 // The real route, with the database and Stripe replaced. Which state the order
 // is in comes from these answers, as it would from the fixed SQL functions.
-function fixture({ decisions, claimResult = claim, provider = async () => refund }) {
+function fixture({ decisions, claimResult = { ...claim, action: decisions[0] === "PROCESSING" ? "replay" : "claimed" }, provider = async () => refund }) {
   const path = "src/app/api/orders/[id]/refund/route.ts";
   const state = { claims: 0, providerCalls: 0, finalized: 0, ambiguous: [] };
   const queue = [...decisions];
@@ -58,12 +60,13 @@ function fixture({ decisions, claimResult = claim, provider = async () => refund
     "@/lib/httpStatus": { HTTP_STATUS },
     "@/lib/orderSellerRefundPreflightAuthority": { sellerRefundPreflight: async () => queue.shift() },
     "@/lib/orderRefundClaimAuthority": {
+      SellerRefundConfirmationChanged: class extends Error {},
       claimSellerOrderRefund: async () => {
         state.claims += 1;
         return claimResult;
       },
     },
-    "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: () => ({ evidence: true }) },
+    "@/lib/orderRefundRecordAuthority": { orderRefundProviderEvidence: value => ({ refundStatus: value.status ?? null }) },
     "@/lib/orderRefundFinalization": {
       finalizeSellerOrderRefund: async () => {
         state.finalized += 1;
@@ -89,10 +92,10 @@ function fixture({ decisions, claimResult = claim, provider = async () => refund
   }, { filename: path });
   return {
     state,
-    post: () => exports.POST(
+    post: (body = decisions[0] === "PROCESSING" ? retry : fresh) => exports.POST(
       new Request("https://example.test/api/orders/order/refund", {
         method: "POST",
-        body: JSON.stringify({ type: "FULL" }),
+        body: JSON.stringify(body),
       }),
       { params: Promise.resolve({ id: "order" }) },
     ),
@@ -143,4 +146,35 @@ test("a dropped connection stays retryable and does not bother staff", async () 
   const response = await subject.post();
   assert.equal(response.status, 503);
   assert.deepEqual(subject.state.ambiguous, []);
+});
+
+test("old tabs and a missing or incomplete confirmation cannot start a refund", async () => {
+  for (const body of [{}, { type: "FULL" }, { ...fresh, currency: undefined }, { ...fresh, intent: undefined },
+    { ...fresh, type: undefined }, { ...fresh, amountCents: null }, { ...fresh, currency: "US" }]) {
+    const subject = fixture({ decisions: ["READY"] });
+    assert.ok([400, 409].includes((await subject.post(body)).status));
+    assert.equal(subject.state.claims, 0);
+    assert.equal(subject.state.providerCalls, 0);
+  }
+});
+
+test("a stale refund button must never turn retry into start or the reverse", async () => {
+  for (const [decision, body] of [["READY", retry], ["PROCESSING", fresh]]) {
+    const subject = fixture({ decisions: [decision] });
+    assert.equal((await subject.post(body)).status, 409);
+    assert.equal(subject.state.claims, 0);
+    assert.equal(subject.state.providerCalls, 0);
+  }
+});
+
+test("a durable record only reports completion for a confirmed refund, without provider identifiers", async () => {
+  for (const status of ["pending", "requires_action", null, "succeeded"]) {
+    const subject = fixture({ decisions: ["READY"], provider: async () => ({ ...refund, status }) });
+    const response = await subject.post();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      ok: true, orderId: "order", refundAmountCents: 5000, currency: "usd", refundFinal: status === "succeeded",
+    });
+    assert.equal(subject.state.finalized, 1);
+  }
 });

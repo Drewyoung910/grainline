@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
+import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { loadWithStubs } from "../../../tests/helpers/load-with-stubs.mjs";
 import { assertDisposablePostgresTarget } from "../postgres/adapter.mjs";
 
 // Behavior proof for 20261212010000_prepare_usability_read_projections, run
@@ -248,9 +251,33 @@ export async function proveUsabilityReadProjections({ connectionString, database
          "stripeTransferId"=$4 WHERE id=$1`,
       [orderId, "pi_" + suffix, "ch_" + suffix, "tr_" + suffix],
     );
-    const [{ claim }] = await runtime(seller,
-      "SELECT public.grainline_seller_refund_claim($1,$2) AS claim", [seller, orderId]);
-    assert.equal(claim.action, "claimed");
+    // Exercise the application's actual transaction as the runtime login.
+    // Simulate changes between the earlier preflight and the locked claim.
+    const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: runtimeUrl.toString() }) });
+    let claim;
+    try {
+      const { claimSellerOrderRefund, SellerRefundConfirmationChanged } = loadWithStubs(
+        "src/lib/orderRefundClaimAuthority.ts", { "@/lib/db": { prisma } },
+      );
+      const request = { actorUserId: seller, orderId, amountCents: 1200, currency: "usd", intent: "START" };
+      for (const change of [{ intent: "RETRY" }, { amountCents: 1199 }, { currency: "cad" }]) {
+        await assert.rejects(claimSellerOrderRefund({ ...request, ...change }), SellerRefundConfirmationChanged);
+        const row = (await database.query(
+          'SELECT "refundClaimId", "sellerRefundId" FROM public."Order" WHERE id=$1', [orderId],
+        )).rows[0];
+        assert.deepEqual(row, { refundClaimId: null, sellerRefundId: null });
+      }
+      claim = await claimSellerOrderRefund(request);
+      assert.equal(claim.action, "claimed");
+      await assert.rejects(claimSellerOrderRefund(request), SellerRefundConfirmationChanged);
+      const replay = await claimSellerOrderRefund({ ...request, intent: "RETRY" });
+      assert.equal(replay.action, "replay");
+      assert.equal(replay.claimId, claim.claimId);
+      assert.equal(replay.claimGeneration, claim.claimGeneration);
+      assert.equal(replay.idempotencyScope, claim.idempotencyScope);
+    } finally {
+      await prisma.$disconnect();
+    }
     const [{ result }] = await runtime(seller,
       "SELECT public.grainline_seller_refund_record($1,$2,$3,'re_'||$4,'pending','trr_'||$4,1150) AS result",
       [seller, claim.claimId, claim.claimGeneration, suffix]);

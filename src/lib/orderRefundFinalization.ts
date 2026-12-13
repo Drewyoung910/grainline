@@ -37,6 +37,7 @@ export async function finalizeSellerOrderRefund(input: {
       return { result, emailOutboxId: null };
     }
 
+    const refundConfirmed = input.evidence.refundStatus === "succeeded";
     const sourceId = localRefundEvidenceEventId(
       SELLER_REFUND_ACTION,
       result.refundId,
@@ -44,8 +45,8 @@ export async function finalizeSellerOrderRefund(input: {
     await createNotificationOrThrow({
       userId: result.buyerUserId,
       type: "REFUND_ISSUED",
-      title: "Refund issued",
-      body: "Your refund has been issued.",
+      title: refundConfirmed ? "Refund issued" : "Refund submitted",
+      body: refundConfirmed ? "Your refund has been issued." : "Your refund is awaiting confirmation. Check your order for updates.",
       sourceType: NOTIFICATION_SOURCE_TYPES.ORDER_PAYMENT,
       sourceId: sourceId,
       relatedUserId: input.actorUserId,
@@ -58,6 +59,7 @@ export async function finalizeSellerOrderRefund(input: {
     if (buyer?.email) {
       const email = renderRefundIssuedEmail({
         buyer,
+        refundConfirmed,
         refundAmountCents: result.refundAmountCents,
         currency: input.claim.currency,
         orderId: result.orderId,
@@ -114,6 +116,7 @@ export async function finalizeBlockedCheckoutOrderRefund(input: {
       return { result, emailOutboxId: null };
     }
 
+    const refundConfirmed = input.evidence.refundStatus === "succeeded";
     const sourceId = localRefundEvidenceEventId(
       BLOCKED_CHECKOUT_REFUND_ACTION,
       result.refundId,
@@ -122,8 +125,10 @@ export async function finalizeBlockedCheckoutOrderRefund(input: {
     await createNotificationOrThrow({
       userId: result.buyerUserId,
       type: "REFUND_ISSUED",
-      title: "Payment refunded",
-      body: "Your payment was refunded because this order could not be completed.",
+      title: refundConfirmed ? "Payment refunded" : "Refund submitted",
+      body: refundConfirmed
+        ? "Your payment was refunded because this order could not be completed."
+        : "We couldn’t complete this order. Your full refund is awaiting confirmation.",
       sourceType: NOTIFICATION_SOURCE_TYPES.ORDER_PAYMENT,
       sourceId,
     }, tx);
@@ -135,6 +140,7 @@ export async function finalizeBlockedCheckoutOrderRefund(input: {
     if (buyer?.email) {
       const email = renderRefundIssuedEmail({
         buyer,
+        refundConfirmed,
         refundAmountCents: result.refundAmountCents,
         currency: input.claim.currency,
         orderId: result.orderId,

@@ -506,7 +506,7 @@ describe("payment and fulfillment side-effect observability", () => {
       source("prisma/migrations/20260824020000_prepare_order_refund_record_authority/migration.sql"),
       /locked_order\."fulfillmentStatus"::text[\s\S]*FROM public\."OrderItem" AS item[\s\S]*UPDATE public\."Listing" AS listing/,
     );
-    assert.match(panel, /JSON\.stringify\(\{ type: "FULL" \}\)/);
+    assert.match(panel, /JSON\.stringify\(\{\s*type: "FULL",\s*intent:/);
     assert.match(panel, /Partial refunds require Grainline staff review/);
     assert.doesNotMatch(panel, /Partial Refund|partialAmount|restoreQuantities/);
     assert.doesNotMatch(salesPage, /restorableRefundItems|canRestoreRefundStock/);

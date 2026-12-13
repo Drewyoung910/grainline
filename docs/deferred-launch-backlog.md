@@ -137,6 +137,26 @@ See the [review record](analytics-review-20261212.md).
 
 ## December 12 refund and checkout acceptance
 
+On the isolated #839 review, all 14 new behavior cases failed against the
+`cb6e41ef3` implementations and passed with the correction. These cover
+stale confirmations, replay intent, response uncertainty, duplicate taps,
+pre-event holds and seller / blocked-checkout buyer notices. The focused
+selection passed 213 checks. Full-chain PostgreSQL 17 exercised the real
+Prisma transaction with a runtime login, including rejection and rollback
+for currency, amount and intent mismatch and reuse of the same claim.
+No real provider was called. See [refund states](https://docs.stripe.com/api/refunds/object).
+
+Older tabs must reload before starting or retrying a refund. Confirm routing
+during version skew and that a superseded application cannot still process
+a new request as the old format. Never reuse the historical seller canary
+unchanged. It sends the unqualified body and expects provider IDs omitted
+from today's public response. Verify Case resolution communications separately.
+Summary rows have no pre-event claim field. Check summary/detail parity during
+a provider outage, terminal failures filtered by the outcome queries, and
+late settlement before clearing this gate. Staff should handle ambiguous
+claims through existing reconciliation. Never infer a successful refund
+from the absence of an event.
+
 Before release, prove the seller queue correction and buyer and maker refund
 states together in staging. Check a pending refund, completion and a failed
 or reversed payment against provider test events. Check pickup privacy, an

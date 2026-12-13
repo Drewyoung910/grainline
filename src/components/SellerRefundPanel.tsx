@@ -31,11 +31,12 @@ export default function SellerRefundPanel({
   const [confirming, setConfirming] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [result, setResult] = React.useState<{ refundAmountCents: number } | null>(null);
+  const inFlight = React.useRef(false);
+  const [feedback, setFeedback] = React.useState<"recorded" | "pending" | "unknown" | null>(null);
   const refundProcessing = refundState === "PROCESSING" || refundState === "AMBIGUOUS";
   const refundAmbiguous = refundState === "AMBIGUOUS";
 
-  if (providerRefundPending && !result) {
+  if (providerRefundPending) {
     return (
       <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <div className="font-semibold">Refund processing</div>
@@ -46,18 +47,16 @@ export default function SellerRefundPanel({
     );
   }
 
-  if (refundProcessing && !result) {
+  if (refundProcessing) {
     return (
       <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <div className="font-semibold">{refundAmbiguous ? "Refund needs review" : "Refund processing"}</div>
         <div className="mt-1">
           {refundAmbiguous
             ? "Stripe refund status is unclear. Staff must reconcile this order before another refund is attempted."
-            : "Stripe is processing this refund. If it stopped partway, you can try it again; Grainline only sends it once."}
+            : "The refund is awaiting confirmation. If the request was interrupted, you can retry the existing attempt."}
         </div>
-        {/* After a recoverable failure the server allows the same refund to
-            be retried, and refuses it while one is still in flight. */}
-        {!refundAmbiguous && (
+        {!refundAmbiguous && (feedback ? statusNotice() : (
           <div className="mt-3 space-y-2">
             <button
               type="button"
@@ -70,12 +69,12 @@ export default function SellerRefundPanel({
             </button>
             {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
           </div>
-        )}
+        ))}
       </div>
     );
   }
 
-  if (refundState === "RECORDED" && !result) {
+  if (refundState === "RECORDED") {
     return (
       <div className="rounded-md border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-900">
         <div className="font-semibold">Refund issued</div>
@@ -86,49 +85,59 @@ export default function SellerRefundPanel({
     );
   }
 
-  if (result) {
+  // Only the refreshed order can display a completed refund. Local state
+  // survives router.refresh(), so never let a response override a staff hold.
+  if (feedback) return statusNotice();
+
+  function statusNotice() {
     return (
-      <div className="rounded-md border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-900">
-        <div className="font-semibold">Refund issued successfully</div>
-        <div>Amount refunded: {fmtMoney(result.refundAmountCents, currency)}</div>
+      <div role="status" className="card-section space-y-3 p-4 text-sm">
+        <p>{feedback === "unknown"
+          ? "We couldn’t confirm the result. Check the order before trying again."
+          : feedback === "pending"
+            ? "Refund submitted. We’re waiting for confirmation."
+            : "Refund recorded. Updating this order…"}</p>
+        <p>Wait for confirmation before shipping or handing over the order.</p>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
+          Check refund status
+        </button>
       </div>
     );
   }
 
   async function submitFullRefund() {
+    if (inFlight.current || feedback) return;
+    inFlight.current = true;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(`/api/orders/${orderId}/refund`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "FULL" }),
+        body: JSON.stringify({
+          type: "FULL",
+          intent: refundState === "PROCESSING" ? "RETRY" : "START",
+          amountCents: orderTotalCents,
+          currency: currency.toLowerCase(),
+        }),
       });
-      let data: Record<string, unknown> | null = null;
-      try {
-        data = await res.json();
-      } catch {
-        // Non-JSON response.
+      const data = await res.json();
+      if (res.ok && data?.ok === true && data.orderId === orderId
+          && data.refundAmountCents === orderTotalCents && data.currency === currency.toLowerCase()
+          && typeof data.refundFinal === "boolean") {
+        setFeedback(data.refundFinal ? "recorded" : "pending");
+      } else if (!res.ok && res.status < 500 && typeof data?.error === "string" && data.error) {
+        setError(data.error);
+      } else {
+        setFeedback("unknown");
       }
-      if (!res.ok) {
-        const message =
-          (typeof data?.error === "string" && data.error) ||
-          (typeof data?.message === "string" && data.message) ||
-          `Refund failed (${res.status})`;
-        // A refusal can leave the order on a staff hold; reload the page so
-        // it stops offering labels and shipping that would now be refused.
-        router.refresh();
-        throw new Error(message);
-      }
-      setResult({ refundAmountCents: (data as Record<string, number>).refundAmountCents });
-      setConfirming(false);
-      // The rest of the order page (payment badge, receipt, label and shipping
-      // controls) still shows the unrefunded order until it reloads.
-      router.refresh();
-    } catch (caught) {
-      setError((caught as Error).message || "Something went wrong. Please try again.");
+    } catch {
+      setFeedback("unknown");
     } finally {
+      inFlight.current = false;
+      setConfirming(false);
       setLoading(false);
+      router.refresh();
     }
   }
 
@@ -148,7 +157,7 @@ export default function SellerRefundPanel({
       </p>
 
       {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           {error}
         </div>
       )}

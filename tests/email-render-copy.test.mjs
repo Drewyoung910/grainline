@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { registerHooks } from "node:module";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -238,6 +239,7 @@ describe("Guild emails", () => {
 describe("refund after a checkout we could not complete", () => {
   it("explains why, for an order the buyer was never told about", () => {
     const { subject, html } = email.renderRefundIssuedEmail({
+      refundConfirmed: true,
       buyer: { email: "a@example.com" },
       refundAmountCents: 6170,
       currency: "usd",
@@ -250,6 +252,7 @@ describe("refund after a checkout we could not complete", () => {
 
   it("leaves an ordinary refund alone", () => {
     const { subject } = email.renderRefundIssuedEmail({
+      refundConfirmed: true,
       buyer: { email: "a@example.com" },
       refundAmountCents: 6170,
       currency: "usd",
@@ -257,4 +260,39 @@ describe("refund after a checkout we could not complete", () => {
     });
     assert.match(subject, /Your refund has been issued/);
   });
+});
+
+describe("refund notices follow the evidence at recording time", () => {
+  for (const checkout of [false, true]) {
+    it((checkout ? "blocked checkout" : "seller refund") + " tells the buyer when completion is unknown", async () => {
+      const notices = [], jobs = [];
+      const record = async () => ({ refundId: "re_test", orderId: "order", refundAmountCents: 6170, buyerUserId: "buyer" });
+      const actions = loadWithStubs("src/lib/orderRefundFinalization.ts", {
+        "@/lib/db": { prisma: { $transaction: run => run({}) } },
+        "@/lib/orderRefundRecordAuthority": { recordSellerOrderRefund: record, recordBlockedCheckoutOrderRefund: record },
+        "@/lib/localRefundEvidence": { localRefundEvidenceEventId: () => "test-event" },
+        "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { ORDER_PAYMENT: "order_payment" } },
+        "@/lib/notifications": { createNotificationOrThrow: input => notices.push(input) },
+        "@/lib/userEmailDeliveryAccess": { userEmailDeliveryRecipient: () => ({ email: "buyer@example.test" }) },
+        "@/lib/email": email,
+        "@/lib/emailOutbox": { enqueueEmailOutboxOnce: input => { jobs.push(input); return { job: null }; } },
+      });
+      for (const refundStatus of ["pending", "requires_action", null, "succeeded"]) {
+        const finalize = checkout ? actions.finalizeBlockedCheckoutOrderRefund : actions.finalizeSellerOrderRefund;
+        await finalize({ actorUserId: "maker", orderId: "order", claim: { currency: "usd" }, evidence: { refundStatus } });
+        const job = jobs.pop(), notice = notices.pop();
+        const copy = [notice.title, notice.body, job.html, job.subject].join(" ");
+        assert.match(job.html, /\$61\.70/);
+        assert.equal(job.dedupKey, "refund-issued:test-event");
+        if (checkout) assert.match(job.subject, /could not be completed/);
+        if (refundStatus === "succeeded") assert.match(copy, /issued|refunded you in full/i);
+        else {
+          assert.match(notice.title, /refund/i);
+          assert.match(notice.body, /awaiting confirmation/i);
+          assert.match(job.html, /awaiting confirmation/i);
+          assert.doesNotMatch(copy, /issued|refunded|5–10 business days/i);
+        }
+      }
+    });
+  }
 });

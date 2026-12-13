@@ -25,7 +25,7 @@ import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
-import { claimSellerOrderRefund } from "@/lib/orderRefundClaimAuthority";
+import { claimSellerOrderRefund, SellerRefundConfirmationChanged } from "@/lib/orderRefundClaimAuthority";
 import {
   orderRefundProviderEvidence,
   type OrderRefundProviderEvidence,
@@ -43,7 +43,9 @@ import { sellerRefundPreflight } from "@/lib/orderSellerRefundPreflightAuthority
 
 const RefundSchema = z.object({
   type: z.enum(["FULL", "PARTIAL"]).optional(),
-  amountCents: z.number().int().positive().optional().nullable(),
+  amountCents: z.number().int().positive().optional(),
+  currency: z.string().regex(/^[a-z]{3}$/).optional(),
+  intent: z.enum(["START", "RETRY"]).optional(),
   restoreStock: z
     .array(
       z.object({
@@ -130,14 +132,21 @@ export async function POST(
       );
     }
 
+    const { intent, amountCents, currency } = refundParsed;
+    if (refundParsed.type !== type || !intent || !amountCents || !currency) {
+      return privateJson(
+        { error: "Reload the order and review the full refund before continuing." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
+
     const initialDecision = await sellerRefundPreflight({
       actorUserId: me.id,
       orderId,
     });
-    // PROCESSING may be this seller's own unconfirmed attempt, which is the retry
-    // the 503 below asks for. The claim replays only that; any other refund in
-    // progress returns no claim and gets the conflict below.
-    const initialConflict = initialDecision === "PROCESSING"
+    // Distinguish an explicit retry from a fresh confirmation. The claim
+    // rechecks both intent and amount under the database lock.
+    const initialConflict = initialDecision === "PROCESSING" && intent === "RETRY"
       ? null
       : sellerRefundPreflightConflictResponse(initialDecision);
     if (initialConflict) {
@@ -147,13 +156,29 @@ export async function POST(
       );
     }
 
+    if (intent === "RETRY" && initialDecision !== "PROCESSING") {
+      return privateJson(
+        { error: "There is no refund to retry. Reload the order to check its status." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
+    }
+
     let refundClaim;
     try {
       refundClaim = await claimSellerOrderRefund({
         actorUserId: me.id,
         orderId,
+        intent,
+        amountCents,
+        currency,
       });
     } catch (error) {
+      if (error instanceof SellerRefundConfirmationChanged) {
+        return privateJson(
+          { error: "The refund details changed. Reload the order before continuing." },
+          { status: HTTP_STATUS.CONFLICT },
+        );
+      }
       // The shared Order constraint closes the final label/refund race after
       // both requests have loaded an eligible row. Prisma's pg adapter retains
       // SQLSTATE but not the CHECK name, so corroborate 23514 against fresh
@@ -259,7 +284,7 @@ export async function POST(
           return privateJson(
             {
               error:
-                "Stripe rejected the refund. Administrator reconciliation is required before retrying.",
+                "The refund needs staff review. Do not retry or ship until it is resolved.",
             },
             { status: HTTP_STATUS.CONFLICT },
           );
@@ -276,7 +301,7 @@ export async function POST(
         return privateJson(
           {
             error:
-              "The refund provider did not confirm the result. Retry shortly; the same refund will not be duplicated.",
+              "The refund result is unknown. Check this order again before retrying.",
           },
           {
             status: HTTP_STATUS.SERVICE_UNAVAILABLE,
@@ -293,7 +318,10 @@ export async function POST(
     }
     return privateJson({
       ok: true,
+      orderId,
       refundAmountCents,
+      currency: refundClaim.currency,
+      refundFinal: refundProviderEvidence?.refundStatus === "succeeded",
     });
   } catch (err) {
     const accountResponse = accountAccessErrorResponse(err);

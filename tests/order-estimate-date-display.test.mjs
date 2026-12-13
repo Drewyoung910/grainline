@@ -283,3 +283,22 @@ test("both participants see the pending full refund without premature fulfillmen
     assert.doesNotMatch(done.html, /On hold|Fulfillment actions/);
   }
 });
+
+for (const kind of ["seller", "buyer"]) {
+  test(kind + " pauses handoff even before an unresolved claim has a payment event or amount", async () => {
+    for (const sellerRefundState of ["PROCESSING", "AMBIGUOUS"]) {
+      for (const pickup of [false, true]) {
+        const result = await detail(kind, order({
+          fulfillmentMethod: pickup ? "PICKUP" : "SHIPPING",
+          fulfillmentStatus: pickup ? "READY_FOR_PICKUP" : "PENDING",
+          shippedAt: null, trackingNumber: null, sellerRefundState,
+        }));
+        assert.match(result.html, /On hold/);
+        assert.doesNotMatch(result.html, /Fulfillment actions|coordinate pickup|set a time|Refund issued|Net total|Your maker is on it/i);
+        assert.equal(result.props.fulfillmentStopped, true);
+      }
+      const transit = await detail(kind, order({ sellerRefundState }));
+      assert.match(transit.timelineHtml, /tracking-fixture/);
+    }
+  });
+}

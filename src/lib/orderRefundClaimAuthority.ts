@@ -135,9 +135,33 @@ function validateClaim(
   } satisfies OrderRefundClaim;
 }
 
-export async function claimSellerOrderRefund(
+export class SellerRefundConfirmationChanged extends Error {}
+
+// The fixed function may create a claim, even if preflight saw an older
+// pending attempt. Roll back that write on mismatch, before any provider I/O.
+export async function claimSellerOrderRefund(input: {
+  actorUserId: string;
+  orderId: string;
+  intent: "START" | "RETRY";
+  amountCents: number;
+  currency: string;
+}) {
+  return prisma.$transaction(async (tx) => {
+    const claim = await readSellerClaim(input, tx);
+    if (claim && (
+      claim.action !== (input.intent === "RETRY" ? "replay" : "claimed")
+      || claim.refundAmountCents !== input.amountCents
+      || claim.currency !== input.currency
+    )) {
+      throw new SellerRefundConfirmationChanged();
+    }
+    return claim;
+  });
+}
+
+async function readSellerClaim(
   input: { actorUserId: string; orderId: string },
-  client: RefundClaimClient = prisma,
+  client: RefundClaimClient,
 ) {
   const rows = await client.$queryRaw<Array<{ claim: unknown }>>`
     SELECT public.grainline_seller_refund_claim(

@@ -827,10 +827,28 @@ export function renderRefundIssuedEmail(opts: {
   currency?: string | null;
   orderId: string;
   checkoutNotCompleted?: boolean;
+  refundConfirmed?: boolean;
 }): RenderedEmail {
-  const { buyer, refundAmountCents, currency, orderId, checkoutNotCompleted } = opts;
+  const { buyer, refundAmountCents, currency, orderId, checkoutNotCompleted, refundConfirmed } = opts;
   const name = buyer.name || "there";
   const orderUrl = `${APP_URL}/dashboard/orders/${orderId}`;
+
+  // A queued payload without explicit confirmation cannot promise settlement.
+  if (!refundConfirmed) {
+    const message = checkoutNotCompleted
+      ? "we couldn’t complete your order. Your full refund is awaiting confirmation."
+      : "your refund is awaiting confirmation.";
+    return {
+      to: buyer.email,
+      subject: `${checkoutNotCompleted ? "Your order could not be completed" : "Refund awaiting confirmation"}${orderSubjectSuffix(orderId)}`,
+      html: baseTemplate("Refund submitted", `
+        <p>Hi ${esc(name)}, ${message}</p>
+        <p><strong>${fmtCents(refundAmountCents, currency)}</strong></p>
+        <p>Check your order for the latest status. Contact Grainline support if you need help.</p>
+        ${btn("View order", orderUrl)}
+      `),
+    };
+  }
 
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, ${checkoutNotCompleted

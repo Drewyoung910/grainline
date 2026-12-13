@@ -248,7 +248,9 @@ export default async function BuyerOrderDetailPage({
     activeCase?.refundAmountCents ??
     externalRefund?.amountCents ??
     null;
+  const claimPending = order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS";
   const paymentState = orderPaymentPresentationState({
+    claimPending,
     paid: order.paidAt != null,
     orderTotalCents: total,
     refundAmountCents: refundCents,
@@ -261,7 +263,7 @@ export default async function BuyerOrderDetailPage({
   );
   // A refund the provider has not confirmed yet is shown as pending and is not
   // taken off the receipt total until it completes.
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, total, status);
+  const refundHold = isFullRefundOnHold(paymentState, refundCents, total, status, claimPending);
   const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
   const refundPending = paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
@@ -327,7 +329,7 @@ export default async function BuyerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
-          "Fulfillment is on hold while the full refund is processing."
+          "Fulfillment is on hold while a refund is awaiting confirmation."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
@@ -773,7 +775,7 @@ export default async function BuyerOrderDetailPage({
         <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
           {caseWindowClosedMessage(caseWindowClosedAt)}
         </div>
-      ) : order.sellerRefundState === "PROCESSING" || order.sellerRefundState === "AMBIGUOUS" ? (
+      ) : claimPending ? (
         <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
           A refund is awaiting confirmation. If you need help with this order,{" "}
           <Link href="/support" className="underline hover:text-neutral-900">contact support</Link>.

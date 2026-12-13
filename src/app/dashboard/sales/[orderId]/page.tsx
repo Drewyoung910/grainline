@@ -185,7 +185,9 @@ export default async function SellerOrderDetailPage({
     activeCase?.resolution === "REFUND_FULL"
     || activeCase?.resolution === "REFUND_PARTIAL";
   const hasRefund = sellerRefundIssued || hasCaseRefund || !!externalRefund;
+  const claimPending = sellerRefundState === "PROCESSING" || sellerRefundState === "AMBIGUOUS";
   const paymentState = orderPaymentPresentationState({
+    claimPending,
     paid: order.paidAt != null,
     orderTotalCents: orderTotal,
     refundAmountCents: refundCents,
@@ -193,8 +195,9 @@ export default async function SellerOrderDetailPage({
     providerRefundStatus: externalRefund?.status,
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
-  const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status);
+  const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status, claimPending);
   const providerRefundPending = refundProcessing && externalRefund != null;
+  const refundPanelKey = `${order.id}:${orderTotal}:${currency}:${sellerRefundState}:${externalRefund?.status}`;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
     status,
@@ -239,7 +242,7 @@ export default async function SellerOrderDetailPage({
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
         {refundHold ? (
-          "A full refund is processing. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
+          "A refund is awaiting confirmation. Do not ship, hand over the order or start another refund until it is resolved."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
@@ -371,7 +374,7 @@ export default async function SellerOrderDetailPage({
           <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <div className="font-semibold">
               Case resolved:{" "}
-              {activeCase.resolution === "REFUND_FULL" ? "full refund issued" : "partial refund issued"}
+              {activeCase.resolution === "REFUND_FULL" ? "full" : "partial"} refund {refundProcessing ? "processing" : "issued"}
             </div>
             {activeCase.refundAmountCents != null && (
               <div>
@@ -693,6 +696,7 @@ export default async function SellerOrderDetailPage({
       {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
         && order.labelStatus !== "PURCHASED" && (
         <SellerRefundPanel
+          key={refundPanelKey}
           orderId={order.id}
           currency={currency}
           orderTotalCents={orderTotal}
@@ -703,6 +707,7 @@ export default async function SellerOrderDetailPage({
       )}
       {sellerRefundState !== "NONE" && (
         <SellerRefundPanel
+          key={refundPanelKey}
           orderId={order.id}
           currency={currency}
           orderTotalCents={orderTotal}
@@ -713,6 +718,7 @@ export default async function SellerOrderDetailPage({
       )}
       {sellerRefundState === "NONE" && externalRefund && (
         <SellerRefundPanel
+          key={refundPanelKey}
           orderId={order.id}
           currency={currency}
           orderTotalCents={orderTotal}
