@@ -97,7 +97,7 @@ async function OrdersContent() {
               refundRecorded: o.sellerRefundAmountCents != null,
               providerRefundStatus: refundOutcome?.status,
             });
-            const paymentLabel = orderPaymentPresentationLabel(paymentState);
+            const paymentLabel = orderPaymentPresentationLabel(paymentState, refundOutcome?.status);
             const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
               paymentState,
               o.fulfillmentStatus,
@@ -170,7 +170,7 @@ async function OrdersContent() {
 
                 {(refundAmountCents ?? 0) > 0 && (
                   <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
-                    <span className="text-red-600">{paymentState === "REFUND_PROCESSING" ? "Pending refund" : "Refund"}</span>
+                    <span className="text-red-600">{refundOutcome?.status === "needs_review" ? "Under review" : paymentState === "REFUND_PROCESSING" ? "Pending refund" : "Refund"}</span>
                     <span className="text-red-600">
                       {paymentState === "REFUND_PROCESSING" ? "" : "-"}{fmtMoney(refundAmountCents!, currency)}
                     </span>

@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  assertExactSnapshotEvents,
   buildEvidencePayload,
   parseConfig,
 } from "../scripts/stripe-webhook-subscriptions-proof.mjs";
@@ -147,6 +148,25 @@ describe("Stripe webhook subscriptions proof harness", () => {
     assert.match(script, /name: "connect-v2-thin-event-destination"/);
     assert.match(script, /checks\.push\(\{ name, status: "failed" \}\)/);
     assert.match(script, /if \(issues\.length > 0\) status = "failed"/);
+  });
+
+  it("requires both refund update events at launch, separately from charge totals", () => {
+    const evidence = buildEvidencePayload({ checks: [], issues: [], status: "failed" });
+    const events = evidence.expected.snapshotEvents;
+    for (const type of ["refund.failed", "refund.updated", "charge.refunded"]) {
+      assert.ok(events.includes(type), type);
+    }
+    const old = JSON.parse(source("archive/stripe-webhook-subscriptions-test-20260810-b9444e34.json"));
+    const previous = old.checks[0].enabledEvents;
+    assert.throws(() => assertExactSnapshotEvents({ enabled_events: previous }), /missing=refund.failed,refund.updated/);
+    assert.deepEqual(assertExactSnapshotEvents({ enabled_events: [...previous, "refund.failed", "refund.updated"] }),
+      [...events].sort());
+    for (const type of ["refund.failed", "refund.updated"]) {
+      assert.throws(() => assertExactSnapshotEvents({ enabled_events: events.filter(e => e !== type) }), /missing=refund/);
+      assert.throws(() => assertExactSnapshotEvents({ enabled_events: [...events, type] }), /Invalid/);
+    }
+    assert.ok(!events.includes("charge.refund.updated"));
+    assert.deepEqual(evidence.expected.connectPayoutEvents, ["payout.failed"]);
   });
 
   it("retains the exact failed compatible-production provider inventory", () => {

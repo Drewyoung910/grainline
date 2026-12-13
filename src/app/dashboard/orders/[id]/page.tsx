@@ -265,6 +265,7 @@ export default async function BuyerOrderDetailPage({
   // taken off the receipt total until it completes.
   const refundHold = isFullRefundOnHold(paymentState, refundCents, total, status, claimPending);
   const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
+  const refundReview = externalRefund?.status === "needs_review";
   const refundPending = paymentState === "REFUND_PROCESSING";
   const canOfferReceiptConfirmation = canOfferBuyerReceiptConfirmation({
     fulfillmentMethod: method,
@@ -380,7 +381,9 @@ export default async function BuyerOrderDetailPage({
           <span className="font-semibold">
             {refundCents != null ? fmtMoney(refundCents, currency) : "an amount"}
           </span>{" "}
-          {paymentState === "REFUND_PROCESSING"
+          {refundReview
+            ? <>needs review. The payment provider has not confirmed the final outcome. <Link href="/support" className="underline">Contact support</Link> with your order number for an update.</>
+            : paymentState === "REFUND_PROCESSING"
             ? "is awaiting confirmation. If you need an update, contact Grainline support with your order number."
             : "has been issued to your original payment method. Please allow 5–10 business days."}
         </div>
@@ -484,7 +487,7 @@ export default async function BuyerOrderDetailPage({
           {hasRefund && refundCents != null && (
             refundPending ? (
               <div className="flex items-center justify-between text-neutral-600">
-                <div>Refund pending</div>
+                <div>{refundReview ? "Refund needs review" : "Refund pending"}</div>
                 <div className="font-medium">{fmtMoney(refundCents, currency)}</div>
               </div>
             ) : (

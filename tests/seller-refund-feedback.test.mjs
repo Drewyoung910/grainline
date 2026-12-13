@@ -88,3 +88,13 @@ test("recovery after a lost response sends an explicit replay request", async t 
   assert.match(p.render(), /Refund state changed/);
   assert.equal(p.refreshes(), 1);
 });
+
+test("a later provider exception takes precedence over recorded status and hides retry", t => {
+  const p = panel(t, { refundState: "RECORDED", providerRefundPending: true,
+    providerRefundReview: true, alreadyRefundedCents: 5000 });
+  const html = p.render();
+  assert.match(html, /Refund needs review/);
+  assert.match(html, /Don’t issue another refund/);
+  assert.doesNotMatch(html, /Refund issued|Refund processing|<button/);
+  assert.equal(p.requests.length, 0);
+});

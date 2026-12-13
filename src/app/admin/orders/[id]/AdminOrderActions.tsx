@@ -123,7 +123,7 @@ export default function AdminOrderActions({
       {reviewNeeded && (
         <div className="space-y-2">
           <p className="text-sm text-neutral-600">
-            Once you have resolved the review note, mark this order as reviewed.
+            Check refund updates and label costs first. Marking an order reviewed cannot resolve a payment exception.
           </p>
           <form action={reviewAction} className="space-y-2">
             <SubmitButton>Mark as Reviewed</SubmitButton>

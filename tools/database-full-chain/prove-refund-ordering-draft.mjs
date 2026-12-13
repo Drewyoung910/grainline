@@ -11,7 +11,7 @@ import { stripeWebhookEventReservationFromRows, stripeWebhookCompletionFromRows 
 import { orderPaymentRefundOutcomesFromRows } from "../../src/lib/orderPaymentEventReadState.ts";
 import { workshopPaymentState, ordersAwaitingFulfillment } from "../../src/lib/workshopQueue.ts";
 import { latestSuccessfulRefund } from "../../src/lib/stripeWebhookState.ts";
-import { applySignedRefundWebhook } from "../../src/lib/orderPaymentSignedWebhook.ts";
+import { applySignedRefundWebhook, observeSignedRefund } from "../../src/lib/orderPaymentSignedWebhook.ts";
 import { isFullRefundOnHold, orderPaymentPresentationState } from "../../src/lib/orderPaymentPresentation.ts";
 import { proveCaseRefundRecoveryFindings } from "./scenarios/case-refund-recovery.mjs";
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
@@ -186,6 +186,108 @@ async function reordered(id, after) {
   const outcome = await ship(id);
   console.log(after ? "Protected" : "Predecessor", current.cents, state, "hold", after, "shipment", outcome);
   assert.equal(outcome, after ? "refunded" : "changed");
+}
+
+async function proveLateUpdates() {
+  const lifecycle = readFileSync("docs/rls-drafts/refund-lifecycle.sql", "utf8");
+  const id = "later";
+  const event = {
+    id: "evt_latefailure", type: "refund.failed", created: now,
+    data: { object: { id: "re_latera", object: "refund", charge: "ch_later", payment_intent: "pi_later",
+      amount: 12999, currency: "usd", created: now - 5, status: "failed" } },
+  };
+  const refund = event.data.object;
+  const reserve = async (e) => stripeWebhookEventReservationFromRows(await app.$queryRaw`
+    SELECT * FROM public.grainline_stripe_webhook_begin(${e.id}, ${e.type}, ${e.data.object.id})`);
+  const finish = async (e, gen) => {
+    assert.equal(stripeWebhookCompletionFromRows(await app.$queryRaw`
+      SELECT public.grainline_stripe_webhook_complete(${e.id}, ${gen}) AS result`), "completed");
+    assert.equal((await reserve(e)).action, "processed");
+  };
+  const read = async () => {
+    const buyer = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes('buyer', ARRAY['later'])`;
+    const seller = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_seller_refund_outcomes('maker', ARRAY['later'])`;
+    assert.deepEqual(buyer, seller);
+    return orderPaymentRefundOutcomesFromRows(buyer).get(id);
+  };
+  await order(id);
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_later' WHERE id='later'`);
+  await observe(id, "a", now - 5, 12999, 12999);
+  await owner.query(`UPDATE public."Order" SET "reviewNeeded"=false, "reviewNote"='Preserve evidence' WHERE id='later'`);
+  const snapshot = async () => (await owner.query(`SELECT "sellerRefundId","sellerRefundAmountCents",
+    "paymentRefundBlocked","fulfillmentStatus","refundClaimId", "paidAt", "itemsSubtotalCents",
+    "shippingAmountCents", "taxAmountCents", "giftWrappingPriceCents", id FROM public."Order" WHERE id='later'`)).rows[0];
+  const before = await snapshot();
+  assert.equal(before.refundClaimId, null);
+  assert.equal(workshopPaymentState(before, await read()), "FULLY_REFUNDED");
+  const { claimGeneration: gen } = await reserve(event);
+  await owner.query(lifecycle);
+  const [access] = await app.$queryRaw`SELECT session_user, has_table_privilege('public."RefundObservation"', 'SELECT') AS direct,
+    has_table_privilege('public."RefundObservation"', 'INSERT') AS insertable,
+    has_function_privilege('public.grainline_refund_needs_review(text)', 'EXECUTE') AS helper`;
+  assert.deepEqual(access, { session_user: "grainline_app_runtime", direct: false, insertable: false, helper: false });
+  const apply = (e, generation = gen) => observeSignedRefund(app, e, generation);
+  await assert.rejects(apply(event, gen + 1n), /receipt no longer current/);
+  for (const patch of [{ id: "re_else" }, { charge: "ch_other" }, { payment_intent: "pi_other" },
+    { currency: "cad" }, { amount: 13000 }, { amount: 12998 }]) {
+    await assert.rejects(apply({ ...event, data: { object: { ...refund, ...patch } } }),
+      /receipt no longer current|payment mismatch|Conflicting refund identity/);
+  }
+  assert.equal((await read()).status, "succeeded");
+  await Promise.all([apply(event), apply(event)]);
+  await assert.rejects(apply({ ...event, created: now + 1 }), /Conflicting refund replay/);
+  await finish(event, gen);
+  await assert.rejects(apply(event), /receipt no longer current/);
+  const pending = await read();
+  assert.equal(pending.status, "needs_review");
+  assert.equal(workshopPaymentState(before, pending), "ON_HOLD");
+  assert.deepEqual(ordersAwaitingFulfillment([before], new Map([[id, pending]])), []);
+  assert.deepEqual(await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes('maker',ARRAY['later'])`, []);
+  assert.deepEqual(await app.$queryRaw`SELECT * FROM public.grainline_order_payment_seller_refund_outcomes('buyer',ARRAY['later'])`, []);
+  assert.equal((await owner.query("SELECT public.grainline_order_seller_list_group('later') AS status")).rows[0].status, "TO_SHIP");
+  assert.equal(await ship(id), "refunded");
+  assert.deepEqual(await claimLabel(id), { outcome: "conflict", reason: "refunded" });
+  for (const [suffix, offset] of [["older", -2], ["equal", 0], ["newer", 2]]) {
+    const success = { ...event, type: "refund.updated", id: "evt_" + suffix, created: now + offset,
+      data: { object: { ...refund, status: "succeeded" } } };
+    const lease = await reserve(success);
+    await apply(success, lease.claimGeneration);
+    await finish(success, lease.claimGeneration);
+    assert.equal((await read()).status, "needs_review");
+  }
+  assert.deepEqual(await snapshot(), before);
+  const flags = (await owner.query(`SELECT "reviewNeeded", "reviewNote",
+    (SELECT count(*)::int FROM public."OrderPaymentEvent" WHERE "orderId"='later') AS payments,
+    (SELECT count(*)::int FROM public."RefundObservation" WHERE "orderId"='later') AS observations
+    FROM public."Order" WHERE id='later'`)).rows[0];
+  assert.equal(flags.reviewNeeded, true);
+  assert.match(flags.reviewNote, /^Preserve evidence\nStripe refund update \(failed, re_latera\)/);
+  assert.equal(flags.payments, 1);
+  assert.equal(flags.observations, 4);
+  const staffUrl = new URL(url);
+  staffUrl.username = "grainline_staff_read_runtime";
+  staffUrl.password = randomUUID();
+  await owner.query("ALTER ROLE grainline_staff_read_runtime PASSWORD '" + staffUrl.password + "'");
+  const staff = new pg.Client({ connectionString: staffUrl.href });
+  await staff.connect();
+  try {
+    const readStaff = async () => (await staff.query(`SELECT review_needed,review_note
+      FROM public.grainline_order_staff_detail_v2('admin','later')`)).rows[0];
+    const detail = await readStaff();
+    assert.equal(detail.review_needed, true);
+    assert.match(detail.review_note, /Stripe refund update/);
+    await assert.rejects(staff.query('SELECT * FROM public."RefundObservation"'), /permission denied/);
+    await assert.rejects(staff.query("SELECT public.grainline_refund_needs_review('later')"), /permission denied/);
+    await assert.rejects(staff.query("SELECT public.grainline_order_staff_mark_reviewed('buyer','later')"), /active staff/);
+    await staff.query("BEGIN");
+    const { rows: [review] } = await staff.query("SELECT public.grainline_order_staff_mark_reviewed('admin','later') AS result");
+    await staff.query("ROLLBACK");
+    assert.equal(review.result, "unchanged");
+    assert.deepEqual(await readStaff(), detail);
+  } finally {
+    await staff.end();
+  }
+  console.log("Late failure, conflicting updates, duplicate receipts, permissions, fulfillment and participant views passed");
 }
 
 const now = Math.floor(Date.now() / 1000) - 120;
@@ -380,6 +482,7 @@ try {
   }
   await assert.rejects(owner.query(draft), /Unexpected refund authority or privileges/);
   await owner.query("ROLLBACK");
+  await proveLateUpdates();
   await permissions();
   console.log("Matched audit and ledger, replay, timestamp ties, forward updates and separate runtime grants");
 } finally {

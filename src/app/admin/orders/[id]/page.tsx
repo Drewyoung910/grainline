@@ -136,7 +136,7 @@ export default async function AdminOrderDetailPage({
       {order.reviewNeeded && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           <strong>Action required:</strong> This order has a staff review hold.
-          Check the review notes below before allowing fulfillment, refund, or reconciliation actions.
+          Check the review notes below before fulfillment or a refund. The payment timeline shows historical events. Verify the latest refund and transfer status with Stripe.
         </div>
       )}
 

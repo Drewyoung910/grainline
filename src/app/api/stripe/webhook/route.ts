@@ -80,6 +80,7 @@ import { resolveCheckoutPaymentIntentRefs } from "@/lib/checkoutPaymentIntentRef
 import {
   applySignedDisputeWebhook,
   applySignedRefundWebhook,
+  observeSignedRefund,
 } from "@/lib/orderPaymentSignedWebhook";
 import { recordCheckoutRefundReview } from "@/lib/orderCheckoutRefundReviewAuthority";
 import { claimOrderDisputeRecoveryForEvent } from "@/lib/orderDisputeRecoveryAuthority";
@@ -196,6 +197,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Stale Stripe event" }, { status: HTTP_STATUS.BAD_REQUEST });
   }
   const signedPaymentTime = new Date(eventCreatedSeconds * 1000);
+  const refundUpdate = event.type === "refund.failed" || event.type === "refund.updated";
+  if (refundUpdate) {
+    const key = process.env.STRIPE_SECRET_KEY;
+    const mode = key?.match(/^(?:sk|rk)_(live|test)_/)?.[1];
+    if (!mode || event.livemode !== (mode === "live") || event.account != null || event.context != null) {
+      return NextResponse.json({ error: "Unexpected refund source" }, { status: HTTP_STATUS.BAD_REQUEST });
+    }
+  }
 
   let reservation: Awaited<ReturnType<typeof beginStripeWebhookEvent>>;
   try {
@@ -253,7 +262,11 @@ export async function POST(req: Request) {
   if (rawDataObj && isLikelyThinStripeEventObject(rawDataObj)) {
     try {
       const retrievedEvent = await stripe.events.retrieve(event.id);
-      if (!retrievedStripeEventMatchesSignedEnvelope(event, retrievedEvent)) {
+      if (!retrievedStripeEventMatchesSignedEnvelope(event, retrievedEvent)
+        || (refundUpdate && (retrievedEvent.livemode !== event.livemode
+          || retrievedEvent.account != null || retrievedEvent.context != null
+          || rawDataObj.object !== "refund" || !("id" in retrievedEvent.data.object)
+          || retrievedEvent.data.object.id !== rawDataObj.id))) {
         Sentry.captureMessage("Stripe thin event retrieve mismatch", {
           level: "warning",
           tags: { source: "stripe_webhook_thin_event_mismatch" },
@@ -1041,6 +1054,16 @@ export async function POST(req: Request) {
             actorId: event.id,
           });
         }
+        return NextResponse.json({ received: true });
+      });
+    }
+
+    if (event.type === "refund.failed" || event.type === "refund.updated") {
+      const update = event;
+      return await processIdempotentEvent(async () => {
+        // The receipt is marked complete only after the observation commits.
+        // A lost acknowledgement replays by event ID without moving money.
+        await observeSignedRefund(prisma, update, claimGeneration);
         return NextResponse.json({ received: true });
       });
     }

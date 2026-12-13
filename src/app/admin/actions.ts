@@ -66,7 +66,7 @@ export async function markReviewed(orderId: string, _prevState?: unknown): Promi
     if (status === "unchanged") {
       return {
         ok: false,
-        error: "Order is already reviewed, no longer exists, or still has active label-cost reconciliation.",
+        error: "This order may already be reviewed or unavailable. Check for unresolved refund updates or active label-cost reconciliation.",
       };
     }
     revalidatePath(`/admin/orders/${orderId}`);

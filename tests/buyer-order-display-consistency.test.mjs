@@ -158,6 +158,15 @@ describe("My Account recent-order status (#1256)", () => {
     }
   });
 
+  it("flags a disputed refund without reducing the total or inviting pickup", async () => {
+    const order = summaryOrder({ sellerRefundAmountCents: 10000, fulfillmentStatus: "READY_FOR_PICKUP" });
+    const outcome = { amountCents: 10000, status: "needs_review" };
+    for (const html of [await myAccountRow(order, outcome), await accountOrdersRow(order, outcome)]) {
+      assert.equal(statusBadge(html), "Refund needs review");
+      assert.doesNotMatch(html, /Fully refunded|Ready for pickup|Pending refund|-\$100/);
+    }
+  });
+
   it("keeps shipment and delivery visible during a refund in progress", async () => {
     for (const fulfillmentStatus of ["SHIPPED", "DELIVERED", "PICKED_UP", "PENDING"]) {
       const order = summaryOrder({ fulfillmentStatus });
@@ -323,7 +332,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
       && node.getText(sf).includes("Net total"),
     "receipt summary",
   );
-  const renderReceipt = (refundPending) => renderToStaticMarkup(run(
+  const renderReceipt = (refundPending, refundReview = false) => renderToStaticMarkup(run(
     `const __result = (${receiptSummary});`,
     {
       fmtMoney,
@@ -337,6 +346,7 @@ describe("buyer order detail refund presentation (#1257)", () => {
       currency: "usd",
       total: 10000,
       refundPending,
+      refundReview,
     },
   ));
 
@@ -346,6 +356,13 @@ describe("buyer order detail refund presentation (#1257)", () => {
     assert.doesNotMatch(html, /Refund issued/);
     assert.doesNotMatch(html, /Net total/);
     assert.doesNotMatch(html, /\$60\.00/);
+    assert.match(html, />Total<\/div><div class="font-semibold">\$100\.00</);
+  });
+
+  it("does not deduct an amount under review or present it as settled", () => {
+    const html = renderReceipt(true, true);
+    assert.match(html, /Refund needs review/);
+    assert.doesNotMatch(html, /Refund issued|Net total|Refund pending/);
     assert.match(html, />Total<\/div><div class="font-semibold">\$100\.00</);
   });
 

@@ -42,11 +42,11 @@ export function orderPaymentPresentationState(input: {
   return "PARTIALLY_REFUNDED";
 }
 
-export function orderPaymentPresentationLabel(state: OrderPaymentPresentationState) {
+export function orderPaymentPresentationLabel(state: OrderPaymentPresentationState, providerStatus?: string | null) {
   switch (state) {
     case "UNPAID": return "Unpaid";
     case "PAID": return "Paid";
-    case "REFUND_PROCESSING": return "Refund processing";
+    case "REFUND_PROCESSING": return providerStatus === "needs_review" ? "Refund needs review" : "Refund processing";
     case "PARTIALLY_REFUNDED": return "Partially refunded";
     case "FULLY_REFUNDED": return "Fully refunded";
   }

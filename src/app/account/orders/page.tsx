@@ -158,7 +158,7 @@ export default async function AccountOrdersPage({
                         : statusColor(order.fulfillmentStatus)
                     }`}>
                       {refundHold || suppressActiveFulfillment
-                        ? orderPaymentPresentationLabel(paymentState)
+                        ? orderPaymentPresentationLabel(paymentState, refundOutcome?.status)
                         : formatStatus(order.fulfillmentStatus)}
                     </span>
                   </div>
@@ -207,7 +207,7 @@ export default async function AccountOrdersPage({
                     </span>
                     {(refundAmountCents ?? 0) > 0 && (
                       <span className="text-sm text-red-600 ml-2">
-                        ({paymentState === "REFUND_PROCESSING" ? "Pending refund " : "Refund: -"}{formatCurrencyCents(refundAmountCents!, order.currency)})
+                        ({refundOutcome?.status === "needs_review" ? "Under review " : paymentState === "REFUND_PROCESSING" ? "Pending refund " : "Refund: -"}{formatCurrencyCents(refundAmountCents!, order.currency)})
                       </span>
                     )}
                   </div>

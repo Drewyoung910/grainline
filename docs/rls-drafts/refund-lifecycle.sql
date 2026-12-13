@@ -1,0 +1,177 @@
+-- Disposable PG17 rehearsal only, after refund-observation-order.sql.
+-- Preserve the immutable charge ledger and all existing fulfillment guards.
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '5s';
+SET LOCAL search_path = pg_catalog;
+DO $pre$
+BEGIN
+  IF current_database() <> 'grainline_ci' OR current_user <> 'ci'
+     OR current_setting('grainline.disposable_lab',true) IS DISTINCT FROM 'refund_ordering' THEN
+    RAISE EXCEPTION 'Disposable refund rehearsal required';
+  END IF;
+END
+$pre$;
+
+-- No names, order notes, reasons, card data, customer metadata or raw payloads.
+-- A receipt can expire independently. Retain the event identity across redelivery.
+CREATE TABLE public."RefundObservation" (
+  "eventId" text PRIMARY KEY,
+  "orderId" text NOT NULL REFERENCES public."Order"(id) ON DELETE RESTRICT,
+  "refundId" text NOT NULL,
+  "eventType" text NOT NULL CHECK ("eventType" IN ('refund.failed','refund.updated')),
+  "eventSeconds" bigint NOT NULL,
+  "amountCents" integer NOT NULL CHECK ("amountCents" > 0),
+  currency text NOT NULL CHECK (currency ~ '^[a-z]{3}$'),
+  status text NOT NULL CHECK (status IN ('failed','canceled','requires_action','pending','succeeded')),
+  "recordedAt" timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX ON public."RefundObservation" ("orderId","refundId");
+CREATE INDEX ON public."RefundObservation" ("refundId");
+REVOKE ALL ON public."RefundObservation" FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+ALTER TABLE public."RefundObservation" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."RefundObservation" FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION public.grainline_order_refund_observe(
+  p_event text, p_generation bigint, p_type text, p_seconds bigint, p_refund text,
+  p_charge text, p_intent text, p_cents integer, p_currency text, p_status text
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $observe$
+DECLARE
+  lease public."StripeWebhookEvent"%ROWTYPE;
+  purchase record;
+  previous public."RefundObservation"%ROWTYPE;
+  epoch_now bigint := extract(epoch FROM clock_timestamp())::bigint;
+  note text;
+BEGIN
+  IF session_user <> 'grainline_app_runtime'
+     OR p_event IS NULL OR p_event !~ '^evt_[A-Za-z0-9]{1,251}$'
+     OR p_generation IS NULL OR p_generation < 1
+     OR p_type IS NULL OR p_type NOT IN ('refund.failed','refund.updated')
+     OR p_seconds IS NULL OR p_seconds NOT BETWEEN epoch_now - 2678400 AND epoch_now + 600
+     OR p_refund IS NULL OR p_refund !~ '^re_[A-Za-z0-9]{1,217}$'
+     OR p_charge IS NULL OR p_charge !~ '^ch_[A-Za-z0-9]{1,252}$'
+     OR p_intent IS NULL OR p_intent !~ '^pi_[A-Za-z0-9]{1,252}$'
+     OR p_cents IS NULL OR p_cents < 1 OR p_currency IS NULL OR p_currency !~ '^[a-z]{3}$'
+     OR p_status IS NULL OR p_status NOT IN ('failed','canceled','requires_action','pending','succeeded')
+     OR (p_type = 'refund.failed' AND p_status <> 'failed') THEN
+    RAISE EXCEPTION 'Invalid refund observation' USING ERRCODE='23514';
+  END IF;
+  SELECT * INTO lease FROM public."StripeWebhookEvent" WHERE id=p_event FOR UPDATE;
+  IF NOT FOUND OR lease.type IS DISTINCT FROM p_type OR lease."sourceObjectId" IS DISTINCT FROM p_refund
+     OR lease."claimGeneration" <> p_generation OR lease."processedAt" IS NOT NULL
+     OR lease."processingStartedAt" IS NULL THEN
+    RAISE EXCEPTION 'Refund receipt no longer current' USING ERRCODE='23514';
+  END IF;
+  PERFORM pg_advisory_xact_lock(913337, hashtext(p_charge));
+  PERFORM pg_advisory_xact_lock(913338, hashtext(p_refund));
+  SELECT id, "chargedTotalCents"
+    INTO purchase FROM public."Order" WHERE "stripeChargeId"=p_charge
+      AND "stripePaymentIntentId"=p_intent AND lower(currency)=p_currency AND "paidAt" IS NOT NULL
+    FOR UPDATE;
+  IF NOT FOUND OR purchase."chargedTotalCents" IS NULL OR p_cents > purchase."chargedTotalCents" THEN
+    RAISE EXCEPTION 'Refund payment mismatch' USING ERRCODE='23514';
+  END IF;
+  SELECT * INTO previous FROM public."RefundObservation" WHERE "eventId"=p_event;
+  IF FOUND THEN
+    IF (previous."orderId",previous."refundId",previous."eventType",previous."eventSeconds",
+        previous."amountCents",previous.currency,previous.status)
+       IS DISTINCT FROM (purchase.id,p_refund,p_type,p_seconds,p_cents,p_currency,p_status) THEN
+      RAISE EXCEPTION 'Conflicting refund replay' USING ERRCODE='23514';
+    END IF;
+    RETURN 'replay';
+  END IF;
+  IF EXISTS (SELECT FROM public."RefundObservation" r WHERE r."refundId"=p_refund
+               AND (r."orderId" <> purchase.id OR r."amountCents" <> p_cents))
+    OR EXISTS (SELECT FROM public."OrderPaymentEvent" e WHERE e."stripeObjectId"=p_refund
+               AND e."eventType"='REFUND' AND (e."orderId" <> purchase.id
+                 OR e."amountCents" IS DISTINCT FROM p_cents OR e.currency <> p_currency)) THEN
+    RAISE EXCEPTION 'Conflicting refund identity' USING ERRCODE='23514';
+  END IF;
+  INSERT INTO public."RefundObservation" ("eventId","orderId","refundId","eventType",
+    "eventSeconds","amountCents",currency,status)
+    VALUES (p_event,purchase.id,p_refund,p_type,p_seconds,p_cents,p_currency,p_status);
+  -- A provider update never establishes settlement or authorizes a retry.
+  -- Preserve contradictory evidence even if it precedes the first charge notice.
+  IF p_status IN ('failed','canceled','requires_action') OR NOT EXISTS (
+    SELECT FROM public."OrderPaymentEvent" e WHERE e."orderId"=purchase.id
+      AND e."stripeObjectId"=p_refund AND e."eventType"='REFUND'
+      AND e.status IS NOT DISTINCT FROM p_status
+  ) THEN
+    note := 'Stripe refund update (' || p_status || ', ' || p_refund ||
+            '). Verify the current refund and any transfer reversals before taking action.';
+    UPDATE public."Order" SET "reviewNeeded"=true,
+      "reviewNote"=CASE WHEN strpos(COALESCE("reviewNote",''), note)=0
+        AND char_length(COALESCE("reviewNote",''))+char_length(note)+1 <= 10000
+        THEN concat_ws(E'\n', NULLIF("reviewNote",''), note) ELSE "reviewNote" END
+      WHERE id=purchase.id;
+  END IF;
+  RETURN 'recorded';
+END
+$observe$;
+REVOKE ALL ON FUNCTION public.grainline_order_refund_observe(text,bigint,text,bigint,text,text,text,integer,text,text)
+  FROM PUBLIC, grainline_staff_read_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_order_refund_observe(text,bigint,text,bigint,text,text,text,integer,text,text)
+  TO grainline_app_runtime;
+
+-- Owner-only. A contradictory success snapshot or one for another refund
+-- cannot cancel an exception. Do not promote any payment based on arrival order.
+CREATE FUNCTION public.grainline_refund_needs_review(p_order text)
+RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog AS $check$
+  SELECT EXISTS (SELECT FROM public."RefundObservation" r
+    WHERE r."orderId"=p_order AND (r.status IN ('failed','canceled','requires_action')
+      OR NOT EXISTS (SELECT FROM public."OrderPaymentEvent" e
+        WHERE e."orderId"=p_order AND e."eventType"='REFUND'
+          AND e."stripeObjectId"=r."refundId" AND e."amountCents"=r."amountCents"
+          AND e.status=r.status)));
+$check$;
+REVOKE ALL ON FUNCTION public.grainline_refund_needs_review(text)
+  FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
+DO $readers$
+DECLARE
+  spec record;
+  routine oid;
+  before_row pg_proc%ROWTYPE;
+  definition text;
+BEGIN
+  FOR spec IN SELECT * FROM (VALUES
+    ('public.grainline_order_payment_buyer_refund_outcomes(text,text[])',
+     'f728fe05390a916ae9d03b047f2dc02a58bac98806b92b500bdfaf22229e29bb','buyer'),
+    ('public.grainline_order_payment_seller_refund_outcomes(text,text[])',
+     'c75141f5f18d9d3d4a70113e8796770c9868cffb24970097d3c054f46c09ac38','seller'),
+    ('public.grainline_order_staff_mark_reviewed(text,text)',
+     'c6177aab5cdb875a9cd8d1caea6dd0d172ae2c714fe9c03ec7b555a4f180caf0','staff'),
+    ('public.grainline_order_seller_list_group(text)',
+     '73495ea252a0336f924d12eec4a811544118bd8c4b9feb82f01c428be9e57c56','group')
+  ) AS sources(signature, fingerprint, kind)
+  LOOP
+    routine := spec.signature::regprocedure;
+    SELECT * INTO STRICT before_row FROM pg_proc WHERE oid=routine;
+    definition := pg_get_functiondef(routine);
+    IF before_row.proowner <> current_user::regrole OR NOT before_row.prosecdef
+       OR before_row.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+       OR encode(sha256(convert_to(definition,'UTF8')),'hex') IS DISTINCT FROM spec.fingerprint THEN
+      RAISE EXCEPTION 'Unexpected refund reader %', spec.signature;
+    END IF;
+    IF spec.kind='staff' THEN
+      definition := replace(definition, 'OR locked_order."reviewNeeded" = false',
+        'OR locked_order."reviewNeeded" = false OR public.grainline_refund_needs_review(locked_order.id)');
+    ELSIF spec.kind='group' THEN
+      definition := replace(definition, 'WHEN total.cents > 0',
+        'WHEN total.cents > 0 AND NOT public.grainline_refund_needs_review(o.id)');
+    ELSE
+      definition := replace(definition,'refund.status::text,',
+        'CASE WHEN public.grainline_refund_needs_review(source_order.id)
+          THEN ''needs_review'' ELSE refund.status::text END,');
+    END IF;
+    IF definition = pg_get_functiondef(routine) THEN RAISE EXCEPTION 'Reader update missed'; END IF;
+    EXECUTE definition;
+    IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=routine AND proowner=before_row.proowner
+      AND proacl IS NOT DISTINCT FROM before_row.proacl AND proconfig=before_row.proconfig
+      AND prosecdef AND pg_get_functiondef(routine)=definition) THEN
+      RAISE EXCEPTION 'Unexpected changed reader %', spec.signature;
+    END IF;
+  END LOOP;
+END
+$readers$;
+COMMIT;

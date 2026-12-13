@@ -307,7 +307,7 @@ async function SalesContent({
                       <div className="text-neutral-500">
                         <LocalDate date={o.createdAt} />
                         {/* The badge already says Fully refunded; don't repeat it. */}
-                        {!suppressActiveFulfillment && ` · ${orderPaymentPresentationLabel(paymentState)}`}
+                        {!suppressActiveFulfillment && ` · ${orderPaymentPresentationLabel(paymentState, refundOutcome?.status)}`}
                       </div>
                       <div className="text-xs text-neutral-500">
                         Buyer: {sellerFacingOrderBuyerLabel(o, "Deleted user")}
@@ -362,7 +362,7 @@ async function SalesContent({
                   {(refundAmountCents ?? 0) > 0 && (
                     <div className="flex items-center justify-between px-4 py-3 border-t border-neutral-100 text-sm">
                       <span className={refundProcessing ? "text-amber-700" : "text-red-600"}>
-                        {refundProcessing ? "Refund processing" : "Refund issued"}
+                        {refundOutcome?.status === "needs_review" ? "Under review" : refundProcessing ? "Refund processing" : "Refund issued"}
                       </span>
                       <span className={refundProcessing ? "text-amber-700" : "text-red-600"}>
                         {refundProcessing ? "" : "-"}{fmtMoney(refundAmountCents!, currency)}

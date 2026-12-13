@@ -82,6 +82,7 @@ async function AccountPageContent() {
     });
     return {
       paymentState,
+      providerStatus: provider?.status,
       onHold: isFullRefundOnHold(paymentState, amount, total, order.fulfillmentStatus),
       settled: suppressActiveFulfillmentForPaymentState(paymentState, order.fulfillmentStatus),
     };
@@ -206,7 +207,7 @@ async function AccountPageContent() {
               const firstItem = order.items[0];
               const thumb = firstItem?.imageUrl;
               const total = orderTotalCents(order);
-              const { paymentState, onHold, settled: suppressActiveFulfillment } = paymentFor(order);
+              const { paymentState, providerStatus, onHold, settled: suppressActiveFulfillment } = paymentFor(order);
               return (
                 <li key={order.id}>
                   <Link
@@ -235,7 +236,7 @@ async function AccountPageContent() {
                           : statusColor(order.fulfillmentStatus)
                       }`}>
                         {onHold || suppressActiveFulfillment
-                          ? orderPaymentPresentationLabel(paymentState)
+                          ? orderPaymentPresentationLabel(paymentState, providerStatus)
                           : formatStatus(order.fulfillmentStatus)}
                       </span>
                     </div>

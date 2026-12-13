@@ -13,6 +13,7 @@ type Props = {
   refundState: SellerRefundDisplayState;
   alreadyRefundedCents: number | null;
   providerRefundPending: boolean;
+  providerRefundReview?: boolean;
 };
 
 function fmtMoney(cents: number, currency = DEFAULT_CURRENCY) {
@@ -26,6 +27,7 @@ export default function SellerRefundPanel({
   refundState,
   alreadyRefundedCents,
   providerRefundPending,
+  providerRefundReview,
 }: Props) {
   const router = useRouter();
   const [confirming, setConfirming] = React.useState(false);
@@ -35,6 +37,18 @@ export default function SellerRefundPanel({
   const [feedback, setFeedback] = React.useState<"recorded" | "pending" | "unknown" | null>(null);
   const refundProcessing = refundState === "PROCESSING" || refundState === "AMBIGUOUS";
   const refundAmbiguous = refundState === "AMBIGUOUS";
+
+  if (providerRefundReview) {
+    return (
+      <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <div className="font-semibold">Refund needs review</div>
+        <div className="mt-1">
+          Grainline needs to check the payment provider’s records. Don’t issue another refund.
+          Contact support with the order number for an update.
+        </div>
+      </div>
+    );
+  }
 
   if (providerRefundPending) {
     return (

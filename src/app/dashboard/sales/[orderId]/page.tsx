@@ -196,6 +196,7 @@ export default async function SellerOrderDetailPage({
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
   const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status, claimPending);
+  const providerRefundReview = externalRefund?.status === "needs_review";
   const providerRefundPending = refundProcessing && externalRefund != null;
   const refundPanelKey = `${order.id}:${orderTotal}:${currency}:${sellerRefundState}:${externalRefund?.status}`;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
@@ -374,7 +375,7 @@ export default async function SellerOrderDetailPage({
           <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <div className="font-semibold">
               Case resolved:{" "}
-              {activeCase.resolution === "REFUND_FULL" ? "full" : "partial"} refund {refundProcessing ? "processing" : "issued"}
+              {activeCase.resolution === "REFUND_FULL" ? "full" : "partial"} refund {providerRefundReview ? "needs review" : refundProcessing ? "processing" : "issued"}
             </div>
             {activeCase.refundAmountCents != null && (
               <div>
@@ -591,7 +592,7 @@ export default async function SellerOrderDetailPage({
           {hasRefund && refundCents != null && (
             <>
               <div className="flex items-center justify-between text-amber-700">
-                <span>{refundProcessing ? "Refund processing" : "Refund issued"}</span>
+                <span>{providerRefundReview ? "Refund needs review" : refundProcessing ? "Refund processing" : "Refund issued"}</span>
                 <span className="font-medium">{fmtMoney(refundCents, currency)}</span>
               </div>
               <p className="text-xs text-neutral-500">
@@ -714,6 +715,7 @@ export default async function SellerOrderDetailPage({
           refundState={sellerRefundState}
           alreadyRefundedCents={order.sellerRefundAmountCents ?? null}
           providerRefundPending={providerRefundPending}
+          providerRefundReview={providerRefundReview}
         />
       )}
       {sellerRefundState === "NONE" && externalRefund && (
@@ -725,6 +727,7 @@ export default async function SellerOrderDetailPage({
           refundState={paymentState === "REFUND_PROCESSING" ? "PROCESSING" : "RECORDED"}
           alreadyRefundedCents={externalRefund.amountCents ?? null}
           providerRefundPending={providerRefundPending}
+          providerRefundReview={providerRefundReview}
         />
       )}
 

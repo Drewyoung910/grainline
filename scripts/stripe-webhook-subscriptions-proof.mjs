@@ -19,6 +19,8 @@ const EXPECTED_SNAPSHOT_EVENTS = [
   "checkout.session.expired",
   "checkout.session.async_payment_failed",
   "charge.refunded",
+  "refund.updated",
+  "refund.failed",
   "charge.dispute.created",
   "charge.dispute.updated",
   "charge.dispute.closed",
@@ -130,7 +132,10 @@ function diffSets(actualValues, expectedValues) {
   };
 }
 
-function assertExactSnapshotEvents(endpoint) {
+export function assertExactSnapshotEvents(endpoint) {
+  if (!Array.isArray(endpoint.enabled_events) || new Set(endpoint.enabled_events).size !== endpoint.enabled_events.length) {
+    throw new Error("Invalid snapshot webhook event list");
+  }
   const diff = diffSets(endpoint.enabled_events ?? [], EXPECTED_SNAPSHOT_EVENTS);
   if (diff.actual.includes("*")) {
     throw new Error("snapshot webhook endpoint subscribes to wildcard events");

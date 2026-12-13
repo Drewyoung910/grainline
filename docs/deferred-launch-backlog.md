@@ -168,7 +168,8 @@ combined candidate. Check completed source webhooks, partial refunds, currency
 mismatch, actual reversal response shapes and delivery to both parties.
 Verify that [late refund events](https://docs.stripe.com/refunds#refund-events)
 including `refund.failed` and `refund.updated` are subscribed to, handled after
-claim closure and reconciled without duplicate effects. That remains open.
+claim closure and reconciled without duplicate effects. [Local evidence](analytics-review-20261212.md#december-13-late-refund-updates)
+covers receipt and review only. Settlement and provider acceptance remain open.
 Summary rows have no pre-event claim field. Check summary/detail parity during
 a provider outage, terminal failures filtered by the outcome queries, and
 late settlement before clearing this gate. Staff should handle ambiguous
@@ -367,3 +368,12 @@ the original PR #804 implementation inventory as closure of those reports.
   review links use existing IDs in the correction candidate. Establish purpose,
   staff audience, retention and privacy-notice coverage before expanding personal
   data collection.
+
+## December 13 late refund release hold
+
+**Do not ship the candidate webhook independently.** It requires a new database function present only in the [local rehearsal](analytics-review-20261212.md#december-13-late-refund-updates). No deployable migration, subscription change or production inventory has been made.
+
+1. Build the restricted resolution path first. Match current provider evidence for the whole charge, partial refunds, failure balance transactions, transfer reversals and disputes. Require an explicit staff decision with fresh evidence and an audit record. Prove the resolution cannot clear another hold, retry a refund, release fulfillment or silently reduce the historical total. Exercise concurrent claim closure, stale staff forms, missing orders, unknown legacy totals, full notes and updates arriving before the first payment event. A review flag is not a universal shipping block. The current participant readers need an existing refund ledger row.
+2. Review the additional private table against role provisioning, global grants and schema audits, exports, deletion, retention, support access and privacy notices. Test queue visibility and clearing at scale. Verify the existing owner can execute the functions under FORCE and that service logins cannot access raw observations. Prepare a reviewed migration, compatibility gate and database-first rollback. Preserve all existing payment evidence.
+3. With separate authorization, verify provider test-mode payloads, retries, Connect scope, payment references and mode. Sequence the database first, drain older application versions, then arrange the platform subscriptions and verify the exact set using the read-only launch audit. Reconcile older unrecorded events separately because a previously completed receipt suppresses redelivery. Revisit the historical ten-event incident inventory and cutover tooling before reuse. Never run the predecessor cutover to configure this change.
+4. Keep settled refund, net revenue and margin measures disabled until an independent payment review, signed-in UI checks, provider reconciliation, role proofs, CI and release gates pass. Keep exceptions in restricted operations views. Report only reviewed aggregate metrics.

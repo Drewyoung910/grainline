@@ -1,3 +1,4 @@
+import type Stripe from "stripe";
 import type { Prisma } from "@prisma/client";
 
 type SignedPaymentClient = Pick<Prisma.TransactionClient, "$queryRaw">;
@@ -35,6 +36,40 @@ function requiredString(value: unknown, field: string) {
 function nullableString(value: unknown, field: string) {
   if (value === null) return null;
   return requiredString(value, field);
+}
+
+// Individual status changes are not cumulative charge refunds. Forward only
+// the fields needed to bind a signed observation to an existing payment.
+export async function observeSignedRefund(
+  client: SignedPaymentClient,
+  event: Stripe.RefundFailedEvent | Stripe.RefundUpdatedEvent,
+  generation: bigint,
+) {
+  const refund = event.data.object;
+  const charge = typeof refund.charge === "string" ? refund.charge : refund.charge?.id;
+  const intent = typeof refund.payment_intent === "string" ? refund.payment_intent : refund.payment_intent?.id;
+  if (
+    refund.object !== "refund" || typeof refund.id !== "string" || !/^re_[A-Za-z0-9]{1,217}$/.test(refund.id)
+    || typeof charge !== "string" || !/^ch_[A-Za-z0-9]{1,252}$/.test(charge)
+    || typeof intent !== "string" || !/^pi_[A-Za-z0-9]{1,252}$/.test(intent)
+    || typeof refund.currency !== "string" || !/^[a-z]{3}$/.test(refund.currency)
+    || !Number.isSafeInteger(refund.amount) || refund.amount < 1 || refund.amount > 2147483647
+    || !Number.isSafeInteger(event.created) || !Number.isSafeInteger(refund.created)
+    || refund.created < 1 || refund.created > event.created
+    || !refund.status || !["succeeded", "pending", "requires_action", "failed", "canceled"].includes(refund.status)
+    || (event.type === "refund.failed" && refund.status !== "failed")
+  ) throw new TypeError("Invalid signed refund update");
+
+  const rows = await client.$queryRaw<Array<{ result: unknown }>>`
+    SELECT public.grainline_order_refund_observe(
+      ${event.id}::text, ${generation}::bigint, ${event.type}::text, ${event.created}::bigint,
+      ${refund.id}::text, ${charge}::text, ${intent}::text, ${refund.amount}::integer,
+      ${refund.currency}::text, ${refund.status}::text
+    ) AS result
+  `;
+  if (rows.length !== 1 || (rows[0]?.result !== "recorded" && rows[0]?.result !== "replay")) {
+    throw new TypeError("Invalid refund observation receipt");
+  }
 }
 
 export async function applySignedRefundWebhook(
