@@ -4,7 +4,7 @@ import { getOrderStaffReadClient } from "@/lib/orderStaffReadDb";
 const setupGroups = ["inactive", "payment", "listing", "inventory", "delivery", "pickup", "shipping"] as const;
 type SetupCounts = Partial<Record<typeof setupGroups[number], number>>;
 
-const reservationGroups = ["recorded", "released", "open"] as const;
+const reservationGroups = ["recorded", "open", "expired", "delayed_failure", "unbound", "other_release"] as const;
 const shippingGroups = ["pickup", "free", "low", "medium", "high"] as const;
 
 type Cohort = {

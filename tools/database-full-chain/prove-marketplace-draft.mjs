@@ -360,7 +360,7 @@ try {
   const report = async () => (await staff.query(sql, ["mx_admin"])).rows;
   const purchases = await report();
   assert.deepEqual(purchases[0].reservation_outcomes, { recorded: 60 });
-  assert.deepEqual(purchases[1].reservation_outcomes, { released: 10, open: 12 });
+  assert.deepEqual(purchases[1].reservation_outcomes, { other_release: 10, open: 12 });
   assert.ok(purchases.slice(2).every((row) => row.reservation_outcomes === null));
   // The first fixture also has 22 paid shipments at 20% by one buyer.
   assert.deepEqual(purchases[0].shipping_bands, { pickup: 10, free: 11, low: 12, medium: 35, high: 14 });
@@ -375,6 +375,51 @@ try {
     SET "buyerId"=NULL, "sellerId"=NULL, "payloadHash"='deleted', "checkoutLockKey"='deleted:'||id
     WHERE id='journey_released_1'`);
   assert.deepEqual((await report())[1].reservation_outcomes, { open: 12 });
+
+  // Drive the real reservation transitions. Replayed receipts must never
+  // increment a second counter or turn an expired session into a failed one.
+  await owner.query(`
+    INSERT INTO public."CheckoutStockReservation" (id,"checkoutLockKey","payloadHash","buyerId",
+      "sellerId","stripeSessionId",status,"expiresAt","createdAt","updatedAt")
+    SELECT a.kind||i,'proof:'||a.kind||i,repeat('a',32),buyer,shop,
+      CASE WHEN a.kind <> 'abort' THEN 'cs_'||a.kind||i END,
+      CASE WHEN a.kind='abort' THEN 'RESERVED' ELSE 'SESSION_CREATED' END,
+      started + interval '31 minutes', started, started
+    FROM checkout_sample CROSS JOIN (VALUES ('abort'), ('expired'), ('delayed')) a(kind)
+    WHERE checkout_sample.kind='released'`);
+  for (let i = 1; i <= 10; i++) {
+    const abort = () => app.query("SELECT result FROM public.grainline_checkout_reservation_checkout_abort($1,$2,$3)",
+      ["abort" + i, "mx_" + i + "_buyer", "a".repeat(32)]);
+    assert.equal((await abort()).rows[0].result, "restored");
+    assert.equal((await abort()).rows[0].result, "terminal");
+    for (const [kind, event] of [["expired", "expired"], ["delayed", "async_payment_failed"]]) {
+      const session = "cs_" + kind + i;
+      const id = "evt_" + kind + i;
+      const { rows: [lease] } = await app.query("SELECT * FROM public.grainline_stripe_webhook_begin($1,$2,$3)",
+        [id, "checkout.session." + event, session]);
+      assert.equal(lease.action, "process");
+      const restore = () => app.query("SELECT result FROM public.grainline_checkout_reservation_webhook_restore($1,$2,$3)",
+        [id, lease.claim_generation, session]);
+      assert.equal((await restore()).rows[0].result, "restored");
+      assert.equal((await restore()).rows[0].result, "terminal");
+      await app.query("SELECT public.grainline_stripe_webhook_complete($1,$2)", [id, lease.claim_generation]);
+    }
+  }
+  const released = async () => (await report())[1].reservation_outcomes;
+  const distinct = { open: 12, unbound: 10, expired: 10, delayed_failure: 10 };
+  assert.deepEqual(await released(), distinct);
+  // Nine legacy releases remain hidden. Neither the total nor a raw reason
+  // is available to recover the missing group. Test each contributor floor.
+  for (const [column, replacement, original] of [
+    ["buyerId", "mx_1_buyer", "mx_10_buyer"], ["sellerId", "setup_51", "setup_60"],
+  ]) {
+    const change = value => owner.query(`UPDATE public."CheckoutStockReservation" SET "${column}"=$1
+      WHERE id='delayed10'`, [value]);
+    await change(replacement);
+    assert.deepEqual(await released(), { open: 12, unbound: 10, expired: 10 });
+    await change(original);
+    assert.deepEqual(await released(), distinct);
+  }
 
   // Two groups of ten at ten shops each. Buyers 11-20 have several
   // payments but none inside the qualifying elapsed-time window.
@@ -500,8 +545,8 @@ try {
       assert.equal(scaled.rows[10].paid_in_7_days, 260);
       assert.equal(scaled.rows[11].first_paid_days_30_to_60, 10);
       assert.deepEqual(scaled.rows[9].early_buyers, { paid: 250, again: 125 });
-      assert.equal(scaled.rows[0].reservation_outcomes.released, 3000);
-      assert.equal(scaled.rows[1].reservation_outcomes.released, 3009);
+      assert.equal(scaled.rows[0].reservation_outcomes.other_release, 3000);
+      assert.deepEqual(scaled.rows[1].reservation_outcomes, { ...distinct, other_release: 3009 });
     }
     const results = await Promise.all(Array.from({ length: 4 }, () => readShopCohorts("mx_admin")));
     for (const result of results) assert.deepEqual(result, { state: "available", rows: reference });
@@ -521,7 +566,14 @@ try {
     const left = await report();
     assert.equal(left[0].shipping_bands.free, undefined);
     assert.equal(left[0].reservation_outcomes?.recorded, undefined);
-    assert.equal(left[1].reservation_outcomes?.open, undefined);
+    const outcomes = left[1].reservation_outcomes;
+    for (const bucket of ["open", "expired", "delayed_failure", "unbound"]) {
+      assert.equal(outcomes?.[bucket], undefined, actor + " " + bucket);
+    }
+    // The scale sample adds 3,000 unrelated releases at separate shops.
+    // Removing setup_52 leaves 8 legacy releases and all 3,000 scale rows.
+    const remaining = process.argv.includes("--scale") && actor === "setup_52" ? { other_release: 3008 } : null;
+    assert.deepEqual(outcomes, remaining);
     await owner.query(`UPDATE public."User" SET "deletedAt"=NULL WHERE id=$1`, [actor]);
   }
   await owner.query(`UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_admin'`);

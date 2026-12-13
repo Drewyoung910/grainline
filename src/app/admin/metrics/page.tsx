@@ -185,8 +185,11 @@ function NewShops({ data }: { data: WeeklyData }) {
 
 const outcomeLabels = {
   recorded: "Paid order recorded",
-  released: "Released",
   open: "Still open",
+  expired: "Session expired",
+  delayed_failure: "Delayed payment failed",
+  unbound: "Released without a linked session",
+  other_release: "Other releases",
 } as const;
 
 const shippingLabels = {
@@ -255,11 +258,16 @@ function Checkout({ rows }: { rows: Week[] }) {
       <h3 className="mt-6 text-lg font-semibold">Checkout reservations</h3>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         Current status of reservations started in the last two complete weeks. A new attempt can
-        create another reservation. Released can include a timeout or a technical failure. Still open
-        includes attempts awaiting confirmation. Neither tells us why a shopper left.
+        create another reservation. A session can expire automatically or after cancellation.
+        A delayed payment failure counts only when Stripe’s notice released the reservation.
+        Missing session links and open reservations don’t prove a payment failed.
       </p>
       <WeeklyCounts rows={rows.slice(0, 2)} labels={outcomeLabels}
         select={(week) => week.reservation_outcomes} empty="Reservation counts withheld." />
+      <p className="mt-3 max-w-3xl text-sm text-neutral-600">
+        <strong>Quote failure rate unavailable.</strong> Reservations start after the quote step.
+        We don’t have a count of all buyer quote requests.
+      </p>
       <h3 className="mt-6 text-lg font-semibold">Shipping on paid orders</h3>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         Orders by shipping cost as a share of the item subtotal before tax and gift wrap, by payment week.

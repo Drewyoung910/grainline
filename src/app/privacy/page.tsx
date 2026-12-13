@@ -295,8 +295,9 @@ export default function PrivacyPage() {
               from account, shop, listing, checkout and order records to understand how shops
               get started, how many record their first sale in the first 30 days or
               the following 30 days, and what buyers pay for shipping. We check payment and delivery setup, item
-              availability and whether a reservation
-              led to a recorded order. We also compare signup and payment dates for the
+              availability and whether a reservation led to a recorded order, stayed
+              open or was released. We group releases by reason, such as an expired
+              checkout session or a failed delayed payment. We also compare signup and payment dates for the
               same account to count how often new buyers pay again. We use account and
               shop identifiers to limit reporting on small groups. The weekly reports
               show counts without names, addresses, account identifiers or payment

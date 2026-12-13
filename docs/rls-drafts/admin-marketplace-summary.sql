@@ -146,7 +146,22 @@ BEGIN
                AND o."paidAt" < cutoff AND o."buyerDataPurgedAt" IS NULL
                AND o."buyerId" = r."buyerId" AND o."sellerProfileId" = r."sellerId"
                THEN 'recorded'
-             WHEN o.id IS NULL AND r.status = 'RESTORED' THEN 'released'
+             -- One mutually exclusive bucket per release. Never return both
+             -- a breakdown and a total that could reveal a suppressed cell.
+             WHEN o.id IS NULL AND r.status = 'RESTORED' THEN
+               CASE
+                 WHEN r."stripeSessionId" IS NULL
+                   AND r."restoreReason" IN ('checkout_aborted','stale_no_session')
+                   THEN 'unbound'
+                 WHEN r."stripeSessionId" ~ '[^[:space:]]'
+                   AND r."restoreReason" = 'stripe_async_payment_failed'
+                   THEN 'delayed_failure'
+                 WHEN r."stripeSessionId" ~ '[^[:space:]]'
+                   AND r."restoreReason" IN ('stripe_session_expired','buyer_confirmed_session_expired',
+                     'seller_confirmed_session_expired','stale_stripe_session_unpaid')
+                   THEN 'expired'
+                 ELSE 'other_release'
+               END
              WHEN o.id IS NULL AND r.status IN ('RESERVED','SESSION_CREATED') THEN 'open'
            END AS bucket
     FROM public."CheckoutStockReservation" r

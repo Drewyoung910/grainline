@@ -212,7 +212,12 @@ test("checkout reads reject sparse, unrecognized or out-of-window cells", async 
     [0, { shipping_bands: { pickup: 9 } }], [0, { shipping_bands: { free: "12" } }],
     [0, { shipping_bands: { low: 10, buyer: 11 } }],
     [0, { shipping_bands: { high: Number.MAX_SAFE_INTEGER + 1 } }],
-    [0, { reservation_outcomes: { released: 9 } }],
+    [0, { reservation_outcomes: { released: 39 } }], // old combined total
+    [0, { reservation_outcomes: { other_release: 9 } }],
+    [0, { reservation_outcomes: { expired: 9 } }],
+    [0, { reservation_outcomes: { unbound: 9 } }],
+    [0, { reservation_outcomes: { delayed_failure: 9 } }],
+    [0, { reservation_outcomes: { stripe_async_payment_failed: 12 } }],
     [0, { reservation_outcomes: { recorded: 10.5 } }],
     [1, { reservation_outcomes: { session_id: 11 } }],
     [2, { reservation_outcomes: { recorded: 15 } }],
@@ -227,12 +232,15 @@ test("checkout reads reject sparse, unrecognized or out-of-window cells", async 
 
 test("authorized checkout report shows separate reservation and paid-order windows without a false funnel", async (t) => {
   const { rows, read } = fixture(t);
-  rows[0].reservation_outcomes = { recorded: 37, released: 18, open: 10 };
+  rows[0].reservation_outcomes = { recorded: 37, other_release: 18, open: 10, expired: 21,
+    delayed_failure: 12, unbound: 14 };
   rows[1].reservation_outcomes = { recorded: 14 };
   rows[0].shipping_bands = { pickup: 20, free: 22, low: 11, medium: 18, high: 13 };
   rows[11].shipping_bands = { high: 12 };
   const { html } = await render({ read });
-  for (const part of ["Checkout reservations", "Paid order recorded", ">37<", "Released", "Still open",
+  for (const part of ["Checkout reservations", "Paid order recorded", ">37<", "Other releases", "Still open",
+      "Delayed payment failed", ">12<", "Session expired", ">21<", "Released without a linked session",
+      "Quote failure rate unavailable",
       "Shipping on paid orders", "Pickup", "No shipping charge", "Under 10%", "10% to under 25%",
       "25% or more", "Nov 30", "Sep 14", "Dec 6", "Nov 23", "item subtotal"]) {
     assert.ok(html.includes(part), part);
