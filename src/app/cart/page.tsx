@@ -1124,10 +1124,6 @@ function CartPage() {
     }
   }
 
-  React.useEffect(() => {
-    load();
-  }, []);
-
   // Another tab changed the cart (added, removed or changed a quantity):
   // reload so this page shows the same cart that checkout will use. Only on
   // the review step and when nothing here is mid-save; later steps check the
@@ -1141,6 +1137,7 @@ function CartPage() {
     };
   });
   React.useEffect(() => {
+    void crossTabStateRef.current.load();
     if (!("BroadcastChannel" in window)) return;
     const channel = new BroadcastChannel("grainline-cart");
     channel.onmessage = (event) => {
@@ -1705,7 +1702,7 @@ function CartPage() {
 
                     <button
                       type="button"
-                      className="inline-flex min-h-11 shrink-0 items-center rounded-md px-3 text-xs font-medium text-neutral-500 underline underline-offset-2 hover:bg-[#EFEAE0] hover:text-neutral-800 disabled:opacity-50"
+                      className="inline-flex min-h-11 shrink-0 items-center rounded-md px-3 text-xs font-medium text-red-700 underline underline-offset-2 hover:bg-red-50 hover:text-red-800 disabled:opacity-50"
                       disabled={cartBusy}
                       onClick={() => removeItem(i.id)}
                     >
@@ -1803,6 +1800,7 @@ function CartPage() {
     // Set when the server says these pieces are held by a checkout the cart
     // did not know about (its first lookup missed it).
     let missedHeldCheckout = false;
+    let priceChanged = false;
     try {
       for (const g of groups) {
         // Left the cart or went back: stop opening sessions; the check below
@@ -1827,6 +1825,10 @@ function CartPage() {
             selectedRate: rate,
             giftNote: gift.giftNote,
             giftWrapping: gift.giftWrapping,
+            reviewedAmounts: {
+              itemsCents: g.subtotalCents,
+              wrapCents: gift.giftWrapping ? (g.items[0]?.listing.giftWrappingPriceCents ?? 0) : 0,
+            },
           }),
         });
         const data = await res.json();
@@ -1834,17 +1836,7 @@ function CartPage() {
         // overwrite its draft or navigate back from the buyer's next page.
         if (!res.ok && attempt !== checkoutAttemptRef.current) break;
         if (!res.ok) {
-          if (data?.code === "PRICE_CHANGED") {
-            await load();
-            if (attempt !== checkoutAttemptRef.current) break;
-            clearCartSessionStorage();
-            setSelectedRates({});
-            setClientSecrets([]);
-            setCurrentPaymentIndex(0);
-            clearCompletedCheckoutSessions();
-            setStep("review");
-            router.replace("/cart", { scroll: false });
-          }
+          priceChanged = data?.code === "PRICE_CHANGED";
           if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;
           throw new Error(data?.error || `Checkout failed for ${g.sellerName}`);
         }
@@ -1905,6 +1897,17 @@ function CartPage() {
           }
           return;
         }
+      }
+      // A previous shop may still be holding the last unit. Release it before
+      // reloading stock, and keep recovery in control if release failed.
+      if (priceChanged) {
+        await load();
+        if (attempt !== checkoutAttemptRef.current) return;
+        setSelectedRates({});
+        setStep("review");
+        router.replace("/cart", { scroll: false });
+      }
+      if (priceChanged || openedSessionIds.length > 0) {
         clearCartSessionStorage();
         setClientSecrets([]);
         setCurrentPaymentIndex(0);

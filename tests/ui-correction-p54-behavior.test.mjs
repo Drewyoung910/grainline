@@ -316,6 +316,44 @@ test("a refresh drops unavailable choices from price, cart and checkout together
   assert.equal(render([updated]).purchase.variantSelectionComplete, false);
 });
 
+for (const autoOpen of [false, true]) {
+  test(`open checkout keeps the chosen option and price until close (autoOpen ${autoOpen})`, () => {
+    const runtime = hooks();
+    const Button = load("src/components/BuyNowButton.tsx", {
+      react: runtime.react,
+      "next/dynamic": () => "dialog",
+      "@clerk/nextjs": { useUser: () => ({}) },
+      "@/lib/internalReturnUrl": {},
+      "@/lib/money": { DEFAULT_CURRENCY: "usd" },
+    }).default;
+    function render(priceCents, selectedVariantOptionIds) {
+      runtime.begin();
+      const tree = nodes(Button({
+        signedIn: true, listingId: "bench", autoOpen, priceCents,
+        selectedVariantOptionIds, offersGiftWrapping: true,
+        giftWrappingPriceCents: priceCents === 5000 ? 300 : 900,
+      }));
+      runtime.commit();
+      return type => tree.find(n => n.type === type)?.props;
+    }
+    const start = render(5000, ["oak"]);
+    assert.equal(start("dialog"), undefined);
+    if (!autoOpen) start("button").onClick();
+    const live = render(8000, ["ash"])("dialog");
+    assert.deepEqual(live.selectedVariantOptionIds, ["oak"]);
+    assert.equal(live.priceCents, 5000);
+    assert.equal(live.giftWrappingPriceCents, 300);
+    assert.equal(live.isOpen, true);
+    live.onClose();
+    const closed = render(8000, ["ash"]);
+    assert.equal(closed("dialog").isOpen, false, "keep the component mounted for cleanup");
+    closed("button").onClick();
+    const reopened = render(8000, ["ash"])("dialog");
+    assert.equal(reopened.priceCents, 8000);
+    assert.deepEqual(reopened.selectedVariantOptionIds, ["ash"]);
+  });
+}
+
 test("the first upload warning and repeated save attempts bring the warning back into view", () => {
   const f = actionFixture();
   const notice = { scrollIntoView() { this.seen++; }, seen: 0 };

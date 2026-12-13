@@ -7,6 +7,17 @@ export type CheckoutAmountInput = {
   giftWrapCents: number;
 };
 
+// Older tabs omit this comparison during a rolling deploy. The browser can
+// refuse a changed price, but never sets any component of a charge.
+export function checkoutPriceChanged(
+  reviewed: { itemsCents: number; wrapCents: number } | undefined,
+  itemsSubtotalCents: number,
+  giftWrapCents: number,
+) {
+  return reviewed !== undefined &&
+    (reviewed.itemsCents !== itemsSubtotalCents || reviewed.wrapCents !== giftWrapCents);
+}
+
 export function calculateCheckoutAmounts({
   itemsSubtotalCents,
   shippingAmountCents,
