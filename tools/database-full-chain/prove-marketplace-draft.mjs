@@ -1018,6 +1018,47 @@ try {
   await owner.query(`UPDATE public."SellerProfile" SET "vacationMode"=true WHERE id='coverage'`);
   assert.deepEqual(await readCatalogCoverage(), boardOnly);
   console.log("Public category counts passed with the app login");
+  // Shared pins, mixed state labels and ineligible shops sorting before the
+  // first eligible row. All fixtures run only in this disposable lab.
+  const mapReader = (prisma) => loadWithStubs("src/lib/adminMapCoverage.ts", {
+    "@/lib/db": { prisma },
+    "@/lib/usStates": loadWithStubs("src/lib/usStates.ts"),
+  }).readMapCoverage;
+  const readMapCoverage = mapReader(publicClient);
+  const emptyMap = { shops: 0, states: 0, singleShopStates: 0, unmatched: 0 };
+  assert.deepEqual(await readMapCoverage(), { home: emptyMap, full: emptyMap });
+  await owner.query(`
+    CREATE TEMP TABLE map_seed AS
+      SELECT n, 'map_' || lpad((n+4)::text,3,'0') AS id FROM generate_series(-3,501) n;
+    INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+      SELECT id,id,id||'@example.test','Maker','USER',false,now(),now() FROM map_seed;
+    INSERT INTO public."SellerProfile" (id,"userId","ownerAccountActive","displayName",
+      "displayNameNormalized","createdAt","updatedAt","chargesEnabled","stripeAccountSupported",
+      "vacationMode",lat,lng,"radiusMeters","publicMapOptIn",state)
+      SELECT id,id,true,id,id,now(),now(),true,true,n=-3,
+        CASE WHEN n<>-2 THEN 30.2 END,-97.7,CASE WHEN n=-1 THEN 8047 ELSE 0 END,
+        n BETWEEN -3 AND 200 AND n<>0,
+        CASE WHEN n<1 THEN 'AK' WHEN n=1 THEN ' Texas ' WHEN n<200 THEN 'tx'
+             WHEN n=200 THEN 'Unknown' WHEN n=201 THEN 'WI' WHEN n=501 THEN 'FL' ELSE 'OR' END
+      FROM map_seed;
+  `);
+  const atHomeLimit = { shops: 200, states: 1, singleShopStates: 0, unmatched: 1 };
+  assert.deepEqual(await readMapCoverage(), { home: atHomeLimit, full: atHomeLimit });
+  await owner.query(`UPDATE public."SellerProfile" SET "publicMapOptIn"=true
+    WHERE id IN (SELECT id FROM map_seed WHERE n>200)`);
+  assert.deepEqual(await readMapCoverage(), {
+    home: atHomeLimit, full: { shops: 500, states: 3, singleShopStates: 1, unmatched: 1 },
+  });
+  const homepage = await publicClient.$queryRaw`
+    SELECT count(*)::int AS shops, count(*) FILTER (WHERE state='Unknown')::int AS unmatched
+    FROM public.grainline_seller_public_map_points(200)
+  `;
+  assert.deepEqual(homepage, [{ shops: 200, unmatched: 1 }]);
+  await publicClient.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_catalog.set_config('app.user_id', 'coverage', true)`;
+    assert.equal(await mapReader({ $transaction: (fn) => fn(tx) })(), null);
+  });
+  console.log("Public map coverage passed with the app login at 0, 200 and 501 eligible shops");
   console.log("Owner delivery comparison enabled", withOwnerSetup);
   console.log("PG17 marketplace draft passed: session and role isolation, UTC, mature weeks, duplicate and late payments, both suppressed groups, real Prisma read");
 } finally {

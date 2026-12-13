@@ -432,6 +432,10 @@ Before publishing the [hourly report](marketplace-measurement-20261212.md#hourly
 
 Review the privacy notice and confirm the production query plan and timing under normal load. Recheck the allowlist, limits and timing against any change to `ops-health`, its schedule or `CronRun` privileges. Keep existing monitoring and alert delivery. No dashboard action grants recovery or payment authority.
 
+## December 13 map coverage acceptance
+
+Before publishing [map coverage](marketplace-measurement-20261212.md#map-coverage), compare both signed-out map feeds with the report on the same snapshot. Verify the default metrics route avoids both on-demand reads, and test signed-out, employee, expired PIN and authorized administrator sessions. Check narrow layouts, timeouts and concurrent reads on representative data. Recheck seller ordering and limits if either map changes. Review the updated Privacy text before publication. Visitor outcomes require a separate decision and evidence.
+
 ## December 13 category coverage acceptance
 
 Before publishing [category coverage](marketplace-measurement-20261212.md#category-coverage), compare the named rows with signed-out Browse and Commission Room at the same time. Exercise the direct URL with a signed-out visitor, employee, expired PIN and authorized admin. Check the default page makes no category read. Compare using a blocked account and confirm the board link preserves its normal filtering. Measure database time and temporary disk use on representative data and concurrent use. Review the notice before publication. If cost is high, keep the report off pending a grouped count design. No new standing data access is required.

@@ -105,7 +105,7 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, searches = async () => ({ state: "disabled" }), stats, read, support, coverage, workload = async () => ({ state: "disabled" }), checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, searches = async () => ({ state: "disabled" }), stats, read, support, coverage, mapCoverage, workload = async () => ({ state: "disabled" }), checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
@@ -118,6 +118,7 @@ async function render({ access = true, searches = async () => ({ state: "disable
     "@/lib/adminCaseBatches": { readCaseBatches: caseBatches },
     "@/lib/adminEmailBatches": { readEmailBatches: batches },
     "@/lib/adminCatalogCoverage": { readCatalogCoverage: coverage },
+    "@/lib/adminMapCoverage": { readMapCoverage: mapCoverage },
     "@/lib/adminPageAccess": { requireAdminPageAccess: async (role) => {
       calls.push(role);
       return access ? { id: "admin-private" } : null;
@@ -228,6 +229,31 @@ test("daily follow-up separates current review work from automatic transitions a
   assert.match(partial, /30 days of inactivity<[^>]+><[^>]+>4</);
   assert.match(partial, /processing limit was reached/);
   assert.ok(partial.includes("/admin/cases?status=UNDER_REVIEW"));
+});
+
+test("map coverage is an explicit PIN-gated read and distinguishes empty, capped and missing data", async () => {
+  const search = { coverage: "map" };
+  const unexpected = () => assert.fail("unexpected coverage read");
+  const defaults = { read: async () => ({ state: "disabled" }), coverage: unexpected, mapCoverage: unexpected };
+  assert.equal((await render({ ...defaults, access: false, search })).html, "PIN required");
+  for (const query of [{}, { coverage: ["map", "map"] }, { coverage: "other" }]) {
+    const { html } = await render({ ...defaults, search: query });
+    assert.match(html, /href="\/admin\/metrics\?coverage=map#map-coverage"/);
+  }
+  const page = async (data) => (await render({ ...defaults, search, mapCoverage: async () => data })).html;
+  const missing = await page(null);
+  assert.match(missing, /Map counts are temporarily unavailable/);
+  assert.match(missing, /Orders needing review/);
+  const counts = (shops) => ({ shops, states: shops ? 2 : 0, singleShopStates: shops ? 1 : 0, unmatched: 0 });
+  const section = async (total) => (await page({ home: counts(Math.min(200, total)), full: counts(total) }))
+    .split('id="map-coverage"')[1].split("</section>")[0];
+  assert.match(await section(0), /No shops on either map/);
+  assert.doesNotMatch(await section(200), /additional shop|may be missing/);
+  assert.match(await section(201), /1 additional shop\b/);
+  const capped = await section(500);
+  assert.match(capped, /300 additional shops/);
+  assert.match(capped, /more shops may be missing/);
+  assert.match(capped, /Read .+ at [0-9]{2}:[0-9]{2} UTC/);
 });
 
 test("category counts run only on explicit request and isolate failures from other admin work", async () => {

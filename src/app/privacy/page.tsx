@@ -309,6 +309,8 @@ export default function PrivacyPage() {
               <strong>Marketplace reporting.</strong> Our administrators can review totals
               from account, shop, listing, checkout and order records. We can also compare
               counts of public listings and open public commission requests by category.
+              We use public shop state labels to count how many shops and states appear on
+              our maps. This comparison does not use visitor locations.
               When weekly reporting is enabled, we count new Grainline accounts by week,
               excluding staff and deleted accounts. We compare commission posting and maker
               interest times to count requests that draw interest in the first 48 hours.

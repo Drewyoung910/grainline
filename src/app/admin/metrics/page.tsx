@@ -10,6 +10,7 @@ import { readCaseBatches } from "@/lib/adminCaseBatches";
 import { readEmailBatches } from "@/lib/adminEmailBatches";
 import { readRefundWorkload } from "@/lib/adminRefundWorkload";
 import { readOpsSnapshot, type OpsSnapshot } from "@/lib/adminOpsSnapshot";
+import { readMapCoverage } from "@/lib/adminMapCoverage";
 import { readCatalogCoverage } from "@/lib/adminCatalogCoverage";
 import { readShopCohorts } from "@/lib/adminMarketplaceSummary";
 
@@ -912,6 +913,75 @@ function EarlyBuyers({ rows }: { rows: Week[] }) {
   );
 }
 
+function MapCoverage({ report, readAt }: {
+  report: Awaited<ReturnType<typeof readMapCoverage>> | undefined;
+  readAt: Date | null;
+}) {
+  const extra = report ? report.full.shops - report.home.shops : 0;
+  return (
+    <section id="map-coverage" aria-labelledby="map-coverage-title" className="scroll-mt-24">
+      <h2 id="map-coverage-title" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Map coverage</h2>
+      <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+        Compare the shops available to signed-out visitors on each map. Shops can share a pin.
+        This measures supply, not visits or the number of shops near a visitor.
+      </p>
+      {report === undefined ? (
+        <Link href="/admin/metrics?coverage=map#map-coverage" prefetch={false}
+          className="inline-block py-3 text-sm font-medium underline underline-offset-4">
+          Check maps now
+        </Link>
+      ) : report === null ? (
+        <p className="mt-3 text-sm" role="status">Map counts are temporarily unavailable.</p>
+      ) : (
+        <>
+          {readAt && (
+            <time className="mt-2 block text-xs text-neutral-600" dateTime={readAt.toISOString()}>
+              Read {date.format(readAt)} at {readAt.toISOString().slice(11, 16)} UTC
+            </time>
+          )}
+          {report.full.shops === 0 ? (
+            <p className="mt-3 text-sm">No shops on either map.</p>
+          ) : (
+            <>
+              <div className="mt-3 rounded-2xl bg-white px-3 sm:px-4">
+                <table className="w-full table-fixed text-left text-sm tabular-nums">
+                  <caption className="sr-only">Public shop coverage by map</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" className="w-1/2 py-3">Coverage</th>
+                      <th scope="col" className="py-3 text-right">Home</th>
+                      <th scope="col" className="py-3 text-right">Full map</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {([
+                      ["shops", "Shops"],
+                      ["states", "States represented"],
+                      ["singleShopStates", "States with only one shop"],
+                      ["unmatched", "Shops without a recognized state"],
+                    ] as const).map(([key, label]) => (
+                      <tr key={key} className="border-t border-neutral-100">
+                        <th scope="row" className="py-2 font-normal">{label}</th>
+                        <td className="py-2 text-right">{report.home[key]}</td>
+                        <td className="py-2 text-right">{report.full[key]}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-2 max-w-3xl text-sm text-neutral-600">
+                State counts use public shop labels that match one of the 50 U.S. states.
+                {" "}{extra > 0 && `The full map includes ${extra} additional shop${extra === 1 ? "" : "s"} beyond the homepage limit of 200. `}
+                {report.full.shops === 500 && "The full map reached its 500-shop limit, so more shops may be missing."}
+              </p>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 function CategoryCoverage({ rows, readAt }: {
   rows: Awaited<ReturnType<typeof readCatalogCoverage>> | undefined;
   readAt: Date | null;
@@ -988,6 +1058,7 @@ function ReportIndex({ trends, quotes, searches }: {
     ["follow-up", "Follow up"],
     ["snapshot", "Marketplace totals"],
     ["coverage-title", "Category coverage"],
+    ["map-coverage-title", "Map coverage"],
   ];
   if (searches !== "disabled") sections.push(["search-coverage", "Search results"]);
   if (trends === "available") sections.push(["new-accounts", "New accounts"]);
@@ -1017,9 +1088,11 @@ export default async function AdminMetricsPage({ searchParams }: {
 }) {
   const staff = await requireAdminPageAccess("ADMIN");
   if (!staff) return <AdminPinGate />;
-  const showCoverage = (await searchParams).coverage === "1";
-  const coverageReadAt = showCoverage ? new Date() : null;
-  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, checks, coverage, workload, searches] = await Promise.all([
+  const request = (await searchParams).coverage;
+  const showCoverage = request === "1";
+  const showMap = request === "map";
+  const coverageReadAt = showCoverage || showMap ? new Date() : null;
+  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, checks, coverage, mapCoverage, workload, searches] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
@@ -1031,6 +1104,7 @@ export default async function AdminMetricsPage({ searchParams }: {
     readCaseBatches(),
     readCheckoutChecks(),
     showCoverage ? readCatalogCoverage() : undefined,
+    showMap ? readMapCoverage() : undefined,
     readRefundWorkload(staff.id),
     readSearchWeek(),
   ]);
@@ -1056,6 +1130,7 @@ export default async function AdminMetricsPage({ searchParams }: {
       </section>
       <Snapshot stats={stats} />
       <CategoryCoverage rows={coverage} readAt={coverageReadAt} />
+      <MapCoverage report={mapCoverage} readAt={coverageReadAt} />
       <SearchResults week={searches} />
       {cohorts.state === "available" && <NewAccounts rows={cohorts.rows} />}
       <NewShops data={cohorts} />
