@@ -23,16 +23,28 @@ const listing = {
   packagedWidthCm: 20, packagedLengthCm: 30, packagedHeightCm: 10,
 };
 
+const unusableText = {
+  "missing id": { object_id: null },
+  "invalid id": { object_id: "rate id" },
+  "blank service": { servicelevel: { name: "  " } },
+  "missing carrier": { provider: null },
+  "missing currency": { currency: null },
+  "blank currency": { currency: " " },
+  "broken service": { service: "bad\ud800", servicelevel: null },
+  "empty row": {},
+};
+
 for (const mode of ["cart", "single"]) {
   for (const scenario of [
-    "malformed container", "empty rates", "malformed sibling", "malformed filtered", "malformed only", "malformed pickup",
+    ...Object.keys(unusableText), "amount fallback", "malformed container", "empty rates", "malformed sibling", "malformed filtered", "malformed only", "malformed pickup",
     "gpc", "counter down", "signing error", "filter only", "carrier fallback", "carrier outage flat", "flat", "carrier down", "carrier rates", "carrier filtered", "missing amount", "blank origin", "disabled", "blocked", "signed out", "free fallback", "missing height",
     ...(mode === "cart" ? ["mixed weight", "mixed dimension", "mixed pickup", "mixed defaults"] : []),
   ]) {
     test(`pickup locality stays private for ${mode} when ${scenario}`, async () => {
       const mixed = scenario.startsWith("mixed");
       const incomplete = scenario === "missing height" || scenario === "free fallback" || mixed;
-      const carrierResponds = scenario.startsWith("malformed")
+      const badText = Object.hasOwn(unusableText, scenario);
+      const carrierResponds = badText || scenario === "amount fallback" || scenario.startsWith("malformed")
         || ["empty rates", "filter only", "carrier rates", "carrier filtered", "missing amount"].includes(scenario);
       const calculated = ["carrier down", "carrier fallback", "carrier outage flat"].includes(scenario) || carrierResponds || scenario === "blank origin" || incomplete;
       const selected = incomplete ? { ...listing, packagedHeightCm: null } : listing;
@@ -42,7 +54,10 @@ for (const mode of ["cart", "single"]) {
           ? ["FedEx"] : scenario === "malformed sibling" ? ["UPS"] : [],
         shipFromLine1: "100 ExampleOrigin Street", shipFromState: "Texas",
         shipFromCountry: "US", shipFromPostal: "77777", city: "Publicville",
-        allowLocalPickup: incomplete ? scenario === "mixed pickup" : !["disabled", "signing error", "filter only", "carrier fallback", "malformed only", "malformed container", "empty rates"].includes(scenario),
+        allowLocalPickup: incomplete ? scenario === "mixed pickup" : !badText && ![
+          "amount fallback", "disabled", "signing error", "filter only", "carrier fallback",
+          "malformed only", "malformed container", "empty rates",
+        ].includes(scenario),
         shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated && scenario !== "carrier outage flat" ? null : 750,
         defaultPkgHeightCm: scenario === "mixed defaults" ? 9 : null,
         freeShippingOverCents: null, useCalculatedShipping: calculated,
@@ -87,8 +102,11 @@ for (const mode of ["cart", "single"]) {
             amount: scenario === "missing amount" ? null : "8.75", currency: "USD", provider: "UPS", servicelevel: { name: "Ground" },
             object_id: "synthetic", messages: ["Originville"], address_from: seller,
           };
+          if (badText) return { rates: [scenario === "empty row" ? {} : { ...rate, ...unusableText[scenario] }] };
+          if (scenario === "amount fallback") return { rates: [{ ...rate, amount: null }] };
           if (scenario.startsWith("malformed")) {
             const invalid = [null, { ...rate, provider: {} }, { ...rate, object_id: 3 },
+              { ...rate, servicelevel: { name: "   " } },
               { ...rate, object_id: "bad", currency: ["USD"] }];
             if (scenario === "malformed sibling" || scenario === "malformed filtered") invalid.push(rate);
             return { rates: invalid };
@@ -107,11 +125,12 @@ for (const mode of ["cart", "single"]) {
       const expected = {
         "carrier rates": "carrier", "malformed sibling": "carrier", "mixed defaults": "fallback",
         "counter down": "seller", "free fallback": "seller", "carrier outage flat": "seller", flat: "seller", disabled: "seller",
-        "empty rates": "fallback", "carrier fallback": "fallback",
+        "amount fallback": "fallback", "empty rates": "fallback", "carrier fallback": "fallback",
         "missing height": "setup", "mixed weight": "setup", "mixed dimension": "setup",
         "malformed container": "invalid", "malformed only": "invalid",
         "filter only": "filtered", "signing error": "error",
-      }[scenario] ?? "pickup";
+      }[scenario] ?? (badText ? "invalid" : "pickup");
+      if (badText) assert.deepEqual(signed.map(rate => [rate.objectId, rate.amountCents]), []);
       assert.deepEqual(outcomes, response.ok && scenario !== "gpc" ? [[expected]] : []);
       if (scenario === "counter down") {
         assert.ok(data.rates.some(rate => rate.objectId === "quote-only:seller-flat" && rate.amountCents === 750));
@@ -136,10 +155,10 @@ for (const mode of ["cart", "single"]) {
         assert.equal(parcels[0].address_to.street1, "Rate quote only");
         assert.equal(parcels[0].parcels[0].weight, mixed ? 400 : 200);
       }
-      if (["empty rates", "mixed defaults", "carrier fallback"].includes(scenario)) {
+      if (["empty rates", "mixed defaults", "carrier fallback", "amount fallback"].includes(scenario)) {
         assert.deepEqual(signed.map(rate => [rate.objectId, rate.amountCents]), [["fallback", 975]]);
       }
-      if (scenario === "malformed only" || scenario === "malformed container") {
+      if (badText || scenario === "malformed only" || scenario === "malformed container") {
         assert.deepEqual(data.rates, []);
         assert.match(data.error, /try again/i);
         assert.equal(signed.length, 0);

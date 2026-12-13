@@ -194,6 +194,24 @@ describe("shipping quote state helpers", () => {
     }
   });
 
+  it("bounds the signed label and carrier without splitting a character at checkout", () => {
+    const rate = { currency: "USD", provider: "UPS", service: "Ground", amount: "8.75", object_id: "ok" };
+    const long = "A".repeat(99) + "📦";
+    for (const item of [
+      { ...rate, provider: long },
+      { ...rate, service: "B".repeat(95) + "📦" },
+      { ...rate, provider: "U".repeat(98), service: "📦" },
+    ]) {
+      const [result] = normalizeShippoRatesForCheckout([item]);
+      for (const value of [result.carrier, result.service, result.label]) {
+        assert.ok(value.length <= 100);
+        assert.ok(value.isWellFormed());
+      }
+    }
+    assert.deepEqual(normalizeShippoRatesForCheckout([{ ...rate, service: "bad\ud800" }, rate]),
+      normalizeShippoRatesForCheckout([rate]));
+  });
+
   it("never coerces an array into a shipping currency", () => {
     const result = filterShippoRatesForCheckout({ currency: "usd", rates: [{ currency: ["USD"] }] });
     assert.deepEqual(result.rates, []);

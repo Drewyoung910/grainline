@@ -145,12 +145,31 @@ export function safeShippingEstimatedDays(value: unknown) {
     : null;
 }
 
-function safeProviderLabelPart(value: string | null | undefined, maxLength: number) {
-  return (value ?? "")
+// Checkout validates UTF-16 length. Never sign half a surrogate pair at
+// the boundary, either in a single part or in the combined display name.
+function checkoutTextLimit(text: string) {
+  const bounded = text.slice(0, 100);
+  return bounded.isWellFormed() ? bounded : bounded.slice(0, -1);
+}
+
+function safeProviderLabelPart(value: string | null | undefined) {
+  if (!value?.isWellFormed()) return "";
+  const normalized = value
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, maxLength);
+    .trim();
+  return checkoutTextLimit(normalized);
+}
+
+// A missing rate ID or an empty label is just as unusable as a wrong
+// field type. Keep this separate from amount validation and label purchase.
+export function checkoutRateText(value: unknown) {
+  if (!hasShippoRateShape(value) || !value.currency || !/^[a-z]{3}$/i.test(value.currency)) return null;
+  const objectId = quoteOnlyRateObjectId(value.object_id);
+  const carrier = safeProviderLabelPart(value.provider || value.carrier);
+  const service = safeProviderLabelPart(value.servicelevel?.name || value.service);
+  if (!objectId || !carrier || !service) return null;
+  return { objectId, carrier, service, amount: value.amount, estimatedDays: value.estimated_days };
 }
 
 export type NormalizedCheckoutShippoRate = {
@@ -172,19 +191,16 @@ export function normalizeShippoRatesForCheckout(rates: readonly unknown[]) {
   const seen = new Set<string>();
   const normalized: NormalizedCheckoutShippoRate[] = [];
 
-  for (const rate of rates) {
-    if (!hasShippoRateShape(rate)) continue;
-    const amountCents = safeProviderShippingCents(rate.amount);
-    const objectId = quoteOnlyRateObjectId(rate.object_id);
-    const carrier = safeProviderLabelPart(rate.provider || rate.carrier, 100);
-    const service = safeProviderLabelPart(rate.servicelevel?.name || rate.service, 100);
-    if (amountCents === null || !objectId || !carrier || !service || seen.has(objectId)) {
-      continue;
-    }
+  for (const value of rates) {
+    const text = checkoutRateText(value);
+    if (!text || seen.has(text.objectId)) continue;
+    const { objectId, carrier, service } = text;
+    const amountCents = safeProviderShippingCents(text.amount);
+    if (amountCents === null) continue;
 
-    const estDays = safeShippingEstimatedDays(rate.estimated_days);
+    const estDays = safeShippingEstimatedDays(text.estimatedDays);
     const estimate = estDays === null ? "" : ` (${estDays}d)`;
-    const label = `${carrier} ${service}${estimate}`.slice(0, 100);
+    const label = checkoutTextLimit(`${carrier} ${service}${estimate}`);
     seen.add(objectId);
     normalized.push({ objectId, amountCents, carrier, service, estDays, label });
   }

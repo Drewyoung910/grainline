@@ -12,7 +12,7 @@ import {
 } from "@/lib/shipping-token";
 import {
   filterShippoRatesForCheckout,
-  hasShippoRateShape,
+  checkoutRateText,
   normalizeShippoRatesForCheckout,
   PICKUP_RATE_OBJECT_ID,
   resolveSellerCheckoutShippingPolicy,
@@ -755,7 +755,7 @@ export async function POST(req: Request) {
 
     const validRates = normalizeShippoRatesForCheckout(filtered.rates).slice(0, 12);
 
-    if (validRates.length === 0 && rates.some(rate => !hasShippoRateShape(rate))) {
+    if (validRates.length === 0 && rates.some(rate => !checkoutRateText(rate))) {
       return unusableQuote();
     }
 
