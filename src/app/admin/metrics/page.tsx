@@ -4,6 +4,7 @@ import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats";
 import { getStaffActiveCaseCountForRequest, supportDeadlinesForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
 import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
+import { readOpsSnapshot, type OpsSnapshot } from "@/lib/adminOpsSnapshot";
 import { readShopCohorts } from "@/lib/adminMarketplaceSummary";
 
 const measures = [
@@ -50,6 +51,63 @@ function QueueLink({ title, count, href, overdue }: {
         ? <span className="text-xl font-semibold tabular-nums">{number.format(count)}</span>
         : <span className="text-sm text-neutral-600">Unavailable</span>}
     </Link>
+  );
+}
+
+function FlaggedChecks({ issues }: { issues: Extract<OpsSnapshot, { state: "complete" }>["issues"] }) {
+  return (
+    <dl className="mt-2 grid gap-x-6 text-sm sm:grid-cols-2">
+      {issues.map(({ label, count, capped }) => (
+        <div className="flex justify-between gap-3 border-t border-neutral-100 py-2" key={label}>
+          <dt>{label}</dt>
+          <dd className="font-semibold tabular-nums">
+            {capped && <span className="sr-only">At least </span>}{number.format(count)}{capped && <span aria-hidden="true">+</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Operations({ snapshot }: { snapshot: OpsSnapshot }) {
+  const status = {
+    unavailable: "Hourly check unavailable. Check the monitoring alerts.",
+    stale: "The latest scheduled check is missing. Check the job schedule and alerts.",
+    running: "Hourly check in progress. Refresh shortly.",
+    delayed: "Hourly check is taking longer than expected. Check the monitoring alerts.",
+    failed: "Hourly check failed. Check the monitoring alerts.",
+  };
+  const complete = snapshot.state === "complete";
+  const attention = complete ? snapshot.issues.length > 0 : snapshot.state !== "running";
+  return (
+    <div className="mt-3 rounded-2xl bg-white p-4 shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="text-sm font-semibold">Hourly operations check</h3>
+        {snapshot.state !== "unavailable" && (
+          <time className="text-xs text-neutral-600" dateTime={new Date(snapshot.started).toISOString()}>
+            Started {date.format(snapshot.started)} at {new Date(snapshot.started).toISOString().slice(11, 16)} UTC
+          </time>
+        )}
+      </div>
+      <p className={attention ? "mt-1 text-sm font-medium text-amber-900" : "mt-1 text-sm text-neutral-600"}>
+        {!complete ? status[snapshot.state] : attention
+          ? "Review the flagged checks below. Counts may overlap or have changed since this check."
+          : "No issues reported by the last check."}
+      </p>
+      {complete && attention && (
+        <>
+          <FlaggedChecks issues={snapshot.issues.slice(0, 4)} />
+          {snapshot.issues.length > 4 && (
+            <details>
+              <summary className="cursor-pointer py-3 text-sm font-medium">
+                {snapshot.issues.length - 4} more flagged {snapshot.issues.length === 5 ? "check" : "checks"}
+              </summary>
+              <FlaggedChecks issues={snapshot.issues.slice(4)} />
+            </details>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -538,13 +596,14 @@ function EarlyBuyers({ rows }: { rows: Week[] }) {
 export default async function AdminMetricsPage() {
   const staff = await requireAdminPageAccess("ADMIN");
   if (!staff) return <AdminPinGate />;
-  const [stats, cohorts, orders, cases, support, quotes] = await Promise.all([
+  const [stats, cohorts, orders, cases, support, quotes, operations] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
     getStaffActiveCaseCountForRequest(staff.id).catch(() => null),
     supportDeadlinesForRequest(staff.id).catch(() => null),
     readQuoteWeek(),
+    readOpsSnapshot(),
   ]);
 
   return (
@@ -557,6 +616,7 @@ export default async function AdminMetricsPage() {
           <QueueLink href="/admin/cases" title="Active cases" count={cases} />
           <QueueLink href="/admin/support" title="Open support requests" count={support?.active ?? null} overdue={support?.overdue} />
         </div>
+        <Operations snapshot={operations} />
       </section>
       <Snapshot stats={stats} />
       {cohorts.state === "available" && <NewAccounts rows={cohorts.rows} />}

@@ -207,6 +207,15 @@ orders, and orders still awaiting resolution. Include a separate count of missin
 New-shop activation rates need a full observation period. Keep exact financial exceptions in the
 operational queue even when a small public or reporting slice would be suppressed.
 
+### Hourly operations check
+
+Operations owns the hourly review. The restricted Metrics page reads one existing `ops-health` attempt after the administrator and PIN checks. It shows the UTC start, completion state and nonzero checks. The first four flags are visible immediately. Expand the rest before triage. This snapshot is independent of the optional page counter, quote counters and disabled cohort report.
+
+- Scheduled for minute 20 UTC each hour. At minute 25, expect a start at or after the current hour's scheduled time. Until then the prior scheduled check remains valid. A running attempt over one minute is delayed. A missing, stale, failed, malformed or unreadable attempt cannot produce a clear result.
+- Job failures and partial failures cover starts in the preceding 24 hours. Running jobs over 30 minutes are a separate backlog. At the scan limits of 25 failed, 25 stale or 50 partial runs, counts are lower bounds. Email checks cover overdue attempts and unacknowledged terminal failures. Payout failures use the last 24 hours by update time. Other checks use the job's individual backlog rules.
+- These are alerts, not unique buyers, orders, losses, success rates or uptime. Some overlap. The live support count can change since the hourly snapshot. The monitor can report issues even when the job itself completed. A clean result only describes the monitored checks at that time.
+- The server reads allowlisted numeric counts, a Boolean and timing metadata. No raw error, run ID, provider record, actor or free text reaches this report. No new writes, history, role permissions or client tracking. See the [verification notes](analytics-review-20261212.md#december-13-hourly-operations-check).
+
 ### Support deadlines
 
 The administrator follow-up card counts open and in-progress support and privacy records. An overdue record has passed its stored response deadline. The same person can have several requests, including a separate provider deletion task. Use this count to open the deadline-sorted queue. It cannot tell us how many people contacted support, when they received a reply or whether a legal obligation was met.

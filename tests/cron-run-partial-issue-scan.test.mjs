@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-const { recentCronRunsWithPartialIssues } = await import("../src/lib/cronRunPartialIssues.ts");
+const { recentCronRunsWithPartialIssues, cronRunPartialIssueSummary } = await import("../src/lib/cronRunPartialIssues.ts");
 
 const db = new PGlite();
 after(() => db.close());
@@ -50,3 +51,63 @@ describe("ops-health partial-issue scan", () => {
     assert.deepEqual(rows.map((row) => row.id).sort(), ["numeric", "old_partial"]);
   });
 });
+
+it("flags a completed prune with failed refund-lock cleanup, without counting incomplete batches", async () => {
+  await db.exec('TRUNCATE "CronRun"');
+  const prune = async () => ({ count: 0, complete: false, cutoff: new Date(now) });
+  let saved;
+  const route = loadWithStubs("src/app/api/cron/notification-prune/route.ts", {
+    "next/server": { NextResponse: Response },
+    "@/lib/cronAuth": { verifyCronRequest: () => true },
+    "@/lib/cronMonitor": { withSentryCronMonitor: (_job, _config, fn) => fn() },
+    "@/lib/cronRun": {
+      beginCronRun: () => ({ acquired: true }),
+      completeCronRun: (_, result) => { saved = result; },
+      failCronRun: (_, error) => { throw error; },
+    },
+    "@/lib/cronBatchState": { runBoundedDeletionBatches: prune },
+    "@/lib/orderLegacyRefundLockAuthority": { pruneLegacyRefundLocks: async () => { throw new Error("offline"); } },
+    "@/lib/emailOutboxRetention": { pruneEmailOutboxRetention: prune },
+    "@/lib/webhookEventRetention": { pruneWebhookEventRetention: prune },
+    "@/lib/supportRequestRetention": { pruneClosedSupportRequests: prune },
+    "@/lib/newsletterRetention": { pruneExpiredUnconfirmedNewsletterRows: prune },
+  });
+  await route.GET(new Request("https://example.test/api/cron/notification-prune"));
+  assert.equal(saved.staleRefundLocksReleaseFailed, true);
+  for (const flag of [true, false, "true", 1, null]) {
+    await run(`prune-${typeof flag}-${flag}`, 1, { ...saved, staleRefundLocksReleaseFailed: flag },
+      "COMPLETED", "notification-prune");
+  }
+  await run("other-job", 1, saved, "COMPLETED", "other");
+  const issues = await recentCronRunsWithPartialIssues(client, new Date(now - 2 * 3600000), 50);
+  assert.deepEqual(issues.map(r => r.id), ["prune-boolean-true"]);
+  assert.deepEqual(cronRunPartialIssueSummary(saved, "notification-prune"),
+    { count: 1, keys: ["staleRefundLocksReleaseFailed"] });
+  assert.equal(cronRunPartialIssueSummary(saved, "other").count, 0);
+});
+
+for (const job of ["label-clawback-retry", "order-dispute-recovery"]) {
+  it(`${job} counts a failed item sent to manual review once`, async () => {
+    const claim = async () => [{ attemptCount: 1 }];
+    const settle = async () => ({
+      providerFailed: true, providerError: new Error("provider unavailable"),
+      finalized: { outcome: "recorded_failure", status: "MANUAL_REVIEW", clawbackStatus: "MANUAL_REVIEW" },
+    });
+    const worker = job === "label-clawback-retry"
+      ? loadWithStubs("src/lib/labelClawbackRetry.ts", {
+        "@/lib/orderLabelAuthority": { claimLabelClawbackBatch: claim },
+        "@/lib/labelClawbackProvider": { settleLabelClawback: settle },
+      }).processLabelClawbackRetryBatch
+      : loadWithStubs("src/lib/orderDisputeRecoveryRetry.ts", {
+        "@/lib/orderDisputeRecoveryAuthority": { claimOrderDisputeRecoveryBatch: claim },
+        "@/lib/orderDisputeRecoveryProvider": { settleOrderDisputeRecovery: settle, disputeRecoveryErrorSummary: () => "failed" },
+      }).processOrderDisputeRecoveryBatch;
+    const result = await worker({ take: 1 });
+    assert.equal(result.failed, 1);
+    assert.equal(result.manualReview, 1);
+    assert.deepEqual(cronRunPartialIssueSummary(result, job), { count: 1, keys: ["failed", "manualReview"] });
+    assert.equal(cronRunPartialIssueSummary({ failed: 3, manualReview: 1 }, job).count, 3);
+    assert.equal(cronRunPartialIssueSummary({ manualReview: 1 }, job).count, 1);
+    assert.equal(cronRunPartialIssueSummary(result, "checkout-stock-reservations").count, 2);
+  });
+}

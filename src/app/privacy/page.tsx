@@ -279,6 +279,11 @@ export default function PrivacyPage() {
               security of the Platform and our users.
             </li>
             <li>
+              <strong>Platform reliability.</strong> We use counts of delayed or failed tasks to
+              monitor order processing, account services, email delivery and scheduled checks.
+              Administrators can review these counts without seeing customer details in the report.
+            </li>
+            <li>
               <strong>Legal compliance.</strong> To comply with applicable laws, regulations, legal
               processes, and governmental requests, including marketplace facilitator tax obligations.
             </li>

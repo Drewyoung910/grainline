@@ -102,12 +102,13 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, stats, read, support, quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, stats, read, support, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
     "@/components/AdminPinGate": { default: () => "PIN required" },
     "@/lib/quoteReliability": { readQuoteWeek: quotes },
+    "@/lib/adminOpsSnapshot": { readOpsSnapshot: operations },
     "@/lib/adminPageAccess": { requireAdminPageAccess: async (role) => {
       calls.push(role);
       return access ? { id: "admin-private" } : null;
@@ -134,8 +135,9 @@ async function render({ access = true, stats, read, support, quotes = async () =
   return { html: renderToStaticMarkup(await Page()), calls };
 }
 
-test("PIN challenge is rendered before either read", async () => {
-  const { html, calls } = await render({ access: false, quotes: () => assert.fail("quote read before PIN") });
+test("PIN challenge is rendered before any reporting read", async () => {
+  const { html, calls } = await render({ access: false, quotes: () => assert.fail("quote read before PIN"),
+    operations: () => assert.fail("operations read before PIN") });
   assert.deepEqual(calls, ["ADMIN"]);
   assert.equal(html, "PIN required");
 });
@@ -611,4 +613,32 @@ test("deadline queue distinguishes internal follow-up, preserves customer delive
   assert.match(closed, /Pending/);
   assert.match(closed, /My original words/);
   assert.doesNotMatch(closed, /overdue|Internal follow-up/);
+});
+
+test("admin metrics distinguish capped alerts, last clean sample and missing or failed checks", async () => {
+  const started = Date.UTC(2026, 11, 13, 0, 20);
+  const show = async (state, issues = []) => (await render({
+    read: async () => ({ state: "disabled" }), operations: async () => ({ started, state, issues }),
+  })).html;
+  const alert = await show("complete", [{ label: "Failed jobs", count: 25, capped: true }]);
+  assert.match(alert, /Failed jobs/);
+  assert.match(alert, /At least <\/span>25<span aria-hidden="true">\+/);
+  assert.match(alert, /00:20 UTC/);
+  assert.match(alert, /Counts may overlap/);
+  assert.doesNotMatch(alert, /more flagged/);
+  const multiple = Array.from({ length: 6 }, (_, index) => ({
+    label: "Flagged category " + index, count: 100, capped: false,
+  }));
+  const expanded = await show("complete", multiple);
+  assert.match(expanded, /2 more flagged checks/);
+  assert.match(expanded, /Flagged category 3.*<details>.*Flagged category 4.*Flagged category 5.*<\/details>/);
+  assert.match(await show("complete", multiple.slice(1)), /1 more flagged check</);
+  assert.match(await show("complete"), /No issues reported by the last check/);
+  for (const [state, message] of [["running", "in progress"], ["stale", "scheduled check is missing"],
+    ["delayed", "longer than expected"], ["failed", "check failed"], ["unavailable", "check unavailable"]]) {
+    const html = await show(state);
+    assert.ok(html.includes(message), state);
+    assert.doesNotMatch(html, /No issues reported/);
+    assert.match(html, /Orders needing review/);
+  }
 });
