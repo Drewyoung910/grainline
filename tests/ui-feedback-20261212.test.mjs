@@ -93,3 +93,17 @@ test("leaving Buy now's payment step cancels that payment first", () => {
   const back = buyNow.slice(0, buyNow.indexOf("← Back to shipping")).lastIndexOf("onClick=");
   assert.match(buyNow.slice(back, back + 90), /resetCheckoutState\(\{ rollback: true \}\)/u);
 });
+
+test("every header count is the same red, and so is the unread count in the conversation list", () => {
+  const header = source("src/components/Header.tsx");
+  const cartCounts = header.match(/<span key=\{cartBumpCount\}[^>]*>/gu);
+  assert.equal(cartCounts.length, 2);
+  for (const badge of cartCounts) assert.match(badge, /bg-red-600 [^`]*text-white/u);
+  assert.match(source("src/components/ConversationListItem.tsx"), /bg-red-600 px-1/u);
+});
+
+test("the conversation tabs keep to their column when they carry counts", () => {
+  const controls = source("src/components/MessageInboxControls.tsx");
+  assert.match(controls, /<SegmentedControl[\s\S]*?\bdense\b/u);
+  assert.match(controls, /grid-cols-\[minmax\(0,1fr\)\]/u);
+});

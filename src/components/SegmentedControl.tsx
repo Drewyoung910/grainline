@@ -27,6 +27,7 @@ export default function SegmentedControl({
   name,
   size = "md",
   fullWidth = false,
+  dense = false,
   linkScroll,
   onLinkClick,
   navigateHref,
@@ -44,6 +45,9 @@ export default function SegmentedControl({
   name?: string;
   size?: "sm" | "md";
   fullWidth?: boolean;
+  /** Less space is guaranteed around each label, for tracks that carry counts
+   * in a narrow column. Spare width is still shared out between them. */
+  dense?: boolean;
   linkScroll?: boolean;
   onLinkClick?: () => void;
   // A URL-backed owner can combine this choice with other pending controls.
@@ -241,7 +245,7 @@ export default function SegmentedControl({
         // carries the white fill itself so nothing flashes.
         const fallbackFill = selected && !thumb ? " bg-white shadow-[0_1px_2px_rgba(44,31,26,0.12),0_0_0_0.5px_rgba(44,31,26,0.06)]" : "";
         const optionClass = `relative z-[1] inline-flex ${height} items-center justify-center ${
-          fullWidth ? "rounded-full px-2.5 text-center leading-[1.15]" : "whitespace-nowrap rounded-full px-3"
+          fullWidth ? `rounded-full ${dense ? "px-1.5" : "px-2.5"} text-center leading-[1.15]` : "whitespace-nowrap rounded-full px-3"
         } ${text} font-medium transition-colors duration-300 focus-visible:outline-offset-[-2px] ${
           selected ? "text-[#2C1F1A]" : "text-neutral-600 hover:text-neutral-900"
         }${fallbackFill}`;
