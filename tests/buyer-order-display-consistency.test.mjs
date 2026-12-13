@@ -257,6 +257,31 @@ describe("buyer order detail early Case access (#1224)", () => {
     caseOpenLabelBlocked: false,
   };
 
+  it("keeps Case access and shows a warning without inventing an amount for a notice alone", () => {
+    const refundStatement = smallest(sf,
+      node => ts.isVariableStatement(node) && node.getText(sf).startsWith("const hasRefund ="),
+      "hasRefund");
+    const hasRefund = (amountCents, overrides = {}) => run(
+      refundStatement + "\nconst __result = hasRefund;",
+      { sellerRefundIssued: false, hasCaseRefund: false,
+        externalRefund: { status: "needs_review", amountCents }, ...overrides },
+    );
+    assert.equal(canOpenCase(activeMaker, { deliveryPassed: true, hasRefund: hasRefund(null) }), true);
+    assert.equal(canOpenCase(activeMaker, { deliveryPassed: true, hasRefund: hasRefund(500) }), false);
+    assert.equal(hasRefund(null, { sellerRefundIssued: true }), true);
+    assert.equal(hasRefund(null, { hasCaseRefund: true }), true);
+    const alert = smallest(sf, node => ts.isBinaryExpression(node)
+      && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+      && node.getText(sf).includes("not confirmed the final outcome"), "refund notice");
+    const html = renderToStaticMarkup(run("const __result = (" + alert + ");", {
+      hasRefund: hasRefund(null), refundReview: true, refundCents: null,
+      paymentState: "REFUND_PROCESSING", Link,
+    }));
+    assert.match(html, /A refund needs review/);
+    assert.match(html, /href="\/support"/);
+    assert.doesNotMatch(html, /an amount|has been issued|\$/);
+  });
+
   it("offers the Case the database accepts once the maker is banned or deleted", () => {
     assert.equal(canOpenCase({ ...activeMaker, sellerUserId: null }), true);
   });

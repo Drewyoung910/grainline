@@ -42,6 +42,7 @@ export type RefundReconciliationActionState = {
   ok: boolean;
   error?: string;
   message?: string;
+  matchVersion?: string;
 };
 
 const REASON_MIN_CHARS = 10;
@@ -83,10 +84,10 @@ const comparisonMessages = {
   changed: "The evidence changed during comparison. Reload the order and check again.",
 };
 
-// Diagnostic only. Keep this separate from the create-capable reconciliation
-// action. The flag only permits test-mode inspection in the rehearsal.
+// Compare again on submission. Never use previous action state, browser
+// amounts or provider references as evidence.
 export async function inspectClosedRefund(
-  orderId: string, _previous: unknown,
+  orderId: string, _previous: unknown, form?: FormData,
 ): Promise<RefundReconciliationActionState> {
   try {
     const admin = await requirePinnedAdmin();
@@ -95,9 +96,37 @@ export async function inspectClosedRefund(
       || typeof orderId !== "string" || !/^[A-Za-z0-9._:-]{1,191}$/.test(orderId)) {
       return { ok: false, error: "Refund comparison is unavailable." };
     }
+    const recording = form?.has("matchVersion");
+    const seen = form?.get("matchVersion");
+    if (recording && (typeof seen !== "string" || !/^[a-f0-9]{64}$/.test(seen)
+      || form?.get("confirmed") !== "yes" || form.getAll("matchVersion").length !== 1)) {
+      return { ok: false, error: "Compare the test refunds and confirm your review first." };
+    }
     const { stripe } = await import("@/lib/stripe");
-    const result = await compareRefundCharge(getOrderStaffReadClient(), stripe, admin.id, orderId);
-    return { ok: true, message: comparisonMessages[result] };
+    const client = getOrderStaffReadClient();
+    const result = await compareRefundCharge(client, stripe, admin.id, orderId);
+    if (typeof result === "string") {
+      return { ok: !recording, message: comparisonMessages[result] };
+    }
+    if (!recording) {
+      const amount = (result.cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+      return {
+        ok: true, matchVersion: result.version,
+        message: `${result.count} test refunds totaling ${amount} match. Check the payment timeline and any other order warnings.`,
+      };
+    }
+    if (result.version !== seen) return { ok: false, error: comparisonMessages.changed };
+    const rows = await client.$queryRaw<Array<{ result: string }>>`
+      SELECT public.grainline_order_staff_match_test_refunds(
+        ${admin.id}::text, ${orderId}::text, ${result.version}::text
+      ) AS result
+    `;
+    if (rows.length !== 1 || !["recorded", "already_recorded"].includes(rows[0]?.result)) {
+      return { ok: false, error: comparisonMessages.changed };
+    }
+    revalidatePath(`/admin/orders/${orderId}`);
+    revalidatePath("/admin/audit");
+    return { ok: true, message: "Match recorded. Check other warnings before closing the order review." };
   } catch (error) {
     // Provider errors can contain identifiers and request details.
     return adminPinExpiredActionState(error)

@@ -135,8 +135,9 @@ export default async function AdminOrderDetailPage({
       {/* Review alert */}
       {order.reviewNeeded && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <strong>Action required:</strong> This order has a staff review hold.
-          Check the review notes below before fulfillment or a refund. The payment timeline shows historical events. Verify the latest refund and transfer status with Stripe.
+          <strong>Action required:</strong> This order needs staff review. The review flag alone does not stop shipment.
+          {order.reviewReason && <p className="mt-1 font-medium">{order.reviewReason}</p>}
+          <p className="mt-1">Read the review notes before fulfillment or a refund. The payment timeline shows historical events.</p>
         </div>
       )}
 

@@ -61,7 +61,10 @@ export async function readStaffOrderDetail(
     rows = await client.$queryRaw(Prisma.sql`
       SELECT d.*, CASE WHEN d.review_needed
         THEN public.grainline_order_staff_review_version(${actorUserId}, d.order_id)
-      END AS review_version
+      END AS review_version,
+      CASE WHEN d.review_needed
+        THEN public.grainline_order_staff_review_reason(${actorUserId}, d.order_id)
+      END AS review_reason
       FROM ${detail} AS d
     `);
   } catch (error) {

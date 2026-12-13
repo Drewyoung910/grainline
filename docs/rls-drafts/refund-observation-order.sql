@@ -1,5 +1,5 @@
 -- Disposable PostgreSQL 17 rehearsal only. Keep out of the migration chain.
--- No base-table changes or grants. Preserve raw events in staff history and exports.
+-- No base-table changes or new runtime grants. Preserve raw events in staff history and exports.
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '5s';
@@ -20,7 +20,10 @@ BEGIN
   FOR spec IN SELECT * FROM (VALUES
     ('public.grainline_order_payment_signed_refund_apply(text,bigint,text,bigint,integer,text,text,integer,text,bigint,text)', 'writer',
      '16eeb08159372d9d255fe7dfc7ad8bfb435df5cc196d1eabc92c70f7aaec9147',
-     '664b864a22d2f52b90bf87e4a204bb9690d2ce04e0e5d4bb10e960183c94c42b'),
+     '38dcba3d7888492af35ad01c32024c6884cb32dd025a2ec056b7ac66c1844cdf'),
+    ('public.grainline_order_payment_signed_dispute_apply(text,bigint,text,text,bigint,integer,text,text,text)','dispute',
+     '22cfae237efbc100b05a2ff5b8e1df3008c16ce153c188afd78d413d63a2125d',
+     '0881e65f25f6dbef73d985b6c5e3bec5b0b1a28c24b404604497bff29268404d'),
     ('public.grainline_order_payment_buyer_refund_outcomes(text,text[])','payment',
      'c258773af169fc40bcb8719cf9124bac1dd43645b5cd0dec748a2a48765de068',
      'f728fe05390a916ae9d03b047f2dc02a58bac98806b92b500bdfaf22229e29bb'),
@@ -48,10 +51,27 @@ BEGIN
     END IF;
 
     IF spec.source_alias = 'writer' THEN
+      EXECUTE $helper$
+        CREATE FUNCTION public.grainline_refund_warning(existing text, warning text)
+        RETURNS text LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $body$
+          SELECT CASE WHEN strpos(COALESCE(existing,''), warning)=0
+            AND char_length(concat_ws(E'\n',NULLIF(existing,''),warning)) <= 10000
+            THEN concat_ws(E'\n',NULLIF(existing,''),warning) ELSE existing END
+        $body$
+      $helper$;
+      REVOKE ALL ON FUNCTION public.grainline_refund_warning(text,text)
+        FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
       definition := replace(definition, $old$  event_metadata jsonb;$old$, $new$  event_metadata jsonb;
   superseded boolean;$new$);
-      -- One successful object may be repeated while the cumulative amount
-      -- increases. Only equal amounts confirm the recorded local total.
+      -- Preserve earlier payment, shipping and label evidence even if a new
+      -- warning does not fit. Keep the two original warning expressions.
+      definition := replace(definition, '"reviewNote" = CASE
+             WHEN refund_exceeds_order_total', '"reviewNote" = public.grainline_refund_warning(orders."reviewNote", CASE
+             WHEN refund_exceeds_order_total');
+      definition := replace(definition, '           END
+     WHERE orders.id = source_order.id;', '           END)
+     WHERE orders.id = source_order.id;');
       definition := replace(definition, $old$    has_local_refund AND source_order."sellerRefundId" = refund_object_id;$old$, $new$    has_local_refund AND source_order."sellerRefundId" = refund_object_id
     AND source_order."sellerRefundAmountCents" IS NOT DISTINCT FROM p_amount_refunded_cents;$new$);
       definition := replace(definition, $old$  payment_event_id := pg_catalog.gen_random_uuid()::text;$old$, $new$  -- A charge snapshot cannot authorize releasing a larger existing
@@ -71,8 +91,8 @@ BEGIN
   ELSIF is_additional_external_refund THEN$old$, $new$  IF superseded THEN
     IF NOT COALESCE(source_order."reviewNeeded", false) THEN
       UPDATE public."Order" SET "reviewNeeded" = true,
-        "reviewNote" = pg_catalog.left(pg_catalog.concat_ws(E'\n', NULLIF("reviewNote",''),
-          'Stripe reported a lower charge refund total. Check provider records before fulfillment.'), 10000)
+        "reviewNote" = public.grainline_refund_warning("reviewNote",
+          'Stripe reported a lower charge refund total. Check provider records before fulfillment.')
       WHERE id = source_order.id;
       did_update := true;
     END IF;
@@ -83,11 +103,19 @@ BEGIN
     -- identity, locks and review evidence while blocking a larger refund.
     UPDATE public."Order" SET "reviewNeeded" = true,
       "sellerRefundAmountCents" = p_amount_refunded_cents,
-      "reviewNote" = pg_catalog.left(pg_catalog.concat_ws(E'\n', NULLIF("reviewNote",''),
-        'Stripe reported a larger charge refund total for an existing refund ID. Check all refunds before fulfillment.'), 10000)
+      "reviewNote" = public.grainline_refund_warning("reviewNote",
+        'Stripe reported a larger charge refund total for an existing refund ID. Check all refunds before fulfillment.')
     WHERE id = source_order.id;
     did_update := true;
   ELSIF is_additional_external_refund THEN$new$);
+    ELSIF spec.source_alias = 'dispute' THEN
+      definition := replace(definition,
+        $old$"reviewNote" =
+             'Stripe reported conflicting dispute states at the same provider second; staff must reconcile before further automated dispute actions.'$old$,
+        $new$"reviewNote" = public.grainline_refund_warning(orders."reviewNote",
+             'Stripe reported conflicting dispute states at the same provider second; staff must reconcile before further automated dispute actions.')$new$);
+      definition := replace(definition, '"reviewNote" = event_description,',
+        '"reviewNote" = public.grainline_refund_warning(orders."reviewNote",event_description),');
     ELSE
       -- A single successful refund only proves its own amount. Keep the raw
       -- status on the ledger but do not mark the entire charge settled.
@@ -109,7 +137,7 @@ BEGIN
         spec.source_alias || $filter$.metadata->'supersededRefundObservation') IS DISTINCT FROM 'true'::jsonb$filter$);
     END IF;
     IF encode(sha256(convert_to(definition,'UTF8')), 'hex') IS DISTINCT FROM spec.new_hash THEN
-      RAISE EXCEPTION 'Unexpected refund authority replacement on %', spec.signature;
+      RAISE EXCEPTION 'Unexpected refund authority replacement on % (%)', spec.signature, encode(sha256(convert_to(definition,'UTF8')), 'hex');
     END IF;
     EXECUTE definition;
     IF NOT EXISTS (

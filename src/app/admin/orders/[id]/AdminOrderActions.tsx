@@ -51,15 +51,27 @@ function ClosedRefundCheck({ orderId }: { orderId: string }) {
     inspectClosedRefund.bind(null, orderId), initialState,
   );
   return (
-    <form action={action} className="space-y-2">
-      <button type="submit" disabled={pending} className="btn btn-secondary btn-sm">
-        {pending ? "Comparing…" : "Compare test refund with Stripe"}
-      </button>
-      <p className="text-sm text-neutral-600">Read only. This cannot clear a hold or issue a refund.</p>
+    <div className="space-y-2">
+      <form action={action}>
+        <button type="submit" disabled={pending} className="btn btn-secondary btn-sm">
+          {pending ? "Checking…" : "Compare test refund with Stripe"}
+        </button>
+      </form>
+      <p className="text-sm text-neutral-600">This check cannot clear a hold or issue a refund.</p>
       <p role="status" className="text-sm text-amber-900">
         {!pending && (state.error ?? state.message)}
       </p>
-    </form>
+      {!pending && state.matchVersion && (
+        <form action={action} className="space-y-2">
+          <input type="hidden" name="matchVersion" value={state.matchVersion} />
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" required name="confirmed" value="yes" className="mt-1" />
+            I checked these test refunds. Recording this match leaves the order review open.
+          </label>
+          <button type="submit" className="btn btn-secondary btn-sm">Recheck and record match</button>
+        </form>
+      )}
+    </div>
   );
 }
 
@@ -157,7 +169,7 @@ export default function AdminOrderActions({
       {reviewNeeded && reviewVersion && (
         <div className="space-y-2">
           <p className="text-sm text-neutral-600">
-            Check refund updates and label costs first. Marking an order reviewed cannot resolve a payment exception.
+            Check all remaining warnings, including shipping and label costs. Marking the order reviewed does not change payments or fulfillment.
           </p>
           <form action={reviewAction} className="space-y-2">
             <SubmitButton>Mark as Reviewed</SubmitButton>

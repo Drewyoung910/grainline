@@ -35,6 +35,11 @@ function fixture() {
   const calls = [];
   const check = { evidence, list, disputes, charge, transfer, refunds, history, calls };
   const client = { async $queryRaw(parts, ...params) {
+    if (parts.join("?").includes("grainline_order_staff_match_test_refunds")) {
+      assert.deepEqual(params, ["admin", "order", check.evidence.matchVersion]);
+      calls.push("record");
+      return [{ result: check.writeResult }];
+    }
     assert.match(parts.join("?"), /grainline_order_staff_refund_snapshot/);
     assert.deepEqual(params, ["admin", "order"]);
     calls.push("staff");
@@ -154,6 +159,20 @@ for (const source of ["order", "charge", "transfer"]) {
   });
 }
 
+test("only platform charges with eligible database evidence offer a decision", async () => {
+  const f = fixture();
+  f.evidence.matchVersion = "a".repeat(64);
+  assert.equal(await f.run(), "consistent");
+  f.evidence.transfer = null;
+  f.charge.transfer = null;
+  f.charge.transfer_data = null;
+  f.refunds[1].transfer_reversal = null;
+  f.history[1].reversal = f.history[1].reversed = null;
+  assert.deepEqual(await f.run(), { status: "consistent", version: f.evidence.matchVersion, count: 2, cents: 600 });
+  f.evidence.matchVersion = "invalid";
+  assert.equal(await f.run(), "consistent");
+});
+
 test("the comparison requires an admin PIN, explicit test mode and test credentials, and returns only fixed copy", async () => {
   const f = fixture();
   let role = "ADMIN", pin = true;
@@ -194,6 +213,75 @@ test("the comparison requires an admin PIN, explicit test mode and test credenti
     const failed = await action("order");
     assert.equal(failed.ok, false);
     assert.doesNotMatch(JSON.stringify(failed), /ch_sensitive/);
+  } finally {
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("recording requires a fresh match, PIN, confirmation and a successful database decision", async () => {
+  const f = fixture();
+  const seen = "a".repeat(64);
+  f.evidence.matchVersion = seen;
+  f.evidence.transfer = f.charge.transfer = f.charge.transfer_data = null;
+  f.refunds[1].transfer_reversal = f.history[1].reversal = f.history[1].reversed = null;
+  let pin = true;
+  const paths = [];
+  const inspect = loadWithStubs("src/app/admin/orders/[id]/refundReconciliationActions.ts", {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk", sessionId: "session" }) },
+    "next/headers": { cookies: async () => ({ get: () => ({ value: "cookie" }) }) },
+    "next/cache": { revalidatePath: value => paths.push(value) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+    "@/lib/userIdentityAccess": { userClerkGate: async () => ({ id: "admin", role: "ADMIN" }) },
+    "@/lib/adminPin": { verifyAdminPinCookieValue: async () => pin },
+    "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => f.client },
+    "@/lib/refundChargeComparison": { compareRefundCharge },
+    "@/lib/stripe": { stripe: f.provider },
+  }).inspectClosedRefund;
+  const env = {};
+  for (const key of ["ADMIN_REFUND_COMPARISON", "STRIPE_SECRET_KEY"]) env[key] = process.env[key];
+  try {
+    process.env.ADMIN_REFUND_COMPARISON = "test";
+    process.env.STRIPE_SECRET_KEY = "sk_test_fixture";
+    const preview = await inspect("order", {}, new FormData());
+    assert.equal(preview.matchVersion, seen);
+    assert.match(preview.message, /2 test refunds totaling \$6\.00/);
+    assert.doesNotMatch(JSON.stringify(preview), /re_1|ch_paid|pi_buyer/);
+    const form = new FormData();
+    const submit = () => inspect("order", { ok: true, matchVersion: seen }, form);
+    form.append("matchVersion", seen);
+    assert.equal((await submit()).ok, false);
+    form.append("confirmed", "yes");
+    form.append("matchVersion", seen);
+    assert.equal((await submit()).ok, false);
+    form.set("matchVersion", seen);
+    pin = false;
+    assert.equal((await submit()).ok, false);
+    pin = true;
+    process.env.STRIPE_SECRET_KEY = "sk_live_fixture";
+    assert.equal((await submit()).ok, false);
+    process.env.STRIPE_SECRET_KEY = "sk_test_fixture";
+    assert.equal(f.calls.length, 6);
+    f.evidence.matchVersion = "b".repeat(64);
+    assert.match((await submit()).error, /changed/);
+    f.evidence.matchVersion = seen;
+    f.refunds[0].status = "pending";
+    assert.equal((await submit()).ok, false);
+    f.refunds[0].status = "succeeded";
+    assert.ok(!f.calls.includes("record"));
+    assert.deepEqual(paths, []);
+    f.writeResult = "stale";
+    assert.match((await submit()).error, /changed/);
+    assert.deepEqual(paths, []);
+    f.writeResult = "recorded";
+    const state = await submit();
+    assert.equal(state.ok, true);
+    assert.match(state.message, /Match recorded/);
+    assert.equal(state.matchVersion, undefined);
+    assert.deepEqual(f.calls.slice(-7), ["staff", "charge", "refunds", "disputes", "charge", "staff", "record"]);
+    assert.deepEqual(paths, ["/admin/orders/order", "/admin/audit"]);
   } finally {
     for (const [key, value] of Object.entries(env)) {
       if (value === undefined) delete process.env[key];

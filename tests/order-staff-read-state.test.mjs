@@ -110,6 +110,20 @@ describe("Order staff read state", () => {
     assert.equal(detail?.items[0].currentListingType, "IN_STOCK");
   });
 
+  it("shows a bounded staff reason even with a full note and ignores unknown codes", () => {
+    const row = { ...detailRow(), review_needed: true, review_note: "🪵".repeat(10000) };
+    const read = review_reason => staffOrderDetailFromRows([{ ...row, review_reason }]);
+    assert.match(read("notice").reviewReason, /refund update/);
+    assert.match(read("label").reviewReason, /label cost/);
+    assert.match(read("claim").reviewReason, /Case/);
+    assert.match(read("dispute").reviewReason, /dispute/);
+    assert.match(read("refund").reviewReason, /partial refunds/);
+    assert.equal(read("unknown").reviewReason, null);
+    assert.equal(read("toString").reviewReason, null);
+    assert.equal(read("notice").reviewNote, row.review_note);
+    assert.equal(read("notice").reviewVersion, null);
+  });
+
   it("fails closed on duplicate rows and inconsistent refund identity", () => {
     assert.throws(
       () => staffOrderDetailFromRows([detailRow(), detailRow()]),

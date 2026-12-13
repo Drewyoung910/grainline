@@ -22,6 +22,7 @@ type Entry = {
 
 type Snapshot = {
   revision: string;
+  matchVersion: string | null;
   charge: string;
   intent: string;
   currency: string;
@@ -167,5 +168,9 @@ export async function compareRefundCharge(
       && (latest.transfer?.amount_reversed !== charge.transfer?.amount_reversed
         || latest.transfer?.amount !== charge.transfer?.amount))
     || JSON.stringify(await snapshot()) !== JSON.stringify(s)) return "changed";
-  return result;
+  if (result !== "consistent" || typeof s.matchVersion !== "string"
+    || !/^[a-f0-9]{64}$/.test(s.matchVersion) || s.transfer !== null || refunds.data.length < 2) return result;
+  return {
+    status: result, version: s.matchVersion, count: refunds.data.length, cents: charge.amount_refunded,
+  } as const;
 }

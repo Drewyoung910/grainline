@@ -100,9 +100,7 @@ BEGIN
     note := 'Stripe refund update (' || p_status || ', ' || p_refund ||
             '). Verify the current refund and any transfer reversals before taking action.';
     UPDATE public."Order" SET "reviewNeeded"=true,
-      "reviewNote"=CASE WHEN strpos(COALESCE("reviewNote",''), note)=0
-        AND char_length(COALESCE("reviewNote",''))+char_length(note)+1 <= 10000
-        THEN concat_ws(E'\n', NULLIF("reviewNote",''), note) ELSE "reviewNote" END
+      "reviewNote"=public.grainline_refund_warning("reviewNote",note)
       WHERE id=purchase.id;
   END IF;
   RETURN 'recorded';
@@ -139,6 +137,10 @@ BEGIN
      'f728fe05390a916ae9d03b047f2dc02a58bac98806b92b500bdfaf22229e29bb','buyer'),
     ('public.grainline_order_payment_seller_refund_outcomes(text,text[])',
      'c75141f5f18d9d3d4a70113e8796770c9868cffb24970097d3c054f46c09ac38','seller'),
+    ('public.grainline_seller_refund_preflight(text,text)',
+     '172be9fbf061568667e5a45e1da8f890a99e70c4608c3878d26f0c63e5cb5206','preflight'),
+    ('public.grainline_seller_refund_claim(text,text)',
+     '8c82285285d39d7634c95ca77c5f4ed2deaadc16c7217723b34939ba4d49a747','claim'),
     ('public.grainline_order_staff_mark_reviewed(text,text)',
      'c6177aab5cdb875a9cd8d1caea6dd0d172ae2c714fe9c03ec7b555a4f180caf0','staff'),
     ('public.grainline_order_seller_list_group(text)',
@@ -161,10 +163,42 @@ BEGIN
         RAISE EXCEPTION 'Unexpected staff review grants';
       END IF;
       CONTINUE;
+    ELSIF spec.kind='preflight' THEN
+      -- After ownership and the row lock, before any legacy lock cleanup.
+      definition := replace(definition,'  -- This is the exact predecessor cleanup',
+        $guard$  IF public.grainline_refund_needs_review(locked_order.id) THEN
+    RETURN 'AMBIGUOUS';
+  END IF;
+
+  -- This is the exact predecessor cleanup$guard$);
+    ELSIF spec.kind='claim' THEN
+      -- Repeat at claim time in case a notice raced the preflight.
+      definition := replace(definition,$old$  IF locked_order."sellerRefundId" = 'pending'$old$,
+        $guard$  IF public.grainline_refund_needs_review(locked_order.id) THEN
+    RETURN NULL;
+  END IF;
+
+  IF locked_order."sellerRefundId" = 'pending'$guard$);
     ELSIF spec.kind='group' THEN
       definition := replace(definition, 'WHEN total.cents > 0',
         'WHEN total.cents > 0 AND NOT public.grainline_refund_needs_review(o.id)');
     ELSE
+      -- Preserve the participant join. Only when no ledger row qualifies
+      -- may a notice supply a timestamp and currency. No amount is inferred.
+      definition := replace(definition, '  JOIN LATERAL (', '  LEFT JOIN LATERAL (');
+      definition := replace(definition,'  ) AS refund ON true',
+        $fallback$  ) AS refund ON true
+  LEFT JOIN LATERAL (
+    SELECT r.currency,r."recordedAt"
+    FROM public."RefundObservation" r
+    WHERE r."orderId"=source_order.id AND refund."createdAt" IS NULL
+    ORDER BY r."recordedAt" DESC,r."eventId" DESC LIMIT 1
+  ) AS notice ON true
+  WHERE refund."createdAt" IS NOT NULL OR
+    (notice."recordedAt" IS NOT NULL AND public.grainline_refund_needs_review(source_order.id))$fallback$);
+      definition := replace(definition,'refund.currency::text,','coalesce(refund.currency::text,notice.currency),');
+      definition := replace(definition,'(refund."createdAt" AT TIME ZONE ''UTC'')',
+        'coalesce(refund."createdAt" AT TIME ZONE ''UTC'',notice."recordedAt")');
       definition := replace(definition,'refund.status::text,',
         'CASE WHEN public.grainline_refund_needs_review(source_order.id)
           THEN ''needs_review'' ELSE refund.status::text END,');
@@ -189,6 +223,97 @@ $retired$;
 REVOKE ALL ON FUNCTION public.grainline_order_staff_mark_reviewed(text,text)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
+-- Narrow exception for multiple, fully identified, successful external
+-- refunds on a platform charge. Do not infer transfer or tax accounting.
+-- All input rows are locked through their parent Order by the writers.
+CREATE FUNCTION public.grainline_refund_match_version(p_actor text,p_order text)
+RETURNS text LANGUAGE sql STABLE SET search_path = pg_catalog AS $match$
+  SELECT encode(sha256(convert_to(jsonb_build_array(
+    'external-refunds-v1',p_actor,o.id,o.xmin::text,o."stripeChargeId",o."stripePaymentIntentId",
+    o."sellerRefundId",o."sellerRefundAmountCents",o."chargedTotalCents",o."reviewNote",
+    (SELECT count(*) FROM public."RefundObservation" r WHERE r."orderId"=o.id),
+    refunds.history
+  )::text,'UTF8')),'hex')
+  FROM public."Order" o
+  CROSS JOIN LATERAL (
+    SELECT count(*) AS n, sum(amount) AS total, bool_or(ref=o."sellerRefundId") AS includes_ref,
+           bool_and(valid AND lowest=amount) AS valid, max(cumulative) AS peak,
+           jsonb_agg(jsonb_build_array(ref,amount,events) ORDER BY ref) AS history
+      FROM (
+        SELECT e."stripeObjectId" AS ref, min(e."amountCents") AS lowest, max(e."amountCents") AS amount,
+               jsonb_agg(e.id ORDER BY e.id) AS events,
+               max(CASE WHEN e.metadata->>'totalRefundedCents' ~ '^[1-9][0-9]{0,9}$'
+                        THEN (e.metadata->>'totalRefundedCents')::bigint END) AS cumulative,
+               bool_and((
+                 e."stripeObjectId" ~ '^re_[A-Za-z0-9]{1,217}$' AND e."stripeObjectType"='refund'
+                 AND e.status='succeeded' AND e."amountCents">0 AND lower(e.currency)='usd'
+                 AND e.metadata->>'stripeEventType'='charge.refunded'
+                 AND e.metadata->>'chargeId'=o."stripeChargeId"
+                 AND e.metadata->>'latestRefundId'=e."stripeObjectId"
+                 AND e.metadata->>'latestRefundAmountCents'=e."amountCents"::text
+                 AND e.metadata->>'pendingLocalRefundLock'='false'
+                 AND NOT (e.metadata ?| ARRAY['supersededRefundObservation','refundAccounting',
+                   'transferReversalId','transferReversalAmountCents','localAction'])
+                 AND CASE WHEN e.metadata->>'totalRefundedCents' ~ '^[1-9][0-9]{0,9}$'
+                     THEN (e.metadata->>'totalRefundedCents')::bigint
+                       BETWEEN e."amountCents" AND o."sellerRefundAmountCents" ELSE false END
+               ) IS TRUE) AS valid
+        FROM (SELECT * FROM public."OrderPaymentEvent" WHERE "orderId"=o.id AND "eventType"='REFUND' LIMIT 101) e
+        GROUP BY e."stripeObjectId"
+      ) grouped
+  ) refunds
+  WHERE o.id=p_order AND o."reviewNeeded" AND o."paidAt" IS NOT NULL
+    AND o."stripeChargeId" ~ '^ch_[A-Za-z0-9]+$' AND o."stripePaymentIntentId" ~ '^pi_[A-Za-z0-9]+$'
+    AND o."stripeTransferId" IS NULL AND o."taxReversalId" IS NULL AND coalesce(o."taxReversalAmountCents",0)=0
+    AND lower(o.currency)='usd' AND o."paymentRefundBlocked"
+    AND o."sellerRefundAmountCents" BETWEEN 1 AND o."chargedTotalCents"
+    AND o."sellerRefundLockedAt" IS NULL AND o."refundClaimId" IS NULL AND o."caseResolutionClaimId" IS NULL
+    AND o."blockedCheckoutRefundRequiredAt" IS NULL AND o."labelClaimId" IS NULL
+    AND coalesce(o."labelClawbackStatus",'') NOT IN ('RETRY_PENDING','RETRYING','MANUAL_REVIEW')
+    AND NOT o."paymentOpenDisputeBlocked" AND NOT o."paymentConversionDisputeBlocked"
+    AND NOT EXISTS (SELECT FROM public."OrderPaymentEvent" WHERE "orderId"=o.id AND "eventType"='DISPUTE')
+    AND NOT public.grainline_refund_needs_review(o.id)
+    AND refunds.valid AND refunds.n>=2 AND refunds.includes_ref
+    AND refunds.total=o."sellerRefundAmountCents" AND refunds.peak=refunds.total
+    AND (SELECT count(*) FROM (SELECT FROM public."OrderPaymentEvent"
+      WHERE "orderId"=o.id AND "eventType"='REFUND' LIMIT 101) events)
+      + (SELECT count(*) FROM public."RefundObservation" WHERE "orderId"=o.id) <= 100
+    AND EXISTS (SELECT FROM public."User" WHERE id=p_actor AND role='ADMIN' AND NOT banned AND "deletedAt" IS NULL)
+$match$;
+REVOKE ALL ON FUNCTION public.grainline_refund_match_version(text,text)
+  FROM PUBLIC, grainline_staff_read_runtime, grainline_app_runtime;
+
+-- Fixed explanations still work when there is no room left in the note.
+CREATE FUNCTION public.grainline_order_staff_review_reason(p_actor text,p_order text)
+RETURNS text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $reason$
+BEGIN
+  IF session_user <> 'grainline_staff_read_runtime' OR NOT EXISTS (
+    SELECT FROM public."User" WHERE id=p_actor AND role IN ('EMPLOYEE','ADMIN')
+      AND NOT banned AND "deletedAt" IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Review reason requires active staff' USING ERRCODE='42501';
+  END IF;
+  RETURN (
+    SELECT CASE
+      WHEN o."paymentOpenDisputeBlocked" THEN 'dispute'
+      WHEN o."refundClaimId" IS NOT NULL OR o."caseResolutionClaimId" IS NOT NULL
+        OR (o."blockedCheckoutRefundRequiredAt" IS NOT NULL AND o."blockedCheckoutRefundRecordedAt" IS NULL)
+        THEN 'claim'
+      WHEN public.grainline_refund_needs_review(o.id) THEN 'notice'
+      WHEN o."labelClawbackStatus" IN ('RETRY_PENDING','RETRYING','MANUAL_REVIEW') THEN 'label'
+      WHEN o."paymentRefundBlocked" OR o."sellerRefundId" IS NOT NULL
+        OR EXISTS (SELECT FROM public."OrderPaymentEvent" WHERE "orderId"=o.id AND "eventType"='REFUND')
+        THEN 'refund'
+      ELSE NULL END
+    FROM public."Order" o WHERE o.id=p_order AND o."reviewNeeded"
+  );
+END
+$reason$;
+REVOKE ALL ON FUNCTION public.grainline_order_staff_review_reason(text,text)
+  FROM PUBLIC, grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_order_staff_review_reason(text,text)
+  TO grainline_staff_read_runtime;
+
 -- Same statement snapshot as staff detail. A version is an optimistic
 -- concurrency check, never a credential. Evidence tables are append-only.
 CREATE FUNCTION public.grainline_order_staff_review_version(p_actor text, p_order text)
@@ -204,9 +329,20 @@ BEGIN
     SELECT encode(sha256(convert_to(jsonb_build_array(
       p_actor, o.id, o.xmin::text, o."reviewNote", o."refundClaimGeneration", o."labelClaimGeneration",
       (SELECT count(*) FROM public."OrderPaymentEvent" e WHERE e."orderId"=o.id),
-      (SELECT count(*) FROM public."RefundObservation" r WHERE r."orderId"=o.id)
+      (SELECT count(*) FROM public."RefundObservation" r WHERE r."orderId"=o.id),
+      matched.id
     )::text,'UTF8')), 'hex')
     FROM public."Order" o
+    LEFT JOIN LATERAL (
+      SELECT a.id FROM public."AdminAuditLog" a
+      WHERE a."targetType"='ORDER' AND a."targetId"=o.id
+        AND a."adminId"=p_actor AND a.action='MATCH_TEST_REFUNDS' AND NOT a.undone
+        -- Count time spent waiting for the order lock. The audit column rounds to milliseconds.
+        AND a."createdAt" BETWEEN (clock_timestamp() AT TIME ZONE 'UTC') - interval '10 minutes'
+                              AND (clock_timestamp() AT TIME ZONE 'UTC') + interval '1 millisecond'
+        AND a.metadata->>'matchVersion'=public.grainline_refund_match_version(p_actor,o.id)
+      ORDER BY a."createdAt" DESC,a.id DESC LIMIT 1
+    ) matched ON true
     WHERE o.id=p_order AND o."reviewNeeded"
       AND o."refundClaimId" IS NULL AND o."caseResolutionClaimId" IS NULL
       AND (o."blockedCheckoutRefundRequiredAt" IS NULL OR o."blockedCheckoutRefundRecordedAt" IS NOT NULL)
@@ -222,7 +358,7 @@ BEGIN
             AND o."sellerRefundAmountCents" BETWEEN 1 AND o."chargedTotalCents"
             AND EXISTS (SELECT FROM public."OrderPaymentEvent" e
               WHERE e."orderId"=o.id AND e."eventType"='REFUND')))
-      AND NOT EXISTS (
+      AND (NOT EXISTS (
         SELECT FROM public."OrderPaymentEvent" e WHERE e."orderId"=o.id AND e."eventType"='REFUND'
           AND (e.status IS DISTINCT FROM 'succeeded'
             OR e."stripeObjectId" IS DISTINCT FROM o."sellerRefundId"
@@ -231,7 +367,7 @@ BEGIN
             OR e.metadata->>'supersededRefundObservation'='true'
             OR (e.metadata->>'stripeEventType'='charge.refunded'
               AND e.metadata->>'totalRefundedCents' IS DISTINCT FROM e."amountCents"::text))
-      )
+      ) OR matched.id IS NOT NULL)
   );
 END
 $version$;
@@ -287,6 +423,7 @@ BEGIN
   END IF;
   RETURN (
     SELECT jsonb_build_object(
+      'matchVersion', public.grainline_refund_match_version(p_actor,p_order),
       'revision', o.xmin::text, 'charge', o."stripeChargeId", 'intent', o."stripePaymentIntentId",
       'transfer', o."stripeTransferId", 'currency', lower(o.currency), 'charged', o."chargedTotalCents",
       'recorded', o."sellerRefundAmountCents", 'reference', o."sellerRefundId",
@@ -318,5 +455,40 @@ $snapshot$;
 REVOKE ALL ON FUNCTION public.grainline_order_staff_refund_snapshot(text,text)
   FROM PUBLIC, grainline_app_runtime;
 GRANT EXECUTE ON FUNCTION public.grainline_order_staff_refund_snapshot(text,text)
+  TO grainline_staff_read_runtime;
+-- This attestation is intentionally separate from order dismissal. The
+-- caller has to recheck the provider before submitting the displayed version.
+CREATE FUNCTION public.grainline_order_staff_match_test_refunds(p_actor text,p_order text,p_seen text)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog AS $attest$
+DECLARE
+  current_version text;
+BEGIN
+  IF session_user <> 'grainline_staff_read_runtime' OR current_database() <> 'grainline_ci'
+    OR current_setting('grainline.disposable_lab',true) IS DISTINCT FROM 'refund_ordering' THEN
+    RAISE EXCEPTION 'Isolated refund rehearsal required' USING ERRCODE='42501';
+  END IF;
+  PERFORM FROM public."User" WHERE id=p_actor AND role='ADMIN' AND NOT banned AND "deletedAt" IS NULL FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Active admin required' USING ERRCODE='42501'; END IF;
+  IF p_seen IS NULL OR p_seen !~ '^[0-9a-f]{64}$' THEN RETURN 'stale'; END IF;
+  PERFORM FROM public."Order" WHERE id=p_order FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'stale'; END IF;
+  current_version := public.grainline_refund_match_version(p_actor,p_order);
+  IF current_version IS DISTINCT FROM p_seen THEN RETURN 'stale'; END IF;
+  IF public.grainline_order_staff_review_version(p_actor,p_order) IS NOT NULL THEN
+    RETURN 'already_recorded';
+  END IF;
+  INSERT INTO public."AdminAuditLog" (
+    id, "adminId", action, "targetType", "targetId", reason, metadata, undone, "createdAt"
+  ) VALUES (
+    'refund-match:' || gen_random_uuid()::text,p_actor,'MATCH_TEST_REFUNDS','ORDER',p_order,
+    'Admin confirmed the test refund amounts and statuses. Order review remains open.',
+    jsonb_build_object('matchVersion',current_version),false,clock_timestamp() AT TIME ZONE 'UTC'
+  );
+  RETURN 'recorded';
+END
+$attest$;
+REVOKE ALL ON FUNCTION public.grainline_order_staff_match_test_refunds(text,text,text)
+  FROM PUBLIC, grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_order_staff_match_test_refunds(text,text,text)
   TO grainline_staff_read_runtime;
 COMMIT;

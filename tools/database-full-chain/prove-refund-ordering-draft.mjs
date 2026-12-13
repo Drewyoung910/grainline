@@ -15,7 +15,7 @@ import { stripeWebhookEventReservationFromRows, stripeWebhookCompletionFromRows 
 import { orderPaymentRefundOutcomesFromRows } from "../../src/lib/orderPaymentEventReadState.ts";
 import { workshopPaymentState, ordersAwaitingFulfillment } from "../../src/lib/workshopQueue.ts";
 import { latestSuccessfulRefund } from "../../src/lib/stripeWebhookState.ts";
-import { applySignedRefundWebhook, observeSignedRefund } from "../../src/lib/orderPaymentSignedWebhook.ts";
+import { applySignedDisputeWebhook, applySignedRefundWebhook, observeSignedRefund } from "../../src/lib/orderPaymentSignedWebhook.ts";
 import { isFullRefundOnHold, orderPaymentPresentationState } from "../../src/lib/orderPaymentPresentation.ts";
 import { compareRefundCharge } from "../../src/lib/refundChargeComparison.ts";
 import { proveCaseRefundRecoveryFindings } from "./scenarios/case-refund-recovery.mjs";
@@ -203,6 +203,53 @@ const { markStaffOrderReviewed } = loadWithStubs("src/lib/orderStaffMutationAuth
   "@/lib/dbUserContextState": context,
 });
 
+async function proveExternalReviewNotes(fixed) {
+  const prefix = fixed ? "preserve" : "before";
+  const disputeOrder = prefix + "dispute";
+  await order(disputeOrder);
+  await owner.query(`UPDATE public."Order" SET "reviewNeeded"=true, "reviewNote"='Preserve shipping evidence' WHERE id=$1`, [disputeOrder]);
+  const disputeId = "du_" + disputeOrder;
+  for (const [suffix, status, expected] of [["first", "needs_response", "applied"], ["next", "under_review", "conflict_recorded"]]) {
+    const eventId = "evt_" + disputeOrder + suffix;
+    const lease = stripeWebhookEventReservationFromRows(await app.$queryRaw`
+      SELECT * FROM public.grainline_stripe_webhook_begin(${eventId}, 'charge.dispute.updated', ${disputeId})`);
+    assert.equal(lease.action, "process");
+    const result = await applySignedDisputeWebhook(app, {
+      eventId, claimGeneration: lease.claimGeneration, disputeId, status, chargeId: "ch_" + disputeOrder,
+      amountCents: 1300, currency: "usd", reason: "fraudulent", eventCreatedSeconds: now,
+    });
+    assert.equal(result.action, expected);
+    const [{ result: done }] = await app.$queryRaw`SELECT public.grainline_stripe_webhook_complete(
+      ${eventId}, ${lease.claimGeneration}) AS result`;
+    assert.equal(done, "completed");
+    const { rows: [record] } = await owner.query(`SELECT "reviewNote" AS note FROM public."Order" WHERE id=$1`, [disputeOrder]);
+    assert.equal(record.note.startsWith("Preserve shipping evidence"), fixed);
+    if (fixed) assert.match(record.note, /Stripe dispute charge.dispute.updated/);
+    if (suffix === "next") assert.match(record.note, /conflicting dispute states/);
+  }
+  console.log(fixed ? "Protected" : "Predecessor", "dispute note preserved", fixed);
+  for (const [kind, note] of [["short", "Check the shipping address"], ["full", "🪵".repeat(10000)]]) {
+    const id = prefix + kind;
+    await order(id);
+    const read = async () => (await owner.query(`SELECT "reviewNote" AS note FROM public."Order" WHERE id=$1`, [id])).rows[0].note;
+    await owner.query(`UPDATE public."Order" SET "reviewNeeded"=true, "reviewNote"=$2 WHERE id=$1`, [id, note]);
+    await observe(id, "a", now, 500, 500);
+    const first = await read();
+    assert.equal(first.startsWith(note), fixed);
+    await observe(id, "b", now + 1, 12999, 12499);
+    const second = await read();
+    assert.equal(second.startsWith(first), fixed);
+    assert.equal((await summary(id)).cents, 12999);
+    if (fixed) {
+      if (kind === "full") assert.equal(second, note);
+      else assert.match(second, /shipping address\nStripe refund.*\nAdditional Stripe refund/);
+      await observe(id, "c", now + 2, 12999, 100);
+      assert.equal(await read(), second);
+    }
+    console.log(fixed ? "Protected" : "Predecessor", kind, "review note after first and additional refund", first.startsWith(note), second.startsWith(note));
+  }
+}
+
 async function proveStaleReview(staff, staffClient, fixed) {
   const read = async () => (await staff.query(fixed
     ? `SELECT d.review_note, d.review_needed, public.grainline_order_staff_review_version('admin', d.order_id) AS version
@@ -306,6 +353,159 @@ async function proveStaleReview(staff, staffClient, fixed) {
   console.log("Locked review race, full note, version replay, audit, label hold and staff isolation passed");
 }
 
+async function proveMatchDecision(staff, staffClient) {
+  const id = "matched";
+  await order(id);
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_matched',
+    "reviewNote"=repeat('x',10000),"reviewNeeded"=true WHERE id='matched'`);
+  await observe(id, "a", now, 500, 500);
+  await observe(id, "b", now + 1, 12999, 12499);
+  const read = async (actor = "admin") => readStaffOrderDetail(actor, id, staffClient);
+  const original = await read();
+  assert.equal(original.reviewVersion, null);
+  assert.equal(original.reviewNote.length, 10000);
+  assert.match(original.reviewReason, /partial refunds/);
+  const snapshot = async (target = id, actor = "admin") => (await staff.query(
+    "SELECT public.grainline_order_staff_refund_snapshot($1,$2) AS s", [actor, target])).rows[0].s;
+  const submit = async (seen, actor = "admin", target = id) => (await staff.query(
+    "SELECT public.grainline_order_staff_match_test_refunds($1,$2,$3) AS result", [actor, target, seen])).rows[0].result;
+  const count = async () => (await owner.query(`SELECT count(*)::int AS n FROM public."AdminAuditLog"
+    WHERE action='MATCH_TEST_REFUNDS' AND "targetId"='matched'`)).rows[0].n;
+  const { matchVersion: version } = await snapshot();
+  assert.equal(typeof version, "string");
+  assert.equal(version.length, 64);
+  await assert.rejects(app.$queryRaw`SELECT public.grainline_order_staff_match_test_refunds(
+    'admin','matched',${version})`, /permission denied/);
+  await assert.rejects(staff.query("SELECT public.grainline_refund_match_version('admin','matched')"), /permission denied/);
+  await assert.rejects(staff.query("SELECT public.grainline_refund_warning('','')"), /permission denied/);
+  await assert.rejects(submit(version, "buyer"), e => e.code === "42501");
+  await owner.query(`INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+    VALUES ('second','second','second@example.test','Second','ADMIN',false,now(),now())`);
+  assert.equal(await submit(version, "second"), "stale");
+  for (const target of ["later","partial","preservefull","normal","missing","preservedispute"]) {
+    assert.equal((await snapshot(target))?.matchVersion ?? null, null);
+    assert.equal(await submit(version, "admin", target), "stale");
+  }
+  assert.equal(await submit(null), "stale");
+  assert.equal(await submit("bad"), "stale");
+  assert.equal(await count(), 0);
+  // An uncommitted change must invalidate a decision after the row lock wait.
+  await owner.query("BEGIN");
+  let waiting = false;
+  let result;
+  try {
+    await owner.query(`UPDATE public."Order" SET "labelClawbackStatus"='MANUAL_REVIEW' WHERE id='matched'`);
+    result = submit(version).then(value => ({ value }), error => ({ error }));
+    for (let i = 0; i < 100 && !waiting; i++) {
+      waiting = (await owner.query("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS waiting",
+        [staff.processID])).rows[0].waiting;
+      if (!waiting) await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    await owner.query("COMMIT");
+  } finally {
+    if (!waiting) await owner.query("ROLLBACK");
+  }
+  assert.deepEqual(await result, { value: "stale" });
+  assert.ok(waiting);
+  assert.equal((await snapshot()).matchVersion, null);
+  assert.match((await read()).reviewReason, /label cost/);
+  await owner.query(`UPDATE public."Order" SET "labelClawbackStatus"=NULL WHERE id='matched'`);
+  assert.equal(await submit(version), "stale");
+  const fresh = (await snapshot()).matchVersion;
+  const repeat = await prepare(id, "again", now + 2, 12999, 500);
+  repeat.refundId = "re_matcheda";
+  assert.equal((await applySignedRefundWebhook(app, repeat)).orderUpdated, false);
+  await complete(repeat);
+  assert.equal(await submit(fresh), "stale");
+  assert.equal(await count(), 0);
+  const seen = (await snapshot()).matchVersion;
+  await owner.query(`ALTER TABLE public."AdminAuditLog" ADD CONSTRAINT refuse_test_match
+    CHECK (action <> 'MATCH_TEST_REFUNDS') NOT VALID`);
+  try {
+    await assert.rejects(submit(seen), e => e.code === "23514" && e.constraint === "refuse_test_match");
+    assert.equal(await count(), 0);
+    assert.equal((await read()).reviewVersion, null);
+  } finally {
+    await owner.query(`ALTER TABLE public."AdminAuditLog" DROP CONSTRAINT refuse_test_match`);
+  }
+  const refunds = [500,12499].map((amount,i) => ({
+    id: i ? "re_matchedb" : "re_matcheda", object: "refund", amount, payment_intent: "pi_matched",
+    charge: "ch_matched", currency: "usd", status: "succeeded", transfer_reversal: null, source_transfer_reversal: null,
+  }));
+  const provider = {
+    charges: { retrieve: async () => ({
+      object: "charge", id: "ch_matched", payment_intent: "pi_matched", currency: "usd",
+      livemode: false, paid: true, captured: true, status: "succeeded", amount_captured: 12999,
+      amount: 12999, amount_refunded: 12999, refunded: true, disputed: false,
+      source_transfer: null, transfer_data: null,
+    }) },
+    refunds: { list: async () => ({ object: "list", has_more: false, data: refunds }) },
+    disputes: { list: async () => ({ object: "list", has_more: false, data: [] }) },
+  };
+  const preview = await compareRefundCharge(staffClient, provider, "admin", id);
+  assert.deepEqual(preview, { status: "consistent", version: seen, count: 2, cents: 12999 });
+  const orderState = async () => (await owner.query(`SELECT to_jsonb(o) AS record FROM public."Order" o WHERE id='matched'`)).rows[0].record;
+  const before = await orderState();
+  const outcomes = await Promise.all([submit(seen), staffClient.$queryRaw`
+    SELECT public.grainline_order_staff_match_test_refunds('admin','matched',${seen}) AS result`.then(rows => rows[0].result)]);
+  assert.deepEqual(outcomes.sort(), ["already_recorded", "recorded"]);
+  assert.equal(await count(), 1);
+  assert.deepEqual(await orderState(), before);
+  assert.equal((await read("second")).reviewVersion, null);
+  const next = await read();
+  assert.equal(next.reviewNeeded, true);
+  assert.equal(typeof next.reviewVersion, "string");
+  assert.equal(await submit(seen), "already_recorded");
+  const last = await prepare(id, "final", now + 3, 12999, 500);
+  last.refundId = "re_matcheda";
+  assert.equal((await applySignedRefundWebhook(app, last)).orderUpdated, false);
+  await complete(last);
+  assert.equal((await read()).reviewVersion, null);
+  assert.equal(await markStaffOrderReviewed("admin", id, staffClient, next.reviewVersion), "unchanged");
+  assert.equal(await submit(seen), "stale");
+  assert.equal(await submit((await snapshot()).matchVersion), "recorded");
+  const expired = await read();
+  // Rehearse a decision expiring *during* a lock wait, without a ten-minute sleep.
+  await owner.query("BEGIN");
+  let dismissal;
+  try {
+    await owner.query(`SELECT id FROM public."Order" WHERE id='matched' FOR UPDATE`);
+    dismissal = staff.query("SELECT public.grainline_order_staff_mark_reviewed_v2($1,$2,$3) AS result",
+      ["admin", id, expired.reviewVersion])
+      .then(({ rows }) => ({ value: rows[0].result }), error => ({ error }));
+    let blocked = false;
+    for (let i = 0; i < 100 && !blocked; i++) {
+      blocked = (await owner.query("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS waiting",
+        [staff.processID])).rows[0].waiting;
+      if (!blocked) await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.ok(blocked);
+    await owner.query("SELECT pg_sleep(0.025)");
+    const adjusted = await owner.query(`UPDATE public."AdminAuditLog" a
+      SET "createdAt"=(s.query_start AT TIME ZONE 'UTC') - interval '10 minutes' + interval '5 milliseconds'
+      FROM pg_stat_activity s WHERE s.pid=$1 AND a.action='MATCH_TEST_REFUNDS' AND a."targetId"='matched'`,
+      [staff.processID]);
+    assert.equal(adjusted.rowCount, 2);
+    await owner.query("COMMIT");
+  } catch (error) {
+    await owner.query("ROLLBACK");
+    throw error;
+  }
+  assert.deepEqual(await dismissal, { value: "unchanged" });
+  assert.equal((await read()).reviewVersion, null);
+  assert.equal(await submit((await snapshot()).matchVersion), "recorded");
+  const current = await read();
+  assert.notEqual(current.reviewVersion, expired.reviewVersion);
+  assert.equal(await markStaffOrderReviewed("admin", id, staffClient, expired.reviewVersion), "stale");
+  assert.equal(await markStaffOrderReviewed("admin", id, staffClient, current.reviewVersion), "updated");
+  assert.equal((await read()).reviewNeeded, false);
+  assert.equal(await count(), 3);
+  assert.equal(await ship(id), "refunded");
+  assert.equal((await orderState()).sellerRefundAmountCents, 12999);
+  assert.equal((await orderState()).reviewNote, original.reviewNote);
+  console.log("Two-admin match, independent dismissal, audit failure, label race, stale and repeated decisions and fulfillment passed");
+}
+
 async function proveLateUpdates(staff, staffClient) {
   const lifecycle = readFileSync("docs/rls-drafts/refund-lifecycle.sql", "utf8");
   const id = "later";
@@ -340,6 +540,47 @@ async function proveLateUpdates(staff, staffClient) {
   assert.equal(workshopPaymentState(before, await read()), "FULLY_REFUNDED");
   const { claimGeneration: gen } = await reserve(event);
   await owner.query(lifecycle);
+  // Refund failure can arrive before charge.refunded. Never create a payment
+  // entry or a refund amount from that signal, even if the note is full.
+  const early = "early";
+  await order(early);
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_early',
+    "reviewNote"=repeat('x',10000) WHERE id='early'`);
+  const decision = async () => (await app.$queryRaw`SELECT public.grainline_seller_refund_preflight(
+    'maker','early') AS value`)[0].value;
+  assert.equal(await decision(), "READY");
+  const first = { ...event, id: "evt_earlyfailure", data: { object: { ...refund,
+    id: "re_earlya", payment_intent: "pi_early", charge: "ch_early" } } };
+  const lease = await reserve(first);
+  await observeSignedRefund(app, first, lease.claimGeneration);
+  await finish(first, lease.claimGeneration);
+  const outcomes = async () => {
+    const buyer = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes('buyer',ARRAY['early'])`;
+    const seller = await app.$queryRaw`SELECT * FROM public.grainline_order_payment_seller_refund_outcomes('maker',ARRAY['early'])`;
+    assert.deepEqual(buyer, seller);
+    return orderPaymentRefundOutcomesFromRows(buyer).get(early);
+  };
+  const firstRead = await outcomes();
+  const preflight = await decision();
+  const [{ claim }] = await app.$queryRaw`SELECT public.grainline_seller_refund_claim('maker','early') AS claim`;
+  console.log("Before charge event", firstRead?.status, preflight, claim?.action);
+  assert.equal(firstRead?.status, "needs_review");
+  assert.equal(firstRead.amountCents, null);
+  assert.equal(firstRead.currency, "usd");
+  assert.equal(preflight, "AMBIGUOUS");
+  assert.equal(claim, null);
+  assert.deepEqual(await app.$queryRaw`SELECT * FROM public.grainline_order_payment_buyer_refund_outcomes('maker',ARRAY['early'])`, []);
+  assert.deepEqual(await app.$queryRaw`SELECT * FROM public.grainline_order_payment_seller_refund_outcomes('buyer',ARRAY['early'])`, []);
+  const detail = await readStaffOrderDetail("admin", early, staffClient);
+  assert.equal(detail.reviewVersion, null);
+  assert.match(detail.reviewReason, /refund update/);
+  assert.equal(detail.reviewNote.length, 10000);
+  assert.equal(detail.sellerRefundAmountCents, null);
+  assert.equal((await owner.query(`SELECT count(*)::int AS n FROM public."OrderPaymentEvent" WHERE "orderId"='early'`)).rows[0].n,0);
+  await observe(early, "a", now + 1, 12999, 12999);
+  assert.equal((await outcomes()).status, "needs_review");
+  assert.equal((await readStaffOrderDetail("admin", early, staffClient)).reviewVersion, null);
+  assert.equal(await ship(early), "refunded");
   const [access] = await app.$queryRaw`SELECT session_user, has_table_privilege('public."RefundObservation"', 'SELECT') AS direct,
     has_table_privilege('public."RefundObservation"', 'INSERT') AS insertable,
     has_function_privilege('public.grainline_refund_needs_review(text)', 'EXECUTE') AS helper`;
@@ -398,6 +639,7 @@ async function proveLateUpdates(staff, staffClient) {
   assert.notEqual(next.reviewVersion, partial.reviewVersion);
   const held = await readStaffOrderDetail("admin", "later", staffClient);
   assert.equal(held.reviewVersion, null);
+  assert.match(held.reviewReason, /refund update/);
   await assert.rejects(app.$queryRaw`SELECT public.grainline_order_staff_refund_snapshot('admin','later')`, /permission denied/);
   await owner.query(`UPDATE public."User" SET banned=false WHERE id='reviewer'`);
   for (const actor of ["reviewer", "buyer", "missing"]) {
@@ -501,6 +743,7 @@ try {
   staff = new pg.Client({ connectionString: staffUrl.href });
   await staff.connect();
   staffClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: staffUrl.href }) });
+  await proveExternalReviewNotes(false);
   await proveStaleReview(staff, staffClient, false);
   await reordered("old", false);
   await recurringIdentity("oldid", false);
@@ -511,6 +754,7 @@ try {
   await owner.query("ROLLBACK");
   await owner.query(draft);
   await permissions();
+  await proveExternalReviewNotes(true);
   await reordered("fixed", true);
   assert.equal((await summary("old")).cents, 500, "no silent repair of earlier orders");
   // Two open runtime transactions on distinct connections. Force the old
@@ -665,6 +909,7 @@ try {
   await assert.rejects(owner.query(draft), /Unexpected refund authority or privileges/);
   await owner.query("ROLLBACK");
   await proveLateUpdates(staff, staffClient);
+  await proveMatchDecision(staff, staffClient);
   await permissions();
   console.log("Matched audit and ledger, replay, timestamp ties, forward updates and separate runtime grants");
 } finally {

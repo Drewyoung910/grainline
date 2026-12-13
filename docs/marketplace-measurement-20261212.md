@@ -151,6 +151,8 @@ Never infer a sale, a failed payment or abandonment from a receipt visit, a miss
 
 ## Finance reporting hold
 
+Keep [test match decisions](analytics-review-20261212.md#december-13-refund-decisions-and-review-notes) (`MATCH_TEST_REFUNDS`), their digests and related staff identities out of marketplace analytics. A failure notice before a charge event has an unknown posted amount. Never count it as a zero-dollar or completed refund.
+
 Exclude [staff review acknowledgments](analytics-review-20261212.md#december-13-stale-staff-review) and their version digests from financial reports. A cleared flag establishes neither a settled payment nor a completed refund.
 
 The [refund ordering proof](analytics-review-20261212.md#refund-event-ordering) found a fulfillment error while checking revenue sources. The [refund recovery review](analytics-review-20261212.md#december-13-refund-recovery-and-case-notices) also distinguishes a Case approval from a settled refund. The [late update rehearsal](analytics-review-20261212.md#december-13-late-refund-updates) captures review signals only. Never count those observations as additional refunds or revenue. Keep settled refunds, net revenue and margin out of the general report until reconciled. The existing paid-order measures include later refunds and describe activity only.

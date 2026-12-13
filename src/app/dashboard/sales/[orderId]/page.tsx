@@ -226,12 +226,12 @@ export default async function SellerOrderDetailPage({
         </h1>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState)}
+            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState, externalRefund?.status)}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {refundHold ? "On hold" : suppressActiveFulfillment
-              ? orderPaymentPresentationLabel(paymentState)
+              ? orderPaymentPresentationLabel(paymentState, externalRefund?.status)
               : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
           </Badge>
           {order.reviewNeeded && <Badge>Review needed</Badge>}

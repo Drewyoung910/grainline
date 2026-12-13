@@ -23,6 +23,15 @@ const FULFILLMENT_STATUSES: ReadonlySet<string> = new Set([
 const REFUND_STATES = new Set<SellerRefundDisplayState>([
   "NONE", "PROCESSING", "AMBIGUOUS", "RECORDED",
 ]);
+// Brief staff guidance only. Neither the text nor the presence of a reason
+// confers authority to dismiss a review.
+const reviewReasonText = new Map([
+  ["dispute", "Check the open dispute and its deadline in Stripe."],
+  ["claim", "A refund or Case is still being processed. Check its status before taking action."],
+  ["notice", "A refund update needs verification. Compare the latest Stripe status with the payment timeline."],
+  ["label", "The shipping label cost still needs reconciliation."],
+  ["refund", "Check all refunds for this charge, including partial refunds and any transfer reversals."],
+]);
 const CLAIM_STATES = new Set(["PENDING", "AMBIGUOUS"]);
 const LISTING_TYPES = new Set(["MADE_TO_ORDER", "IN_STOCK"]);
 const LABEL_STATUSES = new Set(["PURCHASED", "EXPIRED", "VOIDED"]);
@@ -253,6 +262,7 @@ export type StaffOrderDetail = Readonly<{
   reviewNeeded: boolean;
   reviewNote: string | null;
   reviewVersion: string | null;
+  reviewReason: string | null;
   giftNote: string | null;
   giftWrapping: boolean;
   giftWrappingPriceCents: number | null;
@@ -312,6 +322,7 @@ export function staffOrderDetailFromRows(rows: Array<Record<string, unknown>>): 
   if (refundState === "RECORDED" && sellerRefundId == null) {
     throw new TypeError("Staff Order refund identity is inconsistent");
   }
+  const reason = row.review_reason;
   const result: StaffOrderDetail = {
     id: id(row.order_id, "detail order id"),
     createdAt: date(row.created_at_epoch_millis, "detail created time"),
@@ -336,6 +347,8 @@ export function staffOrderDetailFromRows(rows: Array<Record<string, unknown>>): 
     shippingService: optionalText(row.shipping_service, "shipping service", 100),
     reviewNeeded: boolean(row.review_needed, "review flag"),
     reviewNote: optionalText(row.review_note, "review note", 10_000),
+    reviewReason: row.review_needed === true && typeof reason === "string"
+      ? reviewReasonText.get(reason) ?? null : null,
     reviewVersion: row.review_needed === true
       && typeof row.review_version === "string" && /^[0-9a-f]{64}$/.test(row.review_version)
       ? row.review_version : null,

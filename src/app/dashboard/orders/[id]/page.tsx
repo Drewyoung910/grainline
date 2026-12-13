@@ -212,7 +212,9 @@ export default async function BuyerOrderDetailPage({
   const hasCaseRefund =
     activeCase?.resolution === "REFUND_FULL"
     || activeCase?.resolution === "REFUND_PARTIAL";
-  const hasRefund = sellerRefundIssued || hasCaseRefund || !!externalRefund;
+  // A provider warning without a posted refund must not close the buyer's Case path.
+  const hasRefund = sellerRefundIssued || hasCaseRefund ||
+    (!!externalRefund && !(externalRefund.status === "needs_review" && externalRefund.amountCents === null));
 
   const now = new Date();
   // Display only: preserve the UTC calendar-day policy, independently of Case
@@ -317,12 +319,12 @@ export default async function BuyerOrderDetailPage({
         </h1>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-neutral-600">
           <span>
-            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState)}
+            Placed <LocalDate date={order.createdAt} /> · {orderPaymentPresentationLabel(paymentState, externalRefund?.status)}
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
             {refundHold ? "On hold" : suppressActiveFulfillment
-              ? orderPaymentPresentationLabel(paymentState)
+              ? orderPaymentPresentationLabel(paymentState, externalRefund?.status)
               : fulfillmentStatusLabel(status, { audience: "buyer" })}
           </Badge>
         </div>
@@ -371,16 +373,13 @@ export default async function BuyerOrderDetailPage({
         currency={currency}
       />
 
-      {hasRefund && (
+      {(hasRefund || refundReview) && (
         <div className={`rounded-md border px-4 py-3 text-sm ${
           paymentState === "REFUND_PROCESSING"
             ? "border-amber-300 bg-amber-50 text-amber-900"
             : "border-green-300 bg-green-50 text-green-900"
         }`}>
-          A refund of{" "}
-          <span className="font-semibold">
-            {refundCents != null ? fmtMoney(refundCents, currency) : "an amount"}
-          </span>{" "}
+          A refund{refundCents != null && <> of <span className="font-semibold">{fmtMoney(refundCents, currency)}</span></>}{" "}
           {refundReview
             ? <>needs review. The payment provider has not confirmed the final outcome. <Link href="/support" className="underline">Contact support</Link> with your order number for an update.</>
             : paymentState === "REFUND_PROCESSING"
