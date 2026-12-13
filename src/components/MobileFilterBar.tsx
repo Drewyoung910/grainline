@@ -1,4 +1,5 @@
 "use client";
+import { useApproximateLocation } from "@/hooks/useApproximateLocation";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
@@ -50,8 +51,6 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
   const [sortOpen, setSortOpen] = React.useState(false);
   const [geoLat, setGeoLat] = React.useState(searchParams.get("lat") ?? "");
   const [geoLng, setGeoLng] = React.useState(searchParams.get("lng") ?? "");
-  const [locating, setLocating] = React.useState(false);
-  const [geoError, setGeoError] = React.useState<string | null>(null);
   const [priceError, setPriceError] = React.useState<string | null>(null);
   const [categoryOpen, setCategoryOpen] = React.useState(false);
   const categoryTriggerRef = React.useRef<HTMLButtonElement>(null);
@@ -74,53 +73,10 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
     setMounted(true);
   }, []);
 
-  // A location request answers whenever the visitor allows it. Navigating
-  // (Back, Forward, another filter) voids it, so a late answer can't replace
-  // the location now in the URL with coordinates from before.
-  const geoRequestRef = React.useRef(0);
-  const geoSearchKey = routeQuery;
-  React.useEffect(() => {
-    geoRequestRef.current += 1;
-    setLocating(false);
-    return () => {
-      geoRequestRef.current += 1;
-    };
-  }, [geoSearchKey]);
-  // Closing the sheet discards its draft, so a late answer must not fill the
-  // next one.
-  React.useEffect(() => {
-    if (mobileOpen) return;
-    geoRequestRef.current += 1;
-    setLocating(false);
-  }, [mobileOpen]);
-
-  function detectLocation() {
-    setGeoError(null);
-    if (!navigator.geolocation) {
-      setGeoError("Location is not available in this browser.");
-      return;
-    }
-    setLocating(true);
-    const geoRequest = ++geoRequestRef.current;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (geoRequest !== geoRequestRef.current) return;
-        setGeoLat(pos.coords.latitude.toFixed(2));
-        setGeoLng(pos.coords.longitude.toFixed(2));
-        setLocating(false);
-      },
-      (error) => {
-        if (geoRequest !== geoRequestRef.current) return;
-        setLocating(false);
-        setGeoError(
-          error.code === error.PERMISSION_DENIED
-            ? "Location permission was denied."
-            : "Could not detect your location. Try again."
-        );
-      },
-      { enableHighAccuracy: false, maximumAge: 300000, timeout: 8000 }
-    );
-  }
+  const { locating, geoError, detectLocation } = useApproximateLocation(({ lat, lng }) => {
+    setGeoLat(lat);
+    setGeoLng(lng);
+  }, mobileOpen ? `open:${routeQuery}` : "closed");
 
   function sortHref(sort: string) {
     const p = new URLSearchParams(searchParams.toString());
@@ -208,7 +164,6 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
 
   function openFilters() {
     setPriceError(null);
-    setGeoError(null);
     setDraftCategory(currentCategory);
     setDraftType(currentType);
     setDraftShips(currentShips);
@@ -349,12 +304,15 @@ export default function MobileFilterBar({ popularTags }: { popularTags: string[]
       {/* Location */}
       <fieldset>
         <legend className={filterLegendClass}>Near location</legend>
-        <p className="mb-2 text-xs text-neutral-600">We round your location to about a mile.</p>
+        <p id={`${baseId}-location-note`} className="mb-2 text-xs text-neutral-600">
+          Your approximate location appears in the link. If you save the search, we save that location too.
+        </p>
         <div className="space-y-2.5">
           {!(geoLat && geoLng) ? (
             <button
               type="button"
               onPointerUp={(event) => event.currentTarget.blur()}
+              aria-describedby={`${baseId}-location-note`}
               onClick={detectLocation}
               disabled={locating}
               className="btn btn-sm btn-secondary"

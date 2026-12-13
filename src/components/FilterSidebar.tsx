@@ -1,4 +1,5 @@
 "use client";
+import { useApproximateLocation } from "@/hooks/useApproximateLocation";
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -86,18 +87,15 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
   const requestedMin = pendingParams.get("min") ?? "";
   const requestedMax = pendingParams.get("max") ?? "";
 
-  const [geo, setGeo] = React.useState<{ lat: string; lng: string } | null>(null);
-  const [locating, setLocating] = React.useState(false);
-  const [geoError, setGeoError] = React.useState<string | null>(null);
+  const [point, setPoint] = React.useState<{ lat: string; lng: string; query: string } | null>(null);
+  // An uncommitted point belongs only to the page where it was requested.
+  const geo = point?.query === searchKey ? point : null;
   const lat = geo?.lat ?? urlLat;
   const lng = geo?.lng ?? urlLng;
 
-  // Once a detected point has reached the URL, let the URL become the source
-  // of truth again. Otherwise removing the location filter leaves the stale
-  // detected point painted as active even though the results are unfiltered.
   React.useEffect(() => {
-    if (geo?.lat === urlLat && geo?.lng === urlLng) setGeo(null);
-  }, [geo, urlLat, urlLng]);
+    if (point && point.query !== searchKey) setPoint(null);
+  }, [point, searchKey]);
 
   // The price fields are controlled so a typed price survives the page
   // refreshing around it, and so every other filter link carries it along:
@@ -206,46 +204,10 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
     return `/browse?${params.toString()}`;
   }
 
-  // A location request answers whenever the visitor allows it. Navigating
-  // (Back, Forward, another filter) voids it, so a late answer can't replace
-  // the location now in the URL with coordinates from before.
-  const geoRequestRef = React.useRef(0);
-  const geoSearchKey = searchParams.toString();
-  React.useEffect(() => {
-    geoRequestRef.current += 1;
-    setLocating(false);
-    return () => {
-      geoRequestRef.current += 1;
-    };
-  }, [geoSearchKey]);
-
-  function detectLocation() {
-    setGeoError(null);
-    if (!navigator.geolocation) {
-      setGeoError("Location is not available in this browser.");
-      return;
-    }
-    setLocating(true);
-    const geoRequest = ++geoRequestRef.current;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (geoRequest !== geoRequestRef.current) return;
-        focusDistanceRef.current = true;
-        setGeo({ lat: pos.coords.latitude.toFixed(2), lng: pos.coords.longitude.toFixed(2) });
-        setLocating(false);
-      },
-      (error) => {
-        if (geoRequest !== geoRequestRef.current) return;
-        setLocating(false);
-        setGeoError(
-          error.code === error.PERMISSION_DENIED
-            ? "Location permission was denied."
-            : "Could not detect your location. Try again in a moment."
-        );
-      },
-      { enableHighAccuracy: false, maximumAge: 300000, timeout: 8000 }
-    );
-  }
+  const { locating, geoError, detectLocation, resetLocation } = useApproximateLocation(position => {
+    focusDistanceRef.current = true;
+    setPoint({ ...position, query: searchKey });
+  }, searchKey);
 
   // Once "Use my location" succeeds its button is gone, so focus moves to
   // the distance choices that replace it.
@@ -425,10 +387,12 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
             top instead of below every commercial refinement. */}
         <fieldset>
           <legend className={legendClass}>Near location</legend>
-          <p className="mb-2 text-xs text-neutral-600">We round your location to about a mile.</p>
+          <p id={`${baseId}-location-note`} className="mb-2 text-xs text-neutral-600">
+            Your approximate location appears in the link. If you save the search, we save that location too.
+          </p>
           <div className="space-y-2.5">
             {!hasLocation ? (
-              <button type="button" onClick={detectLocation} disabled={locating} className="btn btn-sm btn-secondary">
+              <button type="button" onClick={detectLocation} aria-describedby={`${baseId}-location-note`} disabled={locating} className="btn btn-sm btn-secondary">
                 {locating ? "Finding you…" : "Use my location"}
               </button>
             ) : (
@@ -437,6 +401,7 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
                   <Link
                     key={miles}
                     href={hrefWith({ lat, lng, radius: miles })}
+                    prefetch={false}
                     scroll={false}
                     data-filter-changes={JSON.stringify({ lat, lng, radius: miles })}
                     onPointerUp={(event) => event.currentTarget.blur()}
@@ -453,7 +418,14 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
               </div>
             )}
             {hasLocation && !currentRadius && (
-              <p className="text-xs text-neutral-600">Pick a distance from you.</p>
+              <div className="flex flex-wrap items-center gap-x-2 text-xs text-neutral-600">
+                <span>Pick a distance from you.</span>
+                {geo && (
+                  <button type="button" className="min-h-11 underline underline-offset-2" onClick={() => setPoint(null)}>
+                    Clear location
+                  </button>
+                )}
+              </div>
             )}
             {hasLocation && currentRadius && (
               <Link href={hrefWith({ lat: null, lng: null, radius: null })} scroll={false} data-filter-changes={JSON.stringify({ lat: null, lng: null, radius: null })} onClick={handleFilterLinkClick} className="inline-block text-xs text-neutral-500 underline underline-offset-2 hover:text-neutral-800">
@@ -620,13 +592,11 @@ export default function FilterSidebar({ popularTags }: { popularTags: string[] }
             maxEditedRef.current = false;
             setMinEdited(false);
             setMaxEdited(false);
-            geoRequestRef.current += 1;
-            setLocating(false);
-            setGeoError(null);
+            resetLocation();
             setMinInput("");
             setMaxInput("");
             setPriceError(null);
-            setGeo(null);
+            setPoint(null);
             go(q ? `/browse?${new URLSearchParams({ q })}` : "/browse");
           }}
           className="inline-flex min-h-11 items-center text-sm text-neutral-500 underline underline-offset-2 hover:text-neutral-800"

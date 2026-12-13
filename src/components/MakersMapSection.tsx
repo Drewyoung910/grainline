@@ -1,7 +1,8 @@
 // src/components/MakersMapSection.tsx
 "use client";
+import { useApproximateLocation } from "@/hooks/useApproximateLocation";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { Navigation } from "@/components/icons";
@@ -38,31 +39,10 @@ export default function MakersMapSection({
   headingClassName?: string;
   compact?: boolean;
 }) {
-  const [geoErr, setGeoErr] = useState<string | null>(null);
+  const noticeId = useId();
   const [mapReady, setMapReady] = useState(false);
   const sectionRef = useRef<HTMLElement | null>(null);
-  // The location icon spins while the browser looks up the position.
-  const [locating, setLocating] = useState(false);
   const router = useRouter();
-
-  const locatingRef = useRef(false);
-  const locatingResetRef = useRef<number | null>(null);
-  // Each lookup gets a number; leaving the page or giving up bumps it, so a
-  // late answer can't send someone to the map from wherever they went next.
-  const locateTokenRef = useRef(0);
-  const stopLocating = () => {
-    locateTokenRef.current += 1;
-    locatingRef.current = false;
-    setLocating(false);
-    if (locatingResetRef.current !== null) {
-      window.clearTimeout(locatingResetRef.current);
-      locatingResetRef.current = null;
-    }
-  };
-  useEffect(() => () => {
-    locateTokenRef.current += 1;
-    if (locatingResetRef.current !== null) window.clearTimeout(locatingResetRef.current);
-  }, []);
 
   useEffect(() => {
     const section = sectionRef.current;
@@ -84,36 +64,9 @@ export default function MakersMapSection({
     return () => observer.disconnect();
   }, []);
 
-  const onUseMyLocation = () => {
-    // One lookup at a time; a second click would push /map twice.
-    if (locatingRef.current) return;
-    setGeoErr(null);
-    if (!navigator.geolocation) {
-      setGeoErr("Location not available in this browser.");
-      return;
-    }
-    locatingRef.current = true;
-    setLocating(true);
-    const token = locateTokenRef.current;
-    // The browser's timeout only starts after permission is granted, so a
-    // dismissed or ignored prompt would leave the spinner going forever.
-    locatingResetRef.current = window.setTimeout(stopLocating, 15000);
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        if (token !== locateTokenRef.current) return;
-        const url = new URL("/map", window.location.origin);
-        url.searchParams.set("near", `${coords.latitude.toFixed(2)},${coords.longitude.toFixed(2)}`);
-        url.searchParams.set("zoom", "12");
-        router.push(url.toString());
-      },
-      (err) => {
-        if (token !== locateTokenRef.current) return;
-        stopLocating();
-        setGeoErr(err.message || "Could not get location.");
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
-  };
+  const { locating, geoError, detectLocation } = useApproximateLocation(({ lat, lng }) => {
+    router.push(`/map?${new URLSearchParams({ near: `${lat},${lng}`, zoom: "12" })}`);
+  });
 
   return (
     <section ref={sectionRef} className="min-w-0">
@@ -126,7 +79,8 @@ export default function MakersMapSection({
           <div className="mt-4 grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:gap-3">
             <button
               type="button"
-              onClick={onUseMyLocation}
+              onClick={detectLocation}
+              aria-describedby={noticeId}
               aria-busy={locating || undefined}
               className="btn btn-primary min-w-0 px-3 text-sm sm:px-4"
             >
@@ -142,7 +96,8 @@ export default function MakersMapSection({
               <span className="sm:hidden">Full map</span><span className="hidden sm:inline">Explore the full map</span>
             </a>
           </div>
-          {geoErr && <div role="alert" className="mt-2 text-xs text-red-600">{geoErr}</div>}
+          <p id={noticeId} className="mt-2 text-xs text-neutral-600">Your approximate location appears in the map link.</p>
+          {geoError && <div role="alert" className="mt-2 text-xs text-red-600">{geoError}</div>}
         </div>
 
         <div className={`${compact ? "h-[300px] sm:h-[320px] lg:h-[340px]" : "h-[420px]"} w-full min-w-0 lg:flex-1 overflow-hidden rounded-lg shadow-sm ring-1 ring-stone-200/70`}>

@@ -25,7 +25,7 @@ function text(tree) {
 
 // Actual component/effect handlers with explicit DOM, geolocation, form-data
 // and navigation ports. No browser permission or external request is used.
-function fixture(t, { mobile = false, query = "" } = {}) {
+function fixture(t, { mobile = false, query = "", map } = {}) {
   const originals = Object.fromEntries(["window", "document", "navigator", "FormData"]
     .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   t.after(() => {
@@ -35,14 +35,18 @@ function fixture(t, { mobile = false, query = "" } = {}) {
     }
   });
   const positionRequests = [], navigations = [], scrolls = [], effects = [], slots = [];
+  const timers = new Map();
+  let nextTimer = 0;
   const media = { matches: false, addEventListener() {}, removeEventListener() {} };
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
-    geolocation: { getCurrentPosition: (success, failure) => positionRequests.push({ success, failure }) },
+    geolocation: { getCurrentPosition: (success, failure, options) => positionRequests.push({ success, failure, options }) },
   } });
   globalThis.window = {
     location: { origin: "https://fixture.invalid", search: query ? `?${query}` : "" },
     matchMedia: () => media, scrollTo: options => scrolls.push(options),
-    setTimeout: () => 0, clearTimeout() {},
+    addEventListener() {}, removeEventListener() {},
+    setTimeout(fn, delay) { timers.set(++nextTimer, { fn, delay }); return nextTimer; },
+    clearTimeout(id) { timers.delete(id); },
   };
   globalThis.document = { body: {}, activeElement: null, addEventListener() {}, removeEventListener() {} };
   globalThis.FormData = class { constructor(form) { this.values = form.values; }
@@ -85,9 +89,11 @@ function fixture(t, { mobile = false, query = "" } = {}) {
     },
   };
   let onEscape;
-  const source = mobile ? "MobileFilterBar" : "FilterSidebar";
+  const source = map ?? (mobile ? "MobileFilterBar" : "FilterSidebar");
   const Component = loadWithStubs(`${process.env.BROWSE_FILTER_SOURCE_ROOT ?? "."}/src/components/${source}.tsx`, {
     react: hooks, "react/jsx-runtime": jsx, "react-dom": { createPortal: tree => tree },
+    "next/dynamic": { default: () => "map" },
+    "@/hooks/useApproximateLocation": loadWithStubs("src/hooks/useApproximateLocation.ts", { react: hooks }),
     "next/link": { default: "a" },
     "next/navigation": { useRouter: () => ({ push: (...args) => navigations.push(args) }), useSearchParams: () => searchParams },
     "@/lib/categories": categories, "@/lib/tags": tags, "@/lib/browsePriceInput": prices,
@@ -142,6 +148,21 @@ function fixture(t, { mobile = false, query = "" } = {}) {
   render();
   return {
     click, navigations, positionRequests, scrolls,
+    expire() {
+      for (const [id, timer] of timers) {
+        if (timer.delay !== 15000) continue;
+        timers.delete(id);
+        timer.fn();
+      }
+      render();
+    },
+    leave() { for (const slot of slots) slot?.cleanup?.(); },
+    locate() {
+      const button = nodes(tree).find(node => node.type === "button" && text(node).includes("Use my location"));
+      assert.ok(button, "location must be available");
+      button.props.onClick();
+      render();
+    },
     escape() { onEscape(); render(); },
     all: () => nodes(tree),
     input: name => nodes(tree).find(node => node.type === "input" && node.props.name === name),
@@ -164,7 +185,9 @@ function fixture(t, { mobile = false, query = "" } = {}) {
       form.props.onSubmit({ preventDefault() {}, currentTarget: { values } }); render();
     },
     submitDesktop() { nodes(tree).find(node => node.type === "form").props.onSubmit({ preventDefault() {} }); render(); },
-    succeed(index = 0) { positionRequests[index].success({ coords: { latitude: 40.7, longitude: -74 } }); render(); },
+    succeed(index = 0, latitude = 40.7, longitude = -74) {
+      positionRequests[index].success({ coords: { latitude, longitude } }); render();
+    },
     deny(index = 0) { positionRequests[index].failure({ code: 1, PERMISSION_DENIED: 1 }); render(); },
   };
 }
@@ -489,4 +512,77 @@ test("mobile surfaces the location control before price and shipping speed", t =
     assert.ok(labels.indexOf("Near location") < labels.indexOf(other));
   }
   assert.equal(f.positionRequests.length, 0);
+});
+
+for (const options of [{}, { mobile: true }, { map: "MapNearMeButton" }, { map: "MakersMapSection" }]) {
+  const surface = options.map ?? (options.mobile ? "mobile filters" : "desktop filters");
+  test(surface + " retires an unanswered permission prompt before a retry", t => {
+    const f = fixture(t, options);
+    if (options.mobile) f.click("Filters");
+    f.locate();
+    f.expire();
+    f.succeed();
+    assert.deepEqual(f.navigations, []);
+    assert.match(f.alerts().join(" "), /timed out/i);
+    f.locate();
+    f.deny(0);
+    assert.deepEqual(f.alerts(), []);
+    f.succeed(1, 40.72689, -74.01234);
+    if (options.map) {
+      assert.equal(f.navigations.length, 1);
+      assert.equal(params(f.navigations[0][0]).get("near"), "40.73,-74.01");
+      assert.equal(params(f.navigations[0][0]).get("zoom"), options.map === "MapNearMeButton" ? "10" : "12");
+    } else {
+      f.click("10 mi");
+      if (options.mobile) f.submitMobile("", "");
+      assert.equal(params(f.navigations[0][0]).get("lat"), "40.73");
+      assert.equal(params(f.navigations[0][0]).get("lng"), "-74.01");
+    }
+  });
+  test(surface + " explains the link before requesting a coarse location and ignores replies after leaving", t => {
+    const f = fixture(t, options);
+    if (options.mobile) f.click("Filters");
+    const button = f.all().find(node => node.type === "button" && text(node).includes("Use my location"));
+    const notice = f.all().find(node => node.props?.id && node.props.id === button.props["aria-describedby"]);
+    assert.match(text(notice), /approximate location.*link/i);
+    if (!options.map) assert.match(text(notice), /save/i);
+    assert.equal(f.positionRequests.length, 0);
+    f.locate();
+    assert.equal(f.positionRequests[0].options.enableHighAccuracy, false);
+    f.leave();
+    f.succeed();
+    assert.deepEqual(f.navigations, []);
+    assert.equal(f.all().some(node => node.props?.["aria-label"] === "Distance from you"), false);
+  });
+}
+
+test("desktop discards a point without a radius when the URL changes", t => {
+  const f = fixture(t);
+  f.locate();
+  f.succeed();
+  f.route("lat=35&lng=-80&radius=25");
+  f.click("10 mi");
+  const next = params(f.navigations.at(-1)[0]);
+  assert.equal(next.get("lat"), "35");
+  assert.equal(next.get("lng"), "-80");
+});
+
+test("desktop can discard a new point before choosing a distance without navigating", t => {
+  const f = fixture(t);
+  f.locate();
+  f.succeed();
+  const distance = f.all().find(node => node.type === "a" && text(node).trim() === "10 mi");
+  assert.equal(distance.props.prefetch, false);
+  f.click("Clear location");
+  assert.deepEqual(f.navigations, []);
+  f.locate();
+  assert.equal(f.positionRequests.length, 2);
+});
+
+test("a map answer cannot replace a new URL before router effects settle", t => {
+  const f = fixture(t, { map: "MapNearMeButton" });
+  f.locate();
+  window.location.href = "https://fixture.invalid/browse";
+  f.succeed();
+  assert.deepEqual(f.navigations, []);
 });
