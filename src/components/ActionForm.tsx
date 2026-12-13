@@ -1,10 +1,18 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { createContext, useActionState, useContext, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
+import { unstable_rethrow } from "next/navigation";
 import { emitToast } from "@/components/Toast";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { FORM_DRAFT_CHANGE_EVENT, namesEditedSinceSubmit } from "@/lib/formDraftChange";
+
+// A controlled field update can clear the descendant form status before
+// the action settles. Keep the action's own pending flag through that gap.
+const PendingAction = createContext(false);
+export function useActionFormPending() {
+  return useContext(PendingAction);
+}
 
 export function SubmitButton({
   children,
@@ -32,9 +40,10 @@ export function SubmitButton({
   // the button that submitted it shows its pending label. React adds the
   // submitter's name/value to the pending FormData; a submission without a
   // recorded submitter (for example requestSubmit()) falls back to all buttons.
-  const isDisabled = disabled || pending;
+  const actionPending = useActionFormPending();
+  const isDisabled = disabled || pending || actionPending;
   const showPending =
-    pending && (!name || !data?.has(name) || data.getAll(name).includes(value ?? ""));
+    (!name && actionPending) || (pending && (!name || !data?.has(name) || data.getAll(name).includes(value ?? "")));
   return (
     <button
       type="submit"
@@ -78,30 +87,26 @@ export default function ActionForm({
   /** Toast shown on success; null for forms whose result is already on screen
    * (a sent message appears in the thread). */
   successToast?: string | null;
-  /** What to say when the request never got an answer (no signal, dropped
-   * Wi-Fi). Without it such a failure leaves the page for the error screen;
-   * with it the form stays put with everything still typed in. */
+  /** For controlled drafts only. A lost response does not prove the write failed. */
   connectionErrorMessage?: { offline: string; unconfirmed: string };
 }) {
-  const [state, formAction] = useActionState(
-    async (previous: { ok: boolean; error?: string }, formData: FormData) => {
-      if (!connectionErrorMessage) return action(previous, formData);
-      try {
-        return await action(previous, formData);
-      } catch (error) {
-        if (isNextNavigationSignal(error)) throw error;
-        return {
-          ok: false,
-          error: navigator.onLine === false ? connectionErrorMessage.offline : connectionErrorMessage.unconfirmed,
-        };
+  const submit: typeof action = connectionErrorMessage
+    ? async (previous, formData) => {
+        try {
+          return await action(previous, formData);
+        } catch (error) {
+          unstable_rethrow(error);
+          const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+          return { ok: false, error: offline ? connectionErrorMessage.offline : connectionErrorMessage.unconfirmed };
+        }
       }
-    },
-    { ok: false },
-  );
+    : action;
+  const [state, formAction, actionPending] = useActionState(submit, { ok: false });
   const formRef = useRef<HTMLFormElement>(null);
   // Photo uploads inside this form report when they start and finish; Save
   // waits for them, or it would send the image that was there before.
   const busyUploadsRef = useRef(new Set<string>());
+  const uploadWaitRef = useRef<HTMLParagraphElement>(null);
   const [uploadWaitMessage, setUploadWaitMessage] = useState<string | null>(null);
   useEffect(() => {
     const form = formRef.current;
@@ -154,7 +159,11 @@ export default function ActionForm({
     return () => form.removeEventListener(FORM_DRAFT_CHANGE_EVENT, markEdited);
   });
 
+  // Changing a label or id is not another successful submission.
+  const handledResultRef = useRef<typeof state | null>(null);
   useEffect(() => {
+    if (handledResultRef.current === state) return;
+    handledResultRef.current = state;
     if (state?.ok) {
       if (!editedSinceSubmitRef.current) dirtyRef.current = false;
       // A save resets the form's plain fields to their saved values. Bring
@@ -209,10 +218,20 @@ export default function ActionForm({
     }));
   }, [id, preserveOnError, state]);
 
+  useEffect(() => {
+    if (uploadWaitMessage) uploadWaitRef.current?.scrollIntoView({ block: "nearest" });
+  }, [uploadWaitMessage]);
+
   function handleSubmitCapture(event: React.FormEvent<HTMLFormElement>) {
+    if (actionPending) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (busyUploadsRef.current.size > 0) {
       event.preventDefault();
       event.stopPropagation();
+      uploadWaitRef.current?.scrollIntoView({ block: "nearest" });
       setUploadWaitMessage("A photo is still uploading. Save again once it finishes.");
       return;
     }
@@ -232,7 +251,7 @@ export default function ActionForm({
   }
 
   return (
-    <>
+    <PendingAction.Provider value={actionPending}>
       <form
         ref={formRef}
         action={formAction}
@@ -245,7 +264,7 @@ export default function ActionForm({
       >
         {children}
         {uploadWaitMessage && (
-          <p role="status" className="text-sm text-amber-800">{uploadWaitMessage}</p>
+          <p ref={uploadWaitRef} role="status" className="text-sm text-amber-800">{uploadWaitMessage}</p>
         )}
         {state?.error && !errorAsToast && (
           <div
@@ -258,15 +277,8 @@ export default function ActionForm({
           </div>
         )}
       </form>
-    </>
+    </PendingAction.Provider>
   );
-}
-
-// redirect() and notFound() inside a server action arrive as thrown signals
-// for the router, not as failures.
-function isNextNavigationSignal(error: unknown) {
-  const digest = error && typeof error === "object" && "digest" in error ? error.digest : null;
-  return typeof digest === "string" && digest.startsWith("NEXT_");
 }
 
 function restoreFormValues(

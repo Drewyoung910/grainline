@@ -2,8 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useFormStatus } from "react-dom";
-import { SubmitButton } from "@/components/ActionForm";
+import { SubmitButton, useActionFormPending } from "@/components/ActionForm";
 import PrivateMessageAttachments, { type ComposerPrivateImage } from "@/components/PrivateMessageAttachments";
 import { codePointLength } from "@/lib/textLength";
 
@@ -32,7 +31,7 @@ export default function MessageComposer({
   // The text that was actually sent. After a successful send only that text is
   // cleared, so anything typed while it was sending stays in the box.
   const submittedRef = React.useRef<string | null>(null);
-  const { pending } = useFormStatus();
+  const pending = useActionFormPending();
   const valueLength = codePointLength(value);
   const canSend = (value.trim().length > 0 || images.length > 0) && valueLength <= MESSAGE_MAX_LENGTH && !uploading;
   const nearLimit = valueLength > MESSAGE_MAX_LENGTH - 200;
@@ -45,8 +44,7 @@ export default function MessageComposer({
     return () => form.removeEventListener("submit", onSubmit);
   }, []);
 
-  // On a slow connection, say the message is still on its way. A quick send
-  // finishes before this appears.
+  // Keep fast sends quiet. A pending reply is not proof of delivery.
   const [sendingSlowly, setSendingSlowly] = React.useState(false);
   React.useEffect(() => {
     if (!pending) {
@@ -88,10 +86,11 @@ export default function MessageComposer({
         if (formId !== successEventFormId) return;
       }
       const sent = submittedRef.current;
+      if (sent === null) return;
       submittedRef.current = null;
       setImages([]);
       const current = taRef.current?.value ?? "";
-      if (sent !== null && current !== sent) {
+      if (current !== sent) {
         // Keep what was typed after sending, minus the part that went out.
         const rest = current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, "") : current;
         setValue(rest);
@@ -170,8 +169,8 @@ export default function MessageComposer({
         )}
       </div>
 
-      <p role="status" className={sendingSlowly ? "mt-1.5 px-2 text-xs text-neutral-500" : "sr-only"}>
-        {sendingSlowly ? "Sending…" : ""}
+      <p role="status" className={pending && sendingSlowly ? "mt-1.5 px-2 text-xs text-neutral-600" : "sr-only"}>
+        {pending && sendingSlowly ? "Sending…" : ""}
       </p>
       {nearLimit ? (
         <p id="message-length" aria-live="polite" className="mt-1.5 px-2 text-right text-xs tabular-nums text-neutral-500">

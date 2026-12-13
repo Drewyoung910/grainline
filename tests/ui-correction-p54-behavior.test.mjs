@@ -148,35 +148,75 @@ function actionFixture() {
     entries() { return this.values.values(); }
   }
   let result = { ok: false };
+  const events = [], toasts = [];
   let guard;
   let tree;
   const timers = [];
+  let pending = false;
   const ActionForm = load("src/components/ActionForm.tsx", {
-    react: { ...runtime.react, useActionState: () => [result, () => {}] },
+    "next/navigation": {},
+    react: { ...runtime.react, createContext: () => ({ Provider: "provider" }), useActionState: () => [result, () => {}, pending] },
     "react-dom": { useFormStatus: () => ({ pending: false }) },
-    "@/components/Toast": { emitToast() {} },
+    "@/components/Toast": { emitToast: message => toasts.push(message) },
     "@/hooks/useUnsavedChangesGuard": { useUnsavedChangesGuard: (options) => { guard = options; return { armHistoryGuard() {} }; } },
     "@/lib/formDraftChange": draftState,
   }, {
     HTMLInputElement: Input, HTMLSelectElement: Select, FormData: FormDataPort,
     window: { setTimeout: (callback) => timers.push(callback) },
-    document: { dispatchEvent() {}, body: {}, activeElement: {} },
+    document: { dispatchEvent(event) { events.push(event); }, body: {}, activeElement: {} },
   }).default;
-  function render() {
+  function render(props = {}, notice) {
     runtime.begin();
-    tree = ActionForm({ action: async () => result, preserveOnError: true, warnOnUnsavedChanges: true });
+    tree = ActionForm({ action: async () => result, preserveOnError: true, warnOnUnsavedChanges: true, ...props });
     nodes(tree).find((node) => node.type === "form").props.ref.current = form;
+    const status = nodes(tree).find((node) => node.props?.role === "status");
+    if (status?.props.ref) status.props.ref.current = notice;
     runtime.commit();
   }
   render();
   return {
-    city, title, revision, optedIn,
+    city, title, revision, optedIn, events, toasts, render,
     get dirty() { return guard.isDirty(); },
+    pending(value) { pending = value; render(); },
+    busy(busy) { form.dispatchEvent(new CustomEvent("grainline:upload-busy", { detail: { id: "photo", busy } })); },
+    trySave() {
+      let allowed = true;
+      nodes(tree).find(node => node.type === "form").props.onSubmitCapture({
+        currentTarget: form, preventDefault() { allowed = false; }, stopPropagation() {},
+      });
+      return allowed;
+    },
     submit() { nodes(tree).find((node) => node.type === "form").props.onSubmitCapture({ currentTarget: form }); },
     edited() { form.dispatchEvent(new Event(draftState.FORM_DRAFT_CHANGE_EVENT)); while (timers.length) timers.shift()(); },
     complete(next) { result = next; render(); },
   };
 }
+test("an edit during a pending action cannot submit the form again until settlement", () => {
+  const f = actionFixture();
+  assert.equal(f.trySave(), true);
+  f.pending(true);
+  f.edited();
+  assert.equal(f.trySave(), false);
+  f.pending(false);
+  assert.equal(f.trySave(), true);
+});
+
+test("changing form identity or confirmation text cannot replay a previous success", () => {
+  const f = actionFixture();
+  f.submit();
+  f.complete({ ok: true });
+  f.edited();
+  f.render({ id: "next-form", successToast: null });
+  f.render({ id: "next-form", successToast: "Updated" });
+  assert.deepEqual(f.events.map(event => event.type), ["actionform:ok"]);
+  assert.deepEqual(f.toasts, ["Saved"]);
+  assert.equal(f.dirty, true);
+  f.submit();
+  f.complete({ ok: true });
+  assert.equal(f.events.length, 2);
+  assert.equal(f.dirty, false);
+});
+
 test("successful saves retain newer plain-field edits, not stale hidden server revisions", () => {
   const f = actionFixture();
   f.submit();
@@ -234,4 +274,110 @@ test("tag-only removal and variant-only removal signal meaningful draft changes"
     const hidden = nodes(tree).find((node) => node.type === "input" && node.props.type === "hidden");
     assert.equal(hidden.props.value, kind === "tag" ? '["handmade"]' : "[]");
   }
+});
+
+test("a refresh drops unavailable choices from price, cart and checkout together", () => {
+  const runtime = hooks();
+  const checkout = () => null;
+  const cart = () => null;
+  const selector = () => null;
+  const prices = () => null;
+  const money = { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String };
+  const panel = load("src/components/ListingPurchasePanel.tsx", {
+    react: { ...runtime.react, useMemo: (make) => make() },
+    "next/navigation": { useSearchParams: () => new URLSearchParams("variant_options=oak,raw") },
+    "./VariantSelector": selector,
+    "./BuyNowButton": checkout,
+    "./AddToCartButton": cart,
+    "./NotifyMeButton": {}, "./RollingAmount": prices, "./icons": {},
+    "@/lib/publicPaths": { publicListingPath: () => "/listing/bench" },
+    "@/lib/internalReturnUrl": { signUpPathForRedirect: path => path },
+    "@/lib/money": money,
+    "@/lib/listingVariantSelection": load("src/lib/listingVariantSelection.ts"),
+  }).default;
+  const option = (id, priceAdjustCents, inStock = true) => ({ id, label: id, priceAdjustCents, inStock });
+  const material = { id: "wood", name: "Wood", options: [option("oak", 500), option("pine", 100)] };
+  const finish = { id: "finish", name: "Finish", options: [option("raw", 0)] };
+  function render(variantGroups) {
+    runtime.begin();
+    const parts = nodes(panel({
+      listingId: "bench", basePriceCents: 20000, canBuy: true, newCheckoutEnabled: true,
+      userId: "buyer", sellerAcceptingNewOrders: true, variantGroups,
+    }));
+    const props = component => parts.find(n => n.type === component)?.props;
+    const purchase = props(checkout), add = props(cart);
+    assert.deepEqual(purchase.selectedVariantOptionIds, add.selectedVariantOptionIds);
+    assert.equal(purchase.priceCents, add.anonymousSnapshot.priceCents);
+    assert.equal(props(prices).cents, purchase.priceCents);
+    return { purchase, add, choices: props(selector) };
+  }
+  assert.equal(render([material, finish]).purchase.priceCents, 20500);
+  const updated = { ...material, options: [option("oak", 500, false), option("pine", 100)] };
+  const stale = render([updated, finish]);
+  assert.equal(stale.purchase.priceCents, 20000);
+  assert.equal(stale.purchase.variantSelectionComplete, false);
+  assert.deepEqual(stale.add.selectedVariantOptionIds, ["raw"]);
+  assert.deepEqual(stale.add.anonymousSnapshot.variantLabels, ["Finish: raw"]);
+  assert.equal(render([material, finish]).purchase.variantSelectionComplete, false, "no silent reselection on restock");
+  stale.choices.onSelectionChange("wood", "pine");
+  const ready = render([updated, finish]);
+  assert.equal(ready.purchase.variantSelectionComplete, true);
+  assert.equal(ready.purchase.priceCents, 20100);
+  assert.deepEqual(ready.add.selectedVariantOptionIds, ["pine", "raw"]);
+  assert.deepEqual(render([updated]).purchase.selectedVariantOptionIds, ["pine"]);
+  assert.deepEqual(render([]).add.selectedVariantOptionIds, []);
+  assert.equal(render([updated]).purchase.variantSelectionComplete, false);
+});
+
+for (const autoOpen of [false, true]) {
+  test(`open checkout keeps the chosen option and price until close (autoOpen ${autoOpen})`, () => {
+    const runtime = hooks();
+    const Button = load("src/components/BuyNowButton.tsx", {
+      react: runtime.react,
+      "next/dynamic": () => "dialog",
+      "@clerk/nextjs": { useUser: () => ({}) },
+      "@/lib/internalReturnUrl": {},
+      "@/lib/money": { DEFAULT_CURRENCY: "usd" },
+    }).default;
+    function render(priceCents, selectedVariantOptionIds) {
+      runtime.begin();
+      const tree = nodes(Button({
+        signedIn: true, listingId: "bench", autoOpen, priceCents,
+        selectedVariantOptionIds, offersGiftWrapping: true,
+        giftWrappingPriceCents: priceCents === 5000 ? 300 : 900,
+      }));
+      runtime.commit();
+      return type => tree.find(n => n.type === type)?.props;
+    }
+    const start = render(5000, ["oak"]);
+    assert.equal(start("dialog"), undefined);
+    if (!autoOpen) start("button").onClick();
+    const live = render(8000, ["ash"])("dialog");
+    assert.deepEqual(live.selectedVariantOptionIds, ["oak"]);
+    assert.equal(live.priceCents, 5000);
+    assert.equal(live.giftWrappingPriceCents, 300);
+    assert.equal(live.isOpen, true);
+    live.onClose();
+    const closed = render(8000, ["ash"]);
+    assert.equal(closed("dialog").isOpen, false, "keep the component mounted for cleanup");
+    closed("button").onClick();
+    const reopened = render(8000, ["ash"])("dialog");
+    assert.equal(reopened.priceCents, 8000);
+    assert.deepEqual(reopened.selectedVariantOptionIds, ["ash"]);
+  });
+}
+
+test("the first upload warning and repeated save attempts bring the warning back into view", () => {
+  const f = actionFixture();
+  const notice = { scrollIntoView() { this.seen++; }, seen: 0 };
+  f.busy(true);
+  assert.equal(f.trySave(), false);
+  f.render({}, notice);
+  assert.ok(notice.seen > 0);
+  const seen = notice.seen;
+  assert.equal(f.trySave(), false);
+  assert.ok(notice.seen > seen);
+  f.busy(false);
+  f.render();
+  assert.equal(f.trySave(), true);
 });

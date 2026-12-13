@@ -1,5 +1,6 @@
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { messageRouteId } from "@/lib/messageInputState";
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
@@ -24,6 +25,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const response = accountAccessErrorResponse(error); if (response) return response; throw error;
   }
   const { id, attachmentId } = await params;
+  if (!messageRouteId(id) || !messageRouteId(attachmentId)) return privateJson({ error: "Not found" }, { status: 404 });
   const conversation = await getActorConversation(me.id, id);
   if (!conversation) return privateJson({ error: "Not found" }, { status: 404 });
   if (conversation.userAId !== me.id && conversation.userBId !== me.id) {

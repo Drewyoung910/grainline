@@ -75,3 +75,11 @@ test("unmount aborts pending work and revokes every completed local preview",asy
   p.unmount();await pending;
   assert.equal(aborted,true);assert.deepEqual(p.revoked,["blob:preview-1"]);
 });
+
+test("the picker does not split the final character in a long filename", async () => {
+  const p = picker(async () => Response.json({ key: "messagePrivateImage/clerk/thread/image.jpg" }));
+  const name = "x".repeat(199) + "😀";
+  await p.choose([new File(["photo"], name + ".jpg", { type: "image/jpeg" })]);
+  assert.equal(p.images()[0].name, name);
+  p.unmount();
+});

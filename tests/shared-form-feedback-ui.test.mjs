@@ -19,6 +19,7 @@ function loadTsx(path) {
   }).outputText;
   const compiledModule = { exports: {} };
   const localRequire = (specifier) => {
+    if (specifier === "next/navigation") return require("next/navigation");
     if (specifier === "react") return React;
     if (specifier === "react/jsx-runtime") return require("react/jsx-runtime");
     if (specifier === "react-dom") return require("react-dom");

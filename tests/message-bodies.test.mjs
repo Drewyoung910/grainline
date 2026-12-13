@@ -104,3 +104,18 @@ describe("message body parser guardrails", () => {
     assert.equal(event?.[0]?.body, "Hello");
   });
 });
+
+it("preserves the lines and tabs in streamed text without restoring markup or controls", () => {
+  const message = { id: "m", senderId: "a", recipientId: "b", createdAt: "2026-12-10T00:00:00Z" };
+  const stream = (body, kind = null) => parseThreadMessagesEvent(
+    JSON.stringify({ type: "messages", messages: [{ ...message, kind, body }] }),
+  )[0].body;
+  assert.equal(stream("<b>Dimensions</b>\nWidth\t24\nDepth\t10\u0000"), "Dimensions\nWidth\t24\nDepth\t10");
+  const request = JSON.stringify({ description: "Top\nShelf &amp;quot;oak&amp;quot;", dimensions: "15x20" });
+  const full = parseCustomOrderRequestMessageBody(request);
+  assert.deepEqual(parseCustomOrderRequestMessageBody(stream(request, "custom_order_request")), full);
+  assert.ok(full.description.startsWith("Top\nShelf"));
+  const legacy = JSON.stringify({ kind: "file", name: "Oak &amp; Co", url: "https://cdn.thegrainline.com/old.jpg" });
+  assert.equal(stream(legacy, "file"), legacy);
+  assert.equal(stream("broken", "custom_order_link"), "");
+});
