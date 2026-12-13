@@ -23,7 +23,7 @@ import FlipList from "@/components/FlipList";
 import RecentlyViewed from "@/components/RecentlyViewed";
 import GuildBadge from "@/components/GuildBadge";
 import ListingCard from "@/components/ListingCard";
-import { publicListingWhere } from "@/lib/listingVisibility";
+import { citiesWithPieces } from "@/lib/cityDirectory";
 import BrowseCityLinks from "@/components/BrowseCityLinks";
 import { getPopularListingTags } from "@/lib/popularTags";
 import { getSellerRatingMap } from "@/lib/sellerRatingSummary";
@@ -777,17 +777,6 @@ async function BrowseContent({
 }
 
 async function BrowseByCity() {
-  const metros = await prisma.metro.findMany({
-    where: {
-      isActive: true,
-      OR: [
-        { listings: { some: publicListingWhere() } },
-        { listingCityMetros: { some: publicListingWhere() } },
-      ],
-    },
-    select: { id: true, slug: true, name: true, state: true, parentMetroId: true },
-    orderBy: { name: "asc" },
-  });
-
+  const metros = await citiesWithPieces().catch(() => []);
   return <BrowseCityLinks metros={metros} />;
 }

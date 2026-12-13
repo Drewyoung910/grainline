@@ -30,6 +30,8 @@ export type ListingPublicCatalogFilter = Readonly<{
   tag?: string;
   category?: Category;
   metroId?: string;
+  /** Include this major metro in addition to a complete public radius filter. */
+  includeMetroId?: string;
   cityMetroId?: string;
   sellerId?: string;
   listingIds?: ReadonlyArray<string>;
@@ -364,6 +366,10 @@ function normalizedFilter(filter: ListingPublicCatalogFilter) {
     filter.excludeListingId !== undefined
     && !validId(filter.excludeListingId)
   ) throw new RangeError("Public catalog excluded listing id is outside the supported range");
+  if (filter.includeMetroId !== undefined && (
+    !validId(filter.includeMetroId) || locationValueCount !== 3 ||
+    filter.metroId !== undefined || filter.cityMetroId !== undefined
+  )) throw new RangeError("Public catalog metro expansion requires only a radius");
   if (filter.metroId !== undefined && filter.cityMetroId !== undefined) {
     throw new RangeError("Public catalog location is ambiguous");
   }

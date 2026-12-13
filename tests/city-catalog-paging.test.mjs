@@ -16,7 +16,10 @@ const city = {
 async function render({ category, page, total = 53, shops = 0, signedIn = true, requestedSort = "price_asc" }) {
   const calls = [], favorites = [];
   const catalog = {
-    listingPublicCatalogCount: async (_viewer, filter) => filter.metroId ? 0 : total,
+    listingPublicCatalogCount: async (viewer, filter) => {
+      calls.push({ viewer, filter });
+      return filter.metroId ? 0 : total;
+    },
     listingPublicCatalogPage: async (viewer, filter, offset, limit) => {
       calls.push({ viewer, filter, offset, limit });
       return {
@@ -66,7 +69,7 @@ async function render({ category, page, total = 53, shops = 0, signedIn = true, 
   const content = category ? root : await root.props.children.type(root.props.children.props);
   const html = renderToStaticMarkup(content);
   const metadata = await Page.generateMetadata(props);
-  return { html, metadata, favorites, call: calls.filter(c => c.limit === 24).at(-1) };
+  return { html, metadata, favorites, calls, call: calls.filter(c => c.limit === 24).at(-1) };
 }
 
 test("city shop totals distinguish available pieces from shops based nearby", async () => {
@@ -79,6 +82,29 @@ test("city shop totals distinguish available pieces from shops based nearby", as
 
 for (const category of [undefined, "furniture"]) {
   const base = "/browse/town" + (category ? "/furniture" : "");
+  test(base + " keeps the combined area through metadata, category selection and page two", async t => {
+    const previous = process.env.CITY_CATALOG_UNION_ENABLED;
+    t.after(() => {
+      if (previous === undefined) delete process.env.CITY_CATALOG_UNION_ENABLED;
+      else process.env.CITY_CATALOG_UNION_ENABLED = previous;
+    });
+    process.env.CITY_CATALOG_UNION_ENABLED = "true";
+    const { calls, call, favorites, metadata } = await render({ category, page: "2" });
+    assert.ok(calls.some(read => read.viewer === null));
+    for (const { filter } of calls) {
+      assert.equal(filter.includeMetroId, city.id);
+      assert.equal(filter.locationRadiusMiles, 30);
+      assert.equal(filter.locationLat, city.latitude);
+      assert.equal(filter.locationLng, city.longitude);
+    }
+    assert.equal(call.viewer, "viewer");
+    assert.equal(call.offset, 24);
+    assert.equal(call.filter.category, category?.toUpperCase());
+    assert.equal(call.filter.sort, "price_asc");
+    assert.equal(favorites[0].ids[0], "piece-25");
+    assert.equal(metadata.alternates.canonical, "https://thegrainline.com" + base + "?page=2");
+  });
+
   test(base + " pages the same city and scopes saved IDs to the signed-in page", async () => {
     const { call, favorites, html, metadata } = await render({ category, page: ["2", "1"] });
     assert.equal(call.offset, 24);

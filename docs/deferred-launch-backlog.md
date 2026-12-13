@@ -186,8 +186,7 @@ See the [integration evidence](analytics-review-20261212.md#integration-after-83
 On the reviewed app, verify retries from older tabs, item and wrap price changes
 after review, and a second shop failing after the first has reserved stock.
 Test failed sends and cross-account navigation without stale sidebar details.
-Repeat map pagination on iPhone and check mixed city membership against seeded
-shops. On a staging map with real tiles, test an initial style failure after
+Repeat map pagination on iPhone and verify mixed city results in the browser after the [database checks](#december-13-city-catalog-acceptance). On a staging map with real tiles, test an initial style failure after
 a resize and another after changing location. The full list must remain usable
 without a working map. Retry, pan to an empty area, then restore the shops.
 Check both scroll fades, Show more and keyboard focus on device. Require the staged CI run and refreshed dependency audit before release.
@@ -434,6 +433,15 @@ Rehearse the approved migration against both app versions and verify the new sta
 Before publishing the [hourly report](marketplace-measurement-20261212.md#hourly-operations-check), compare a newly completed check with the authorized monitoring view. Verify signed-in admin, employee, expired PIN and signed-out flows, including direct page requests. Confirm a missed check and a failed check are distinguishable. Do not infer that interrupted jobs had zero failures. Exercise the updated partial scan before relying on the next scheduled snapshot. Previously stored checks retain the old counts.
 
 Review the privacy notice and confirm the production query plan and timing under normal load. Recheck the allowlist, limits and timing against any change to `ops-health`, its schedule or `CronRun` privileges. Keep existing monitoring and alert delivery. No dashboard action grants recovery or payment authority.
+
+## December 13 city catalog acceptance
+
+The [local proof](analytics-review-20261212.md#december-13-city-discovery) exercises synthetic listings. No production change is authorized. Leave `CITY_CATALOG_UNION_ENABLED` off. The existing function rejects the new filter.
+
+1. Reconcile the shared directory changes from #840–841 with the review branch. Check Browse, orphan suburbs, footer ordering and city/category pages on phone and desktop. Test cold and warm caches, expiration after inventory changes and simultaneous requests. A failed radius batch leaves tagged cities available. A failed primary query can omit the directory. Verify a representative geographic distribution and worst-case candidate count fit the two-second batch limit.
+2. Review the [draft](rls-drafts/city-catalog.sql) as a separate forward migration with a checked reversal, current predecessor fingerprint, effective grants, provisioning rerun, PostgreSQL 17 proof and the protected release gates. Confirm existing callers, blocks, approximate locations and RLS before and after. Do not execute the draft manually on a hosted database.
+3. After separate database release authorization and successful postflight, verify both application versions against the new function before enabling the flag. Check tied sort keys, page links, metadata, category counts and blocked shops. No shopper location collection is needed.
+4. To revert behavior, disable the flag first and verify the previous query. Drain all builds that can still send `includeMetroId` before considering a separately authorized database reversal. Do not change applied migration history or broaden grants.
 
 ## December 13 map coverage acceptance
 

@@ -12,7 +12,7 @@ export type CityMetro = Readonly<{
 
 type CityLocationFilter = Pick<
   ListingPublicCatalogFilter,
-  "metroId" | "cityMetroId" | "locationLat" | "locationLng" | "locationRadiusMiles"
+  "metroId" | "includeMetroId" | "cityMetroId" | "locationLat" | "locationLng" | "locationRadiusMiles"
 >;
 
 /**
@@ -23,10 +23,10 @@ type CityLocationFilter = Pick<
  * when its settings are saved, while the piece it already posted is not. The
  * city's link then appeared sitewide and led to "page not found".
  *
- * The stored city came from a distance rule in the first place (shops within
- * the city's own radius), so ask that directly too and use whichever finds
- * more. A suburb keeps its stored, narrower list, and falls back to distance
- * only when that list is empty; otherwise it would show its whole metro.
+ * A child can be assigned to a parent outside the parent's radius. A
+ * public, approximate location also need not match the original assignment.
+ * Combine both sources before sorting, counting and paging major cities.
+ * Keep suburbs narrow when any tagged pieces are visible to this viewer.
  */
 export async function cityLocationFilter(
   viewerUserId: string | null,
@@ -38,11 +38,23 @@ export async function cityLocationFilter(
     locationLng: metro.longitude,
     locationRadiusMiles: Math.min(500, Math.max(1, metro.radiusMiles)),
   };
+  if (metro.parentMetroId) {
+    const count = await listingPublicCatalogCount(viewerUserId, stored);
+    if (count > 0) return { filter: stored, count };
+    const fallback = await listingPublicCatalogCount(viewerUserId, nearby);
+    return { filter: fallback > 0 ? nearby : stored, count: fallback };
+  }
+  if (process.env.CITY_CATALOG_UNION_ENABLED === "true") {
+    const filter = { ...nearby, includeMetroId: metro.id };
+    return { filter, count: await listingPublicCatalogCount(viewerUserId, filter) };
+  }
+
+  // Compatibility until the reviewed catalog function is installed.
   const [storedCount, nearbyCount] = await Promise.all([
     listingPublicCatalogCount(viewerUserId, stored),
     listingPublicCatalogCount(viewerUserId, nearby),
   ]);
-  const useNearby = metro.parentMetroId ? storedCount === 0 && nearbyCount > 0 : nearbyCount > storedCount;
+  const useNearby = nearbyCount > storedCount;
   return useNearby ? { filter: nearby, count: nearbyCount } : { filter: stored, count: storedCount };
 }
 
