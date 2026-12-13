@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import ts from "typescript";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as progress from "../src/lib/orderProgress.ts";
 import * as money from "../src/lib/money.ts";
 import * as paymentPresentation from "../src/lib/orderPaymentPresentation.ts";
 import { orderTotalCents } from "../src/lib/orderTotals.ts";
@@ -84,37 +86,43 @@ function summaryOrder(overrides = {}) {
   };
 }
 
-function orderRowRenderer(path) {
-  const sf = parse(path);
-  const formatStatus = smallest(
-    sf,
-    (node) => ts.isFunctionDeclaration(node) && node.name?.text === "formatStatus",
-    "formatStatus",
-  );
-  const statusColor = smallest(
-    sf,
-    (node) => ts.isFunctionDeclaration(node) && node.name?.text === "statusColor",
-    "statusColor",
-  );
-  const row = smallest(
-    sf,
-    (node) => ts.isArrowFunction(node) && node.getText(sf).includes("formatStatus(order.fulfillmentStatus)"),
-    "order row renderer",
-  );
-  return (order) => renderToStaticMarkup(run(
-    `${formatStatus}\n${statusColor}\nconst __result = (${row})(__order);`,
-    {
-      __order: order,
-      Link,
-      LocalDate,
-      publicListingPath: (id) => `/listing/${id}`,
-      refundOutcomes: new Map(),
-      orderTotalCents,
-      fulfillmentStatusLabel,
-      formatCurrencyCents: money.formatCurrencyCents,
-      ...paymentPresentation,
+// Exercise the page, including the progress banner and its bounded lookup.
+// Extracting only the row missed both provider evidence and the enclosing helper.
+async function buyerSummary(path, order, outcome) {
+  const Page = loadWithStubs(path, {
+    "next/link": { default: Link },
+    "@/components/LocalDate": { default: LocalDate },
+    "@/lib/pageAuth": { ensureUserForPage: async () => ({ id: "buyer", email: "test@example.invalid" }) },
+    "@/lib/orderParticipantReadAuthority": {
+      readBuyerOrderSummaryPage: async ({ actorUserId, limit }) => {
+        assert.equal(actorUserId, "buyer");
+        assert.ok(limit > 0 && limit <= 50);
+        return { rows: [order] };
+      },
+      countBuyerOrders: async () => 1,
     },
-  ));
+    "@/lib/orderPaymentEventReadAuthority": {
+      buyerRefundOutcomes: async (actor, ids) => {
+        assert.equal(actor, "buyer");
+        assert.deepEqual(ids, [order.id]);
+        return outcome ? new Map([[order.id, outcome]]) : new Map();
+      },
+    },
+    "@/lib/orderHistoryCursor": { parseOrderHistoryCursor: () => null },
+    "@/lib/sellerSavedListingAccess": { sellerOwnerSavedListingPage: async () => [] },
+    "@/lib/savedSearchOwnerAccess": { listOwnerSavedSearches: async () => [] },
+    "@/lib/sellerFollowAccess": { ownerRawFollowCount: async () => 0 },
+    "@/lib/sellerProfileOwnerAccess": { sellerOwnerAccountSummary: async () => null },
+    "@/lib/orderPaymentPresentation": paymentPresentation,
+    "@/lib/orderProgress": progress,
+    "@/lib/money": money,
+    "@/lib/orderTotals": { orderTotalCents },
+    "@/lib/fulfillmentLabels": { fulfillmentStatusLabel },
+    "@/lib/publicPaths": { publicListingPath: id => "/listing/" + id },
+  }).default;
+  const page = await Page({ searchParams: Promise.resolve({}) });
+  const content = path === ACCOUNT_PAGE ? await page.props.children.type() : page;
+  return renderToStaticMarkup(content);
 }
 
 function statusBadge(html) {
@@ -124,16 +132,47 @@ function statusBadge(html) {
 }
 
 describe("My Account recent-order status (#1256)", () => {
-  const myAccountRow = orderRowRenderer(ACCOUNT_PAGE);
-  const accountOrdersRow = orderRowRenderer(ACCOUNT_ORDERS_PAGE);
+  const myAccountRow = (order, outcome) => buyerSummary(ACCOUNT_PAGE, order, outcome);
+  const accountOrdersRow = (order, outcome) => buyerSummary(ACCOUNT_ORDERS_PAGE, order, outcome);
 
-  it("labels a fully refunded, unfulfilled order as refunded instead of Preparing", () => {
-    const html = myAccountRow(summaryOrder({ sellerRefundAmountCents: 10000 }));
+  it("labels a fully refunded, unfulfilled order as refunded instead of Preparing", async () => {
+    const html = await myAccountRow(summaryOrder({ sellerRefundAmountCents: 10000 }));
     assert.equal(statusBadge(html), "Fully refunded");
     assert.doesNotMatch(html, /Preparing/);
   });
 
-  it("matches /account/orders for every refund and fulfillment combination it can see", () => {
+  it("uses the provider outcome on both pages without inviting pickup or deducting a pending refund", async () => {
+    for (const status of ["pending", "requires_action", null, "succeeded"]) {
+      const order = summaryOrder({ sellerRefundAmountCents: 10000, fulfillmentStatus: "READY_FOR_PICKUP" });
+      const outcome = { amountCents: 10000, status };
+      const overview = await myAccountRow(order, outcome);
+      const history = await accountOrdersRow(order, outcome);
+      const expected = status === "succeeded" ? "Fully refunded" : "Refund processing";
+      assert.equal(statusBadge(overview), expected);
+      assert.equal(statusBadge(history), expected);
+      assert.doesNotMatch(overview, /In progress|Ready for pickup/);
+      if (status !== "succeeded") {
+        assert.match(history, /Pending refund/);
+        assert.doesNotMatch(history, /-\$100/);
+      }
+    }
+  });
+
+  it("keeps shipment and delivery visible during a refund in progress", async () => {
+    for (const fulfillmentStatus of ["SHIPPED", "DELIVERED", "PICKED_UP", "PENDING"]) {
+      const order = summaryOrder({ fulfillmentStatus });
+      const outcome = { status: "pending", amountCents: fulfillmentStatus === "PENDING" ? 500 : 10000 };
+      const overview = await myAccountRow(order, outcome);
+      const history = await accountOrdersRow(order, outcome);
+      const expected = fulfillmentStatusLabel(fulfillmentStatus, { audience: "buyer" });
+      assert.equal(statusBadge(overview), expected);
+      assert.equal(statusBadge(history), expected);
+      assert.match(history, /Pending refund/);
+      if (fulfillmentStatus === "SHIPPED") assert.match(overview, /In progress/);
+    }
+  });
+
+  it("matches /account/orders for every refund and fulfillment combination it can see", async () => {
     const fixtures = [
       summaryOrder(),
       summaryOrder({ sellerRefundAmountCents: 10000 }),
@@ -146,8 +185,8 @@ describe("My Account recent-order status (#1256)", () => {
     ];
     for (const order of fixtures) {
       assert.equal(
-        statusBadge(myAccountRow(order)),
-        statusBadge(accountOrdersRow(order)),
+        statusBadge(await myAccountRow(order)),
+        statusBadge(await accountOrdersRow(order)),
         `${order.fulfillmentStatus} / refund ${order.sellerRefundAmountCents}`,
       );
     }

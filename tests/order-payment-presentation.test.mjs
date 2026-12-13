@@ -97,3 +97,21 @@ describe("order payment presentation", () => {
     assert.equal(suppressActiveFulfillmentForPaymentState("PARTIALLY_REFUNDED", "PENDING"), false);
   });
 });
+
+it("the Workshop excludes a held order from shipping work without calling it fully refunded", async () => {
+  const { ordersAwaitingFulfillment, orderRefundedAway, workshopPaymentState } = await import("../src/lib/workshopQueue.ts");
+  const order = {
+    id: "fixture", paidAt: new Date(), fulfillmentStatus: "PENDING",
+    itemsSubtotalCents: 1000, taxAmountCents: 30, shippingAmountCents: 70,
+    giftWrappingPriceCents: 100, sellerRefundAmountCents: 1200,
+  };
+  for (const status of [null, "pending", "requires_action"]) {
+    const outcome = { status, amountCents: 1200 };
+    assert.equal(workshopPaymentState(order, outcome), "ON_HOLD");
+    assert.equal(orderRefundedAway(order, outcome), false);
+    assert.deepEqual(ordersAwaitingFulfillment([order], new Map([[order.id, outcome]])), []);
+  }
+  assert.equal(orderRefundedAway(order, null), true);
+  assert.equal(workshopPaymentState({ ...order, fulfillmentStatus: "SHIPPED" },
+    { status: "pending", amountCents: 1200 }), "REFUND_PROCESSING");
+});

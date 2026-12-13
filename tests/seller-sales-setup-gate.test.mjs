@@ -12,6 +12,9 @@ const common = {
     redirect: (path) => { throw new Error(`redirect:${path}`); },
   },
   "next/link": { __esModule: true, default: ({ href, children }) => React.createElement("a", { href }, children) },
+  "@/lib/orderPaymentPresentation": await import("../src/lib/orderPaymentPresentation.ts"),
+  "@/lib/orderTotals": await import("../src/lib/orderTotals.ts"),
+  "@/lib/fulfillmentLabels": await import("../src/lib/fulfillmentLabels.ts"),
   "@/lib/databaseErrors": { isMissingDatabaseFunction },
   "@/components/SegmentedControl": {
     __esModule: true,
@@ -94,7 +97,7 @@ function orderRow(overrides = {}) {
   };
 }
 
-async function renderTabbedSales({ tab, rows, counts = { ALL: 3, TO_SHIP: 1, SENT: 1, DONE: 1 } }) {
+async function renderTabbedSales({ tab, rows, outcome, counts = { ALL: 3, TO_SHIP: 1, SENT: 1, DONE: 1 } }) {
   const calls = [];
   const page = loadWithStubs("src/app/dashboard/sales/page.tsx", {
     ...common,
@@ -104,7 +107,7 @@ async function renderTabbedSales({ tab, rows, counts = { ALL: 3, TO_SHIP: 1, SEN
       readSellerOrderGroupPage: async (input) => { calls.push(input); return { rows }; },
       readSellerOrderSummaryPage: async () => { throw new Error("predecessor list must not be used"); },
     },
-    "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => new Map() },
+    "@/lib/orderPaymentEventReadAuthority": { sellerRefundOutcomes: async () => outcome ? new Map([[rows[0].id, outcome]]) : new Map() },
     "@/lib/orderHistoryCursor": { parseOrderHistoryCursor: () => null },
   });
   const content = page.default({ searchParams: Promise.resolve(tab ? { tab } : {}) }).props.children;
@@ -130,4 +133,24 @@ test("a shipped order shows no ship-by line, and an empty tab says so", async ()
   assert.doesNotMatch(shipped.html, /Ship by|Late:/);
   const empty = await renderTabbedSales({ tab: "to-ship", rows: [], counts: { ALL: 2, TO_SHIP: 0, SENT: 1, DONE: 1 } });
   assert.match(empty.html, /Nothing to ship/);
+});
+
+test("full pending refunds keep the order visible without prompting the maker to ship", async () => {
+  for (const status of ["pending", "requires_action", null]) {
+    for (const sellerRefundAmountCents of [null, 1200]) {
+      const { html } = await renderTabbedSales({
+        tab: "to-ship", rows: [orderRow({ sellerRefundAmountCents })],
+        outcome: { amountCents: 1200, status },
+      });
+      assert.match(html, /Refund processing/);
+      assert.match(html, /On hold/);
+      assert.doesNotMatch(html, /Late:|Ship by|Fully refunded|Refund issued/);
+    }
+  }
+  const partial = await renderTabbedSales({
+    tab: "to-ship", rows: [orderRow()], outcome: { amountCents: 200, status: "succeeded" },
+  });
+  assert.match(partial.html, /Late: was due/);
+  const invalid = await renderTabbedSales({ tab: "constructor", rows: [] });
+  assert.equal(invalid.calls[0].group, "ALL");
 });

@@ -51,6 +51,17 @@ test("the exact checked-out Git tree has the closed authority inventory", () => 
   );
 });
 
+test("the account overview is an explicit consumer and cannot read the ledger directly", () => {
+  const overview = "src/app/account/page.tsx";
+  const sources = records();
+  assert.ok(EXPECTED_AUTHORITY_CONSUMERS.includes(overview));
+  assert.throws(() => inspectOrderPaymentEventSource(sources.filter(record => record.path !== overview)),
+    /consumer inventory drifted/);
+  const account = sources.find(record => record.path === overview);
+  account.source += "\nawait prisma.orderPaymentEvent.findMany()";
+  assert.throws(() => inspectOrderPaymentEventSource(sources), /direct application access remains/);
+});
+
 test("source inventory rejects every direct-access syntax family", () => {
   for (const direct of [
     "await prisma.orderPaymentEvent.findMany()",

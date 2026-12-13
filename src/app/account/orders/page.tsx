@@ -9,6 +9,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { buyerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
+  isFullRefundOnHold,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -129,8 +130,9 @@ export default async function AccountOrdersPage({
               // The bounded summary exposes an amount only after local record
               // finalization; pending provider state comes from refundOutcome.
               refundRecorded: order.sellerRefundAmountCents != null,
-              providerRefundStatus: refundOutcome?.status ?? null,
+              providerRefundStatus: refundOutcome?.status,
             });
+            const refundHold = isFullRefundOnHold(paymentState, refundAmountCents, total, order.fulfillmentStatus);
             const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
               paymentState,
               order.fulfillmentStatus,
@@ -155,7 +157,7 @@ export default async function AccountOrdersPage({
                         ? "bg-green-100 text-green-800"
                         : statusColor(order.fulfillmentStatus)
                     }`}>
-                      {suppressActiveFulfillment
+                      {refundHold || suppressActiveFulfillment
                         ? orderPaymentPresentationLabel(paymentState)
                         : formatStatus(order.fulfillmentStatus)}
                     </span>
@@ -205,7 +207,7 @@ export default async function AccountOrdersPage({
                     </span>
                     {(refundAmountCents ?? 0) > 0 && (
                       <span className="text-sm text-red-600 ml-2">
-                        (Refund: -{formatCurrencyCents(refundAmountCents!, order.currency)})
+                        ({paymentState === "REFUND_PROCESSING" ? "Pending refund " : "Refund: -"}{formatCurrencyCents(refundAmountCents!, order.currency)})
                       </span>
                     )}
                   </div>

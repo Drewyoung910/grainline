@@ -28,6 +28,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { sellerRefundOutcomes } from "@/lib/orderPaymentEventReadAuthority";
 import { orderTotalCents } from "@/lib/orderTotals";
 import {
+  isFullRefundOnHold,
   orderPaymentPresentationLabel,
   orderPaymentPresentationState,
   suppressActiveFulfillmentForPaymentState,
@@ -189,14 +190,16 @@ export default async function SellerOrderDetailPage({
     orderTotalCents: orderTotal,
     refundAmountCents: refundCents,
     refundRecorded: sellerRefundIssued || hasCaseRefund,
-    providerRefundStatus: externalRefund?.status ?? null,
+    providerRefundStatus: externalRefund?.status,
   });
   const refundProcessing = paymentState === "REFUND_PROCESSING";
+  const refundHold = isFullRefundOnHold(paymentState, refundCents, orderTotal, status);
   const providerRefundPending = refundProcessing && externalRefund != null;
   const suppressActiveFulfillment = suppressActiveFulfillmentForPaymentState(
     paymentState,
     status,
   );
+  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
@@ -223,7 +226,7 @@ export default async function SellerOrderDetailPage({
           </span>
           <Badge>{method === "PICKUP" ? "Local pickup" : "Shipping"}</Badge>
           <Badge>
-            {suppressActiveFulfillment
+            {refundHold ? "On hold" : suppressActiveFulfillment
               ? orderPaymentPresentationLabel(paymentState)
               : fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}
           </Badge>
@@ -235,7 +238,9 @@ export default async function SellerOrderDetailPage({
       </header>
 
       <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-700 font-medium">
-        {suppressActiveFulfillment ? (
+        {refundHold ? (
+          "A full refund is processing. Wait for confirmation before shipping or handing over the order. Do not issue another refund."
+        ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
           `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}. This order has an open case.`
@@ -264,6 +269,7 @@ export default async function SellerOrderDetailPage({
         trackingCarrier={order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
         estimateHasPassed={estimateHasPassed}
+        fulfillmentStopped={fulfillmentStopped}
         // The whole order is ready only when its slowest piece is, so the
         // earliest day is the largest minimum, not the smallest.
         processingTimeMinDays={processingMins.length > 0 ? Math.max(...processingMins) : null}
@@ -599,15 +605,17 @@ export default async function SellerOrderDetailPage({
 
       {/* Fulfillment context */}
       {isPickup ? (
-        <div className="card-section px-4 py-3 text-sm">
-          <div className="font-medium text-neutral-800">Local pickup selected</div>
-          <div className="text-neutral-700">Coordinate pickup with the buyer via Messages.</div>
-          {order.pickupReadyAt && (
-            <div className="mt-2 text-neutral-600">
-              Ready for pickup since <LocalDate date={order.pickupReadyAt} />
-            </div>
-          )}
-        </div>
+        !fulfillmentStopped && status !== "PICKED_UP" && !caseUnresolved && !deauthorizedReviewHold && (
+          <div className="card-section px-4 py-3 text-sm">
+            <div className="font-medium text-neutral-800">Local pickup selected</div>
+            <div className="text-neutral-700">Coordinate pickup with the buyer via Messages.</div>
+            {order.pickupReadyAt && (
+              <div className="mt-2 text-neutral-600">
+                Ready for pickup since <LocalDate date={order.pickupReadyAt} />
+              </div>
+            )}
+          </div>
+        )
       ) : shippingDetailsPurged && order.buyerDataPurgedAt ? (
         <div className="card-section px-4 py-3 text-sm">
           <div className="font-medium text-neutral-800">Shipping details purged</div>
@@ -652,7 +660,7 @@ export default async function SellerOrderDetailPage({
               </div>
             );
           })()}
-          {!suppressActiveFulfillment && order.processingDeadline &&
+          {!refundHold && !suppressActiveFulfillment && order.processingDeadline &&
             !["SHIPPED", "DELIVERED", "PICKED_UP"].includes(status) && (() => {
             const overdue = order.processingDeadline < now;
             return (
@@ -662,7 +670,7 @@ export default async function SellerOrderDetailPage({
               </div>
             );
           })()}
-          {order.estimatedDeliveryDate && (
+          {order.estimatedDeliveryDate && !fulfillmentStopped && (
             <div className="mt-1 text-xs text-neutral-500">
               {estimateHasPassed || status === "DELIVERED" || order.deliveredAt
                 ? "Original estimate:"
@@ -715,7 +723,7 @@ export default async function SellerOrderDetailPage({
       )}
 
       {/* Actions */}
-      {!suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
+      {!refundHold && !suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
         <section className="card-section p-4 space-y-3">
           <div className="font-medium">Fulfillment actions</div>
 

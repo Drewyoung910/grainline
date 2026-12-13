@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 export const AUTHORITY_MODULE = "src/lib/orderPaymentEventReadAuthority.ts";
 export const EXPECTED_AUTHORITY_CONSUMERS = Object.freeze([
   "src/app/account/orders/page.tsx",
+  "src/app/account/page.tsx",
   "src/app/admin/orders/[id]/page.tsx",
   "src/app/api/account/export/route.ts",
   "src/app/dashboard/orders/[id]/page.tsx",
