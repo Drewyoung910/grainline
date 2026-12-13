@@ -27,10 +27,16 @@ export function safeFallbackShippingCents(value: number | null | undefined) {
 }
 
 export function safeProviderShippingCents(value: number | string | null | undefined) {
+  // The provider must explicitly quote zero. Number(null), Number("") and
+  // sub-cent values must never silently become a free rate or label.
+  if (typeof value !== "number" && (typeof value !== "string" || !/^\d+(?:\.\d+)?$/u.test(value.trim()))) {
+    return null;
+  }
   const amount = Number(value);
-  if (!Number.isFinite(amount)) return null;
+  if (!Number.isFinite(amount) || amount < 0) return null;
   const cents = Math.round(amount * 100);
-  if (!Number.isSafeInteger(cents) || cents < 0 || cents > MAX_PROVIDER_SHIPPING_CENTS) {
+  if (cents === 0 && (typeof value === "string" ? /[1-9]/u.test(value) : amount !== 0)) return null;
+  if (!Number.isSafeInteger(cents) || cents > MAX_PROVIDER_SHIPPING_CENTS) {
     return null;
   }
   return cents;

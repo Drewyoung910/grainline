@@ -628,36 +628,19 @@ export async function POST(req: Request) {
       !shipFrom.city?.trim() ||
       !shipFrom.state?.trim() ||
       !shipFrom.postal?.trim() ||
-      !shipFrom.country?.trim()
+      !shipFrom.country?.trim() ||
+      !packagesComplete || !totalWeightGrams || !lengthCm || !widthCm || !heightCm
     ) {
-      const configuredRates = configuredAndPickupRates();
-      if (configuredRates.length > 0) {
-        return privateJson({
-          rates: configuredRates,
-          ...(sellerShippingPolicy.configuredRate === null && sellerAllowsPickup
-            ? {
-                pickupOnly: true,
-                warning: "This maker only has local pickup available for this address. Choose it only if you can pick up the order in person; no shipping label will be created.",
-              }
-            : {}),
-        });
+      if (sellerShippingPolicy.configuredRate) {
+        return privateJson({ rates: configuredAndPickupRates() });
       }
-      return privateJson({ rates: [] });
-    }
-    if (!packagesComplete || !totalWeightGrams || !lengthCm || !widthCm || !heightCm) {
-      const configuredRates = configuredAndPickupRates();
-      if (configuredRates.length > 0) {
-        return privateJson({
-          rates: configuredRates,
-          ...(sellerShippingPolicy.configuredRate === null && sellerAllowsPickup
-            ? {
-                pickupOnly: true,
-                warning: "This maker only has local pickup available for this address. Choose it only if you can pick up the order in person; no shipping label will be created.",
-              }
-            : {}),
-        });
+      if (sellerAllowsPickup) {
+        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
       }
-      return privateJson({ rates: [] });
+      return privateJson({
+        rates: [],
+        error: "Shipping isn't set up for this order yet. Contact the maker about delivery options.",
+      });
     }
 
     type ShippoShipment = { rates?: ShippoQuoteRate[] };

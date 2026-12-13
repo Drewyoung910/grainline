@@ -21,16 +21,18 @@ const listing = {
 
 for (const mode of ["cart", "single"]) {
   for (const scenario of [
-    "flat", "carrier down", "disabled", "blocked", "signed out", "free fallback", "missing height",
+    "flat", "carrier down", "carrier rates", "carrier filtered", "missing amount", "blank origin", "disabled", "blocked", "signed out", "free fallback", "missing height",
     ...(mode === "cart" ? ["mixed weight", "mixed dimension", "mixed pickup", "mixed defaults"] : []),
   ]) {
     test(`pickup locality stays private for ${mode} when ${scenario}`, async () => {
       const mixed = scenario.startsWith("mixed");
       const incomplete = scenario === "missing height" || scenario === "free fallback" || mixed;
-      const calculated = scenario === "carrier down" || incomplete;
+      const carrierResponds = ["carrier rates", "carrier filtered", "missing amount"].includes(scenario);
+      const calculated = scenario === "carrier down" || carrierResponds || scenario === "blank origin" || incomplete;
       const selected = incomplete ? { ...listing, packagedHeightCm: null } : listing;
       const seller = {
-        shipFromCity: "Originville", shipFromName: "PrivateDemoName",
+        shipFromCity: scenario === "blank origin" ? "   " : "Originville", shipFromName: "PrivateDemoName",
+        preferredCarriers: scenario === "carrier filtered" ? ["FedEx"] : [],
         shipFromLine1: "100 ExampleOrigin Street", shipFromState: "Texas",
         shipFromCountry: "US", shipFromPostal: "77777", city: "Publicville",
         allowLocalPickup: incomplete ? scenario === "mixed pickup" : scenario !== "disabled",
@@ -43,7 +45,7 @@ for (const mode of ["cart", "single"]) {
         { id: "i", priceCents: 24000, quantity: 1, listing: primary },
         ...(mixed ? [{ id: "j", priceCents: 24000, quantity: 1, listing: { ...listing, id: "second" } }] : []),
       ] });
-      let outage = false;
+      const parcels = [];
       const signed = [];
       const { POST } = loadWithStubs("src/app/api/shipping/quote/route.ts", {
         ...helpers,
@@ -59,7 +61,14 @@ for (const mode of ["cart", "single"]) {
           signRate: (fields) => { signed.push(fields); return { token: "signature", expiresAt: 1 }; },
           shippingRateSubjectHash: () => "subject",
         },
-        "@/lib/shippo": { shippoRequest: async () => { outage = true; throw new Error("carrier unavailable"); } },
+        "@/lib/shippo": { shippoRequest: async (_url, options) => {
+          parcels.push(JSON.parse(options.body));
+          if (!carrierResponds) throw new Error("carrier unavailable");
+          return { rates: [{
+            amount: scenario === "missing amount" ? null : "8.75", currency: "USD", provider: "UPS", servicelevel: { name: "Ground" },
+            object_id: "synthetic", messages: ["Originville"], address_from: seller,
+          }] };
+        } },
       });
       const response = await POST(new Request("https://example.invalid/api/shipping/quote", {
         method: "POST", headers: { "content-type": "application/json" },
@@ -76,14 +85,32 @@ for (const mode of ["cart", "single"]) {
         assert.equal(pickup.token, "signature");
         assert.ok(signed.some((rate) => rate.objectId === "pickup" && rate.buyerId === "buyer"));
       }
-      assert.equal(outage, scenario === "carrier down" || scenario === "mixed defaults",
-        "only request a carrier rate for a complete parcel");
+      const expectsParcel = carrierResponds || scenario === "carrier down" || scenario === "mixed defaults";
+      assert.equal(parcels.length, expectsParcel ? 1 : 0, "only request a rate for a complete parcel");
+      if (expectsParcel) {
+        assert.equal(parcels[0].address_from.city, "Originville");
+        assert.equal(parcels[0].address_to.street1, "Rate quote only");
+        assert.equal(parcels[0].parcels[0].weight, mixed ? 400 : 200);
+      }
+      if (scenario === "carrier rates") {
+        assert.deepEqual(data.rates.map(rate => rate.objectId), ["pickup", "quote-only:synthetic"]);
+        assert.equal(data.rates[1].amountCents, 875);
+        assert.equal(data.rates[1].token, "signature");
+        assert.equal(data.pickupOnly, undefined);
+      }
+      if (["carrier filtered", "blank origin", "missing amount"].includes(scenario)) {
+        assert.deepEqual(data.rates.map(rate => rate.objectId), ["pickup"]);
+        assert.equal(data.pickupOnly, true);
+        assert.deepEqual(signed.map(rate => rate.objectId), ["pickup"]);
+      }
       if (scenario === "free fallback") {
         assert.deepEqual(data.rates.map((rate) => rate.amountCents), [0]);
         assert.equal(signed[0]?.objectId, "quote-only:seller-flat");
       }
       if (["missing height", "mixed weight", "mixed dimension"].includes(scenario)) {
         assert.deepEqual(data.rates, []);
+        assert.match(data.error, /contact the maker/i);
+        assert.doesNotMatch(data.error, /your address/i);
         assert.equal(signed.length, 0);
       }
       if (scenario === "mixed pickup") assert.equal(data.pickupOnly, true);
