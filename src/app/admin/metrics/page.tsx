@@ -4,6 +4,7 @@ import { requireAdminPageAccess } from "@/lib/adminPageAccess";
 import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats";
 import { getStaffActiveCaseCountForRequest, supportDeadlinesForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
 import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
+import { readCaseBatches } from "@/lib/adminCaseBatches";
 import { readEmailBatches } from "@/lib/adminEmailBatches";
 import { readOpsSnapshot, type OpsSnapshot } from "@/lib/adminOpsSnapshot";
 import { readCatalogCoverage } from "@/lib/adminCatalogCoverage";
@@ -68,6 +69,52 @@ function FlaggedChecks({ issues }: { issues: Extract<OpsSnapshot, { state: "comp
         </div>
       ))}
     </dl>
+  );
+}
+
+function ScheduledCases({ report }: { report: Awaited<ReturnType<typeof readCaseBatches>> }) {
+  const totals = report?.totals;
+  return (
+    <div className="mt-3 rounded-2xl bg-white p-4 text-sm shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="font-semibold">Daily case follow-up</h3>
+        {report && <span className="text-xs text-neutral-600">{date.formatRange(report.start, report.latest)} UTC</span>}
+      </div>
+      {!report ? (
+        <p className="mt-1 text-amber-900">Case job counts unavailable. Check the job alerts.</p>
+      ) : (
+        <>
+          {report.completed !== 7 && (
+            <p className="mt-1 font-medium text-amber-900">
+              {report.completed} of 7 runs completed. {report.failed} failed, {report.unfinished} unfinished, {report.missing} missing.
+            </p>
+          )}
+          {totals && (
+            <dl className="mt-2 grid gap-x-6 sm:grid-cols-2">
+              {([
+                ["Automatically resolved", totals.resolved],
+                ["Escalated after a missed reply deadline", totals.responseDue],
+                ["Escalated after 30 days of inactivity", totals.inactive],
+              ] as const).map(([label, count]) => (
+                <div key={label} className="flex justify-between gap-3 border-t border-neutral-100 py-2">
+                  <dt>{label}</dt>
+                  <dd className="font-semibold tabular-nums">{number.format(count)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {report.limited > 0 && (
+            <p className="mt-1 text-amber-900">A daily processing limit was reached. Check for remaining cases.</p>
+          )}
+          <p className="mt-2 text-xs text-neutral-600">
+            Counts cover completed scheduled runs only. Escalations go to staff for review.
+          </p>
+        </>
+      )}
+      <Link href="/admin/cases?status=UNDER_REVIEW" prefetch={false} className="mt-2 inline-block font-medium underline underline-offset-4">
+        View cases currently under review
+      </Link>
+    </div>
   );
 }
 
@@ -780,7 +827,7 @@ export default async function AdminMetricsPage({ searchParams }: {
   if (!staff) return <AdminPinGate />;
   const showCoverage = (await searchParams).coverage === "1";
   const coverageReadAt = showCoverage ? new Date() : null;
-  const [stats, cohorts, orders, cases, support, quotes, operations, batches, coverage] = await Promise.all([
+  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, coverage] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
@@ -789,6 +836,7 @@ export default async function AdminMetricsPage({ searchParams }: {
     readQuoteWeek(),
     readOpsSnapshot(),
     readEmailBatches(),
+    readCaseBatches(),
     showCoverage ? readCatalogCoverage() : undefined,
   ]);
 
@@ -803,6 +851,7 @@ export default async function AdminMetricsPage({ searchParams }: {
           <QueueLink href="/admin/support" title="Open support requests" count={support?.active ?? null} overdue={support?.overdue} />
         </div>
         <Operations snapshot={operations} />
+        <ScheduledCases report={caseBatches} />
         <ScheduledEmail report={batches} />
       </section>
       <Snapshot stats={stats} />

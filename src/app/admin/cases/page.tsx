@@ -29,10 +29,13 @@ const REASON_LABELS: Record<string, string> = {
   OTHER: "Other",
 };
 
-// How long an unresolved case has been open, in whole days.
-function waitingLabel(createdAt: Date, nowMs: number) {
-  const days = Math.max(0, Math.floor((nowMs - createdAt.getTime()) / 86_400_000));
-  if (days === 0) return "Today";
+// A case can enter staff review long after its original opening.
+function caseAge(createdAt: Date, nowMs: number) {
+  const hours = Math.floor((nowMs - createdAt.getTime()) / 3_600_000);
+  if (hours < 0) return "Unknown";
+  if (hours === 0) return "Under 1 hour";
+  if (hours < 24) return hours === 1 ? "1 hour" : `${hours} hours`;
+  const days = Math.floor(hours / 24);
   return days === 1 ? "1 day" : `${days} days`;
 }
 
@@ -81,6 +84,10 @@ export default async function AdminCasesPage({
   const total = queue.totalCount;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const safePage = queue.safePage;
+  // The fixed authority orders unresolved rows newest first. A mixed or
+  // terminal queue also sorts by resolution date, so its last page differs.
+  const activeFilter = statusFilter && statusFilter !== "CLOSED" && statusFilter !== "RESOLVED";
+  const lastPage = Math.min(totalPages, 1000);
   const cases = queue.cases;
   const nowMs = Date.now();
 
@@ -131,15 +138,30 @@ export default async function AdminCasesPage({
         ))}
       </div>
 
+      {totalPages > lastPage && (
+        <p className="mb-3 text-sm text-amber-900">
+          This view is limited to the first 25,000 cases. {statusFilter ? "Older pages are unavailable." : "Choose a status to narrow the results."}
+        </p>
+      )}
+      {activeFilter && total > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="text-neutral-600">Age starts when the case opened, even if its status changed later.</span>
+          {safePage < lastPage && totalPages === lastPage && (
+            <Link href={pagerHref(lastPage)} prefetch={false} className="font-medium underline underline-offset-4">
+              Oldest cases
+            </Link>
+          )}
+        </div>
+      )}
       {total === 0 ? (
         <div className="card-section px-6 py-16 text-center text-neutral-500">
-          No cases{statusFilter ? ` with status ${statusFilter}` : ""}.
+          No cases{statusFilter ? ` with status ${caseStatusLabel(statusFilter)}` : ""}.
         </div>
       ) : (
         <>
           <div className="relative rounded-xl border border-neutral-200 bg-white overflow-x-auto">
             <table className="w-full text-sm">
-              <caption className="sr-only">Cases requiring admin review</caption>
+              <caption className="sr-only">Cases by status</caption>
               <thead className="border-b border-neutral-100 bg-neutral-50 text-left">
                 <tr>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Case</th>
@@ -149,7 +171,7 @@ export default async function AdminCasesPage({
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Reason</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Status</th>
                   <th scope="col" className="px-4 py-3 font-medium text-neutral-500 text-right">Msgs</th>
-                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Waiting</th>
+                  <th scope="col" className="px-4 py-3 font-medium text-neutral-500">Since opening</th>
                   <th scope="col" className="px-4 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -189,7 +211,7 @@ export default async function AdminCasesPage({
                         <>Opened <LocalDate date={c.createdAt} dateOnly /></>
                       ) : (
                         <span className={nowMs - c.createdAt.getTime() > 3 * 86_400_000 ? "font-medium text-red-700" : ""}>
-                          {waitingLabel(c.createdAt, nowMs)}
+                          {caseAge(c.createdAt, nowMs)}
                         </span>
                       )}
                     </td>
@@ -226,7 +248,7 @@ export default async function AdminCasesPage({
                   Previous
                 </span>
               )}
-              {safePage < totalPages ? (
+              {safePage < lastPage ? (
                 <Link
                   href={pagerHref(safePage + 1)}
                   className="btn btn-secondary btn-sm"

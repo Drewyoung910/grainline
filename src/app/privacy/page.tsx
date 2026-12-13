@@ -296,7 +296,9 @@ export default function PrivacyPage() {
             <li>
               <strong>Customer support.</strong> To respond to your inquiries, resolve disputes, and
               provide technical support. We count open support and privacy requests and
-              check how many are overdue to help staff prioritize follow-up.
+              check how many are overdue to help staff prioritize follow-up. We also count
+              cases automatically resolved or sent to staff for review after a missed
+              response deadline or an inactive discussion.
             </li>
             <li>
               <strong>Marketplace reporting.</strong> Our administrators can review totals

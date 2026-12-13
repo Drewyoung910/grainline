@@ -104,13 +104,14 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, stats, read, support, coverage, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, stats, read, support, coverage, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
     "@/components/AdminPinGate": { default: () => "PIN required" },
     "@/lib/quoteReliability": { readQuoteWeek: quotes },
     "@/lib/adminOpsSnapshot": { readOpsSnapshot: operations },
+    "@/lib/adminCaseBatches": { readCaseBatches: caseBatches },
     "@/lib/adminEmailBatches": { readEmailBatches: batches },
     "@/lib/adminCatalogCoverage": { readCatalogCoverage: coverage },
     "@/lib/adminPageAccess": { requireAdminPageAccess: async (role) => {
@@ -141,11 +142,32 @@ async function render({ access = true, stats, read, support, coverage, batches =
 
 test("PIN challenge is rendered before any reporting read", async () => {
   const { html, calls } = await render({ access: false, quotes: () => assert.fail("quote read before PIN"),
+    caseBatches: () => assert.fail("case summary read before PIN"),
     batches: () => assert.fail("scheduled email read before PIN"),
     operations: () => assert.fail("operations read before PIN"), search: { coverage: "1" },
     coverage: () => assert.fail("category counts read before PIN") });
   assert.deepEqual(calls, ["ADMIN"]);
   assert.equal(html, "PIN required");
+});
+
+test("daily follow-up separates current review work from automatic transitions and missing runs", async () => {
+  const read = async () => ({ state: "disabled" });
+  const show = async report => (await render({ read, caseBatches: async () => report })).html
+    .split("Daily case follow-up")[1].split("Scheduled email batches")[0];
+  const empty = { start: Date.UTC(2026, 11, 1), latest: Date.UTC(2026, 11, 7),
+    completed: 0, failed: 1, unfinished: 1, missing: 5, limited: 0, totals: null };
+  assert.match(await show(null), /Case job counts unavailable/);
+  const missing = await show(empty);
+  assert.match(missing, /0 of 7 runs completed/);
+  assert.doesNotMatch(missing, /Automatically resolved|Escalated after/);
+  const partial = await show({ ...empty, completed: 1, missing: 4, limited: 1,
+    totals: { resolved: 0, responseDue: 500, inactive: 4 } });
+  assert.match(partial, /1 failed, 1 unfinished, 4 missing/);
+  assert.match(partial, /Automatically resolved<[^>]+><[^>]+>0</);
+  assert.match(partial, /missed reply deadline<[^>]+><[^>]+>500</);
+  assert.match(partial, /30 days of inactivity<[^>]+><[^>]+>4</);
+  assert.match(partial, /processing limit was reached/);
+  assert.ok(partial.includes("/admin/cases?status=UNDER_REVIEW"));
 });
 
 test("category counts run only on explicit request and isolate failures from other admin work", async () => {

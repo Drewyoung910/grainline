@@ -854,6 +854,56 @@ try {
     FROM delivered_sample d WHERE d.k=o.id`);
   assert.ok((await report()).every(r => r.delivery_cases === null));
   console.log("Delivery week, buyer replay, dispute, late opening, repeated participants and deletion passed");
+  {
+    // Exercise the daily worker with all three transitions. The app login calls
+    // the real batch function. External notifications and schedule are isolated.
+    await owner.query(`
+      BEGIN;
+      SET LOCAL TIME ZONE 'UTC';
+      INSERT INTO public."Case" (id,"orderId","buyerId","sellerId",reason,description,status,
+        "sellerRespondBy","discussionStartedAt","escalateUnlocksAt","buyerMarkedResolved","createdAt","updatedAt")
+        SELECT 'aged_'||i,k,buyer,shop,'OTHER','Synthetic case for the daily job',
+          (CASE i WHEN 12 THEN 'PENDING_CLOSE' WHEN 15 THEN 'IN_DISCUSSION' ELSE 'OPEN' END)::public."CaseStatus",
+          now()-interval '38 days', CASE WHEN i IN (12,15) THEN now()-interval '39 days' END,
+          CASE WHEN i IN (12,15) THEN now()-interval '37 days' END, i=12, now()-interval '40 days',
+          now()-interval '31 days' FROM delivered_sample WHERE i BETWEEN 12 AND 15;
+      INSERT INTO public."CaseMessage" (id,"caseId","authorId","authorKind",body,"createdAt")
+        SELECT 'msg_'||i,'aged_'||i,buyer,'BUYER','Opening evidence for the daily job.',now()-interval '40 days'
+          FROM delivered_sample WHERE i BETWEEN 12 AND 15;
+      COMMIT;
+    `);
+    const runtimeDb = { "@/lib/db": { prisma: publicClient } };
+    const { readCaseBatches } = loadWithStubs("src/lib/adminCaseBatches.ts", runtimeDb);
+    const before = await readCaseBatches();
+    assert.equal(before.missing, 7);
+    const startedAt = new Date(before.latest + (8 * 60 + 10) * 60000);
+    const bucket = startedAt.toISOString().slice(0, 13);
+    const job = loadWithStubs("src/app/api/cron/case-auto-close/route.ts", {
+      "next/server": { NextResponse: Response },
+      "@/lib/cronAuth": { verifyCronRequest: () => true },
+      "@/lib/cronMonitor": { withSentryCronMonitor: (_, __, run) => run() },
+      "@/lib/caseCronTransitionAuthority": loadWithStubs("src/lib/caseCronTransitionAuthority.ts", runtimeDb),
+      "@/lib/concurrency": loadWithStubs("src/lib/concurrency.ts"),
+      "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { CASE_SYSTEM_ACTION: "case_system_action" } },
+      "@/lib/notifications": { createNotification: async () => {} },
+      "@/lib/caseEmail": { sendCaseUpdateEmail: async () => {} },
+      "@/lib/cronRun": {
+        beginCronRun: jobName => ({ acquired: true, jobName }),
+        completeCronRun: ({ jobName }, result) => publicClient.cronRun.create({ data: {
+          id: jobName + ":" + bucket, jobName, bucket, startedAt, completedAt: new Date(+startedAt + 1000),
+          status: "COMPLETED", result,
+        } }),
+        failCronRun: (_, error) => { throw error; },
+      },
+    });
+    const summary = await (await job.GET({})).json();
+    assert.equal(summary.closed, 1);
+    assert.deepEqual((await readCaseBatches()).totals, { resolved: 1, responseDue: 2, inactive: 1 });
+    const statuses = await owner.query(`SELECT status FROM public."Case"
+      WHERE "orderId" IN ('arrival_12','arrival_13','arrival_14','arrival_15') ORDER BY "orderId"`);
+    assert.deepEqual(statuses.rows.map(r => r.status), ["RESOLVED", "UNDER_REVIEW", "UNDER_REVIEW", "UNDER_REVIEW"]);
+    console.log("Daily case transitions and scheduled summary matched with the app login");
+  }
   await owner.query(`UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_admin'`);
   assert.deepEqual(await readShopCohorts("mx_admin"), { state: "unavailable" });
   // The on-demand public counts use the app login, even with cohorts disabled.

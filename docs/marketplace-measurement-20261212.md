@@ -25,6 +25,7 @@ Open `Admin → Metrics` as an active administrator with a current session PIN. 
 | Checkout reservations and paid shipping | Same disabled weekly read. Compare the mix of reservation states across two weeks and shipping cost bands across 12 weeks. | Each displayed cell requires ten distinct buyers and ten distinct shops. There are no totals. A dash can include zero. No checkout conversion rate or customer-level journeys. |
 | Delivery options | Disabled independently. Separate shipping, pickup only and no option. Show shipping sources and reasons for no option where disclosed. | One closed week for the entire marketplace. Requests include retries. No unique buyer, shop, payment or visit counts. |
 | Order preparation | Among eligible orders due in each of 12 full weeks, what share was marked shipped or ready for pickup by the processing deadline? | Keep the methods separate. A label can set the shipment timestamp. No carrier or pickup completion claims. |
+| [Daily case follow-up](#daily-case-follow-up) | How often did the scheduled job resolve a case or send it to staff for review? | Last seven scheduled hours at 08 UTC, one per day. Completed runs only. The filtered case queue shows current work. |
 | [Buyer cases](#buyer-cases-on-delivered-orders) | For each mature delivery week, what share of delivered shipments had a recorded buyer case? | Disabled weekly report. Excludes missing deliveries and pickup. Read alongside active cases. |
 | [Commission interest](#commission-room-interest) | What share of posted requests drew maker interest within 48 hours? | Disabled weekly report. Interest does not establish an agreement or a sale. |
 | [Category coverage](#category-coverage) | Compare public listings with visible open commission requests. | Load on demand. Listings may be sold out and requests may already have replies. |
@@ -210,6 +211,15 @@ The first weekly report should separate new shop starts, shops currently able to
 orders, and orders still awaiting resolution. Include a separate count of missing or late records.
 New-shop activation rates need a full observation period. Keep exact financial exceptions in the
 operational queue even when a small public or reporting slice would be suppressed.
+
+### Daily case follow-up
+
+Read the seven most recent daily 08 UTC job records after 09:01 UTC, allowing the hour for a late start and a minute for execution. The administrator page checks the current role and PIN first. One indexed read of `CronRun` selects only completion state and three numeric results. This uses existing operations access independently of the weekly case report. No case text, party details, job errors or case identifiers are returned.
+
+- `stalePendingClosed` counts automatic resolutions after more than seven days in pending close without updates. Only these count toward `closed`. Older job summaries added escalations to that field, so the dashboard ignores it.
+- `abandonedEscalated` counts open cases past the maker response deadline. `staleDiscussionEscalated` counts discussions without updates for more than 30 days. Both move to staff review. The link shows all cases currently under review, including cases that reached staff by other routes.
+- A processing limit of 500 for any one outcome merits checking the queue. Locked rows and active refund work can also delay processing. Missing, failed and unfinished runs have unknown outcomes. A failed attempt may have committed changes before a retry. These totals describe completed job summaries only. They cannot prove that all due cases were processed, emails arrived or any refunds settled.
+- Use **Oldest cases** within an active status to reach its last page. Age is elapsed time from original opening, even for a reopened case. Never infer time to first useful reply, age in staff review or the oldest case across all statuses from one queue page. The fixed query supports 1,000 pages of 25 rows. At larger volumes the page warns instead of offering unreachable links.
 
 ### Buyer cases on delivered orders
 
