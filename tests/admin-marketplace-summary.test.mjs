@@ -152,6 +152,33 @@ test("PIN challenge is rendered before any reporting read", async () => {
   assert.equal(html, "PIN required");
 });
 
+test("report navigation reaches exactly the rendered sections without loading categories", async t => {
+  const { read } = fixture(t);
+  for (const state of ["disabled", "unavailable", "available"]) {
+    for (const quote of ["disabled", "incomplete"]) {
+      const { html } = await render({
+        read: state === "available" ? read : async () => ({ state }),
+        stats: quote === "disabled" ? null : { measuredAt: "2026-12-13T03:04:00Z", members: 30, makers: 17 },
+        quotes: async () => ({ state: quote }),
+        coverage: () => assert.fail("opening the index must not load category counts"),
+      });
+      const menu = html.match(/<nav aria-label="Metric sections".*?<\/nav>/)?.[0];
+      assert.ok(menu);
+      const links = [...menu.matchAll(/href="#([^"]+)"/g)].map(m => m[1]);
+      assert.deepEqual(links, [...html.matchAll(/<h2 id="([^"]+)"/g)].map(m => m[1]));
+      assert.equal(new Set(links).size, links.length);
+      assert.equal(links.includes("quote-health"), quote !== "disabled");
+      assert.equal(links.includes("shops"), state !== "disabled");
+      assert.equal(links.includes("early-buyers"), state === "available");
+      assert.ok(links.includes("coverage-title"));
+      for (const id of links) {
+        assert.equal(html.split(`id="${id}"`).length, 2);
+        assert.match(html, new RegExp(`<h2 id="${id}"[^>]*data-scroll-anchor`));
+      }
+    }
+  }
+});
+
 test("checkout warnings show affected checks, last scheduled slot and gaps without implying a payment inventory", async () => {
   const show = async report => (await render({ read: async () => ({ state: "disabled" }), checks: async () => report })).html
     .split("Checkout safeguards")[1].split("Daily case follow-up")[0];

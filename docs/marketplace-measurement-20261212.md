@@ -14,7 +14,7 @@ The #839 base already rounds device coordinates, cleans sign-in return links and
 
 ### First admin report on the isolated review branch
 
-Open `Admin → Metrics` as an active administrator with a current session PIN. A visit to the report never requests a customer's permission, loads a reporting SDK or records a new event. The separate public page-count pilot stays off. A visitor with no saved permission sees no request for one, including on the Privacy page while the pilot is disabled. A saved permission can still be removed there.
+Open `Admin → Metrics` as an active administrator with a current session PIN. Use **Jump to a section** to reach any visible report. Category coverage stays on demand until you select **Check categories now**. A visit to the report never requests a customer's permission, loads a reporting SDK or records a new event. The separate public page-count pilot stays off. A visitor with no saved permission sees no request for one, including on the Privacy page while the pilot is disabled. A saved permission can still be removed there.
 
 | Read | What it supports | Important limits |
 |---|---|---|

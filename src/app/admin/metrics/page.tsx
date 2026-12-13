@@ -271,11 +271,18 @@ function Operations({ snapshot }: { snapshot: OpsSnapshot }) {
 }
 
 function Snapshot({ stats }: { stats: HomepageStats | null }) {
-  if (!stats) return <p role="status">Marketplace totals are temporarily unavailable.</p>;
-  const time = Date.parse(stats.measuredAt);
   return (
     <section aria-labelledby="snapshot">
-      <h2 id="snapshot" className="font-display text-2xl">Marketplace totals</h2>
+      <h2 id="snapshot" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Marketplace totals</h2>
+      {stats ? <HomepageCounts stats={stats} /> : <p role="status">Marketplace totals are temporarily unavailable.</p>}
+    </section>
+  );
+}
+
+function HomepageCounts({ stats }: { stats: HomepageStats }) {
+  const time = Date.parse(stats.measuredAt);
+  return (
+    <>
       <p className="mt-1 text-sm text-neutral-600">
         {Number.isFinite(time)
           ? <>Read <time dateTime={stats.measuredAt}>{date.format(time)} at {new Date(time).toISOString().slice(11, 16)} UTC</time>. </>
@@ -293,7 +300,7 @@ function Snapshot({ stats }: { stats: HomepageStats | null }) {
           </div>
         ))}
       </dl>
-    </section>
+    </>
   );
 }
 
@@ -374,7 +381,7 @@ function NewAccounts({ rows }: { rows: Week[] }) {
 
   return (
     <section aria-labelledby="new-accounts">
-      <h2 id="new-accounts" className="font-display text-2xl">New Grainline accounts</h2>
+      <h2 id="new-accounts" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">New Grainline accounts</h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         Weeks start Monday UTC. Grainline may create the account after signup. We exclude
         staff and deleted accounts. Test and suspended accounts can count.
@@ -406,8 +413,8 @@ function NewShops({ data }: { data: WeeklyData }) {
   if (data.state === "disabled") return null;
   return (
     <section aria-labelledby="shops">
-      <h2 id="shops" className="font-display text-2xl">New shops and first sales</h2>
-      {data.state === "unavailable" ? <p role="status">Account and shop trends are temporarily unavailable. Checkout, shipping, preparation and repeat payment counts are also unavailable.</p> : (
+      <h2 id="shops" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">New shops and first sales</h2>
+      {data.state === "unavailable" ? <p role="status">Account and shop trends are temporarily unavailable. Weekly reports for checkout, shipping, order preparation, buyer cases, commission interest and repeat payments are also unavailable.</p> : (
         <>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
             Starts count shop profiles still on file, including incomplete setups. Opening the Workshop
@@ -585,7 +592,7 @@ function DeliveryOptions({ week }: { week: QuoteWeek }) {
   const shipping = counts && counts.carrier + counts.seller + counts.fallback;
   return (
     <section aria-labelledby="quote-health">
-      <h2 id="quote-health" className="font-display text-2xl">Delivery options at checkout</h2>
+      <h2 id="quote-health" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Delivery options at checkout</h2>
       {week.state === "available" ? (
         <>
           <p className="mt-1 max-w-3xl text-sm text-neutral-600">
@@ -646,7 +653,7 @@ function DeliveryOptions({ week }: { week: QuoteWeek }) {
 function Checkout({ rows, quotesDisabled }: { rows: Week[]; quotesDisabled: boolean }) {
   return (
     <section aria-labelledby="checkout">
-      <h2 id="checkout" className="font-display text-2xl">Checkout and shipping</h2>
+      <h2 id="checkout" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Checkout and shipping</h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         Each count needs at least 10 distinct buyers and 10 distinct shops in that UTC week.
         A dash means the count is withheld, which can include zero. A cart can count once per shop.
@@ -689,7 +696,7 @@ function Deadlines({ rows }: { rows: Week[] }) {
   }
   return (
     <section aria-labelledby="deadlines">
-      <h2 id="deadlines" className="font-display text-2xl">Order preparation</h2>
+      <h2 id="deadlines" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Order preparation</h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         Orders marked shipped or ready for pickup by their deadline, grouped by week due (UTC).
         A label purchase can mark an order shipped before the carrier has it. A dash means withheld.
@@ -715,7 +722,7 @@ function Deadlines({ rows }: { rows: Week[] }) {
 function DeliveryCases({ rows }: { rows: Week[] }) {
   return (
     <section aria-labelledby="delivery-cases">
-      <h2 id="delivery-cases" className="font-display text-2xl">Buyer cases on delivered orders</h2>
+      <h2 id="delivery-cases" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Buyer cases on delivered orders</h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         What share of shipped orders marked delivered had a buyer open a case between payment and
         30 days after delivery? Each order counts once, even if the case was resolved or refunded.
@@ -741,7 +748,7 @@ function DeliveryCases({ rows }: { rows: Week[] }) {
 function CommissionInterest({ rows }: { rows: Week[] }) {
   return (
     <section aria-labelledby="commission-interest">
-      <h2 id="commission-interest" className="font-display text-2xl">Commission Room interest</h2>
+      <h2 id="commission-interest" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Commission Room interest</h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         How many requests drew interest from a maker in the first 48 hours?
         Each request counts once, even if several makers responded. Interest doesn’t guarantee a sale.
@@ -768,7 +775,7 @@ function EarlyBuyers({ rows }: { rows: Week[] }) {
     accounts_created !== null && early_buyers ? [{ week_start, accounts_created, ...early_buyers }] : []);
   return (
     <section aria-labelledby="early-buyers">
-      <h2 id="early-buyers" className="font-display text-2xl">Early repeat payments</h2>
+      <h2 id="early-buyers" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Early repeat payments</h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         Each row covers one week of account creation. Of those who paid in their first 30 days,
         how many paid again at least 24 hours and less than 30 days after the first payment?
@@ -809,7 +816,7 @@ function CategoryCoverage({ rows, readAt }: {
 }) {
   return (
     <section id="category-coverage" aria-labelledby="coverage-title" className="scroll-mt-24">
-      <h2 id="coverage-title" className="font-display text-2xl">Category coverage</h2>
+      <h2 id="coverage-title" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Category coverage</h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         Compare public listings with open Commission Room requests by category.
         These are signed-out counts. Items without a category are excluded.
@@ -870,6 +877,34 @@ function CategoryCoverage({ rows, readAt }: {
   );
 }
 
+function ReportIndex({ trends, quotes }: { trends: WeeklyData["state"]; quotes: QuoteWeek["state"] }) {
+  const sections = [
+    ["follow-up", "Follow up"],
+    ["snapshot", "Marketplace totals"],
+    ["coverage-title", "Category coverage"],
+  ];
+  if (trends === "available") sections.push(["new-accounts", "New accounts"]);
+  if (trends !== "disabled") sections.push(["shops", "Shops and first sales"]);
+  if (quotes !== "disabled") sections.push(["quote-health", "Delivery options"]);
+  if (trends === "available") sections.push(
+    ["checkout", "Checkout and shipping"],
+    ["deadlines", "Order preparation"],
+    ["delivery-cases", "Buyer cases"],
+    ["commission-interest", "Commission interest"],
+    ["early-buyers", "Repeat payments"],
+  );
+  return (
+    <details className="mt-1 text-sm">
+      <summary className="w-fit cursor-pointer py-3 font-medium">Jump to a section</summary>
+      <nav aria-label="Metric sections" className="grid gap-x-4 border-t border-neutral-200 sm:grid-cols-2 lg:grid-cols-3">
+        {sections.map(([id, label]) => (
+          <a key={id} href={`#${id}`} className="py-3 underline underline-offset-4">{label}</a>
+        ))}
+      </nav>
+    </details>
+  );
+}
+
 export default async function AdminMetricsPage({ searchParams }: {
   searchParams: Promise<{ coverage?: string | string[] }>;
 }) {
@@ -893,9 +928,12 @@ export default async function AdminMetricsPage({ searchParams }: {
 
   return (
     <div className="space-y-8">
-      <h1 className="font-display text-3xl">Marketplace metrics</h1>
+      <div>
+        <h1 className="font-display text-3xl">Marketplace metrics</h1>
+        <ReportIndex trends={cohorts.state} quotes={quotes.state} />
+      </div>
       <section aria-labelledby="follow-up">
-        <h2 id="follow-up" className="font-display text-2xl">Follow up</h2>
+        <h2 id="follow-up" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Follow up</h2>
         <div className="mt-3 grid gap-3 lg:grid-cols-3">
           <QueueLink href="/admin/flagged" title="Orders needing review" count={orders?.totalCount ?? null} />
           <QueueLink href="/admin/cases" title="Active cases" count={cases} />
