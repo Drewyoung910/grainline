@@ -84,20 +84,23 @@ describe("checkout success session parsing", () => {
       sessionIds,
       buyerId: "buyer",
       checkoutGroupId: "group",
-      retrieveMetadata: async (id) => {
+      retrieveSession: async (id) => {
         active += 1;
         peak = Math.max(peak, active);
         await new Promise((resolve) => setImmediate(resolve));
         active -= 1;
         if (id === "cs_6") throw new Error("controlled provider failure");
         return {
-          buyerId: id === "cs_7" ? "other" : "buyer",
-          checkoutGroupId: "group",
+          id: id === "cs_5" ? "cs_different" : id,
+          payment_status: id === "cs_4" ? "unpaid" : "paid",
+          metadata: { buyerId: id === "cs_7" ? "other" : "buyer", checkoutGroupId: "group" },
         };
       },
     });
 
     assert.ok(peak <= CHECKOUT_SUCCESS_STRIPE_CONCURRENCY);
+    assert.equal(checked.find(({ id }) => id === "cs_4")?.status, "unknown");
+    assert.equal(checked.find(({ id }) => id === "cs_5")?.status, "unknown");
     assert.equal(checked.find(({ id }) => id === "cs_6")?.status, "unknown");
     assert.equal(checked.find(({ id }) => id === "cs_7")?.status, "foreign");
     assert.equal(checked.find(({ id }) => id === "cs_0")?.status, "same");

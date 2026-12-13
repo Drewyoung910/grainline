@@ -145,6 +145,10 @@ orders, and orders still awaiting resolution. Include a separate count of missin
 New-shop activation rates need a full observation period. Keep exact financial exceptions in the
 operational queue even when a small public or reporting slice would be suppressed.
 
+### How to interpret checkout retries
+
+Never infer a sale, a failed payment or abandonment from a receipt visit, a missing browser lock, a return to the cart or a count of lookups. A single payment can produce several checks across tabs. A completed checkout may still be awaiting payment. Count qualifying recorded orders once using the existing order criteria. Track unmatched provider payments separately in restricted reconciliation. A receipt lookup error is an availability problem and says nothing about whether money moved. The [December 13 checkout tests](analytics-review-20261212.md#december-13-receipt-and-session-recovery) use no new tracking events.
+
 ## Finance reporting hold
 
 The [refund ordering proof](analytics-review-20261212.md#refund-event-ordering) found a fulfillment error while checking revenue sources. Keep settled refunds, net revenue and margin out of the general report until reconciled. The existing paid-order measures include later refunds and describe activity only.

@@ -65,7 +65,9 @@ function creationFixture(kind, response, ports = {}) {
     listingId: "fixture-piece", quantity: 1, giftNote: "", giftWrapping: false, selectedVariantOptionIds: [],
     creatingSessionRef: { current: false }, createSessionRequestRef: { current: 0 },
     rollbackSessionPromiseRef: { current: null }, rollbackNotice: null,
+    resumingSession: false, resumeFailed: false, resumeOnlyRef: { current: false },
     mountedRef: { current: true }, isOpenRef: { current: true }, sessionIdRef: { current: null },
+    sharedSessionRef: { current: null }, historySessionRef: { current: null },
     setCreatingSession: record("creating"), setError: record("error"), setClientSecret: record("secret"),
     setSessionId: record("session"), setStep: record("step"),
     fetch: async (...args) => { calls.push(["fetch", ...args]); return response(); },
@@ -294,6 +296,17 @@ test("unmounting Buy Now during creation cancels the late session without writin
   assert.equal(f.scope.creatingSessionRef.current, false);
 });
 
+test("a late reused result cannot expire another tab's session on Buy Now unmount", async () => {
+  const pending = deferred();
+  const f = creationFixture("single", () => pending.promise);
+  const first = f.proceed();
+  f.scope.mountedRef.current = false;
+  const before = f.calls.length;
+  pending.resolve({ ok: true, json: async () => ({ ...await readySession().json(), reused: true }) });
+  await first;
+  assert.deepEqual(f.calls.slice(before), []);
+});
+
 test("browser history invalidates cart creation before it shows the previous step", () => {
   const file = "src/app/cart/page.tsx";
   const tree = ts.createSourceFile(file, readFileSync(source(file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -479,13 +492,15 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
   const requests = [];
   const errors = [];
   const scope = {
-    isOpen: true, isSignedIn: true, creatingSession: false, rollingBackSession: false, rollbackNotice: null,
-    clientSecret: null, processingSessionId: null,
+    isOpen: true, isSignedIn: true, waitingForReturn: false, creatingSession: false, rollingBackSession: false, rollbackNotice: null,
+    clientSecret: null,
     listingId: "fixture-piece", router: {}, resumeSessionRequestRef: { current: 0 },
     mountedRef: { current: true }, isOpenRef: { current: true }, sessionIdRef: { current: null },
+    sharedSessionRef: { current: null }, historySessionRef: { current: null },
     rollbackSessionPromiseRef: { current: null }, resumeOnlyRef: { current: false },
     setError: (error) => errors.push(error), setClientSecret() {}, setSessionId() {}, setResumedEarlierSession() {},
-    setProcessingSessionId() {}, setStep() {}, setResumingSession() {},
+    setRollbackNotice() {}, setResumeFailed() {}, setStep() {}, setResumingSession() {},
+    sessionIdFromClientSecret: (secret) => secret.split("_secret_")[0],
     fetch: (url, options) => { requests.push({ url, ...options }); return response(); },
     ...overrides,
   };
@@ -546,7 +561,7 @@ test("Buy Now tracks and coalesces established-session rollback until it settles
 });
 
 test("a current payable or processing session does not trigger another resume lookup", () => {
-  for (const overrides of [{ clientSecret: "cs_fixture_secret_fixture" }, { processingSessionId: "cs_processing" }]) {
+  for (const overrides of [{ clientSecret: "cs_fixture_secret_fixture" }, { rollbackNotice: { id: "cs_processing", outcome: "processing" } }]) {
     const f = resumeFixture(overrides);
     f.cleanup?.();
     assert.equal(f.requests.length, 0);
@@ -562,7 +577,7 @@ test("Buy Now still resumes an earlier checkout when no creation or payment is a
 
 test("a confirmed resumed payment clears the earlier failure, while an absent session does not claim recovery", async () => {
   for (const data of [{ clientSecret: "cs_fixture_secret_fixture", sessionId: "cs_fixture" }, { processingSessionId: "cs_processing" }, {}]) {
-    const f = resumeFixture({}, async () => ({ ok: true, json: async () => data }));
+    const f = resumeFixture({}, async () => ({ ok: true, json: async () => ({ clientSecret: null, sessionId: null, completedSessionId: null, processingSessionId: null, ...data }) }));
     await flush();
     assert.deepEqual(f.errors, Object.keys(data).length ? [null] : []);
     f.cleanup();

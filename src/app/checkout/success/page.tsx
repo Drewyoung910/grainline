@@ -7,7 +7,7 @@ import LocalDate from "@/components/LocalDate";
 import CartCountRefresh from "./CartCountRefresh";
 import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
-import { checkCheckoutSessionGroup, checkoutReceiptSessionGroups, checkoutSuccessParams, checkoutSuccessSessionIds } from "@/lib/checkoutSuccessState";
+import { checkCheckoutSessionGroup, checkoutReceiptSessionGroups, checkoutSuccessParams, checkoutSuccessSessionIds, isCheckoutSessionId } from "@/lib/checkoutSuccessState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents as calculateOrderTotalCents } from "@/lib/orderTotals";
@@ -123,7 +123,7 @@ export default async function CheckoutSuccessPage({
   searchParams: Promise<{ session_id?: string | string[]; session_ids?: string | string[] }>;
 }) {
   const { sessionId, sessionIds: rawSessionIds } = checkoutSuccessParams(await searchParams);
-  if (!sessionId) redirect("/cart");
+  if (!isCheckoutSessionId(sessionId)) redirect("/cart");
   const { sessionIds: requestedSessionIds, truncatedCount } = checkoutSuccessSessionIds({
     sessionId,
     sessionIds: rawSessionIds,
@@ -141,12 +141,17 @@ export default async function CheckoutSuccessPage({
   try {
     s = await stripe.checkout.sessions.retrieve(sessionId);
   } catch {
-    redirect("/cart");
+    // A provider timeout is not evidence that the buyer should pay again.
+    // Don't expose a receipt or poll unverified session IDs.
+    return <PaymentUnconfirmed processing={false} />;
   }
 
-  if (s.payment_status !== "paid") redirect("/cart");
   const sessionMetadata = (s.metadata ?? {}) as Record<string, string | undefined>;
-  if (!sessionMetadata.buyerId || sessionMetadata.buyerId !== me.id) redirect("/cart");
+  if (s.id !== sessionId || !sessionMetadata.buyerId || sessionMetadata.buyerId !== me.id) redirect("/cart");
+  if (s.payment_status !== "paid") {
+    if (s.status === "complete") return <PaymentUnconfirmed processing />;
+    redirect("/cart");
+  }
 
   // The other session IDs come from the address, so keep only the ones
   // Stripe says belong to this same checkout: one buyer, one checkout group.
@@ -154,8 +159,8 @@ export default async function CheckoutSuccessPage({
   // one "N orders paid" total.
   const primaryGroupId = sessionMetadata.checkoutGroupId ?? null;
   // Three outcomes per extra session: confirmed same checkout (its order
-  // counts in this receipt), confirmed elsewhere (dropped), or unknown
-  // because Stripe couldn't be asked. Unknown sessions never add an order to
+  // counts in this receipt), confirmed elsewhere (dropped), or unconfirmed
+  // because payment or lookup is pending. Unknown sessions never add an order to
   // the paid total (the receipt read only knows the buyer, not the group);
   // they show as still confirming, and the page keeps checking.
   const groupCheckAllowed = others.length === 0 || (
@@ -169,10 +174,7 @@ export default async function CheckoutSuccessPage({
         sessionIds: others,
         buyerId: me.id,
         checkoutGroupId: primaryGroupId,
-        retrieveMetadata: async (id) => {
-          const other = await stripe.checkout.sessions.retrieve(id);
-          return (other.metadata ?? {}) as Record<string, string | undefined>;
-        },
+        retrieveSession: (id) => stripe.checkout.sessions.retrieve(id),
       })
     : groupCheckAllowed
       ? []
@@ -210,7 +212,7 @@ export default async function CheckoutSuccessPage({
       const hasMixedCurrencies = currencies.length > 1;
 
       return (
-        <main className="mx-auto max-w-3xl p-8 space-y-6">
+        <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
           <CartCountRefresh />
           <header className="space-y-1">
             <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
@@ -223,8 +225,8 @@ export default async function CheckoutSuccessPage({
             <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
               {/* Keeps looking while the rest are recorded. */}
               <ProcessingRefresh />
-              {pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being processed and will appear here shortly.</p>}
-              {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet. We’re checking again; only confirmed receipts are included in the total above.</p>}
+              {pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being recorded. Please don’t pay again.</p>}
+              {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet. We’ll check again. The total includes only confirmed receipts.</p>}
               <Link href="/dashboard/orders" className="underline underline-offset-4">See your orders</Link>
             </div>
           )}
@@ -268,28 +270,28 @@ export default async function CheckoutSuccessPage({
             </div>
           </section>
 
-          <div className="flex gap-3">
-            <Link href="/dashboard/orders" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">View my orders</Link>
-            <Link href="/browse" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">Keep shopping</Link>
+          <div className="flex flex-wrap gap-3">
+            <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+            <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
           </div>
         </main>
       );
     }
 
-    return <PaymentProcessing orderCount={sessionIds.length + unconfirmedCount + truncatedCount} />;
+    return <PaymentProcessing />;
   }
 
   const order = requestedOrders[0] ?? null;
 
   if (!order) {
-    return <PaymentProcessing orderCount={1} />;
+    return <PaymentProcessing />;
   }
 
   const currency = order.currency || DEFAULT_CURRENCY;
   const totalChargedCents = calculateOrderTotalCents(order);
 
   return (
-    <main className="mx-auto max-w-3xl p-8 space-y-6">
+    <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
       <CartCountRefresh />
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
@@ -311,42 +313,49 @@ export default async function CheckoutSuccessPage({
         <ReceiptLines order={order} includeTotal />
       </section>
 
-      <div className="flex gap-3">
-        <Link href="/dashboard/orders" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">View my orders</Link>
-        <Link href="/browse" className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50">Keep shopping</Link>
+      <div className="flex flex-wrap gap-3">
+        <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+        <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
       </div>
     </main>
   );
 }
 
-// Shown when payment went through but the order is not recorded yet.
-function PaymentProcessing({ orderCount }: { orderCount: number }) {
+function PaymentUnconfirmed({ processing }: { processing: boolean }) {
   return (
-    <main className="mx-auto max-w-3xl p-8 space-y-6">
+    <main className="mx-auto max-w-3xl space-y-6 p-4 pb-10 sm:p-8">
+      {processing && <ProcessingRefresh recountCart={false} />}
+      <h1 className="font-display text-2xl font-semibold">
+        {processing ? "Waiting for payment confirmation" : "We couldn’t check your payment"}
+      </h1>
+      <p className="text-neutral-700">
+        {processing ? "We’ll check again for about a minute." : "Refresh this page to check again."}{" "}
+        Check your orders before paying again. If you see a charge but no order, contact support.
+      </p>
+      <div className="flex flex-wrap gap-3">
+        <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+        <Link href="/support" className="btn btn-secondary">Contact support</Link>
+      </div>
+    </main>
+  );
+}
+
+// Only the primary payment is guaranteed here. Extra links may be unverified.
+function PaymentProcessing() {
+  return (
+    <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
       <ProcessingRefresh />
       <header className="space-y-1">
-        <h1 className="font-display text-2xl font-semibold">
-          Payment successful!
-        </h1>
+        <h1 className="font-display text-2xl font-semibold">Payment successful!</h1>
         <p className="text-neutral-600 text-sm">
-          {orderCount > 1
-            ? `Your ${orderCount} orders are being processed. This page will show them once they're recorded.`
-            : "Your order is being processed. This page will show it once it's recorded."}
+          We’re waiting for your order to appear. We’ll check for about a minute.
+          Please don’t pay again. If the order is still missing, contact support.
         </p>
       </header>
-      <div className="flex gap-3">
-        <Link
-          href="/dashboard/orders"
-          className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
-        >
-          View my orders
-        </Link>
-        <Link
-          href="/browse"
-          className="inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-neutral-50"
-        >
-          Keep shopping
-        </Link>
+      <div className="flex flex-wrap gap-3">
+        <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+        <Link href="/support" className="btn btn-secondary">Contact support</Link>
+        <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
       </div>
     </main>
   );

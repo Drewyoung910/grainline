@@ -135,6 +135,18 @@ Recheck with signed-in buyers and makers on desktop and phone, with at least
 51 conversations and an empty filtered first page, before closing the live issue.
 See the [review record](analytics-review-20261212.md).
 
+## December 13 checkout recovery acceptance
+
+Before releasing the [receipt and Buy Now changes](analytics-review-20261212.md#december-13-receipt-and-session-recovery),
+verify two real browser tabs with the same test buyer. Test closing the original
+tab and the resumed tab separately, opening the listing again after a full
+reload, returning through browser history, completing a payment while the
+other tab is suspended and losing a provider response. Confirm one paid order,
+one inventory change and the same buyer receipt. Verify delayed settlement,
+actual browser restoration on iOS, expired stock and a second sign-in. An
+empty session lookup alone cannot establish whether an old payment settled.
+Do not treat this work as durable cross-device deduplication.
+
 ## December 12 refund and checkout acceptance
 
 On the isolated #839 review, all 14 new behavior cases failed against the

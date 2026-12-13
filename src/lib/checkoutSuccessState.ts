@@ -5,6 +5,10 @@ import { mapWithConcurrency } from "./concurrency.ts";
 export const CHECKOUT_SUCCESS_SESSION_LIMIT = 20;
 export const CHECKOUT_SUCCESS_STRIPE_CONCURRENCY = 3;
 
+export function isCheckoutSessionId(value: unknown): value is string {
+  return typeof value === "string" && /^cs_[A-Za-z0-9_]{1,252}$/.test(value);
+}
+
 export function checkoutSuccessSessionIds(input: {
   sessionId?: string | null;
   sessionIds?: string | null;
@@ -18,10 +22,16 @@ export function checkoutSuccessSessionIds(input: {
     .map((id) => id.trim())
     // Stripe session ids are cs_ plus letters, digits and underscores. Anything
     // else (a NUL, for one) would reach the receipt query and fail as a 500.
-    .filter((id) => /^cs_[A-Za-z0-9_]{1,252}$/.test(id));
+    .filter(isCheckoutSessionId);
   const uniqueIds = [...new Set(orderedIds)];
+  const sessionIds = uniqueIds.slice(0, limit);
+  // The page always retrieves the primary. Reserve its place in the budget
+  // even when a long list would otherwise push it past the last slot.
+  if (limit > 0 && isCheckoutSessionId(input.sessionId) && !sessionIds.includes(input.sessionId)) {
+    sessionIds[limit - 1] = input.sessionId;
+  }
   return {
-    sessionIds: uniqueIds.slice(0, limit),
+    sessionIds,
     truncatedCount: Math.max(0, uniqueIds.length - limit),
   };
 }
@@ -45,20 +55,23 @@ export async function checkCheckoutSessionGroup(input: {
   sessionIds: readonly string[];
   buyerId: string;
   checkoutGroupId: string;
-  retrieveMetadata: (sessionId: string) => Promise<Record<string, string | undefined>>;
+  retrieveSession: (sessionId: string) => Promise<{
+    id: string;
+    payment_status: string;
+    metadata: Record<string, string | undefined> | null;
+  }>;
 }): Promise<CheckoutSessionGroupCheck[]> {
   const results = await mapWithConcurrency(
     input.sessionIds,
     CHECKOUT_SUCCESS_STRIPE_CONCURRENCY,
     async (id) => {
-      const metadata = await input.retrieveMetadata(id);
-      return {
-        id,
-        status: metadata.buyerId === input.buyerId
-          && metadata.checkoutGroupId === input.checkoutGroupId
-          ? "same"
-          : "foreign",
-      } as const;
+      const session = await input.retrieveSession(id);
+      if (session.id !== id) return { id, status: "unknown" } as const;
+      if (session.metadata?.buyerId !== input.buyerId ||
+          session.metadata?.checkoutGroupId !== input.checkoutGroupId) {
+        return { id, status: "foreign" } as const;
+      }
+      return { id, status: session.payment_status === "paid" ? "same" : "unknown" } as const;
     },
   );
 
@@ -69,7 +82,7 @@ export async function checkCheckoutSessionGroup(input: {
 
 // Splits the extra sessions from a success link. Only sessions Stripe
 // confirmed as this buyer's same checkout are read into the paid receipt;
-// unknown ones (Stripe couldn't be asked) are shown as still confirming and
+// unverified payments and lookup failures are shown as still confirming and
 // never add an order to the total; confirmed-foreign ones are dropped.
 export function checkoutReceiptSessionGroups(primarySessionId: string, checked: CheckoutSessionGroupCheck[]) {
   return {

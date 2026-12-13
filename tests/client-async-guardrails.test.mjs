@@ -132,7 +132,7 @@ describe("client async guardrails", () => {
     assert.match(modal, /resetCheckoutState\(\{ rollback: true \}\)/);
     assert.match(modal, /keepalive: true/);
     assert.match(modal, /if \(mountedRef\.current\) await rollbackEstablishedSession\(nextSessionId\)/);
-    assert.match(modal, /else await rollbackCheckoutSessions\(\[nextSessionId\]\)/);
+    assert.match(modal, /else if \(!data\.reused\) await rollbackCheckoutSessions\(\[nextSessionId\]\)/);
     assert.match(modal, /requestId !== createSessionRequestRef\.current/);
     assert.match(modal, /completedRef\.current = true/);
     assert.match(modal, /if \(!completedRef\.current && currentSessionId\)/);
@@ -144,7 +144,8 @@ describe("client async guardrails", () => {
     assert.match(modal, /onSelect=\{handleRateSelected\}/);
     assert.match(modal, /onChange=\{handleGiftNoteChange\}/);
     assert.match(modal, /window\.addEventListener\("pagehide", rollbackOpenCheckoutSession\)/);
-    assert.match(modal, /return \(\) =>\s*window\.removeEventListener\("pagehide", rollbackOpenCheckoutSession\)/);
+    assert.match(modal, /window\.removeEventListener\("pagehide", rollbackOpenCheckoutSession\)/);
+    assert.match(modal, /window\.removeEventListener\("pageshow", recheckOnReturn\)/);
   });
 
   it("keeps cart checkout resume-compatible without persisting Stripe secrets", () => {

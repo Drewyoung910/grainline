@@ -8,20 +8,19 @@ import { notifyCartUpdated } from "@/lib/cartEvents";
 // and removes the bought cart lines in one step, usually within seconds.
 const RECHECK_AFTER_SECONDS = [2, 4, 8, 15, 30, 60];
 
-// Shown while the paid order hasn't been recorded yet. Re-render the page on
-// a backoff so the receipt replaces this message once the order exists, and
-// recount the header cart each time.
-export default function ProcessingRefresh() {
+// Recheck the buyer’s session on a bounded schedule. Refresh cart
+// counts only once payment is verified.
+export default function ProcessingRefresh({ recountCart = true }: { recountCart?: boolean }) {
   const router = useRouter();
   useEffect(() => {
-    notifyCartUpdated();
+    if (recountCart) notifyCartUpdated();
     const timers = RECHECK_AFTER_SECONDS.map((seconds) =>
       window.setTimeout(() => {
-        notifyCartUpdated();
+        if (recountCart) notifyCartUpdated();
         router.refresh();
       }, seconds * 1000),
     );
     return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, [router]);
+  }, [router, recountCart]);
   return null;
 }

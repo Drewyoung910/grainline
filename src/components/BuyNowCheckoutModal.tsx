@@ -121,15 +121,15 @@ export default function BuyNowCheckoutModal({
   const [giftNote, setGiftNote] = useState("");
   const [giftWrapping, setGiftWrapping] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
-  const [resumingSession, setResumingSession] = useState(false);
+  const [resumingSession, setResumingSession] = useState(true);
+  const [resumeFailed, setResumeFailed] = useState(false);
+  const [resumeAttempt, setResumeAttempt] = useState(0);
+  const [waitingForReturn, setWaitingForReturn] = useState(false);
   const [rollbackNotice, setRollbackNotice] = useState<{
     id: string;
     outcome: Exclude<RollbackOutcome, "restored">;
   } | null>(null);
   const [rollingBackSession, setRollingBackSession] = useState(false);
-  const [processingSessionId, setProcessingSessionId] = useState<string | null>(
-    null,
-  );
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
@@ -145,6 +145,10 @@ export default function BuyNowCheckoutModal({
   const resumeOnlyRef = useRef(resumeOnly);
   const mountedRef = useRef(true);
   const sessionIdRef = useRef<string | null>(null);
+  // A resumed payment can still be active in its original tab. Only an
+  // explicit close or Back in this dialog should cancel the shared session.
+  const sharedSessionRef = useRef<string | null>(null);
+  const historySessionRef = useRef<string | null>(null);
   const rollbackSessionPromiseRef = useRef<Promise<RollbackOutcome> | null>(null);
 
   // The parent passes an inline state setter. Keep the latest callback without
@@ -211,7 +215,6 @@ export default function BuyNowCheckoutModal({
       setClientSecret(null);
       setSessionId(null);
       setResumedEarlierSession(false);
-      setProcessingSessionId(null);
       setSelectedRate(null);
       // Closing may invalidate a request, but it can still create a Session.
       // Do not allow another creation until that request has settled/rolled back.
@@ -266,7 +269,11 @@ export default function BuyNowCheckoutModal({
   // failures even when the address did not change.
   useEffect(() => {
     if (!isOpen) {
+      historySessionRef.current = null;
+      setWaitingForReturn(false);
       resetCheckoutState({ rollback: true });
+      setResumeFailed(false);
+      setResumingSession(true);
       // A later opening may have a different price or no wrapping offer.
       setGiftWrapping(false);
     } else {
@@ -291,18 +298,19 @@ export default function BuyNowCheckoutModal({
     if (
       !isOpen ||
       !isSignedIn ||
+      waitingForReturn ||
       creatingSession ||
       rollingBackSession ||
       rollbackNotice ||
       rollbackSessionPromiseRef.current ||
-      clientSecret ||
-      processingSessionId
+      clientSecret
     ) return;
 
     const requestId = resumeSessionRequestRef.current + 1;
     resumeSessionRequestRef.current = requestId;
     const controller = new AbortController();
     setResumingSession(true);
+    setResumeFailed(false);
 
     void fetch(
       `/api/cart/checkout/single/resume?listingId=${encodeURIComponent(listingId)}`,
@@ -312,48 +320,51 @@ export default function BuyNowCheckoutModal({
       },
     )
       .then(async (response) => {
-        const data = await response.json();
-        if (!response.ok)
-          throw new Error(data?.error || "Could not resume checkout.");
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data)
+          throw new Error(typeof data?.error === "string" ? data.error : "We couldn’t check your previous checkout.");
         if (
+          controller.signal.aborted ||
           !mountedRef.current ||
           !isOpenRef.current ||
           requestId !== resumeSessionRequestRef.current
         )
           return;
 
-        if (
-          typeof data.completedSessionId === "string" &&
-          data.completedSessionId
-        ) {
+        // Only the explicit empty response means there is no held checkout.
+        // Missing, mixed or partial state must not offer a new payment.
+        const validId = (id: unknown) => typeof id === "string" && /^cs_[A-Za-z0-9_]{1,252}$/.test(id);
+        const noForm = data.sessionId === null && data.clientSecret === null;
+        const restoredId = historySessionRef.current;
+        if (restoredId && ![data.sessionId, data.completedSessionId, data.processingSessionId].includes(restoredId)) {
+          throw new Error("Your earlier checkout may have changed in another tab.");
+        }
+        if (noForm && validId(data.completedSessionId) && data.processingSessionId === null) {
           completedRef.current = true;
           onCloseRef.current();
-          router.replace(
-            `/checkout/success?session_id=${data.completedSessionId}`,
-          );
+          router.replace(`/checkout/success?session_id=${encodeURIComponent(data.completedSessionId)}`);
           return;
         }
 
-        if (
-          typeof data.processingSessionId === "string" &&
-          data.processingSessionId
-        ) {
+        if (noForm && validId(data.processingSessionId) && data.completedSessionId === null) {
           setError(null);
-          sessionIdRef.current = null;
-          setClientSecret(null);
-          setSessionId(null);
-          setProcessingSessionId(data.processingSessionId);
+          // Keep the exact pending payment even if the webhook clears the
+          // lookup lock before this dialog is reopened.
+          setRollbackNotice({ id: data.processingSessionId, outcome: "processing" });
           setStep("payment");
           return;
         }
 
-        if (
-          typeof data.clientSecret === "string" &&
-          data.clientSecret &&
-          typeof data.sessionId === "string" &&
-          data.sessionId
-        ) {
+        if (data.completedSessionId !== null || data.processingSessionId !== null)
+          throw new Error("We couldn’t verify your previous checkout.");
+        if (!noForm) {
+          if (!validId(data.sessionId) || typeof data.clientSecret !== "string" ||
+              sessionIdFromClientSecret(data.clientSecret) !== data.sessionId ||
+              data.clientSecret.endsWith("_secret_"))
+            throw new Error("We couldn’t verify your previous checkout.");
           setError(null);
+          historySessionRef.current = null;
+          sharedSessionRef.current = data.sessionId;
           sessionIdRef.current = data.sessionId;
           setClientSecret(data.clientSecret);
           setSessionId(data.sessionId);
@@ -377,6 +388,7 @@ export default function BuyNowCheckoutModal({
           requestId !== resumeSessionRequestRef.current
         )
           return;
+        setResumeFailed(true);
         setError(
           resumeError instanceof Error
             ? resumeError.message
@@ -403,7 +415,8 @@ export default function BuyNowCheckoutModal({
     rollingBackSession,
     rollbackNotice,
     clientSecret,
-    processingSessionId,
+    resumeAttempt,
+    waitingForReturn,
   ]);
 
   useEffect(() => {
@@ -415,7 +428,7 @@ export default function BuyNowCheckoutModal({
       mountedRef.current = false;
       createSessionRequestRef.current += 1;
       const currentSessionId = sessionIdRef.current;
-      if (!completedRef.current && currentSessionId) {
+      if (!completedRef.current && currentSessionId && sharedSessionRef.current !== currentSessionId) {
         void rollbackCheckoutSessions([currentSessionId]);
       }
       sessionIdRef.current = null;
@@ -426,19 +439,40 @@ export default function BuyNowCheckoutModal({
     function rollbackOpenCheckoutSession() {
       const currentSessionId = sessionIdRef.current;
       if (!completedRef.current && currentSessionId) {
-        void rollbackCheckoutSessions([currentSessionId]);
+        // History can revive this page after another tab pays. Retire
+        // the old form immediately and recheck shared payments on return.
+        const shared = sharedSessionRef.current === currentSessionId;
+        historySessionRef.current = shared ? currentSessionId : null;
+        resetCheckoutState({ rollback: !shared });
+        if (shared) {
+          setWaitingForReturn(true);
+          setResumingSession(true);
+        }
       }
     }
 
+    function recheckOnReturn() {
+      if (historySessionRef.current && isOpenRef.current) {
+        // pagehide and pageshow state updates can arrive in one batch.
+        setWaitingForReturn(false);
+        setResumeAttempt((previous) => previous + 1);
+      }
+    }
     window.addEventListener("pagehide", rollbackOpenCheckoutSession);
-    return () =>
+    window.addEventListener("pageshow", recheckOnReturn);
+    return () => {
       window.removeEventListener("pagehide", rollbackOpenCheckoutSession);
-  }, []);
+      window.removeEventListener("pageshow", recheckOnReturn);
+    };
+  }, [resetCheckoutState]);
 
   async function handleProceedToPayment() {
     if (
       !shippingAddress ||
       !selectedRate ||
+      resumingSession ||
+      resumeFailed ||
+      resumeOnlyRef.current ||
       rollbackNotice ||
       creatingSessionRef.current ||
       rollbackSessionPromiseRef.current
@@ -482,9 +516,10 @@ export default function BuyNowCheckoutModal({
         // A late create can return an existing session paid in another tab.
         // A still-mounted dialog must remember the result across reopens.
         if (mountedRef.current) await rollbackEstablishedSession(nextSessionId);
-        else await rollbackCheckoutSessions([nextSessionId]);
+        else if (!data.reused) await rollbackCheckoutSessions([nextSessionId]);
         return;
       }
+      sharedSessionRef.current = data.reused ? nextSessionId : null;
       sessionIdRef.current = nextSessionId;
       setClientSecret(nextClientSecret);
       setSessionId(nextSessionId);
@@ -508,7 +543,9 @@ export default function BuyNowCheckoutModal({
 
   const giftWrapAmountCents = giftWrapping ? (giftWrappingPriceCents ?? 0) : 0;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
-  const showSteps = !resumingSession && !rollingBackSession && !rollbackNotice;
+  const checking = resumingSession && !rollingBackSession && !rollbackNotice;
+  const showSteps = !checking && !resumeFailed && !rollingBackSession && !rollbackNotice &&
+    (!resumeOnly || step === "payment");
 
   return (
     <div
@@ -587,8 +624,22 @@ export default function BuyNowCheckoutModal({
             </div>
           )}
 
-          {resumingSession && (
-            <div className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-600">
+          {resumeFailed && !checking && (
+            <div className="space-y-3 text-sm text-neutral-700">
+              <p>Check your orders before paying again.</p>
+              <div className="flex flex-wrap gap-3">
+                <button type="button" className="btn btn-primary" onClick={() => {
+                  setError(null);
+                  setResumingSession(true);
+                  setResumeAttempt((previous) => previous + 1);
+                }}>Check again</button>
+                <Link href="/dashboard/orders" className="btn btn-secondary">View my orders</Link>
+              </div>
+            </div>
+          )}
+
+          {checking && (
+            <div role="status" className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-600">
               Checking for an open checkout...
             </div>
           )}
@@ -609,6 +660,10 @@ export default function BuyNowCheckoutModal({
                     ? "Your payment is still processing. Check your orders before paying again."
                     : ROLLBACK_FAILED_MESSAGE}</p>
                   <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+                  {rollbackNotice.outcome === "processing" && (
+                    <Link href={`/checkout/success?session_id=${encodeURIComponent(rollbackNotice.id)}`}
+                      prefetch={false} className="btn btn-secondary">Check payment status</Link>
+                  )}
                   {rollbackNotice.outcome === "unknown" && (
                     <button type="button" className="btn btn-secondary"
                       onClick={() => rollbackEstablishedSession(rollbackNotice.id)}>
@@ -796,17 +851,6 @@ export default function BuyNowCheckoutModal({
               )}
               </>
             )}
-
-          {showSteps && step === "payment" && processingSessionId && (
-            <div
-              className="rounded-md border border-neutral-200 bg-[#F7F5F0] p-4 text-sm text-neutral-700"
-              role="status"
-            >
-              Your payment is still processing. This piece remains held for you
-              while we wait for confirmation. Close and reopen checkout to check
-              again.
-            </div>
-          )}
         </div>
       </div>
     </div>

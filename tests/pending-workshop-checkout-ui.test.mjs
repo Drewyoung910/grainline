@@ -269,21 +269,23 @@ test("invalid address input still refuses the save before any request", async (t
 
 // Exercise the actual Buy Now Back button, cleanup promise and subsequent
 // effects together. An order webhook can clear the ready lock before resume.
-async function buyNowBack(t, { closeDuringCreation = false } = {}) {
+const emptyLookup = { sessionId: null, clientSecret: null, completedSessionId: null, processingSessionId: null };
+function buyNowDialog(t, lookup = () => response(emptyLookup), { closeDuringCreation = false, resumeOnly = false } = {}) {
   const previous = globalThis.window;
   globalThis.window = new EventTarget();
   const pending = deferred(), retry = deferred(), navigations = [], notices = [];
   const creation = deferred();
   const id = "cs_test_one";
+  const refreshes = [];
   const props = {
-    isOpen: true, isSignedIn: true, listingId: "listing_123", priceCents: 1900,
+    isOpen: true, isSignedIn: true, resumeOnly, listingId: "listing_123", priceCents: 1900,
     quantity: 1, sellerName: "Shop", sellerId: "seller", listingTitle: "Box",
     onClose: () => { props.isOpen = false; },
   };
-  const router = { replace: (url) => navigations.push(url) };
+  const router = { replace: (url) => navigations.push(url), refresh: () => refreshes.push(true) };
   let attempts = 0;
   const f = fixture(t, "src/components/BuyNowCheckoutModal.tsx", props, async ({ url, body }) => {
-    if (url.startsWith("/api/cart/checkout/single/resume?")) return response({});
+    if (url.startsWith("/api/cart/checkout/single/resume?")) return lookup();
     if (url === "/api/cart/checkout/single") {
       if (closeDuringCreation) await creation.promise;
       return response({ sessionId: id, clientSecret: id + "_secret_abc", reused: closeDuringCreation });
@@ -302,6 +304,186 @@ async function buyNowBack(t, { closeDuringCreation = false } = {}) {
   t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
   const view = () => nodes(f.render());
   const get = (type) => view().find((n) => n.type === type)?.props;
+  return {
+    id, navigations, notices, props, get, view, refreshes, creation, requests: f.requests, unmount: f.unmount,
+    answerRollback(result) {
+      (attempts === 1 ? pending : retry).resolve(result instanceof Response ? result : response(result));
+    },
+  };
+}
+
+for (const resumeOnly of [false, true]) {
+  test(`Buy Now blocks new checkout after failed lookup and retries in place (resume only ${resumeOnly})`, async (t) => {
+    let attempts = 0;
+    const f = buyNowDialog(t, () => ++attempts === 1
+      ? response({ error: "Try later" }, 503)
+      : response(emptyLookup), { resumeOnly });
+    const initial = f.view();
+    await flush();
+    assert.equal(f.get("address-form"), undefined);
+    assert.equal(f.get("rates"), undefined);
+    assert.equal(initial.some((n) => n.type === "address-form"), false);
+    assert.equal(f.props.isOpen, true);
+    f.view().find((n) => n.props.children === "Check again").props.onClick();
+    f.view();
+    await flush();
+    f.view();
+    assert.equal(attempts, 2);
+    assert.equal(f.props.isOpen, !resumeOnly);
+    assert.equal(f.refreshes.length, resumeOnly ? 1 : 0);
+    assert.equal(!!f.get("address-form"), !resumeOnly);
+    assert.equal(f.requests.every((r) => r.url.includes("/resume?")), true);
+  });
+}
+
+test("Buy Now does not interpret a broken resume response as permission to start again", async (t) => {
+  const f = buyNowDialog(t, () => response({}));
+  f.view();
+  await flush();
+  assert.equal(f.get("address-form"), undefined);
+  assert.ok(f.view().some((n) => n.props.children === "Check again"));
+});
+
+test("Buy Now ignores the first lookup if it arrives after the second opening", async (t) => {
+  const old = deferred();
+  let reads = 0;
+  const f = buyNowDialog(t, () => ++reads === 1 ? old.promise : response({ error: "Wait" }, 503));
+  f.view();
+  f.props.onClose();
+  f.view();
+  f.props.isOpen = true;
+  f.view();
+  await flush();
+  old.resolve(response({ ...emptyLookup, completedSessionId: "cs_test_stale" }));
+  await flush();
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.get("address-form"), undefined);
+  assert.ok(f.view().some((n) => n.props.children === "Check again"));
+});
+
+test("Buy Now keeps a processing payment visible across close and reopen when the lock disappears", async (t) => {
+  let attempts = 0;
+  const f = buyNowDialog(t, () => response(++attempts === 1
+    ? { ...emptyLookup, processingSessionId: "cs_test_processing" } : emptyLookup));
+  f.view();
+  await flush();
+  f.view();
+  f.props.onClose();
+  f.view();
+  f.props.isOpen = true;
+  f.view();
+  await flush();
+  assert.equal(f.get("address-form"), undefined);
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.ok(f.view().some((n) => n.props.href === "/checkout/success?session_id=cs_test_processing"));
+  assert.deepEqual(f.navigations, []);
+});
+
+const resumedForm = { ...emptyLookup, sessionId: "cs_test_one", clientSecret: "cs_test_one_secret_abc" };
+
+test("Buy Now leaving a second tab cannot expire a resumed payment", async (t) => {
+  const f = buyNowDialog(t, () => response(resumedForm));
+  f.view();
+  await flush();
+  assert.ok(f.get("payment-panel"));
+  window.dispatchEvent(new Event("pagehide"));
+  f.unmount();
+  assert.deepEqual(f.requests.map((r) => r.url), ["/api/cart/checkout/single/resume?listingId=listing_123"]);
+});
+
+test("Buy Now unmount of a resumed second tab does not send a cancellation", async (t) => {
+  const f = buyNowDialog(t, () => response(resumedForm));
+  f.view();
+  await flush();
+  assert.ok(f.get("payment-panel"));
+  f.unmount();
+  assert.equal(f.requests.length, 1);
+});
+
+for (const result of ["paid", "cleared", "replaced"]) {
+  test(`Buy Now rechecks a shared payment on browser return when ${result}`, async (t) => {
+    const next = result === "paid" ? { ...emptyLookup, completedSessionId: resumedForm.sessionId }
+      : result === "cleared" ? emptyLookup
+      : { ...emptyLookup, sessionId: "cs_test_new", clientSecret: "cs_test_new_secret_abc" };
+    let reads = 0;
+    const f = buyNowDialog(t, () => response(++reads === 1 ? resumedForm : next));
+    f.view();
+    await flush();
+    const old = f.get("payment-panel");
+    assert.ok(old);
+    window.dispatchEvent(new Event("pagehide"));
+    f.view();
+    old.onComplete();
+    await flush();
+    assert.equal(reads, 1);
+    assert.deepEqual(f.navigations, []);
+    window.dispatchEvent(new Event("pageshow"));
+    f.view();
+    await flush();
+    assert.equal(reads, 2);
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.equal(f.get("address-form"), undefined);
+    assert.deepEqual(f.navigations, result === "paid" ? ["/checkout/success?session_id=" + f.id] : []);
+    assert.equal(f.requests.every((r) => r.url.includes("/resume?")), true);
+    if (result !== "paid") assert.ok(f.view().some((n) => n.props.children === "Check again"));
+  });
+}
+
+test("Buy Now revalidates after a batched history transition without expiring the shared form", async (t) => {
+  let reads = 0;
+  const f = buyNowDialog(t, () => response(++reads === 1 ? resumedForm :
+    { ...emptyLookup, processingSessionId: resumedForm.sessionId }));
+  f.view();
+  await flush();
+  const previousPanel = f.get("payment-panel");
+  window.dispatchEvent(new Event("pagehide"));
+  window.dispatchEvent(new Event("pageshow"));
+  previousPanel.onComplete();
+  f.view();
+  await flush();
+  assert.equal(reads, 2);
+  assert.equal(f.get("payment-panel"), undefined);
+  assert.ok(f.view().some((n) => n.props.children === "Check payment status"));
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.requests.every((r) => r.url.includes("/resume?")), true);
+});
+
+test("Buy Now explicit close still requests cancellation of a resumed payment", async (t) => {
+  const f = buyNowDialog(t, () => response(resumedForm));
+  f.view();
+  await flush();
+  assert.ok(f.get("payment-panel"));
+  f.props.onClose();
+  f.view();
+  assert.equal(f.requests.filter((r) => r.url.endsWith("/rollback")).length, 1);
+});
+
+test("Buy Now browser history restore cannot replay a form after pagehide cancellation", async (t) => {
+  const f = buyNowDialog(t);
+  f.view();
+  await flush();
+  f.get("address-form").onConfirm({ name: "Test" });
+  f.get("rates").onSelect({ objectId: "rate", amountCents: 500 });
+  await f.view().find((n) => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+  f.view();
+  await flush();
+  const previousPanel = f.get("payment-panel");
+  assert.ok(previousPanel);
+  window.dispatchEvent(new Event("pagehide"));
+  f.view();
+  window.dispatchEvent(new Event("pageshow"));
+  assert.equal(f.get("payment-panel"), undefined);
+  previousPanel.onComplete();
+  assert.deepEqual(f.navigations, []);
+  f.answerRollback({ ok: false, results: [{ sessionId: f.id, status: "failed", reason: "already_paid" }] });
+  await flush();
+  f.view();
+  assert.deepEqual(f.navigations, ["/checkout/success?session_id=" + f.id]);
+});
+
+async function buyNowBack(t, { closeDuringCreation = false } = {}) {
+  const f = buyNowDialog(t, undefined, { closeDuringCreation });
+  const { get, view, props, id, creation } = f;
   const back = () => view().find((n) => n.type === "button" && String(n.props.children).includes("Back to shipping"));
   view();
   await flush();
@@ -327,9 +509,9 @@ async function buyNowBack(t, { closeDuringCreation = false } = {}) {
   }
   assert.equal(get("payment-panel"), undefined);
   return {
-    id, navigations, notices, props, get, panel, view, requests: f.requests,
+    ...f, panel,
     async answer(result) {
-      (attempts === 1 ? pending : retry).resolve(result instanceof Response ? result : response(result));
+      f.answerRollback(result);
       await creating;
       await flush();
       view();
