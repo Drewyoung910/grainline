@@ -242,8 +242,10 @@ describe("R49 account-state route guardrails", () => {
       /function savedSearchCoordinateForTransport\(value: number \| null\)/,
     );
     assert.match(savedSearchRoute, /Number\(value\.toFixed\(2\)\)/);
-    assert.match(savedSearchRoute, /Number\(lat\.toFixed\(5\)\)/);
-    assert.match(savedSearchRoute, /Number\(lng\.toFixed\(5\)\)/);
+    // Stored at the same precision as it is sent: about a mile.
+    assert.doesNotMatch(savedSearchRoute, /toFixed\(5\)/);
+    assert.match(savedSearchRoute, /const normalizedLat = savedSearchCoordinateForTransport\(lat \?\? null\)/);
+    assert.match(savedSearchRoute, /const normalizedLng = savedSearchCoordinateForTransport\(lng \?\? null\)/);
     assert.match(getRoute, /searches\.map\(\(search\) => \(\{/);
     assert.match(
       getRoute,
