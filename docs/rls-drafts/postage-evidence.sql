@@ -23,6 +23,8 @@ CREATE TABLE public."PostageEvidence" (
   purchase bytea NOT NULL UNIQUE,
   deduction bytea UNIQUE,
   transfer bytea,
+  charge bytea,
+  refund bytea UNIQUE,
   credit bytea UNIQUE,
   repayment bytea UNIQUE,
   "matchedAt" timestamptz,
@@ -31,8 +33,8 @@ CREATE TABLE public."PostageEvidence" (
   challenge text CHECK (challenge IN ('different_pair','credit_changed','repayment_changed')),
   CHECK (("challengedAt" IS NULL) = (challenge IS NULL)),
   CHECK (challenge IS NULL OR "matchedAt" IS NOT NULL),
-  CHECK (num_nonnulls(credit,repayment,"matchedAt") IN (0,3)),
-  CHECK ("matchedAt" IS NULL OR (deduction IS NOT NULL AND transfer IS NOT NULL
+  CHECK (num_nonnulls(refund,credit,repayment,"matchedAt") IN (0,4)),
+  CHECK ("matchedAt" IS NULL OR (deduction IS NOT NULL AND transfer IS NOT NULL AND charge IS NOT NULL
     AND currency='usd' AND cents IS NOT NULL AND cents>0)),
   CHECK ("acknowledgedAt" IS NULL OR "matchedAt" IS NOT NULL)
 );
@@ -45,10 +47,10 @@ REVOKE ALL ON public."PostageEvidence" FROM PUBLIC, grainline_app_runtime, grain
 CREATE FUNCTION public.grainline_capture_postage_void() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $capture$
 BEGIN
-  INSERT INTO public."PostageEvidence" (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer)
+  INSERT INTO public."PostageEvidence" (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer,charge)
     SELECT NEW.id,NEW."orderId",NEW."voidedAt",NEW.cents,o.currency,
       sha256(convert_to(NEW."transactionId",'UTF8')),sha256(convert_to(NEW."reversalId",'UTF8')),
-      sha256(convert_to(o."stripeTransferId",'UTF8'))
+      sha256(convert_to(o."stripeTransferId",'UTF8')),sha256(convert_to(o."stripeChargeId",'UTF8'))
     FROM public."Order" o WHERE o.id=NEW."orderId";
   RETURN NEW;
 END
@@ -58,27 +60,44 @@ CREATE TRIGGER grainline_capture_postage_void AFTER UPDATE OF "voidedAt" ON publ
   FOR EACH ROW WHEN (OLD."voidedAt" IS NULL AND NEW."voidedAt" IS NOT NULL)
   EXECUTE FUNCTION public.grainline_capture_postage_void();
 
-INSERT INTO public."PostageEvidence" (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer)
+INSERT INTO public."PostageEvidence" (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer,charge)
   SELECT p.id,p."orderId",p."voidedAt",p.cents,o.currency,
     sha256(convert_to(p."transactionId",'UTF8')),sha256(convert_to(p."reversalId",'UTF8')),
-    sha256(convert_to(o."stripeTransferId",'UTF8'))
+    sha256(convert_to(o."stripeTransferId",'UTF8')),sha256(convert_to(o."stripeChargeId",'UTF8'))
   FROM public."OrderPackage" p JOIN public."Order" o ON o.id=p."orderId"
   WHERE p."voidedAt" IS NOT NULL;
+
+-- Resolve only the intersection of two independent financial records. No
+-- reverse lookup by amount or order, and no access to names or addresses.
+CREATE FUNCTION public.grainline_postage_resolve(purchase_id text, reversal_id text)
+RETURNS TABLE ("orderId" text, "packageId" uuid, "transferId" text, "chargeId" text, cents integer, currency text)
+LANGUAGE sql STABLE STRICT SET search_path=pg_catalog AS $resolve$
+  SELECT e."orderId",e.parcel,o."stripeTransferId"::text,o."stripeChargeId"::text,e.cents,e.currency
+    FROM public."PostageEvidence" e JOIN public."Order" o ON e."orderId"=o.id
+    WHERE e.purchase=sha256(convert_to(purchase_id,'UTF8'))
+      AND e.deduction=sha256(convert_to(reversal_id,'UTF8'))
+      AND e.transfer=sha256(convert_to(o."stripeTransferId",'UTF8'))
+      AND e.charge=sha256(convert_to(o."stripeChargeId",'UTF8'))
+      AND e.challenge IS NULL AND e.cents>0 AND e.currency='usd';
+$resolve$;
+REVOKE ALL ON FUNCTION public.grainline_postage_resolve(text,text)
+  FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
 -- Synthetic stand-in for a verified provider receipt writer. No app or staff
 -- authority to attest a payment. Only a complete pair is eligible for review.
 CREATE FUNCTION public.grainline_postage_record_pair(
   target text, box uuid, purchase_id text, reversal_id text, original_transfer text,
-  amount integer, denomination text, credit_id text, repayment_id text
+  amount integer, denomination text, credit_id text, repayment_id text, refund_id text
 ) RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $pair$
 DECLARE
   receipt public."PostageEvidence"%ROWTYPE;
+  f bytea := sha256(convert_to(refund_id,'UTF8'));
   c bytea := sha256(convert_to(credit_id,'UTF8'));
   r bytea := sha256(convert_to(repayment_id,'UTF8'));
 BEGIN
-  IF EXISTS (SELECT FROM unnest(ARRAY[purchase_id,reversal_id,original_transfer,credit_id,repayment_id]) x
+  IF EXISTS (SELECT FROM unnest(ARRAY[purchase_id,reversal_id,original_transfer,credit_id,repayment_id,refund_id]) x
              WHERE x IS NULL OR x !~ '^[A-Za-z0-9._:-]{1,255}$')
-    OR repayment_id=original_transfer OR credit_id=purchase_id
+    OR repayment_id=original_transfer OR credit_id=purchase_id OR refund_id IN (purchase_id,credit_id)
     OR amount IS NULL OR amount<=0 OR denomination IS DISTINCT FROM 'usd' THEN RETURN 'conflict'; END IF;
   PERFORM FROM public."Order" WHERE id=target FOR UPDATE;
   SELECT * INTO receipt FROM public."PostageEvidence" WHERE "orderId"=target AND parcel=box FOR UPDATE;
@@ -86,21 +105,23 @@ BEGIN
     OR receipt.purchase IS DISTINCT FROM sha256(convert_to(purchase_id,'UTF8'))
     OR receipt.deduction IS DISTINCT FROM sha256(convert_to(reversal_id,'UTF8'))
     OR receipt.transfer IS DISTINCT FROM sha256(convert_to(original_transfer,'UTF8')) THEN RETURN 'conflict'; END IF;
+  IF receipt.challenge IS NOT NULL THEN RETURN 'challenged'; END IF;
+  IF NOT EXISTS (SELECT FROM public.grainline_postage_resolve(purchase_id,reversal_id) x
+    WHERE x."packageId"=box AND x."orderId"=target) THEN RETURN 'conflict'; END IF;
   IF receipt."matchedAt" IS NOT NULL THEN
-    IF receipt.challenge IS NOT NULL THEN RETURN 'challenged'; END IF;
-    IF receipt.credit=c AND receipt.repayment=r THEN RETURN 'replay'; END IF;
+    IF receipt.refund=f AND receipt.credit=c AND receipt.repayment=r THEN RETURN 'replay'; END IF;
     UPDATE public."PostageEvidence" SET "challengedAt"=clock_timestamp(),challenge='different_pair'
       WHERE parcel=box;
     RETURN 'challenged';
   END IF;
   BEGIN
-    UPDATE public."PostageEvidence" SET credit=c,repayment=r,"matchedAt"=clock_timestamp() WHERE parcel=box;
+    UPDATE public."PostageEvidence" SET refund=f,credit=c,repayment=r,"matchedAt"=clock_timestamp() WHERE parcel=box;
   EXCEPTION WHEN unique_violation THEN RETURN 'conflict';
   END;
   RETURN 'recorded';
 END
 $pair$;
-REVOKE ALL ON FUNCTION public.grainline_postage_record_pair(text,uuid,text,text,text,integer,text,text,text)
+REVOKE ALL ON FUNCTION public.grainline_postage_record_pair(text,uuid,text,text,text,integer,text,text,text,text)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
 -- A verified adverse change to an existing receipt is sticky, even after
@@ -146,7 +167,7 @@ BEGIN
   IF receipt.challenge IS NOT NULL THEN RETURN '{"state":"challenged"}'; END IF;
   IF receipt."acknowledgedAt" IS NOT NULL THEN RETURN '{"state":"acknowledged"}'; END IF;
   token := encode(sha256(convert_to(jsonb_build_array(actor,target,box,stamp,receipt.cents,
-    receipt.purchase,receipt.deduction,receipt.transfer,receipt.credit,receipt.repayment)::text,'UTF8')),'hex');
+    receipt.purchase,receipt.deduction,receipt.transfer,receipt.charge,receipt.refund,receipt.credit,receipt.repayment)::text,'UTF8')),'hex');
   IF seen IS NULL THEN
     RETURN jsonb_build_object('state','matched','version',token,'cents',receipt.cents,'currency',receipt.currency);
   END IF;

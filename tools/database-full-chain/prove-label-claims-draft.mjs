@@ -108,11 +108,17 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   const review = async (index, seen = null, actor = "checker", client = staff, targetOrder = order) =>
     (await client.query("SELECT public.grainline_postage_review($1,$2,$3,$4) AS view",
       [actor,targetOrder,labels[index].packageId,seen])).rows[0].view;
+  const resolve = async (index, sibling = index, client = owner) =>
+    (await client.query("SELECT * FROM public.grainline_postage_resolve($1,$2)",
+      [labels[index].transactionId, labels[sibling].reversalId])).rows;
+  assert.deepEqual(await resolve(0,1), []);
+  assert.deepEqual(await resolve(0), [{ orderId:order, packageId:labels[0].packageId,
+    transferId, chargeId:"ch_proof", cents:6100, currency:"usd" }]);
   const record = async (index, patch = {}, client = owner) => {
-    const item = { ...labels[index], transferId, credit: credits[index].id, repayment: repayments[index].id, order, ...patch };
-    return (await client.query("SELECT public.grainline_postage_record_pair($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",
+    const item = { ...labels[index], transferId, credit: credits[index].id, repayment: repayments[index].id, refund:"refund"+index, order, ...patch };
+    return (await client.query("SELECT public.grainline_postage_record_pair($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result",
       [item.order,item.packageId,item.transactionId,item.reversalId,item.transferId,item.cents,item.currency,
-        item.credit,item.repayment])).rows[0].result;
+        item.credit,item.repayment,item.refund])).rows[0].result;
   };
   const challenge = async (reason, reference, client = owner) =>
     (await client.query("SELECT public.grainline_postage_challenge($1,$2,$3,$4) AS result",
@@ -125,6 +131,7 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
     assert.deepEqual(rights.rows, []);
     await assert.rejects(client.query('SELECT * FROM public."PostageEvidence"'), {code:"42501"});
     await assert.rejects(client.query('DELETE FROM public."PostageEvidence"'), {code:"42501"});
+    await assert.rejects(resolve(0,0,client), {code:"42501"});
     await assert.rejects(record(0,{},client), {code:"42501"});
   }
   await assert.rejects(review(0,null,"checker",app), {code:"42501"});
@@ -139,6 +146,7 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   assert.equal(await record(0), "replay");
   assert.equal(await challenge("credit_changed",credits[1].id), "conflict");
   assert.equal(await challenge("repayment_changed",credits[0].id), "conflict");
+  assert.equal(await record(1,{refund:"refund0"}), "conflict");
   assert.equal(await record(1,{credit:credits[0].id}), "conflict");
   assert.equal(await record(1,{repayment:repayments[0].id}), "conflict");
   assert.deepEqual(await review(1), {state:"pending"});
@@ -173,8 +181,10 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   assert.equal(await challenge("repayment_changed",repayments[0].id), "challenged");
   assert.equal(await challenge("credit_changed",credits[0].id), "challenged");
   assert.equal(await record(0), "challenged");
+  assert.equal(await record(1,{refund:"revised"}), "challenged");
   assert.equal(await record(1,{credit:"different"}), "challenged");
   assert.equal(await record(1), "challenged");
+  assert.deepEqual(await resolve(0), []);
   assert.deepEqual(await review(0), {state:"challenged"});
   assert.deepEqual(await review(1,second.version), {state:"challenged"});
   assert.equal((await audits()).length,2);
@@ -1012,13 +1022,13 @@ async function packages(a, b, afterPause, installRefunds) {
       await owner.query(`UPDATE public."Order" SET "reviewNeeded"=true, "labelClawbackGeneration"=2, "labelStatus"='PURCHASED'
         WHERE id='partialvoid'`);
       await owner.query(`UPDATE public."OrderPackage" SET
-        "claimId"='partialclaim'||unit,"transactionId"='partialtransaction'||unit,
+        "claimId"='partialclaim'||unit,"transactionId"=lpad(unit::text,32,'0'),
         "rateId"='partialrate'||unit, cents=725,carrier='UPS',tracking='PARCEL'||unit,
         "reversalId"='trr_partial'||unit,"completedAt"=now(),
         "voidedAt"=CASE WHEN unit=1 THEN now() END
         WHERE "orderId"='partialvoid'`);
       const evidence = async () => (await owner.query(`SELECT parcel,cents,
-        purchase=sha256(convert_to('partialtransaction1','UTF8')) AS correct,credit IS NULL AS pending
+        purchase=sha256(convert_to(lpad('1',32,'0'),'UTF8')) AS correct,credit IS NULL AS pending
         FROM public."PostageEvidence" WHERE "orderId"='partialvoid'`)).rows;
       const captured = await evidence();
       assert.equal(captured.length, 1);
@@ -1034,13 +1044,51 @@ async function packages(a, b, afterPause, installRefunds) {
       assert.equal((await owner.query(`SELECT count(*)::int n FROM public."OrderPackage"
         WHERE "orderId"='partialvoid'`)).rows[0].n, 0);
       assert.deepEqual(await evidence(), captured);
-      const latePair = async (credit, repayment) => (await owner.query(`SELECT public.grainline_postage_record_pair(
-        'partialvoid',$1,'partialtransaction1','trr_partial1','tr_partialvoid',725,'usd',$2,$3) AS result`,
-        [captured[0].parcel,credit,repayment])).rows[0].result;
+      const transactionId = "1".padStart(32,"0");
+      const reversalId = "trr_partial1";
+      const refundId = "f".repeat(32);
+      const lookup = await owner.query("SELECT * FROM public.grainline_postage_resolve($1,$2)",
+        [transactionId,reversalId]);
+      const [resolved] = lookup.rows;
+      assert.deepEqual(lookup.rows, [{ orderId:"partialvoid", packageId:captured[0].parcel,
+        transferId:"tr_partialvoid", chargeId:"ch_partialvoid", cents:725, currency:"usd" }]);
+      const latePair = async (credit, repayment, refund = refundId) => (await owner.query(
+        "SELECT public.grainline_postage_record_pair($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result",
+        [resolved.orderId,resolved.packageId,transactionId,reversalId,resolved.transferId,
+          resolved.cents,resolved.currency,credit,repayment,refund])).rows[0].result;
+      assert.equal(await latePair("newcredit","tr_new","refund0"), "conflict");
       assert.equal(await latePair(credits[0].id, "tr_new"), "conflict");
       assert.equal(await latePair("newcredit", repayments[0].id), "conflict");
       assert.deepEqual(await evidence(), captured);
-      assert.equal(await latePair("newcredit", "tr_new"), "recorded");
+      // Rejoin synthetic incoming records after the tracking rows are gone.
+      const { readPostagePair } = await import("../../src/lib/postageProvider.ts");
+      const lateTransfer = { ...transfer, id: "tr_partialvoid", source_transaction:"ch_partialvoid",
+        amount:10000, amount_reversed:725, balance_transaction:"txn_partial" };
+      const lateReaders = {
+        shippoKey:"shippo_test_fixture",
+        request:async () => Response.json({ object_id:refundId, transaction:transactionId, status:"SUCCESS", test:true }),
+        transfers:{
+          retrieve:async id => id === lateTransfer.id ? lateTransfer : {
+            ...lateTransfer, id:"tr_new", source_transaction:null, amount:725, amount_reversed:0,
+            balance_transaction:"txn_repaid", created:lateTransfer.created+2,
+            metadata:{ reason:"postage_reimbursement", reversalId, orderId:"partialvoid", transferId:"tr_partialvoid" },
+          },
+          retrieveReversal:async () => ({ id:"trr_partial1", object:"transfer_reversal",
+            amount:725, currency:"usd", balance_transaction:"txn_cost", transfer:"tr_partialvoid",
+            created:lateTransfer.created+1, source_refund:null,
+            metadata:{ reason:"label_cost_deduction", orderId:"partialvoid" } }),
+        },
+      };
+      const box = { ...resolved, destination:"acct_proof", live:false, label:{
+        packageId:resolved.packageId, cents:resolved.cents, currency:resolved.currency,
+        transactionId, reversalId, refundId, repaymentId:"tr_new",
+      } };
+      assert.deepEqual(await readPostagePair(box,null,lateReaders), {state:"needs_billing"});
+      assert.deepEqual(await evidence(), captured);
+      const posted = await readPostagePair(box, { id:"newcredit", status:"posted", transactionId,
+        refundId, currency:"usd", cents:725, live:false }, lateReaders);
+      assert.equal(posted.state,"matched");
+      assert.equal(await latePair(posted.credit.id, posted.repayment.id), "recorded");
       assert.equal(await latePair("newcredit", "tr_new"), "replay");
       const lateReview = async version => (await staffDb.query(
         "SELECT public.grainline_postage_review('checker','partialvoid',$1,$2) AS result",
