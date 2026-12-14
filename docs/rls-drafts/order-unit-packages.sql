@@ -11,6 +11,15 @@ BEGIN
      OR current_user <> 'ci' OR current_database() <> 'grainline_ci' THEN
     RAISE EXCEPTION 'Disposable label lab required';
   END IF;
+  -- The older Case function would strand a buyer after a partial shipment.
+  IF NOT EXISTS (
+    SELECT FROM public."_prisma_migrations"
+    WHERE migration_name='20261130010000_correct_pending_order_case_eligibility'
+      AND checksum='237c2dfc2aeaaf9cb50e243e47cd0eef6628bca27f974ba0f4eba275ce1662ee'
+      AND finished_at IS NOT NULL AND rolled_back_at IS NULL AND applied_steps_count=1
+  ) THEN
+    RAISE EXCEPTION 'Pending-order Case eligibility required';
+  END IF;
   -- The retry worker needs the original purchase time to safely replay a
   -- lost deduction. Without it, the next package cannot be released.
   IF NOT EXISTS (

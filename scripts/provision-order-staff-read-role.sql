@@ -217,6 +217,31 @@ SELECT pg_catalog.format(
 );
 \gexec
 
+-- A held Clerk migration has no table or lifecycle operations. Refuse
+-- partial installation, including a missing schema after ledger recording.
+DO $staff_lifecycle$
+DECLARE
+  installed integer;
+BEGIN
+  SELECT count(*) INTO installed FROM pg_catalog.pg_proc
+    WHERE pronamespace='public'::regnamespace
+      AND proname IN ('grainline_user_clerk_lifecycle_enqueue',
+        'grainline_user_clerk_lifecycle_claim','grainline_user_clerk_lifecycle_complete',
+        'grainline_user_clerk_lifecycle_fail');
+  IF pg_catalog.to_regclass('public."UserClerkLifecycleSync"') IS NULL THEN
+    IF installed <> 0 OR EXISTS (
+      SELECT FROM public."_prisma_migrations"
+      WHERE migration_name='20261202020000_prepare_user_clerk_lifecycle_sync'
+        AND rolled_back_at IS NULL
+    ) THEN
+      RAISE EXCEPTION 'Clerk lifecycle predecessor drift';
+    END IF;
+  ELSIF installed <> 4 OR pg_catalog.to_regprocedure(
+    'public.grainline_user_clerk_lifecycle_enqueue(text,text,text,boolean)') IS NULL THEN
+    RAISE EXCEPTION 'Incomplete Clerk lifecycle operations';
+  END IF;
+END $staff_lifecycle$;
+
 WITH required(function_signature) AS (
   VALUES
     ('public."grainline_order_staff_page_v2"(text, text, integer, integer)'),
@@ -234,9 +259,6 @@ WITH required(function_signature) AS (
     ('public."grainline_user_staff_ban_target"(text, text)'),
     ('public."grainline_user_staff_capability_mint"(text, text, text, timestamp without time zone)'),
     ('public."grainline_user_ban_repair_target"(text, text)'),
-    ('public."grainline_user_clerk_lifecycle_claim"(text)'),
-    ('public."grainline_user_clerk_lifecycle_complete"(text, bigint, uuid)'),
-    ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)'),
     ('public."grainline_seller_guild_staff_roster"(text, text)'),
     ('public."grainline_seller_guild_staff_master_pending"(text)'),
     ('public."grainline_seller_guild_staff_transition"(text, text, text, text, text, boolean)'),
@@ -247,6 +269,13 @@ WITH required(function_signature) AS (
     ('public."grainline_seller_staff_report_targets"(text, text[])'),
     ('public."grainline_seller_staff_verification_target"(text, text)'),
     ('public."grainline_seller_staff_orderability_state"(text, text)')
+  UNION ALL
+  SELECT function_signature FROM (VALUES
+    ('public."grainline_user_clerk_lifecycle_claim"(text)'),
+    ('public."grainline_user_clerk_lifecycle_complete"(text, bigint, uuid)'),
+    ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)')
+  ) AS lifecycle(function_signature)
+  WHERE pg_catalog.to_regclass('public."UserClerkLifecycleSync"') IS NOT NULL
 ), maker_verification_candidate(function_signature) AS (
   VALUES
     ('public."grainline_maker_verification_staff_pending_count"(text)'),
@@ -351,11 +380,16 @@ GRANT EXECUTE ON FUNCTION
 GRANT EXECUTE ON FUNCTION
   public.grainline_user_ban_repair_target(text, text)
   TO :"staff_role";
+SELECT pg_catalog.to_regclass('public."UserClerkLifecycleSync"') IS NOT NULL AS lifecycle_installed;
+\gset
+\if :lifecycle_installed
 GRANT EXECUTE ON FUNCTION
   public.grainline_user_clerk_lifecycle_claim(text),
   public.grainline_user_clerk_lifecycle_complete(text, bigint, uuid),
   public.grainline_user_clerk_lifecycle_fail(text, bigint, uuid, text)
   TO :"staff_role";
+\endif
+\unset lifecycle_installed
 GRANT EXECUTE ON FUNCTION
   public.grainline_seller_guild_staff_roster(text, text)
   TO :"staff_role";
@@ -512,9 +546,6 @@ WITH table_authority AS (
     ('public."grainline_user_staff_ban_target"(text, text)'),
     ('public."grainline_user_staff_capability_mint"(text, text, text, timestamp without time zone)'),
     ('public."grainline_user_ban_repair_target"(text, text)'),
-    ('public."grainline_user_clerk_lifecycle_claim"(text)'),
-    ('public."grainline_user_clerk_lifecycle_complete"(text, bigint, uuid)'),
-    ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)'),
     ('public."grainline_seller_guild_staff_roster"(text, text)'),
     ('public."grainline_seller_guild_staff_master_pending"(text)'),
     ('public."grainline_seller_guild_staff_transition"(text, text, text, text, text, boolean)'),
@@ -525,6 +556,13 @@ WITH table_authority AS (
     ('public."grainline_seller_staff_report_targets"(text, text[])'),
     ('public."grainline_seller_staff_verification_target"(text, text)'),
     ('public."grainline_seller_staff_orderability_state"(text, text)')
+  UNION ALL
+  SELECT function_signature FROM (VALUES
+    ('public."grainline_user_clerk_lifecycle_claim"(text)'),
+    ('public."grainline_user_clerk_lifecycle_complete"(text, bigint, uuid)'),
+    ('public."grainline_user_clerk_lifecycle_fail"(text, bigint, uuid, text)')
+  ) AS lifecycle(function_signature)
+  WHERE pg_catalog.to_regclass('public."UserClerkLifecycleSync"') IS NOT NULL
   UNION ALL
   SELECT function_signature
   FROM (

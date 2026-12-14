@@ -112,3 +112,25 @@ test("staff grant final catalog executes in PostgreSQL and rejects PUBLIC leakag
     await database.close();
   }
 });
+
+test("staff setup accepts a held Clerk release but refuses a partial or lost installation", async () => {
+  const database = new PGlite();
+  const guard = provision.match(/DO \$staff_lifecycle\$[\s\S]*?END \$staff_lifecycle\$;/u)[0];
+  const check = () => database.exec(guard);
+  try {
+    await database.exec(`CREATE TABLE public."_prisma_migrations" (migration_name text, rolled_back_at timestamptz)`);
+    await check();
+    await database.exec(`INSERT INTO public."_prisma_migrations" VALUES
+      ('20261202020000_prepare_user_clerk_lifecycle_sync', NULL)`);
+    await assert.rejects(check(), /Clerk lifecycle predecessor drift/);
+    await database.exec(`UPDATE public."_prisma_migrations" SET rolled_back_at = now()`);
+    await check();
+    await database.exec(`CREATE FUNCTION public.grainline_user_clerk_lifecycle_claim(text)
+      RETURNS int LANGUAGE sql AS 'SELECT 1'`);
+    await assert.rejects(check(), /Clerk lifecycle predecessor drift/);
+    await database.exec(`CREATE TABLE public."UserClerkLifecycleSync" (id text)`);
+    await assert.rejects(check(), /Incomplete Clerk lifecycle operations/);
+  } finally {
+    await database.close();
+  }
+});

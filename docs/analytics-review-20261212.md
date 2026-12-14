@@ -952,3 +952,13 @@ The test stops between SQL commit and ledger recording. Missing FORCE RLS and a 
 With one of two labels purchased the test switched the route to paused, ran Prisma status and migrate deploy, and checked both full package records, permissions and the ledger. The first label remained downloadable and the second purchase succeeded. This is a data-preserving application rollback. Keep the database migration applied. Never mark it rolled back to pause quotes.
 
 The temporary artifact is deliberately excluded from repository migrations. The production release still needs a separately reviewed migration and checksum in the manual migration allowlist, exact predecessor and successor checks, protected release execution and deployed app verification. The disposable proof assumes a clean one-step baseline. Production history includes reviewed zero-step entries. Keep those checks intact. No real carrier or payment requests ran.
+
+## December 13 shipping release order
+
+The [read-projection release](../scripts/usability-read-projections-production-inspect.mjs) holds four migrations. One of them, `20261130010000_correct_pending_order_case_eligibility`, supplies the exact Case function that the package changes extend. The package draft now requires that completed migration and its reviewed checksum before table creation. It separately checks the installed function body. Without that correction a buyer with one missing box could be prevented from opening a late-delivery case while the order is pending.
+
+Run the [label rehearsal](../tools/database-full-chain/prove-label-claims-draft.mjs) with `--held` on a fresh empty marked PostgreSQL 17 lab. The 466-migration baseline initially failed staff role provisioning because it required three operations from the held Clerk sync migration. Staff provisioning now accepts a missing Clerk sync table only if its four operations and any non-rolled-back ledger entry are absent. Installed schemas retain the required staff signatures and permission checks.
+
+After the fix the 466-migration chain passed. The draft refused the missing prerequisite. The temporary migration directory then included only the Case correction among the four held changes. Prisma applied it, the grant audit passed, and the package rehearsal completed with the other three still held. Opening a late-delivery Case after one of two labels blocked further label purchases as intended. The full 470-migration baseline also passed.
+
+This is local evidence from repository release inputs. Before release verify the real ledger, hold all unrelated pending peers and apply the Case correction through a separate protected release if still pending. Reconcile any other starting state before proceeding. No Production ledger was read or changed.

@@ -1,4 +1,5 @@
 // Run once after apply-ci-chain on an empty, marked PostgreSQL 17 lab.
+// With --held start on a fresh marked lab instead. Rebuild the release baseline there.
 // No Shippo or Stripe calls. Two independent app sessions use the real
 // wrappers and Prisma SQL parameters on the same contested order.
 import assert from "node:assert/strict";
@@ -6,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -16,10 +17,11 @@ import * as http from "../../src/lib/httpStatus.ts";
 import * as body from "../../src/lib/requestBody.ts";
 import * as shipping from "../../src/lib/shippingQuoteState.ts";
 import pg from "pg";
+import { HELD_MIGRATIONS, assertUsabilityLedger, usabilitySources } from "../../scripts/usability-read-projections-production-inspect.mjs";
 import { auditLiveDatabase, deriveGrantInventory } from "../../scripts/audit-runtime-db-grants.mjs";
 import { createPostgresAdapter } from "./postgres/adapter.mjs";
 import { createCiRoleScriptCallbacks } from "./scenarios/ci-role-scripts.mjs";
-import { findRepositoryRoot, listMigrationArtifacts, sha256 } from "./scenarios/migration-chain.mjs";
+import { applyFullMigrationChain, findRepositoryRoot, listMigrationArtifacts, sha256 } from "./scenarios/migration-chain.mjs";
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
 import * as context from "../../src/lib/dbUserContextState.ts";
@@ -174,12 +176,32 @@ const lab = mkdtempSync(join(tmpdir(), "grainline-labels-"));
 try {
   const [info] = (await owner.query(`SELECT current_user,current_database() AS db,
     current_setting('server_version') AS version, current_setting('grainline.disposable_lab',true) AS marker,
-    EXISTS (SELECT FROM public."User") AS populated`)).rows;
+    to_regclass('public."_prisma_migrations"') AS ledger`)).rows;
   assertDisposablePostgresTarget(target.href, info.version, { expectedMajor: "17" });
   assert.equal(info.current_user, "ci");
   assert.equal(info.db, "grainline_ci");
   assert.equal(info.marker, "label_claims");
-  assert.equal(info.populated, false);
+  const root = findRepositoryRoot();
+  const name = "20261213010000_rehearse_unit_packages";
+  const directory = join(lab, "prisma/migrations", name);
+  const held = process.argv.includes("--held");
+  const caseName = "20261130010000_correct_pending_order_case_eligibility";
+  const migrations = join(lab, "prisma/migrations");
+  cpSync(join(root, "prisma/migrations"), migrations, {
+    recursive: true, filter: path => !held || !HELD_MIGRATIONS.includes(basename(path)),
+  });
+  for (const file of ["prisma/schema.prisma", "scripts/provision-runtime-db-role.sql"]) {
+    cpSync(join(root, file), join(lab, file));
+  }
+  if (held) {
+    assert.equal(info.ledger, null, "--held requires a new empty lab");
+    const result = await applyFullMigrationChain({
+      adapter: createPostgresAdapter(owner), repositoryRoot: root, migrationRoot: migrations,
+      engine: "postgresql", ...createCiRoleScriptCallbacks(),
+    });
+    assert.equal(result.migrationCount, 466);
+  }
+  assert.equal((await owner.query('SELECT EXISTS (SELECT FROM public."User") AS populated')).rows[0].populated, false);
   await owner.query(`ALTER ROLE grainline_app_runtime LOGIN PASSWORD '${app.password}';
     INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
       SELECT k,k,k||'@example.test','Fixture','USER',false,now(),now() FROM (VALUES ('buyer'),('maker')) s(k);
@@ -195,10 +217,30 @@ try {
   await owner.query(`UPDATE public."SellerProfilePrivate" SET "shipFromLine1"='1 Origin',
     "shipFromCity"='Austin',"shipFromState"='TX',"shipFromPostal"='78701',
     "shipFromCountry"='US',"shipFromPhone"='+15125550123' WHERE "sellerProfileId"='shop'`);
+  const prisma = (...args) => execFileSync(join(root, "node_modules/.bin/prisma"),
+    ["migrate", ...args, "--schema", join(lab, "prisma/schema.prisma")], {
+      cwd: root, timeout: 30000, encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: lab, DATABASE_URL: target.href, DIRECT_URL: target.href,
+        CHECKPOINT_DISABLE: "1", PRISMA_HIDE_UPDATE_MESSAGE: "1" },
+    });
+  if (held) {
+    const rows = (await owner.query('SELECT * FROM public."_prisma_migrations"')).rows;
+    const sources = usabilitySources(root);
+    assert.equal(assertUsabilityLedger(rows, sources, { historicalNumericGuard: false }).state, "applied");
+    assert.equal(sources.get(caseName).checksum, "237c2dfc2aeaaf9cb50e243e47cd0eef6628bca27f974ba0f4eba275ce1662ee");
+    assert.deepEqual(await auditGrants(deriveGrantInventory(lab)), []);
+    const draft = readFileSync("docs/rls-drafts/order-unit-packages.sql", "utf8");
+    await assert.rejects(owner.query(draft), /Pending-order Case eligibility required/);
+    await owner.query("ROLLBACK");
+    cpSync(join(root, "prisma/migrations", caseName), join(migrations, caseName), { recursive: true });
+    prisma("deploy");
+    console.log("PG17 held release rejected premature package install and applied only Case prerequisite");
+  }
+  const predecessorInventory = deriveGrantInventory(lab);
   const manualDraft = readFileSync("docs/rls-drafts/order-manual-tracking-label-claims.sql", "utf8");
   const clockDraft = readFileSync("docs/rls-drafts/order-label-clawback-clock.sql", "utf8");
   const packagesDraft = readFileSync("docs/rls-drafts/order-unit-packages.sql", "utf8");
-  assert.deepEqual(await auditGrants(deriveGrantInventory()), []);
+  assert.deepEqual(await auditGrants(predecessorInventory), []);
   await checkPrice(b, "price-current");
   // Start the provider request on the unmodified predecessor.
   const legacy = { actorUserId: "maker", orderId: "pre-upgrade" };
@@ -215,13 +257,6 @@ try {
     return sql.replace(/^BEGIN;|^COMMIT;/gm, "");
   }).join("\n");
   // Exercise the normal on-disk catalog without adding a pending migration to main.
-  const root = findRepositoryRoot();
-  const name = "20261213010000_rehearse_unit_packages";
-  const directory = join(lab, "prisma/migrations", name);
-  cpSync(join(root, "prisma/migrations"), join(lab, "prisma/migrations"), { recursive: true });
-  for (const file of ["prisma/schema.prisma", "scripts/provision-runtime-db-role.sql"]) {
-    cpSync(join(root, file), join(lab, file));
-  }
   mkdirSync(directory);
   writeFileSync(join(directory, "migration.sql"), "BEGIN;\n" + bundle + "\nCOMMIT;\n");
   const artifacts = listMigrationArtifacts(lab);
@@ -240,12 +275,6 @@ try {
       applied_steps_count: m === candidate ? 0 : 1, finished: true })));
   };
   await ledger(false);
-  const prisma = (...args) => execFileSync(join(root, "node_modules/.bin/prisma"),
-    ["migrate", ...args, "--schema", join(lab, "prisma/schema.prisma")], {
-      cwd: root, timeout: 30000, encoding: "utf8",
-      env: { PATH: process.env.PATH, HOME: lab, DATABASE_URL: target.href, DIRECT_URL: target.href,
-        CHECKPOINT_DISABLE: "1", PRISMA_HIDE_UPDATE_MESSAGE: "1" },
-    });
   const predecessors = async () => (await owner.query(`
     SELECT oid, prosrc, proacl FROM pg_proc WHERE proname IN
       ('grainline_order_seller_fulfillment_transition','grainline_order_seller_label_claim',
@@ -273,7 +302,7 @@ try {
   await assert.rejects(apply(true), /OrderPackage must have FORCE ROW LEVEL SECURITY/);
   assert.deepEqual(await predecessors(), baseline);
   assert.equal((await owner.query(`SELECT to_regclass('public."OrderPackage"') AS ledger`)).rows[0].ledger, null);
-  assert.deepEqual(await auditGrants(deriveGrantInventory()), []);
+  assert.deepEqual(await auditGrants(predecessorInventory), []);
   await apply(false);
   // Simulate losing the release process between database commit and resolve.
   await ledger(false);
