@@ -1,3 +1,4 @@
+import * as tracking from "../src/lib/carrierTracking.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -16,6 +17,7 @@ function route(result = { outcome: "ok" }, buyer = false) {
     apply: () => undefined,
   });
   const dependencies = {
+    "@/lib/carrierTracking": tracking,
     zod: require("zod"),
     "@/lib/shipping-token": { PACKAGE_FULFILLMENT: true },
     "next/server": { NextResponse: { redirect: () => new Response(null, { status: 303 }) } },
@@ -149,4 +151,19 @@ test("requesting a receipt never lets a maker mark an order delivered or collect
     assert.equal(response.status, 400);
   }
   assert.deepEqual(seller.state.finalized, []);
+});
+
+test("manual tracking explains format errors before finalization and accepts both length bounds", async () => {
+  const subject = route();
+  const input = { action: "shipped", trackingCarrier: "UPS" };
+  for (const trackingNumber of ["BOX0", "-1234", "AB/123"]) {
+    const reply = await subject.postJson({ ...input, trackingNumber });
+    assert.equal(reply.status, 400);
+    assert.match((await reply.json()).error, /5.{1,4}100 characters/);
+  }
+  assert.equal(subject.state.finalized.length, 0);
+  for (const trackingNumber of ["A1- 2", "9".repeat(100)]) {
+    await subject.postJson({ ...input, trackingNumber });
+    assert.equal(subject.state.finalized.at(-1).trackingNumber, trackingNumber);
+  }
 });

@@ -1,3 +1,4 @@
+import { TRACKING_NUMBER_RE, TRACKING_FORMAT_HINT } from "@/lib/carrierTracking";
 import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
@@ -36,7 +37,6 @@ export const runtime = "nodejs";
 export const maxDuration = 30;
 
 const VALID_TRACKING_CARRIERS = new Set(["UPS", "USPS", "FedEx", "DHL", "Other"]);
-const TRACKING_NUMBER_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{4,99}$/;
 const FULFILLMENT_JSON_BODY_MAX_BYTES = 24 * 1024;
 const FULFILLMENT_FORM_BODY_MAX_BYTES = 24 * 1024;
 
@@ -201,7 +201,7 @@ export async function POST(
           return privateJson({ error: "Tracking number is required." }, { status: 400 });
         }
         if (!TRACKING_NUMBER_RE.test(trackingNumber)) {
-          return privateJson({ error: "Invalid tracking number." }, { status: 400 });
+          return privateJson({ error: TRACKING_FORMAT_HINT }, { status: 400 });
         }
       } else if (trackingCarrier || trackingNumber) {
         return privateJson({ error: "Tracking only applies to shipped orders." }, { status: 400 });

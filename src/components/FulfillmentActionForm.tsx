@@ -2,6 +2,7 @@
 
 import { useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { TRACKING_NUMBER_RE, TRACKING_FORMAT_HINT } from "@/lib/carrierTracking";
 import { readApiErrorMessage } from "@/lib/apiError";
 
 // Posts with fetch so a refusal (an open case or dispute, a bad tracking
@@ -19,10 +20,10 @@ export default function FulfillmentActionForm({
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  // What the seller left out. Shown beside the fields rather than in the
+  // Show validation beside the fields rather than in the
   // browser's own "select an item in the list" bubble, which flickers over
   // the menu it points at.
-  const [missing, setMissing] = useState<"carrier" | "number" | null>(null);
+  const [missing, setMissing] = useState<"carrier" | "number" | "format" | null>(null);
   const carrierRef = useRef<HTMLSelectElement>(null);
   const numberRef = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
@@ -35,8 +36,11 @@ export default function FulfillmentActionForm({
     if (submitting.current) return;
     const form = new FormData(event.currentTarget);
     setError(null);
+    const trackingNumber = String(form.get("trackingNumber") ?? "").trim();
     if (action === "shipped") {
-      const gap = !form.get("trackingCarrier") ? "carrier" : !String(form.get("trackingNumber") ?? "").trim() ? "number" : null;
+      const gap = !form.get("trackingCarrier") ? "carrier"
+        : !trackingNumber ? "number"
+        : !TRACKING_NUMBER_RE.test(trackingNumber) ? "format" : null;
       setMissing(gap);
       if (gap) {
         (gap === "carrier" ? carrierRef : numberRef).current?.focus();
@@ -55,7 +59,7 @@ export default function FulfillmentActionForm({
           action: requestedAction,
           packageId,
           trackingCarrier: form.get("trackingCarrier") ?? undefined,
-          trackingNumber: String(form.get("trackingNumber") ?? "").trim() || undefined,
+          trackingNumber: trackingNumber || undefined,
         }),
       });
       if (res.status >= 400 && res.status < 500 && res.status !== 408) {
@@ -90,6 +94,7 @@ export default function FulfillmentActionForm({
     );
   }
 
+  const numberInvalid = missing === "number" || missing === "format";
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-2">
       {action === "shipped" ? (
@@ -120,10 +125,10 @@ export default function FulfillmentActionForm({
             aria-label="Tracking number"
             disabled={pending}
             aria-required="true"
-            aria-invalid={missing === "number" || undefined}
-            aria-describedby={missing === "number" ? errorId : undefined}
-            onChange={() => setMissing((current) => (current === "number" ? null : current))}
-            className={`rounded-md border bg-white px-3 py-2 text-sm ${missing === "number" ? "border-red-600!" : "border-neutral-200"}`}
+            aria-invalid={numberInvalid || undefined}
+            aria-describedby={numberInvalid ? errorId : undefined}
+            onChange={() => setMissing((current) => (current === "carrier" ? current : null))}
+            className={`rounded-md border bg-white px-3 py-2 text-sm ${numberInvalid ? "border-red-600!" : "border-neutral-200"}`}
           />
           <button type="submit" className="btn btn-secondary btn-sm" disabled={pending}>
             {pending ? "Saving…" : replacement ? "Save replacement tracking" : packageId ? "Save package tracking" : "Mark shipped"}
@@ -136,7 +141,8 @@ export default function FulfillmentActionForm({
       )}
       {missing && (
         <p id={errorId} role="alert" className="text-sm text-red-700">
-          {missing === "carrier" ? "Choose the carrier." : "Enter the tracking number."}
+          {missing === "carrier" ? "Choose the carrier."
+            : missing === "format" ? TRACKING_FORMAT_HINT : "Enter the tracking number."}
         </p>
       )}
       {error && (

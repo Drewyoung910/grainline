@@ -98,18 +98,25 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       const line = "line_" + blocked;
       const quantity = blocked ? 1 : 2;
       const weightGrams = blocked ? 900 : 45360;
+      const extraLine = blocked ? null : {
+        cartItemId: "extra_line", listingId: "extra_piece", weightGrams: 900, widthCm: 14,
+      };
       const f = await seedBlockedPair(owner, seller, blocked ? "buyer_blocks_seller" : "seller_blocks_buyer",
-        { cartItemId: line, quantity, weightGrams });
+        { cartItemId: line, quantity, weightGrams, extraLine });
       if (!blocked) {
         const lookups = [];
-        const quote = await quoteUnitShipping([{ quantity, weightGrams, lengthCm: 20, widthCm: 10, heightCm: 5 }],
+        const quote = await quoteUnitShipping([
+          { quantity, weightGrams, lengthCm: 20, widthCm: 10, heightCm: 5 },
+          { quantity: 1, weightGrams: extraLine.weightGrams, lengthCm: 20, widthCm: extraLine.widthCm, heightCm: 5 },
+        ],
           async parcel => {
             lookups.push(parcel.weightGrams);
-            return [{ object_id: "ground", amount: "61", currency: "USD", provider: "UPS", service: "Ground" }];
+            return [{ object_id: "ground_" + parcel.widthCm, amount: parcel.widthCm === 10 ? "61" : "23.25",
+              currency: "USD", provider: "UPS", servicelevel: { token: "ground", name: "Ground" } }];
           }, "usd", []);
-        assert.deepEqual(lookups, [45360]);
+        assert.deepEqual(lookups, [45360, 900]);
         const [service] = quote.rates;
-        assert.equal(service.amountCents, 12200);
+        assert.equal(service.amountCents, 14525);
         Object.assign(f.provider, {
           chargedTotalCents: f.provider.itemsSubtotalCents + service.amountCents + f.provider.taxAmountCents,
           shippingAmountCents: service.amountCents, quotedShippingAmountCents: service.amountCents,
@@ -121,6 +128,13 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
       await edit.query("SELECT set_config('app.user_id', $1, false)", [f.buyerId]);
       await edit.query('INSERT INTO "Cart" (id,"userId","updatedAt") VALUES ($1,$1,now())', [f.buyerId]);
       await edit.query('INSERT INTO "CartItem" (id,"cartId","listingId",quantity,"priceCents") VALUES ($1,$2,$3,$4,500)', [line, f.buyerId, f.listingId, quantity]);
+      if (extraLine) {
+        await edit.query('INSERT INTO "CartItem" (id,"cartId","listingId",quantity,"priceCents") VALUES ($1,$2,$3,1,500)',
+          [extraLine.cartItemId, f.buyerId, extraLine.listingId]);
+        // Maker edits after reservation must not change the label measurements.
+        await owner.query('UPDATE public."Listing" SET "packagedWeightGrams"=1200, "packagedWidthCm"=22 WHERE id IN ($1,$2)',
+          [f.listingId, extraLine.listingId]);
+      }
       assert.equal((await pay.query('SELECT id FROM "CartItem" WHERE id=$1', [line])).rowCount, 0);
       await prisma.$transaction(async tx => {
         await tx.$queryRaw`SELECT set_config('app.user_id', ${seller.userId}, true)`;
@@ -178,12 +192,43 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
         assert.equal(second.action, "replay");
         assert.equal(first.claimId, second.claimId);
       }
-      assert.deepEqual((await owner.query('SELECT quantity FROM "OrderItem" WHERE "orderId"=$1', [created.order_id])).rows, [{ quantity }]);
-      const parcels = await owner.query('SELECT unit FROM "OrderPackage" WHERE "orderId"=$1 ORDER BY unit', [created.order_id]);
-      assert.deepEqual(parcels.rows, blocked ? [] : [{ unit: 1 }, { unit: 2 }]);
-      if (!blocked) {
-        const order = await owner.query('SELECT "shippingAmountCents","chargedTotalCents" FROM "Order" WHERE id=$1', [created.order_id]);
-        assert.deepEqual(order.rows, [{ shippingAmountCents: 12200, chargedTotalCents: 13250 }]);
+      const orderId = created.order_id;
+      const items = await owner.query('SELECT "listingId", quantity FROM "OrderItem" WHERE "orderId"=$1 ORDER BY quantity DESC', [orderId]);
+      const expected = [{ listingId: f.listingId, quantity }];
+      if (extraLine) expected.push({ listingId: extraLine.listingId, quantity: 1 });
+      assert.deepEqual(items.rows, expected);
+      const parcels = await owner.query(`SELECT p.id, i."listingId", p.unit FROM public."OrderPackage" p
+        JOIN public."OrderItem" i ON i.id=p."itemId" AND i."orderId"=p."orderId"
+        WHERE p."orderId"=$1 ORDER BY p."itemId",p.unit`, [orderId]);
+      if (blocked) assert.equal(parcels.rowCount, 0);
+      else {
+        assert.deepEqual((await edit.query('SELECT id, quantity FROM "CartItem" WHERE "cartId"=$1', [f.buyerId])).rows,
+          [{ id: line, quantity: 1 }]);
+        const order = await owner.query('SELECT "shippingAmountCents","chargedTotalCents" FROM "Order" WHERE id=$1', [orderId]);
+        assert.deepEqual(order.rows, [{ shippingAmountCents: 14525, chargedTotalCents: 16075 }]);
+        assert.equal(parcels.rowCount, 3);
+        for (const item of expected) {
+          assert.deepEqual(parcels.rows.filter(p => p.listingId === item.listingId).map(p => p.unit),
+            Array.from({ length: item.quantity }, (_, i) => i + 1));
+        }
+        for (const [index, parcel] of parcels.rows.entries()) {
+          const { result } = (await pay.query("SELECT public.grainline_order_seller_label_preflight($1,$2) AS result",
+            [seller.userId, orderId])).rows[0];
+          assert.equal(result.outcome, "ready", result.reason);
+          assert.equal(result.packageId, parcel.id);
+          assert.equal(result.packageSource, "CHECKOUT_SNAPSHOT");
+          assert.deepEqual([result.packageWeightGrams, result.packageLengthCm, result.packageWidthCm, result.packageHeightCm],
+            parcel.listingId === f.listingId ? [45360, 20, 10, 5] : [900, 20, 14, 5]);
+          const shipped = (await pay.query("SELECT public.grainline_order_package_ship($1,$2,$3,'shipped','UPS',$4) AS result",
+            [parcel.id, seller.userId, orderId, "PARCEL" + index])).rows[0].result;
+          if (index < 2) assert.equal(shipped.outcome, "package_recorded");
+          else assert.equal(shipped.newStatus, "SHIPPED");
+        }
+        assert.equal((await create()).rows[0].outcome, "replayed");
+        const retained = await owner.query(`SELECT id, tracking FROM public."OrderPackage"
+          WHERE "orderId"=$1 ORDER BY "itemId",unit`, [orderId]);
+        assert.deepEqual(retained.rows, parcels.rows.map(({ id }, i) => ({ id, tracking: "PARCEL" + i })));
+        console.log("PG17 mixed cart replay, retained per-unit dimensions and three shipment steps passed");
       }
       assert.deepEqual((await edit.query('SELECT quantity FROM "CartItem" WHERE id=$1', [line])).rows, [{ quantity: 3 - quantity }]);
       console.log(blocked ? "Blocked checkout and refund claim replay passed" : "Paid checkout and replay passed");

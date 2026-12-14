@@ -1,3 +1,8 @@
+// Same format as the fulfillment database function, after trimming.
+export const TRACKING_NUMBER_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{4,99}$/;
+export const TRACKING_FORMAT_HINT =
+  "Use 5–100 characters. Start with a letter or number. Only A–Z, a–z, 0–9, spaces and hyphens are allowed.";
+
 // Keep unfamiliar carriers as plain text. Tracking numbers belong only in
 // a link to the selected carrier, never in a general web search.
 export function carrierTrackingUrl(

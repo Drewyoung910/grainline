@@ -118,6 +118,7 @@ test("manual fulfillment focuses missing fields and submits once for the intende
     return Response.json({ ok: true, orderId: "order", action, packageId });
   });
   const Form = loadWithStubs("src/components/FulfillmentActionForm.tsx", {
+    "@/lib/carrierTracking": loadWithStubs("src/lib/carrierTracking.ts"),
     react: { useState: value => [value, () => {}], useRef: current => ({ current }), useId: () => "hint" },
     "next/navigation": { useRouter: () => ({ refresh: () => refreshes++ }) },
   }).default;
@@ -136,6 +137,11 @@ test("manual fulfillment focuses missing fields and submits once for the intende
       fields.trackingNumber = "   ";
       await submit(fields);
       assert.deepEqual(focused.splice(0), ["trackingCarrier", "trackingNumber"]);
+      for (const invalid of ["BOX0", "-1234", "AB/123", "A".repeat(101)]) {
+        await submit({ ...fields, trackingNumber: invalid });
+        assert.equal(sent.length, 0, invalid);
+        assert.deepEqual(focused.splice(0), ["trackingNumber"]);
+      }
       fields.trackingNumber = "  TRACK123  ";
     }
     assert.equal(sent.length, 0);

@@ -110,7 +110,7 @@ async function asRuntime(database, sql, params = []) {
   }
 }
 
-export async function seedBlockedPair(database, seller, direction, { cartItemId, quantity = 1, weightGrams = 900 } = {}) {
+export async function seedBlockedPair(database, seller, direction, { cartItemId, quantity = 1, weightGrams = 900, extraLine } = {}) {
   const suffix = direction === "buyer_blocks_seller" ? "buyer" : "seller";
   const now = new Date();
   const buyerId = `full_chain_702_buyer_${suffix}`;
@@ -126,7 +126,16 @@ export async function seedBlockedPair(database, seller, direction, { cartItemId,
     delete snapshot.item;
     provider.paidItems[0].sourceKey = cartItemId;
     provider.paidItems[0].quantity = quantity;
-    provider.itemsSubtotalCents = quantity * provider.paidItems[0].unitAmountCents;
+    if (extraLine) {
+      const first = snapshot.items[0];
+      snapshot.items.push({ ...first, quantity: 1, cartItemId: extraLine.cartItemId,
+        listing: { ...first.listing, id: extraLine.listingId, packagedWeightGrams: extraLine.weightGrams,
+          packagedWidthCm: extraLine.widthCm } });
+      // Provider pagination need not follow reservation order.
+      provider.paidItems.unshift({ ...provider.paidItems[0], quantity: 1, sourceKey: extraLine.cartItemId,
+        listingId: extraLine.listingId });
+    }
+    provider.itemsSubtotalCents = provider.paidItems.reduce((sum, row) => sum + row.quantity * row.unitAmountCents, 0);
     provider.chargedTotalCents = provider.itemsSubtotalCents + provider.shippingAmountCents + provider.taxAmountCents;
   }
 
@@ -137,7 +146,7 @@ export async function seedBlockedPair(database, seller, direction, { cartItemId,
      VALUES ($1, $2, $3, 'Blocked Pair Buyer', $4, $4, $4, '2026-01-01', $4)`,
     [buyerId, `user_full_chain_702_${suffix}`, `full-chain-702-${suffix}@example.test`, now],
   );
-  await database.query(
+  for (const { listing } of snapshot.items ?? [snapshot.item]) await database.query(
     `INSERT INTO public."Listing"
       (id, "sellerId", title, description, "priceCents", currency, status,
        "listingType", "stockQuantity", "shipsWithinDays", category, tags,
@@ -145,8 +154,8 @@ export async function seedBlockedPair(database, seller, direction, { cartItemId,
        "packagedHeightCm", "createdAt", "updatedAt")
      VALUES ($1, $2, 'Blocked-pair paid checkout fixture',
        'Disposable full-chain fixture', 500, 'usd', 'ACTIVE', 'IN_STOCK', 0,
-       2, 'KITCHEN', ARRAY['fixture'], $4, 20, 10, 5, $3, $3)`,
-    [listingId, seller.sellerProfileId, now, weightGrams],
+       2, 'KITCHEN', ARRAY['fixture'], $4, 20, $5, 5, $3, $3)`,
+    [listing.id, seller.sellerProfileId, now, listing.packagedWeightGrams, listing.packagedWidthCm],
   );
   await database.query(
     `INSERT INTO public."StripeWebhookEvent"
@@ -169,11 +178,11 @@ export async function seedBlockedPair(database, seller, direction, { cartItemId,
       buyerId,
       seller.sellerProfileId,
       sessionId,
-      JSON.stringify([{
-        listingId,
+      JSON.stringify((snapshot.items ?? [snapshot.item]).map(item => ({
+        listingId: item.listing.id,
         sellerId: seller.sellerProfileId,
-        quantity,
-      }]),
+        quantity: item.quantity,
+      }))),
       JSON.stringify(snapshot),
       new Date(now.getTime() + 30 * 60 * 1000),
       now,
