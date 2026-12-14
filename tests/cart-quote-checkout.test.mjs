@@ -374,3 +374,36 @@ test("a failed box cannot bypass a carrier restriction or invalid rate on anothe
     }
   }
 });
+
+for (const mode of ["cart", "single"]) {
+  test(mode + " paused issuance blocks both stale price formats but retains pickup and single boxes", async () => {
+    const token = { ...shippingToken, PACKAGE_QUOTES_PAUSED: true, PACKAGE_FULFILLMENT: true };
+    const item = line("oak", 2);
+    item.listing.seller.allowLocalPickup = true;
+    const fields = mode === "single"
+      ? { listingId: item.listingId, quantity: 2, selectedVariantOptionIds: ["oak"] } : {};
+    const request = { mode, ...fields };
+    const blocked = await quote([item], request, { token, seller: { shippingFlatRateCents: 795 } });
+    assert.deepEqual(blocked.calls, ["private"]);
+    assert.deepEqual(blocked.rates, []);
+    const pickup = await quote([item], request, { token, seller: { allowLocalPickup: true } });
+    assert.deepEqual(pickup.rates.map(r => r.objectId), ["pickup"]);
+    const active = await quote([item], request, separatePlan);
+    const old = await quote([item], request);
+    const one = line("oak", 1);
+    const singleFields = mode === "single" ? { ...fields, quantity: 1 } : {};
+    const single = await quote([one], { mode, ...singleFields }, { token });
+    for (const [source, row, allowed] of [[old,item,false], [active,item,false], [pickup,item,true], [single,one,true]]) {
+      const choice = source.rates[0];
+      const path = mode === "single" ? "checkout/single" : "checkout-seller";
+      const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
+        cartItems: [row], listingOverrides: row.listing, shippingToken: token,
+      });
+      const res = await f.post({ ...(row === one ? singleFields : fields),
+        selectedRate: { ...choice, displayName: choice.label },
+        reviewedAmounts: { itemsCents: 5000 * row.quantity, wrapCents: 0 } });
+      assert.equal(res.status, allowed ? 200 : 400, JSON.stringify(await res.json()));
+      assert.equal(f.state.createCalls, Number(allowed));
+    }
+  });
+}

@@ -122,6 +122,26 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION public.grainline_next_package(text) FROM PUBLIC, grainline_app_runtime;
 
+-- A stale or generic download link must never choose a box for the maker.
+DO $download$
+DECLARE
+  prior pg_proc%ROWTYPE;
+  marker text := 'WHEN source_order."labelStatus"';
+BEGIN
+  SELECT * INTO STRICT prior FROM pg_proc WHERE oid =
+    'public.grainline_order_seller_label_download(text,text)'::regprocedure;
+  IF encode(sha256(convert_to(prior.prosrc,'UTF8')),'hex') <>
+     'a140db4465074d863e132c53988d6ec4431b3311c123e711c0f86bd7d0b472b6'
+     OR prior.proowner<>current_user::regrole OR NOT prior.prosecdef
+     OR prior.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+     OR strpos(prior.prosrc,marker)=0 THEN
+    RAISE EXCEPTION 'Label download predecessor drift';
+  END IF;
+  EXECUTE replace(pg_get_functiondef(prior.oid), marker,
+    'WHEN EXISTS (SELECT FROM public."OrderPackage" p WHERE p."orderId"=source_order.id)
+      OR source_order."labelStatus"');
+END $download$;
+
 -- Retain the exact reviewed refund, account, address, dispute, case,
 -- rate, notification, audit and retry checks from the pinned predecessors.
 DO $patch$

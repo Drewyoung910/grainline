@@ -902,7 +902,7 @@ Local Chrome at 320 and 1280 px exercised the cart with the actual selector and 
 
 **Evidence.** [Quote tests](../tests/cart-quote-checkout.test.mjs) used two 45,360 g units with a simulated $61 offer in both flows. Each produced $122 with one carrier lookup. This does not identify the provider or service behind the reported $270. The [PostgreSQL 17 exercise](../tools/database-full-chain/prove-label-claims-draft.mjs) used the 470-migration base, both drafts and separate runtime connections. It exercised paid creation and replay, concurrent attempts, separate purchase records, downloads and deductions, rejection and unknown outcomes, manual tracking, refunds, case intake after one box, buyer and seller access, exports and cleanup. External provider responses were fixtures. Local Chrome at 320 and 1280 px showed per-box selection, tracking and a $1 overage for $61 plus $62 against $122 collected. TypeScript, changed-file lint, 2,692 selected tests including the all-packages receipt prompt and 54 additional embedded database checks passed. No full release build or live provider operations.
 
-**Release boundary.** Both switches in `src/lib/shipping-token.ts` remain false. The rehearsal script deliberately refuses ordinary databases. Follow the [launch checks](deferred-launch-backlog.md#per-unit-shipping) before enabling either switch. Reverting new quote issuance must leave package fulfillment available for orders already started.
+**Release boundary.** The stage in `src/lib/shipping-token.ts` remains `legacy`. The rehearsal script deliberately refuses ordinary databases. Follow the [launch checks](deferred-launch-backlog.md#per-unit-shipping) before advancing the stage. Reverting new quote issuance must leave package fulfillment available for orders already started.
 
 ### Staff tracking and mixed labels
 
@@ -911,3 +911,16 @@ The local Order and Case views share the list of packages in fulfillment order. 
 The disposable 470-migration PostgreSQL 17 chain plus drafts passed with separate Prisma staff and runtime connections. Checked employee access, banned and nonstaff denials, incomplete and complete orders, and tracking cleanup. The initial raw driver test skipped the Prisma error shape needed by the review-version fallback. Using the real adapter exercised that fallback. Render tests covered both PIN gates, both views, partial shipment, completed shipment and legacy tracking.
 
 Mixed outside and purchased labels passed in both sequences. A direct manual transition alone did not create a notification. The revised proof uses the application finalizer and real notification writer with a simulated email outbox. It checks zero in-app shipment notifications before the last box and one afterwards. The final manual carrier is recorded as lastPackageCarrier in the package audit so the message cannot describe the entire shipment as coming from that carrier. The purchased PDF reference remained retrievable. No real labels, charges or mail. TypeScript, focused lint and 150 tests passed. Production switches remain off.
+
+### Multi-package upgrade and pause
+
+Use the code stage in `src/lib/shipping-token.ts`. There is no runtime setting. Stage changes require reviewed releases.
+
+- `legacy` is the existing application path. Install and verify the database preparation before moving on.
+- `prepared` enables readers, purchase and manual fulfillment. Checkout continues using the previous calculation during initial rollout. Drain incompatible workers before activation.
+- `active` starts one-box-per-unit quotes. Keep all readers and label settlement available from this point forward.
+- `paused` stops new multi-unit delivery quotes and rejects either generation of shipping choice on cart and Buy Now. Local pickup where enabled and single-unit checkout remain available. Check deployment skew and previously created payment sessions separately. Never clear claims, remove package rows or revoke the staff and participant functions to stop quotes.
+
+In the local PostgreSQL 17 rehearsal, a pending single-label claim survived the draft upgrade, accepted the original provider result and remained downloadable without package rows. The simulated app changed to paused between purchases on the two-box order. Box one stayed downloadable, the second purchase finished and requests missing a box identifier failed. The previous order-level download could silently return the most recent label. Both the draft and the app now reject ambiguous requests. A package link on a disabled build also fails closed. Three legacy download tests initially returned 500 because the isolated test VM omitted URL. Supplying the standard URL constructor fixed the harness without changing the expected redirect or provider error codes.
+
+This tests application rollback on the prepared schema. A production migration, grant inventory, real deployment drain and carrier/payment sandbox exercise remain outstanding. No live release or label purchase.

@@ -3,7 +3,7 @@ import { auth } from "@clerk/nextjs/server";
 import { clientSecretMatchesSession, isReadyCheckoutLock, matchesCheckoutAttempt } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
-import { PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
+import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
@@ -438,6 +438,13 @@ export async function POST(req: Request) {
       );
     }
 
+    if (PACKAGE_QUOTES_PAUSED === true && resolvedSellerItems.reduce((n, item) => n + item.quantity, 0) > 1
+        && !isPickupRateObjectId(body.selectedRate.objectId)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "Shipping multiple items is temporarily unavailable. Refresh your options." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
     if (isPickupRateObjectId(body.selectedRate.objectId) && !sellerItems[0].listing.seller.allowLocalPickup) {
       return privateJson(
         { code: "SHIPPING_CHANGED", error: "Local pickup is no longer available for this seller. Please re-select a shipping option." },

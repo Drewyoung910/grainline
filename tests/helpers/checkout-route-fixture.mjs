@@ -1,3 +1,4 @@
+import { isPickupRateObjectId } from "../../src/lib/shippingQuoteState.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
@@ -107,7 +108,7 @@ export function checkoutRouteFixture(path, {
       shippingRateSubjectHash: () => "subject",
       verifyRate: () => ({ ok: true }),
     },
-    "@/lib/shippingQuoteState": { isPickupRateObjectId: () => false },
+    "@/lib/shippingQuoteState": { isPickupRateObjectId },
     "@/lib/stripeWebhookState": { SHIPPING_ESTIMATED_DAYS_MAX: 60 },
     "@/types/checkout": { isFallbackRate: () => false },
     "@/lib/sellerTransactionAccess": { sellerSingleCheckoutSource: async () => listing },

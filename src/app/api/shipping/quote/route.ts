@@ -7,6 +7,7 @@ import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { shippoRequest } from "@/lib/shippo";
 import {
+  PACKAGE_QUOTES_PAUSED,
   PER_UNIT_SHIPPING,
   shippingRateSubjectHash,
   signRate,
@@ -643,6 +644,13 @@ export async function POST(req: Request) {
     // One observation per eligible delivery request. All account, ownership,
     // listing and destination checks above stay outside this denominator.
     outcome = "error";
+    if (PACKAGE_QUOTES_PAUSED === true && parcelLines.reduce((n, line) => n + line.quantity, 0) > 1) {
+      if (sellerAllowsPickup) {
+        outcome = "pickup";
+        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
+      }
+      return privateJson({ rates: [], error: "Shipping multiple items is temporarily unavailable. Try again later or check out one item at a time." });
+    }
     const sellerShippingPolicy = resolveSellerCheckoutShippingPolicy({
       useCalculatedShipping: sellerUseCalculatedShipping,
       flatRateCents: sellerFlatRateCents,

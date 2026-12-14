@@ -106,9 +106,17 @@ export type SignedRateFields = {
 
 // No environment switch. Release only after every writer and reader of
 // package labels is compatible and the database preparation is verified.
-export const PACKAGE_FULFILLMENT: boolean = false;
-const ISSUE_UNIT_QUOTES: boolean = false;
-export const PER_UNIT_SHIPPING: boolean = PACKAGE_FULFILLMENT && ISSUE_UNIT_QUOTES;
+// After activation, roll back only to paused. Prepared still permits
+// pre-launch combined quotes and must never be used to pause live issuance.
+type PackageStage = "legacy" | "prepared" | "active" | "paused";
+function packageSwitches(stage: PackageStage) {
+  return {
+    PACKAGE_FULFILLMENT: stage !== "legacy",
+    PER_UNIT_SHIPPING: stage === "active",
+    PACKAGE_QUOTES_PAUSED: stage === "paused",
+  };
+}
+export const { PACKAGE_FULFILLMENT, PER_UNIT_SHIPPING, PACKAGE_QUOTES_PAUSED } = packageSwitches("legacy");
 
 export function shippingRateSubjectHash(value: unknown): string {
   return createHash("sha256")

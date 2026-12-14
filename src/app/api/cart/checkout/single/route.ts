@@ -4,7 +4,7 @@ import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { isFallbackRate } from "@/types/checkout";
-import { PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
+import { PACKAGE_QUOTES_PAUSED, PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
@@ -337,6 +337,13 @@ export async function POST(req: Request) {
       );
     }
 
+    if (PACKAGE_QUOTES_PAUSED === true && body.quantity > 1
+        && !isPickupRateObjectId(body.selectedRate.objectId)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "Shipping multiple items is temporarily unavailable. Refresh your options." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
     if (isPickupRateObjectId(body.selectedRate.objectId) && !listing.seller.allowLocalPickup) {
       return privateJson(
         { code: "SHIPPING_CHANGED", error: "Local pickup is no longer available for this seller. Please re-select a shipping option." },

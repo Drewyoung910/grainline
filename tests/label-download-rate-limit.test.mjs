@@ -14,11 +14,12 @@ const path = "src/app/api/orders/[id]/label/route.ts";
 
 const fullRate = { object_id: "rate", amount: "5.00", currency: "USD" };
 
-function fixture({ limited, rate = fullRate, evidence = fullRate }) {
+function fixture({ limited, packages = false, rate = fullRate, evidence = fullRate }) {
   const state = { shippoCalls: 0, proofs: 0 };
   const downloadLimiter = { name: "download" };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
+    "@/lib/shipping-token": { PACKAGE_FULFILLMENT: packages },
     zod: require("zod"),
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "maker" }), isAccountAccessError: () => false },
@@ -66,13 +67,13 @@ function fixture({ limited, rate = fullRate, evidence = fullRate }) {
   }).outputText;
   const exports = {};
   vm.runInNewContext(javascript, {
-    exports, Response, console,
+    exports, Response, URL, console,
     require: (name) => dependencies[name] ?? stub(),
   }, { filename: path });
   return {
     state,
-    download: () => exports.GET(
-      new Request("https://example.test/api/orders/order/label"),
+    download: (query = "") => exports.GET(
+      new Request("https://example.test/api/orders/order/label" + query),
       { params: Promise.resolve({ id: "order" }) },
     ),
   };
@@ -116,5 +117,16 @@ test("download accepts a matching reference only with verified rate details", as
   for (const patch of [{ test: false }, { currency: "CAD" }, { amount: "61" }, { object_id: "other" }]) {
     const subject = fixture({ rate: "rate", evidence: { ...fullRate, ...patch } });
     assert.equal((await subject.download()).status, 502, JSON.stringify(patch));
+  }
+});
+
+test("disabled, malformed and duplicate package links never fall through to an order label", async () => {
+  const id = "fb905d43-0253-4764-b063-b019f38ce3f6";
+  for (const [packages, query] of [[false, "?package=" + id], [true, "?package="], [true, "?package=x"],
+    [true, "?package=" + id + "&package=" + id]]) {
+    const f = fixture({ packages });
+    assert.equal((await f.download(query)).status, 404);
+    assert.equal(f.state.proofs, 0);
+    assert.equal(f.state.shippoCalls, 0);
   }
 });

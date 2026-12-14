@@ -160,6 +160,7 @@ async function race(first, second, labelFirst) {
   assert.deepEqual(row, { labelClaimStatus: labelFirst ? "PROVIDER_PENDING" : null,
     trackingNumber: labelFirst ? null : "MANUAL123", fulfillmentStatus: labelFirst ? "PENDING" : "SHIPPED",
     shippingAmountCents: 900 });
+  return winner;
 }
 
 await owner.connect();
@@ -190,9 +191,21 @@ try {
   await checkPrice(b, "price-current");
   await owner.query(readFileSync("docs/rls-drafts/order-manual-tracking-label-claims.sql", "utf8"));
   await checkPrice(b, "price-draft");
-  await race(a, b, true);
+  const pending = await race(a, b, true);
   await race(b, a, false);
   await owner.query(readFileSync("docs/rls-drafts/order-unit-packages.sql", "utf8"));
+  // Settle the original provider reply after upgrading, without buying again.
+  const legacy = { actorUserId: "maker", orderId: "label-first" };
+  const completed = await labels.recordSellerLabelProviderResult({
+    ...legacy, claimId: pending.claimId, claimGeneration: pending.claimGeneration,
+    outcome: "SUCCESS", transactionId: "legacytx", labelUrl: "https://example.test/legacy",
+    rateObjectId: "rate-1", amountCents: 725, currency: "usd", carrier: "UPS", trackingNumber: "PRIOR1",
+  }, b);
+  assert.equal(completed.outcome, "recorded");
+  assert.deepEqual(await labels.orderPackages("maker", legacy.orderId, a), []);
+  assert.equal((await labels.sellerLabelDownload(legacy, a)).transactionId, "legacytx");
+  assert.equal((await labels.sellerLabelDownload({ ...legacy, packageId: randomUUID() }, a)).outcome, "unauthorized");
+  console.log("PG17 pre-upgrade pending purchase settled with the original single label");
   await checkPrice(b, "legacy-after-packages");
   await packages(a, b);
   await mixedPackages(a, b);
@@ -286,7 +299,11 @@ async function packages(a, b) {
   };
   deps["@/lib/orderLabelAuthority"] = loadWithStubs("src/lib/orderLabelAuthority.ts", deps);
   deps["@/lib/orderLabelFinalization"] = loadWithStubs("src/lib/orderLabelFinalization.ts", deps);
-  const { POST, GET } = loadWithStubs("src/app/api/orders/[id]/label/route.ts", deps);
+  const route = "src/app/api/orders/[id]/label/route.ts";
+  const load = paused => loadWithStubs(route, { ...deps, "@/lib/shipping-token": {
+    PACKAGE_FULFILLMENT: true, PER_UNIT_SHIPPING: !paused, PACKAGE_QUOTES_PAUSED: paused,
+  } });
+  let { POST, GET } = load(false);
   const params = { params: Promise.resolve({ id: orderId }) };
   const post = data => POST(new Request("https://example.test/label", {
     method: "POST", body: JSON.stringify(data),
@@ -308,6 +325,11 @@ async function packages(a, b) {
       const purchase = { packageId, rateObjectId: rate.objectId, expectedAmountCents: rate.amountCents };
       const results = await Promise.all([post(purchase),post(purchase)]);
       assert.deepEqual(results.map(r => r.status).sort(), [200,409], await Promise.all(results.map(r => r.text())));
+      if (!index) ({ POST, GET } = load(true));
+      const download = query => GET(new Request("https://example.test/label" + query), params);
+      assert.equal((await download("")).status, 404);
+      assert.equal((await download("?package=" + packageId + "&package=" + planned[0].id)).status, 404);
+      assert.equal((await download("?package=" + planned[0].id)).headers.get("location"), "https://example.test/label-1");
       assert.equal(receipts.size, index + 1);
       assert.equal(charges.length, index + 1);
       assert.equal(emails.length, index);

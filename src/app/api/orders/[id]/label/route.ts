@@ -440,8 +440,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     if (!success) return privateResponse(rateLimitResponse(reset, "Too many label downloads."));
 
     const { id: orderId } = await params;
-    const parcel = PACKAGE_FULFILLMENT === true ? new URL(_req.url).searchParams.get("package") : null;
-    if (parcel !== null && !z.uuid().safeParse(parcel).success) return conflictResponse("label_unavailable");
+    const requested = new URL(_req.url).searchParams.getAll("package");
+    const parcel = requested[0];
+    if (requested.length && (PACKAGE_FULFILLMENT !== true || requested.length !== 1 || !z.uuid().safeParse(parcel).success)) {
+      return conflictResponse("label_unavailable");
+    }
     const proof = await sellerLabelDownload({ actorUserId: actor.id, orderId, ...(parcel ? { packageId: parcel } : {}) });
     if (proof.outcome === "unauthorized") return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
     if (proof.outcome === "conflict") return conflictResponse(proof.reason);
