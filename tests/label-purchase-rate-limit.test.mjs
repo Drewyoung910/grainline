@@ -275,6 +275,7 @@ test("purchase holds contradictory transactions for reconciliation without recor
     { ...success, rate: { ...fullRate, provider: "UPS\0" } },
     { ...success, rate: { ...fullRate, provider: "🪵".repeat(101) } },
     { ...success, status: "ERROR", rate: { ...fullRate, test: false } },
+    { ...success, tracking_number: "bad\0number" }, { ...success, tracking_number: "x".repeat(101) },
     { ...success, metadata: "other-claim" }, null,
   ]) {
     const subject = fixture({ transaction, evidence: fullRate });

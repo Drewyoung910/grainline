@@ -11,7 +11,8 @@ import {
   fsyncSync,
   lstatSync,
   openSync,
-  renameSync,
+  linkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -29,7 +30,9 @@ import {
 } from "./postgres-url-safety.mjs";
 
 const { Client } = pg;
-const { consistentShippoRate, isDefinitiveLabelRejection, matchesShippoRateId } = await createJiti(import.meta.url)
+const {
+  consistentShippoRate, isDefinitiveLabelRejection, matchesRecordedLabel, matchesShippoRateId, providerTrackingNumber,
+} = await createJiti(import.meta.url)
   .import("../src/lib/shippoRateEvidence.ts");
 
 export const ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRMATION =
@@ -46,6 +49,7 @@ const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,255}$/;
+const isId = value => typeof value === "string" && ID_PATTERN.test(value);
 const CLAIM_PATTERN = /^order-label-claim:[0-9a-f-]{36}$/;
 const HTTPS_URL_PATTERN = /^https:\/\/[^\s]+$/;
 
@@ -112,14 +116,14 @@ export function parseOrderLabelAmbiguousReconciliationConfig(
     env,
     "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CLAIM_GENERATION",
   );
-  if (!ID_PATTERN.test(orderId) || !ID_PATTERN.test(staffUserId) || !CLAIM_PATTERN.test(claimId)) {
+  if (!isId(orderId) || !isId(staffUserId) || !CLAIM_PATTERN.test(claimId)) {
     throw new Error("Order label ambiguous reconciliation identity is invalid");
   }
   const requestedTransactionId =
     env.ORDER_LABEL_AMBIGUOUS_RECONCILIATION_TRANSACTION_ID == null
       ? null
       : required(env, "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_TRANSACTION_ID");
-  if (requestedTransactionId !== null && !ID_PATTERN.test(requestedTransactionId)) {
+  if (requestedTransactionId !== null && !isId(requestedTransactionId)) {
     throw new Error("Order label ambiguous reconciliation transaction identity is invalid");
   }
 
@@ -163,12 +167,14 @@ export function parseOrderLabelAmbiguousReconciliationConfig(
   const evidencePath = path.resolve(
     required(env, "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_EVIDENCE_PATH"),
   );
-  const expectedEvidencePath = path.join(
-    path.resolve(evidenceDirectory),
-    `order-label-ambiguous-reconciliation-${expectedCommit}-${claimGeneration}.json`,
-  );
+  // Generation numbers repeat across orders. Keep the original one-shot
+  // filename valid, and allow a private file per claim and inspection.
+  const stem = `order-label-ambiguous-reconciliation-${expectedCommit}-${claimGeneration}`;
+  const file = path.basename(evidencePath);
+  const attempt = file.match(/-([1-9][0-9]{0,5})\.json$/)?.[1];
   if (
-    evidencePath !== expectedEvidencePath
+    path.dirname(evidencePath) !== path.resolve(evidenceDirectory)
+    || (file !== stem + ".json" && (!attempt || file !== `${stem}-${sha256(claimId)}-${attempt}.json`))
     || evidenceExists(evidencePath)
     || evidenceExists(`${evidencePath}.next`)
   ) {
@@ -219,7 +225,7 @@ function object(value, label) {
 }
 
 function boundedId(value, label) {
-  if (typeof value !== "string" || !ID_PATTERN.test(value)) {
+  if (!isId(value)) {
     throw new TypeError(`${label} is invalid`);
   }
   return value;
@@ -301,12 +307,7 @@ export function validateOrderLabelProviderTransaction(
   ) {
     throw new Error("Shippo success evidence does not match the exact claim");
   }
-  const trackingNumber = transaction.tracking_number == null
-    ? null
-    : String(transaction.tracking_number).trim() || null;
-  if (trackingNumber !== null && trackingNumber.length > 100) {
-    throw new Error("Shippo tracking number exceeded its bound");
-  }
+  const trackingNumber = providerTrackingNumber(transaction.tracking_number);
   return Object.freeze({
     amountCents,
     carrier: carrierFromRate(rate),
@@ -325,11 +326,12 @@ function exactShippoNextPage(value, currentPage, rateObjectId) {
   const next = new URL(value);
   if (
     next.origin !== SHIPPO_ORIGIN
+    || next.username || next.password || next.hash
+    || next.searchParams.size !== 3
     || next.pathname.replace(/\/+$/, "") !== "/transactions"
     || next.searchParams.get("rate") !== rateObjectId
     || next.searchParams.get("results") !== String(SHIPPO_PAGE_SIZE)
     || next.searchParams.get("page") !== String(currentPage + 1)
-    || [...next.searchParams.keys()].some((key) => !["rate", "results", "page"].includes(key))
   ) {
     throw new Error("Shippo transaction pagination escaped the exact reviewed scope");
   }
@@ -462,6 +464,13 @@ export async function scanOrderLabelProviderTransactions(
     return Object.freeze({ kind: "no_transaction", providerScanSha256 });
   }
   const transaction = matches[0];
+  // A second purchase on this same rate may have lost its metadata.
+  // Never invite a retry if the scan contains any unresolved transaction.
+  if (transaction.status === "ERROR" && transactions.some(other => other !== transaction &&
+    (other.status !== "ERROR" || (other.label_url != null && other.label_url !== "")
+      || (other.tracking_number != null && other.tracking_number !== "")))) {
+    throw new Error("Shippo rejection has conflicting purchase evidence on the same rate");
+  }
   if (
     config.requestedTransactionId
     && transaction.object_id !== config.requestedTransactionId
@@ -502,11 +511,11 @@ export async function readOrderLabelAmbiguousClaim(ownerClient, config) {
     if (
       value.orderId !== config.orderId
       || value.claimId !== config.claimId
-      || Number(value.claimGeneration) !== config.claimGeneration
+      || value.claimGeneration !== config.claimGeneration
       || value.resolution !== "PROVIDER_ERROR"
       || typeof value.providerScanSha256 !== "string"
       || !SHA256_PATTERN.test(value.providerScanSha256)
-      || !ID_PATTERN.test(value.auditLogId)
+      || !isId(value.auditLogId)
     ) {
       throw new Error("Released Order label reconciliation evidence is invalid");
     }
@@ -527,18 +536,18 @@ export async function readOrderLabelAmbiguousClaim(ownerClient, config) {
     throw new Error("Exact ambiguous Order label claim state is unrecognized");
   }
   const claim = Object.freeze({
-    amountCents: Number(value.amountCents),
-    claimGeneration: Number(value.claimGeneration),
+    amountCents: value.amountCents,
+    claimGeneration: value.claimGeneration,
     claimId: value.claimId,
     claimStartedAtEpochMillis: value.outcome === "ready"
-      ? Number(value.claimStartedAtEpochMillis)
+      ? value.claimStartedAtEpochMillis
       : null,
     currency: value.currency,
     orderId: value.orderId,
     rateObjectId: value.rateObjectId,
     sellerActorUserId: value.sellerActorUserId,
     ...(value.outcome === "recorded" ? {
-      clawbackGeneration: Number(value.clawbackGeneration),
+      clawbackGeneration: value.clawbackGeneration,
       clawbackStatus: value.clawbackStatus,
       outcome: "recorded",
       stripeTransferId: value.stripeTransferId,
@@ -552,9 +561,9 @@ export async function readOrderLabelAmbiguousClaim(ownerClient, config) {
     || !Number.isSafeInteger(claim.amountCents)
     || claim.amountCents < 0
     || claim.amountCents > 500_000
-    || !/^[a-z]{3}$/.test(claim.currency)
-    || !ID_PATTERN.test(claim.rateObjectId)
-    || !ID_PATTERN.test(claim.sellerActorUserId)
+    || typeof claim.currency !== "string" || !/^[a-z]{3}$/.test(claim.currency)
+    || !isId(claim.rateObjectId)
+    || !isId(claim.sellerActorUserId)
     || (claim.outcome === "ready" && (
       !Number.isSafeInteger(claim.claimStartedAtEpochMillis)
       || claim.claimStartedAtEpochMillis < 1
@@ -568,8 +577,8 @@ export async function readOrderLabelAmbiguousClaim(ownerClient, config) {
     || !new Set([
       "NOT_REQUIRED", "RETRYING", "RETRY_PENDING", "REVERSED", "MANUAL_REVIEW",
     ]).has(claim.clawbackStatus)
-    || (claim.stripeTransferId !== null && !ID_PATTERN.test(claim.stripeTransferId))
-    || !ID_PATTERN.test(claim.transactionId)
+    || (claim.stripeTransferId !== null && !isId(claim.stripeTransferId))
+    || !isId(claim.transactionId)
   )) {
     throw new Error("Recorded Order label reconciliation evidence is invalid");
   }
@@ -676,8 +685,9 @@ export function writeOrderLabelAmbiguousEvidence(filePath, value) {
     closeSync(fd);
   }
   chmodSync(nextPath, 0o600);
-  renameSync(nextPath, filePath);
-  chmodSync(filePath, 0o600);
+  // Publish atomically without overwriting evidence from a concurrent run.
+  linkSync(nextPath, filePath);
+  unlinkSync(nextPath);
   const stat = lstatSync(filePath);
   if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) {
     throw new Error("Order label reconciliation evidence is not a private regular file");
@@ -748,7 +758,22 @@ export async function runOrderLabelAmbiguousReconciliation(
     throw new Error("Recorded Order label claim no longer has exact provider SUCCESS evidence");
   }
   let outcome;
-  if (scan.kind === "no_transaction") {
+  if (state.outcome === "recorded") {
+    // The original commit already reserved the notification and deduction.
+    // Leave in-flight and retryable deductions to the existing batch worker.
+    const current = await readOrderLabelAmbiguousClaim(ownerClient, config);
+    if (current.outcome !== "recorded" || !matchesRecordedLabel(current, { ...claim, transactionId: scan.transactionId })
+      || current.sellerActorUserId !== claim.sellerActorUserId
+      || current.stripeTransferId !== claim.stripeTransferId) {
+      throw new Error("Recorded Order label claim changed during reconciliation");
+    }
+    outcome = {
+      clawbackStatus: current.clawbackStatus, databaseOutcome: "recorded", productionChanged: false,
+      status: current.clawbackStatus === "REVERSED" || current.clawbackStatus === "NOT_REQUIRED"
+        ? "already-finalized"
+        : "recorded-with-clawback-follow-up",
+    };
+  } else if (scan.kind === "no_transaction") {
     outcome = {
       databaseOutcome: "not_released",
       productionChanged: false,
@@ -777,7 +802,7 @@ export async function runOrderLabelAmbiguousReconciliation(
       trackingNumber: scan.trackingNumber,
       transactionId: scan.transactionId,
     });
-    if (recorded.outcome !== "recorded") {
+    if (recorded.outcome !== "recorded" || !matchesRecordedLabel(recorded, { ...claim, transactionId: scan.transactionId })) {
       throw new Error("Exact Shippo success was not recorded against the ambiguous claim");
     }
     let clawbackStatus = recorded.clawbackStatus;

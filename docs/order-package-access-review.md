@@ -37,6 +37,21 @@ Use a private SQL table with ENABLE and FORCE and no policies. A row contains pa
 
 [Local behavior and release evidence](analytics-review-20261212.md#december-13-per-unit-shipping)
 
+## Interrupted carrier purchases
+
+The staged migration uses one eligibility rule across the two owner-only recovery operations and the existing hourly review count. A returned ambiguous outcome qualifies immediately. A request left pending by a stopped worker qualifies after 30 minutes on the database UTC clock. This is an inspection threshold, never permission to assume the purchase failed. It applies to older single-label orders too.
+
+| Carrier or database evidence | Action |
+| --- | --- |
+| No matching transaction, nonterminal status, changed identity or conflicting evidence | Keep the hold. Escalate missing evidence to the carrier, including a possible stop before the request left the server. Never clear the claim by age. |
+| A unique matching carrier rejection with no signs of purchase | The reviewed operator can release only the same order, claim and generation. Recheck under lock. Preserve earlier labels and require a fresh quote before buying again. |
+| A matching purchase | Use normal seller finalization. Compare the saved order, generation, claim, transaction, rate, cents and currency before committing or reserving mail. Only the final box completes the shipment. |
+| Already recorded | Check carrier evidence and read the claim again. Leave outstanding deductions to the existing worker or manual review. Never start a new purchase here. |
+
+The [operator](../scripts/order-label-ambiguous-reconciliation-operator.mjs) still requires separate authorization, the exact reviewed commit and an active staff identity. The ordinary app and staff roles cannot execute the owner-only inspection or release. Keep a fresh private evidence file per completed inspection. The original filename remains valid for one run. To preserve multiple inspections use `order-label-ambiguous-reconciliation-<commit>-<generation>-<sha256-of-full-claim-id>-<attempt>.json` with a positive attempt up to 999999 in the reviewed directory. A leftover temporary file warrants investigation. Do not overwrite evidence or infer the outcome from a file's absence.
+
+For rollout, verify the alert reaches someone with access to the protected order lookup. The admin counter has no individual identifiers. Confirm the carrier search and any escalation on test-mode accounts, including both older and newer orders. Verify the cost of the hourly aggregate on realistic order history. Legacy orders still use the earlier seller controls and rely on server refusal when a pending purchase blocks a refund.
+
 ## Voided postage and review dismissal
 
 **Reproduced on the staged candidate.** With two voided $61 labels and $122 already deducted, the staff detail returned no reason and an actionable review version. Ordinary dismissal could clear the flag despite the seller refund hold.

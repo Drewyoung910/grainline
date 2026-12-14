@@ -35,7 +35,7 @@ import {
 } from "@/lib/requestBody";
 import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { logServerError } from "@/lib/serverErrorLogger";
-import { consistentShippoRate, isDefinitiveLabelRejection, matchesShippoRateId, type ShippoRateEvidence } from "@/lib/shippoRateEvidence";
+import { consistentShippoRate, isDefinitiveLabelRejection, matchesShippoRateId, providerTrackingNumber, type ShippoRateEvidence } from "@/lib/shippoRateEvidence";
 import { sanitizeShippoProviderErrorBody } from "@/lib/shippoErrorSanitize";
 import {
   classifyShippoTransactionStatus,
@@ -384,7 +384,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         transactionId, labelUrl, rateObjectId: claim.rateObjectId,
         amountCents, currency: normalizedCurrency,
         carrier,
-        trackingNumber: transaction.tracking_number?.trim() || null,
+        trackingNumber: providerTrackingNumber(transaction.tracking_number),
       });
       if (recorded.outcome !== "recorded") {
         throw new TypeError("Recorded Order label changed state unexpectedly");

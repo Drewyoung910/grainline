@@ -114,7 +114,8 @@ export default async function SellerOrderDetailPage({
   const { summary, partial, replacementBox, hasVoidedLabel } = packageProgress(packages);
   const nextBox = replacementBox ?? packages.find(parcel => !parcel.carrier);
   const voidedCostCents = packages.reduce((sum, parcel) => sum + (parcel.voided ? parcel.cents ?? 0 : 0), 0);
-  const postageReview = voidedCostCents > 0;
+  const labelHeld = packages.some(parcel => parcel.held);
+  const postageReview = voidedCostCents > 0 || labelHeld;
   const hasOutsidePostage = packages.some(parcel => parcel.replacement || (parcel.carrier && parcel.cents === null));
   const previousCostCents = packages.reduce((sum, parcel) => sum + (parcel.cents ?? 0), 0);
   const externalRefund = (
@@ -714,7 +715,9 @@ export default async function SellerOrderDetailPage({
       {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
         && order.labelStatus !== "PURCHASED" && postageReview && (
         <p className="card-section px-4 py-3 text-sm text-neutral-600">
-          Contact support before refunding. We need to check the original label charges and any carrier credits.
+          {labelHeld
+            ? "Refunds are paused while we check the shipping label. Refresh the order before trying again."
+            : "Contact support before refunding. We need to check the original label charges and any carrier credits."}
         </p>
       )}
       {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
@@ -790,15 +793,15 @@ export default async function SellerOrderDetailPage({
                   <p className="text-sm [overflow-wrap:anywhere]">
                     {packageName(myItems.find(item => item.id === nextBox.itemId), nextBox.unit)}
                   </p>
-                  {replacementBox ? (
+                  {labelHeld ? (
+                    <p role="status">A label is being processed or needs review. Refresh before continuing. If it stays pending, contact support.</p>
+                  ) : replacementBox ? (
                     <>
                       <p className="text-sm">The original label was voided or reconciled. If you shipped this box with a replacement label bought elsewhere, enter its new tracking number. This won’t buy postage or issue a credit.</p>
                       {status === "SHIPPED" && <p className="text-sm">The buyer will see the new tracking on this order. The original shipment date and delivery estimate stay the same.</p>}
                       <FulfillmentActionForm orderId={order.id} packageId={replacementBox.id} replacement action="shipped" />
                       <p className="text-xs text-neutral-600">Contact support if you need to cancel or check a postage credit.</p>
                     </>
-                  ) : nextBox.held ? (
-                    <p role="status">A label is being processed or needs review. Refresh before continuing. If it stays pending, contact support.</p>
                   ) : (
                     <>
                       <LabelSection orderId={order.id} packageId={nextBox.id} previousCostCents={previousCostCents}

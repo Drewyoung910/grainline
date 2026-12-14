@@ -65,8 +65,8 @@ async function produce(problem) {
       accountDeletionSideEffect: { count: () => 0 },
     }) },
     "@/lib/orderOpsHealth": { orderOpsHealthSummary: () => ({
-      issueCount: problem ? 1 : 0, ambiguousRefundCount: problem ? 1 : 0, staleRefundClaimCount: 0,
-      manualReviewLabelClawbackCount: 0, overdueLabelClawbackRetryCount: 0, agingReviewNeededCount: 0,
+      issueCount: problem ? 2 : 0, ambiguousRefundCount: problem ? 1 : 0, staleRefundClaimCount: 0,
+      manualReviewLabelClawbackCount: problem ? 1 : 0, overdueLabelClawbackRetryCount: 0, agingReviewNeededCount: 0,
       staleCheckoutReservationCount: 0, recentPayoutFailureCount: 0,
     }) },
     "@/lib/orderDisputeRecoveryAuthority": { orderDisputeRecoveryHealthSummary: () => ({
@@ -93,7 +93,8 @@ test("restricted projection matches the job and does not return raw diagnostic f
     { at: start + 2000 });
   const snapshot = await readOpsSnapshot();
   assert.equal(snapshot.state, "complete");
-  assert.equal(snapshot.issues.length, 5);
+  assert.equal(snapshot.issues.length, 6);
+  assert.ok(snapshot.issues.some(x => /Label purchases or costs/.test(x.label) && x.count === 1));
   assert.deepEqual(snapshot.issues.filter(x => x.capped).map(x => x.count).sort(), [25, 25, 50]);
   assert.ok(snapshot.issues.some(x => /Refunds/.test(x.label) && x.count === 1));
   assert.ok(snapshot.issues.some(x => /emails/.test(x.label) && x.count === 2));

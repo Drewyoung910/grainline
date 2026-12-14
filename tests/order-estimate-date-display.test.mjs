@@ -464,6 +464,25 @@ for (const kind of ["seller", "buyer"]) {
   });
 }
 
+test("an interrupted first package pauses new refunds and tracking until the label clears", async () => {
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null });
+  pending.items[0].quantity = 2;
+  const boxes = [1, 2].map(unit => ({ id: "box" + unit, itemId: "item", unit,
+    carrier: null, tracking: null, cents: null, held: true }));
+  const render = async () => (await detail("seller", pending, null, undefined, boxes)).html;
+  const waiting = await render();
+  assert.match(waiting, /label is being processed/i);
+  assert.doesNotMatch(waiting, /Refund in full|Get label rates|Already shipped this box/);
+  pending.sellerRefundState = "PROCESSING";
+  assert.match(await render(), /Try the refund again/);
+  pending.sellerRefundState = "NONE";
+  boxes.forEach(box => { box.held = false; });
+  const released = await render();
+  assert.match(released, /Refund in full/);
+  assert.match(released, /Get label rates/);
+  assert.match(released, /Already shipped this box/);
+});
+
 test("package tracking survives a full refund hold without offering a label to ship", async () => {
   const parcels = [
     { id: "box1", itemId: "item", unit: 1, carrier: "UPS", tracking: "BOX1", cents: 6100 },

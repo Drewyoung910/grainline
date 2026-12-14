@@ -1,3 +1,4 @@
+import { matchesRecordedLabel } from "@/lib/shippoRateEvidence";
 import { prisma } from "@/lib/db";
 import { renderOrderShippedEmail } from "@/lib/email";
 import { enqueueEmailOutboxOnce, processEmailOutboxJobById } from "@/lib/emailOutbox";
@@ -27,6 +28,9 @@ export async function finalizeSellerLabelProviderResult(
 ): Promise<SellerLabelProviderRecordResult> {
   const committed = await prisma.$transaction(async (tx) => {
     const result = await recordSellerLabelProviderResult(input, tx);
+    if (result.outcome === "recorded" && (input.outcome !== "SUCCESS" || !matchesRecordedLabel(result, input))) {
+      throw new TypeError("Recorded label does not match the purchase");
+    }
     if (
       result.outcome !== "recorded"
       || result.fulfillmentStatus !== "SHIPPED"

@@ -197,6 +197,9 @@ describe("Order label ambiguous reconciliation operator", () => {
     );
     for (const [overrides, pattern] of [
       [{ metadata: "wrong" }, /metadata/],
+      [{ tracking_number: { value: "carrier" } }, /tracking/],
+      [{ tracking_number: "bad\0number" }, /tracking/],
+      [{ tracking_number: "x".repeat(101) }, /tracking/],
       [{ test: true }, /mode/],
       [{ rate: { ...transaction().rate, object_id: "wrong" } }, /rate/],
       [{ status: "QUEUED" }, /terminal/],
@@ -310,6 +313,27 @@ describe("Order label ambiguous reconciliation operator", () => {
     );
   });
 
+  it("refuses repeated page controls and contradictory same-rate purchases before releasing postage", async () => {
+    const cfg = config(os.tmpdir());
+    const rejection = transaction({ status: "ERROR", label_url: null, tracking_number: null });
+    const calls = [];
+    for (const extra of ["&page=3", "&rate=other", "&results=1"]) {
+      await assert.rejects(scanOrderLabelProviderTransactions(claim(), cfg, async () => jsonResponse({
+        count: 2, results: [rejection],
+        next: "https://api.goshippo.com/transactions/?page=2&rate=" + RATE_ID + "&results=100" + extra,
+      })), /escaped the exact reviewed scope/);
+    }
+    for (const metadata of [null, "another-claim"]) {
+      await assert.rejects(runOrderLabelAmbiguousReconciliation(cfg, {
+        appDependencies: {}, ownerClient: fakeOwnerClient(claim(), calls), stripeClient: {},
+        fetchImpl: async () => jsonResponse({ count: 2, next: null, results: [
+          rejection, transaction({ object_id: "other", metadata }),
+        ] }),
+      }), /conflicting purchase evidence/);
+    }
+    assert.deepEqual(calls, []);
+  });
+
   it("keeps absent provider evidence fenced and releases only exact ERROR", async () => {
     const directory = path.join(os.tmpdir(), "order-label-evidence");
     const releaseCalls = [];
@@ -377,6 +401,16 @@ describe("Order label ambiguous reconciliation operator", () => {
     assert.equal(recovered.outcome.productionChanged, false);
   });
 
+  it("rejects malformed stored evidence before contacting the carrier", async () => {
+    for (const patch of [{ amountCents: null }, { rateObjectId: null }, { sellerActorUserId: false },
+      { claimGeneration: "7" }, { claimStartedAtEpochMillis: true }]) {
+      await assert.rejects(runOrderLabelAmbiguousReconciliation(config(os.tmpdir()), {
+        ownerClient: fakeOwnerClient({ ...claim(), ...patch }, []), appDependencies: {}, stripeClient: {},
+        fetchImpl: async () => assert.fail("invalid claim reached carrier"),
+      }), /claim evidence is invalid/);
+    }
+  });
+
   it("records one exact success and converges or defers its Stripe clawback", async () => {
     const directory = path.join(os.tmpdir(), "order-label-evidence");
     const parsed = config(directory, {
@@ -404,6 +438,15 @@ describe("Order label ambiguous reconciliation operator", () => {
       trackingNumber: "tracking-1",
       transactionId: "shippo-transaction-1",
     };
+    for (const patch of [{ orderId: "another" }, { claimId: "other" }, { claimGeneration: 8 },
+      { rateObjectId: "other" }, { transactionId: "other" }, { amountCents: 476 }, { currency: "cad" }]) {
+      await assert.rejects(runOrderLabelAmbiguousReconciliation(parsed, {
+        appDependencies: { ...appDependencies({ ...baseRecorded, ...patch }, []),
+          settleLabelClawback: async () => assert.fail("mismatched record reached deduction") },
+        ownerClient: fakeOwnerClient(claim(), []), stripeClient: {},
+        fetchImpl: async () => jsonResponse({ count: 1, next: null, results: [transaction()] }),
+      }), /not recorded against the ambiguous claim/);
+    }
     const successEvents = [];
     const success = await runOrderLabelAmbiguousReconciliation(parsed, {
       appDependencies: appDependencies(baseRecorded, successEvents),
@@ -482,7 +525,36 @@ describe("Order label ambiguous reconciliation operator", () => {
     );
     assert.equal(restarted.outcome.status, "recorded-with-clawback-follow-up");
     assert.equal(restarted.outcome.clawbackStatus, "RETRY_PENDING");
-    assert.equal(restartEvents.filter((event) => event.type === "provider").length, 1);
+    assert.equal(restarted.outcome.productionChanged, false);
+    assert.deepEqual(restartEvents, [], "recorded purchases must stay with the existing deduction worker");
+  });
+
+  it("retains the initial check and later attempts for different claims on the same commit", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "order-label-recheck-"));
+    const parse = (id, file) => parseOrderLabelAmbiguousReconciliationConfig({
+      ...baseEnv(dir),
+      ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CLAIM_ID: id,
+      ORDER_LABEL_AMBIGUOUS_RECONCILIATION_EVIDENCE_PATH: file,
+    }, { evidenceDirectory: dir });
+    try {
+      const original = config(dir).evidencePath;
+      writeOrderLabelAmbiguousEvidence(original, { status: "provider-escalation-required" });
+      const another = `order-label-claim:${randomUUID()}`;
+      const file = (id, attempt) => original.replace(/\.json$/, "-" + sha256(id) + "-" + attempt + ".json");
+      for (const id of [CLAIM_ID, another]) {
+        for (const attempt of [1, 2]) {
+          const next = parse(id, file(id, attempt)).evidencePath;
+          writeOrderLabelAmbiguousEvidence(next, { claimIdSha256: sha256(id) });
+          assert.throws(() => parse(id, next), /not fresh/);
+        }
+      }
+      for (const wrong of [original, file(another, 3), file(CLAIM_ID, "../3"), file(CLAIM_ID, 0)]) {
+        assert.throws(() => parse(CLAIM_ID, wrong), /not fresh/);
+      }
+      assert.equal(JSON.parse(readFileSync(original, "utf8")).status, "provider-escalation-required");
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
   });
 
   it("writes only private sanitized evidence", () => {

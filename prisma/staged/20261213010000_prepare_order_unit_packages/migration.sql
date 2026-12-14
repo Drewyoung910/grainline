@@ -606,8 +606,30 @@ END $patch$;
 -- A later purchase reuses the order claim slot but retains the most recent
 -- successful transaction. Only the operator can release an ambiguous claim.
 DO $release$
-DECLARE prior pg_proc%ROWTYPE; def text; guard text;
+DECLARE
+  prior pg_proc%ROWTYPE;
+  def text;
+  guard text;
+  -- Both owner operations use the same clock and eligibility rule. A lost
+  -- worker can leave a claim pending without ever recording ambiguity.
+  eligible text := $src$(o."labelClaimStatus" = 'PROVIDER_AMBIGUOUS' OR
+        (o."labelClaimStatus" = 'PROVIDER_PENDING'
+         AND o."labelClaimStartedAt" <= (statement_timestamp() AT TIME ZONE 'UTC') - interval '30 minutes'))$src$;
 BEGIN
+  SELECT * INTO STRICT prior FROM pg_proc
+    WHERE oid='public.grainline_order_label_ambiguous_claim_read(text,text,text,bigint)'::regprocedure;
+  IF encode(sha256(convert_to(prior.prosrc,'UTF8')),'hex') <> '341e6ece9b56c9eb99e9c0e45edb11062ca5f45563e35880a539f250018430a8'
+     OR prior.proowner<>current_user::regrole OR NOT prior.prosecdef
+     OR prior.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+     OR EXISTS (SELECT FROM aclexplode(coalesce(prior.proacl,acldefault('f',prior.proowner)))
+                WHERE grantee<>prior.proowner) THEN
+    RAISE EXCEPTION 'Unexpected label recovery read predecessor';
+  END IF;
+  guard := replace(eligible,'o."','source_order."');
+  def := replace(pg_get_functiondef(prior.oid), $src$source_order."labelClaimStatus" = 'PROVIDER_AMBIGUOUS'$src$, guard);
+  IF strpos(def,guard)=0 THEN RAISE EXCEPTION 'Missing label recovery read guard'; END IF;
+  EXECUTE def;
+
   SELECT * INTO STRICT prior FROM pg_proc
     WHERE oid='public.grainline_order_label_ambiguous_release(text,text,text,bigint,text,text)'::regprocedure;
   IF encode(sha256(convert_to(prior.prosrc,'UTF8')),'hex') <> '66b83a08cd46e5e185123734a5831998657679d219c223fdcf1b544100d0138e'
@@ -629,6 +651,28 @@ BEGIN
      OR locked_order."labelStatus"::text = 'PURCHASED' THEN$src$, guard);
   IF strpos(def,guard)=0 THEN RAISE EXCEPTION 'Missing prior label guard'; END IF;
   def := replace(def, 'p_resolution <>', 'p_resolution IS DISTINCT FROM');
+  guard := replace(eligible,'o."','locked_order."') || ' IS NOT TRUE';
+  def := replace(def, $src$locked_order."labelClaimStatus" <> 'PROVIDER_AMBIGUOUS'$src$, guard);
+  IF strpos(def,guard)=0 THEN RAISE EXCEPTION 'Missing locked label recovery guard'; END IF;
+  EXECUTE def;
+
+  -- Extend the existing hourly count of orders needing manual label review.
+  -- The partial claim index excludes orders that never requested postage.
+  SELECT * INTO STRICT prior FROM pg_proc
+    WHERE oid='public.grainline_order_ops_health_summary()'::regprocedure;
+  IF encode(sha256(convert_to(prior.prosrc,'UTF8')),'hex') <> '35529b05c04015c3c6caab0fe6ef59043a92c57a6d6fe16f65b39b1a0a234cac'
+     OR prior.proowner<>current_user::regrole OR NOT prior.prosecdef
+     OR prior.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+     OR NOT has_function_privilege('grainline_app_runtime',prior.oid,'EXECUTE')
+     OR EXISTS (SELECT FROM aclexplode(coalesce(prior.proacl,acldefault('f',prior.proowner)))
+                WHERE grantee NOT IN (prior.proowner,'grainline_app_runtime'::regrole)) THEN
+    RAISE EXCEPTION 'Unexpected label review summary predecessor';
+  END IF;
+  guard := $src$source_order."labelClawbackStatus" = 'MANUAL_REVIEW'
+            OR (source_order."labelClaimId" IS NOT NULL AND $src$
+    || replace(eligible,'o."','source_order."') || ')';
+  def := replace(pg_get_functiondef(prior.oid), $src$source_order."labelClawbackStatus" = 'MANUAL_REVIEW'$src$, guard);
+  IF strpos(def,guard)=0 THEN RAISE EXCEPTION 'Missing label review count'; END IF;
   EXECUTE def;
 END $release$;
 
@@ -672,13 +716,13 @@ BEGIN
   SELECT encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n' ORDER BY proname COLLATE "C"), 'UTF8')), 'hex')
   INTO definitions
   FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
-    ('grainline_order_label_ambiguous_release','grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
+    ('grainline_order_ops_health_summary','grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release','grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
      'grainline_order_seller_label_preflight','grainline_order_seller_label_quote_replace',
      'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
      'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
      'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
      'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship');
-  IF definitions IS DISTINCT FROM '66ee76dae663e0cecece0bf92cd90c34edaf129d42a51a41d75f61a5fae5b1f9' THEN
+  IF definitions IS DISTINCT FROM '3df9d3891c5fffbd74babba96e7ca61f11b3417b7b247bc0b8e16ef016616ebf' THEN
     RAISE EXCEPTION 'Package routine definitions changed %', definitions;
   END IF;
   IF NOT EXISTS (

@@ -25,6 +25,7 @@ import { packageSwitches } from "../../src/lib/packageStage.mjs";
 import { verifyRefundReadiness } from "../../scripts/refund-runtime-readiness.mjs";
 import { verifyPackageReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
 import { correctionClient, correctionInventory } from "../../tests/helpers/postage-corrections.mjs";
+import { runOrderLabelAmbiguousReconciliation } from "../../scripts/order-label-ambiguous-reconciliation-operator.mjs";
 import { provePaidCartRemainder } from "./prove-paid-cart-remainder.mjs";
 import { CART_MIGRATION, REFUND_MIGRATION as refundMigration, inspectPackageRelease, CASE_MIGRATION, PACKAGE_MIGRATION, PACKAGE_SHA } from "../../scripts/order-package-release.mjs";
 import { deployReviewedTarget } from "../../scripts/order-package-deploy.mjs";
@@ -1084,9 +1085,10 @@ try {
     SELECT oid, prosrc, proacl FROM pg_proc WHERE proname IN
       ('grainline_order_seller_fulfillment_transition','grainline_order_seller_label_claim',
        'grainline_order_label_clawback_claim_batch','grainline_order_seller_label_provider_record',
-       'grainline_order_buyer_detail_v4','grainline_case_open') ORDER BY oid`)).rows;
+       'grainline_order_buyer_detail_v4','grainline_case_open',
+       'grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release','grainline_order_ops_health_summary') ORDER BY oid`)).rows;
   const baseline = await predecessors();
-  assert.equal(baseline.length, 6);
+  assert.equal(baseline.length, 9);
   if (withRefunds) {
     await owner.query("BEGIN");
     try {
@@ -1206,6 +1208,23 @@ try {
   await checkPrice(b, "price-draft");
   await race(a, b, true);
   await race(b, a, false);
+  // A worker may have stopped on an old single-label order before the upgrade.
+  await owner.query("BEGIN");
+  try {
+    await owner.query(`SET LOCAL TIME ZONE 'America/Chicago';
+      INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+        VALUES ('legacy-agent','legacy-agent','legacy-agent@example.test','Fixture','EMPLOYEE',false,now(),now())`);
+    for (const [minutes, expected] of [[29, "conflict"], [31, "ready"]]) {
+      await owner.query(`UPDATE public."Order" SET "labelClaimStartedAt"=(now() AT TIME ZONE 'UTC')-$2*interval '1 minute'
+        WHERE id=$1`, [legacy.orderId, minutes]);
+      const { rows } = await owner.query(
+        "SELECT public.grainline_order_label_ambiguous_claim_read($1,$2,$3,$4) AS r",
+        ["legacy-agent", legacy.orderId, pending.claimId, pending.claimGeneration]);
+      assert.equal(rows[0].r.outcome, expected);
+    }
+  } finally {
+    await owner.query("ROLLBACK");
+  }
   // Settle the original provider reply after upgrading, without buying again.
   const completed = await labels.recordSellerLabelProviderResult({
     ...legacy, claimId: pending.claimId, claimGeneration: pending.claimGeneration,
@@ -1355,6 +1374,8 @@ async function packages(a, b, afterPause, installRefunds) {
     await assert.rejects(verifyRefundReadiness(client, "ci"), /readiness gate stopped/);
   }
   for (const [damage, restore, client] of [
+    ["GRANT EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_claim_read(text,text,text,bigint) TO grainline_app_runtime",
+     "REVOKE EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_claim_read(text,text,text,bigint) FROM grainline_app_runtime", a.db],
     ["GRANT EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_release(text,text,text,bigint,text,text) TO grainline_staff_read_runtime",
      "REVOKE EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_release(text,text,text,bigint,text,text) FROM grainline_staff_read_runtime", staffDb],
     ['ALTER TABLE public."OrderItem" DISABLE TRIGGER grainline_package_seed',
@@ -1975,6 +1996,7 @@ async function packages(a, b, afterPause, installRefunds) {
     assert.equal(await tracking("agent"), null);
     console.log("PG17 staff-only tracking, partial and complete packages, ban and retention passed");
     console.log("Two separate purchases, payout deductions, downloads, tracking, replay, manual and cleanup passed");
+    await interruptedWorker(a, b, staffDb, deps, emails);
     return staffDb;
   } finally {
     await prisma.$disconnect();
@@ -2027,6 +2049,130 @@ async function paidPackageOrder(runtime, suffix = "") {
   return created.order_id;
 }
 
+async function labelReviewCount(db) {
+  const { rows: [row] } = await db.query(
+    "SELECT manual_review_label_clawback_count FROM public.grainline_order_ops_health_summary()");
+  return Number(row.manual_review_label_clawback_count);
+}
+
+// Stop immediately after the durable claim. No catch or timeout handler ran.
+// Exercise the same owner lookup, provider scan and runtime writes as the CLI.
+async function interruptedWorker(a, b, staffDb, deps, emails) {
+  const initialReviewCount = await labelReviewCount(a.db);
+  await assert.rejects(labelReviewCount(staffDb), { code: "42501" });
+  const orderId = "worker-stop";
+  await seedOrder(orderId, true);
+  const input = { actorUserId: "maker", orderId };
+  const boxes = () => labels.orderPackages("maker", orderId, b);
+  const [first, second] = await boxes();
+  const appDependencies = {
+    ...deps["@/lib/orderLabelFinalization"],
+    ...deps["@/lib/labelClawbackProvider"],
+    finalizeLabelClawback: result => labels.finalizeLabelClawback(result, a),
+  };
+  const deductions = [];
+  const stripeClient = { transfers: { async createReversal(transfer, params, options) {
+    deductions.push(options.idempotencyKey);
+    return { ...params, transfer, currency: "usd", created: Math.floor(Date.now()/1000),
+      id: "trr_worker" + deductions.length };
+  } } };
+  const initialEmails = emails.length;
+  for (const [index, parcel] of [first, second, second].entries()) {
+    const rate = { packageId: parcel.id, objectId: "stopped-" + index, amountCents: 725,
+      currency: "usd", label: "UPS Ground" };
+    const offer = await labels.replaceSellerLabelQuote({ ...input, shipmentId: "ship-" + index, rates: [rate] }, a);
+    assert.equal(offer.outcome, "changed");
+    const claim = await labels.claimSellerLabelPurchase({ ...input, rateObjectId: rate.objectId }, a);
+    assert.equal(claim.outcome, "claimed");
+    const { claimId, claimGeneration } = claim;
+    const config = { orderId, claimId, claimGeneration, staffUserId: "agent", shippoTestMode: true };
+    const args = ["agent", orderId, claimId, claimGeneration];
+    const read = "SELECT public.grainline_order_label_ambiguous_claim_read($1,$2,$3,$4) AS r";
+    const release = "SELECT public.grainline_order_label_ambiguous_release($1,$2,$3,$4,'PROVIDER_ERROR',$5) AS r";
+    const inspect = async values => (await owner.query(read, values)).rows[0].r;
+    const refuseRelease = async () => assert.equal((await owner.query(release, [...args, "a".repeat(64)])).rows[0].r.outcome, "conflict");
+    const recover = results => runOrderLabelAmbiguousReconciliation(config, {
+      ownerClient: owner, stripeClient, appDependencies,
+      fetchImpl: async (url, options) => {
+        assert.equal(options.method ?? "GET", "GET");
+        assert.equal(new URL(url).searchParams.get("rate"), rate.objectId);
+        return Response.json({ count: results.length, results, next: null });
+      },
+    });
+    const transaction = { status: "SUCCESS", test: true, metadata: claimId, object_id: "interrupted-" + index,
+      rate: { object_id: rate.objectId, amount: "7.25", provider: "UPS", currency: "USD", test: true },
+      label_url: "https://example.test/label", tracking_number: "INTERRUPTED" + index };
+    assert.equal((await inspect(args)).outcome, "conflict");
+    assert.equal(await labelReviewCount(a.db), initialReviewCount);
+    await refuseRelease();
+    await owner.query(`UPDATE public."Order" SET "labelClaimStartedAt"=(now() AT TIME ZONE 'UTC')-interval '1 day'
+      WHERE id=$1`, [orderId]);
+    for (const runtime of [a.db, staffDb]) {
+      await assert.rejects(runtime.query(read, args), { code: "42501" });
+      await assert.rejects(runtime.query(release, [...args, "a".repeat(64)]), { code: "42501" });
+    }
+    assert.equal(await inspect(["maker", ...args.slice(1)]), null);
+    assert.equal(await inspect([...args.slice(0, 3), claimGeneration + 1]), null);
+    assert.equal((await inspect(args)).outcome, "ready");
+    assert.equal((await recover([])).outcome.status, "provider-escalation-required");
+    assert.equal(await labelReviewCount(a.db), initialReviewCount + 1);
+    await assert.rejects(recover([{ ...transaction, status: "QUEUED" }]), /terminal/);
+    assert.equal((await boxes()).every(box => box.held), true);
+    assert.equal((await a.db.query("SELECT public.grainline_seller_refund_preflight('maker',$1) AS r",
+      [orderId])).rows[0].r, "LABEL_BLOCKED");
+    assert.equal((await manual.transitionSellerOrderFulfillment({ ...input, packageId: parcel.id,
+      action: "shipped", trackingNumber: "MANUAL1", trackingCarrier: "UPS" }, b)).outcome, "conflict");
+    if (index === 1) {
+      const rejection = { ...transaction, status: "ERROR", tracking_number: null, label_url: null };
+      assert.equal((await recover([rejection])).outcome.status, "released-provider-error");
+      assert.equal((await recover([])).outcome.status, "already-released");
+      assert.equal((await boxes())[1].carrier, null);
+    } else {
+      if (index === 2) {
+        // Simulate a changed database response *after* the real label write.
+        // Both the package and its shipment notification must roll back.
+        const authority = deps["@/lib/orderLabelAuthority"];
+        const changed = loadWithStubs("src/lib/orderLabelFinalization.ts", {
+          ...deps, "@/lib/orderLabelAuthority": {
+            ...authority,
+            async recordSellerLabelProviderResult(request, tx) {
+              const saved = await authority.recordSellerLabelProviderResult(request, tx);
+              assert.equal(saved.outcome, "recorded");
+              return { ...saved, transactionId: "different-transaction" };
+            },
+          },
+        });
+        await assert.rejects(changed.finalizeSellerLabelProviderResult({
+          ...input, claimId, claimGeneration, outcome: "SUCCESS", transactionId: transaction.object_id,
+          rateObjectId: rate.objectId, labelUrl: transaction.label_url, amountCents: rate.amountCents,
+          currency: rate.currency, carrier: "UPS", trackingNumber: transaction.tracking_number,
+        }), /does not match the purchase/);
+        assert.equal((await inspect(args)).outcome, "ready");
+        assert.equal((await boxes())[1].carrier, null);
+        assert.equal(emails.length, initialEmails);
+        assert.equal((await owner.query(`SELECT count(*)::int AS n FROM public."Notification"
+          WHERE link='/dashboard/orders/'||$1`, [orderId])).rows[0].n, 0);
+      }
+      assert.equal((await recover([transaction])).outcome.status, "recorded-and-finalized");
+      await refuseRelease();
+      const again = await recover([transaction]);
+      assert.equal(again.outcome.status, "already-finalized");
+      assert.equal(again.outcome.productionChanged, false);
+      assert.equal((await labels.sellerLabelDownload({ ...input, packageId: parcel.id }, b)).transactionId, transaction.object_id);
+    }
+    assert.equal((await boxes()).some(box => box.held), false);
+    assert.equal((await labels.sellerLabelDownload({ ...input, packageId: first.id }, b)).transactionId, "interrupted-0");
+    assert.equal(await labelReviewCount(a.db), initialReviewCount);
+    assert.equal(deductions.length, index === 2 ? 2 : 1);
+    assert.equal(emails.length, initialEmails + (index === 2 ? 1 : 0));
+  }
+  assert.equal(new Set(deductions).size, 2);
+  assert.deepEqual((await boxes()).map(box => box.tracking), ["INTERRUPTED0", "INTERRUPTED2"]);
+  assert.equal((await owner.query(`SELECT count(*)::int AS n FROM public."Notification"
+    WHERE link='/dashboard/orders/'||$1`, [orderId])).rows[0].n, 1);
+  console.log("PG17 recovered interrupted first and last labels with one rejection, two deductions and one shipment notice");
+}
+
 async function interruptPackages(a,b,staffDb) {
   for (const scenario of ["rejected", "ambiguous", "refund", "deduction", "void"]) {
     const orderId = "interrupt-" + scenario;
@@ -2057,7 +2203,9 @@ async function interruptPackages(a,b,staffDb) {
       continue;
     }
     if (scenario === "ambiguous") {
+      const count = await labelReviewCount(b.db);
       assert.equal((await labels.recordSellerLabelProviderResult({ ...key, outcome: "AMBIGUOUS" }, a)).outcome, "ambiguous");
+      assert.equal(await labelReviewCount(b.db), count + 1);
       assert.equal((await labels.recordSellerLabelProviderResult({ ...key, outcome: "REJECTED" }, a)).outcome, "conflict");
       assert.equal((await claim()).outcome, "conflict");
       assert.equal((await track()).outcome, "conflict");

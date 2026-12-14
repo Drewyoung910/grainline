@@ -8,7 +8,7 @@ const checks: ReadonlyArray<readonly [string, string, number?]> = [
   ["orderAmbiguousRefundCount", "Refunds awaiting reconciliation"],
   ["orderStaleRefundClaimCount", "Delayed refund or case claims"],
   ["orderRecentPayoutFailureCount", "Payout failures updated in the last 24 hours"],
-  ["orderManualReviewLabelClawbackCount", "Label costs needing review"],
+  ["orderManualReviewLabelClawbackCount", "Label purchases or costs needing review"],
   ["orderOverdueLabelClawbackRetryCount", "Delayed label cost retries"],
   ["orderStaleCheckoutReservationCount", "Stalled checkout holds"],
   ["orderAgingReviewNeededCount", "Orders over 24 hours old needing review"],
