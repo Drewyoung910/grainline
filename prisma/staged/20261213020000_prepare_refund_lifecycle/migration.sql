@@ -841,6 +841,10 @@ BEGIN
         THEN 'claim'
       WHEN public.grainline_refund_needs_review(o.id) THEN 'notice'
       WHEN o."labelClawbackStatus" IN ('RETRY_PENDING','RETRYING','MANUAL_REVIEW') THEN 'label'
+      WHEN (((o."labelStatus"::text='VOIDED' OR o."shippoRateObjectId" IS NULL) AND
+             (o."labelClawbackGeneration">0 OR o."labelClawbackReversalId" IS NOT NULL))
+           OR EXISTS (SELECT FROM public."OrderPackage" p WHERE p."orderId"=o.id
+             AND p."voidedAt" IS NOT NULL AND (p.cents>0 OR p."reversalId" IS NOT NULL))) THEN 'postage'
       WHEN o."paymentRefundBlocked" OR o."sellerRefundId" IS NOT NULL
         OR EXISTS (SELECT FROM public."OrderPaymentEvent" WHERE "orderId"=o.id AND "eventType"='REFUND')
         THEN 'refund'
@@ -877,6 +881,13 @@ BEGIN
       AND (o."blockedCheckoutRefundRequiredAt" IS NULL OR o."blockedCheckoutRefundRecordedAt" IS NOT NULL)
       AND NOT o."paymentOpenDisputeBlocked"
       AND coalesce(o."labelClawbackStatus",'') NOT IN ('RETRY_PENDING','RETRYING','MANUAL_REVIEW')
+      -- A void or replacement tracking number proves neither a carrier
+      -- credit nor reimbursement to the maker. Check individual boxes even
+      -- when another label is still active or has replaced the last claim.
+      AND NOT (((o."labelStatus"::text='VOIDED' OR o."shippoRateObjectId" IS NULL) AND
+             (o."labelClawbackGeneration">0 OR o."labelClawbackReversalId" IS NOT NULL))
+           OR EXISTS (SELECT FROM public."OrderPackage" p WHERE p."orderId"=o.id
+             AND p."voidedAt" IS NOT NULL AND (p.cents>0 OR p."reversalId" IS NOT NULL)))
       AND NOT public.grainline_refund_needs_review(o.id)
       -- Ordinary review can acknowledge a non-payment issue alongside
       -- consistent history. Missing, partial or conflicting evidence belongs

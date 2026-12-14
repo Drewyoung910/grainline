@@ -50,7 +50,7 @@ export async function verifyRefundReadiness(client, owner, role = null) {
         has_function_privilege(coalesce($2::name,current_user),oid,'EXECUTE')=(coalesce($2::name,current_user)::text=allowed))
       AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), chr(10)
           ORDER BY proname COLLATE "C"),'UTF8')),'hex') =
-          '7b4bf2b0c63fef2908792146fa20997d95430a72e1bb5ea9580a7cdde02af216'
+          '9da982e36bcc2691bd3a2432fcacab42f77c04d34c4d8c14281b149d276e4fd7'
       AND (SELECT count(*)=2 AND bool_and(relowner=$1::regrole AND relrowsecurity AND relforcerowsecurity
              AND NOT has_table_privilege(coalesce($2::name,current_user),oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
              AND NOT has_any_column_privilege(coalesce($2::name,current_user),oid,'SELECT,INSERT,UPDATE,REFERENCES'))

@@ -36,3 +36,15 @@ Use a private SQL table with ENABLE and FORCE and no policies. A row contains pa
 - **DEFERRED_PRODUCT_WORK** Revisit paging within one order before expanding the quantity limits. Any cursor must preserve participant scope, deterministic order and projected fields. No new data access is needed today.
 
 [Local behavior and release evidence](analytics-review-20261212.md#december-13-per-unit-shipping)
+
+## Voided postage and review dismissal
+
+**Reproduced on the staged candidate.** With two voided $61 labels and $122 already deducted, the staff detail returned no reason and an actionable review version. Ordinary dismissal could clear the flag despite the seller refund hold.
+
+**Local correction.** The staged refund migration now checks for any voided box with positive postage or a recorded reversal. The same test protects version issuance and explains the hold. A voided order or a missing shipping rate plus prior deduction activity also keeps the review open. This fallback is deliberately conservative. After shipping data removal an ordinary paid shipment can require investigation if the order is flagged for another reason. Do not infer that money is owed from this signal.
+
+Both PostgreSQL 17 histories exercised the two-box order, direct dismissal refusal, staff detail mapping, partial void alongside a purchased sibling and removal of package records by clearing the rate. The latter reproduces the cleanup trigger, not the entire account deletion flow. No new role grant, tracking retention or payment action.
+
+**Still blocking issuance.** The [evidence comparison](../src/lib/postageReview.ts) runs only in tests. It compares a complete snapshot for one order, matching a carrier credit by label transaction and maker repayment by original transfer, destination and individual reversal. The two equal-price boxes use real fixture rows and simulated receipts. Unknown, pending, denied and failed outcomes stay separate. Duplicate or unrelated evidence, split amounts, currency mismatches and destination changes require investigation. A match alone never clears an order.
+
+Before activation, verify provider records independently and preserve minimal financial evidence separately from tracking. Bind each confirmed credit and reimbursement to a single deduction across orders, handle duplicates and corrections durably, and require an audited staff action tied to fresh evidence. Decide how to handle partial or denied carrier credits. Prove the remaining transfer balance before any buyer refund. Until then there is no release path for this hold through ordinary staff review.

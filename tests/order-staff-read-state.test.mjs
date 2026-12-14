@@ -115,6 +115,7 @@ describe("Order staff read state", () => {
     const read = review_reason => staffOrderDetailFromRows([{ ...row, review_reason }]);
     assert.match(read("notice").reviewReason, /refund update/);
     assert.match(read("label").reviewReason, /label cost/);
+    assert.match(read("postage").reviewReason, /carrier credit.*maker’s payout.*does not repay/);
     assert.match(read("claim").reviewReason, /Case/);
     assert.equal(read("claim").refundDecisionHeld, false);
     for (const hold of ["conflict", "dispute", "inspection", "unknown", null, undefined]) {

@@ -1049,6 +1049,10 @@ Run the label proof with `--with-refunds` after the 470-migration disposable cha
 
 **Release remains blocked.** The app already references refund functions even in legacy shipping mode. Production builds of this candidate require the refund schema, exact routine definitions and correct grants on both logins. The [ordered release rehearsal](#ordered-refund-release) below covers the staged file and restart. Verify compatibility across the complete deployed app, staff postage reconciliation, carrier credits and Stripe sandbox outcomes before release. No production action or switch change occurred.
 
+### Postage review follow-up
+
+See the [reproduction, staged correction and remaining settlement gates](order-package-access-review.md#voided-postage-and-review-dismissal). Both rehearsal histories passed with the revised staged SQL and definition pins. Carrier receipts and external repayments are simulated only.
+
 ### Ordered refund release
 
 The existing [protected shipping workflow](../.github/workflows/order-package-production.yml) now offers a separate refund target. No automatic dispatch or production change. Keep the three unrelated migrations held. Each approved run selects exactly one target on reviewed main with a successful PostgreSQL 17 shipping and refund rehearsal and required auxiliary checks.

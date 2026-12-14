@@ -29,7 +29,7 @@ export function packageSources(root, migrationRoot) {
   assert.equal(sha256(sql), PACKAGE_SHA, "Staged shipping migration changed");
   const refund = readFileSync(join(root, "prisma/staged", REFUND_MIGRATION, "migration.sql"), "utf8");
   const checksum = sha256(refund);
-  assert.equal(checksum, "cda1fb63599aa915d677ebd2108bba63047748c3acfa5f5d3cafcb90092dd21f", "Staged refund migration changed");
+  assert.equal(checksum, "798f0c4fc54016de4ba7169f8cbd5ae146999a4b120361b70880951e61598098", "Staged refund migration changed");
   return new Map([...base, { name: PACKAGE_MIGRATION, sql, checksum: PACKAGE_SHA },
     { name: REFUND_MIGRATION, sql: refund, checksum }].map(a => [a.name, a]));
 }

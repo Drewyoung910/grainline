@@ -33,6 +33,7 @@ const reviewReasonText = new Map([
   ["claim", "A refund or Case is still being processed. Check its status before taking action."],
   ["notice", "A refund update needs verification. Compare the latest Stripe status with the payment timeline."],
   ["label", "The shipping label cost still needs reconciliation."],
+  ["postage", "Check each voided label against the carrier credit and the maker’s payout. A void alone does not repay the maker. Keep this review open until both records are reconciled."],
   ["refund", "Check all refunds for this charge, including partial refunds and any transfer reversals."],
 ]);
 const CLAIM_STATES = new Set(["PENDING", "AMBIGUOUS"]);

@@ -882,11 +882,60 @@ async function packages(a, b, afterPause, installRefunds) {
         WHERE id='oldreview'`);
       await installRefunds(staffDb);
       await verifyStaffReviewUpgrade(staffDb);
+      const postageReview = async () => (await staffDb.query(`SELECT
+        public.grainline_order_staff_review_reason('agent',$1) AS reason,
+        public.grainline_order_staff_review_version('agent',$1) IS NOT NULL AS dismissible`, [orderId])).rows[0];
+      assert.deepEqual(await postageReview(), { reason: "postage", dismissible: false });
+      const { comparePostageEvidence } = await import("../../src/lib/postageReview.ts");
+      const labels = (await owner.query(`SELECT p.id AS "packageId",p."transactionId",p."reversalId",p.cents,o.currency
+        FROM public."OrderPackage" p JOIN public."Order" o ON o.id=p."orderId"
+        WHERE p."orderId"=$1 AND p."voidedAt" IS NOT NULL ORDER BY p.unit`, [orderId])).rows;
+      assert.equal(labels.length, 2);
+      const original = { transferId: beforeRefunds.stripeTransferId, destination: "acct_fixture" };
+      const credits = labels.map(({transactionId}, i) => ({ transactionId, currency: "usd", cents: 6100,
+        id: "credit" + i, status: "credited" }));
+      const repayments = labels.map(({reversalId}, i) => ({ ...original, reversalId, currency: "usd", cents: 6100,
+        id: "tr_maker" + i, status: "paid" }));
+      const snapshot = { ...original, labels, credits, repayments };
+      assert.equal(comparePostageEvidence({ ...snapshot, credits: [credits[1]] }).state, "review");
+      assert.equal(comparePostageEvidence({ ...snapshot, repayments: [repayments[0], repayments[0]] }).state, "conflict");
+      assert.equal(comparePostageEvidence(snapshot).state, "matched");
+      assert.deepEqual(await postageReview(), { reason: "postage", dismissible: false });
+      const staffOrder = await staffRead();
+      assert.equal(staffOrder.reviewVersion, null);
+      assert.match(staffOrder.reviewReason, /carrier credit/);
+      // A replacement and an active sibling must not hide an earlier void.
+      await seedOrder("partialvoid", true);
+      await owner.query(`UPDATE public."Order" SET "reviewNeeded"=true, "labelClawbackGeneration"=2, "labelStatus"='PURCHASED'
+        WHERE id='partialvoid'`);
+      await owner.query(`UPDATE public."OrderPackage" SET
+        "claimId"='partialclaim'||unit,"transactionId"='partialtransaction'||unit,
+        "rateId"='partialrate'||unit, cents=725,carrier='UPS',tracking='PARCEL'||unit,
+        "reversalId"='trr_partial'||unit,"completedAt"=now(),
+        "voidedAt"=CASE WHEN unit=1 THEN now() END
+        WHERE "orderId"='partialvoid'`);
+      const partial = await staff.readStaffOrderDetail("agent","partialvoid",staffClient);
+      assert.deepEqual(partial.packages.map(p => p.voided), [true,false]);
+      assert.match(partial.reviewReason, /carrier credit/);
+      assert.equal(partial.reviewVersion, null);
+      // Match account deletion's rate and tracking cleanup. Do not retain
+      // package PII to keep a payment review open.
+      await owner.query(`UPDATE public."Order" SET "shippoRateObjectId"=NULL,
+        "trackingNumber"=NULL, "trackingCarrier"=NULL WHERE id='partialvoid'`);
+      assert.equal((await owner.query(`SELECT count(*)::int n FROM public."OrderPackage"
+        WHERE "orderId"='partialvoid'`)).rows[0].n, 0);
+      const scrubbed = await staff.readStaffOrderDetail("agent","partialvoid",staffClient);
+      assert.match(scrubbed.reviewReason, /carrier credit/);
+      assert.equal(scrubbed.reviewVersion, null);
       for (const client of [a.db, staffDb]) await verifyRefundReadiness(client, "ci");
       const review = async () => (await owner.query(`SELECT "reviewNeeded","reviewNote",xmin::text
         FROM public."Order" WHERE id=$1`, [orderId])).rows;
       const originalReview = await review();
       assert.equal(originalReview.length, 1);
+      assert.equal(originalReview[0].reviewNeeded, true);
+      assert.equal((await staffDb.query(
+        "SELECT public.grainline_order_staff_mark_reviewed_v2('agent',$1,$2) AS result",
+        [orderId, "0".repeat(64)])).rows[0].result, "unchanged");
       await assert.rejects(staffDb.query("SELECT public.grainline_order_staff_mark_reviewed('agent',$1)", [orderId]), { code: "42501" });
       assert.deepEqual(await review(), originalReview);
       for (const client of [a.db, staffDb]) {
