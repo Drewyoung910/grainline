@@ -163,6 +163,32 @@ for (const [label, path, maxDurationMs] of [
     assert.deepEqual(state.released, []);
   });
 
+  test(`${label}: a listing edited while checkout waited releases the lock before payment`, async () => {
+    const unavailable = label === "cart" ? "Cart checkout contains an unavailable item" : "Single checkout listing is unavailable";
+    for (const [message, sqlState, expected] of [
+      [unavailable, "23514", 409],
+      ["Checkout source witness changed", "40001", 409],
+      ["Checkout source snapshot changed", "40001", 409],
+      ["Checkout source snapshot persistence failed", "40001", 500],
+      ["Checkout stock is unavailable", "23514", 400],
+      [unavailable, "42501", 500],
+      ["Checkout source snapshot is invalid", "23514", 500],
+    ]) {
+      const reserveError = Object.assign(new Error(`Raw query failed. Message: ${message}`), {
+        name: "PrismaClientKnownRequestError", clientVersion: "7", code: "P2010",
+        meta: { driverAdapterError: { name: "DriverAdapterError", cause: { originalCode: sqlState } } },
+      });
+      const { post, state } = fixture(path, { reserveError });
+      const response = await post();
+      assert.equal(response.status, expected);
+      const body = await response.json();
+      if (expected === 409) assert.equal(body.code, label === "cart" ? "CART_CHANGED" : "LISTING_CHANGED");
+      assert.equal(body.clientSecret, undefined);
+      assert.equal(state.reservations + state.createCalls + state.binds + state.aborts, 0);
+      assert.equal(state.lockReleases, 1);
+    }
+  });
+
   test(`${label}: a hung Stripe call fails inside the route's time limit`, async () => {
     const subject = fixture(path);
     assert.equal((await subject.post()).status, 200);

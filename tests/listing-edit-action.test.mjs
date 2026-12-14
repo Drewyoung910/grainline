@@ -156,6 +156,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     },
     statusWrites,
     contentUpdates,
+    reserveStock() { savedStock -= 1; },
     changeSavedListing(patch) {
       if ("stockQuantity" in patch) savedStock = patch.stockQuantity;
       if ("status" in patch) currentStatus = patch.status;
@@ -236,6 +237,25 @@ test("changing type cannot discard another tab’s inventory change or skip a mi
   const second = await loadEditAction({ listing, stock: { prepareListingStockMutation: async () => null } });
   assert.match((await second.action(null, form())).error, /confirm stock/);
   assert.equal(second.contentUpdates.length, 0);
+});
+
+test("a reservation that leaves updatedAt unchanged protects stock before and during conversion", async () => {
+  const listing = { ...soldOutInStock, stockQuantity: 3, status: ListingStatus.ACTIVE };
+  const form = () => formWith({ ...validForm, photoManifestJson: JSON.stringify([photo]) });
+  for (const beforeRead of [true, false]) {
+    const subject = await loadEditAction({
+      listing,
+      stock: {
+        prepareListingStockMutation: beforeRead ? assert.fail : async () => ({
+          listing: { ...listing, stockQuantity: 2 }, replayed: false,
+        }),
+        recordListingStockMutation: assert.fail,
+      },
+    });
+    if (beforeRead) subject.reserveStock();
+    assert.match((await subject.action(null, form())).error, /check stock/);
+    assert.equal(subject.contentUpdates.length, 0);
+  }
 });
 
 test("sold-out conversion waits for checkout and only reopens a public piece after approval", async () => {

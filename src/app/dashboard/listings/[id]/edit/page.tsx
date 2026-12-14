@@ -165,6 +165,11 @@ function parsePhotoManifestField(
   return { ok: true, photos };
 }
 
+function stockRevision(listing: ListingOwnerEditorState) {
+  // Reservations can change quantity without advancing updatedAt.
+  return JSON.stringify([listing.updatedAt.getTime(), listing.stockQuantity]);
+}
+
 // Compare what the seller opened with the fresh owner read. Inventory has
 // its own adjustment path and may change while the seller edits text.
 // The database still compares updatedAt under lock for races after this read.
@@ -277,7 +282,7 @@ async function updateListing(
   const changingType = listingType !== stockContext.listingType;
   if (changingType) {
     const stockRevisions = formData.getAll("editorStockRevision");
-    if (stockRevisions.length !== 1 || stockRevisions[0] !== String(listing.updatedAt.getTime())) {
+    if (stockRevisions.length !== 1 || stockRevisions[0] !== stockRevision(listing)) {
       return { ok: false, error: "The listing changed. Copy your edits and reload to check stock before changing the listing type." };
     }
   }
@@ -361,6 +366,9 @@ async function updateListing(
       }
       const lockedBlockReason = listingEditBlockReason({ ...locked, status: locked.status as ListingStatus });
       if (lockedBlockReason) throw new StockMutationConflict(lockedBlockReason);
+      if (modeMutation && locked.stockQuantity !== listing.stockQuantity) {
+        throw new StockMutationConflict("Stock changed during this save. Reload to check stock before changing the listing type.");
+      }
       if (modeMutation && !(await listingHasNoOpenCheckout(tx, actor.id, listingId))) {
         throw new StockMutationConflict("A checkout may still be open. Keep the current listing type or try again when checkout finishes.");
       }
@@ -734,7 +742,7 @@ export default async function EditListingPage(props: {
       <ActionForm key={JSON.stringify([actor.id, id, sp.saveId])} action={updateListing.bind(null, id, {
         listingType: listing.listingType, mutationId: randomUUID(), issuedAt: Date.now(),
       })} className="space-y-4 mb-10" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
-        <ListingEditorRevision revision={editorRevision(listing)} stockRevision={String(listing.updatedAt.getTime())} />
+        <ListingEditorRevision revision={editorRevision(listing)} stockRevision={stockRevision(listing)} />
         {/* Section order intentionally mirrors the create-listing page:
             Title, Description, Meta, Materials, Product dimensions, Price,
             Tags, Listing type/variants, and Packaged dimensions.

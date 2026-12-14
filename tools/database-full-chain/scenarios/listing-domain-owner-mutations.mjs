@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
 import pg from "pg";
+import { assertDisposablePostgresTarget } from "../postgres/adapter.mjs";
 
 function rowsOf(result) {
   return Array.isArray(result) ? result : (result?.rows ?? []);
@@ -34,14 +35,14 @@ async function beginRuntime(client, actorId) {
   );
 }
 
-async function waitForBackendLock(database, backendPid, label) {
+async function waitForBackendLock(database, backendPid, label, blocker = null) {
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
     const state = rowsOf(await database.query(
       `SELECT wait_event_type AS "waitEventType"
          FROM pg_catalog.pg_stat_activity
-        WHERE pid = $1`,
-      [backendPid],
+        WHERE pid = $1 AND ($2::int IS NULL OR $2 = ANY(pg_catalog.pg_blocking_pids(pid)))`,
+      [backendPid, blocker],
     ))[0];
     if (state?.waitEventType === "Lock") return;
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -392,6 +393,114 @@ function updateArgs({ listingId, listing, title, photos, variantGroups }) {
     JSON.stringify(photos),
     JSON.stringify(variantGroups),
   ];
+}
+
+// Both stock models and both checkout sources must serialize against the
+// editor. Keep the buyer isolated so other cart fixtures cannot mask a race.
+async function proveCheckoutTypeChanges({ connectionString, database, seller }) {
+  const { rows: [identity] } = await database.query(
+    "SELECT current_user, current_database(), current_setting('server_version') AS version",
+  );
+  assert.equal(identity.current_user, "ci");
+  assert.equal(identity.current_database, "grainline_ci");
+  const url = assertDisposablePostgresTarget(connectionString, identity.version, {
+    expectedMajor: identity.version.split(".")[0],
+  });
+  url.username = "grainline_app_runtime";
+  url.password = randomUUID();
+  const buyer = randomUUID(), cart = randomUUID(), shop = seller.sellerProfileId;
+  await database.query(`INSERT INTO public."User" (id,"clerkId",email,"createdAt","updatedAt")
+    VALUES ($1,$1::text,$1::text||'@example.test',now(),now())`, [buyer]);
+  await database.query('INSERT INTO public."Cart" (id,"userId","updatedAt") VALUES ($1,$2,now())', [cart, buyer]);
+  const checkout = new pg.Client({ connectionString: url.href });
+  const editor = new pg.Client({ connectionString: url.href });
+  await database.query(`ALTER ROLE grainline_app_runtime PASSWORD '${url.password}'`);
+  try {
+    for (const [client, actor] of [[checkout, buyer], [editor, seller.userId]]) {
+      await client.connect();
+      await client.query("SET lock_timeout = '5s'");
+      const { rows: [role] } = await client.query("SELECT session_user, set_config('app.user_id',$1,false)", [actor]);
+      assert.equal(role.session_user, "grainline_app_runtime");
+    }
+    for (const viaCart of [false, true]) {
+      for (const stocked of [true, false]) {
+        for (const first of ["checkout", "edit", "rollback"]) {
+          const listingId = randomUUID(), hash = randomUUID().replaceAll("-", "");
+          const fixture = { listingId, sellerProfileId: shop };
+          await insertCheckoutDeleteRaceListing(database, fixture);
+          if (stocked) await database.query(`UPDATE public."Listing" SET "listingType"='IN_STOCK',
+            "stockQuantity"=3 WHERE id=$1`, [listingId]);
+          const read = async () => (await database.query(`SELECT status, "stockQuantity", "priceVersion",
+            "listingType", "updatedAt" FROM public."Listing" WHERE id=$1`, [listingId])).rows[0];
+          const before = await read();
+          const source = await checkoutSourceWitness(database, fixture);
+          if (viaCart) {
+            const cartItemId = randomUUID();
+            await database.query('DELETE FROM public."CartItem" WHERE "cartId"=$1', [cart]);
+            await database.query(`INSERT INTO public."CartItem" (id,"cartId","listingId","priceCents","priceVersion")
+              VALUES ($1,$2,$3,5000,$4)`, [cartItemId, cart, listingId, before.priceVersion]);
+            source.items = [{ ...source.item, cartItemId, listingId, storedPriceCents: 5000, storedPriceVersion: before.priceVersion }];
+            delete source.item;
+          }
+          const reserve = () => viaCart
+            ? checkout.query("SELECT * FROM public.grainline_checkout_reservation_create_cart_snapshot($1,$2,$3,$4,$5,$6)",
+              [buyer, cart, shop, randomUUID(), hash, source])
+            : checkout.query(SINGLE_CHECKOUT_SNAPSHOT_SQL, [buyer, listingId, hash, source]);
+          const references = () => editor.query(
+            'SELECT "hasCheckoutReservations" FROM public.grainline_listing_delete_reference_state($1,$2)',
+            [seller.userId, listingId],
+          );
+          await editor.query("BEGIN");
+          await checkout.query("BEGIN");
+          let reservation;
+          if (first === "checkout") {
+            [reservation] = (await reserve()).rows;
+            const waiting = editor.query(LISTING_OWNER_STOCK_LOCK_SQL, [listingId, shop]);
+            await waitForBackendLock(database, editor.processID, "Type change behind checkout", checkout.processID);
+            await checkout.query("COMMIT");
+            assert.equal((await waiting).rowCount, 1);
+            assert.deepEqual((await references()).rows, [{ hasCheckoutReservations: true }]);
+            await editor.query("ROLLBACK");
+          } else {
+            assert.equal((await editor.query(LISTING_OWNER_STOCK_LOCK_SQL, [listingId, shop])).rowCount, 1);
+            assert.deepEqual((await references()).rows, [{ hasCheckoutReservations: false }]);
+            const pending = reserve().then(result => ({ result }), error => ({ error }));
+            await waitForBackendLock(database, checkout.processID, "Checkout behind type change", editor.processID);
+            const args = updateArgs({
+              listingId, listing: before, title: "Updated table", variantGroups: [],
+              photos: [{ id: randomUUID(), url: "desk", originalUrl: "desk", altText: null, sortOrder: 0 }],
+            });
+            if (!stocked) args.splice(19, 5, "IN_STOCK", 3, 7, null, null);
+            assert.equal((await editor.query(UPDATE_SQL, args)).rows[0].applied, true);
+            await editor.query(first === "edit" ? "COMMIT" : "ROLLBACK");
+            const { result, error } = await pending;
+            if (first === "edit") {
+              assert.equal(error?.code, "23514");
+              assert.equal(error.message, viaCart ? "Cart checkout contains an unavailable item" : "Single checkout listing is unavailable");
+              await checkout.query("ROLLBACK");
+              assert.equal((await read()).status, "PENDING_REVIEW");
+              assert.equal((await database.query('SELECT id FROM public."CheckoutStockReservation" WHERE "payloadHash"=$1', [hash])).rowCount, 0);
+              continue;
+            }
+            if (error) throw error;
+            await checkout.query("COMMIT");
+            [reservation] = result.rows;
+          }
+          assert.equal((await read()).stockQuantity, stocked ? 2 : null);
+          for (const expected of ["restored", "terminal"]) {
+            const abort = await checkout.query("SELECT * FROM public.grainline_checkout_reservation_checkout_abort($1,$2,$3)",
+              [reservation.reservation_id, buyer, hash]);
+            assert.equal(abort.rows[0].result, expected);
+          }
+          assert.equal((await read()).stockQuantity, before.stockQuantity);
+          assert.deepEqual((await references()).rows, [{ hasCheckoutReservations: false }]);
+        }
+      }
+    }
+  } finally {
+    await Promise.allSettled([checkout.end(), editor.end()]);
+    await database.query("ALTER ROLE grainline_app_runtime PASSWORD NULL");
+  }
 }
 
 export async function proveListingDomainOwnerMutations({
@@ -1481,6 +1590,7 @@ export async function proveListingDomainOwnerMutations({
   ));
   assert.equal(privateCore[0]?.denied, true);
 
+  await proveCheckoutTypeChanges({ connectionString, database, seller });
   await proveCheckoutDeleteSerialization({
     connectionString,
     database,

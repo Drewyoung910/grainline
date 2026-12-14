@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 
 type AuthorityClient = Pick<Prisma.TransactionClient, "$queryRaw">;
 
@@ -448,5 +449,18 @@ export function isCheckoutStockUnavailableDatabaseError(error: unknown) {
 
 export function isCheckoutReservationSourceChangedDatabaseError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return message.includes("Checkout source witness changed");
+  // An edit can enter review while the buyer waits on the listing lock.
+  // The availability check then fails before the source comparison runs.
+  const state = getPrismaRawSqlState(error);
+  if (state === "40001") {
+    return message.includes("Checkout source witness changed") || message.includes("Checkout source snapshot changed");
+  }
+  return state === "23514" && (
+    message.includes("Single checkout listing is unavailable")
+    || message.includes("Cart checkout contains an unavailable item")
+    || message.includes("Cart checkout has no items for seller")
+    || message.includes("Cart checkout source is unavailable")
+    || message.includes("Cart checkout seller is unavailable")
+    || message.includes("Single checkout seller is unavailable")
+  );
 }

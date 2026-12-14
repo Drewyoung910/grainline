@@ -509,7 +509,8 @@ export async function POST(req: Request) {
       }
       checkoutReservationId = reservation.id;
     } catch (reservationError) {
-      await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerTokenValue);
+      const released = await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerTokenValue);
+      if (released) checkoutLockOwnerToken = null;
       if (isCheckoutReservationSourceChangedDatabaseError(reservationError)) {
         Sentry.captureMessage("Checkout source changed before single reservation commit", {
           level: "warning",

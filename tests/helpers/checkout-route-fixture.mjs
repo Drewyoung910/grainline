@@ -14,7 +14,12 @@ import * as repairState from "../../src/lib/checkoutStockReservationRepairState.
 import { loadWithStubs } from "./load-with-stubs.mjs";
 import { stripeRefusedCheckoutSessionCreate } from "../../src/lib/checkoutLockState.ts";
 
+import * as rawSql from "../../src/lib/prismaRawSqlError.ts";
+
 const require = createRequire(import.meta.url);
+const authority = loadWithStubs("src/lib/checkoutStockReservationAuthority.ts", {
+  "@/lib/prismaRawSqlError": rawSql,
+});
 
 // Runs the real checkout routes with the database, Redis and Stripe replaced.
 export function checkoutRouteFixture(path, {
@@ -159,8 +164,8 @@ export function checkoutRouteFixture(path, {
       bindCheckoutStockReservationSession: async (input) => { state.binds++; return bindSession(input); },
       abortCheckoutStockReservation: async (input) => { state.aborts++; return abort(input); },
       restoreBuyerExpiredCheckoutStockReservation: async (input) => { state.restores++; return restore(input); },
-      isCheckoutReservationSourceChangedDatabaseError: () => false,
-      isCheckoutStockUnavailableDatabaseError: () => false,
+      isCheckoutReservationSourceChangedDatabaseError: authority.isCheckoutReservationSourceChangedDatabaseError,
+      isCheckoutStockUnavailableDatabaseError: authority.isCheckoutStockUnavailableDatabaseError,
     },
     "@/lib/stripe": {
       stripe: {
