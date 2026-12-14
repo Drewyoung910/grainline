@@ -130,8 +130,11 @@ export async function GET(req: Request) {
     // A finished or processing session can be the only surviving evidence
     // of the group's size. Keep unrelated paid attempts out of that count.
     const groupSizes = new Map<string, number>();
-    function rememberSize(groupId: string, raw: string | undefined) {
-      const count = Number(raw);
+    const uncertainGroups = new Set<string>();
+    function rememberSize(groupId: string, metadata: Record<string, string>) {
+      const count = Number(metadata.cartSellerCount);
+      if (metadata.otherMakersInCart !== "true" || !Number.isSafeInteger(count) || count < 1 ||
+          (groupSizes.has(groupId) && groupSizes.get(groupId) !== count)) uncertainGroups.add(groupId);
       if (Number.isSafeInteger(count) && count > (groupSizes.get(groupId) ?? 0)) {
         groupSizes.set(groupId, count);
       }
@@ -152,12 +155,16 @@ export async function GET(req: Request) {
 
     // Fetch independently, then evaluate in cart order. Response timing must
     // never choose the payment group, address or first maker to display.
+    const unheld = new Set<string>();
     const lookups = await mapWithConcurrency([...sellers], READ_CONCURRENCY, async ([sellerId, seller]) => {
       if (!cartId || !remaining() || failures >= liveFailureLimit) return "unknown";
       const checkoutLockKey = cartCheckoutLockKey(cartId, sellerId);
       try {
         const lock = await getCheckoutLock(checkoutLockKey);
-        if (lock === null) return null;
+        if (lock === null) {
+          unheld.add(sellerId);
+          return null;
+        }
         const timeout = Math.min(LOOKUP_MS, remaining());
         if (!isReadyCheckoutLock(lock) || !timeout || failures >= liveFailureLimit) return "unknown";
         const session = await stripe.checkout.sessions.retrieve(
@@ -220,12 +227,12 @@ export async function GET(req: Request) {
       if (session.payment_status === "paid") {
         if (!openOnly) {
           paid.set(session.id, { groupId: metadata.checkoutGroupId, sellerId });
-          rememberSize(metadata.checkoutGroupId, metadata.cartSellerCount);
+          rememberSize(metadata.checkoutGroupId, metadata);
         }
         continue;
       }
       if (session.status === "open" && blockedUserIds.has(seller.userId)) continue;
-      if (!openOnly) rememberSize(metadata.checkoutGroupId, metadata.cartSellerCount);
+      if (!openOnly) rememberSize(metadata.checkoutGroupId, metadata);
       activeCheckoutGroupId ??= metadata.checkoutGroupId;
       if (activeCheckoutGroupId !== metadata.checkoutGroupId) multipleCheckouts = true;
       if (session.status === "complete") {
@@ -362,10 +369,10 @@ export async function GET(req: Request) {
         continue;
       }
       if (cartId && metadata.cartId !== cartId) continue;
-      if (completedCheckoutGroupId) rememberSize(completedCheckoutGroupId, metadata.cartSellerCount);
+      if (completedCheckoutGroupId) rememberSize(completedCheckoutGroupId, metadata);
       if (session.payment_status === "paid") {
         completedSessionIds.push(session.id);
-        if (metadata.sellerId?.trim()) completedSellerIds.push(metadata.sellerId);
+        if (typeof metadata.sellerId === "string" && metadata.sellerId.trim()) completedSellerIds.push(metadata.sellerId);
       } else if (
         session.payment_status === "unpaid" &&
         typeof metadata.sellerId === "string" &&
@@ -389,16 +396,24 @@ export async function GET(req: Request) {
 
     const originalShops = completedCheckoutGroupId ? groupSizes.get(completedCheckoutGroupId) ?? 0 : 0;
     const knownShops = clientSecrets.length + completedSessionIds.length + processingSessions.length;
+    const partial = originalShops > knownShops || unresolvedOrder || recentCompletedReservations.length >= RESUME_HISTORY_LIMIT;
+    // Preserve drafts only for shops still in this cart with no lock and
+    // outside a fully accounted-for group. Never use this to authorize payment.
+    const participants = new Set([...completedSellerIds, ...clientSecrets.map(entry => entry.sellerId)]);
+    const skippedGiftSellerIds = completedCheckoutGroupId && !partial && !processingSessions.length &&
+      !uncertainGroups.has(completedCheckoutGroupId) && originalShops === knownShops &&
+      participants.size === knownShops
+      ? [...sellers.keys()].filter(id => unheld.has(id) && !participants.has(id))
+      : [];
     return privateJson({
       clientSecrets,
       completedSessionIds,
-      // Only a checkout still in progress needs to retire individual gift drafts.
-      ...(completedSellerIds.length && (clientSecrets.length || processingSessions.length)
+      ...(skippedGiftSellerIds.length ? { skippedGiftSellerIds } : {}),
+      ...(completedSellerIds.length && (clientSecrets.length || processingSessions.length || skippedGiftSellerIds.length)
         ? { completedSellerIds } : {}),
       processingSessions,
       shippingAddress,
-      ...(originalShops > knownShops || unresolvedOrder || recentCompletedReservations.length >= RESUME_HISTORY_LIMIT
-        ? { receiptMayBePartial: true } : {}),
+      ...(partial ? { receiptMayBePartial: true } : {}),
     });
   } catch (err) {
     if (isAccountAccessError(err)) {

@@ -225,6 +225,7 @@ type ClientSecretEntry = {
   sessionId: string;
   resumed?: boolean;
   partialHistory?: boolean;
+  skippedGiftSellerIds?: string[];
 };
 
 function sessionIdFromClientSecret(secret: string) {
@@ -632,10 +633,15 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     [],
   );
 
-  function replaceWithCompletedCheckout(sessionIds: string[], remainingGifts?: Record<string, CartGiftSelection>) {
+  function replaceWithCompletedCheckout(sessionIds: string[], skippedGiftSellerIds?: string[]) {
     setResumeIssue("receipt");
     clearCartSessionStorage({ includeAddress: true });
-    saveGiftDrafts(remainingGifts ?? {});
+    const keep = new Set(skippedGiftSellerIds);
+    const remaining = Object.fromEntries(items
+      .map(item => item.listing.sellerId)
+      .filter(id => keep.has(id) && Object.hasOwn(giftDrafts.current, id))
+      .map(id => [id, giftDrafts.current[id]]));
+    saveGiftDrafts(remaining);
     setHeldCheckout(null);
     router.replace(checkoutReceiptPath(
       sessionIds[sessionIds.length - 1], sessionIds, receiptMayBePartialRef.current,
@@ -781,13 +787,21 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       setResumeIssue(null);
       // Older servers may omit this hint. Never infer payment from a
       // seller ID or discard a note for a still-open or processing shop.
-      const paidSellers: unknown = data.completedSellerIds;
       const pendingShops = [...resumedSecrets, ...resumedProcessingSessions];
-      if (pendingShops.length && Array.isArray(paidSellers) && paidSellers.length > 0 &&
-          paidSellers.length <= resumedCompletedIds.length &&
-          paidSellers.every(id => typeof id === "string" && id.trim() && !pendingShops.some(shop => shop.sellerId === id))) {
-        retirePaidGifts(paidSellers);
-      }
+      const participants = new Set(pendingShops.map(shop => shop.sellerId));
+      const paidSellers: unknown = data.completedSellerIds;
+      const verifiedSellers: string[] = Array.isArray(paidSellers) &&
+        paidSellers.length <= resumedCompletedIds.length &&
+        paidSellers.every(id => typeof id === "string" && id.trim() && !participants.has(id))
+        ? paidSellers : [];
+      if (pendingShops.length && verifiedSellers.length) retirePaidGifts(verifiedSellers);
+      for (const id of verifiedSellers) participants.add(id);
+
+      const skipped: unknown = data.skippedGiftSellerIds;
+      const skippedGiftSellerIds = !receiptMayBePartialRef.current && Array.isArray(skipped) &&
+        participants.size === ids.size &&
+        skipped.every(id => typeof id === "string" && id.trim() && !participants.has(id))
+        ? skipped : undefined;
       if (resumedProcessingSessions.length > 0) {
         const heldEntries = [
           ...resumedSecrets.map((entry) => ({
@@ -821,7 +835,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           return "resumed";
         }
         // Replace, or Back from the receipt lands here and bounces straight back.
-        replaceWithCompletedCheckout(resumedCompletedIds);
+        replaceWithCompletedCheckout(resumedCompletedIds, skippedGiftSellerIds);
         return "resumed";
       }
       if (!data.shippingAddress && resumedSecrets.length > 0) {
@@ -854,7 +868,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
       setShippingAddress({ ...address, line2: address.line2 ?? "", phone: address.phone ?? "" });
       setClientSecrets(resumedSecrets.map(entry => ({
-        ...entry, resumed: true, partialHistory: receiptMayBePartialRef.current,
+        ...entry, resumed: true, partialHistory: receiptMayBePartialRef.current, skippedGiftSellerIds,
       })));
       setCurrentPaymentIndex(0);
       setCompletedSessionIds(new Set(resumedCompletedIds));
@@ -2821,15 +2835,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                       ...Array.from(completedSessionIds),
                       ...clientSecrets.map((entry) => entry.sessionId),
                     ])];
-                    // A resumed payment may only list the still-open sessions.
-                    // Preserve skipped notes only when we know the original selection.
-                    const remainingGifts = choosingMakers && chosenMakers !== null &&
+                    const skipped = choosingMakers && chosenMakers !== null &&
                       clientSecrets.every(entry => !entry.resumed && selectedMakers.has(entry.sellerId))
-                      ? Object.fromEntries(cartGroups
-                          .filter(shop => !selectedMakers.has(shop.sellerId) && giftBySeller[shop.sellerId])
-                          .map(shop => [shop.sellerId, giftBySeller[shop.sellerId]]))
-                      : undefined;
-                    replaceWithCompletedCheckout(sessionIds, remainingGifts);
+                      ? cartGroups.map(shop => shop.sellerId).filter(id => !selectedMakers.has(id))
+                      : clientSecrets[currentPaymentIndex].skippedGiftSellerIds;
+                    replaceWithCompletedCheckout(sessionIds, skipped);
                   }
                 }}
               />

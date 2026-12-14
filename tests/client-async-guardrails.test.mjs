@@ -177,7 +177,7 @@ describe("client async guardrails", () => {
     assert.match(cartPage, /fetch\(\s*"\/api\/cart\/checkout\/resume",\s*\{\s*cache: "no-store",\s*signal,?\s*\},?\s*\)/);
     assert.match(cartPage, /urlStep === "payment"[\s\S]*?resumeOpenCartCheckout\(controller\.signal\)/);
     assert.match(cartPage, /setShippingAddress\(\{ \.\.\.address, line2: address\.line2 \?\? "", phone: address\.phone \?\? "" \}\)/);
-    assert.match(cartPage, /setClientSecrets\(resumedSecrets\.map\(entry => \(\{\s*\.\.\.entry, resumed: true, partialHistory: receiptMayBePartialRef\.current,\s*\}\)\)\)/);
+    assert.match(cartPage, /setClientSecrets\(resumedSecrets\.map\(entry => \(\{\s*\.\.\.entry, resumed: true, partialHistory: receiptMayBePartialRef\.current, skippedGiftSellerIds,\s*\}\)\)\)/);
     assert.match(cartPage, /continuing an earlier checkout/);
     assert.match(cartPage, /setCompletedSessionIds\(new Set\(resumedCompletedIds\)\)/);
     assert.match(cartPage, /setStep\("payment"\)/);

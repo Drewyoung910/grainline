@@ -148,6 +148,7 @@ function resumeRoute({
   pastSession,
   blocked = false,
   sessionConfigs,
+  unheldSellers = [],
   now = Date.now,
   beforeLock,
   beforeRetrieve,
@@ -257,7 +258,7 @@ function resumeRoute({
     "@/lib/cartOwnerAccess": {
       ownerCartForCheckoutResume: async () => ({
         id: "cart",
-        items: configs.map((config) => ({
+        items: [...configs, ...unheldSellers.map(sellerId => ({ sellerId }))].map((config) => ({
           listing: {
             sellerId: config.sellerId,
             seller: {
@@ -2273,4 +2274,57 @@ test("only verified evidence from this checkout can flag a missing maker after p
     assert.equal(result.receiptMayBePartial, other ? undefined : true, source);
     assert.equal(result.completedSessionIds.length, other || source === "processing" ? 0 : 1);
   }
+});
+
+test("only complete, consistent payment groups can identify skipped cart drafts", async () => {
+  const group = "6f1d6a5e-6d7b-4c58-9d55-2f1e7f6f0a11";
+  for (const scenario of ["verified", "different count", "missing maker", "no flag", "legacy", "duplicate",
+    "missing seller", "unreadable", "processing", "no remaining cart"]) {
+    const metadata = { ...delivery, cartSellerCount: "2", otherMakersInCart: "true" };
+    if (scenario === "no flag") delete metadata.otherMakersInCart;
+    if (scenario === "legacy") delete metadata.cartSellerCount;
+    if (scenario === "missing maker") metadata.cartSellerCount = "3";
+    const subject = resumeRoute({
+      metadataOverrides: metadata,
+      unheldSellers: scenario === "no remaining cart" ? [] : ["skipped", "earlier"],
+      completedRows: [{ stripeSessionId: "cs_old", checkoutGroupId: group }],
+      pastSession: () => {
+        if (scenario === "unreadable") throw Error("offline");
+        return { id: "cs_old", mode: "payment", ui_mode: "embedded", livemode: false,
+          status: "complete", payment_status: scenario === "processing" ? "unpaid" : "paid",
+          metadata: { ...metadata, cartId: "cart", buyerId: "buyer", checkoutGroupId: group,
+            cartSellerCount: scenario === "different count" ? "1" : metadata.cartSellerCount,
+            sellerId: scenario === "duplicate" ? "seller" : scenario === "missing seller" ? undefined : "earlier" } };
+      },
+    });
+    assert.equal((await (await subject.get("?open=1")).json()).skippedGiftSellerIds, undefined);
+    const body = await (await subject.get()).json();
+    assert.deepEqual(body.skippedGiftSellerIds, scenario === "verified" ? ["skipped"] : undefined, scenario);
+    assert.deepEqual(body.clientSecrets.map(row => row.sessionId), ["cs_1"]);
+    assert.deepEqual(subject.state.retrieved, ["cs_1", "cs_1", "cs_old"]);
+  }
+});
+
+test("another group's paid maker and expired holds never count as skipped drafts", async () => {
+  const sessionConfigs = checkoutSellers(3);
+  sessionConfigs[0].metadata = { ...delivery, cartSellerCount: "1", otherMakersInCart: "true" };
+  Object.assign(sessionConfigs[1], { status: "complete", paymentStatus: "paid", metadata: { checkoutGroupId: "elsewhere" } });
+  sessionConfigs[2].status = "expired";
+  const subject = resumeRoute({ sessionConfigs, unheldSellers: ["skipped"] });
+  const body = await (await subject.get()).json();
+  assert.deepEqual(body.skippedGiftSellerIds, ["skipped"]);
+  assert.deepEqual(body.completedSessionIds, []);
+});
+
+test("a confirmed payment status can preserve drafts without treating the paid shop as skipped", async () => {
+  const subject = resumeRoute({
+    sessionOverrides: { status: "complete", payment_status: "paid" },
+    metadataOverrides: { cartSellerCount: "1", otherMakersInCart: "true" },
+    unheldSellers: ["skipped"],
+  });
+  const body = await (await subject.get()).json();
+  assert.deepEqual(body.completedSellerIds, ["seller"]);
+  assert.deepEqual(body.skippedGiftSellerIds, ["skipped"]);
+  assert.deepEqual(body.clientSecrets, []);
+  assert.equal(body.shippingAddress, null);
 });

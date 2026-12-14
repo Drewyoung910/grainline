@@ -2319,3 +2319,32 @@ test("a known sibling can continue when the other open hold expires", async t =>
   await flush();
   assert.equal(f.view().find(n => n.type === "panel").props.clientSecret, openCart.clientSecrets[0].secret);
 });
+
+for (const mode of ["complete", "partial", "legacy", "overlap", "missing paid identity", "bad identity", "status check"]) {
+  test("resumed draft cleanup — " + mode, async t => {
+    const keep = { giftNote: "keep", giftWrapping: true };
+    const items = ["earlier", "shop", "skipped"].map(id => ({
+      ...line, id, listing: { ...line.listing, sellerId: id },
+    }));
+    const edits = {
+      query: "step=payment", read: () => response({ items }),
+      gifts: { earlier: { giftNote: "paid" }, shop: { giftNote: "current" }, skipped: keep, removed: keep },
+    };
+    let lookup = { ...openCart, completedSessionIds: ["cs_paid"],
+      completedSellerIds: mode === "missing paid identity" ? undefined : mode === "bad identity" ? [null] : ["earlier"],
+      receiptMayBePartial: mode === "partial",
+      skippedGiftSellerIds: mode === "legacy" ? undefined : mode === "overlap" ? ["shop", "skipped"] : ["skipped", "removed"],
+    };
+    const f = cartScreen(t, items, () => response(lookup), edits);
+    f.view();
+    await flush();
+    const view = f.view();
+    if (mode === "status check") {
+      lookup = { ...paidCart, completedSessionIds: ["cs_paid", "cs_open"], completedSellerIds: ["earlier", "shop"], skippedGiftSellerIds: ["skipped"] };
+      view.find(n => n.props.children === "Check payment status").props.onClick();
+      await flush();
+    } else view.find(n => n.type === "panel").props.onComplete();
+    assert.match(f.navigation.at(-1), /^\/checkout\/success\?session_id=cs_open/);
+    assert.deepEqual(edits.gifts, ["complete", "status check"].includes(mode) ? { skipped: keep } : {});
+  });
+}
