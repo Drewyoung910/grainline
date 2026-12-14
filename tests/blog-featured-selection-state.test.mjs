@@ -6,7 +6,7 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 const root = process.env.BLOG_FEATURED_SOURCE_ROOT ?? process.cwd();
 const source = path => resolve(root, path);
 const blog = loadWithStubs(source("src/lib/blog.ts"));
-const listings = Array.from({ length: 7 }, (_, index) => ({ id: `listing-${index + 1}`, title: `Oak piece ${index + 1}` }));
+const listings = Array.from({ length: 7 }, (_, index) => ({ id: `listing-${index + 1}`, title: `Oak piece ${index + 1}`, photoUrl: `https://cdn.example/oak-${index + 1}.jpg` }));
 const ids = listings.map(listing => listing.id);
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
 function nodes(tree) {
@@ -39,10 +39,21 @@ function formFixture(featuredListingIds = []) {
   const loaded = loadWithStubs(source("src/components/BlogPostForm.tsx"), {
     react, "react/jsx-runtime": jsx, "@/lib/blog": blog,
     "@/components/ActionForm": { default: "action-form", SubmitButton: "submit-button" },
+    "@/components/ListingPicker": { default: "listing-picker" },
   });
+  // The real picker, drawn in place, so its checkboxes are the ones tested.
+  const Picker = loadWithStubs(source("src/components/ListingPicker.tsx"), {
+    "react/jsx-runtime": jsx, "@/components/icons": { Check: "check" }, "@/components/MediaImage": { default: "media-image" },
+  }).default;
+  const drawn = node => {
+    if (Array.isArray(node)) return node.map(drawn);
+    if (!node || typeof node !== "object") return node;
+    if (node.type === "listing-picker") return Picker(node.props);
+    return { ...node, props: { ...node.props, children: drawn(node.props?.children) } };
+  };
   const render = () => {
     cursor = 0;
-    return loaded.default({ action: async () => ({ ok: true }), isStaff: false, listings, defaultValues: { featuredListingIds } });
+    return drawn(loaded.default({ action: async () => ({ ok: true }), isStaff: false, listings, defaultValues: { featuredListingIds } }));
   };
   const checkboxes = tree => nodes(tree).filter(node => node.type === "input" && node.props.name === "featuredListingIds");
   return {
@@ -87,6 +98,13 @@ test("featured selection: duplicate and unavailable defaults do not consume visi
   assert.match(text(nodes(tree).find(node => node.props?.id === "blog-featured-count")), /1 \/ 6 selected/);
 });
 
+test("featured selection: each choice shows its cover photo and its name", () => {
+  const f = formFixture(), tree = f.render();
+  const photos = nodes(tree).filter(node => node.type === "media-image");
+  assert.deepEqual(photos.map(node => node.props.src), listings.map(listing => listing.photoUrl));
+  assert.ok(listings.every(listing => text(tree).includes(listing.title)));
+});
+
 // Run the actual selection authority; eligibility is an explicit test port,
 // not a claim about PostgreSQL policy or public/owner projection internals.
 function authorityFixture(allowed = ids) {
@@ -117,6 +135,18 @@ for (const isStaff of [false, true]) {
     assert.deepEqual(await f.verify({ actorUserId: "actor", isStaff, listingIds: [ids[0], "not-eligible", "invalid/id"] }), [ids[0]]);
   });
 }
+
+test("featured selection: covers come from the maker's own active listings, and names survive a failed read", async () => {
+  const load = read => loadWithStubs(source("src/lib/blogFeaturedListingAccess.ts"), {
+    "@prisma/client": { ListingStatus: { ACTIVE: "ACTIVE" } }, "@/lib/blog": blog, "@/lib/listingOwnerAccess": { listingOwnerSummaryRows: read },
+  }).listingsWithCovers;
+  const rows = [{ id: "a", title: "Box" }, { id: "b", title: "Bowl" }], asked = [];
+  const covers = load(async (...args) => { asked.push(args); return [{ id: "a", photos: [{ url: "https://cdn.example/a.jpg" }] }, { id: "b", photos: [] }]; });
+  assert.deepEqual(await covers("actor", rows), [{ ...rows[0], photoUrl: "https://cdn.example/a.jpg" }, { ...rows[1], photoUrl: null }]);
+  assert.deepEqual(asked, [["actor", { status: "ACTIVE" }]]);
+  const offline = load(async () => { throw new Error("fixture read offline"); });
+  assert.deepEqual(await offline("actor", rows), rows.map(row => ({ ...row, photoUrl: null })));
+});
 
 const enumValues = { STANDARD: "STANDARD", BEHIND_THE_BUILD: "BEHIND_THE_BUILD", MAKER_SPOTLIGHT: "MAKER_SPOTLIGHT", GIFT_GUIDE: "GIFT_GUIDE", WOOD_EDUCATION: "WOOD_EDUCATION" };
 // The actual nested server actions execute with explicit identity, limiter,
@@ -150,7 +180,7 @@ async function actionFixture(kind, isStaff) {
     "@/lib/tags": { normalizeTags: values => values },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }), blogCreateRatelimit: {}, blogDraftRatelimit: {}, blogStatusRatelimit: {} },
     "@/lib/profanity": { containsProfanity: () => ({ flagged: false, matches: [] }) },
-    "@/lib/blogFeaturedListingAccess": { verifiedBlogFeaturedListingIds: f.verify },
+    "@/lib/blogFeaturedListingAccess": { verifiedBlogFeaturedListingIds: f.verify, listingsWithCovers: async (_actor, rows) => rows },
     "@/lib/db": { prisma: { blogPost: { findUnique: async () => kind === "create" ? null : existing }, $transaction: async callback => callback(tx) } },
     "@/lib/directUploadLifecycle": { syncBlogPostDirectUploadReferences: async () => {} },
   }).default;

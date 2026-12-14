@@ -163,6 +163,7 @@ test("existing crop guard: a late file read cannot open under the actual Alt edi
   const Grid = loadWithStubs(source("src/components/EditPhotoGrid.tsx"), {
     react: gridRuntime.react, "react/jsx-runtime": jsx, "@/components/ImageRecropButton": { default: "crop-control" },
     "@/lib/dialogFocus": { useBodyScrollLock: () => {}, useDialogFocus: () => {} }, "@/lib/formDraftChange": { notifyFormDraftChange: () => {} },
+    "@/hooks/useSortableGrid": { useSortableGrid: () => ({ listRef: { current: null }, move: () => {}, announcement: "" }) },
   }).default;
   gridTree = gridRuntime.render(Grid, props);
   const cropProps = nodes(gridTree).find(node => node.type === "crop-control").props;

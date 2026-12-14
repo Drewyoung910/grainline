@@ -105,7 +105,7 @@ export default function MessageInboxControls({
       >
         {tab !== "inbox" && <input type="hidden" name="tab" value={tab} />}
         {workspace && <input type="hidden" name="workspace" value={workspace} />}
-        <div className="group/search flex min-h-11 min-w-0 flex-1 items-center overflow-hidden rounded-full border border-[#2C1F1A]/16 bg-white shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] transition-[border-color,box-shadow] focus-within:border-[#2C1F1A]/28 focus-within:shadow-[0_10px_24px_-15px_rgba(44,31,26,0.9)]">
+        <div className="group/search flex min-h-11 min-w-0 flex-1 items-center overflow-hidden rounded-full border border-[#2C1F1A]/16 bg-white shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] field-shell">
           <button
             type="submit"
             aria-label="Search messages"

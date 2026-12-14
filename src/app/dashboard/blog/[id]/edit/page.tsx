@@ -17,7 +17,7 @@ import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { parseUpdateBlogStatus } from "@/lib/blogStatusInput";
 import { fanOutBlogPostToFollowers } from "@/lib/followerBlogNotifications";
 import { sellerOwnerBlogEditor } from "@/lib/sellerProfileOwnerAccess";
-import { verifiedBlogFeaturedListingIds } from "@/lib/blogFeaturedListingAccess";
+import { listingsWithCovers, verifiedBlogFeaturedListingIds } from "@/lib/blogFeaturedListingAccess";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -239,7 +239,7 @@ export default async function EditBlogPostPage({
         action={updateBlogPost}
         isStaff={isStaff}
         allowArchive
-        listings={seller ? [...seller.listings] : []}
+        listings={seller ? await listingsWithCovers(me.id, seller.listings) : []}
         submitLabel="Save changes"
         defaultValues={{
           title: post.title,

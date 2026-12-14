@@ -4,12 +4,17 @@ import { createRequire } from "node:module";
 import { describe, it } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const require = createRequire(import.meta.url);
 const profanity = await import("../src/lib/profanity.ts");
 const sanitize = await import("../src/lib/sanitize.ts");
 const { SHOP_TEXT_SLUR_MESSAGE, SLUR_WORDS, MILD_WORDS } = profanity;
 const SLUR = SLUR_WORDS[0];
+const profileDrafts = loadWithStubs(new URL("../src/lib/sellerProfileDrafts.ts", import.meta.url), {
+  "@/lib/sanitize": sanitize,
+  "@/lib/sellerProfileLimits": loadWithStubs(new URL("../src/lib/sellerProfileLimits.ts", import.meta.url)),
+});
 
 // Runs the real action with every other dependency stubbed. Each stub call that
 // could write is counted, so a refused save has to stop before any of them.
@@ -32,6 +37,7 @@ function load(path, exportName, { mediaVerification = { ok: true } } = {}) {
     zod: require("zod"),
     "@/lib/profanity": profanity,
     "@/lib/sanitize": sanitize,
+    "@/lib/sellerProfileDrafts": profileDrafts,
     "@/lib/sellerProfileText": {
       SELLER_PROFILE_TEXT_LIMITS: {},
       cleanSellerProfileRichText: (value) => (value ? String(value) : null),
@@ -118,10 +124,12 @@ describe("shop text saves refuse slur-tier words and keep mild words", () => {
     });
   }
 
-  it("FAQ: a refused answer returns the message beside the form and is not saved", async () => {
-    // The FAQ form keeps what was typed and shows the refusal next to it.
-    const { action, calls } = load("src/app/dashboard/profile/page.tsx", "addFaq");
-    const result = await action(null, form({ question: "Lead time?", answer: SLUR }));
+  it("FAQ: a refused answer stops the whole profile save and returns the message", async () => {
+    const { action, calls } = load("src/app/dashboard/profile/page.tsx", "updateSellerProfile");
+    const result = await action(null, form({
+      displayName: "Shop",
+      faqChangesJson: JSON.stringify({ add: [{ question: "Lead time?", answer: SLUR }], remove: [] }),
+    }));
     assert.equal(result.ok, false);
     assert.equal(result.error, SHOP_TEXT_SLUR_MESSAGE);
     assert.equal(calls.redirects.length, 0);

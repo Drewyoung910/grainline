@@ -168,31 +168,20 @@ describe("seller operational route hardening", () => {
 
   it("keeps seller profile FAQ and featured listing writes concurrency-safe and capped", () => {
     const profile = source("src/app/dashboard/profile/page.tsx");
+    const drafts = source("src/lib/sellerProfileDrafts.ts");
+    const limits = source("src/lib/sellerProfileLimits.ts");
     const faqAccess = source("src/lib/sellerFaqAccess.ts");
-    const addFaq = profile.slice(profile.indexOf("async function addFaq"), profile.indexOf("async function deleteFaq"));
-    const toggleFeatured = profile.slice(
-      profile.indexOf("async function setFeaturedListing"),
-      profile.indexOf("// ──────────────────────────────────────────────────────────────────────────────", profile.indexOf("async function setFeaturedListing")),
-    );
 
-    assert.match(profile, /const SELLER_FAQ_LIMIT = 20/);
-    assert.match(profile, /const SELLER_FEATURED_LISTING_LIMIT = 6/);
-    assert.match(addFaq, /createOwnerSellerFaq\(me\.id, question, answer\)/);
-    assert.doesNotMatch(addFaq, /prisma\.|tx\.sellerFaq/);
-    assert.match(faqAccess, /withSerializableDbUserContext\(userId, async \(client\) =>/);
+    assert.match(limits, /SELLER_FAQ_LIMIT = 20/);
+    assert.match(limits, /SELLER_FEATURED_LISTING_LIMIT = 6/);
+    assert.match(profile, /withDbUserContext\(seller\.userId, async \(tx\) => \{[\s\S]*saveSellerProfileDrafts\(tx,/);
+    assert.doesNotMatch(drafts, /prisma\.|tx\.(?:sellerFaq|sellerProfile|listing)/);
     assert.match(faqAccess, /grainline_seller_faq_owner_create\(/);
-    assert.match(profile, /fullSeller\.faqs\.length >= SELLER_FAQ_LIMIT/);
-
-    assert.match(toggleFeatured, /const input = \{ sellerProfileId: seller\.id, listingId \};/);
-    assert.match(toggleFeatured, /toggleSellerOwnerFeaturedListing\(seller\.userId, input\)/);
-    // A doubled or stale click asks for a state: an already-matching state
-    // writes nothing, and there is never a second, corrective toggle.
-    assert.match(toggleFeatured, /\.includes\(listingId\) === featured/);
-    assert.equal(toggleFeatured.match(/toggleSellerOwnerFeaturedListing\(/g)?.length, 1);
-    assert.doesNotMatch(toggleFeatured, /tx\.listing\.count/);
-    assert.doesNotMatch(toggleFeatured, /sellerOwnerFeaturedListingIds/);
-    assert.doesNotMatch(toggleFeatured, /updateSellerOwnerFeaturedListingIds/);
-    assert.match(profile, /featured\.size >= SELLER_FEATURED_LISTING_LIMIT/);
+    // Executed in workspace-polish-20261213.test.mjs: only differences are
+    // written, an already-matching state is left alone, and a refusal rolls
+    // the whole save back.
+    assert.match(drafts, /const toggle = async \(listingId: string, wanted: boolean\)/);
+    assert.equal(drafts.match(/await toggleSellerOwnerFeaturedListing\(/g)?.length, 1);
   });
 
   it("keeps seller analytics scoped to the current seller profile", () => {
@@ -396,27 +385,12 @@ describe("seller operational route hardening", () => {
       "profile update should rate-limit before seller lookup/write preparation",
     );
     assert.ok(
-      profile.indexOf("safeRateLimit(sellerProfileRatelimit, userId)", profile.indexOf("async function addFaq")) <
-        profile.indexOf("const { seller } = await ensureSeller()", profile.indexOf("async function addFaq")),
-      "FAQ create should rate-limit before seller lookup",
-    );
-    assert.ok(
-      profile.indexOf("safeRateLimit(sellerProfileRatelimit, userId)", profile.indexOf("async function deleteFaq")) <
-        profile.indexOf("const { seller } = await ensureSeller()", profile.indexOf("async function deleteFaq")),
-      "FAQ delete should rate-limit before seller lookup",
-    );
-    assert.ok(
       profile.indexOf("safeRateLimit(sellerProfileRatelimit, userId)", profile.indexOf("async function removeSellerAvatar")) <
         profile.indexOf("const { seller } = await ensureSeller()", profile.indexOf("async function removeSellerAvatar")),
       "avatar removal should rate-limit before seller lookup",
     );
     assert.match(profile.slice(profile.indexOf("async function removeSellerAvatar")), /clearSellerOwnerAvatar\(tx, \{/);
     assert.doesNotMatch(profile.slice(profile.indexOf("async function removeSellerAvatar")), /prisma\.user\.findUnique/);
-    assert.ok(
-      profile.indexOf("safeRateLimit(sellerProfileRatelimit, userId)", profile.indexOf("async function setFeaturedListing")) <
-        profile.indexOf("const { seller } = await ensureSeller()", profile.indexOf("async function setFeaturedListing")),
-      "featured-listing toggle should rate-limit before seller lookup",
-    );
 
     assert.match(sellerSettings, /sellerProfileRatelimit/);
     assert.ok(

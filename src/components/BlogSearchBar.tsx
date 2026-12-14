@@ -332,7 +332,7 @@ export default function BlogSearchBar({ initialQ }: { initialQ?: string }) {
         <label htmlFor={`${blogSearchListboxId}-input`} className="sr-only">
           Search blog posts
         </label>
-        <div className="flex min-h-[46px] items-stretch overflow-hidden rounded-full border border-[#2C1F1A]/16 bg-white shadow-[0_6px_20px_-16px_rgba(44,31,26,0.8)] transition-[border-color,box-shadow,background-color] focus-within:border-[#2C1F1A]/28 focus-within:bg-white focus-within:shadow-[0_12px_28px_-18px_rgba(44,31,26,0.95)]">
+        <div className="flex min-h-[46px] items-stretch overflow-hidden rounded-full border border-[#2C1F1A]/16 bg-white shadow-[0_6px_20px_-16px_rgba(44,31,26,0.8)] field-shell">
           <button
             type="submit"
             onPointerUp={(event) => event.currentTarget.blur()}

@@ -643,11 +643,11 @@ export default function NotificationBell({
           </ul>
 
           {/* Footer */}
-          <div className={`p-1.5 ${notificationFooterClass}`}>
+          <div className={notificationFooterClass}>
             <Link
               href="/dashboard/notifications"
               onClick={closeDropdown}
-              className="flex min-h-10 items-center justify-center rounded-xl text-[13px] font-medium text-neutral-700 transition-[background-color,color,scale] duration-150 hover:bg-[#F7F5F0] hover:text-neutral-900 active:bg-[#EFEAE0] press"
+              className={`flex min-h-12 items-center justify-center text-[13px] font-medium text-neutral-700 transition-colors duration-150 hover:text-neutral-900 active:bg-[#EFEAE0] focus-visible:outline-offset-[-2px] ${notificationRowHoverClass}`}
             >
               See all notifications
             </Link>
