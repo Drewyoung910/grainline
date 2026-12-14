@@ -44,7 +44,7 @@ describe("custom-order and staff-thread audit follow-ups", () => {
     assert.match(customPage, /availableConversation\.conversationId !== conversationId/);
     assert.match(customPage, /if \(!readyLink\.messageDelivered\)/);
     assert.match(customPage, /createListingOwner\(seller\.userId, \{[\s\S]*status: ListingStatus\.PENDING_REVIEW/);
-    assert.match(customPage, /readyLink=unavailable/);
+    assert.match(customPage, /savedListing=/);
     assert.match(adminReview, /listing\.customOrderConversationId && listing\.reservedForUserId/);
     assert.match(adminReview, /async function deliverCustomOrderReadyLink/);
     assert.match(adminReview, /sendCustomOrderReadyLink\(\{\s*listingId: listing\.id,\s*sellerUserId: listing\.seller\.userId,\s*\}\)/);

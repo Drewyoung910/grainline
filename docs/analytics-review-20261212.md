@@ -1226,3 +1226,11 @@ Compared ce8a7b8e2 with locally recorded origin/main b47b79a46 and the UI delta 
 - Distinguish intentionally blank fields from incomplete payloads for tags, measurements, category, timing and other listing content. Validate photo lists before media verification. Custom orders keep optional photos and use the same bounded whole-stock parser. New forms require the current field set. Older open tabs may need reloading.
 - Exercised conversions for all 60,936 stored hundredths of a centimeter from 0.25 to 609.60 cm and 226,752 whole grams from 45 to 226,796 g. All round-tripped unchanged. This checks conversion only, not carrier quotes.
 - 1,995 tests in 134 suites across 203 files passed with no skips. Scoped ESLint, TypeScript and diff checks passed. Local fixture and mocked action evidence only. No full build, signed-in live session, real upload, migration, RLS change, merge or deployment.
+
+## Custom listing delivery recovery on 0fd675670
+
+- Once creation returns an ID, review and delivery failures lead back to that saved record. A refused send can return only the just-activated revision to draft. An uncertain send leaves the listing intact. The editor refreshes listing caches before opening recovery on a publish warning.
+- Only the owner of an active, private reservation can retry. The server checks the saved revision before dispatch. The database derives the thread and recipient and reuses matching message evidence. A conflicting card requires review.
+- Exercised the real action code with stubbed dependencies and the message writer with the migration SQL in a minimal PGlite fixture. Matching retries kept a single card. Wrong seller, either block direction, ban, vacation, draft and repricing did not create another card.
+- 2,053 tests passed across 209 selected files and 139 suites with no skips. Scoped ESLint, TypeScript and diff checks passed. No full build, live session, concurrent database test, provider delivery or production-role proof. No grant, RLS or migration change.
+- Recovery depends on the create call returning the saved ID. A lost response from creation itself remains a separate issue. Losing acknowledgment after the message commits can also skip optional email, which retries deliberately avoid duplicating.

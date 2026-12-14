@@ -23,7 +23,7 @@ import { publicListingPath } from "@/lib/publicPaths";
 import { parseListingCommonFields, parseListingInventory, parseNewListingPhotos } from "@/lib/listingEditorInput";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
-import { listingCreateRatelimit, safeRateLimit } from "@/lib/ratelimit";
+import { listingCreateRatelimit, listingMutationRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { backfillEmptyAltTexts } from "@/lib/photoAltTextBackfill";
 import {
   findLatestActorCustomOrderRequest,
@@ -38,11 +38,13 @@ import {
 import { formatCommissionBudgetRange } from "@/lib/commissionBudget";
 import { listingProcessingWindowError, parseListingFulfillmentDays } from "@/lib/listingFulfillmentDays";
 import { parseListingPackageInput } from "@/lib/listingPackageInput";
+import { logServerError } from "@/lib/serverErrorLogger";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { userConversationParticipants } from "@/lib/userRelationshipAccess";
 import { sellerOwnerListingReview } from "@/lib/sellerProfileOwnerAccess";
 import {
   createListingOwner,
+  listingOwnerActionState,
   listingOwnerAiReviewContext,
   listingOwnerTransition,
 } from "@/lib/listingOwnerAccess";
@@ -61,11 +63,11 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
 
   const { me, seller } = await ensureSeller();
 
-  const conversationId = String(formData.get("conversationId") ?? "").trim();
-  const sourceRequestId = truncateText(String(formData.get("requestId") ?? "").trim(), 64);
-  const reservedForUserId = String(formData.get("reservedForUserId") ?? "").trim();
+  const conversationId = formData.get("conversationId");
+  const reservedForUserId = formData.get("reservedForUserId");
 
-  if (!conversationId || !reservedForUserId) {
+  if (formData.getAll("conversationId").length !== 1 || formData.getAll("reservedForUserId").length !== 1 ||
+      !validReference(conversationId) || !validReference(reservedForUserId)) {
     return { ok: false, error: "Missing conversation or buyer context." };
   }
 
@@ -218,6 +220,28 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
     return { ok: false, error: "The conversation or shop changed. Return to Messages and try again." };
   }
 
+  // Creation has committed. Neither a stale review nor a lost reply from
+  // the message writer is a reason to submit the creation form again.
+  const recovery = `/dashboard/listings/custom?savedListing=${encodeURIComponent(created.id)}`;
+  let destination = recovery;
+  try {
+    destination = await finishCustomListing(created, seller, imageAltTexts, conversationId, recovery);
+  } catch (error) {
+    logServerError(error, { source: "custom_listing_after_create", extra: { listingId: created.id } });
+  }
+  revalidatePath(`/messages/${conversationId}`);
+  revalidatePath("/dashboard/listings");
+  revalidatePath("/dashboard");
+  redirect(destination);
+}
+
+async function finishCustomListing(
+  created: NonNullable<Awaited<ReturnType<typeof createListingOwner>>>,
+  seller: Awaited<ReturnType<typeof ensureSeller>>["seller"],
+  imageAltTexts: string[],
+  conversationId: string,
+  recovery: string,
+): Promise<string> {
   const sellerInfo = await sellerOwnerListingReview(seller.userId);
   if (sellerInfo && sellerInfo.sellerProfileId !== seller.id) {
     throw new Error("Seller listing-review authority returned a different seller");
@@ -228,7 +252,7 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
     || aiContext.sellerProfileId !== seller.id
     || aiContext.listingUpdatedAt.getTime() !== created.updatedAt.getTime()
   ) {
-    return { ok: false, error: "The listing changed before review. Refresh and try again." };
+    return recovery;
   }
   const reviewedImageUrls = [...aiContext.photoUrls];
   const { reviewListingWithAI } = await import("@/lib/ai-review");
@@ -264,10 +288,9 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
       flags: aiResult.flags,
       score: aiResult.confidence,
     });
-    if (!held) return { ok: false, error: "Listing state changed during review. Refresh and try again." };
+    if (!held) return recovery;
     await backfillEmptyAltTexts(seller.userId, created.id, aiResult.altTexts, reviewedImageUrls);
-    revalidatePath(`/messages/${conversationId}`);
-    redirect(`${publicListingPath(created.id, created.title)}?preview=1`);
+    return `${publicListingPath(created.id, created.title)}?preview=1`;
   }
 
   const activation = await applyVersionBoundListingAiReviewTransitionState(seller.userId, {
@@ -279,7 +302,7 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
     score: aiResult.confidence,
   });
   if (!activation.applied) {
-    return { ok: false, error: "Listing state changed during review. Refresh and try again." };
+    return recovery;
   }
   await backfillEmptyAltTexts(seller.userId, created.id, aiResult.altTexts, reviewedImageUrls);
 
@@ -289,29 +312,55 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
   });
 
   if (!readyLink.messageDelivered) {
-    const returnedToDraft = await listingOwnerTransition(seller.userId, {
+    await listingOwnerTransition(seller.userId, {
       listingId: created.id,
       operation: "RETURN_TO_DRAFT",
       expectedUpdatedAt: activation.updatedAt,
     });
-    if (!returnedToDraft) {
-      return {
-        ok: false,
-        error: "Listing state changed after review. Refresh and verify the buyer notification.",
-      };
-    }
-    revalidatePath(`/messages/${conversationId}`);
-    revalidatePath("/dashboard");
-    redirect(
-      `/dashboard/listings/custom?conversationId=${encodeURIComponent(conversationId)}`
-      + `&buyerId=${encodeURIComponent(reservedForUserId)}`
-      + (sourceRequestId ? `&requestId=${encodeURIComponent(sourceRequestId)}` : "")
-      + "&readyLink=unavailable",
-    );
+    return recovery;
   }
+  return `/messages/${conversationId}`;
+}
 
-  revalidatePath(`/messages/${conversationId}`);
-  redirect(`/messages/${conversationId}`);
+function validReference(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_:-][A-Za-z0-9_.:-]{0,190}$/.test(value);
+}
+
+async function savedCustomListing(userId: string, sellerId: string, listingId: string) {
+  if (!validReference(listingId)) return null;
+  const listing = await listingOwnerActionState(userId, listingId);
+  if (!listing || listing.sellerId !== sellerId || listing.archivedAt || !listing.isPrivate ||
+      !listing.reservedForUserId || !validReference(listing.customOrderConversationId)) return null;
+  return listing;
+}
+
+async function retryReadyLink(listingId: string, revision: number) {
+  "use server";
+  const { userId } = await auth();
+  if (!userId) redirect("/sign-in?redirect_url=/dashboard");
+  const { success } = await safeRateLimit(listingMutationRatelimit, userId);
+  if (!success) return { ok: false, error: "Too many attempts. Please try again later." };
+  const { me, seller } = await ensureSeller();
+  const listing = await savedCustomListing(me.id, seller.id, listingId);
+  if (!listing || listing.status !== ListingStatus.ACTIVE || listing.updatedAt.getTime() !== revision) {
+    return { ok: false, error: "This listing changed. Reload before trying again." };
+  }
+  // The message authority derives the buyer and conversation from the listing
+  // and reuses an existing matching card. Never revert on uncertain delivery.
+  try {
+    const result = await sendCustomOrderReadyLink({ listingId, sellerUserId: me.id });
+    if (!result.messageDelivered) {
+      return { ok: false, error: "Delivery is unavailable. Check your shop and conversation settings." };
+    }
+  } catch (error) {
+    logServerError(error, { source: "custom_listing_retry_delivery", extra: { listingId } });
+    if (getPrismaRawSqlState(error) === "23514") {
+      return { ok: false, error: "We couldn’t verify the purchase link against this listing. Check the conversation and contact support before sending another link." };
+    }
+    return { ok: false, error: "Delivery is still unconfirmed. Check Messages before retrying." };
+  }
+  revalidatePath(`/messages/${listing.customOrderConversationId}`);
+  redirect(`/messages/${listing.customOrderConversationId}`);
 }
 
 export default async function CustomListingPage({
@@ -321,16 +370,55 @@ export default async function CustomListingPage({
     conversationId?: string;
     buyerId?: string;
     requestId?: string;
-    readyLink?: string;
+    savedListing?: string;
   }>;
 }) {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard");
 
-  const { me } = await ensureSeller();
-  const { conversationId, buyerId, requestId, readyLink } = await searchParams;
+  const { me, seller } = await ensureSeller();
+  const { conversationId, buyerId, requestId, savedListing } = await searchParams;
 
-  if (!conversationId || !buyerId) redirect("/messages");
+  if (savedListing !== undefined) {
+    const listing = await savedCustomListing(me.id, seller.id, savedListing);
+    if (!listing) redirect("/dashboard/listings");
+    return (
+      <main className="mx-auto max-w-2xl space-y-4 p-6">
+        <h1 className="font-display page-title">Custom listing saved</h1>
+        <p className="break-words font-medium">{listing.title} · {formatCurrencyCents(listing.priceCents, listing.currency)}</p>
+        {listing.status === ListingStatus.ACTIVE ? (
+          <>
+            <p>Check Messages for the purchase link. If it’s missing, send it from this listing. An existing matching card won’t be duplicated.</p>
+            <ActionForm
+              action={retryReadyLink.bind(null, listing.id, listing.updatedAt.getTime())}
+              connectionErrorMessage={{
+                offline: "You’re offline. Check Messages when you reconnect.",
+                unconfirmed: "Delivery is unconfirmed. Check Messages before retrying.",
+              }}
+            >
+              <SubmitButton className="btn btn-primary" pendingLabel="Checking…">Check or send purchase link</SubmitButton>
+            </ActionForm>
+          </>
+        ) : listing.status === ListingStatus.DRAFT ? (
+          <>
+            <p>The listing is a draft. Check your shop and conversation settings, then publish this draft when ready.</p>
+            <Link className="btn btn-primary" href={`/dashboard/listings/${listing.id}/edit`}>Open draft</Link>
+          </>
+        ) : (
+          <p>{listing.status === ListingStatus.PENDING_REVIEW
+            ? "This listing is awaiting review. You don’t need to create it again."
+            : "Check the listing’s current status in your Workshop."}</p>
+        )}
+        <div className="flex flex-wrap gap-4">
+          <Link className="underline" href={`/messages/${listing.customOrderConversationId}`}>Open conversation</Link>
+          <Link className="underline" href="/dashboard/listings">Workshop listings</Link>
+        </div>
+      </main>
+    );
+  }
+
+  if (!validReference(conversationId) || !validReference(buyerId) ||
+      (requestId !== undefined && !validReference(requestId))) redirect("/messages");
 
   // Fetch conversation + find the custom order request message
   const convo = await getActorConversation(me.id, conversationId);
@@ -416,17 +504,8 @@ export default async function CustomListingPage({
       <h1 className="font-display page-title mb-2">Create a Custom Listing</h1>
       <p className="text-sm text-neutral-500 mb-6">
         This listing will be private and reserved for{" "}
-        <span className="font-medium">{sellerFacingUserLabel(buyer, "the buyer")}</span>. Once
-        you create it, a link will be sent to them in the conversation.
+        <span className="font-medium">{sellerFacingUserLabel(buyer, "the buyer")}</span>. After approval, we’ll send a purchase link in your conversation.
       </p>
-
-      {readyLink === "unavailable" && (
-        <div className="mb-6 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          The listing was saved as a draft because the buyer could not be notified. Check the
-          conversation and block settings, then publish it from your Workshop when the buyer is
-          available.
-        </div>
-      )}
 
       {/* The request this listing answers */}
       {requestFallback && (
@@ -475,7 +554,6 @@ export default async function CustomListingPage({
       <ActionForm action={createCustomListing} className="space-y-4" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
         {/* Hidden fields */}
         <input type="hidden" name="conversationId" value={conversationId} />
-        {requestId && <input type="hidden" name="requestId" value={requestId} />}
         <input type="hidden" name="reservedForUserId" value={buyerId} />
 
         <div>

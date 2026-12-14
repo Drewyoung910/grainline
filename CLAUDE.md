@@ -609,7 +609,8 @@ URL: `/dashboard/listings/custom?conversationId=[id]&buyerId=[id]`
 - Seller-only page (uses `ensureSeller()`)
 - Shows buyer's `custom_order_request` details at top (amber reference card)
 - Form mirrors new listing form; hidden fields: `conversationId`, `reservedForUserId`
-- `createCustomListing` server action: creates listing with `isPrivate: true`, `reservedForUserId`, `customOrderConversationId`; sends `custom_order_link` message back (JSON body: `listingId`, `title`, `priceCents`, `currency`); redirects to `/messages/[conversationId]`
+- `createCustomListing` saves a private reservation pending review. Only version-checked activation allows a purchase card. Successful delivery opens the conversation.
+- After creation returns an ID, recover uncertain outcomes via `/dashboard/listings/custom?savedListing=[id]`. Active reserved listings also offer “Check buyer link” in the editor. Retry checks seller ownership and revision, then uses the existing message authority to derive the recipient and reuse a matching card. Only a newly created card triggers optional email. Never retry by creating a second listing.
 
 ### ThreadMessages rendering (`src/components/ThreadMessages.tsx`)
 - `Msg` type gains `kind?: string | null`

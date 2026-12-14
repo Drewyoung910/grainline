@@ -33,7 +33,7 @@ function formWith(fields) {
   return form;
 }
 
-async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {} }) {
+async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, publish }) {
   const statusWrites = [];
   const contentUpdates = [];
   let currentStatus = listing.status;
@@ -62,6 +62,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   });
   const page = loadWithStubs("src/app/dashboard/listings/[id]/edit/page.tsx", {
     "node:crypto": crypto,
+    "@/app/seller/[id]/shop/actions": { publishListingAction: publish },
     "@prisma/client": { ListingStatus },
     "next/navigation": {
       notFound: () => { throw new Error("not found"); },
@@ -417,4 +418,19 @@ test("new listing submission requires explicit intent and keeps the verified ori
   assert.equal(writes[0].status, ListingStatus.DRAFT);
   assert.equal(writes[0].category, "FURNITURE");
   assert.deepEqual(writes[0].photos, [{ url: "cropped", originalUrl: "original", altText: "Wood desk" }]);
+});
+
+test("publishing a reserved draft with uncertain delivery opens recovery for the saved listing", async () => {
+  const { action, contentUpdates } = await loadEditAction({
+    listing: { ...baseListing, isPrivate: true, customOrderConversationId: "thread", reservedForUserId: "buyer" },
+    publish: async (id) => {
+      assert.equal(id, baseListing.id);
+      return { status: "ACTIVE", warning: "Delivery unconfirmed" };
+    },
+  });
+  await assert.rejects(
+    action(null, formWith({ ...validForm, publish: "true" })),
+    /redirect:\/dashboard\/listings\/custom\?savedListing=listing-1/,
+  );
+  assert.equal(contentUpdates.length, 1);
 });

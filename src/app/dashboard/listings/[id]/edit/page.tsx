@@ -551,6 +551,7 @@ async function updateListing(
   // that need the publish flow to transition to ACTIVE). For ACTIVE/SOLD_OUT
   // source listings the Save branch above already runs AI re-review, so no
   // Publish button is shown on those statuses.
+  let checkBuyerLink = false;
   if (wantsPublish) {
     const current = await listingOwnerActionState(actor.id, listingId);
     if (
@@ -566,7 +567,10 @@ async function updateListing(
         return { ok: false, error: publishResult.error };
       }
       if (publishResult.warning) {
-        return { ok: false, error: publishResult.warning };
+        if (!current.isPrivate || !current.customOrderConversationId || !current.reservedForUserId) {
+          return { ok: false, error: publishResult.warning };
+        }
+        checkBuyerLink = true;
       }
     }
   }
@@ -579,6 +583,10 @@ async function updateListing(
   revalidatePath("/browse");
   revalidateListingSearchCaches();
   revalidateFeaturedMakerCaches();
+
+  if (checkBuyerLink) {
+    redirect(`/dashboard/listings/custom?savedListing=${encodeURIComponent(listingId)}`);
+  }
 
   // Re-query final status after AI re-review may have transitioned the listing.
   // Public listing path 404s for DRAFT, HIDDEN, REJECTED, PENDING_REVIEW — must
@@ -659,6 +667,12 @@ export default async function EditListingPage(props: {
   return (
     <main className="max-w-4xl mx-auto p-8">
       <h1 className="font-display page-title mb-6">Edit listing</h1>
+
+      {listing.status === ListingStatus.ACTIVE && listing.isPrivate && listing.customOrderConversationId && listing.reservedForUserId && (
+        <Link className="mb-6 inline-block underline" href={`/dashboard/listings/custom?savedListing=${encodeURIComponent(listing.id)}`}>
+          Check buyer link
+        </Link>
+      )}
 
       {savedFlag === "1" && (
         <div className="mb-6 rounded-md border border-green-200 bg-green-50 px-4 py-3">

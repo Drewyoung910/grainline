@@ -35,7 +35,7 @@ const ReviewActionSchema = z.object({
   reviewedAt: z.iso.datetime({ offset: true }),
 })
 const ADMIN_LISTING_REVIEW_BODY_MAX_BYTES = 16 * 1024
-const customOrderReadyWarning = 'Listing was approved, but the buyer was not notified. Contact support; delivery is safe to retry.'
+const customOrderReadyWarning = 'Listing approved. Buyer link delivery is unconfirmed. Check the conversation before retrying.'
 
 async function deliverCustomOrderReadyLink(listing: {
   id: string

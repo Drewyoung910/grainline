@@ -36,7 +36,7 @@ import {
 } from "@/lib/listingOwnerAccess";
 import { applyVersionBoundListingAiReviewTransition } from "@/lib/listingAiReviewTransition";
 
-const customOrderReadyWarning = "Listing is live, but the buyer was not notified. Contact support; delivery is safe to retry.";
+const customOrderReadyWarning = "Listing is live. Delivery is unconfirmed. Open Edit listing and select Check buyer link.";
 
 type PublishListingResult =
   | { status: "ACTIVE" | "PENDING_REVIEW"; warning?: string }
