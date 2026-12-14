@@ -2,7 +2,7 @@
 import { carrierTrackingUrl } from "@/lib/carrierTracking";
 import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { orderPackages } from "@/lib/orderLabelAuthority";
-import PackageTracking, { packageName } from "@/components/PackageTracking";
+import PackageTracking, { packageName, packageProgress } from "@/components/PackageTracking";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
@@ -111,9 +111,11 @@ export default async function SellerOrderDetailPage({
 
   if (!order) notFound();
   const packages = PACKAGE_FULFILLMENT === true ? await orderPackages(me.id, order.id) : [];
-  const replacementBox = packages.find(parcel => parcel.voided && !parcel.replacement);
+  const { summary, partial, replacementBox, hasVoidedLabel } = packageProgress(packages);
   const nextBox = replacementBox ?? packages.find(parcel => !parcel.carrier);
-  const postageReview = packages.some(parcel => parcel.voided && (parcel.cents ?? 0) > 0);
+  const voidedCostCents = packages.reduce((sum, parcel) => sum + (parcel.voided ? parcel.cents ?? 0 : 0), 0);
+  const postageReview = voidedCostCents > 0;
+  const hasOutsidePostage = packages.some(parcel => parcel.replacement || (parcel.carrier && parcel.cents === null));
   const previousCostCents = packages.reduce((sum, parcel) => sum + (parcel.cents ?? 0), 0);
   const externalRefund = (
     await sellerRefundOutcomes(me.id, [order.id])
@@ -168,7 +170,10 @@ export default async function SellerOrderDetailPage({
   }
   const now = new Date();
   // Display only: use the same captured UTC-day decision in both estimate views.
-  const estimateHasPassed = deliveryEstimatePassed(order.estimatedDeliveryDate, now)
+  // A replacement label has no updated delivery estimate. Keep the
+  // checkout date as history without changing case or receipt eligibility.
+  const originalEstimateOnly = hasVoidedLabel
+    || deliveryEstimatePassed(order.estimatedDeliveryDate, now)
     || deliveryEstimatePassed(order.estimatedDeliveryDate, order.shippedAt);
   const sellerRefundState = order.sellerRefundState;
   const sellerRefundIssued = sellerRefundState === "RECORDED";
@@ -251,12 +256,16 @@ export default async function SellerOrderDetailPage({
           `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}. This order has an open case.`
         ) : shippingPurged && status === "PENDING" ? (
           "Shipping details were removed. Contact support before shipping this order."
-        ) : order.reviewNeeded ? (
+        ) : replacementBox && !deauthorizedReviewHold && (status === "PENDING" || status === "SHIPPED") ? (
+          "Replacement tracking needed. Check the package details below."
+        ) : order.reviewNeeded || deauthorizedReviewHold ? (
           `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}.`
+        ) : status === "PENDING" && partial ? (
+          <>{summary}. {hasAddress && <a href="#package-tracking" className="underline">View packages</a>}</>
         ) : (
           <>
             {status === "PENDING" && "New order. Someone's waiting on your handiwork."}
-            {status === "SHIPPED" && "Shipped. It's the carrier's problem now."}
+            {status === "SHIPPED" && "Marked shipped."}
             {status === "DELIVERED" && "Delivered. It survived the trip."}
             {status === "READY_FOR_PICKUP" && "Ready for pickup. Over to the buyer."}
             {status === "PICKED_UP" && "Picked up. It has left the workshop."}
@@ -275,7 +284,7 @@ export default async function SellerOrderDetailPage({
         trackingNumber={packages.length ? null : order.trackingNumber}
         trackingCarrier={packages.length ? null : order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
-        estimateHasPassed={estimateHasPassed}
+        estimateHasPassed={originalEstimateOnly}
         fulfillmentStopped={fulfillmentStopped}
         // The whole order is ready only when its slowest piece is, so the
         // earliest day is the largest minimum, not the smallest.
@@ -657,8 +666,9 @@ export default async function SellerOrderDetailPage({
             <br />
             {order.shipToCountry}
           </div>
-          {packages.length > 0 ? <PackageTracking packages={packages} items={order.items} orderId={order.id}
-            allowLabelDownload={!refundHold && !suppressActiveFulfillment && !deauthorizedReviewHold
+          {packages.length > 0 ? <PackageTracking packages={packages} summary={summary} items={order.items} orderId={order.id}
+            showPending={status === "PENDING" && !fulfillmentStopped && !caseUnresolved && !deauthorizedReviewHold}
+            allowLabelDownload={!caseUnresolved && !refundHold && !suppressActiveFulfillment && !deauthorizedReviewHold
               && !order.buyerDataPurgedAt && order.labelStatus === "PURCHASED"} /> : order.trackingNumber && (() => {
             const url = carrierTrackingUrl(order.trackingCarrier, order.trackingNumber);
             return (
@@ -683,7 +693,7 @@ export default async function SellerOrderDetailPage({
           )}
           {order.estimatedDeliveryDate && !fulfillmentStopped && (
             <div className="mt-1 text-xs text-neutral-500">
-              {estimateHasPassed || status === "DELIVERED" || order.deliveredAt
+              {originalEstimateOnly || status === "DELIVERED" || order.deliveredAt
                 ? "Original estimate:"
                 : "Estimated delivery to buyer:"}{" "}
               <LocalDate date={order.estimatedDeliveryDate} />
@@ -792,6 +802,7 @@ export default async function SellerOrderDetailPage({
                   ) : (
                     <>
                       <LabelSection orderId={order.id} packageId={nextBox.id} previousCostCents={previousCostCents}
+                        voidedCostCents={voidedCostCents} hasOutsidePostage={hasOutsidePostage}
                         labelStatus={null} labelCarrier={null} labelTrackingNumber={null} labelPurchasedAt={null}
                         fulfillmentStatus={status} shippingAmountCents={shipping} shippingTitle={order.shippingTitle} currency={currency} />
                       <p className="text-sm">Already shipped this box? Enter its tracking number below.</p>
@@ -804,6 +815,7 @@ export default async function SellerOrderDetailPage({
               {!packages.length && method === "SHIPPING" && ((status === "PENDING" && !caseUnresolved) || order.labelStatus === "PURCHASED") && (
                 <div className="space-y-4">
                   <LabelSection
+                    allowDownload={!caseUnresolved}
                     orderId={order.id}
                     labelStatus={order.labelStatus ?? null}
                     labelCarrier={order.labelCarrier ?? null}
@@ -824,7 +836,7 @@ export default async function SellerOrderDetailPage({
                 </div>
               )}
 
-              {method === "SHIPPING" && status === "SHIPPED" && (
+              {method === "SHIPPING" && status === "SHIPPED" && !replacementBox && (
                 <div className="rounded-md bg-[#EFEAE0] px-4 py-3 text-sm text-neutral-600">
                   Waiting for buyer delivery confirmation. If tracking shows a problem, contact the buyer or support.
                 </div>

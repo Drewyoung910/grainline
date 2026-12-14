@@ -46,9 +46,9 @@ function order(overrides = {}) {
 }
 
 // Execute both actual participant pages and their actual timeline with explicit
-// identity/read/no-case ports. This proves display composition, not database
+// identity, order and case ports. This proves display composition, not database
 // authority, a real shipment, Next hydration or a live label operation.
-async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages) {
+async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, activeCase = null) {
   const checks = [], reads = [];
   const estimateModule = {
     deliveryEstimatePassed(estimate, reference) {
@@ -93,7 +93,12 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages) {
       buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
       sellerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
     },
-    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => null },
+    "@/lib/caseReadAuthority": { getVisibleCaseByOrderId: async () => activeCase },
+    "@/lib/caseMessageHistory": { findCaseMessageHistoryPage: async () => ({ messages: [], isHistoricalPage: false }) },
+    "@/lib/caseMessagePreflightAuthority": { getCaseMessagePreflight: async () => ({ recipientUnavailableReason: null }) },
+    "@/components/LabelSection": loadWithStubs(source("src/components/LabelSection.tsx"), {
+      "@/lib/carrierTracking": tracking, "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
+    }),
     "@/lib/conversationMessageAuthority": { findActorConversationPair: async () => null },
     "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: "shop" }) },
     "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ manualStripeReconciliationNeeded: false }) },
@@ -251,7 +256,7 @@ test("an invalid purchased timestamp is not rendered as Invalid Date", () => {
   assert.doesNotMatch(labelHtml("not-a-date"), /Invalid Date|dateTime=/);
 });
 
-test("rejected label purchase shows the error and requires a fresh selection before retry", async t => {
+function labelPicker(t, overrides = {}) {
   const state = [];
   let cursor = 0;
   const Label = loadWithStubs(source("src/components/LabelSection.tsx"), {
@@ -269,7 +274,7 @@ test("rejected label purchase shows the error and requires a fresh selection bef
     sent.push(payload);
     if (payload.rateObjectId) return Response.json({ error: "Carrier declined" }, { status: 409 });
     const retry = sent.length > 1;
-    return Response.json({ requiresRateSelection: true, orderId: "order-fixture", packageId: null, rates: [
+    return Response.json({ requiresRateSelection: true, orderId: "order-fixture", packageId: overrides.packageId ?? null, rates: [
       { objectId: "rate-1", label: "UPS Ground", currency: "usd", amountCents: retry ? 27000 : 725 },
     ], parcel: { source: retry ? "LEGACY_LIVE" : "CHECKOUT_SNAPSHOT", weightGrams: 907,
       lengthCm: 25.4, widthCm: 20.32, heightCm: 12.7 } }, { status: 202 });
@@ -277,10 +282,31 @@ test("rejected label purchase shows the error and requires a fresh selection bef
   function render() {
     cursor = 0;
     const tree = Label({ orderId: "order-fixture", fulfillmentStatus: "PENDING",
-      shippingTitle: "USPS Priority", shippingAmountCents: 900, currency: "usd" });
+      shippingTitle: "USPS Priority", shippingAmountCents: 900, currency: "usd", ...overrides });
     return { html: renderToStaticMarkup(tree), button: nodes(tree).find(node => node.type === "button"),
       radio: nodes(tree).find(node => node.type === "input") };
   }
+  return { sent, render };
+}
+
+test("a selected package rate compares gross purchases without assuming a carrier credit", async t => {
+  const { render, sent } = labelPicker(t, {
+    packageId: "four", shippingAmountCents: 12200, previousCostCents: 12300,
+    voidedCostCents: 6200, hasOutsidePostage: true,
+  });
+  await render().button.props.onClick();
+  render().radio.props.onChange();
+  const selected = render();
+  assert.match(selected.html, /Grainline labels so far: \$123\.00/);
+  assert.match(selected.html, /Postage bought elsewhere is excluded/);
+  assert.match(selected.html, /\$8\.25 more than the buyer paid for shipping, before any credits/);
+  assert.match(selected.html, /Purchase label for \$7\.25/);
+  await selected.button.props.onClick();
+  assert.deepEqual(sent, [{ packageId: "four" }, { packageId: "four", rateObjectId: "rate-1", expectedAmountCents: 725 }]);
+});
+
+test("rejected label purchase shows the error and requires a fresh selection before retry", async t => {
+  const { sent, render } = labelPicker(t);
   await render().button.props.onClick();
   const picker = render();
   assert.match(picker.html, /USPS Priority/);
@@ -515,4 +541,117 @@ test("a single box keeps unfamiliar carrier tracking on the order page as text",
     assert.match(legacy.timelineHtml, /LOCAL123/);
     assert.doesNotMatch(legacy.html, /href="[^"]*LOCAL123/);
   }
+});
+
+for (const kind of ["buyer", "seller"]) {
+  test(kind + ": partial orders identify the prepared and outstanding pieces without claiming delivery", async () => {
+    const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, labelStatus: "PURCHASED" });
+    const first = pending.items[0];
+    pending.items.push({ ...first, id: "shelf", quantity: 2, selectedVariants: [{ optionLabel: "Walnut" }],
+      snapshot: { ...first.snapshot, title: "Shelf" } });
+    const boxes = [
+      { id: "one", itemId: first.id, unit: 1, carrier: "UPS", tracking: "TRAY123", cents: 600 },
+      ...[1, 2].map(unit => ({ id: "s" + unit, itemId: "shelf", unit, carrier: null, tracking: null, cents: null })),
+    ];
+    const { html } = await detail(kind, pending, null, undefined, boxes);
+    const summary = html.split("Order progress")[0];
+    assert.match(summary, /1 of 3 packages prepared/);
+    assert.match(summary, /href="#package-tracking"/);
+    assert.match(html, /id="package-tracking"/);
+    assert.doesNotMatch(summary, /New order|Your maker is on it|On its way/);
+    assert.match(html, /Package 1 · Tray/);
+    assert.match(html, /Packages 2–3 · Shelf · Walnut/);
+    assert.match(html, /Awaiting shipment/);
+    assert.match(html, /tracknum=TRAY123/);
+    assert.doesNotMatch(html, /Received your order|tracking-fixture/);
+    if (kind === "buyer") assert.doesNotMatch(html, /Download label|label[?]package/);
+    else assert.match(html, /Package 2 of 3/);
+    const held = await detail(kind, { ...pending, sellerRefundState: "PROCESSING" }, null, undefined, boxes);
+    assert.match(held.html, /On hold/);
+    assert.doesNotMatch(held.html, /Awaiting shipment|Fulfillment actions|Download label/);
+    assert.match(held.html, /tracknum=TRAY123/);
+  });
+
+  test(kind + ": a voided label keeps shipment history without promising transit or a new arrival date", async t => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T18:00:00Z") });
+    const boxes = [{ id: "one", itemId: "item", unit: 1, carrier: "UPS", tracking: "OLD123", cents: 600, voided: true }];
+    const shipped = order({ labelStatus: "VOIDED", reviewNeeded: true });
+    const view = () => detail(kind, shipped, null, undefined, boxes);
+    const { html, timelineHtml } = await view();
+    assert.match(html, /Replacement tracking needed|Tracking unavailable/);
+    assert.match(timelineHtml, /Original estimate: Nov 10, 2026/);
+    assert.doesNotMatch(html, /On its way|In transit|Waiting for buyer delivery confirmation|Estimated delivery|OLD123/);
+    Object.assign(boxes[0], { replacement: true, tracking: "NEW123" });
+    const updated = await view();
+    assert.match(updated.html, /tracknum=NEW123/);
+    assert.doesNotMatch(updated.html, /Replacement tracking needed|In transit|Estimated delivery|OLD123/);
+    assert.match(updated.timelineHtml, /Original estimate: Nov 10, 2026/);
+  });
+}
+
+test("an open case on an unfinished order pauses label printing without losing tracking", async () => {
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, labelStatus: "PURCHASED" });
+  const activeCase = { id: "case", status: "UNDER_REVIEW", reason: "OTHER" };
+  const boxes = [
+    { id: "one", itemId: "item", unit: 1, carrier: "UPS", tracking: "GOOD123", cents: 6100 },
+    { id: "two", itemId: "item", unit: 2, carrier: null, tracking: null, cents: null },
+  ];
+  pending.items[0].quantity = 2;
+  for (const kind of ["buyer", "seller"]) {
+    const { html } = await detail(kind, pending, null, undefined, boxes, activeCase);
+    assert.match(html, /This order has an open case/);
+    assert.match(html, /tracknum=GOOD123/);
+    assert.doesNotMatch(html, /Download label|Get label rates|Awaiting shipment|Received your order/i);
+  }
+  const legacy = await detail("seller", pending, null, undefined, [], activeCase);
+  assert.match(legacy.html, /tracknum=tracking-fixture/);
+  assert.doesNotMatch(legacy.html, /Download label|Get label rates/i);
+});
+
+test("large pending quantities group only adjacent units of the same piece and preserve package numbers", async () => {
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, labelStatus: "PURCHASED" });
+  pending.items[0].quantity = 99;
+  const boxes = Array.from({ length: 99 }, (_, i) => ({
+    id: "box" + i, itemId: "item", unit: i + 1, carrier: null, tracking: null, cents: null,
+  }));
+  const { html } = await detail("buyer", pending, null, undefined, boxes);
+  assert.match(html, /Packages 1–99 · Tray/);
+  assert.equal(html.match(/Awaiting shipment/g)?.length, 1);
+  assert.doesNotMatch(html, /View packages/);
+  Object.assign(boxes[0], { carrier: "UPS", tracking: "TRACK123", cents: 6100 });
+  const active = await detail("seller", pending, null, undefined, boxes);
+  assert.match(active.html, /Packages 2–99 · Tray/);
+  assert.match(active.html, /Package 2 of 99/);
+  assert.match(active.html, /Get label rates/);
+  assert.equal(active.html.match(/Download label/g)?.length, 1);
+});
+
+test("neither participant is told to check tracking if no number is available", async () => {
+  for (const kind of ["buyer", "seller"]) {
+    const result = await detail(kind, order({ trackingNumber: null, trackingCarrier: null }));
+    assert.doesNotMatch(result.html, /Check tracking|In transit|On its way/);
+    assert.match(result.html, /Marked shipped/);
+  }
+});
+
+test("the next box shows gross label purchases, voided amounts and missing outside postage only to the maker", async () => {
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, labelStatus: "PURCHASED", shippingAmountCents: 12200 });
+  pending.items[0].quantity = 4;
+  const boxes = [
+    { id: "one", itemId: "item", unit: 1, carrier: "UPS", tracking: "TRACK1", cents: 6100 },
+    { id: "two", itemId: "item", unit: 2, carrier: "Other", tracking: "TRACK2", cents: null },
+    { id: "three", itemId: "item", unit: 3, carrier: "UPS", tracking: "TRACK3", cents: 6200, voided: true, replacement: true },
+    { id: "four", itemId: "item", unit: 4, carrier: null, tracking: null, cents: null },
+  ];
+  const seller = (await detail("seller", pending, null, undefined, boxes)).html;
+  assert.match(seller, /Buyer paid \$122\.00 for all packages/);
+  assert.match(seller, /Grainline labels so far: \$123\.00/);
+  assert.match(seller, /includes \$62\.00 in voided labels before any credits/);
+  assert.match(seller, /Postage bought elsewhere is excluded/);
+  const buyer = (await detail("buyer", pending, null, undefined, boxes.map(box => ({ ...box, cents: null })))).html;
+  assert.doesNotMatch(buyer, /Grainline labels|Postage bought elsewhere|\$123\.00|\$62\.00/);
+  boxes[2] = { ...boxes[2], voided: false, replacement: false };
+  const outside = (await detail("seller", pending, null, undefined, boxes)).html;
+  assert.doesNotMatch(outside, /voided labels/);
+  assert.match(outside, /Postage bought elsewhere is excluded/);
 });

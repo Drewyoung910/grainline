@@ -29,7 +29,10 @@ type LabelQuote = {
 export type LabelSectionProps = {
   orderId: string;
   packageId?: string;
+  allowDownload?: boolean;
   previousCostCents?: number;
+  voidedCostCents?: number;
+  hasOutsidePostage?: boolean;
   labelStatus: string | null;
   labelCarrier: string | null;
   labelTrackingNumber: string | null;
@@ -49,7 +52,10 @@ const TERMINAL_STATUSES = ["SHIPPED", "DELIVERED", "PICKED_UP"];
 export default function LabelSection({
   orderId,
   packageId,
+  allowDownload = true,
   previousCostCents = 0,
+  voidedCostCents = 0,
+  hasOutsidePostage = false,
   labelStatus,
   labelCarrier,
   labelTrackingNumber,
@@ -72,15 +78,17 @@ export default function LabelSection({
     return (
       <div className="space-y-2">
         <div className="flex items-center gap-2">
-          <a
-            href={`/api/orders/${orderId}/label${packageId ? "?package=" + encodeURIComponent(packageId) : ""}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-success-solid btn-sm"
-          >
-            Download Label
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
+          {allowDownload && (
+            <a
+              href={`/api/orders/${orderId}/label${packageId ? "?package=" + encodeURIComponent(packageId) : ""}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-success-solid btn-sm"
+            >
+              Download Label
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
           <span className="text-sm font-medium text-green-700">Label purchased</span>
         </div>
         <div className="space-y-0.5 text-xs text-neutral-500">
@@ -200,6 +208,22 @@ export default function LabelSection({
     setConfirming(false);
   }
 
+  // The package ledger retains the original purchase after a void. It
+  // does not tell us what a carrier credited or what a maker paid elsewhere.
+  const costSummary = packageId ? (
+    <>
+      Buyer paid {fmtMoney(shippingAmountCents, currency)} for all packages.{" "}
+      Grainline labels so far: {fmtMoney(previousCostCents, currency)}.
+      {voidedCostCents > 0 && <> This includes {fmtMoney(voidedCostCents, currency)} in voided labels before any credits.</>}
+      {hasOutsidePostage && " Postage bought elsewhere is excluded."}
+    </>
+  ) : (
+    <>The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping.{" "}
+      {quote ? "If the service is missing, you can buy postage elsewhere and enter tracking manually."
+        : "Your label may cost more or less."}
+    </>
+  );
+
   // --- Rate picker (after re-quote) ---
   if (quote) {
     const { rates, parcel } = quote;
@@ -209,10 +233,7 @@ export default function LabelSection({
         {shippingTitle && (
           <p className="text-sm [overflow-wrap:anywhere]">Checkout option · {shippingTitle}</p>
         )}
-        <p className="text-xs text-neutral-500">
-          {packageId ? <>Buyer paid {fmtMoney(shippingAmountCents, currency)} for all packages. Labels already purchased here total {fmtMoney(previousCostCents, currency)}.</>
-            : <>The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping. If the service is missing, you can buy postage elsewhere and enter tracking manually.</>}
-        </p>
+        <p className="text-xs text-neutral-500">{costSummary}</p>
         {parcel && (
           <div className="space-y-1 rounded-md bg-[#EFEAE0] px-3 py-2 text-sm text-neutral-800">
             <p className="font-medium">
@@ -260,7 +281,8 @@ export default function LabelSection({
         </ul>
         {selectedRate && previousCostCents + selectedRate.amountCents > shippingAmountCents && (
           <p role="status" className="text-sm text-neutral-700">
-            {packageId ? "Including this label, postage will cost" : "This label costs"} {fmtMoney(previousCostCents + selectedRate.amountCents - shippingAmountCents, currency)} more than the buyer paid for shipping.
+            {packageId ? "Including this label, Grainline label purchases would total" : "This label costs"}{" "}
+            {fmtMoney(previousCostCents + selectedRate.amountCents - shippingAmountCents, currency)} more than the buyer paid for shipping{voidedCostCents > 0 ? ", before any credits." : "."}
           </p>
         )}
         <div className="flex flex-wrap items-center gap-3">
@@ -300,10 +322,7 @@ export default function LabelSection({
       >
         {loading ? "Getting rates…" : "Get label rates"}
       </button>
-      <p className="text-xs text-neutral-500">
-        {packageId ? <>Buyer paid {fmtMoney(shippingAmountCents, currency)} for all packages. Labels already purchased here total {fmtMoney(previousCostCents, currency)}.</>
-          : <>The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping. Your label may cost more or less.</>}
-      </p>
+      <p className="text-xs text-neutral-500">{costSummary}</p>
     </div>
   );
 }

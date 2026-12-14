@@ -2,7 +2,7 @@
 import { carrierTrackingUrl } from "@/lib/carrierTracking";
 import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { orderPackages } from "@/lib/orderLabelAuthority";
-import PackageTracking from "@/components/PackageTracking";
+import PackageTracking, { packageProgress } from "@/components/PackageTracking";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
@@ -125,6 +125,7 @@ export default async function BuyerOrderDetailPage({
 
   if (!order) notFound();
   const packages = PACKAGE_FULFILLMENT === true ? await orderPackages(me.id, order.id) : [];
+  const { summary, partial, replacementBox, hasVoidedLabel } = packageProgress(packages);
   const historicalItems = order.items;
   const externalRefund = (
     await buyerRefundOutcomes(me.id, [order.id])
@@ -213,7 +214,10 @@ export default async function BuyerOrderDetailPage({
   const now = new Date();
   // Display only: preserve the UTC calendar-day policy, independently of Case
   // eligibility, and share this decision with the timeline during hydration.
-  const estimateHasPassed = deliveryEstimatePassed(order.estimatedDeliveryDate, now)
+  // A replacement label has no updated delivery estimate. Keep the
+  // checkout date as history without changing case or receipt eligibility.
+  const originalEstimateOnly = hasVoidedLabel
+    || deliveryEstimatePassed(order.estimatedDeliveryDate, now)
     || deliveryEstimatePassed(order.estimatedDeliveryDate, order.shippedAt);
   // Case eligibility
   const terminalStatuses = ["DELIVERED", "PICKED_UP"];
@@ -270,6 +274,7 @@ export default async function BuyerOrderDetailPage({
     paymentState,
   });
 
+  const caseUnresolved = activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
   const caseOpen =
     activeCase &&
     (activeCase.status === "OPEN" ||
@@ -329,12 +334,18 @@ export default async function BuyerOrderDetailPage({
           "Fulfillment is on hold while a refund is awaiting confirmation."
         ) : suppressActiveFulfillment ? (
           "Fully refunded. No fulfillment is needed."
-        ) : activeCase && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED" ? (
+        ) : caseUnresolved ? (
           `${fulfillmentStatusLabel(status, { audience: "buyer" })}. This order has an open case.`
+        ) : replacementBox && (status === "PENDING" || status === "SHIPPED") ? (
+          <>Tracking unavailable for one or more packages. <Link className="underline" href={messageHref ?? "/support"}>
+            {messageHref ? "Message the maker" : "Contact support"}
+          </Link></>
+        ) : status === "PENDING" && partial ? (
+          <>{summary}. {hasAddress && <a href="#package-tracking" className="underline">View packages</a>}</>
         ) : (
           <>
             {status === "PENDING" && "It's in the workshop. Your maker is on it."}
-            {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> On its way. It&apos;s the carrier&apos;s turn now.</span>}
+            {status === "SHIPPED" && <span className="flex items-center gap-1.5"><Truck size={14} className="inline shrink-0" /> Marked shipped.</span>}
             {status === "DELIVERED" && "Delivered. Go see it in person."}
             {status === "READY_FOR_PICKUP" && "Ready for pickup. Message the maker to set a time."}
             {status === "PICKED_UP" && "Picked up. It's officially yours."}
@@ -353,7 +364,7 @@ export default async function BuyerOrderDetailPage({
         trackingNumber={packages.length ? null : order.trackingNumber}
         trackingCarrier={packages.length ? null : order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
-        estimateHasPassed={estimateHasPassed}
+        estimateHasPassed={originalEstimateOnly}
         fulfillmentStopped={fulfillmentStopped}
         // The whole order is ready only when its slowest piece is, so the
         // earliest day is the largest minimum, not the smallest.
@@ -546,7 +557,8 @@ export default async function BuyerOrderDetailPage({
             <br />
             {order.shipToCountry}
           </div>
-          {packages.length > 0 ? <PackageTracking packages={packages} items={order.items} orderId={order.id} /> : order.trackingNumber && (() => {
+          {packages.length > 0 ? <PackageTracking packages={packages} summary={summary} items={order.items} orderId={order.id}
+            showPending={status === "PENDING" && !fulfillmentStopped && !caseUnresolved} /> : order.trackingNumber && (() => {
             const url = carrierTrackingUrl(order.trackingCarrier, order.trackingNumber);
             return (
               <div className="mt-2 text-neutral-700">
@@ -571,21 +583,21 @@ export default async function BuyerOrderDetailPage({
           {status === "DELIVERED" ? (
             <div className="mt-2 font-medium text-green-700">Delivered</div>
           ) : order.estimatedDeliveryDate && !fulfillmentStopped ? (
-            status === "SHIPPED" ? (
-              estimateHasPassed ? (
+            status === "SHIPPED" && !hasVoidedLabel ? (
+              originalEstimateOnly ? (
                 <div className="mt-2 text-blue-700">
-                  <span className="font-medium">In transit.</span> The original estimate (
+                  The original estimate (
                   <LocalDate date={order.estimatedDeliveryDate} dateOnly />) has passed.
                 </div>
               ) : (
                 <div className="mt-2 text-blue-700">
-                  <span className="font-medium">In transit.</span> Estimated delivery:{" "}
+                  <span className="font-medium">Estimated delivery:</span>{" "}
                   <LocalDate date={order.estimatedDeliveryDate} />
                 </div>
               )
             ) : (
               <div className="mt-2 text-neutral-600">
-                <span className="font-medium">{estimateHasPassed ? "Original estimate:" : "Estimated delivery:"}</span>{" "}
+                <span className="font-medium">{originalEstimateOnly ? "Original estimate:" : "Estimated delivery:"}</span>{" "}
                 <LocalDate date={order.estimatedDeliveryDate} />
               </div>
             )
