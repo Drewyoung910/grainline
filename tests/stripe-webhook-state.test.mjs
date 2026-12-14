@@ -99,7 +99,8 @@ describe("Stripe webhook state helpers", () => {
     assert.match(paymentRefs, /function objectRecord\(value: unknown\)/);
     assert.match(paymentRefs, /function stripeObjectId\(value: unknown\)/);
     assert.match(source, /await checkoutSessionPaymentIntentRefs\(s\)/);
-    assert.match(source, /expand: \["payment_intent\.latest_charge\.transfer", "shipping_cost\.shipping_rate", "line_items\.data\.price\.product"\]/);
+    assert.match(source, /expand: \["payment_intent\.latest_charge\.transfer", "shipping_cost\.shipping_rate"\]/);
+    assert.match(source, /listLineItems\(sessionId,[\s\S]*?expand: \["data\.price\.product"\]/);
     assert.match(paymentRefs, /expand: \["latest_charge\.transfer"\]/);
     assert.match(paymentRefs, /retrieveCharge\(latestCharge, \{ expand: \["transfer"\] \}\)/);
     assert.match(paymentRefs, /paymentIntentRecord\?\.latest_charge/);

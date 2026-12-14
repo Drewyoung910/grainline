@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import type Stripe from "stripe";
+import { matchesPaymentSession } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { constructPrimaryStripeWebhookEvent } from "@/lib/stripeWebhookSignatureRotation.mjs";
 import { prisma } from "@/lib/db";
@@ -108,6 +109,7 @@ function checkoutSessionShippingAddress(session: Stripe.Checkout.Session) {
 
 async function listAllCheckoutSessionLineItems(sessionId: string): Promise<CheckoutStockRestoreLineItem[]> {
   const lineItems: CheckoutStockRestoreLineItem[] = [];
+  const seen = new Set<string>();
   let startingAfter: string | undefined;
 
   do {
@@ -116,6 +118,13 @@ async function listAllCheckoutSessionLineItems(sessionId: string): Promise<Check
       ...(startingAfter ? { starting_after: startingAfter } : {}),
       expand: ["data.price.product"],
     });
+    if (typeof page.has_more !== "boolean" || (!page.data.length && (page.has_more || startingAfter))) {
+      throw new Error("Incomplete checkout line item page");
+    }
+    for (const item of page.data) {
+      if (!item.id || seen.has(item.id)) throw new Error("Invalid checkout line item cursor");
+      seen.add(item.id);
+    }
     lineItems.push(...(page.data as CheckoutStockRestoreLineItem[]));
     startingAfter = page.has_more ? page.data.at(-1)?.id : undefined;
   } while (startingAfter);
@@ -321,31 +330,14 @@ export async function POST(req: Request) {
 
   async function processIdempotentEvent(
     handler: () => Promise<NextResponse>,
-    cleanup?: () => Promise<void>,
   ): Promise<NextResponse> {
     try {
       const response = await handler();
       await markStripeWebhookEventProcessed(event.id, claimGeneration);
       return response;
     } catch (handlerErr) {
-      // A concurrent delivery may have committed the Order first. Preserve
-      // this lease so the outer duplicate-session branch can complete this
-      // distinct Stripe event instead of trying to complete a failed lease.
-      if (!isStripeSessionUniqueConstraintError(handlerErr)) {
-        await markCurrentStripeWebhookEventFailed(handlerErr);
-      }
+      await markCurrentStripeWebhookEventFailed(handlerErr);
       throw handlerErr;
-    } finally {
-      if (cleanup) {
-        try {
-          await cleanup();
-        } catch (cleanupErr) {
-          Sentry.captureException(cleanupErr, {
-            tags: { source: "stripe_webhook_cleanup" },
-            extra: { stripeEventId: event.id, stripeEventType: event.type },
-          });
-        }
-      }
     }
   }
 
@@ -544,6 +536,7 @@ export async function POST(req: Request) {
   try {
     if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
       type StripeSession = {
+        payment_status?: string | null;
         id: string;
         currency?: string | null;
         amount_total?: number | null;
@@ -563,7 +556,7 @@ export async function POST(req: Request) {
       const initialMultiSellerCheckout =
         initialSessionMeta.multiSellerCheckout === "true" || initialCartSellerCount > 1;
 
-      return processIdempotentEvent(async () => {
+      return await processIdempotentEvent(async () => {
       let existingBlockedCheckoutRetry: {
         id: string;
         retryReason: string;
@@ -595,19 +588,25 @@ export async function POST(req: Request) {
         }
       }
 
-      // Retrieve with expansions (line_items needed to derive quantities at payment time)
+      // Retrieve with expansions (line items are paginated separately once payment settles)
       const s = await stripe.checkout.sessions.retrieve(sessionId, {
-        expand: ["payment_intent.latest_charge.transfer", "shipping_cost.shipping_rate", "line_items.data.price.product"],
+        expand: ["payment_intent.latest_charge.transfer", "shipping_cost.shipping_rate"],
       });
+      if (!matchesPaymentSession(s, sessionId) || s.livemode !== event.livemode || s.status !== "complete") {
+        throw new Error("Checkout session does not match the completion event");
+      }
       const sessionMeta = (s.metadata ?? {}) as Record<string, string | undefined>;
       checkoutLockKey = sessionMeta.checkoutLockKey ?? checkoutLockKey;
-      const checkoutLineItems: CheckoutLineItem[] = await listAllCheckoutSessionLineItems(sessionId);
 
       // A completed event whose current session is not yet paid must not release
       // reserved stock. A later signed async-failure/expiry event or the fenced
       // repair worker owns restoration; reopening stock here can oversell while
       // the same Checkout Session is still capable of settling.
       if (s.payment_status !== "paid") {
+        if (s.payment_status !== "unpaid" || session.payment_status === "paid" ||
+            event.type === "checkout.session.async_payment_succeeded") {
+          throw new Error("Checkout payment status has not converged");
+        }
         Sentry.captureMessage("Checkout completion retained stock for an unpaid session", {
           level: "warning",
           tags: { source: "stripe_checkout_completion_unpaid" },
@@ -616,6 +615,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true });
       }
 
+      const checkoutLineItems: CheckoutLineItem[] = await listAllCheckoutSessionLineItems(sessionId);
       const chargedTotalCents = requireCheckoutChargedTotalCents(s.amount_total);
 
       // Stripe snapshots
@@ -1016,12 +1016,22 @@ export async function POST(req: Request) {
           estDays,
           paidItems,
         },
+      }).catch((err: unknown) => {
+        if (!isStripeSessionUniqueConstraintError(err)) throw err;
+        return null;
       });
 
-      await releaseCheckoutLock(checkoutLockKey, sessionId);
-      if (createdOrder.outcome === "replayed") {
+      // Both a uniqueness race and a database replay can hide a pending
+      // blocked-order refund. Re-read under this signed event's own lease.
+      if (!createdOrder || createdOrder.outcome === "replayed") {
+        const winner = await readExistingCheckoutOrder({ eventId: event.id, claimGeneration, sessionId });
+        if (winner.outcome !== "complete") throw new Error("Concurrent checkout is not yet complete");
+        await releaseCheckoutLock(checkoutLockKey, sessionId);
+        await enqueueOrderPostPaymentSideEffects(sessionId, { multiSellerCheckout, sessionMetadata: sessionMeta });
         return NextResponse.json({ ok: true });
       }
+
+      await releaseCheckoutLock(checkoutLockKey, sessionId);
       if (createdOrder.listingVisibilityChanged) {
         revalidateListingSearchCaches();
         revalidateFeaturedMakerCaches();
@@ -1037,8 +1047,6 @@ export async function POST(req: Request) {
 
       await enqueueOrderPostPaymentSideEffects(sessionId, { multiSellerCheckout, sessionMetadata: sessionMeta });
       return NextResponse.json({ ok: true });
-      }, async () => {
-        await releaseCheckoutLock(checkoutLockKey, sessionId);
       });
     }
 
@@ -1243,13 +1251,6 @@ export async function POST(req: Request) {
     await markStripeWebhookEventProcessed(event.id, claimGeneration);
     return NextResponse.json({ received: true });
   } catch (err) {
-    // Only stripeSessionId P2002s are duplicate webhook deliveries. Other unique
-    // constraint failures are real bugs and must surface.
-    const duplicateSession = isStripeSessionUniqueConstraintError(err);
-    if (duplicateSession) {
-      await markStripeWebhookEventProcessed(event.id, claimGeneration);
-      return NextResponse.json({ ok: true });
-    }
     console.error("Stripe webhook handler error:", sanitizeEmailOutboxError(err));
     Sentry.captureException(err, { tags: { source: "stripe_webhook" } });
     await recordWebhookFailureSpike({

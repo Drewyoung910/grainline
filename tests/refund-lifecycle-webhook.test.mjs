@@ -5,6 +5,8 @@ import * as sqlErrors from "../src/lib/prismaRawSqlError.ts";
 import * as refs from "../src/lib/checkoutPaymentIntentRefs.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as signature from "../src/lib/stripeWebhookSignatureRotation.mjs";
+import * as lease from "../src/lib/stripeWebhookEventState.ts";
+import * as repair from "../src/lib/checkoutStockReservationRepairState.ts";
 import * as webhook from "../src/lib/stripeWebhookState.ts";
 import * as payment from "../src/lib/orderPaymentSignedWebhook.ts";
 import * as body from "../src/lib/requestBody.ts";
@@ -24,6 +26,8 @@ const event = { id: "evt_late", type: "refund.failed", object: "event", livemode
 
 async function deliver(payload, options = {}) {
   const calls = [];
+  let failedError;
+  let existingReads = 0;
   const requestBody = JSON.stringify(payload);
   const header = stripe.webhooks.generateTestHeaderString({ payload: requestBody, secret });
   const db = {
@@ -39,17 +43,25 @@ async function deliver(payload, options = {}) {
     "@/lib/stripe": { stripe: {
       webhooks: stripe.webhooks, events: { retrieve: async () => options.full },
       checkout: { sessions: {
-        retrieve: async () => payload.data.object, listLineItems: async () => ({ data: options.lines ?? [], has_more: false }),
+        retrieve: async () => options.session ?? payload.data.object,
+        listLineItems: async (id, params) => options.page
+          ? options.page(id, params) : { data: options.lines ?? [], has_more: false },
       } },
     } },
     "@/lib/stripeWebhookState": webhook,
+    "@/lib/stripeWebhookEventState": lease,
+    "@/lib/checkoutStockReservationRepairState": repair,
+    "@/lib/checkoutSessionLock": { releaseCheckoutLock: async (key, id) => {
+      if (key) calls.push(["release", key, id]);
+    } },
     "@/lib/prismaRawSqlError": sqlErrors,
     ...(options.lines ? {
       "@/lib/checkoutPaymentIntentRefs": refs,
-      "@/lib/orderCheckoutExistingAuthority": { readExistingCheckoutOrder: async () => ({ outcome: "absent" }) },
+      "@/lib/orderCheckoutExistingAuthority": { readExistingCheckoutOrder: async () => ({ outcome: options.existing?.[existingReads++] ?? "absent" }) },
       "@/lib/orderPaidCheckoutAuthority": { createOrderFromPaidCheckout: async input => {
         calls.push(["write", input]);
-        return { outcome: "created" };
+        if (options.writeError) throw options.writeError;
+        return { outcome: options.writeOutcome ?? "created" };
       } },
       "@/lib/orderCheckoutPostpaymentAuthority": { readCheckoutPostpaymentProjection: async () => ({ outcome: "blocked" }) },
     } : {}),
@@ -86,7 +98,7 @@ async function deliver(payload, options = {}) {
         return { action: options.action ?? "process", claimGeneration: 3n };
       },
       markStripeWebhookEventProcessed: async (...args) => calls.push(["complete", ...args]),
-      markStripeWebhookEventFailed: async (id, generation) => calls.push(["fail", id, generation]),
+      markStripeWebhookEventFailed: async (id, generation, error) => { failedError = error; calls.push(["fail", id, generation]); },
     },
   });
   const previous = { ...process.env };
@@ -95,11 +107,11 @@ async function deliver(payload, options = {}) {
     delete process.env.STRIPE_WEBHOOK_SECRET_NEXT;
     process.env.STRIPE_SECRET_KEY = "sk_test_fixture";
     const response = POST(new Request("http://localhost", { method: "POST", body: requestBody }));
-    if (options.expectedError) {
-      await assert.rejects(response, error => error === options.expectedError);
-      return { calls };
-    }
     const result = await response;
+    if (options.expectedError) {
+      assert.equal(result.status, 500);
+      assert.equal(failedError, options.expectedError);
+    }
     return { status: result.status, calls };
   } finally {
     for (const key of ["STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET_NEXT", "STRIPE_SECRET_KEY"]) {
@@ -151,9 +163,9 @@ for (const mode of ["single", "cart"]) {
         ...(mode === "cart" ? { cartId: "cart" } : { listingId: "piece" }),
         quotedShippingAmountCents: String(cents), quotedToLine1: "1 Main", quotedToCity: "Austin",
         quotedToState: "TX", quotedToPostalCode: "78701" };
-      const lines = [{ quantity: 2, price: { unit_amount: 5500,
+      const lines = [{ id: "li_one", quantity: 2, price: { unit_amount: 5500,
         product: { metadata: { listingId: "piece", cartItemId: "line", variantKey: "oak" } } } }];
-      const session = { id: "cs_paid", object: "checkout.session", payment_status: "paid", currency: "usd",
+      const session = { id: "cs_paid", object: "checkout.session", mode: "payment", livemode: false, status: "complete", payment_status: "paid", currency: "usd",
         metadata, amount_total: 11000 + cents, amount_subtotal: 11000,
         shipping_cost: { amount_subtotal: cents, shipping_rate: { display_name } },
         payment_intent: { id: "pi_paid", latest_charge: { id: "ch_paid", transfer: "tr_paid" } } };
@@ -174,7 +186,7 @@ for (const mode of ["single", "cart"]) {
 
 test("a blocked checkout holds a mismatched receipt and keeps the signed lease retryable", async () => {
   const checkout = { ...event, id: "evt_checkout", type: "checkout.session.completed",
-    data: { object: { id: "cs_fixture", object: "checkout.session", amount_total: 12999, amount_subtotal: 12999,
+    data: { object: { id: "cs_fixture", object: "checkout.session", mode: "payment", livemode: false, status: "complete", amount_total: 12999, amount_subtotal: 12999,
       payment_status: "paid", currency: "usd", metadata: {}, payment_intent: {
         id: "pi_example", latest_charge: { id: "ch_example", transfer: "tr_example" },
       } } } };
@@ -218,4 +230,118 @@ test("a failed observation is not completed and processed leases skip delivery",
   }
   assert.equal((await deliver(event, { rows: [{ result: "replay" }] })).status, 200);
   assert.deepEqual((await deliver(event, { action: "processed" })).calls.map(r => r[0]), ["reserve"]);
+});
+
+const session = {
+  id: "cs_paid", object: "checkout.session", mode: "payment", status: "complete", payment_status: "paid",
+  livemode: false, currency: "usd", amount_total: 11000, amount_subtotal: 11000,
+  metadata: { buyerId: "buyer", checkoutReservationId: "reservation", checkoutLockKey: "lock", cartId: "cart" },
+  payment_intent: { id: "pi_paid", latest_charge: { id: "ch_paid", transfer: "tr_paid" } },
+};
+const lines = [{ id: "li_one", quantity: 2, price: { unit_amount: 5500,
+  product: { metadata: { listingId: "piece", cartItemId: "line", variantKey: "oak" } } } }];
+const completion = { ...event, id: "evt_checkout", type: "checkout.session.completed", data: { object: session } };
+const pending = { ...session, payment_status: "unpaid" };
+const orderRace = { code: "P2002", meta: { target: ["stripeSessionId"] } };
+const steps = result => result.calls.map(row => row[0]);
+
+test("a pending checkout stays discoverable until a paid delivery commits the order", async () => {
+  let pages = 0;
+  const first = await deliver({ ...completion, data: { object: pending } }, {
+    lines, page: () => { pages++; return { data: lines, has_more: false }; },
+  });
+  assert.deepEqual(steps(first), ["reserve", "complete"]);
+  assert.equal(pages, 0);
+  const paid = await deliver({ ...completion, id: "evt_paid", type: "checkout.session.async_payment_succeeded" }, { lines });
+  assert.deepEqual(steps(paid), ["reserve", "write", "release", "complete"]);
+  assert.deepEqual(paid.calls[2], ["release", "lock", "cs_paid"]);
+  const again = await deliver(completion, { lines, existing: ["complete"] });
+  assert.deepEqual(steps(again), ["reserve", "release", "complete"]);
+  assert.deepEqual(steps(await deliver(completion, { lines, action: "processed" })), ["reserve"]);
+});
+
+for (const [name, patch] of Object.entries({
+  "wrong session": { id: "cs_other" }, "different environment": { livemode: true },
+  "incomplete": { status: "open" }, "non-payment": { mode: "setup" },
+  "paid event ahead of provider": { payment_status: "unpaid" },
+})) test("unexpected checkout lookup remains retryable — " + name, async () => {
+  const result = await deliver(completion, { lines, session: { ...session, ...patch } });
+  assert.equal(result.status, 500);
+  assert.deepEqual(steps(result), ["reserve", "fail"]);
+});
+
+test("an order write failure leaves the hold for a later retry", async () => {
+  const result = await deliver(completion, { lines, writeError: new Error("offline") });
+  assert.equal(result.status, 500);
+  assert.deepEqual(steps(result), ["reserve", "write", "fail"]);
+  assert.deepEqual(steps(await deliver(completion, { lines })), ["reserve", "write", "release", "complete"]);
+});
+
+for (const outcome of ["complete", "absent", "processing"]) {
+  test("a competing checkout write verifies the committed order before acknowledgment — " + outcome, async () => {
+    const result = await deliver(completion, { lines, writeError: orderRace, existing: ["absent", outcome] });
+    assert.equal(result.status, outcome === "complete" ? 200 : 500);
+    assert.deepEqual(steps(result), outcome === "complete"
+      ? ["reserve", "write", "release", "complete"] : ["reserve", "write", "fail"]);
+  });
+}
+
+test("async success cannot acknowledge a lookup that still shows a pending payment", async () => {
+  const result = await deliver({ ...completion, type: "checkout.session.async_payment_succeeded",
+    data: { object: pending } }, { lines, session: pending });
+  assert.equal(result.status, 500);
+  assert.deepEqual(steps(result), ["reserve", "fail"]);
+});
+
+test("paid checkout reads every line page once before writing the order", async () => {
+  const cursors = [];
+  const result = await deliver(completion, { lines, page: (id, params) => {
+    assert.equal(id, session.id);
+    cursors.push(params.starting_after);
+    const first = cursors.length === 1;
+    return { data: [{ id: first ? "li_one" : "li_two", quantity: 1,
+      price: { unit_amount: 5500, product: { metadata: { listingId: "piece",
+        cartItemId: first ? "line" : "other", variantKey: first ? "oak" : "ash" } } } }], has_more: first };
+  } });
+  assert.deepEqual(cursors, [undefined, "li_one"]);
+  assert.deepEqual(steps(result), ["reserve", "write", "release", "complete"]);
+  assert.deepEqual(result.calls[1][1].provider.paidItems.map(item => item.sourceKey), ["line", "other"]);
+});
+
+for (const [name, last] of Object.entries({
+  "duplicate": { data: lines, has_more: false },
+  "empty": { data: [], has_more: false },
+  "missing cursor": { data: [{ ...lines[0], id: undefined }], has_more: true },
+  "missing pagination flag": { data: [{ ...lines[0], id: "li_two" }] },
+})) test("incomplete paid items keep checkout retryable — " + name, async () => {
+  let reads = 0;
+  const result = await deliver(completion, { lines, page: () => {
+    if (++reads > 2) throw new Error("unexpected extra read");
+    return reads === 1 ? { data: lines, has_more: true } : last;
+  } });
+  assert.equal(reads, 2);
+  assert.equal(result.status, 500);
+  assert.deepEqual(steps(result), ["reserve", "fail"]);
+});
+
+for (const outcome of ["complete", "absent", "processing", "retry"]) {
+  test("database replay verifies the order and outstanding refund state — " + outcome, async () => {
+    const result = await deliver(completion, { lines, writeOutcome: "replayed", existing: ["absent", outcome] });
+    assert.equal(result.status, outcome === "complete" ? 200 : 500);
+    assert.deepEqual(steps(result), outcome === "complete"
+      ? ["reserve", "write", "release", "complete"] : ["reserve", "write", "fail"]);
+  });
+}
+
+test("a different unique constraint cannot acknowledge a checkout", async () => {
+  const result = await deliver(completion, { lines, existing: ["absent", "complete"],
+    writeError: { code: "P2002", meta: { target: ["orderNumber"] } } });
+  assert.equal(result.status, 500);
+  assert.deepEqual(steps(result), ["reserve", "write", "fail"]);
+});
+
+test("a paid session with no lines cannot create an order", async () => {
+  const result = await deliver(completion, { lines: [] });
+  assert.equal(result.status, 500);
+  assert.deepEqual(steps(result), ["reserve", "fail"]);
 });

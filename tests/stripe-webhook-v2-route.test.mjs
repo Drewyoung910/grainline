@@ -128,28 +128,10 @@ describe("Stripe Connect v2 thin webhook route guardrails", () => {
 
   it("marks known duplicate checkout sessions processed before returning webhook success", () => {
     const legacyRoute = source("src/app/api/stripe/webhook/route.ts");
-    const processStart = legacyRoute.indexOf("async function processIdempotentEvent(");
-    const processEnd = legacyRoute.indexOf("type OrderPaymentEventClient", processStart);
-    const processHelper = legacyRoute.slice(processStart, processEnd);
-    const duplicateStart = legacyRoute.indexOf("const duplicateSession =");
-    const duplicateBranch = legacyRoute.slice(
-      duplicateStart,
-      legacyRoute.indexOf('console.error("Stripe webhook handler error:', duplicateStart),
-    );
-
-    assert.ok(duplicateStart >= 0, "legacy webhook route must keep an explicit duplicate-session branch");
-    assert.match(
-      processHelper,
-      /if \(!isStripeSessionUniqueConstraintError\(handlerErr\)\) \{\s*await markCurrentStripeWebhookEventFailed\(handlerErr\)/,
-    );
-    assert.match(duplicateBranch, /isStripeSessionUniqueConstraintError\(err\)/);
-    assert.match(duplicateBranch, /markStripeWebhookEventProcessed\(event\.id, claimGeneration\)/);
-    assert.match(duplicateBranch, /return NextResponse\.json\(\{ ok: true \}\)/);
-    assert.ok(
-      duplicateBranch.indexOf("markStripeWebhookEventProcessed(event.id, claimGeneration)") <
-        duplicateBranch.indexOf("return NextResponse.json({ ok: true })"),
-      "duplicate-session webhook success should not leave a failed/unprocessed reservation row",
-    );
+    assert.match(legacyRoute, /await handler\(\);\s*await markStripeWebhookEventProcessed\(event.id, claimGeneration\);\s*return response/);
+    assert.match(legacyRoute, /catch \(handlerErr\) \{\s*await markCurrentStripeWebhookEventFailed\(handlerErr\)/);
+    assert.equal(legacyRoute.match(/isStripeSessionUniqueConstraintError\(/g)?.length, 1);
+    assert.match(legacyRoute, /createOrderFromPaidCheckout\([\s\S]*?isStripeSessionUniqueConstraintError\(err\)[\s\S]*?readExistingCheckoutOrder\([\s\S]*?winner.outcome !== "complete"\) throw new Error/);
   });
 
   it("documents and exposes the new webhook destination without weakening public middleware", () => {
