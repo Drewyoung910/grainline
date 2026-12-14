@@ -15,6 +15,8 @@ type CasePreference = "EMAIL_CASE_OPENED" | "EMAIL_CASE_MESSAGE" | "EMAIL_CASE_R
 /**
  * Case mail goes through the outbox, so a Resend outage retries it instead of
  * losing the 48-hour notice. A failure here never fails the Case action itself.
+ * As with createNotification, null means skipped and undefined means an
+ * exception was logged. A job ID confirms a queue record, not delivery.
  * Pass sendNow: false from a cron batch and let the outbox worker deliver it.
  */
 export async function queueCaseEmail({
@@ -45,6 +47,7 @@ export async function queueCaseEmail({
       sourceId: caseId,
     });
     if (sendNow) await processNewlyEnqueuedEmailOutboxJob(enqueued, processEmailOutboxJobById);
+    return enqueued.job ?? null;
   } catch (error) {
     Sentry.captureException(error, {
       level: "warning",
@@ -83,8 +86,8 @@ export async function sendCaseUpdateEmail({
       : "EMAIL_CASE_MESSAGE";
   try {
     const recipient = await userEmailDeliveryRecipient(prisma, { userId, preferenceKey });
-    if (!recipient) return;
-    await queueCaseEmail({
+    if (!recipient) return null;
+    return await queueCaseEmail({
       email: renderCaseUpdateEmail({
         to: recipient.email,
         recipientName: recipient.name,

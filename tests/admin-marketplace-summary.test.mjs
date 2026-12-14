@@ -237,6 +237,11 @@ test("daily follow-up separates current review work from automatic transitions a
   assert.match(partial, /missed reply deadline<[^>]+><[^>]+>500</);
   assert.match(partial, /30 days of inactivity<[^>]+><[^>]+>4</);
   assert.match(partial, /processing limit was reached/);
+  assert.match(partial, /Notice failures were not measured/);
+  const issues = await show({ ...empty, completed: 7, missing: 0, failed: 0, unfinished: 0,
+    totals: { resolved: 4, responseDue: 0, inactive: 0 }, noticeIssues: 2, noticeRuns: 3 });
+  assert.match(issues, /Case changes with a notice error: 2 across 3 of 7 usable runs/);
+  assert.match(issues, /Check job alerts/);
   assert.ok(partial.includes("/admin/cases?status=UNDER_REVIEW"));
 });
 

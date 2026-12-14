@@ -67,7 +67,7 @@ async function runGuildMetricsCron() {
   let processed = 0;
   let warned = 0;
   let revokedMaster = 0;
-  const errors: Array<{ sellerId: string; code: string }> = [];
+  let failed = 0;
 
   await runCronCursorPages({
     pageSize: SELLER_PAGE_SIZE,
@@ -82,7 +82,7 @@ async function runGuildMetricsCron() {
               return await processGuildSeller(seller);
             } catch (err) {
               const code = getErrorCode(err);
-              errors.push({ sellerId: seller.id, code });
+              failed++;
               Sentry.captureException(err, { tags: { source: "cron_guild_metrics", sellerId: seller.id, code } });
               return null;
             }
@@ -102,9 +102,9 @@ async function runGuildMetricsCron() {
   // Clean up daily analytics records older than the fixed retention window.
   const twoYearsAgo = listingViewDailyRetentionCutoff();
   let deletedViewRows = 0;
-  let deletedViewRowsComplete = true;
+  let deletedViewRowsComplete = false;
   let deletedProfileViewRows = 0;
-  let deletedProfileViewRowsComplete = true;
+  let deletedProfileViewRowsComplete = false;
   try {
     const [viewCleanup, profileViewCleanup] = await Promise.all([
       deleteOldListingViewDaily(twoYearsAgo),
@@ -148,7 +148,7 @@ async function runGuildMetricsCron() {
     }
   } catch (err) {
     const code = getErrorCode(err);
-    errors.push({ sellerId: "analytics-view-cleanup", code });
+    failed++;
     Sentry.captureException(err, { tags: { source: "cron_guild_metrics_cleanup", code } });
   }
 
@@ -160,7 +160,7 @@ async function runGuildMetricsCron() {
     deletedViewRowsComplete,
     deletedProfileViewRows,
     deletedProfileViewRowsComplete,
-    errors,
+    failed,
   };
 }
 

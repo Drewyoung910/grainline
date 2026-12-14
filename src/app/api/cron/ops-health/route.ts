@@ -124,7 +124,7 @@ export async function GET(request: Request) {
 
       const partialFailureCronRuns = recentCompletedCronRuns
         .map((run) => {
-          const summary = cronRunPartialIssueSummary(run.result, run.jobName);
+          const summary = cronRunPartialIssueSummary(run.result, run.jobName, run.legacyLengths);
           return {
             id: run.id,
             jobName: run.jobName,

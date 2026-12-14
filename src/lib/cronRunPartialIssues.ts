@@ -10,7 +10,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function cronRunPartialIssueSummary(result: unknown, jobName?: string): CronRunPartialIssueSummary {
+export function cronRunPartialIssueSummary(result: unknown, jobName?: string, legacyLengths?: Record<string, number> | null): CronRunPartialIssueSummary {
   if (!isRecord(result)) return { count: 0, keys: [] };
 
   let count = 0;
@@ -18,8 +18,9 @@ export function cronRunPartialIssueSummary(result: unknown, jobName?: string): C
 
   for (const key of CRON_RUN_PARTIAL_ISSUE_KEYS) {
     const value = result[key];
-    if (!Array.isArray(value) || value.length === 0) continue;
-    count += value.length;
+    const length = legacyLengths?.[key] ?? (Array.isArray(value) ? value.length : 0);
+    if (!Number.isSafeInteger(length) || length <= 0) continue;
+    count += length;
     keys.push(key);
   }
   for (const key of CRON_RUN_PARTIAL_ISSUE_NUMERIC_KEYS) {
@@ -48,6 +49,7 @@ export type CronRunPartialIssueRow = {
   bucket: string;
   startedAt: Date;
   result: unknown;
+  legacyLengths: Record<string, number> | null;
 };
 
 type CronRunQueryClient = {
@@ -62,21 +64,25 @@ export function recentCronRunsWithPartialIssues(
   limit: number,
 ): Promise<CronRunPartialIssueRow[]> {
   return client.$queryRaw<CronRunPartialIssueRow[]>`
-    SELECT "id", "jobName", "bucket", "startedAt", "result"
-    FROM "CronRun"
-    WHERE "status" = 'COMPLETED'
-      AND "startedAt" >= ${since}
-      AND "jobName" <> 'ops-health'
-      AND CASE WHEN jsonb_typeof("result") = 'object' THEN EXISTS (
-        SELECT 1 FROM jsonb_each("result") AS entry(key, value)
-        WHERE (entry.key = ANY(${[...CRON_RUN_PARTIAL_ISSUE_KEYS]}::text[])
-            AND jsonb_typeof(entry.value) = 'array' AND entry.value <> '[]'::jsonb)
-          OR ("jobName" = 'notification-prune' AND entry.key = 'staleRefundLocksReleaseFailed'
-            AND entry.value = 'true'::jsonb)
-          OR (entry.key = ANY(${[...CRON_RUN_PARTIAL_ISSUE_NUMERIC_KEYS]}::text[])
-            AND jsonb_typeof(entry.value) = 'number' AND entry.value >= '1'::jsonb)
-      ) ELSE false END
-    ORDER BY "startedAt" DESC, "id" DESC
+    SELECT r.id, r."jobName", r.bucket, r."startedAt", issues.result, issues."legacyLengths"
+    FROM public."CronRun" r
+    CROSS JOIN LATERAL (
+      -- Never transfer legacy seller/request lists or unrelated result fields.
+      SELECT COALESCE(jsonb_object_agg(key, value) FILTER (WHERE kind <> 'array'), '{}'::jsonb) AS result,
+        jsonb_object_agg(key, jsonb_array_length(value)) FILTER (WHERE kind = 'array') AS "legacyLengths"
+      FROM (
+        SELECT key, value, jsonb_typeof(value) AS kind
+        FROM jsonb_each(CASE WHEN jsonb_typeof(r.result) = 'object' THEN r.result ELSE '{}'::jsonb END)
+      ) entries
+      WHERE (key = ANY(${[...CRON_RUN_PARTIAL_ISSUE_KEYS]}::text[]) AND kind = 'array' AND value <> '[]'::jsonb)
+         OR (r."jobName" = 'notification-prune' AND key = 'staleRefundLocksReleaseFailed' AND value = 'true'::jsonb)
+         OR (key = ANY(${[...CRON_RUN_PARTIAL_ISSUE_NUMERIC_KEYS]}::text[]) AND kind = 'number' AND value >= '1'::jsonb)
+      HAVING count(*) > 0
+    ) issues
+    WHERE r.status = 'COMPLETED'
+      AND r."startedAt" >= ${since}
+      AND r."jobName" <> 'ops-health'
+    ORDER BY r."startedAt" DESC, r.id DESC
     LIMIT ${limit}
   `;
 }

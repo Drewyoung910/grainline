@@ -4,7 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-async function runBatch(sizes) {
+async function runBatch(sizes, { email, notify } = {}) {
   const sent = [];
   let saved;
   const route = loadWithStubs("src/app/api/cron/case-auto-close/route.ts", {
@@ -28,8 +28,8 @@ async function runBatch(sizes) {
       }));
     } },
     "@/lib/concurrency": loadWithStubs("src/lib/concurrency.ts"),
-    "@/lib/caseEmail": { sendCaseUpdateEmail: async options => sent.push(options) },
-    "@/lib/notifications": { createNotification: async () => {} },
+    "@/lib/caseEmail": { sendCaseUpdateEmail: async options => { sent.push(options); return email ? email(options) : { id: "queued" }; } },
+    "@/lib/notifications": { createNotification: notify ?? (async () => ({ id: "created" })) },
     "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { CASE_SYSTEM_ACTION: "case_system_action" } },
   });
   const response = await route.GET({});
@@ -85,7 +85,7 @@ test("scheduled UTC week reads only disjoint outcomes, including historical summ
   t.mock.timers.enable({ apis: ["Date"], now: boundary - 1 });
   const actual = await runBatch({ PENDING_CLOSE_EXPIRED: 1, OPEN_RESPONSE_DUE: 2, STALE_DISCUSSION: 3 });
   await add(0, actual);
-  await add(1, { ...actual, closed: 6, error: "private", buyerId: 123456789 });
+  await add(1, { ...actual, partialIssueCount: 2, closed: 6, error: "private", buyerId: 123456789 });
   await add(2, { ...actual, error: "private" }, "FAILED");
   await add(3, actual, "RUNNING", 8, null);
   await add(4, actual, "COMPLETED", 10);
@@ -96,6 +96,7 @@ test("scheduled UTC week reads only disjoint outcomes, including historical summ
   t.mock.timers.setTime(boundary);
   assert.deepEqual(await readCaseBatches(), {
     start: latest - 6 * day, latest, completed: 3, failed: 1, unfinished: 1, unusable: 0, missing: 2, limited: 1,
+    noticeRuns: 2, noticeIssues: 2,
     totals: { resolved: 2, responseDue: 504, inactive: 506 },
   });
   assert.doesNotMatch(JSON.stringify(projected), /closed|error|private|buyerId|123456789|case-auto-close/);
@@ -128,6 +129,46 @@ test("no runs, a completed idle run and unreliable results are distinct", async 
     assert.equal(invalid.unusable, 1);
     assert.equal(invalid.totals, null);
   }
-  await db.exec('DROP TABLE "CronRun"');
-  assert.equal(await readCaseBatches(), null);
+  await db.exec('BEGIN; DROP TABLE "CronRun"');
+  try {
+    assert.equal(await readCaseBatches(), null);
+  } finally {
+    await db.exec("ROLLBACK");
+  }
+});
+
+test("case notice failures count once per transition without changing delivered work or case totals", async () => {
+  const notifications = [];
+  const result = await runBatch({ PENDING_CLOSE_EXPIRED: 1, OPEN_RESPONSE_DUE: 1, STALE_DISCUSSION: 1 }, {
+    email: async ({ caseId }) => caseId.startsWith("PENDING") ? undefined : null,
+    notify: async ({ dedupScope }) => {
+      notifications.push(dedupScope);
+      if (dedupScope.startsWith("OPEN")) throw new Error("offline");
+      return dedupScope.startsWith("PENDING") ? undefined : null;
+    },
+  });
+  assert.equal(notifications.length, 6);
+  assert.equal(result.partialIssueCount, 2);
+  assert.equal(result.closed, 1);
+  assert.equal(result.abandonedEscalated, 1);
+  assert.equal(result.staleDiscussionEscalated, 1);
+  const { cronRunPartialIssueSummary } = await import("../src/lib/cronRunPartialIssues.ts");
+  assert.equal(cronRunPartialIssueSummary(result, "case-auto-close").count, 2);
+});
+
+test("unmeasured and impossible notice counts preserve transition history without reporting zero errors", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: boundary });
+  await db.exec('TRUNCATE "CronRun"');
+  for (const [day, partialIssueCount] of [undefined, 2, -1, 0.1, "0"].entries()) {
+    await add(day, { ...zero, abandonedEscalated: 1, partialIssueCount });
+  }
+  const report = await readCaseBatches();
+  assert.equal(report.totals.responseDue, 5);
+  assert.equal(report.noticeIssues, null);
+  assert.equal(report.noticeRuns, 0);
+  await add(5, { ...zero, partialIssueCount: 0 });
+  assert.equal((await readCaseBatches()).noticeIssues, 0);
+  await add(6, { stalePendingClosed: 400, abandonedEscalated: 400, staleDiscussionEscalated: 400, partialIssueCount: 1200 });
+  assert.equal((await readCaseBatches()).noticeIssues, 1200);
+  assert.equal((await readCaseBatches()).limited, 0);
 });

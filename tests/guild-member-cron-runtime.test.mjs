@@ -68,7 +68,7 @@ test("a member in good standing leaves none", async () => {
   assert.equal(state.messages.length, 0);
 });
 
-test("a failed threshold resync skips revocation and records the seller for retry", async () => {
+test("a failed threshold resync skips revocation and reports a count without persisting the seller", async () => {
   const syncError = Object.assign(new Error("threshold sync failed"), { code: "SYNC_FAILED" });
   const { state, response } = await runCron({
     applied: true,
@@ -83,6 +83,6 @@ test("a failed threshold resync skips revocation and records the seller for retr
   assert.equal(state.exceptions.length, 1);
   assert.deepEqual(await response.json(), {
     revokedMember: 0,
-    errors: [{ sellerId: "seller", code: "SYNC_FAILED" }],
+    failed: 1,
   });
 });

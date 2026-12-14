@@ -1142,8 +1142,8 @@ try {
       "@/lib/caseCronTransitionAuthority": loadWithStubs("src/lib/caseCronTransitionAuthority.ts", runtimeDb),
       "@/lib/concurrency": loadWithStubs("src/lib/concurrency.ts"),
       "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { CASE_SYSTEM_ACTION: "case_system_action" } },
-      "@/lib/notifications": { createNotification: async () => {} },
-      "@/lib/caseEmail": { sendCaseUpdateEmail: async () => {} },
+      "@/lib/notifications": { createNotification: async () => null },
+      "@/lib/caseEmail": { sendCaseUpdateEmail: async () => null },
       "@/lib/cronRun": {
         beginCronRun: jobName => ({ acquired: true, jobName }),
         completeCronRun: ({ jobName }, result) => publicClient.cronRun.create({ data: {
@@ -1155,7 +1155,10 @@ try {
     });
     const summary = await (await job.GET({})).json();
     assert.equal(summary.closed, 1);
+    assert.equal(summary.partialIssueCount, 0);
     const afterCases = await readScheduledReports();
+    assert.equal(afterCases.caseBatches.noticeIssues, 0);
+    assert.equal(afterCases.caseBatches.noticeRuns, 1);
     assert.deepEqual(afterCases.caseBatches.totals, { resolved: 1, responseDue: 2, inactive: 1 });
     const statuses = await owner.query(`SELECT status FROM public."Case"
       WHERE "orderId" IN ('arrival_12','arrival_13','arrival_14','arrival_15') ORDER BY "orderId"`);
@@ -1213,6 +1216,14 @@ try {
       { attempted: 4, finalized: 1, failed: 2, manualReview: 1, skipped: 1 });
     assert.deepEqual(reports.disputes.totals,
       { attempted: 5, finalized: 3, failed: 1, manualReview: 0, skipped: 1 });
+    const { recentCronRunsWithPartialIssues, cronRunPartialIssueSummary } = loadWithStubs("src/lib/cronRunPartialIssues.ts");
+    const flagged = await recentCronRunsWithPartialIssues(publicClient, new Date(flaggedAt - 86400000), 50);
+    const legacy = flagged.find(row => row.id === jobName + ":" + new Date(flaggedAt + 900000).toISOString().slice(0, 16));
+    assert.deepEqual(legacy.legacyLengths, { errors: 1 });
+    assert.deepEqual(legacy.result, {});
+    const retry = flagged.find(row => row.jobName === "label-clawback-retry");
+    assert.deepEqual(retry.result, { failed: 2, manualReview: 1 });
+    assert.equal(cronRunPartialIssueSummary(retry.result, retry.jobName, retry.legacyLengths).count, 2);
     console.log("Connect status, checkout warnings, dispute recovery, postage retries, legacy coverage and email schedule matched with the app login");
   }
   await owner.query(`UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_admin'`);

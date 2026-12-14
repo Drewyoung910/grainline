@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
 
 async function runGuildMemberCheckCron() {
   let revokedMember = 0;
-  const errors: Array<{ sellerId: string; code: string }> = [];
+  let failed = 0;
 
   await runCronCursorPages({
     pageSize: SELLER_PAGE_SIZE,
@@ -68,7 +68,7 @@ async function runGuildMemberCheckCron() {
               return await checkGuildMemberSeller(seller);
             } catch (err) {
               const code = getErrorCode(err);
-              errors.push({ sellerId: seller.id, code });
+              failed++;
               Sentry.captureException(err, { tags: { source: "cron_guild_member_check", sellerId: seller.id, code } });
               return 0;
             }
@@ -79,7 +79,7 @@ async function runGuildMemberCheckCron() {
     },
   });
 
-  return { revokedMember, errors };
+  return { revokedMember, failed };
 }
 
 async function fetchGuildMemberBatch(cursorId: string | null) {

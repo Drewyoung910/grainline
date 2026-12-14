@@ -111,3 +111,90 @@ for (const job of ["label-clawback-retry", "order-dispute-recovery"]) {
     assert.equal(cronRunPartialIssueSummary(result, "checkout-stock-reservations").count, 2);
   });
 }
+
+it("projects only counts from mixed historical failures before applying the run cap", async () => {
+  await db.exec('TRUNCATE "CronRun"');
+  const legacy = { failures: [{ requestId: "private" }], errors: [{ sellerId: "private" }, {}],
+    failed: 2, manualReview: 1, ignored: "private", legacyLengths: { failures: 77 } };
+  await run("legacy", 2, legacy, "COMPLETED", "label-clawback-retry");
+  await run("clean", 1, { failed: 0, errors: [] });
+  await run("older", 3, { failed: 4 });
+  const rows = await recentCronRunsWithPartialIssues(client, new Date(now - 86400000), 1);
+  assert.equal(rows.length, 1);
+  const row = rows[0];
+  assert.equal(row.id, "legacy");
+  assert.deepEqual(row.result, { failed: 2, manualReview: 1 });
+  assert.deepEqual(row.legacyLengths, { failures: 1, errors: 2 });
+  assert.deepEqual(cronRunPartialIssueSummary(row.result, row.jobName, row.legacyLengths),
+    { count: 5, keys: ["failures", "errors", "failed", "manualReview"] });
+  assert.doesNotMatch(JSON.stringify(rows), /private/);
+});
+
+async function executeJob(job, dependencies) {
+  let saved;
+  const route = loadWithStubs("src/app/api/cron/" + job + "/route.ts", {
+    "next/server": { NextResponse: Response },
+    "@/lib/cronAuth": { verifyCronRequest: () => true },
+    "@/lib/cronMonitor": { withSentryCronMonitor: (_, __, fn) => fn() },
+    "@/lib/cronRun": {
+      beginCronRun: () => ({ acquired: true }),
+      completeCronRun: (_, result) => { saved = result; },
+      failCronRun: (_, error) => { throw error; },
+    },
+    ...dependencies,
+  });
+  const response = await route.GET(new Request("https://example.org/"));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), saved);
+  await db.exec('TRUNCATE "CronRun"');
+  await run(job, 1, saved, "COMPLETED", job);
+  const rows = await recentCronRunsWithPartialIssues(client, new Date(now - 86400000), 50);
+  assert.deepEqual(rows.map(row => row.result), [{ failed: saved.failed }]);
+  return saved;
+}
+
+it("counts affected expired requests once, keeps notifying other recipients and accepts intentional skips", async () => {
+  const attempts = [];
+  const notifications = loadWithStubs("src/lib/notifications.ts", {
+    "node:crypto": { randomUUID: () => "id" },
+    "@/lib/notificationPayload": { limitNotificationText: value => value },
+    "@/lib/notificationServiceAccess": {
+      createNotificationServiceRow: async ({ userId }) => {
+        attempts.push(userId);
+        if (userId.startsWith("failed")) throw new Error("offline");
+        return userId === "skipped" ? null : "created";
+      },
+    },
+  });
+  const result = await executeJob("commission-expire", {
+    "@/lib/notifications": notifications,
+    "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { COMMISSION_REQUEST: "request" } },
+    "@/lib/concurrency": loadWithStubs("src/lib/concurrency.ts"),
+    "@/lib/sanitize": { truncateText: text => text },
+    "@/lib/commissionRequestAccess": { expireCommissionRequestBatch: async () => [
+      { requestId: "a", buyerUserId: "failedBuyer", sellerUserIds: ["failedSeller", "other"] },
+      { requestId: "b", buyerUserId: "ok", sellerUserIds: ["failedSeller2"] },
+      { requestId: "c", buyerUserId: "skipped", sellerUserIds: [] },
+    ] },
+  });
+  assert.deepEqual(attempts.sort(), ["failedBuyer", "failedSeller", "failedSeller2", "ok", "other", "skipped"]);
+  assert.deepEqual(result, { ok: true, expired: 3, checked: 3, batches: 1, hasMore: false, failed: 2 });
+});
+
+it("reports Guild calculation and cleanup failures without certifying retention or returning seller IDs", async () => {
+  const result = await executeJob("guild-metrics", {
+    "@/lib/metrics": {
+      calculateSellerMetrics: async () => { throw new Error("private"); },
+      listingViewDailyRetentionCutoff: () => new Date(now),
+    },
+    "@/lib/cronBatchState": {
+      runCronCursorPages: ({ processPage }) => processPage([{ id: "private" }]),
+      runBoundedDeletionBatches: async () => { throw new Error("offline"); },
+    },
+  });
+  assert.equal(result.failed, 2);
+  assert.equal(result.processed, 0);
+  assert.equal(result.deletedViewRowsComplete, false);
+  assert.equal(result.deletedProfileViewRowsComplete, false);
+  assert.doesNotMatch(JSON.stringify(result), /private|errors/);
+});

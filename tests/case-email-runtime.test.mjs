@@ -62,7 +62,7 @@ test("a Case update is queued durably and attempted at once", async () => {
 
 test("a cron batch leaves delivery to the worker", async () => {
   const subject = helperFixture();
-  await subject.exports.sendCaseUpdateEmail({ ...update, sendNow: false });
+  assert.equal((await subject.exports.sendCaseUpdateEmail({ ...update, sendNow: false })).id, "job");
   assert.equal(subject.state.enqueued.length, 1);
   assert.deepEqual(subject.state.sent, []);
 });
@@ -75,11 +75,11 @@ test("a replay does not send twice", async () => {
 
 test("an unavailable recipient gets nothing, and a failure never fails the Case action", async () => {
   const none = helperFixture({ recipient: null });
-  await none.exports.sendCaseUpdateEmail(update);
+  assert.equal(await none.exports.sendCaseUpdateEmail(update), null);
   assert.equal(none.state.enqueued.length, 0);
 
   const failing = helperFixture({ enqueueFails: true });
-  await failing.exports.sendCaseUpdateEmail(update);
+  assert.equal(await failing.exports.sendCaseUpdateEmail(update), undefined);
   assert.equal(failing.state.sentry.length, 1);
 });
 

@@ -236,6 +236,16 @@ function ScheduledCases({ report }: { report: ScheduledReports["caseBatches"] })
               ["Escalated after 30 days of inactivity", totals.inactive],
             ]} />
           )}
+          {totals && (
+            <p className={report.noticeIssues ? "mt-2 text-sm font-medium text-amber-900" : "mt-2 text-sm text-neutral-600"}>
+              {report.noticeIssues == null ? "Notice failures were not measured." : (
+                <>
+                  Case changes with a notice error: {report.noticeIssues} across {report.noticeRuns} of {report.completed} usable runs.
+                  {report.noticeIssues > 0 && " Check job alerts before contacting participants."}
+                </>
+              )}
+            </p>
+          )}
           {report.limited > 0 && (
             <p className="mt-1 text-amber-900">A daily processing limit was reached. Check for remaining cases.</p>
           )}

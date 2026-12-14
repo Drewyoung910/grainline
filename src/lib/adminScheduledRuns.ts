@@ -27,7 +27,7 @@ function caseWindow(now: number) {
   const start = latest - 6 * day;
   const ids = Array.from({ length: 7 }, (_, i) =>
     "case-auto-close:" + new Date(start + i * day).toISOString().slice(0, 10) + "T08");
-  return { job: "case-auto-close", start, latest, ids, fields: casesFields };
+  return { job: "case-auto-close", start, latest, ids, fields: [...casesFields, "partialIssueCount"] };
 }
 
 type Run = { slot: number; state: string | null; counts: Record<string, number> | null };
@@ -123,15 +123,22 @@ function casesReport(runs: Run[], window: ReturnType<typeof caseWindow>) {
   const result = scheduledCounts(runs, window.ids.length, casesFields, 500,
     () => true);
   if (!result) return null;
-  let limited = 0;
+  let limited = 0, noticeRuns = 0, noticeIssues = 0;
   const totals = { resolved: 0, responseDue: 0, inactive: 0 };
   for (const { counts } of result.valid) {
     if (casesFields.some(key => counts[key] === 500)) limited++;
     totals.resolved += counts.stalePendingClosed;
     totals.responseDue += counts.abandonedEscalated;
     totals.inactive += counts.staleDiscussionEscalated;
+    // Older runs recorded transitions but could not measure notice failures.
+    const issues = counts.partialIssueCount;
+    if (Number.isSafeInteger(issues) && issues >= 0 &&
+        issues <= counts.stalePendingClosed + counts.abandonedEscalated + counts.staleDiscussionEscalated) {
+      noticeRuns++;
+      noticeIssues += issues;
+    }
   }
-  return { start, latest, ...result.coverage, limited,
+  return { start, latest, ...result.coverage, limited, noticeRuns, noticeIssues: noticeRuns ? noticeIssues : null,
     totals: result.coverage.completed ? totals : null };
 }
 
