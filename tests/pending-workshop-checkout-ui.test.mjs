@@ -2028,7 +2028,7 @@ test("checking the first payment twice and going back cannot race cancellation",
   assert.equal(checks, 2);
 });
 
-function largeCart(t, count = 11, query = "") {
+function largeCart(t, count = 11, query = "", lookup = null) {
   const items = Array.from({ length: count }, (_, i) => ({
     ...line, id: "line" + i, priceCents: 100 + i, priceVersion: 1,
     listing: { ...line.listing, id: "piece" + i, title: "Piece " + i, sellerId: "m" + i, sellerName: "Maker " + i },
@@ -2043,7 +2043,7 @@ function largeCart(t, count = 11, query = "") {
     },
     gifts: { m0: { giftNote: "keep" }, m1: { giftNote: "send" } },
   };
-  const f = cartScreen(t, items, null, edits);
+  const f = cartScreen(t, items, lookup, edits);
   const choices = () => f.view().filter(n => n.type === "input" && n.props.type === "checkbox");
   const choose = i => choices()[i].props.onChange({ currentTarget: { checked: !choices()[i].props.checked } });
   return { ...f, items, opened, edits, choices, choose };
@@ -2230,6 +2230,90 @@ test("ordinary checkout keeps the reviewed makers when another tab adds a shop b
   await pay.props.onClick();
   assert.deepEqual(f.opened.map(body => body.checkoutSellerIds), [["m0", "m1"], ["m0", "m1"]]);
 });
+
+for (const outcome of ["restored", "unknown", "processing", "paid", "reused", "lost", "refused", "second refused", "second lost"]) {
+  test(`browser Back during checkout creation waits for stock release or status: ${outcome}`, async t => {
+    const second = outcome.startsWith("second");
+    const f = largeCart(t, second ? 2 : 1, "", () => response({
+      shippingAddress: null, clientSecrets: [], completedSessionIds: [], processingSessions: [],
+    }));
+    const creation = deferred(), cleanup = deferred();
+    let notify;
+    window.BroadcastChannel = class {
+      constructor() { notify = () => this.onmessage({ data: { type: "cart:updated" } }); }
+      close() {}
+    };
+    const events = [];
+    f.edits.create = body => body.sellerId === "m0" ? creation.promise
+      : response({ code: "CART_CHANGED" }, outcome === "second refused" ? 409 : 503);
+    f.edits.rollback = ({ sessionIds }) => {
+      events.push("release");
+      assert.deepEqual(sessionIds, ["cs_m0"]);
+      return cleanup.promise;
+    };
+    f.edits.read = () => {
+      events.push("read");
+      return response({ items: f.items, checkoutAvailability: { newCheckoutEnabled: true } });
+    };
+    f.view();
+    await flush();
+    f.view().find(continueButton).props.onClick();
+    f.edits.query = "step=address";
+    f.view().find(n => n.type === "cart-address").props.onConfirm(openCart.shippingAddress);
+    f.edits.query = "step=shipping";
+    for (const picker of f.view().filter(n => n.type === "cart-rates")) {
+      picker.props.onSelect({ objectId: "rate", amountCents: 50, currency: "usd" });
+    }
+    const pay = f.view().find(n => n.type === "button" && JSON.stringify(n.props.children)?.includes("Continue to payment"));
+    const paying = pay.props.onClick();
+    const session = response({ sessionId: "cs_m0", clientSecret: "cs_m0_secret_fixture", reused: outcome === "reused" });
+    if (second) {
+      creation.resolve(session);
+      await flush();
+      assert.deepEqual(events, ["read", "release"]);
+      f.edits.query = "step=address";
+      f.view();
+    }
+    if (second) notify();
+    f.edits.query = "";
+    f.view();
+    await flush();
+    assert.deepEqual(events, second ? ["read", "release"] : ["read"]);
+    assert.ok(!f.view().some(continueButton));
+    if (!second) creation.resolve(outcome === "lost" ? response({}, 503)
+      : outcome === "refused" ? response({ code: "PRICE_CHANGED" }, 409) : session);
+    await flush();
+    const releases = !["lost", "reused", "refused"].includes(outcome);
+    if (releases) {
+      assert.deepEqual(events, ["read", "release"]);
+      assert.ok(!f.view().some(continueButton));
+      const restored = second || outcome === "restored";
+      cleanup.resolve(response({ ok: restored, results: [{ sessionId: "cs_m0",
+        status: restored ? "restored" : "failed",
+        reason: { processing: "already_completed", paid: "already_paid" }[outcome] }] }));
+    }
+    await paying;
+    await flush();
+    const safe = ["restored", "refused", "second refused"].includes(outcome);
+    f.view();
+    await flush();
+    assert.deepEqual(events, ["read", ...(releases ? ["release"] : []), ...(safe ? ["read"] : [])]);
+    const view = f.view();
+    assert.equal(view.some(continueButton), safe);
+    assert.equal(view.some(n => n.props.children === "Check payment status"), !safe);
+    assert.ok(!view.some(n => n.type === "panel"));
+    assert.ok(!f.navigation.includes("/cart?step=payment"));
+    if (!safe) {
+      await view.find(n => n.props.children === "Check payment status").props.onClick();
+      await flush();
+      const verified = f.view();
+      const unresolved = outcome === "paid" || outcome === "processing";
+      assert.equal(verified.some(continueButton), !unresolved);
+      assert.equal(verified.some(n => n.props.children === "Check payment status"), unresolved);
+      assert.equal(events.filter(event => event === "read").length, unresolved ? 1 : 2);
+    }
+  });
+}
 
 test("quote conflict reloads quantities once and preserves the buyer address for a new quote", async t => {
   let reads = 0;

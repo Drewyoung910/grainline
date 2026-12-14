@@ -1787,3 +1787,13 @@ Six initial price checks failed. After adding the missing guest line-key helper 
 A stale reviewed line, option or price was already refused before quoting. Retry resubmitted the same snapshot. The quote endpoint now distinguishes these cart conflicts with HTTP 409. The cart offers Review updated cart, discards previous rate selections and keeps the entered address. Temporary failures retain Retry. History and in-page returns to review use a read-only refresh, without triggering guest item restoration.
 
 The first simulated Chrome run caught a clickable-looking Continue control during the delayed refresh. The old controls now stay hidden until the read settles. The rerun in temporary headless Chrome with synthetic responses, a stub address form and simulated navigation verified a one-unit quote, conflict, address reuse and two-unit re-quote. An executed history test covers failed refresh and retry. Updated one stale Retry markup assertion after the first wider run. Final checks passed 436 focused and 1,457 selected tests without skips, scoped lint, TypeScript and whitespace. No provider calls, production changes or database changes.
+
+### Browser history during cart payment preparation
+
+Verified and fixed two related stale reads. A history return to review could read reserved stock before a late session was cancelled. A later explicit status check finding no checkout could then expose old quantities without a fresh read. The first seven interrupted-creation cases all reproduced the early read. Extending the checks through the status action reproduced the stale return in three cases.
+
+History now retires creation, waits for cleanup of newly opened sessions and coalesces remote updates before a review read. Interrupted and ordinary checkout failures share the code that retains paid and processing evidence for a status check. Reused payments remain untouched. A confirmed absence after an explicit check now refreshes review without replaying a guest merge. An empty response cannot erase known paid or processing results. No changes to payment APIs, per-maker payments, shipping calculations, database privileges or production.
+
+Nine lifecycle tests cover single and multiple shops, two successive history changes, remote cart events, delayed cleanup and status responses. Headless Chrome with simulated navigation, address input and provider responses confirmed that review waited for release, and that unknown release required a status check before one fresh read. These checks did not use a live browser checkout or real Stripe account.
+
+Final checks passed 445 focused and 1,466 selected tests without skips, TypeScript, scoped ESLint and whitespace checks.
