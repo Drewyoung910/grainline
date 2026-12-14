@@ -91,6 +91,13 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
     assert.deepEqual(await permissions(), grants);
     console.log("PG17 cart release, restart, rollback, grants and RLS drift checks passed");
     prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: target.href }) });
+    const userContext = loadWithStubs("src/lib/dbUserContext.ts", {
+      "@/lib/db": { prisma },
+      "@/lib/dbUserContextState": loadWithStubs("src/lib/dbUserContextState.ts"),
+    });
+    const { ownerCartQuantity } = loadWithStubs("src/lib/cartOwnerAccess.ts", {
+      "@/lib/dbUserContext": userContext,
+    });
     const pay = await runtime();
     const edit = await runtime();
     const seller = await seedSellerProfilePrivateFixture(owner, { suffix: "remainder" });
@@ -142,6 +149,11 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
         await tx.$queryRaw`SELECT set_config('app.user_id', ${f.buyerId}, true)`;
         assert.equal(await lockOwnerCartItem(seller.userId, f.buyerId, line, tx), null);
       });
+      // The header shows units, not distinct lines. Its transaction must
+      // leave no actor behind for the next buyer or an unscoped read.
+      assert.equal(await ownerCartQuantity(f.buyerId), quantity + Number(!!extraLine));
+      assert.equal(await ownerCartQuantity(seller.userId), 0);
+      assert.equal((await prisma.cartItem.aggregate({ _sum: { quantity: true } }))._sum.quantity, null);
       const create = () => pay.query("SELECT * FROM public.grainline_stripe_checkout_order_create($1,1,$2,$3,$4::timestamp,$5::jsonb)",
         [f.eventId, f.reservationId, f.sessionId, f.paidAt, JSON.stringify(f.provider)]);
       let created;
@@ -231,6 +243,8 @@ export async function provePaidCartRemainder({ owner, direct, target, root, lab,
         console.log("PG17 mixed cart replay, retained per-unit dimensions and three shipment steps passed");
       }
       assert.deepEqual((await edit.query('SELECT quantity FROM "CartItem" WHERE id=$1', [line])).rows, [{ quantity: 3 - quantity }]);
+      assert.equal(await ownerCartQuantity(f.buyerId), 3 - quantity);
+      assert.equal(await ownerCartQuantity(seller.userId), 0);
       console.log(blocked ? "Blocked checkout and refund claim replay passed" : "Paid checkout and replay passed");
     }
   } finally {
