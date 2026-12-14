@@ -1,0 +1,127 @@
+// No provider credentials, dispatch or migration execution. The caller supplies
+// a checked connection and a new temporary directory outside the source tree.
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { HELD_MIGRATIONS, assertUsabilityLedger } from "./usability-read-projections-production-inspect.mjs";
+import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
+import { auditLiveDatabase, deriveGrantInventory } from "./audit-runtime-db-grants.mjs";
+
+export const CASE_MIGRATION = "20261130010000_correct_pending_order_case_eligibility";
+export const PACKAGE_MIGRATION = "20261213010000_prepare_order_unit_packages";
+export const PACKAGE_SHA = "3259c2352e944cdf7517119b6c9e970c93c7ea8d195f6320ac4580070892b232";
+const held = [
+  "20261201010000_correct_seller_featured_listing_eligibility",
+  "20261202010000_prepare_order_seller_payout_ledger",
+  "20261202020000_prepare_user_clerk_lifecycle_sync",
+];
+
+export function packageSources(root, migrationRoot) {
+  const base = listMigrationArtifacts(root, { migrationRoot });
+  assert.deepEqual(HELD_MIGRATIONS, [CASE_MIGRATION, ...held]);
+  assert.equal(sha256(JSON.stringify(base.map(a => [a.name, a.checksum]).sort())),
+    "e4448912672c4b41c4d7a588586098bbbdc0ed124daad146d63bd5df1db2a332",
+    "Shipping predecessor source set changed");
+  const sql = readFileSync(join(root, "prisma/staged", PACKAGE_MIGRATION, "migration.sql"), "utf8");
+  assert.equal(sha256(sql), PACKAGE_SHA, "Staged shipping migration changed");
+  return new Map([...base, { name: PACKAGE_MIGRATION, sql, checksum: PACKAGE_SHA }].map(a => [a.name, a]));
+}
+
+export function packageReleaseState(rows, sources, options) {
+  const peers = new Map(sources);
+  peers.delete(PACKAGE_MIGRATION);
+  const base = rows.filter(row => ![CASE_MIGRATION, PACKAGE_MIGRATION].includes(row.migration_name));
+  assert.equal(assertUsabilityLedger(base, peers, options).state, "applied", "Refund queue correction required");
+  const installed = name => {
+    const attempts = rows.filter(row => row.migration_name === name);
+    if (!attempts.length) return false;
+    assert.equal(attempts.length, 1, "Multiple attempts require reconciliation");
+    const [row] = attempts;
+    assert.equal(row.checksum, sources.get(name).checksum, "Shipping ledger checksum changed");
+    assert.ok(row.finished_at && row.rolled_back_at === null && row.applied_steps_count === 1,
+      "Expected a completed Prisma migration");
+    return true;
+  };
+  const hasCase = installed(CASE_MIGRATION);
+  const hasPackages = installed(PACKAGE_MIGRATION);
+  assert.ok(hasCase || !hasPackages, "Packages recorded before Case correction");
+  return !hasCase ? "case-required" : hasPackages ? "installed" : "ready";
+}
+
+// Materialize only the reviewed bytes. Never move the checked-out migrations.
+// An installed release can be inspected again but has no executable target.
+function stagePackageCatalog(root, destination, sources, state) {
+  assert.ok(["ready", "installed"].includes(state));
+  const migrations = join(destination, "prisma/migrations");
+  mkdirSync(join(destination, "prisma"));
+  mkdirSync(migrations);
+  mkdirSync(join(destination, "scripts"));
+  for (const file of ["prisma/schema.prisma", "prisma/migrations/migration_lock.toml",
+    "scripts/provision-runtime-db-role.sql"]) {
+    writeFileSync(join(destination, file), readFileSync(join(root, file)), { flag: "wx" });
+  }
+  for (const [name, artifact] of sources) {
+    if (held.includes(name)
+      || (name === PACKAGE_MIGRATION && state !== "installed")) continue;
+    assert.equal(sha256(artifact.sql), artifact.checksum);
+    mkdirSync(join(migrations, name));
+    writeFileSync(join(migrations, name, "migration.sql"), artifact.sql, { flag: "wx" });
+  }
+}
+
+export async function inspectPackageRelease(client, root, destination) {
+  const sources = packageSources(root);
+  await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  try {
+    await client.query("SET LOCAL statement_timeout = '15s'; SET LOCAL lock_timeout = '5s'");
+    const [identity] = (await client.query(`SELECT current_user AS actor, session_user AS login,
+      current_database() AS db, current_setting('server_version_num')::int AS version,
+      current_setting('grainline.disposable_lab',true) AS marker,
+      current_setting('transaction_read_only') AS readonly,
+      (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user) AS bypass,
+      (SELECT count(*) = 2 FROM pg_class WHERE oid IN
+        ('public."Order"'::regclass, 'public."OrderItem"'::regclass)
+        AND relowner=current_user::regrole AND relrowsecurity AND relforcerowsecurity) AS orders_ready`)).rows;
+    assert.equal(identity.actor, identity.login);
+    assert.equal(identity.readonly, "on");
+    assert.equal(Math.floor(identity.version / 10000), 17);
+    const lab = identity.actor === "ci" && identity.db === "grainline_ci" && identity.marker === "label_claims";
+    assert.ok(lab || (identity.actor === "neondb_owner" && identity.db === "neondb"));
+    assert.ok(identity.bypass && identity.orders_ready, "Unexpected order package predecessor or owner");
+    const rows = (await client.query(`SELECT migration_name, checksum, finished_at, rolled_back_at,
+      applied_steps_count FROM public._prisma_migrations`)).rows;
+    const state = packageReleaseState(rows, sources, { historicalNumericGuard: !lab });
+    assert.notEqual(state, "case-required", "Apply the Case correction separately first");
+    const installed = state === "installed";
+    const [catalog] = (await client.query(String.raw`
+      SELECT to_regclass('public."OrderPackage"') IS NOT NULL AS installed,
+        bool_and(proowner=current_user::regrole) AS owned,
+        encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n'
+          ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') AS digest
+      FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
+        ('grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
+         'grainline_order_seller_label_preflight','grainline_order_seller_label_quote_replace',
+         'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
+         'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
+         'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
+         'grainline_order_package_download','grainline_order_staff_packages','grainline_order_package_ship')`)).rows;
+    assert.equal(catalog.installed, installed, "Package table and ledger disagree");
+    assert.equal(catalog.owned, true);
+    assert.equal(catalog.digest, installed
+      ? "b4b130bfd187dfbaed75dc10d58eb3fc7be087fc42eb6f3017d359612e91393b"
+      : "258327b82ad6aac5fb1f49449e18eb669e6cc745cc28db4772bbf92794b38730",
+    "Package routine definitions changed");
+    stagePackageCatalog(root, destination, sources, state);
+    const issues = await auditLiveDatabase({ client, inventory: deriveGrantInventory(destination),
+      runtimeRole: "grainline_app_runtime", migrationRole: identity.actor, staffReadStage: "order-user-combined" });
+    assert.deepEqual(issues, [], "Package grant audit failed");
+    if (!installed) {
+      const dir = join(destination, "prisma/migrations", PACKAGE_MIGRATION);
+      mkdirSync(dir);
+      writeFileSync(join(dir, "migration.sql"), sources.get(PACKAGE_MIGRATION).sql, { flag: "wx" });
+    }
+    return Object.freeze({ state, target: installed ? null : PACKAGE_MIGRATION, checksum: PACKAGE_SHA });
+  } finally {
+    await client.query("ROLLBACK");
+  }
+}

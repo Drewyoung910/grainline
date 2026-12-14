@@ -20,7 +20,8 @@ import * as shipping from "../../src/lib/shippingQuoteState.ts";
 import pg from "pg";
 import { packageSwitches } from "../../src/lib/packageStage.mjs";
 import { verifyPackageReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
-import { HELD_MIGRATIONS, assertUsabilityLedger, usabilitySources } from "../../scripts/usability-read-projections-production-inspect.mjs";
+import { inspectPackageRelease, CASE_MIGRATION, PACKAGE_MIGRATION, PACKAGE_SHA } from "../../scripts/order-package-release.mjs";
+import { HELD_MIGRATIONS } from "../../scripts/usability-read-projections-production-inspect.mjs";
 import { auditLiveDatabase, deriveGrantInventory } from "../../scripts/audit-runtime-db-grants.mjs";
 import { createPostgresAdapter } from "./postgres/adapter.mjs";
 import { createCiRoleScriptCallbacks } from "./scenarios/ci-role-scripts.mjs";
@@ -194,13 +195,13 @@ try {
   assert.equal(info.db, "grainline_ci");
   assert.equal(info.marker, "label_claims");
   const root = findRepositoryRoot();
-  const name = "20261213010000_prepare_order_unit_packages";
+  const name = PACKAGE_MIGRATION;
   const staged = join(root, "prisma/staged", name);
   const migration = readFileSync(join(staged, "migration.sql"), "utf8");
   assert.equal(migration.match(/^BEGIN;|^COMMIT;/gm)?.join(" "), "BEGIN; COMMIT;");
   const directory = join(lab, "prisma/migrations", name);
   const held = process.argv.includes("--held");
-  const caseName = "20261130010000_correct_pending_order_case_eligibility";
+  const caseName = CASE_MIGRATION;
   const migrations = join(lab, "prisma/migrations");
   cpSync(join(root, "prisma/migrations"), migrations, {
     recursive: true, filter: path => !held || !HELD_MIGRATIONS.includes(basename(path)),
@@ -238,17 +239,20 @@ try {
     "shipFromCountry"='US',"shipFromPhone"='+15125550123' WHERE "sellerProfileId"='shop'`);
   const manifest = new URL(import.meta.resolve("prisma/package.json"));
   const cli = fileURLToPath(new URL(JSON.parse(readFileSync(manifest, "utf8")).bin.prisma, manifest));
+  let prismaRoot = lab;
+  const inspect = async () => {
+    const destination = mkdtempSync(join(lab, "inspection-"));
+    const report = await inspectPackageRelease(owner, root, destination);
+    return { destination, report };
+  };
   const prisma = (...args) => execFileSync(process.execPath,
-    [cli, "migrate", ...args, "--schema", join(lab, "prisma/schema.prisma")], {
+    [cli, "migrate", ...args, "--schema", join(prismaRoot, "prisma/schema.prisma")], {
       cwd: root, timeout: 30000, encoding: "utf8",
       env: { PATH: process.env.PATH, HOME: lab, DATABASE_URL: target.href, DIRECT_URL: target.href,
         CHECKPOINT_DISABLE: "1", PRISMA_HIDE_UPDATE_MESSAGE: "1" },
     });
   if (held) {
-    const rows = (await owner.query('SELECT * FROM public."_prisma_migrations"')).rows;
-    const sources = usabilitySources(root);
-    assert.equal(assertUsabilityLedger(rows, sources, { historicalNumericGuard: false }).state, "applied");
-    assert.equal(sources.get(caseName).checksum, "237c2dfc2aeaaf9cb50e243e47cd0eef6628bca27f974ba0f4eba275ce1662ee");
+    await assert.rejects(inspect(), /Apply the Case correction separately first/);
     assert.deepEqual(await auditGrants(deriveGrantInventory(lab)), []);
     await assert.rejects(owner.query(migration), /Pending-order Case eligibility required/);
     await owner.query("ROLLBACK");
@@ -273,7 +277,7 @@ try {
   const artifacts = listMigrationArtifacts(lab);
   const candidate = artifacts.at(-1);
   assert.equal(candidate.name, name);
-  assert.equal(candidate.checksum, "3259c2352e944cdf7517119b6c9e970c93c7ea8d195f6320ac4580070892b232");
+  assert.equal(candidate.checksum, PACKAGE_SHA);
   assert.equal(candidate.sql, migration);
   assert.ok(migration.startsWith("BEGIN;\n") && migration.endsWith("\nCOMMIT;\n"));
   const sql = migration.slice("BEGIN;\n".length, -"\nCOMMIT;\n".length);
@@ -318,8 +322,26 @@ try {
   assert.equal((await owner.query(`SELECT to_regclass('public."OrderPackage"') AS ledger`)).rows[0].ledger, null);
   assert.deepEqual(await auditGrants(predecessorInventory), []);
   if (held) {
+    const before = await inspect();
+    assert.deepEqual(before.report, { state: "ready", target: name, checksum: PACKAGE_SHA });
+    prismaRoot = before.destination;
     prisma("deploy");
     await ledger(true);
+    const after = await inspect();
+    assert.deepEqual(after.report, { state: "installed", target: null, checksum: PACKAGE_SHA });
+    await owner.query('ALTER TABLE public."OrderPackage" RENAME TO "OrderPackageMissing"');
+    try {
+      await assert.rejects(inspect(), /Package table and ledger disagree/);
+    } finally {
+      await owner.query('ALTER TABLE public."OrderPackageMissing" RENAME TO "OrderPackage"');
+    }
+    await owner.query('ALTER TABLE public."OrderPackage" NO FORCE ROW LEVEL SECURITY');
+    try {
+      await assert.rejects(inspect(), /Package grant audit failed/);
+    } finally {
+      await owner.query('ALTER TABLE public."OrderPackage" FORCE ROW LEVEL SECURITY');
+    }
+    assert.equal((await inspect()).report.target, null);
     console.log("PG17 Prisma applied the staged package file with unrelated migrations held");
   } else {
     await owner.query(migration);

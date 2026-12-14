@@ -978,3 +978,11 @@ Checkout and the existing private-table build check import the same [release sta
 The PostgreSQL 17 proof used separate app and staff sessions. All three reader stages refused the old database. Disabling the item trigger, granting a single tracking column to the app and revoking staff package lookup each blocked the applicable check. Restoring each allowed it to pass. The initial broader test run rejected the hard-coded Prisma executable path. The proof now resolves the installed CLI from its package metadata.
 
 The PostgreSQL 17 CI job runs the held rehearsal in a separate marked, loopback-only container with simulated providers. The real Shippo quote smoke creates an external test shipment and requires separate authorization. Stripe reversals and Shippo transactions were not sent. The existing generic production migration job remains disabled. No dispatch, production deployment or live state change is implied by these checks.
+
+## December 13 shipping release inspection
+
+The [read-only inspector](../scripts/order-package-release.mjs) checks all 470 migration sources and the separately staged package SQL. The rehearsal begins with 466 applied migrations. The Case correction runs separately. The inspector then verifies the 467 applied entries, order ownership and FORCE, routine definitions and effective grants. It builds a temporary Prisma directory with just one pending migration. Featured listings, seller payouts and Clerk lifecycle stay out. After installation the same check requires 468 applied migrations and returns no target.
+
+The local PostgreSQL 17 CI step rejected a missing Case prerequisite, a package table missing despite a completed ledger entry, and disabled FORCE. Synthetic ledger tests cover the historical numeric guard checksum, reviewed manual applications, partial or duplicate attempts and unexpected releases. These fixtures do not establish the live ledger state.
+
+The protected caller still needs to verify the database endpoint, commit and CI, serialize releases, and use a new private directory per inspection. Never deploy from a failed inspection. Stop on a ledger mismatch for separate reconciliation. The generic production job remains disabled and checkout remains in legacy mode.
