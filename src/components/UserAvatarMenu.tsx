@@ -158,7 +158,7 @@ export default function UserAvatarMenu({
       <button
         ref={triggerRef}
         onClick={() => (open ? closeMenu() : openMenu())}
-        className="block h-8 w-8 cursor-pointer overflow-hidden rounded-full bg-transparent p-0 ring-1 ring-current/25 shadow-sm transition-[box-shadow,scale] duration-200 hover:ring-2 hover:ring-current/40 hover:shadow-md motion-safe:active:scale-[0.92]"
+        className="block h-8 w-8 cursor-pointer overflow-hidden rounded-full bg-transparent p-0 ring-1 ring-current/25 shadow-sm transition-[box-shadow,scale] duration-200 hover:ring-2 hover:ring-current/40 hover:shadow-md press"
         style={{ borderRadius: "9999px" }}
         aria-label="Account menu"
         aria-expanded={open}
@@ -260,7 +260,7 @@ export default function UserAvatarMenu({
               onClick={() => {
                 void handleSignOut();
               }}
-              className={`flex w-full items-center rounded-xl px-3 py-2.5 text-sm text-neutral-800 ${accountItemHoverClass}`}
+              className="flex w-full items-center rounded-xl px-3 py-2.5 text-sm font-medium text-red-700 hover:bg-red-50"
             >
               Sign out
             </button>

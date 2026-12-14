@@ -31,7 +31,7 @@ const RADIUS_OPTIONS = ["10", "25", "50", "100"];
 const filterLegendClass = "mb-2.5 block text-[12px] font-semibold uppercase tracking-[0.06em] text-neutral-600";
 
 function choicePillClass(active: boolean) {
-  return `inline-flex min-h-11 items-center rounded-full border px-4 text-sm transition-[background-color,border-color,color,box-shadow,scale] duration-200 motion-safe:active:scale-95 ${
+  return `inline-flex min-h-11 items-center rounded-full border px-4 text-sm transition-[background-color,border-color,color,box-shadow,scale] duration-200 press ${
     active
       ? "border-transparent bg-[#2C1F1A] text-[#FBF8F3] shadow-[0_5px_14px_-10px_rgba(44,31,26,0.9)]"
       : "border-transparent bg-white text-neutral-800 ring-1 ring-black/10 hover:bg-[#F0E9DE] hover:ring-black/5"

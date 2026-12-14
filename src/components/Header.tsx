@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { Show, useClerk, useUser } from "@clerk/nextjs";
 import * as React from "react";
 import MessageIconLink from "@/components/MessageIconLink";
-import { useSharedUnreadMessageCount } from "@/components/UnreadBadge";
+import { useUnreadMessageCount } from "@/components/UnreadBadge";
 import IconHoverTip from "@/components/IconHoverTip";
 import SearchBar from "@/components/SearchBar";
 import SearchParamsListener from "@/components/SearchParamsListener";
@@ -91,6 +91,7 @@ export default function Header() {
   const { isLoaded, isSignedIn, user } = useUser();
   const activeUserId = isSignedIn ? user?.id ?? null : null;
 
+  const unreadMessages = useUnreadMessageCount();
   const [cartCount, setCartCount] = React.useState<number | null>(null);
   const [unreadNotifCount, setUnreadNotifCount] = React.useState(0);
   // Bumps the cart badge when a cart change raises the count. Page loads and
@@ -129,6 +130,7 @@ export default function Header() {
   const [avatarImageUrl, setAvatarImageUrl] = React.useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [drawerClosing, setDrawerClosing] = React.useState(false);
+  const menuLabel = drawerOpen && !drawerClosing ? "Close menu" : "Open menu";
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchClosing, setSearchClosing] = React.useState(false);
   const drawerRef = React.useRef<HTMLDivElement>(null);
@@ -524,14 +526,12 @@ export default function Header() {
   }, [isSignedIn, loadAnonymousCartCount, loadCartCount]);
 
   const iconButtonClass =
-    "group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
+    "group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press [&>svg]:block [&>svg]:shrink-0";
   const mobileIconButtonClass =
-    "relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] [&>svg]:block [&>svg]:shrink-0";
-  // Words press down by one pixel instead of shrinking: a percentage moves a
-  // long label much further than a short one. Round icons, all one size, scale.
+    "relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press [&>svg]:block [&>svg]:shrink-0";
   const navLinkClass = (href: string) => {
     const current = pathname === href || pathname.startsWith(`${href}/`);
-    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[translate,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 motion-safe:active:translate-y-px ${
+    return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[scale,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 press ${
       current ? "after:scale-x-100" : "after:scale-x-0"
     }`;
   };
@@ -615,7 +615,7 @@ export default function Header() {
 
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center">
               <Show when="signed-in">
-                <MessageIconLink key={activeUserId ?? "signed-out"} />
+                <MessageIconLink count={unreadMessages} />
               </Show>
             </span>
 
@@ -624,7 +624,7 @@ export default function Header() {
               <ShoppingBag size={22} />
               <IconHoverTip label="Cart" />
               {visibleCartCount != null && visibleCartCount > 0 && (
-                <span key={cartBumpCount} className={`absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-medium leading-none ${clear ? "bg-[#FBF8F3] text-[#2C1F1A]" : "bg-[#2C1F1A] text-[#FBF8F3]"}${cartBumpCount > 0 ? " badge-bump" : ""}`}>
+                <span key={cartBumpCount} className={`absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-medium leading-none text-white${cartBumpCount > 0 ? " badge-bump" : ""}`}>
                   {visibleCartCount}
                 </span>
               )}
@@ -642,7 +642,7 @@ export default function Header() {
                   isLoaded ? (
                     <Link
                       href={signInHref}
-                      className="inline-flex h-10 items-center whitespace-nowrap rounded-full border border-current/35 px-4 text-sm font-medium text-current transition-[background-color,border-color,translate] duration-200 hover:bg-current/10 motion-safe:active:translate-y-px"
+                      className="inline-flex h-10 items-center whitespace-nowrap rounded-full border border-current/35 px-4 text-sm font-medium text-current transition-[background-color,border-color,scale] duration-200 hover:bg-current/10 press"
                     >
                       Sign in
                     </Link>
@@ -704,10 +704,10 @@ export default function Header() {
             data-cart-target=""
             onPointerUp={(event) => event.currentTarget.blur()}
           >
-            <span className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:group-hover/cart:bg-current/10 group-focus-visible/cart:bg-current/10 motion-safe:group-active/cart:scale-[0.92] [&>svg]:block [&>svg]:shrink-0">
-              <ShoppingBag size={20} className="translate-y-px" />
+            <span className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:group-hover/cart:bg-current/10 group-focus-visible/cart:bg-current/10 motion-safe:group-active/cart:scale-[var(--press,0.92)] [&>svg]:block [&>svg]:shrink-0">
+              <ShoppingBag size={20} />
               {visibleCartCount != null && visibleCartCount > 0 && (
-                <span key={cartBumpCount} className={`absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-medium leading-none ${clear ? "bg-[#FBF8F3] text-[#2C1F1A]" : "bg-[#2C1F1A] text-[#FBF8F3]"}${cartBumpCount > 0 ? " badge-bump" : ""}`}>
+                <span key={cartBumpCount} className={`absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-medium leading-none text-white${cartBumpCount > 0 ? " badge-bump" : ""}`}>
                   {visibleCartCount}
                 </span>
               )}
@@ -718,7 +718,7 @@ export default function Header() {
           <button
             ref={menuButtonRef}
             onClick={() => (drawerOpen && !drawerClosing ? closeDrawer() : openDrawer())}
-            aria-label={drawerOpen && !drawerClosing ? "Close menu" : "Open menu"}
+            aria-label={unreadMessages ? `${menuLabel}, ${unreadMessages} unread message${unreadMessages === 1 ? "" : "s"}` : menuLabel}
             aria-expanded={drawerOpen}
             aria-haspopup="dialog"
             aria-controls={drawerOpen ? drawerId : undefined}
@@ -726,7 +726,9 @@ export default function Header() {
             className={mobileIconButtonClass}
           >
             <Menu size={24} />
-            <MobileMenuUnreadDot />
+            {unreadMessages > 0 && (
+              <span aria-hidden="true" className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-red-600 ring-2 ring-[#F7F5F0]" />
+            )}
           </button>
         </div>
       </nav>
@@ -869,7 +871,7 @@ export default function Header() {
                   >
                     <MessageCircle size={18} className={drawerIconText} />
                     Messages
-                    <MobileMenuUnreadCount />
+                    <MobileMenuUnreadCount count={unreadMessages} />
                   </Link>
 
                   {/* Feed */}
@@ -966,7 +968,7 @@ export default function Header() {
                   onClick={() => {
                     void handleSignOut();
                   }}
-                  className={`flex min-h-[44px] w-full items-center rounded-md px-3 py-2 text-sm text-neutral-700 ${drawerItemHover}`}
+                  className="flex min-h-[44px] w-full items-center rounded-md px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
                 >
                   Sign out
                 </button>
@@ -979,25 +981,12 @@ export default function Header() {
   );
 }
 
-// Phones have no envelope icon in the header, so unread messages show as a
-// dot on the menu button and a count on the menu's Messages row.
-function MobileMenuUnreadDot() {
-  const count = useSharedUnreadMessageCount();
-  if (!count) return null;
-  return (
-    <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-red-600 ring-2 ring-[#F7F5F0]">
-      <span className="sr-only">{`${count} unread message${count === 1 ? "" : "s"}`}</span>
-    </span>
-  );
-}
-
-function MobileMenuUnreadCount() {
-  const count = useSharedUnreadMessageCount();
+function MobileMenuUnreadCount({ count }: { count: number }) {
   if (!count) return null;
   return (
     <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-medium text-white">
       <span className="sr-only">{count} unread</span>
-      <span aria-hidden="true">{count}</span>
+      <span aria-hidden="true">{count > 99 ? "99+" : count}</span>
     </span>
   );
 }

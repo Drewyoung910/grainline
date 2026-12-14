@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
@@ -69,4 +69,28 @@ test("the cart and Buy now share one step bar, and only the step's content is re
   assert.match(source("src/app/globals.css"), /\[data-cart-steps\] > \[data-step-content\]/u);
   // The delivery address is never cut off with an ellipsis.
   assert.doesNotMatch(buyNow, /truncate[^"]*">\s*<span[^>]*>\s*Delivering to/u);
+});
+
+const tsxFiles = () =>
+  readdirSync("src", { recursive: true })
+    .map(String)
+    .filter((file) => file.endsWith(".tsx"))
+    .map((file) => `src/${file}`);
+
+test("no control writes its own whole-button press percentage", () => {
+  const offenders = tsxFiles().filter((file) => /(?<![\w-])(?:motion-safe:)?active:(?:scale-|translate-y-)/u.test(source(file)));
+  assert.deepEqual(offenders, []);
+});
+
+test("sideways scrollers hold their cards' hidden text, within their positioned row", () => {
+  assert.match(source("src/components/ScrollFadeRow.tsx"), /className=\{`relative \$\{fadeClass\}/u);
+  assert.match(source("src/components/MakersMapExplorer.tsx"), /maker-list-fade scrollbar-hidden relative /u);
+});
+
+test("every header count is the same red, and so is the unread count in the conversation list", () => {
+  const header = source("src/components/Header.tsx");
+  const cartCounts = header.match(/<span key=\{cartBumpCount\}[^>]*>/gu);
+  assert.equal(cartCounts.length, 2);
+  for (const badge of cartCounts) assert.match(badge, /bg-red-600 [^`]*text-white/u);
+  assert.match(source("src/components/ConversationListItem.tsx"), /bg-red-600 px-1/u);
 });

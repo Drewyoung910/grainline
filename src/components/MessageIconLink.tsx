@@ -4,12 +4,12 @@ import Link from "next/link";
 import UnreadBadge from "@/components/UnreadBadge";
 import IconHoverTip from "@/components/IconHoverTip";
 
-export default function MessageIconLink() {
+export default function MessageIconLink({ count }: { count: number }) {
   return (
     <Link
       href="/messages"
-      aria-label="Messages"
-      className="group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92]"
+      aria-label={count ? `Messages, ${count} unread` : "Messages"}
+      className="group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press"
     >
       {/* Envelope icon */}
       <svg
@@ -24,7 +24,7 @@ export default function MessageIconLink() {
       </svg>
 
       {/* Red unread dot */}
-      <UnreadBadge />
+      <UnreadBadge count={count} />
       <IconHoverTip label="Messages" />
     </Link>
   );

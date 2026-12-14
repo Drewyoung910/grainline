@@ -54,7 +54,7 @@ describe("maker map source guard (#291)", () => {
     assert.match(map, /Boolean\(map\.getSource\("sellers"\)\) && map\.isSourceLoaded\("sellers"\)/);
     // Every isSourceLoaded call is the guarded one inside sellersSourceReady.
     assert.equal(map.match(/map\.isSourceLoaded\(/g)?.length, 1);
-    assert.match(map, /if \(!sellersSourceReady\(\)\) return;/);
+    assert.match(map, /if \(disposed \|\| !sellersSourceReady\(\)\) return;/);
     assert.match(map, /e\.sourceId === "sellers" && sellersSourceReady\(\)/);
   });
 });

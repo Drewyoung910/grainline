@@ -126,7 +126,7 @@ describe("accessibility follow-ups", () => {
     assert.doesNotMatch(follow, /disabled=\{loading\}/);
     assert.match(follow, /aria-busy=\{loading \|\| undefined\}/);
     assert.match(follow, /aria-hidden="true"/);
-    assert.match(unread, /aria-label=\{`\$\{count\} unread message/);
+    assert.match(source("src/components/MessageIconLink.tsx"), /aria-label=\{count \? `Messages, \$\{count\} unread`/);
     assert.match(unread, /aria-hidden="true"/);
     assert.match(guild, /aria-label=\{label\}/);
   });

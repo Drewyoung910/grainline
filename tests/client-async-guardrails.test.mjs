@@ -300,7 +300,7 @@ describe("client async guardrails", () => {
     assert.match(bell, /triggerRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
 
     assert.match(unread, /const activeUserId = isSignedIn \? user\?\.id \?\? null : null/);
-    assert.match(unread, /setCount\(0\)/);
+    assert.match(unread, /unread\.owner === activeUserId/);
     assert.match(unread, /requestId !== requestRef\.current/);
 
     assert.match(accountMenu, /popoverRef\.current\?\.focus\(\{ preventScroll: true \}\)/);

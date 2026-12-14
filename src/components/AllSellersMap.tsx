@@ -172,6 +172,17 @@ export default function AllSellersMap({
     // lets it collapse after five seconds; the "i" button still opens it.
     let collapseCredit: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
+    // Expansion zoom comes back asynchronously. A later click, pan or
+    // zoom owns the camera, even when the first lookup finishes last.
+    let cameraRequest = 0;
+    map.on("movestart", () => { cameraRequest += 1; });
+    // Register before the layer click handler so this also cancels the
+    // previous lookup when the next click starts another expansion.
+    map.on("click", () => {
+      cameraRequest += 1;
+      setSelectedPin(null);
+    });
+
     map.once("load", () => {
       collapseCredit = setTimeout(() => {
         map.getContainer().querySelector(".maplibregl-compact-show")?.classList.remove("maplibregl-compact-show");
@@ -230,8 +241,9 @@ export default function AllSellersMap({
         const clusterId = features[0].properties?.cluster_id as number;
         const source = map.getSource("sellers") as maplibregl.GeoJSONSource;
         try {
+          const request = ++cameraRequest;
           const zoom = await source.getClusterExpansionZoom(clusterId);
-          if (disposed) return;
+          if (disposed || request !== cameraRequest) return;
           const coords = (features[0].geometry as GeoJSON.Point).coordinates as [number, number];
           // Land just beyond the first expansion boundary. At the exact
           // boundary MapLibre can remove the cluster a frame before its leaf
@@ -247,9 +259,6 @@ export default function AllSellersMap({
       map.on("mouseenter", "clusters", () => { map.getCanvas().style.cursor = "pointer"; });
       map.on("mouseleave", "clusters", () => { map.getCanvas().style.cursor = ""; });
     });
-
-    // Clicking the map background (not a pin) dismisses the maker card.
-    map.on("click", () => setSelectedPin(null));
 
     const markers = new Map<string, maplibregl.Marker>();
     markersRef.current = markers;
@@ -283,7 +292,7 @@ export default function AllSellersMap({
       Boolean(map.getSource("sellers")) && map.isSourceLoaded("sellers");
 
     function updateMarkers() {
-      if (!sellersSourceReady()) return;
+      if (disposed || !sellersSourceReady()) return;
 
       const features = map.querySourceFeatures("sellers", {
         filter: ["!", ["has", "point_count"]],
@@ -311,7 +320,10 @@ export default function AllSellersMap({
 
         // No maplibre popup — pin click opens the MakerMapCard overlay,
         // which lives outside the map canvas and can't be clipped by it.
-        const selectPin = () => setSelectedPin({ id, name: nameText, city: cityText, state: stateText });
+        const selectPin = () => {
+          cameraRequest += 1;
+          setSelectedPin({ id, name: nameText, city: cityText, state: stateText });
+        };
         const pinElement = createMapPinElement();
         if (!droppedPinIdsRef.current.has(id)) {
           if (pinsVisible) droppedPinIdsRef.current.add(id);

@@ -362,7 +362,7 @@ type WeeklyData = Awaited<ReturnType<typeof readShopCohorts>>;
 type Week = Extract<WeeklyData, { state: "available" }>["rows"][number];
 
 function LaterSales({ rows }: { rows: Week[] }) {
-  const results = rows.flatMap(({ week_start, shops_started, paid_in_30_days, first_paid_days_30_to_60: later }) => {
+  const firstSaleRows = rows.flatMap(({ week_start, shops_started, paid_in_30_days, first_paid_days_30_to_60: later }) => {
     if (later === null || shops_started === null || paid_in_30_days === null) return [];
     const waiting = shops_started - paid_in_30_days;
     return (
@@ -388,8 +388,8 @@ function LaterSales({ rows }: { rows: Week[] }) {
         We wait 60 days after the start week ends. At least 10 shops must
         have made a first sale in each period, and at least 10 must still have no sale at 60 days.
       </p>
-      {results.length ? (
-        <dl className="mt-3 divide-y divide-neutral-200 rounded-2xl bg-white px-4 text-sm">{results}</dl>
+      {firstSaleRows.length ? (
+        <dl className="mt-3 divide-y divide-neutral-200 rounded-2xl bg-white px-4 text-sm">{firstSaleRows}</dl>
       ) : <p className="mt-3 text-sm">No start weeks meet the time and group requirements yet.</p>}
     </>
   );

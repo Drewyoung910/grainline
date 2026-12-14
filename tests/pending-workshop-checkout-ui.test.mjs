@@ -1416,3 +1416,26 @@ test("a different open session cannot replace a processing payment during recove
   await flush();
   assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_pending");
 });
+
+for (const sameMaker of [true, false]) {
+  test(`cart never adds different currencies into one subtotal (same maker: ${sameMaker})`, async t => {
+    const items = [line, { ...line, id: "other", priceCents: 2700,
+      listing: { ...line.listing, currency: "cad", sellerId: sameMaker ? line.listing.sellerId : "other" } }];
+    const edits = {
+      query: "", read: () => response({ items, checkoutAvailability: { newCheckoutEnabled: true } }),
+    };
+    const f = cartScreen(t, items, null, edits);
+    f.view();
+    await flush();
+    const tree = f.view();
+    assert.equal(tree.find(continueButton).props.disabled, true);
+    const amounts = tree.filter(n => n.type === "rolling-amount").map(n => [n.props.currency, n.props.cents]);
+    assert.ok(amounts.some(([currency, value]) => currency === "usd" && value === 1500));
+    assert.ok(amounts.some(([currency, value]) => currency === "cad" && value === 2700));
+    assert.ok(!amounts.some(([, value]) => value === 4200));
+    edits.query = "step=address";
+    f.view();
+    assert.ok(f.view().some(n => n.props.children === "Review cart"));
+    assert.equal(f.view().some(n => n.props.onConfirm), false);
+  });
+}

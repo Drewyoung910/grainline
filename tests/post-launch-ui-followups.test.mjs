@@ -657,7 +657,9 @@ describe("post-launch UI follow-ups", () => {
       assert.doesNotMatch(mapSource, /maplibregl\.Popup/);
       assert.match(mapSource, /const cardCache = useMemo<MakerMapCardCache>\(\(\) => new Map\(\), \[\]\)/);
       assert.match(mapSource, /setSelectedPin\(\{/);
-      assert.match(mapSource, /map\.on\("click", \(\) => setSelectedPin\(null\)\)/);
+      assert.match(mapSource, mapSource === allSellersMap
+        ? /map\.on\("click", \(\) => \{\s*cameraRequest \+= 1;\s*setSelectedPin\(null\);\s*\}\)/
+        : /map\.on\("click", \(\) => setSelectedPin\(null\)\)/);
       assert.match(mapSource, /markerEl\.setAttribute\("role", "button"\)/);
       assert.match(mapSource, /markerEl\.setAttribute\("tabindex", "0"\)/);
       assert.match(mapSource, /markerEl\.setAttribute\("aria-label", `Show maker details for/);
@@ -739,7 +741,7 @@ describe("post-launch UI follow-ups", () => {
     assert.match(header, /`Cart, \$\{visibleCartCount\} \$\{visibleCartCount === 1 \? "item" : "items"\}`/);
     assert.doesNotMatch(header, /title="Cart"/);
     assert.match(header, /<IconHoverTip label="Cart" \/>/);
-    assert.match(header, /<Show when="signed-in">\s*<MessageIconLink key=\{activeUserId \?\? "signed-out"\} \/>\s*<\/Show>/);
+    assert.match(header, /<Show when="signed-in">\s*<MessageIconLink count=\{unreadMessages\} \/>\s*<\/Show>/);
     assert.doesNotMatch(header, /sign-in\?redirect_url=\/messages/);
     assert.match(bell, /\{!open && <IconHoverTip label="Notifications" \/>\}/);
     assert.match(messageIconLink, /<IconHoverTip label="Messages" \/>/);
@@ -782,7 +784,7 @@ describe("post-launch UI follow-ups", () => {
     assert.match(cart, /aria-label="Loading cart"/);
     assert.match(cart, /Mirrors the Cart \/ Address \/ Shipping \/ Payment progress pill/);
     assert.match(cart, /border-b border-neutral-200\/70 pb-3/);
-    assert.match(cart, /h-16 w-16 shrink-0 animate-pulse/);
+    assert.match(cart, /size-20 shrink-0 animate-pulse rounded-xl .*sm:size-24/);
   });
 
   it("keeps customer-photo galleries scoped to publicly viewable listing detail pages", () => {

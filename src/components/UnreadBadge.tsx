@@ -4,30 +4,12 @@ import * as React from "react";
 import { useUser } from "@clerk/nextjs";
 import { usePathname } from "next/navigation";
 
-// The header's badge fetches the count; other places (the phone menu button
-// and its Messages row) read the same number without fetching again.
-let sharedUnreadCount = 0;
-const sharedUnreadListeners = new Set<() => void>();
-function publishUnreadCount(count: number) {
-  if (sharedUnreadCount === count) return;
-  sharedUnreadCount = count;
-  for (const listener of sharedUnreadListeners) listener();
-}
-function subscribeUnreadCount(listener: () => void) {
-  sharedUnreadListeners.add(listener);
-  return () => { sharedUnreadListeners.delete(listener); };
-}
-export function useSharedUnreadMessageCount(): number {
-  return React.useSyncExternalStore(subscribeUnreadCount, () => sharedUnreadCount, () => 0);
-}
-
-export default function UnreadBadge({
-  className = "",
-  pollMs = 600000,
-}: { className?: string; pollMs?: number }) {
+// One poller per header, shared by the envelope and the phone menu.
+// A viewer change must hide the previous count before effects run.
+export function useUnreadMessageCount(pollMs = 600000): number {
   const { isLoaded, isSignedIn, user } = useUser();
   const activeUserId = isSignedIn ? user?.id ?? null : null;
-  const [count, setCount] = React.useState<number>(0);
+  const [unread, setUnread] = React.useState<{ owner: string; count: number } | null>(null);
   const requestRef = React.useRef(0);
   const abortRef = React.useRef<AbortController | null>(null);
 
@@ -47,9 +29,8 @@ export default function UnreadBadge({
       if (!res.ok) return;
       const data = await res.json();
       if (requestId !== requestRef.current || controller.signal.aborted) return;
-      if (typeof data?.count === "number") {
-        setCount(data.count);
-        publishUnreadCount(data.count);
+      if (Number.isSafeInteger(data?.count) && data.count >= 0) {
+        setUnread({ owner: activeUserId, count: data.count });
       }
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
@@ -60,12 +41,10 @@ export default function UnreadBadge({
   }, [activeUserId, isLoaded]);
 
   React.useEffect(() => {
-    if (!isLoaded) return;
     abortRef.current?.abort();
     requestRef.current += 1;
-    setCount(0);
-    publishUnreadCount(0);
-    if (!activeUserId) {
+    setUnread(null);
+    if (!isLoaded || !activeUserId) {
       return;
     }
     void refresh();
@@ -88,17 +67,20 @@ export default function UnreadBadge({
     if (!isLoaded || !activeUserId) return;
     const timer = window.setTimeout(() => { void refresh(); }, 700);
     return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [badgePathname]);
+  }, [badgePathname, activeUserId, isLoaded, refresh]);
 
+  return isLoaded && unread && unread.owner === activeUserId ? unread.count : 0;
+}
+
+export default function UnreadBadge({ count }: { count: number }) {
   if (!count) return null;
 
   return (
     <span
-      aria-label={`${count} unread message${count === 1 ? "" : "s"}`}
-      className={`absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-medium leading-none text-white ${className}`}
+      aria-hidden="true"
+      className="absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-medium leading-none text-white"
     >
-      <span aria-hidden="true">{count}</span>
+      {count > 99 ? "99+" : count}
     </span>
   );
 }

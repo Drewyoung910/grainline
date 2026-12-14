@@ -274,3 +274,63 @@ test("MapFallback exposes an optional ordinary retry button without replacing pr
   assert.ok(nodes(tree).some(node => node.props?.href === "/seller/oak"));
   assert.equal(nodes(Fallback({})).some(node => node.type === "button"), false);
 });
+
+function clusterFixture(t) {
+  const f = fixture(t, "AllSellersMap", cases[0][1]);
+  const map = f.maps[0];
+  const moves = [], replies = [];
+  map.emit("load");
+  map.queryRenderedFeatures = point => point == null ? [] : [{ properties: { cluster_id: point }, geometry: { coordinates: [point, 30] } }];
+  map.getSource("sellers").getClusterExpansionZoom = () => new Promise(resolve => replies.push(resolve));
+  map.easeTo = opts => moves.push(opts);
+  map.getMaxZoom = () => 18;
+  return { map, moves, replies };
+}
+
+test("a slow earlier map cluster cannot override the most recent selection", async t => {
+  const { map, moves, replies } = clusterFixture(t);
+  map.emit("click", { point: 1 });
+  map.emit("click", { point: 2 });
+  replies[1](9);
+  await Promise.resolve();
+  replies[0](7);
+  await Promise.resolve();
+  assert.deepEqual(moves, [{ center: [2, 30], zoom: 9.35 }]);
+});
+
+test("moving the map before a cluster lookup returns cancels its camera change", async t => {
+  const { map, moves, replies } = clusterFixture(t);
+  map.emit("click", { point: 3 });
+  map.emit("movestart");
+  replies[0](8);
+  await Promise.resolve();
+  assert.deepEqual(moves, []);
+});
+
+test("background clicks dismiss pending cluster navigation", async t => {
+  const { map, moves, replies } = clusterFixture(t);
+  map.emit("click", { point: 4 });
+  map.emit("click", {});
+  replies[0](8);
+  await Promise.resolve();
+  assert.deepEqual(moves, []);
+});
+
+test("after expansion, idle picks up late pins without another zoom", async t => {
+  const { map, moves, replies } = clusterFixture(t);
+  let ready = false, reads = 0;
+  map.isSourceLoaded = () => ready;
+  map.querySourceFeatures = () => {
+    reads++;
+    return [{ properties: { id: "oak", name: "Oak" }, geometry: { coordinates: [-97, 30] } }];
+  };
+  map.emit("click", { point: 4 });
+  replies[0](18);
+  await Promise.resolve();
+  assert.equal(moves[0].zoom, 18);
+  map.emit("moveend");
+  assert.equal(reads, 0);
+  ready = true;
+  map.emit("idle");
+  assert.equal(reads, 1);
+});
