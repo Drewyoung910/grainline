@@ -1,13 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { createRequire } from "node:module";
+import * as analytics from "@vercel/analytics";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as paths from "../src/lib/analyticsPath.ts";
 
-// Use the SDK's CommonJS entry so the hook mock also reaches its React import.
-const { Analytics } = createRequire(import.meta.url)("@vercel/analytics/react");
 const flag = "NEXT_PUBLIC_SITE_ANALYTICS_ENABLED";
 const origin = "https://thegrainline.com";
 const url = origin + "/browse";
@@ -28,7 +26,7 @@ function fixture(t) {
   });
   const doc = {
     referrer: "",
-    head: { querySelector: () => null, appendChild: (el) => scripts.push(el) },
+    head: { querySelector: () => scripts[0] ?? null, appendChild: (el) => scripts.push(el) },
     createElement: (name) => ({ name, dataset: {} }),
   };
   globalThis.window = browser;
@@ -45,13 +43,14 @@ function fixture(t) {
   });
 
   let subscribe;
+  let effect;
   const modules = {
-    react: { ...React, useSyncExternalStore: (sub, snapshot) => {
+    react: { ...React, useEffect: fn => { effect = fn; }, useSyncExternalStore: (sub, snapshot) => {
       subscribe = sub;
       return snapshot();
     } },
     "@/lib/analyticsPath": paths,
-    "@vercel/analytics/react": { Analytics },
+    "@vercel/analytics": analytics,
     "next/navigation": {
       usePathname: () => browser.location.pathname,
       useSearchParams: () => browser.location.searchParams,
@@ -61,12 +60,20 @@ function fixture(t) {
   modules["@/lib/analyticsPreference"] = pref;
   const Site = loadWithStubs("src/components/SiteAnalytics.tsx", modules).default;
   const Control = loadWithStubs("src/components/AnalyticsPreference.tsx", modules).default;
-  const render = () => {
+  const prepare = () => {
+    effect = undefined;
     const node = Site();
-    return node && node.type(node.props);
+    if (node) node.type(node.props);
+    return effect;
+  };
+  // Exercise real injection and pageview dispatch against an inert document.
+  const render = () => {
+    const before = browser.vaq?.length ?? 0;
+    prepare()?.();
+    return browser.vaq?.slice(before).find(([kind]) => kind === "beforeSend")?.[1] ?? null;
   };
   const control = () => renderToStaticMarkup(React.createElement(Control));
-  return { values, browser, doc, pref, render, control, scripts, subscribe: (fn) => subscribe(fn) };
+  return { values, browser, doc, pref, render, prepare, control, scripts, subscribe: (fn) => subscribe(fn) };
 }
 
 test("no prompt when disabled or GPC, with withdrawal only for a previous grant", (t) => {
@@ -113,11 +120,7 @@ test("require positive consent and send only a clean, matching page view through
   assert.equal(pref.setAnalyticsChoice(true), true);
   assert.deepEqual([...values], [[key, "allow"]]);
   assert.match(control(), /On for this browser/);
-  const node = render();
-  assert.equal(node.type, Analytics);
-  // Run the package's actual script injector and route effects against an inert DOM.
-  t.mock.method(React, "useEffect", (effect) => effect());
-  node.type(node.props);
+  assert.ok(render());
   assert.equal(scripts.length, 1);
   assert.equal(scripts[0].src, "/_vercel/insights/script.js");
   assert.equal(scripts[0].dataset.disableAutoTrack, "1");
@@ -134,7 +137,7 @@ test("require positive consent and send only a clean, matching page view through
 test("a retained callback fails closed on navigation, signal change, loss of consent and private referrers", (t) => {
   const { render, browser, doc, pref, values, control } = fixture(t);
   pref.setAnalyticsChoice(true);
-  const send = render().props.beforeSend;
+  const send = render();
   const event = { type: "pageview", url };
   for (const path of ["/listing/a", "/admin", "/cart", "/messages/id", "/sign-in", "/browse?key=browse", "/browse#private"]) {
     browser.location = new URL(origin + path);
@@ -183,7 +186,7 @@ test("denied storage, failed grant and failed withdrawal never enable sending in
   assert.equal(pref.setAnalyticsChoice(true), false);
   assert.equal(render(), null);
   values.set(key, "allow");
-  const send = render().props.beforeSend;
+  const send = render();
   browser.localStorage.removeItem = denied;
   assert.equal(pref.setAnalyticsChoice(false), false);
   assert.equal(send({ type: "pageview", url }), null);
@@ -193,4 +196,46 @@ test("denied storage, failed grant and failed withdrawal never enable sending in
   Object.defineProperty(browser, "localStorage", { get: denied });
   assert.equal(pref.analyticsChoice(), "unavailable");
   assert.equal(render(), null);
+});
+
+test("recheck the actual browser at the last step before loading or queuing anything", (t) => {
+  const { prepare, browser, pref, scripts, doc } = fixture(t);
+  pref.setAnalyticsChoice(true);
+  for (const path of ["/cart", "/admin", "/listing/a", "/messages", "/account/settings", "/about",
+    "/dashboard/sales", "/browse?q=private", "/browse#token", "/sign-in/verify", "/unreviewed/fixture"]) {
+    browser.location = new URL(url);
+    const run = prepare();
+    browser.location = new URL(origin + path);
+    run();
+  }
+  browser.location = new URL(url);
+  const signalChanged = prepare();
+  browser.navigator.globalPrivacyControl = true;
+  signalChanged();
+  browser.navigator.globalPrivacyControl = false;
+  const referrerChanged = prepare();
+  doc.referrer = origin + "/messages/example";
+  referrerChanged();
+  doc.referrer = "";
+  const withdrawn = prepare();
+  pref.setAnalyticsChoice(false);
+  withdrawn();
+  assert.deepEqual(scripts, []);
+  assert.equal(browser.vaq, undefined);
+});
+
+test("returning from checkout reuses one script and queues only exact eligible pages", t => {
+  const { render, browser, pref, scripts } = fixture(t);
+  pref.setAnalyticsChoice(true);
+  const send = render();
+  browser.location = new URL(origin + "/cart");
+  assert.equal(render(), null);
+  assert.equal(send({ type: "pageview", url }), null);
+  assert.equal(send({ type: "vital", url }), null);
+  browser.location = new URL(origin + "/about");
+  render();
+  assert.equal(scripts.length, 1);
+  assert.deepEqual(browser.vaq.filter(([kind]) => kind === "pageview").map(([, data]) => data),
+    [{ path: "/browse", route: "/browse" }, { path: "/about", route: "/about" }]);
+  assert.equal(send({ type: "pageview", url }), null);
 });

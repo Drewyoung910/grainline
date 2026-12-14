@@ -33,8 +33,12 @@ business better than broad public claims.
 
 ### L0-1 — Accepted legal version does not identify the displayed text
 
-- This review branch keeps the December 2 Terms and updates the December 13 Privacy draft on
+- This review branch keeps the December 2 Terms and updates the December 14 Privacy draft on
   location, storage, activity counts, internal marketplace reporting and Guild decisions.
+  Optional permission here covers page counts only. Main at `545ce55c9` also
+  includes Speed Insights. Verify the deployed script set, past collection and
+  retention before replacing or publishing either disclosure. See the
+  [December 14 review](analytics-review-20261212.md#december-14--optional-measurement-and-843).
   Both already differed from the accepted package. Review the use of existing order and shop
   records for reporting separately from the optional public page-count pilot. The weekly
   shop summary is a disabled draft. Have counsel review the comparison of shop creation

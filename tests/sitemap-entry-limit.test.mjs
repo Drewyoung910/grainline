@@ -9,10 +9,12 @@ describe("sitemap entry limit guardrails", () => {
     const terms = readFileSync("src/app/terms/page.tsx", "utf8");
     const privacy = readFileSync("src/app/privacy/page.tsx", "utf8");
 
-    assert.match(terms, /Last Updated: December 2, 2026/);
-    assert.match(privacy, /Last Updated: December 12, 2026/);
-    assert.match(source, /const TERMS_ROUTE_LAST_MODIFIED = new Date\("2026-12-02T00:00:00\.000Z"\)/);
-    assert.match(source, /const PRIVACY_ROUTE_LAST_MODIFIED = new Date\("2026-12-02T00:00:00\.000Z"\)/);
+    for (const [name, page] of [["TERMS", terms], ["PRIVACY", privacy]]) {
+      const displayed = /Last Updated: ([A-Za-z]+ \d{1,2}, \d{4})/.exec(page)?.[1];
+      assert.ok(displayed, name + " must show its revision date");
+      const iso = new Date(displayed + " 00:00:00 UTC").toISOString();
+      assert.ok(source.includes(`const ${name}_ROUTE_LAST_MODIFIED = new Date("${iso}")`), name + " sitemap date");
+    }
     assert.match(source, /url: `\$\{BASE_URL\}\/terms`, lastModified: TERMS_ROUTE_LAST_MODIFIED/);
     assert.match(source, /url: `\$\{BASE_URL\}\/privacy`, lastModified: PRIVACY_ROUTE_LAST_MODIFIED/);
   });

@@ -472,7 +472,7 @@ input, textarea, select {
     outline: none;
   }
   :where(input, textarea, select):where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])) {
-    transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+    transition: border-color 220ms ease, box-shadow 220ms ease, background-color 160ms ease;
   }
   /* Containers focused by code (dialogs, menus, galleries, the notification
      panel) are not Tab stops, so the browser's blue default ring never
@@ -481,16 +481,17 @@ input, textarea, select {
     outline: none;
   }
 }
-/* The chosen field warms up: an oak edge and a soft honey glow, eased in, in
-   place of a dark keyline (Drew, 2026-12-13: "it's just a black outline").
-   It lives in the utilities layer because a base-layer rule always loses to
-   plain utilities such as border-neutral-200 and shadow-sm, which most fields
-   carry. Zero specificity outside :focus-visible, and later in the layer than
-   Tailwind's own utilities, so it beats those yet still loses to an explicit
-   focus-visible:border-* or focus-visible:shadow-none on a field. */
+/* The same soft oak focus treatment applies to fields and their frames.
+   Preserve a solid cue when the user asks for more contrast. */
 :root {
-  --field-focus-edge: #c39a68;
-  --field-focus-glow: 0 0 0 3px rgb(195 154 104 / 0.2), 0 6px 18px -12px rgb(120 84 44 / 0.5);
+  --field-focus-edge: rgb(195 154 104 / 0.45);
+  --field-focus-glow: 0 0 22px -4px rgb(195 154 104 / 0.6), 0 10px 24px -14px rgb(120 84 44 / 0.5);
+}
+@media (prefers-contrast: more) {
+  :root {
+    --field-focus-edge: #7a5527;
+    --field-focus-glow: 0 0 0 2px #7a5527;
+  }
 }
 @layer utilities {
   :where(input, textarea, select):where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])):focus-visible {
@@ -508,7 +509,18 @@ input, textarea, select {
    message box, page searches). The frame takes the same warm edge and glow;
    the field inside opts out with focus-visible:shadow-none. */
 @utility field-shell {
-  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+  transition: border-color 220ms ease, box-shadow 220ms ease, background-color 160ms ease;
+  @media (forced-colors: active) {
+    /* Only the field delegates focus to the frame. Keep the button cue
+       on the individual control in quantity steppers and editor toolbars. */
+    &:has(:is(input, textarea, [contenteditable="true"]):focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+      & :is(input, textarea, [contenteditable="true"]):focus-visible {
+        outline: none;
+      }
+    }
+  }
   &:focus-within {
     border-color: var(--field-focus-edge);
     box-shadow: var(--field-focus-glow);

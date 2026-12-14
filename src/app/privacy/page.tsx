@@ -35,7 +35,7 @@ export default function PrivacyPage() {
 
       {/* Header */}
       <div className="mb-10">
-        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 13, 2026" />
+        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 14, 2026" />
 
         <div className="mt-8 max-w-3xl rounded-lg border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed March 30, 2026. This document
@@ -487,9 +487,10 @@ export default function PrivacyPage() {
               including IP addresses in the course of providing hosting services. With your permission, we may use
               Vercel Web Analytics to count visitors and page views on selected public pages.
               This can include the page path, referring site, browser, device type and approximate
-              location inferred from network information. We exclude searches with query parameters,
-              individual listings, checkout, sign-in, account, messaging and staff pages from these
-              counts. See the <a className="underline" href="#analytics-choice">page count setting</a> below.{" "}
+              location inferred from network information. We exclude pages with query strings or
+              fragments, individual listings, checkout, sign-in, account, messaging, support and staff
+              pages. This permission covers page counts only. See the{" "}
+              <a className="underline" href="#analytics-choice">page count setting</a> below.{" "}
               <a href="https://vercel.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="underline">vercel.com/legal/privacy-policy</a>
             </li>
             <li>
