@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
+import * as orderItemSnapshot from "../../src/lib/orderItemSnapshot.ts";
 import * as listingVariants from "../../src/lib/listingVariants.ts";
 import * as stockMutationState from "../../src/lib/stockMutationState.ts";
 import * as cartPriceReview from "../../src/lib/cartPriceReviewState.ts";
@@ -186,10 +187,7 @@ export function checkoutRouteFixture(path, {
       },
     },
     "@/lib/stripeStatementDescriptor": { stripeStatementDescriptorSuffix: () => "MAKER" },
-    "@/lib/orderItemSnapshot": {
-      buyNowListingProductMetadata: () => ({}),
-      checkoutShippingPackageMetadata: () => ({}),
-    },
+    "@/lib/orderItemSnapshot": orderItemSnapshot,
     "@/lib/sanitize": { sanitizeText: (text) => text, truncateText: (text) => text },
     "@/lib/money": { DEFAULT_CURRENCY: "usd" },
     "@/lib/appBaseUrl": { APP_BASE_URL: "https://example.test" },

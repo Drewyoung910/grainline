@@ -5,7 +5,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { Prisma } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { z } from "zod";
+import * as responses from "../../src/lib/privateResponse.ts";
+import * as http from "../../src/lib/httpStatus.ts";
+import * as body from "../../src/lib/requestBody.ts";
+import * as shipping from "../../src/lib/shippingQuoteState.ts";
 import pg from "pg";
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
@@ -37,9 +43,7 @@ async function connect() {
   return { db, $queryRaw: async query => (await db.query(query.text, query.values)).rows };
 }
 
-async function race(first, second, labelFirst) {
-  const orderId = labelFirst ? "label-first" : "manual-first";
-  const input = { actorUserId: "maker", orderId };
+async function seedOrder(orderId) {
   await owner.query("BEGIN");
   await owner.query(`INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt",
     "stripeSessionId","stripeChargeId",currency,"chargedTotalCents","itemsSubtotalCents",
@@ -50,6 +54,69 @@ async function race(first, second, labelFirst) {
     (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
     VALUES ($1,$1,'piece','shop',1,10000,now())`, [orderId]);
   await owner.query("COMMIT");
+}
+
+async function checkPrice(other, orderId) {
+  await seedOrder(orderId);
+  await owner.query(`UPDATE public."Order" SET "buyerName"='Fixture', "shipToLine1"='1 Example',
+    "shipToCity"='Dallas',"shipToState"='TX',"shipToPostalCode"='75001',"shipToCountry"='US' WHERE id=$1`, [orderId]);
+  await owner.query(`UPDATE public."OrderItem" SET quantity=2,"priceCents"=5000,
+    "listingSnapshot"='{"shippingPackageComplete":true,"shippingWeightGrams":9000,"shippingLengthCm":70,"shippingWidthCm":50,"shippingHeightCm":30}'
+    WHERE "orderId"=$1`, [orderId]);
+  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: app.href }) });
+  try {
+    const db = { prisma };
+    let buys = 0;
+    const { POST } = loadWithStubs("src/app/api/orders/[id]/label/route.ts", {
+      zod: { z }, "@/lib/db": db, "@/lib/httpStatus": http, "@/lib/privateResponse": responses,
+      "@/lib/requestBody": body, "@/lib/shippingQuoteState": shipping,
+      "@/lib/orderLabelAuthority": loadWithStubs("src/lib/orderLabelAuthority.ts", { ...imports, "@/lib/db": db }),
+      "@clerk/nextjs/server": { auth: () => ({ userId: "maker" }) },
+      "@/lib/ensureUser": { ensureUserByClerkId: () => ({ id: "maker" }), isAccountAccessError: () => false },
+      "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+      "@/lib/serverErrorLogger": { logServerError: error => { throw error; } },
+      "@/lib/shippo": {
+        shippoRequest: () => { buys++; throw new Error("No purchases in this proof"); },
+        normalizeShippoRateCurrency: value => value.toLowerCase(),
+        shippoRatesMultiPiece: ({ parcels }) => {
+          assert.deepEqual(parcels, [{ weight: { value: 18000, unit: "g" }, length: "70", width: "50", height: "30" }]);
+          return { shipmentId: "first", rates: [
+            { objectId: "same", amount: 6100, currency: "USD", provider: "UPS", servicelevel_name: "Ground" },
+          ] };
+        },
+      },
+    });
+    const post = data => POST(new Request("https://example.test/label", {
+      method: "POST", body: JSON.stringify(data),
+    }), { params: Promise.resolve({ id: orderId }) });
+    const response = await post({});
+    assert.equal(response.status, 202, await response.clone().text());
+    const quote = await response.json();
+    assert.equal(quote.parcel.weightGrams, 18000);
+    assert.equal(quote.parcel.source, "CHECKOUT_SNAPSHOT");
+    const input = { actorUserId: "maker", orderId };
+    const changed = await labels.replaceSellerLabelQuote({ ...input, shipmentId: "other", rates: [
+      { ...quote.rates[0], amountCents: 27000 },
+    ] }, other);
+    assert.equal(changed.outcome, "changed");
+    const stale = await post({ rateObjectId: "same", expectedAmountCents: quote.rates[0].amountCents });
+    assert.equal(stale.status, 409, await stale.text());
+    assert.equal(buys, 0);
+    const row = (await owner.query(`SELECT "labelClaimStatus","labelClaimGeneration","shippoRateObjectId",
+      "shippingAmountCents" FROM public."Order" WHERE id=$1`, [orderId])).rows[0];
+    assert.deepEqual(row, { labelClaimStatus: null, labelClaimGeneration: "0",
+      shippoRateObjectId: "rate-old", shippingAmountCents: 900 });
+    assert.equal((await post({})).status, 202);
+    console.log("PG17 price rollback and immediate re-quote passed", orderId);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+async function race(first, second, labelFirst) {
+  const orderId = labelFirst ? "label-first" : "manual-first";
+  const input = { actorUserId: "maker", orderId };
+  await seedOrder(orderId);
   const quote = await labels.replaceSellerLabelQuote({ ...input, shipmentId: orderId, rates: [
     { objectId: "rate-1", amountCents: 725, currency: "usd", carrier: "UPS", service: "Ground", label: "UPS Ground" },
   ] }, first);
@@ -98,7 +165,6 @@ try {
   assert.equal(info.db, "grainline_ci");
   assert.equal(info.marker, "label_claims");
   assert.equal(info.populated, false);
-  await owner.query(readFileSync("docs/rls-drafts/order-manual-tracking-label-claims.sql", "utf8"));
   await owner.query(`ALTER ROLE grainline_app_runtime LOGIN PASSWORD '${app.password}';
     INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
       SELECT k,k,k||'@example.test','Fixture','USER',false,now(),now() FROM (VALUES ('buyer'),('maker')) s(k);
@@ -111,6 +177,12 @@ try {
       VALUES ('piece','shop','Test','Fixture',10000,'usd','ACTIVE','IN_STOCK',1,false,now(),now())`);
   const a = await connect();
   const b = await connect();
+  await owner.query(`UPDATE public."SellerProfilePrivate" SET "shipFromLine1"='1 Origin',
+    "shipFromCity"='Austin',"shipFromState"='TX',"shipFromPostal"='78701',
+    "shipFromCountry"='US',"shipFromPhone"='+15125550123' WHERE "sellerProfileId"='shop'`);
+  await checkPrice(b, "price-current");
+  await owner.query(readFileSync("docs/rls-drafts/order-manual-tracking-label-claims.sql", "utf8"));
+  await checkPrice(b, "price-draft");
   await race(a, b, true);
   await race(b, a, false);
   console.log("PG17 label claims passed with both lock orders and separate runtime sessions");

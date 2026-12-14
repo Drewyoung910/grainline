@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
+import { storedPackageDimensionCmToIn, storedPackageWeightGramsToLb } from "@/lib/listingPackageInput";
 import LocalDate from "@/components/LocalDate";
 
 type Rate = {
@@ -10,6 +11,17 @@ type Rate = {
   carrier?: string;
   service?: string;
   estDays?: number | null;
+};
+
+type LabelQuote = {
+  rates: Rate[];
+  parcel?: {
+    source: "CHECKOUT_SNAPSHOT" | "LEGACY_LIVE";
+    weightGrams: number;
+    lengthCm: number;
+    widthCm: number;
+    heightCm: number;
+  };
 };
 
 export type LabelSectionProps = {
@@ -43,7 +55,7 @@ export default function LabelSection({
 }: LabelSectionProps) {
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [rates, setRates] = React.useState<Rate[] | null>(null);
+  const [quote, setQuote] = React.useState<LabelQuote | null>(null);
   const [selectedRate, setSelectedRate] = React.useState<Rate | null>(null);
   const [confirming, setConfirming] = React.useState(false);
 
@@ -98,12 +110,11 @@ export default function LabelSection({
   // Don't offer purchase if order is already in a terminal fulfillment state
   if (TERMINAL_STATUSES.includes(fulfillmentStatus)) return null;
 
-  async function purchaseLabel(rateObjectId?: string) {
+  async function purchaseLabel(rate?: Rate) {
     setError(null);
     setLoading(true);
     try {
-      const body: Record<string, unknown> = {};
-      if (rateObjectId) body.rateObjectId = rateObjectId;
+      const body = rate ? { rateObjectId: rate.objectId, expectedAmountCents: rate.amountCents } : {};
       const res = await fetch(`/api/orders/${orderId}/label`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -112,7 +123,7 @@ export default function LabelSection({
       const data = await res.json();
       if (res.status === 202 && data.requiresRateSelection) {
         setSelectedRate(null);
-        setRates(data.rates as Rate[]);
+        setQuote({ rates: data.rates, parcel: data.parcel });
         setLoading(false);
         return;
       }
@@ -122,7 +133,7 @@ export default function LabelSection({
     } catch (e) {
       // A rejected or uncertain attempt must go through preflight again.
       setSelectedRate(null);
-      setRates(null);
+      setQuote(null);
       setError((e as Error).message);
       setLoading(false);
     }
@@ -131,12 +142,13 @@ export default function LabelSection({
   async function confirmRate() {
     if (!selectedRate) return;
     setConfirming(true);
-    await purchaseLabel(selectedRate.objectId);
+    await purchaseLabel(selectedRate);
     setConfirming(false);
   }
 
   // --- Rate picker (after re-quote) ---
-  if (rates) {
+  if (quote) {
+    const { rates, parcel } = quote;
     return (
       <div className="space-y-3">
         <div className="text-sm font-medium text-neutral-800">Select a shipping rate</div>
@@ -144,9 +156,23 @@ export default function LabelSection({
           <p className="text-sm [overflow-wrap:anywhere]">Checkout option · {shippingTitle}</p>
         )}
         <p className="text-xs text-neutral-500">
-          The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping. Check the service and label cost before purchase.
-          If the service is missing, you can buy a label elsewhere and enter tracking manually.
+          The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping. If the service is missing, you can buy postage elsewhere and enter tracking manually.
         </p>
+        {parcel && (
+          <div className="space-y-1 rounded-md bg-[#EFEAE0] px-3 py-2 text-sm text-neutral-800">
+            <p className="font-medium">
+              One box · {storedPackageWeightGramsToLb(parcel.weightGrams)} lb · {[
+                parcel.lengthCm, parcel.widthCm, parcel.heightCm,
+              ].map(storedPackageDimensionCmToIn).join(" × ")} in
+            </p>
+            <p className="text-xs text-neutral-600">
+              {parcel.source === "LEGACY_LIVE"
+                ? "This estimate uses current package settings because the original measurements are incomplete."
+                : "This estimate uses the package settings saved at checkout."}{" "}
+              Check your packed box before buying. If it differs or you need multiple boxes, buy postage separately. This order accepts one tracking number.
+            </p>
+          </div>
+        )}
         <ul className="divide-y rounded border bg-white">
           {rates.map((r) => (
             <li key={r.objectId}>
@@ -176,16 +202,23 @@ export default function LabelSection({
             </li>
           ))}
         </ul>
-        <div className="flex items-center gap-3">
+        {selectedRate && selectedRate.amountCents > shippingAmountCents && (
+          <p role="status" className="text-sm text-neutral-700">
+            This label costs {fmtMoney(selectedRate.amountCents - shippingAmountCents, currency)} more than the buyer paid for shipping.
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={confirmRate}
             disabled={!selectedRate || confirming}
             className="rounded-full bg-[#2C1F1A] px-4 py-2 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-50"
           >
-            {confirming ? "Purchasing…" : "Purchase label"}
+            {confirming ? "Purchasing…" : selectedRate
+              ? `Purchase label for ${fmtMoney(selectedRate.amountCents, currency)}`
+              : "Purchase label"}
           </button>
           <button
-            onClick={() => { setRates(null); setSelectedRate(null); setError(null); }}
+            onClick={() => { setQuote(null); setSelectedRate(null); setError(null); }}
             disabled={confirming}
             className="text-sm text-neutral-500 hover:text-neutral-800"
           >

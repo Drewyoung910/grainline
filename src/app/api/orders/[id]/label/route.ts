@@ -2,6 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
+import { prisma } from "@/lib/db";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import {
   labelClawbackErrorMessage,
@@ -52,7 +53,10 @@ import { stripe } from "@/lib/stripe";
 
 const LabelSchema = z.object({
   rateObjectId: z.string().min(1).max(255).optional().nullable(),
+  expectedAmountCents: z.number().int().min(0).max(MAX_PROVIDER_SHIPPING_CENTS).optional(),
 });
+
+class LabelPriceChanged extends Error {}
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -238,15 +242,38 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       });
       if (stored.outcome === "unauthorized") return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
       if (stored.outcome === "conflict") return conflictResponse(stored.reason);
-      return privateJson({ requiresRateSelection: true, rates: fixedRates }, { status: 202 });
+      return privateJson({
+        requiresRateSelection: true,
+        rates: fixedRates,
+        parcel: {
+          source: preflight.packageSource,
+          weightGrams: preflight.packageWeightGrams,
+          lengthCm: preflight.packageLengthCm,
+          widthCm: preflight.packageWidthCm,
+          heightCm: preflight.packageHeightCm,
+        },
+      }, { status: 202 });
     }
 
+    const { expectedAmountCents } = payload;
+    if (expectedAmountCents === undefined) {
+      return privateJson({ error: "Reload this page to review the current label price before purchasing." }, { status: HTTP_STATUS.CONFLICT });
+    }
     const purchaseLimit = await safeRateLimit(labelPurchaseRatelimit, actor.id);
     if (!purchaseLimit.success) {
       return privateResponse(rateLimitResponse(purchaseLimit.reset, "Too many label purchase attempts."));
     }
-    const claim = await claimSellerLabelPurchase({
-      actorUserId: actor.id, orderId, rateObjectId: selectedRateId,
+    // A second tab can replace the quote. Check the locked price before
+    // committing PROVIDER_PENDING. Shippo must stay outside this transaction.
+    const claim = await prisma.$transaction(async tx => {
+      const result = await claimSellerLabelPurchase({
+        actorUserId: actor.id, orderId, rateObjectId: selectedRateId,
+      }, tx);
+      if (result.outcome === "claimed" && (result.amountCents !== expectedAmountCents ||
+        result.currency !== preflight.currency)) {
+        throw new LabelPriceChanged();
+      }
+      return result;
     });
     if (claim.outcome === "unauthorized") return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
     if (claim.outcome === "conflict") return conflictResponse(claim.reason);
@@ -388,6 +415,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return privateJson({ error: "Shippo returned a label that could not be verified. Support must reconcile it." }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
   } catch (error) {
+    if (error instanceof LabelPriceChanged) {
+      return privateJson({ error: "The label price changed. Get fresh rates and choose again." }, { status: HTTP_STATUS.CONFLICT });
+    }
     logServerError(error, { source: "label_purchase_route" });
     return privateJson({ error: "Server error" }, { status: HTTP_STATUS.INTERNAL_SERVER_ERROR });
   }

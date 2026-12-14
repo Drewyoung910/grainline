@@ -5,6 +5,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as deliveryEstimate from "../src/lib/deliveryEstimate.ts";
+import * as packageInput from "../src/lib/listingPackageInput.ts";
 import * as money from "../src/lib/money.ts";
 import * as totals from "../src/lib/orderTotals.ts";
 import * as payment from "../src/lib/orderPaymentPresentation.ts";
@@ -242,7 +243,7 @@ test("rejected label purchase shows the error and requires a fresh selection bef
   const state = [];
   let cursor = 0;
   const Label = loadWithStubs(source("src/components/LabelSection.tsx"), {
-    "@/lib/money": money,
+    "@/lib/money": money, "@/lib/listingPackageInput": packageInput,
     react: { ...React, useState(initial) {
       const index = cursor++;
       if (index === state.length) state.push(initial);
@@ -255,9 +256,11 @@ test("rejected label purchase shows the error and requires a fresh selection bef
     const payload = JSON.parse(body);
     sent.push(payload);
     if (payload.rateObjectId) return Response.json({ error: "Carrier declined" }, { status: 409 });
+    const retry = sent.length > 1;
     return Response.json({ requiresRateSelection: true, rates: [
-      { objectId: "rate-1", label: "UPS Ground", amountCents: 725 },
-    ] }, { status: 202 });
+      { objectId: "rate-1", label: "UPS Ground", amountCents: retry ? 27000 : 725 },
+    ], parcel: { source: retry ? "LEGACY_LIVE" : "CHECKOUT_SNAPSHOT", weightGrams: 907,
+      lengthCm: 25.4, widthCm: 20.32, heightCm: 12.7 } }, { status: 202 });
   });
   function render() {
     cursor = 0;
@@ -273,15 +276,25 @@ test("rejected label purchase shows the error and requires a fresh selection bef
   assert.match(picker.html, /UPS Ground/);
   assert.match(picker.html, /\$7\.25/);
   assert.equal(picker.button.props.disabled, true);
+  assert.match(picker.html, /One box · 2 lb · 10 × 8 × 5 in/);
+  assert.match(picker.html, /saved at checkout/);
+  assert.match(picker.html, /multiple boxes/);
   picker.radio.props.onChange();
-  await render().button.props.onClick();
+  const selected = render();
+  assert.match(selected.html, /Purchase label for \$7\.25/);
+  assert.doesNotMatch(selected.html, /more than the buyer paid/);
+  await selected.button.props.onClick();
   const retry = render();
   assert.match(retry.html, /Carrier declined/);
   assert.equal(retry.radio, undefined);
   await retry.button.props.onClick();
-  assert.deepEqual(sent, [{}, { rateObjectId: "rate-1" }, {}]);
+  assert.deepEqual(sent, [{}, { rateObjectId: "rate-1", expectedAmountCents: 725 }, {}]);
   assert.equal(render().button.props.disabled, true);
   assert.equal(render().radio.props.checked, false);
+  assert.match(render().html, /current package settings/);
+  render().radio.props.onChange();
+  assert.match(render().html, /Purchase label for \$270\.00/);
+  assert.match(render().html, /\$261\.00 more than the buyer paid/);
 });
 
 test("label purchase separates the buyer charge from the maker cost even on free shipping", () => {

@@ -41,6 +41,7 @@ async function quote(items, request = {}) {
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
     "@/lib/cartOwnerAccess": { ownerCartForShippingQuote: cart, ownerCartForShippingQuoteById: cart },
+    "@/lib/sellerTransactionAccess": { sellerListingTransactionSource: async () => items[0].listing },
     "@/lib/checkoutBlockState": { checkoutPairIsBlocked: async () => false },
     "@/lib/sellerShippingPrivateAccess": { sellerShippingQuoteState: async () => {
       calls.push("private");
@@ -91,6 +92,45 @@ test("same item, one or two units: the signed service price is charged once for 
     assert.equal(charge.fixed_amount.amount, amount);
     assert.equal(charge.display_name, units === 1 ? "UPS Ground" : "UPS Air");
     assert.equal(f.state.lines.reduce((n, item) => n + item.quantity, 0), units);
+    // Order items retain one unit's measurements. Label quoting applies
+    // quantity exactly once, even across two variants of the same piece.
+    const packages = f.state.lines.map(item => ({
+      ...modules["@/lib/orderItemSnapshot"].readCheckoutShippingPackageMetadata(item.price_data.product_data.metadata),
+      quantity: item.quantity,
+    }));
+    const [parcel] = result.calls[1];
+    assert.ok(packages.every(item => item.shippingPackageComplete));
+    assert.equal(packages.reduce((weight, item) => weight + item.shippingWeightGrams * item.quantity, 0), parcel.weight);
+    assert.equal(Math.max(...packages.map(item => item.shippingLengthCm)), parcel.length);
+    assert.equal(Math.max(...packages.map(item => item.shippingWidthCm)), parcel.width);
+    assert.equal(Math.max(...packages.map(item => item.shippingHeightCm)), parcel.height);
+  }
+});
+
+test("Buy Now and cart retain identical unit measurements and shipping cost for the same two options", async () => {
+  for (const option of ["oak", "maple"]) {
+    const item = line(option, 2);
+    const request = { listingId: item.listingId, quantity: 2, selectedVariantOptionIds: [option] };
+    const single = await quote([item], { mode: "single", ...request });
+    const cart = await quote([item]);
+    assert.equal(single.status, 200, single.error);
+    assert.deepEqual(single.calls, cart.calls);
+    const [rate] = single.rates;
+    const f = checkoutRouteFixture("src/app/api/cart/checkout/single/route.ts", {
+      listingOverrides: item.listing, shippingToken,
+    });
+    const response = await f.post({ ...request, selectedRate: { ...rate, displayName: rate.label },
+      reviewedAmounts: { itemsCents: 10000, wrapCents: 0 } });
+    assert.equal(response.status, 200, JSON.stringify(await response.json()));
+    assert.equal(f.state.shippingOptions[0].shipping_rate_data.fixed_amount.amount, cart.rates[0].amountCents);
+    const [product] = f.state.lines;
+    assert.equal(product.quantity, 2);
+    const metadata = product.price_data.product_data.metadata;
+    assert.equal(metadata.variantKey, option);
+    assert.deepEqual(modules["@/lib/orderItemSnapshot"].readCheckoutShippingPackageMetadata(metadata), {
+      shippingWeightGrams: 9000, shippingLengthCm: 70, shippingWidthCm: 50, shippingHeightCm: 30,
+      shippingPackageComplete: true,
+    });
   }
 });
 

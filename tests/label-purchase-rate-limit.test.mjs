@@ -25,6 +25,19 @@ function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, 
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     zod: require("zod"),
+    "@/lib/db": { prisma: { $transaction: async run => {
+      const before = state.claims;
+      try {
+        state.inTransaction = true;
+        return await run({ fixtureTx: true });
+      } catch (error) {
+        state.claims = before;
+        state.rolledBack = true;
+        throw error;
+      } finally {
+        state.inTransaction = false;
+      }
+    } } },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "maker" }), isAccountAccessError: () => false },
     "@/lib/httpStatus": { HTTP_STATUS },
@@ -53,6 +66,7 @@ function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, 
         ? { outcome: "conflict", reason: "active_case" }
         : {
         outcome: "ready", currency: "usd", storedRateUsable,
+        packageSource: "CHECKOUT_SNAPSHOT",
         packageWeightGrams: 500, packageLengthCm: 10, packageWidthCm: 10, packageHeightCm: 10,
         shipFrom: { ...address, phone: "5125550100" }, shipTo: address,
       }),
@@ -60,7 +74,8 @@ function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, 
         state.stored = JSON.parse(JSON.stringify(quote.rates));
         return { outcome: "changed" };
       },
-      claimSellerLabelPurchase: async () => {
+      claimSellerLabelPurchase: async (_input, tx) => {
+        state.usedTx = tx?.fixtureTx === true;
         state.claims += 1;
         if (transaction !== undefined) return {
           outcome: "claimed", orderId: "order", claimId: "claim", claimGeneration: 1,
@@ -83,12 +98,14 @@ function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, 
       classifyShippoTransactionStatus,
       shippoRequest: async (path, options) => {
         (state.calls ??= []).push(path);
+        if (state.inTransaction) state.providerInsideTransaction = true;
         if (path === "/rates/rate") return evidence;
         assert.equal(path, "/transactions/");
         assert.equal(JSON.parse(options.body).metadata, "claim");
         return transaction;
       },
-      shippoRatesMultiPiece: async () => {
+      shippoRatesMultiPiece: async ({ parcels }) => {
+        state.parcels = JSON.parse(JSON.stringify(parcels));
         state.quotes += 1;
         return {
           shipmentId: "shipment",
@@ -122,6 +139,15 @@ test("getting label rates does not use up the label purchase limit", async () =>
   const response = await subject.post({});
   assert.equal(response.status, 202);
   assert.equal(subject.state.quotes, 1);
+  const result = await response.json();
+  assert.deepEqual(result.parcel, {
+    source: "CHECKOUT_SNAPSHOT", weightGrams: 500, lengthCm: 10, widthCm: 10, heightCm: 10,
+  });
+  assert.deepEqual(subject.state.parcels, [{
+    weight: { value: result.parcel.weightGrams, unit: "g" },
+    length: String(result.parcel.lengthCm), width: String(result.parcel.widthCm), height: String(result.parcel.heightCm),
+  }]);
+  assert.doesNotMatch(JSON.stringify(result), /1 Main|5125550100|78701|shipFrom|shipTo/);
   assert.deepEqual(subject.spent, ["request"]);
 });
 
@@ -159,24 +185,24 @@ test("the four cheapest distinct label services are shown and stored, with faste
 
 test("buying a chosen rate spends one purchase token", async () => {
   const subject = fixture();
-  await subject.post({ rateObjectId: "rate" });
+  await subject.post({ rateObjectId: "rate", expectedAmountCents: 900 });
   assert.equal(subject.state.claims, 1);
   assert.deepEqual(subject.spent, ["request", "purchase"]);
 });
 
 test("a request the first check refuses is still rate limited", async () => {
   const subject = fixture({ preflight: "conflict" });
-  const response = await subject.post({ rateObjectId: "rate" });
+  const response = await subject.post({ rateObjectId: "rate", expectedAmountCents: 900 });
   assert.equal(response.status, 409);
   assert.deepEqual(subject.spent, ["request"]);
   const limited = fixture({ blocked: ["request"] });
-  assert.equal((await limited.post({ rateObjectId: "rate" })).status, 429);
+  assert.equal((await limited.post({ rateObjectId: "rate", expectedAmountCents: 900 })).status, 429);
   assert.equal(limited.state.preflights, 0);
 });
 
 test("a maker over the purchase limit cannot start a purchase", async () => {
   const subject = fixture({ blocked: ["purchase"] });
-  const response = await subject.post({ rateObjectId: "rate" });
+  const response = await subject.post({ rateObjectId: "rate", expectedAmountCents: 900 });
   assert.equal(response.status, 429);
   assert.equal(subject.state.claims, 0);
 });
@@ -194,6 +220,39 @@ const success = {
   rate: fullRate, label_url: "https://labels.example/label.pdf",
 };
 
+test("a refreshed price under the same rate ID cannot charge the maker or leave a pending claim", async () => {
+  for (const expectedAmountCents of [725, 0, 1000]) {
+    const subject = fixture({ transaction: success });
+    const response = await subject.post({ rateObjectId: "rate", expectedAmountCents });
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /price changed/i);
+    assert.equal(subject.state.usedTx, true);
+    assert.equal(subject.state.rolledBack, true);
+    assert.equal(subject.state.claims, 0);
+    assert.equal(subject.state.calls, undefined);
+  }
+});
+
+test("invalid price acknowledgements fail before claim or purchase", async () => {
+  for (const expectedAmountCents of [-1, 900.5, null, "900", 500001]) {
+    const subject = fixture({ transaction: success });
+    const response = await subject.post({ rateObjectId: "rate", expectedAmountCents });
+    assert.equal(response.status, 400);
+    assert.equal(subject.state.claims, 0);
+    assert.equal(subject.state.calls, undefined);
+  }
+});
+
+test("an older label picker must refresh before it can purchase without a reviewed amount", async () => {
+  const subject = fixture({ transaction: success });
+  const response = await subject.post({ rateObjectId: "rate" });
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /reload/i);
+  assert.deepEqual(subject.spent, ["request"]);
+  assert.equal(subject.state.claims, 0);
+  assert.equal(subject.state.calls, undefined);
+});
+
 test("purchase holds contradictory transactions for reconciliation without recording a label", async () => {
   for (const transaction of [
     { ...success, rate: { ...fullRate, object_id: "different" } },
@@ -206,7 +265,7 @@ test("purchase holds contradictory transactions for reconciliation without recor
     { ...success, metadata: "other-claim" }, null,
   ]) {
     const subject = fixture({ transaction, evidence: fullRate });
-    const response = await subject.post({ rateObjectId: "rate" });
+    const response = await subject.post({ rateObjectId: "rate", expectedAmountCents: 900 });
     assert.equal(response.status, 502, JSON.stringify(transaction));
     assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["AMBIGUOUS"]);
     assert.deepEqual(subject.state.calls, ["/transactions/"]);
@@ -217,11 +276,13 @@ test("purchase accepts a matching rate and verifies missing fields through the f
   const unicode = { ...fullRate, provider: "🪵".repeat(100) };
   for (const rate of [fullRate, unicode, "rate", { object_id: "rate", amount: "9.00", currency: "USD" }]) {
     const subject = fixture({ transaction: { ...success, rate }, evidence: fullRate });
-    const response = await subject.post({ rateObjectId: "rate" });
+    const response = await subject.post({ rateObjectId: "rate", expectedAmountCents: 900 });
     assert.equal(response.status, 200, JSON.stringify(rate));
     assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["SUCCESS"]);
     assert.equal(subject.state.recorded[0].amountCents, 900);
     assert.equal(subject.state.calls.length, rate.provider ? 1 : 2);
+    assert.equal(subject.state.usedTx, true);
+    assert.equal(subject.state.providerInsideTransaction, undefined);
   }
 });
 
@@ -229,12 +290,12 @@ test("purchase rejects contradictory fetched rates and scrubs provider errors be
   for (const evidence of [{ ...fullRate, test: false }, { ...fullRate, provider: "USPS" }]) {
     const rate = { object_id: "rate", provider: "UPS" };
     const subject = fixture({ transaction: { ...success, rate }, evidence });
-    assert.equal((await subject.post({ rateObjectId: "rate" })).status, 502);
+    assert.equal((await subject.post({ rateObjectId: "rate", expectedAmountCents: 900 })).status, 502);
     assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["AMBIGUOUS"]);
   }
   const messages = [null, { text: "Contact buyer@example.test" }];
   const subject = fixture({ transaction: { ...success, status: "ERROR", messages } });
-  const response = await subject.post({ rateObjectId: "rate" });
+  const response = await subject.post({ rateObjectId: "rate", expectedAmountCents: 900 });
   assert.equal(response.status, 502);
   assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["REJECTED"]);
   assert.doesNotMatch(JSON.stringify(subject.state.recorded) + await response.text(), /buyer@example/);

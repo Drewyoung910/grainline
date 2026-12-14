@@ -20,6 +20,7 @@ import {
   assertGitState,
   assertLabelPurchase,
   assertLabelRequote,
+  labelPurchaseBody,
   assertPrivateLabelRedirect,
   assertReceiptRedirect,
   assertReleaseBinding,
@@ -514,6 +515,22 @@ test("route-result contracts bind the exact noncharging buyer quote and retry", 
     expectedSessionId: sessionId,
     status: 200,
   }));
+});
+
+test("label smoke carries the fresh price and stops before re-quoting an uncertain prior purchase", async () => {
+  let requests = 0;
+  const quote = async () => {
+    requests++;
+    return { status: 202, body: { requiresRateSelection: true,
+      rates: [{ objectId: "priced-rate", amountCents: 6100, currency: "usd" }],
+    } };
+  };
+  const fresh = { labelClaimStatus: null, shippoTransactionId: null, shippoRateObjectId: null };
+  assert.deepEqual(await labelPurchaseBody(fresh, quote), { rateObjectId: "priced-rate", expectedAmountCents: 6100 });
+  for (const key of Object.keys(fresh)) {
+    await assert.rejects(labelPurchaseBody({ ...fresh, [key]: "present" }, quote), /needs reconciliation/);
+  }
+  assert.equal(requests, 1);
 });
 
 test("seller label contracts reject synthetic rates and require private fresh download proof", () => {

@@ -1623,6 +1623,14 @@ export function assertLabelRequote({ body, status }) {
   return Object.freeze({ ...body.rates[0] });
 }
 
+export async function labelPurchaseBody(order, requestQuote) {
+  if (order.labelClaimStatus || order.shippoTransactionId || order.shippoRateObjectId) {
+    throw new Error("seller label restart needs reconciliation before another purchase");
+  }
+  const rate = assertLabelRequote(await requestQuote());
+  return { rateObjectId: rate.objectId, expectedAmountCents: rate.amountCents };
+}
+
 export function assertLabelPurchase({ body, expectedOrderId, status }) {
   if (
     status !== 200
@@ -1900,28 +1908,20 @@ async function assertRouteSideEffects(owner, {
 async function runSellerLabelPhase({ owner, state, token, routeRequest }) {
   const ids = state.fixtureIds;
   const current = await owner.query(`
-    SELECT "labelStatus"::text, "fulfillmentStatus"::text, "shippoTransactionId",
-           "shippoRateObjectId"
+    SELECT "labelStatus"::text, "labelClaimStatus", "shippoTransactionId", "shippoRateObjectId"
       FROM public."Order" WHERE id = $1
   `, [ids.labelOrderId]);
   if (current.rowCount !== 1) throw new Error("seller label Order fixture is missing");
-  if (current.rows[0].labelStatus !== "PURCHASED") {
-    let rateObjectId = current.rows[0].shippoRateObjectId;
-    if (!rateObjectId) {
-      const quote = await routeRequest(`/api/orders/${ids.labelOrderId}/label`, token, {
-        body: {},
-        method: "POST",
-      });
-      rateObjectId = assertLabelRequote(quote).objectId;
-    }
-    if (
-      typeof rateObjectId !== "string"
-      || rateObjectId === "pickup"
-      || rateObjectId === "fallback"
-      || rateObjectId.startsWith("quote-only:")
-    ) throw new Error("seller label restart rate identity drifted");
+  const order = current.rows[0];
+  if (order.labelStatus !== "PURCHASED") {
+    // A prior attempt may have reserved a rate. Never start another purchase
+    // from a stored ID without the price or while the outcome is uncertain.
+    const body = await labelPurchaseBody(order, () => routeRequest(`/api/orders/${ids.labelOrderId}/label`, token, {
+      body: {},
+      method: "POST",
+    }));
     const purchased = await routeRequest(`/api/orders/${ids.labelOrderId}/label`, token, {
-      body: { rateObjectId },
+      body,
       method: "POST",
     });
     assertLabelPurchase({ ...purchased, expectedOrderId: ids.labelOrderId });
