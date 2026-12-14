@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { PGlite } from "@electric-sql/pglite";
 import {
   listingAvailabilityAfterShipsChange,
@@ -187,6 +188,50 @@ test("featured-listing correction executes pruning, removal, and eligibility ato
     assert.deepEqual((await database.query(`
       SELECT "featuredListingIds" AS ids FROM public."SellerProfile" WHERE id = 'seller'
     `)).rows, [{ ids: ["eligible-a", "eligible-b"] }]);
+
+    // Exercise the real form reader, saver, SQL adapter and migration together.
+    // One successful toggle prunes every unavailable ID, even on a removal.
+    const { readSellerProfileDrafts, saveSellerProfileDrafts } = loadWithStubs("src/lib/sellerProfileDrafts.ts", {
+      "@/lib/sellerProfileLimits": loadWithStubs("src/lib/sellerProfileLimits.ts"),
+      "@/lib/sellerOwnerPrivateAccess": loadWithStubs("src/lib/sellerOwnerPrivateAccess.ts"),
+    });
+    const visible = ["eligible-a", "eligible-b", "c", "d"];
+    const hidden = ["hidden", "sold"];
+    const stored = [...visible, ...hidden];
+    const eligible = [...visible, "e", "f"];
+    await database.exec(`
+      INSERT INTO public."Listing" (id, "sellerId", status)
+        SELECT id, 'seller', 'ACTIVE' FROM unnest(ARRAY['c','d','e','f']) AS id;
+    `);
+    for (const [before, chosen, expected] of [
+      [visible, eligible, ["e", "f"]],
+      [stored, visible, ["hidden"]],
+      [stored, ["eligible-a", "c", "d", "e"], ["eligible-b", "e"]],
+    ]) {
+      await database.query('UPDATE public."SellerProfile" SET "featuredListingIds" = $1 WHERE id = $2', [stored, "seller"]);
+      const data = new FormData();
+      data.set("featuredListingIdsBefore", JSON.stringify(before));
+      data.set("featuredHiddenIdsBefore", JSON.stringify(stored.filter(id => !before.includes(id))));
+      for (const id of chosen) data.append("featuredListingIds", id);
+      const read = readSellerProfileDrafts(data);
+      assert.equal(read.ok, true);
+      const calls = [];
+      await database.transaction(async tx => {
+        await saveSellerProfileDrafts({
+          async $queryRaw(parts, ...args) {
+            calls.push(args[1]);
+            const sql = parts.reduce((text, part, index) => text + "$" + index + part);
+            return (await tx.query(sql, args)).rows;
+          },
+        }, {
+          sellerProfileId: "seller", drafts: read.drafts,
+          saved: { faqs: [], featuredListingIds: stored, eligibleListingIds: eligible },
+        });
+      });
+      assert.deepEqual((await database.query('SELECT "featuredListingIds" AS ids FROM public."SellerProfile"')).rows,
+        [{ ids: chosen }]);
+      assert.deepEqual(calls, expected);
+    }
   } finally {
     await database.close();
   }

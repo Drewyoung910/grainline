@@ -254,7 +254,7 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
       if (!saved) {
         throw new SellerProfileDraftRefusal("Your FAQs and featured listings couldn't be loaded. Reload the page and try again.");
       }
-      const eligibleListingIds = drafts.listingsToFeature.length
+      const eligibleListingIds = drafts.listingsToFeature.length || drafts.listingsToUnfeature.length
         ? (await sellerListingCardsInContext(tx, [
           ...new Set([...(saved.featuredListingIds ?? []), ...drafts.listingsToFeature]),
         ])).filter((card) => card.sellerProfileId === seller.id).map((card) => card.listingId)
@@ -387,15 +387,15 @@ export default async function ProfilePage({
   if (!fullSeller) redirect("/dashboard");
 
   const sp = await searchParams;
-  const publicListingCardPages = await Promise.all(
-    Array.from(
-      { length: Math.ceil(activeListings.length / 100) },
-      (_, index) => activeListings.slice(index * 100, (index + 1) * 100).map((listing) => listing.id),
-    ).map((listingIds) => sellerPublicListingCards(me.id, listingIds)),
-  );
-  const eligibleListingIds = new Set(
-    publicListingCardPages.flat().map((listing) => listing.listingId),
-  );
+  // Each card read opens its own actor transaction. Bound fan-out and stop
+  // on a failed batch rather than treating missing pages as hidden listings.
+  const eligibleListingIds = new Set<string>();
+  for (let offset = 0; offset < activeListings.length; offset += 100) {
+    const listingIds = activeListings.slice(offset, offset + 100).map(listing => listing.id);
+    for (const card of await sellerPublicListingCards(me.id, listingIds)) {
+      if (card.sellerProfileId === seller.id) eligibleListingIds.add(card.listingId);
+    }
+  }
   const eligibleListings = activeListings.filter((listing) => eligibleListingIds.has(listing.id));
   const featured = (fullSeller.featuredListingIds ?? []).filter((listingId) => eligibleListingIds.has(listingId));
 

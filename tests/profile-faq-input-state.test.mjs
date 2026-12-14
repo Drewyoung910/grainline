@@ -25,7 +25,7 @@ const limits = loadWithStubs(source("src/lib/sellerProfileLimits.ts"));
 // saver, not extracted copies. Auth, rate admission, owner reads/writes and
 // cache invalidation are explicit non-live ports; this is not database-policy
 // or native form proof.
-async function fixture({ stored = [], publicCards = [], concurrentFaq = null, conflict = null } = {}) {
+async function fixture({ stored = [], active = [], lookup, publicCards = [], concurrentFaq = null, conflict = null } = {}) {
   const cardReads = [], toggles = [];
   const session = { userId: "clerk-fixture" }, admission = { success: true };
   const writes = [], profileWrites = [], invalidations = [], rates = [], ownerReads = [];
@@ -86,6 +86,7 @@ async function fixture({ stored = [], publicCards = [], concurrentFaq = null, co
     } },
     "@prisma/client": { ListingStatus: { ACTIVE: "ACTIVE" } },
     "@/components/ActionForm": { default: "action-form" },
+    "@/components/FeaturedListingEditor": { default: "featured-editor" },
     "@/components/ShopFaqEditor": { default: "faq-editor" },
     "@/lib/sellerOwnerPrivateAccess": privateAccess,
     "@/lib/sellerProfileDrafts": drafts,
@@ -95,12 +96,12 @@ async function fixture({ stored = [], publicCards = [], concurrentFaq = null, co
     "@/lib/uploadPersistenceVerification": { filterVerifiedFirstPartyMediaUrlsForUser: async () => [] },
     "@/lib/sellerProfileText": { SELLER_PROFILE_TEXT_LIMITS: {}, cleanSellerProfileRichText: () => null },
     "@/lib/sellerShopSettingsInput": { parseOptionalMoneyField: () => ({ ok: true, value: null }) },
-    "@/lib/sellerProfilePublicAccess": { sellerListingCardsInContext: async (tx, ids) => {
+    "@/lib/sellerProfilePublicAccess": { sellerPublicListingCards: lookup, sellerListingCardsInContext: async (tx, ids) => {
       assert.equal(tx, snapshots.at(-1));
       cardReads.push([tx.userId, ids]);
       return publicCards;
     } },
-    "@/lib/listingOwnerAccess": { listingOwnerSummaryRows: async () => [] },
+    "@/lib/listingOwnerAccess": { listingOwnerSummaryRows: async () => active },
     "@/lib/publicPaths": { publicSellerPath: id => `/seller/${id}` },
     "@/lib/sanitize": sanitize,
     "@/lib/ratelimit": { sellerProfileRatelimit: "profile-rate", safeRateLimit: async (...args) => { rates.push(args); return admission; } },
@@ -220,7 +221,7 @@ test("Save profile rechecks the owner and visibility of the proposed featured li
     assert.deepEqual(f.cardReads, [["actor", [...stored, "new"]]]);
     assert.equal(result.ok, owner === "seller");
     if (owner === "seller") {
-      assert.deepEqual(f.toggles, [["actor", "seller", "hidden"], ["actor", "seller", "new"]]);
+      assert.deepEqual(f.toggles, [["actor", "seller", "new"]]);
       assert.deepEqual(f.profileWrites, ["actor"]);
       assert.ok(f.invalidations.includes("/seller/seller"));
       assert.ok(f.invalidations.includes("/"));
@@ -283,4 +284,37 @@ test("unknown save failures are not replayed as transaction conflicts", async ()
   await assert.rejects(f.submit(), /connection lost/);
   assert.equal(f.attempts.length, 1);
   assert.deepEqual(f.invalidations, []);
+});
+
+test("the profile picker bounds simultaneous reads, keeps order and never shows foreign cards", async () => {
+  const active = Array.from({ length: 501 }, (_, i) => ({ id: "piece-" + i, title: "Piece", photos: [] }));
+  let pending = 0, peak = 0;
+  const pages = [];
+  const lookup = async (viewer, ids) => {
+    assert.equal(viewer, "actor");
+    pages.push(ids.length);
+    peak = Math.max(peak, ++pending);
+    await new Promise(resolve => setImmediate(resolve));
+    pending--;
+    return ids.map(listingId => ({ listingId, sellerProfileId: listingId === "piece-4" ? "other" : "seller" }));
+  };
+  const { form } = await fixture({ active, lookup, stored: ["piece-4", "piece-500"] });
+  const editor = nodes(form).find(node => node.type === "featured-editor");
+  assert.deepEqual(pages, [100, 100, 100, 100, 100, 1]);
+  assert.ok(peak <= 2, "one editor started " + peak + " simultaneous transactions");
+  assert.deepEqual(editor.props.featuredIds, ["piece-500"]);
+  assert.deepEqual(editor.props.listings.map(l => l.id), active.map(l => l.id).filter(id => id !== "piece-4"));
+  await assert.rejects(fixture({ active, lookup: async () => { throw new Error("card read failed"); } }), /card read failed/);
+});
+
+test("removing picks rechecks eligibility even when there are no additions", async () => {
+  const stored = ["sold", "archived", "kept"];
+  const f = await fixture({ stored, publicCards: [{ listingId: "kept", sellerProfileId: "seller" }] });
+  const data = new FormData();
+  data.set("displayName", "Oak");
+  data.set("featuredListingIdsBefore", JSON.stringify(stored));
+  data.append("featuredListingIds", "kept");
+  assert.equal((await f.form.props.action(null, data)).ok, true);
+  assert.deepEqual(f.cardReads, [["actor", stored]]);
+  assert.deepEqual(f.toggles, [["actor", "seller", "sold"]]);
 });

@@ -20,8 +20,12 @@ function drafts({ stored = [], ineligible = [], limitReached = false, refuse = (
     "@/lib/sellerOwnerPrivateAccess": {
       toggleSellerOwnerFeaturedListing: async (tx, { listingId }) => {
         calls.push(["toggle", listingId]);
-        if (refuse(listingId) || (!featured.has(listingId) && featured.size >= 6)) return { applied: false, featured: false };
-        if (!featured.delete(listingId)) featured.add(listingId);
+        const removing = featured.has(listingId);
+        if (refuse(listingId) || (!removing && ineligible.includes(listingId))) return { applied: false, featured: false };
+        for (const id of ineligible) featured.delete(id);
+        if (removing) featured.delete(listingId);
+        else if (featured.size < 6) featured.add(listingId);
+        else return { applied: false, featured: false };
         return { applied: true, featured: featured.has(listingId) };
       },
     },
@@ -70,7 +74,8 @@ test("shop profile: a listing already in the wanted state is never toggled back"
 test("shop profile: a featured piece the maker can't see makes room, never one they chose", async () => {
   const f = drafts({ stored: ["a", "b", "c", "d", "hidden-1", "hidden-2"], ineligible: ["hidden-1", "hidden-2"] });
   await f.save(f.readSellerProfileDrafts(f.form({ before: ["a", "b", "c", "d"], hidden: ["hidden-1", "hidden-2"], chosen: ["a", "b", "c", "d", "e"] })));
-  assert.deepEqual([...f.featured], ["a", "b", "c", "d", "hidden-2", "e"]);
+  assert.deepEqual([...f.featured], ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(f.calls, [["toggle", "e"]]);
 });
 
 test("shop profile: a refused draft throws, so the whole save rolls back", async () => {

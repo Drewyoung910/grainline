@@ -132,6 +132,19 @@ export async function saveSellerProfileDrafts(
   }
 
   const featured = new Set(saved.featuredListingIds);
+  const eligible = new Set(saved.eligibleListingIds);
+  const removals = drafts.listingsToUnfeature.filter(id => featured.has(id));
+  const additions = drafts.listingsToFeature.filter(id => !featured.has(id));
+  if (drafts.listingsToFeature.some(id => !eligible.has(id))) {
+    throw new SellerProfileDraftRefusal("A listing you chose is no longer available to feature. Reload the page and try again.");
+  }
+  // Never sacrifice a concurrent pick to free a slot. Count a hidden slot
+  // as available only if it was hidden when this editor opened as well.
+  const retained = [...featured].filter(id =>
+    !removals.includes(id) && (eligible.has(id) || !drafts.hiddenBefore.includes(id)));
+  if (additions.length && retained.length + additions.length > SELLER_FEATURED_LISTING_LIMIT) {
+    throw new SellerProfileDraftRefusal("Your featured listings changed in another window. Reload the page and try again.");
+  }
   const toggle = async (listingId: string, wanted: boolean) => {
     const result = await toggleSellerOwnerFeaturedListing(tx, { sellerProfileId, listingId });
     if (!result.applied) {
@@ -140,25 +153,14 @@ export async function saveSellerProfileDrafts(
     if (result.featured !== wanted) {
       throw new SellerProfileDraftRefusal("Your featured listings changed in another window. Reload the page and try again.");
     }
-    if (wanted) featured.add(listingId);
-    else featured.delete(listingId);
   };
-  for (const id of drafts.listingsToUnfeature) if (featured.has(id)) await toggle(id, false);
-  // Hidden or sold pieces keep their place but aren't shown in the picker, so
-  // they make way when the shop would otherwise be told it has no room.
-  for (const id of drafts.listingsToFeature) {
-    if (featured.has(id)) continue;
-    if (!saved.eligibleListingIds.includes(id)) {
-      throw new SellerProfileDraftRefusal("A listing you chose is no longer available to feature. Reload the page and try again.");
-    }
-    if (featured.size >= SELLER_FEATURED_LISTING_LIMIT) {
-      // A concurrent pick was never in this form. Only replace a piece
-      // hidden both when the editor opened and at the latest server read.
-      const unseen = [...featured].find((other) =>
-        drafts.hiddenBefore.includes(other) && !saved.eligibleListingIds.includes(other));
-      if (!unseen) throw new SellerProfileDraftRefusal("Your featured listings changed in another window. Reload the page and try again.");
-      await toggle(unseen, false);
-    }
-    await toggle(id, true);
+
+  // Every successful SQL toggle prunes ALL unavailable IDs. Trying to remove
+  // a second pruned ID would be interpreted as an attempt to add it back.
+  const visibleRemovals = removals.filter(id => eligible.has(id));
+  if (!visibleRemovals.length && !additions.length && removals.length) {
+    await toggle(removals[0], false);
   }
+  for (const id of visibleRemovals) await toggle(id, false);
+  for (const id of additions) await toggle(id, true);
 }
