@@ -165,6 +165,7 @@ export default function Header() {
   const notifCountAbortRef = React.useRef<AbortController | null>(null);
   const loadAllRequestRef = React.useRef(0);
   const loadAllAbortRef = React.useRef<AbortController | null>(null);
+  const cartCountFailedRef = React.useRef(false);
   const accountLoadFailedRef = React.useRef(false);
 
   // Animated close: play the pop-out animation, then unmount. All user
@@ -351,22 +352,30 @@ export default function Header() {
     cartCountRequestRef.current = requestId;
     const controller = new AbortController();
     cartCountAbortRef.current = controller;
+    cartCountFailedRef.current = false;
     try {
-      const res = await fetch("/api/cart", { cache: "no-store", signal: controller.signal });
+      const res = await fetch("/api/cart?view=count", { cache: "no-store", signal: controller.signal });
       if (requestId !== cartCountRequestRef.current || controller.signal.aborted) return;
-      if (!res.ok) {
-        setCartCount(0);
+      if (res.status === 401 || res.status === 403) {
+        setCartCount(null);
         return;
       }
-      const data = await res.json().catch(() => ({ items: [] as Array<{ quantity?: number }> }));
+      if (!res.ok) {
+        cartCountFailedRef.current = true;
+        return;
+      }
+      const data = await res.json();
       if (requestId !== cartCountRequestRef.current || controller.signal.aborted) return;
-      const items: Array<{ quantity?: number }> = data?.items ?? [];
-      const total = items.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
-      setCartCount(total);
-    } catch (error) {
-      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
-      if (requestId !== cartCountRequestRef.current) return;
-      setCartCount(0);
+      if (!Number.isSafeInteger(data?.count) || data.count < 0) {
+        cartCountFailedRef.current = true;
+        return;
+      }
+      setCartCount(data.count);
+    } catch {
+      if (controller.signal.aborted || requestId !== cartCountRequestRef.current) return;
+      // Keep the last confirmed count while offline. Only a successful
+      // owner read can tell us the cart is empty.
+      cartCountFailedRef.current = true;
     } finally {
       if (cartCountAbortRef.current === controller) {
         cartCountAbortRef.current = null;
@@ -405,6 +414,8 @@ export default function Header() {
 
   const loadAll = React.useCallback(async () => {
     loadAllAbortRef.current?.abort();
+    cartCountFailedRef.current = false;
+    accountLoadFailedRef.current = false;
     const requestId = loadAllRequestRef.current + 1;
     loadAllRequestRef.current = requestId;
     const showSignedOutState = () => {
@@ -499,6 +510,9 @@ export default function Header() {
   React.useEffect(() => {
     const retry = () => {
       if (accountLoadFailedRef.current) void loadAll();
+      else if (cartCountFailedRef.current && isLoaded && isSignedIn && accountStateIsCurrent) {
+        void loadCartCount();
+      }
     };
     window.addEventListener("focus", retry);
     window.addEventListener("online", retry);
@@ -506,7 +520,7 @@ export default function Header() {
       window.removeEventListener("focus", retry);
       window.removeEventListener("online", retry);
     };
-  }, [loadAll]);
+  }, [loadAll, loadCartCount, isLoaded, isSignedIn, accountStateIsCurrent]);
 
   React.useEffect(() => {
     return () => {

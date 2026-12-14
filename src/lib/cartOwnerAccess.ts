@@ -56,6 +56,17 @@ export function ownerCartItemWhere(
   return { AND: [{ cart: { userId } }, where] };
 }
 
+// Header badges need the number of units, without loading listing details.
+export async function ownerCartQuantity(userId: string) {
+  return withDbUserContext(userId, async (db) => {
+    const { _sum } = await db.cartItem.aggregate({
+      where: ownerCartItemWhere(userId),
+      _sum: { quantity: true },
+    });
+    return _sum.quantity ?? 0;
+  });
+}
+
 export async function ownerCartForDisplay(userId: string) {
   return withDbUserContext(userId, async (db) => {
     const cart = await db.cart.findUnique({

@@ -37,7 +37,7 @@ import {
   addAnonymousCartItemWithStockFallback,
   mergeAnonymousCartItemsToAccount,
 } from "@/lib/anonymousCartMerge";
-import { notifyCartUpdated } from "@/lib/cartEvents";
+import { notifyCartUpdated, subscribeCartUpdated } from "@/lib/cartEvents";
 import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
@@ -1079,7 +1079,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     const isStale = () =>
       !routeActiveRef.current || requestId !== loadRequestRef.current;
     setLoading(true);
-    setError(null);
+    if (mode === "restore") setError(null);
     setCartLoadFailed(false);
     try {
       const anonymousItems = readAnonymousCartItems();
@@ -1156,29 +1156,25 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     }
   }
 
-  // Another tab changed the cart (added, removed or changed a quantity):
-  // reload so this page shows the same cart that checkout will use. Only on
-  // the review step and when nothing here is mid-save; later steps check the
-  // cart again on the server before charging.
-  const crossTabStateRef = React.useRef({ step, busy: false, load });
+  // A remote change may arrive mid-save or while a stale read is in
+  // flight. Coalesce those events and refresh only on a settled review.
+  const [remoteChange, setRemoteChange] = React.useState(false);
+  const latestLoad = React.useRef(load);
   React.useEffect(() => {
-    crossTabStateRef.current = {
-      step,
-      busy: loading || removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0,
-      load,
-    };
+    latestLoad.current = load;
   });
   React.useEffect(() => {
-    void crossTabStateRef.current.load();
-    if (!("BroadcastChannel" in window)) return;
-    const channel = new BroadcastChannel("grainline-cart");
-    channel.onmessage = (event) => {
-      if (event.data?.type !== "cart:updated") return;
-      const current = crossTabStateRef.current;
-      if (current.step === "review" && !current.busy) void current.load();
-    };
-    return () => channel.close();
+    void latestLoad.current();
+    return subscribeCartUpdated(() => setRemoteChange(true), { remoteOnly: true });
   }, []);
+  const canRefreshReview = step === "review" && !holdActionBusy && !checkingHeldCheckout &&
+    !rollingBackCheckout && !resumeIssue && !cartLoadFailed;
+  React.useEffect(() => {
+    if (!remoteChange || !canRefreshReview) return;
+    setRemoteChange(false);
+    // Never retry a saved guest-cart mutation on a notification.
+    void latestLoad.current("readOnly");
+  }, [remoteChange, canRefreshReview]);
 
   async function setQuantity(cartItemId: string, quantity: number, expectedQuantity: number) {
     if (!routeActiveRef.current) return false;

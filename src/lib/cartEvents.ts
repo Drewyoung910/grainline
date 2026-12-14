@@ -1,6 +1,7 @@
 "use client";
 
 const CART_UPDATED_EVENT = "cart:updated";
+const REMOTE_CART_UPDATED_EVENT = "cart:updated-elsewhere";
 const CART_CHANNEL = "grainline-cart";
 
 // Share one channel per tab. A new sender would also deliver to this tab's
@@ -34,15 +35,18 @@ export function notifyCartUpdated() {
   }
 }
 
-export function subscribeCartUpdated(onUpdated: () => void) {
+export function subscribeCartUpdated(onUpdated: () => void, { remoteOnly = false } = {}) {
   if (typeof window === "undefined") return () => {};
-  window.addEventListener(CART_UPDATED_EVENT, onUpdated);
+  const eventName = remoteOnly ? REMOTE_CART_UPDATED_EVENT : CART_UPDATED_EVENT;
+  window.addEventListener(eventName, onUpdated);
   subscribers++;
   if (!receiver) {
     receiver = openChannel();
     if (receiver) {
       receiver.onmessage = (event) => {
-        if (event.data?.type === CART_UPDATED_EVENT) dispatchLocalUpdate();
+        if (event.data?.type !== CART_UPDATED_EVENT) return;
+        dispatchLocalUpdate();
+        window.dispatchEvent(new Event(REMOTE_CART_UPDATED_EVENT));
       };
     }
   }
@@ -50,7 +54,7 @@ export function subscribeCartUpdated(onUpdated: () => void) {
   return () => {
     if (!active) return;
     active = false;
-    window.removeEventListener(CART_UPDATED_EVENT, onUpdated);
+    window.removeEventListener(eventName, onUpdated);
     if (--subscribers === 0) {
       receiver?.close();
       receiver = null;

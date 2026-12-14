@@ -92,7 +92,7 @@ describe("client async guardrails", () => {
     for (const token of ["cartCountRequestRef", "notifCountRequestRef", "loadAllRequestRef"]) {
       assert.match(header, new RegExp(token));
     }
-    assert.match(header, /fetch\("\/api\/cart", \{ cache: "no-store", signal: controller\.signal \}\)/);
+    assert.match(header, /fetch\("\/api\/cart\?view=count", \{ cache: "no-store", signal: controller\.signal \}\)/);
     assert.match(header, /fetch\("\/api\/notifications", \{ cache: "no-store", signal: controller\.signal \}\)/);
     assert.match(header, /fetch\("\/api\/me", \{ cache: "no-store", signal: controller\.signal \}\)/);
     assert.match(header, /requestId !== cartCountRequestRef\.current/);

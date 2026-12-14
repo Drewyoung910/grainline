@@ -8,7 +8,7 @@ import { DEFAULT_CURRENCY } from "@/lib/money";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
 import { logServerError } from "@/lib/serverErrorLogger";
 import { HTTP_STATUS } from "@/lib/httpStatus";
-import { ownerCartForDisplay } from "@/lib/cartOwnerAccess";
+import { ownerCartForDisplay, ownerCartQuantity } from "@/lib/cartOwnerAccess";
 import {
   MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
   marketplaceTransactionsEnabled,
@@ -16,7 +16,7 @@ import {
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const { userId } = await auth();
     if (!userId) return privateJson({ error: "Sign in required" }, { status: HTTP_STATUS.UNAUTHORIZED });
@@ -25,6 +25,10 @@ export async function GET() {
     if (!success) return privateResponse(rateLimitResponse(reset, "Too many cart reads."));
 
     const me = await ensureUserByClerkId(userId);
+
+    if (new URL(request.url).searchParams.get("view") === "count") {
+      return privateJson({ count: await ownerCartQuantity(me.id) });
+    }
 
     const cart = await ownerCartForDisplay(me.id);
 

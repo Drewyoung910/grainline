@@ -1350,3 +1350,83 @@ for (const paid of [false, true]) {
     assert.equal(f.calls.some(([key]) => key === "navigate" || key === "secrets"), false);
   });
 }
+
+test("header cart reads sum units under the authenticated owner's RLS context without loading listings", async () => {
+  const calls = [];
+  let userId = "clerk-a", allowed = true, quantity = 7;
+  const access = loadWithStubs(source("src/lib/cartOwnerAccess.ts"), {
+    "@/lib/dbUserContext": {
+      withDbUserContext: (id, run) => run({
+        cartItem: { aggregate: query => {
+          calls.push([id, query]);
+          return { _sum: { quantity } };
+        } },
+      }),
+    },
+  });
+  const { GET } = loadWithStubs(source("src/app/api/cart/route.ts"), {
+    "@clerk/nextjs/server": { auth: () => ({ userId }) },
+    "@/lib/ensureUser": { ensureUserByClerkId: id => ({ id: id + "-local" }), isAccountAccessError: () => false },
+    "@/lib/ratelimit": { safeRateLimit: () => ({ success: allowed }), rateLimitResponse: () => new Response(null, { status: 429 }) },
+    "@/lib/privateResponse": loadWithStubs(source("src/lib/privateResponse.ts")),
+    "@/lib/httpStatus": loadWithStubs(source("src/lib/httpStatus.ts")),
+    "@/lib/cartOwnerAccess": { ...access, ownerCartForDisplay: () => { calls.push("display"); return null; } },
+    "@/lib/stockMutationState": { cartQuantitiesByListing: () => new Map() },
+    "@/lib/marketplaceTransactionGate": { marketplaceTransactionsEnabled: () => true },
+  });
+  const count = () => GET(new Request("https://example.invalid/api/cart?view=count&userId=someone-else"));
+  const result = await count();
+  assert.match(result.headers.get("cache-control"), /private, no-store/);
+  assert.deepEqual(await result.json(), { count: 7 });
+  assert.deepEqual(calls, [["clerk-a-local", {
+    where: { AND: [{ cart: { userId: "clerk-a-local" } }, {}] }, _sum: { quantity: true },
+  }]]);
+  quantity = null;
+  assert.deepEqual(await (await count()).json(), { count: 0 });
+  const full = await GET(new Request("https://example.invalid/api/cart"));
+  assert.deepEqual((await full.json()).items, []);
+  assert.equal(calls.at(-1), "display");
+  allowed = false;
+  assert.equal((await count()).status, 429);
+  userId = null;
+  assert.equal((await count()).status, 401);
+  assert.equal(calls.length, 3);
+});
+
+test("cart badge distinguishes a failed read from an empty cart and ignores late replies", async () => {
+  const updates = [], requests = [];
+  const cartCountFailedRef = { current: false };
+  const read = bindSourceCallback("src/components/Header.tsx", "loadCartCount", {
+    cartCountFailedRef, cartCountAbortRef: { current: null }, cartCountRequestRef: { current: 0 },
+    setCartCount: count => updates.push(count),
+    fetch: url => {
+      const request = deferred();
+      requests.push({ url, ...request });
+      return request.promise;
+    },
+  });
+  const answer = async response => {
+    const pending = read();
+    requests.at(-1).resolve(response);
+    await pending;
+  };
+  await answer(Response.json({ count: 5 }));
+  assert.deepEqual(updates, [5]);
+  assert.equal(requests[0].url, "/api/cart?view=count");
+  for (const failure of [new Response(null, { status: 503 }), new Response(null, { status: 429 }),
+    new Response("bad json"), Response.json({ count: -1 }), Response.json({ count: "2" }), Response.json({})]) {
+    await answer(failure);
+    assert.equal(cartCountFailedRef.current, true);
+    assert.deepEqual(updates, [5]);
+  }
+  const late = read();
+  const previous = requests.at(-1);
+  await answer(Response.json({ count: 0 }));
+  previous.reject(new Error("offline"));
+  await late;
+  assert.equal(cartCountFailedRef.current, false);
+  assert.deepEqual(updates, [5, 0]);
+  await answer(new Response(null, { status: 401 }));
+  assert.deepEqual(updates, [5, 0, null]);
+  assert.equal(cartCountFailedRef.current, false);
+});

@@ -64,17 +64,22 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // The two metro filters moved together from browse to cityDirectory.
   // Cart add now uses explicit quantity writes instead of two opaque data
   // arguments. The locked item read now uses buyer-scoped FOR UPDATE SQL.
-  assert.equal(report.opaqueShapes.length, 80);
+  // The header sums units across the authenticated owner's cart. Pin
+  // that one filter separately and keep the earlier query digest intact.
+  const badgeShape = "src/lib/cartOwnerAccess.ts|CartItem|where||ownerCartItemWhere(userId)";
+  const priorFactories = reviewedFactories.filter(shape => canonicalShape(shape) !== badgeShape);
+  assert.equal(report.opaqueShapes.length, 81);
   // Author pagination shares its exact public predicate/cutoff across metadata
   // count and page slice. Only the author-page frontier changes: two copies of
   // publicBlogPostWhere({ sellerProfileId: author.id }) become one cached
   // publicBlogPostWhere({ sellerProfileId }) plus its returned `where` use.
   // The actual author-page behavior proof pins shared object identity and all
   // published/account-active/seller-orderable restrictions. No User access.
-  assert.equal(reviewedFactories.length, 64);
+  assert.equal(reviewedFactories.length, 65);
+  assert.equal(priorFactories.length, 64);
   assert.equal(reviewedResidual.length, 16);
   assert.equal(report.opaqueFactoryShapes.length, 11);
-  assert.deepEqual(digest(reviewedFactories), {
+  assert.deepEqual(digest(priorFactories), {
     unique: 50,
     sha256: "10b86ab4593fd4a09c7a3f70b1ae7325a974ebf8f7fe63f9a7b599236976744d",
   });

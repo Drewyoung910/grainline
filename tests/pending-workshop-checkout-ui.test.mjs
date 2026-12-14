@@ -981,6 +981,7 @@ function cartScreen(t, items, lookup, edits) {
   page.react.useLayoutEffect = page.react.useEffect;
   page.react.useReducer = wrapper.react.useReducer.bind(wrapper.react);
   const Wrapper = loadWithStubs(source("src/app/cart/page.tsx"), {
+    "@/lib/cartEvents": loadWithStubs(source("src/lib/cartEvents.ts")),
     react: page.react,
     "react-dom": { flushSync: fn => fn() },
     "react/jsx-runtime": jsx,
@@ -2057,4 +2058,61 @@ test("reloading a large cart cannot retain paid notes by guessing the former sel
   f.view().find(n => n.type === "panel").props.onComplete();
   assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_open");
   assert.deepEqual(edits.gifts, {});
+});
+
+test("two remote updates during the initial cart read cause one fresh review read", async t => {
+  const pending = deferred();
+  let reads = 0, channel;
+  const f = cartScreen(t, [line], null, {
+    query: "", read: () => ++reads === 1 ? pending.promise : response({ items: [] }),
+  });
+  window.BroadcastChannel = class {
+    constructor() { channel = data => this.onmessage({ data }); }
+    close() {}
+  };
+  f.view();
+  assert.ok(channel);
+  for (let i = 0; i < 2; i++) channel({ type: "cart:updated" });
+  assert.equal(reads, 1);
+  pending.resolve(response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }));
+  await flush();
+  f.view();
+  await flush();
+  assert.equal(reads, 2);
+  assert.ok(!f.view().some(continueButton));
+});
+
+test("a remote cart update cannot replace a mounted payment", async t => {
+  let channel, reads = 0;
+  const f = cartScreen(t, [line], () => response(openCart), {
+    query: "step=payment", read: () => { reads++; return response({ items: [line] }); },
+  });
+  window.BroadcastChannel = class {
+    constructor() { channel = data => this.onmessage({ data }); }
+    close() {}
+  };
+  f.view();
+  await flush();
+  const panel = f.view().find(n => n.type === "panel");
+  assert.ok(panel);
+  channel({ type: "cart:updated" });
+  await flush();
+  assert.equal(reads, 1);
+  assert.equal(f.view().find(n => n.type === "panel").props.clientSecret, panel.props.clientSecret);
+});
+
+test("a cart save in this tab does not trigger a second full review reload", async t => {
+  let reads = 0;
+  const f = quantityFixture(t, () => response({ ok: true }), render => {
+    reads++;
+    return render(2);
+  });
+  f.view();
+  await flush();
+  f.choose(2);
+  await flush();
+  assert.equal(f.picker().value, 2);
+  await flush();
+  f.view();
+  assert.equal(reads, 1);
 });
