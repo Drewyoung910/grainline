@@ -255,7 +255,12 @@ function staffPackages(value: unknown, items: StaffOrderDetailItem[]) {
     const key = `${itemId}/${unit}`;
     if (seen.has(key)) throw new TypeError("Duplicate staff package");
     seen.add(key);
-    return { itemId, unit, carrier: optionalText(parcel.carrier, "package carrier", 100),
+    if (typeof parcel.voided !== "boolean" ||
+        (parcel.labelPackageId !== null && (parcel.voided || typeof parcel.labelPackageId !== "string" ||
+          !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(parcel.labelPackageId)))) {
+      throw new TypeError("Invalid staff package label");
+    }
+    return { itemId, unit, labelPackageId: parcel.labelPackageId, voided: parcel.voided, carrier: optionalText(parcel.carrier, "package carrier", 100),
       tracking: optionalText(parcel.tracking, "package tracking", 100) };
   });
 }

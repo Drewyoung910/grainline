@@ -59,6 +59,20 @@ export function markStaffOrderReviewed(
   );
 }
 
+export function recordStaffPackageVoided(
+  actor: string, target: string, packageId: string, evidence: string, client: StaffMutationClient,
+) {
+  return status(
+    client.$queryRaw<Array<{ status: unknown }>>`
+      SELECT public.grainline_order_staff_package_void(
+        ${normalizeDbUserContextUserId(actor)}::text, ${orderId(target)}::text,
+        ${packageId}::uuid, ${note(evidence)}::text
+      ) AS status
+    `,
+    new Set(["updated", "missing", "not_purchased", "active_clawback", "too_long"]),
+  );
+}
+
 export function recordStaffOrderLabelVoided(
   actorUserIdInput: string,
   orderIdInput: string,

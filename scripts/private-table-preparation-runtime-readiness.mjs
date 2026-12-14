@@ -182,7 +182,7 @@ export async function verifyPackageReadiness(client, owner, stage = packageStage
   const result = await client.query(String.raw`
     WITH routines AS (
       SELECT p.oid, p.proname, p.proowner,
-        CASE WHEN p.proname='grainline_order_staff_packages' THEN 'grainline_staff_read_runtime'
+        CASE WHEN p.proname IN ('grainline_order_staff_packages','grainline_order_staff_package_void') THEN 'grainline_staff_read_runtime'
              WHEN p.proname IN ('grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_label_ambiguous_release')
                THEN 'owner-only'
              ELSE 'grainline_app_runtime' END AS allowed
@@ -192,17 +192,17 @@ export async function verifyPackageReadiness(client, owner, stage = packageStage
          'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
          'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
          'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
-         'grainline_order_package_download','grainline_order_staff_packages','grainline_order_package_ship')
+         'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship')
     )
     SELECT c.relowner=$1::regrole AND c.relrowsecurity AND c.relforcerowsecurity
       AND NOT EXISTS (SELECT FROM pg_catalog.pg_policy WHERE polrelid=c.oid)
       AND NOT has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
       AND NOT has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
-      AND (SELECT count(*)=17 AND bool_and(proowner=c.relowner AND
+      AND (SELECT count(*)=18 AND bool_and(proowner=c.relowner AND
              has_function_privilege(oid,'EXECUTE')=(allowed=current_user::text))
            AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n'
                ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') =
-             '11956c8d5057b38fce1f913c98d8734e89dc79f02e52aa274434ab7cc5aac89e'
+             '22b4989caab37b8b37664fde2bb9b7105db26dc9cb74d9a67d4463c9eb5b495c'
            FROM routines)
       AND (SELECT count(*)=2 FROM pg_catalog.pg_trigger t
            JOIN routines r ON t.tgfoid=r.oid AND t.tgname=r.proname
@@ -212,7 +212,7 @@ export async function verifyPackageReadiness(client, owner, stage = packageStage
              OR (t.tgname='grainline_package_sync' AND t.tgrelid='public."Order"'::regclass
                AND t.tgtype=17 AND ARRAY(SELECT attname::text FROM pg_catalog.pg_attribute
                  WHERE attrelid=t.tgrelid AND attnum=ANY(t.tgattr) ORDER BY attname)
-                 = ARRAY['labelClawbackReversalId','shippoRateObjectId'])
+                 = ARRAY['labelClawbackReversalId','labelStatus','shippoRateObjectId'])
            )) AS ready
     FROM pg_catalog.pg_class c WHERE c.oid=to_regclass('public."OrderPackage"')
   `, [owner]);

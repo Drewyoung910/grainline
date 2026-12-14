@@ -17,6 +17,7 @@ import {
   appendStaffOrderNote,
   markStaffOrderReviewed,
   recordStaffOrderLabelVoided,
+  recordStaffPackageVoided,
 } from "@/lib/orderStaffMutationAuthority";
 
 export type AdminOrderActionState = { ok: boolean; error?: string };
@@ -109,8 +110,19 @@ export async function recordLabelVoided(
       };
     }
 
+    const selected = formData.getAll("packageId");
+    const packageId = selected[0];
+    if (selected.length && (selected.length !== 1 || typeof packageId !== "string" ||
+        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(packageId))) {
+      return { ok: false, error: "Choose the package matching the carrier confirmation." };
+    }
     const staffClient = getOrderStaffReadClient();
     const result = await staffClient.$transaction(async (tx) => {
+      if (typeof packageId === "string") {
+        const labelStatus = await recordStaffPackageVoided(admin.id, orderId, packageId, evidence, tx);
+        if (labelStatus !== "updated") throw new LabelVoidTransitionError(labelStatus);
+        return { noteStatus: "updated", labelStatus };
+      }
       const noteStatus = await appendStaffOrderNote(
         admin.id,
         orderId,
@@ -145,10 +157,10 @@ export async function recordLabelVoided(
     if (error instanceof LabelVoidTransitionError) {
       if (error.status === "missing") return { ok: false, error: "Order not found." };
       if (error.status === "not_purchased") {
-        return { ok: false, error: "This order does not have a purchased Grainline label." };
+        return { ok: false, error: "This order does not have a purchased Grainline label matching that selection. Refresh and check the package." };
       }
       if (error.status === "active_clawback") {
-        return { ok: false, error: "Resolve active label-cost reconciliation before voiding the label status." };
+        return { ok: false, error: "Resolve pending purchases and active label-cost reconciliation before voiding the label status." };
       }
       if (error.status === "too_long") {
         return {

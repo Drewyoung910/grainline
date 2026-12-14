@@ -10,7 +10,7 @@ Each marked shipped unit gets a box. Keep one paid order, the agreed shipping to
 | --- | --- | --- |
 | Buyer | View and export own tracking | Participant lookup excludes postage, rate IDs, reversal references and printable labels |
 | Maker | View own sale, quote, pay for, download or manually track the next box | Sale ownership and actor checks, matching package, server quote and amount, locked order, one outstanding provider result |
-| Staff | Read tracking from Order and Case | Separate staff login, existing staff detail authorization and page PIN. No download or package mutation |
+| Staff | Read tracking from Order and Case, record an external void on one purchased label from Order | Separate staff login, active staff, PIN, package and order match, locked purchase and evidence. No label downloads or direct writes |
 | Unrelated, banned or deleted actor | No participant access | Fixed functions check membership and actor state. No direct table grants |
 | Paid checkout and retention | Seed from immutable item snapshots, synchronize reversal, clear records on purge | Owner trigger functions only. No public execution or independent app insert |
 | Retry worker | Settle existing order deduction | Reuse original purchase clock and payment identity. No authority to buy the next label |
@@ -27,7 +27,7 @@ Use a private SQL table with ENABLE and FORCE and no policies. A row contains pa
 
 ## Gates
 
-- **FIX_BEFORE_ACTIVATION** Staff label voiding still applies to the whole order. Code inspection of `AdminOrderActions.tsx`, `recordLabelVoided` and `grainline_order_staff_record_label_voided` shows one confirmation can mark all labels void, release the order refund hold and interrupt downloads for other packages. Require package-specific confirmation and preserve outstanding purchase holds. Prove mixed paid and voided packages, a pending next purchase, subsequent purchases, refunds and legacy orders before activation. This issue has not been exercised against a carrier.
+- **FIX_BEFORE_ACTIVATION** Exercise the package selector with a signed-in staff account and real sandbox evidence. Verify carrier credit, seller accounting, refund handling and replacement or cancellation after a partial void. A void records external action only. It cannot issue a carrier credit, reverse a deduction, reopen a shipped order or buy a replacement. If it occurs before all boxes are ready, the staged app and database stop further shipping. Ensure support has a tested resolution before enabling issuance.
 
 - **FIX_BEFORE_ACTIVATION** Require the pending-order Case correction and verify the real predecessor ledger, owner, grants, exact functions and rollback. Test the protected path against both app versions. Keep package readers enabled when issuance pauses.
 - **FIX_BEFORE_ACTIVATION** Verify carrier and payment sandbox retries, manual tracking, mixed and partial refunds, payout, staff recovery, receipts, exports, deletion and mobile fulfillment with the deployed roles. Prove old issuers drained. See [release checklist](deferred-launch-backlog.md#per-unit-shipping).

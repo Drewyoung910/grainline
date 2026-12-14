@@ -569,6 +569,7 @@ export const STAFF_READ_FUNCTION_IDENTITIES = Object.freeze([
   "grainline_seller_staff_verification_target(text,text)",
   "grainline_seller_staff_orderability_state(text,text)",
   "grainline_order_staff_packages(text,text)",
+  "grainline_order_staff_package_void(text,text,uuid,text)",
   "grainline_user_report_staff_open_count(text)",
   "grainline_user_report_staff_open_page(text,timestamp without time zone,text,integer)",
   "grainline_user_report_staff_top_reporters(text,timestamp without time zone,integer)",
@@ -613,6 +614,7 @@ export const MIGRATION_STAFF_READ_FUNCTION_IDENTITIES = Object.freeze(
     "grainline_seller_staff_verification_target(text,text)",
     "grainline_seller_staff_orderability_state(text,text)",
     "grainline_order_staff_packages(text,text)",
+    "grainline_order_staff_package_void(text,text,uuid,text)",
     "grainline_user_report_staff_open_count(text)",
     "grainline_user_report_staff_open_page(text,timestamp without time zone,text,integer)",
     "grainline_user_report_staff_top_reporters(text,timestamp without time zone,integer)",
@@ -839,6 +841,7 @@ export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   "grainline_package_sync",
   "grainline_next_package",
   "grainline_order_staff_packages",
+  "grainline_order_staff_package_void",
   "grainline_seller_profile_deauthorize_compat",
   ...SELLER_PROFILE_PRIVATE_RETIREMENT_FUNCTION_NAMES,
   ...SELLER_PROFILE_PRIVATE_INVARIANT_FUNCTION_NAMES,
@@ -4945,7 +4948,7 @@ export async function auditLiveDatabase({
     `, [migrationRole]);
     for (const [name, table, type, columns] of [
       ["grainline_package_seed", "OrderItem", 5, []],
-      ["grainline_package_sync", "Order", 17, ["labelClawbackReversalId", "shippoRateObjectId"]],
+      ["grainline_package_sync", "Order", 17, ["labelClawbackReversalId", "labelStatus", "shippoRateObjectId"]],
     ]) {
       const matches = triggers.rows.filter(row => row.tgname === name);
       if (matches.length !== 1 || matches[0].relname !== table || matches[0].tgtype !== type

@@ -80,6 +80,15 @@ function fixture({ noteStatus = "updated", labelStatus = "updated" } = {}) {
         if (noteStatus === "updated") staged.push("note");
         return noteStatus;
       },
+      recordStaffPackageVoided: async (actor, order, id, evidence, receivedTx) => {
+        assert.equal(receivedTx, tx);
+        assert.equal(actor, "staff-admin");
+        assert.equal(order, "order-p");
+        assert.equal(id, "12345678-1234-1234-1234-123456789012");
+        assert.equal(evidence, "Verified by carrier");
+        staged.push("package");
+        return labelStatus;
+      },
       recordStaffOrderLabelVoided: async (_actorId, _orderId, receivedTx) => {
         assert.equal(receivedTx, tx);
         state.events.push("label");
@@ -160,4 +169,21 @@ test("a refused label transition rolls back its evidence note", async () => {
   assert.deepEqual(state.committed, []);
   assert.deepEqual(state.revalidated, []);
   assert.deepEqual(state.logged, []);
+});
+
+test("package confirmation never falls through to the whole-order transition", async () => {
+  const form = evidenceForm("Verified by carrier");
+  const { action, state } = fixture();
+  form.set("packageId", "");
+  assert.equal((await action("order-p", undefined, form)).ok, false);
+  form.set("packageId", "12345678-1234-1234-1234-123456789012");
+  form.append("packageId", form.get("packageId"));
+  assert.equal((await action("order-p", undefined, form)).ok, false);
+  assert.equal(state.clientRequests, 0);
+  form.set("packageId", form.get("packageId"));
+  assert.equal((await action("order-p", undefined, form)).ok, true);
+  assert.deepEqual(state.committed, ["package"]);
+  const stale = fixture({ labelStatus: "not_purchased" });
+  assert.equal((await stale.action("order-p", undefined, form)).ok, false);
+  assert.deepEqual(stale.state.committed, []);
 });

@@ -398,7 +398,7 @@ try {
   assert.equal((await labels.sellerLabelDownload(legacy, a)).transactionId, "legacytx");
   assert.equal((await labels.sellerLabelDownload({ ...legacy, packageId: randomUUID() }, a)).outcome, "unauthorized");
   console.log("PG17 pre-upgrade pending purchase settled with the original single label");
-  await packages(a, b, async () => {
+  const staffDb = await packages(a, b, async () => {
     // Pause after one label. A subsequent migration run must preserve both units.
     const snapshot = async () => (await owner.query(
       `SELECT * FROM public."OrderPackage" ORDER BY id`)).rows;
@@ -415,7 +415,7 @@ try {
     console.log("PG17 paused after first box, both package records survived Prisma deploy");
   });
   await mixedPackages(a, b);
-  await interruptPackages(a, b);
+  await interruptPackages(a, b, staffDb);
   console.log("PG17 label claims passed with both lock orders and separate runtime sessions");
 } finally {
   rmSync(lab, { recursive: true, force: true });
@@ -473,6 +473,10 @@ async function packages(a, b, afterPause) {
   connections.push({ end: () => staffClient.$disconnect() });
   const staffRead = () => staff.readStaffOrderDetail("agent", orderId, staffClient);
   const planned = await read();
+  const voidQuery = "SELECT public.grainline_order_staff_package_void($1,$2,$3,$4) AS status";
+  const voidArgs = id => ["agent", orderId, id, "Carrier confirmed cancellation"];
+  const reconcile = async id => (await staffDb.query(voidQuery, voidArgs(id))).rows[0].status;
+  const oldVoid = () => staffDb.query("SELECT public.grainline_order_staff_record_label_voided('agent',$1)", [orderId]);
   assert.deepEqual(planned.map(p => p.unit), [1,2]);
   assert.deepEqual(await read("unknown"), []);
   assert.deepEqual(await read("maker","price-draft"), []);
@@ -574,7 +578,7 @@ async function packages(a, b, afterPause) {
       const staffView = await staffRead();
       assert.deepEqual(staffView.packages, await tracking("agent"));
       assert.deepEqual(staffView.packages.map(p => p.tracking), ["TRACK1",index ? "TRACK2" : null]);
-      assert.deepEqual(Object.keys(staffView.packages[0]).sort(), ["carrier","itemId","tracking","unit"]);
+      assert.deepEqual(Object.keys(staffView.packages[0]).sort(), ["carrier","itemId","labelPackageId","tracking","unit","voided"]);
       await owner.query(`UPDATE public."User" SET banned=true WHERE id='agent'`);
       assert.equal(await staffRead(), null);
       await owner.query(`UPDATE public."User" SET banned=false WHERE id='agent'`);
@@ -590,6 +594,8 @@ async function packages(a, b, afterPause) {
           assert.equal(claim.outcome, "claimed");
           const key = { ...input, claimId: claim.claimId, claimGeneration: claim.claimGeneration };
           assert.equal((await download("?package=" + packageId)).headers.get("location"), "https://example.test/label-1");
+          assert.equal(await reconcile(packageId), "active_clawback");
+          await assert.rejects(oldVoid(), { code: "23514" });
           const result = await labels.recordSellerLabelProviderResult({ ...key, outcome }, b);
           assert.equal(result.outcome, outcome === "AMBIGUOUS" ? "ambiguous" : "released");
           if (outcome === "AMBIGUOUS") {
@@ -654,6 +660,26 @@ async function packages(a, b, afterPause) {
       const download = await GET(new Request("https://example.test/label?package=" + parcel.id), params);
       assert.equal(download.headers.get("location"), "https://example.test/label-" + (index + 1));
     }
+    const first = planned[0].id, second = planned[1].id;
+    await assert.rejects(a.db.query(voidQuery, voidArgs(first)), { code: "42501" });
+    await assert.rejects(staffDb.query(voidQuery, ["buyer", ...voidArgs(first).slice(1)]), { code: "42501" });
+    await assert.rejects(oldVoid(), { code: "23514" });
+    assert.equal(await reconcile(randomUUID()), "not_purchased");
+    const status = async () => (await owner.query('SELECT "labelStatus" FROM public."Order" WHERE id=$1', [orderId])).rows[0].labelStatus;
+    const pdf = id => GET(new Request("https://example.test/label?package=" + id), params);
+    assert.equal(await reconcile(first), "updated");
+    assert.equal(await reconcile(first), "not_purchased");
+    assert.equal(await status(), "PURCHASED");
+    assert.equal((await pdf(first)).status, 403);
+    assert.equal((await pdf(second)).headers.get("location"), "https://example.test/label-2");
+    assert.deepEqual((await staffRead()).packages.map(p => p.labelPackageId), [null, second]);
+    assert.deepEqual((await read("buyer")).map(p => p.voided), [true, false]);
+    await assert.rejects(oldVoid(), { code: "23514" });
+    assert.equal(await reconcile(second), "updated");
+    assert.equal(await status(), "VOIDED");
+    assert.equal((await pdf(second)).status, 403);
+    assert.equal(await reconcile(second), "not_purchased");
+    console.log("PG17 package void preserved sibling download and refund hold until final confirmation");
     await seedOrder("outside", true);
     const [one, two] = await read("maker", "outside");
     const send = (packageId, trackingNumber) => manual.transitionSellerOrderFulfillment({
@@ -669,6 +695,7 @@ async function packages(a, b, afterPause) {
     assert.equal(await tracking("agent"), null);
     console.log("PG17 staff-only tracking, partial and complete packages, ban and retention passed");
     console.log("Two separate purchases, payout deductions, downloads, tracking, replay, manual and cleanup passed");
+    return staffDb;
   } finally {
     await prisma.$disconnect();
   }
@@ -714,8 +741,8 @@ async function paidPackageOrder(runtime) {
   return created.order_id;
 }
 
-async function interruptPackages(a,b) {
-  for (const scenario of ["rejected", "ambiguous", "refund", "deduction"]) {
+async function interruptPackages(a,b,staffDb) {
+  for (const scenario of ["rejected", "ambiguous", "refund", "deduction", "void"]) {
     const orderId = "interrupt-" + scenario;
     await seedOrder(orderId, true);
     const input = { actorUserId: "maker", orderId };
@@ -763,6 +790,24 @@ async function interruptPackages(a,b) {
     assert.equal(result.fulfillmentStatus, "PENDING");
     assert.equal(result.clawbackStatus, scenario === "refund" ? "MANUAL_REVIEW" : "RETRYING");
     assert.equal((await quote(two.id)).outcome, "conflict");
+    if (scenario === "void") {
+      await labels.finalizeLabelClawback({
+        ...key, clawbackGeneration: result.clawbackGeneration, outcome: "SUCCESS", reversalId: "trr_void",
+      }, b);
+      assert.equal((await quote(two.id)).outcome, "changed");
+      const recorded = await staffDb.query(
+        "SELECT public.grainline_order_staff_package_void('agent',$1,$2,'Carrier confirmed void') AS status",
+        [orderId, one.id]);
+      assert.equal(recorded.rows[0].status, "updated");
+      assert.equal((await labels.sellerLabelPreflight(input,b)).outcome, "conflict");
+      assert.equal((await quote(two.id)).outcome, "conflict");
+      assert.equal((await labels.claimSellerLabelPurchase({ ...input, rateObjectId: "second-void" }, a)).outcome, "conflict");
+      assert.equal((await manual.transitionSellerOrderFulfillment({ ...input, packageId: two.id,
+        action: "shipped", trackingNumber: "MANUAL2", trackingCarrier: "UPS" }, b)).outcome, "conflict");
+      assert.equal((await parcels())[1].carrier, null);
+      console.log("PG17 void before completion held fresh quotes, prior rates and manual shipping");
+      continue;
+    }
     if (scenario === "deduction") {
       await lostDeductionReply(result, a, b, parcels, () => quote(two.id));
       continue;

@@ -534,6 +534,11 @@ export default async function AdminOrderDetailPage({
             && order.reviewNeeded && !order.reviewVersion && order.refundClaimState === null
           }
           labelStatus={order.labelStatus ?? null}
+          packageLabels={order.packages?.length ? order.packages.flatMap((parcel, index) =>
+            parcel.labelPackageId ? [{
+              id: parcel.labelPackageId,
+              description: [`Package ${index + 1}`, parcel.carrier, parcel.tracking].filter(Boolean).join(" · "),
+            }] : []) : null}
           labelClawbackStatus={order.labelClawbackStatus ?? null}
           canReconcileRefundClaim={
             staff.role === "ADMIN" && order.refundClaimState !== null

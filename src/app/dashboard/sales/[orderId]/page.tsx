@@ -776,7 +776,9 @@ export default async function SellerOrderDetailPage({
                   <p className="text-sm [overflow-wrap:anywhere]">
                     {packageName(myItems.find(item => item.id === nextBox.itemId), nextBox.unit)}
                   </p>
-                  {nextBox.held ? (
+                  {packages.some(parcel => parcel.voided) ? (
+                    <p role="status">A package label was voided or reconciled. Contact support before shipping the remaining boxes.</p>
+                  ) : nextBox.held ? (
                     <p role="status">A label is being processed or needs review. Refresh before continuing. If it stays pending, contact support.</p>
                   ) : (
                     <>

@@ -9,7 +9,7 @@ import { auditLiveDatabase, deriveGrantInventory } from "./audit-runtime-db-gran
 
 export const CASE_MIGRATION = "20261130010000_correct_pending_order_case_eligibility";
 export const PACKAGE_MIGRATION = "20261213010000_prepare_order_unit_packages";
-export const PACKAGE_SHA = "6f8d30da2590a772e524613f7ddfa06594a8091904993fc0dd0ca9b6e8d9c3b3";
+export const PACKAGE_SHA = "5e15805646770f8322a42d3b4acc93b35e204fa68a5e533975f872b1afd6ee70";
 const held = [
   "20261201010000_correct_seller_featured_listing_eligibility",
   "20261202010000_prepare_order_seller_payout_ledger",
@@ -117,11 +117,11 @@ export async function inspectPackageRelease(client, root, destination, requested
          'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
          'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
          'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
-         'grainline_order_package_download','grainline_order_staff_packages','grainline_order_package_ship') OR ($1::boolean AND proname='grainline_order_label_ambiguous_release'))`, [installed])).rows;
+         'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship') OR ($1::boolean AND proname='grainline_order_label_ambiguous_release'))`, [installed])).rows;
     assert.equal(catalog.installed, installed, "Package table and ledger disagree");
     assert.equal(catalog.owned, true);
     assert.equal(catalog.digest, state === "case-required" ? "a5e6557889b5d7cbd432540fa6279c12355c1a8ab975f677968e1200fc4e28de" : installed
-      ? "11956c8d5057b38fce1f913c98d8734e89dc79f02e52aa274434ab7cc5aac89e"
+      ? "22b4989caab37b8b37664fde2bb9b7105db26dc9cb74d9a67d4463c9eb5b495c"
       : "258327b82ad6aac5fb1f49449e18eb669e6cc745cc28db4772bbf92794b38730",
     "Package routine definitions changed");
     stagePackageCatalog(root, destination, sources, state);

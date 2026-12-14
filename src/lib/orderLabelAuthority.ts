@@ -501,7 +501,7 @@ export function isValidProviderLabelUrl(value: unknown): value is string {
 
 export type OrderPackage = {
   id: string; itemId: string; unit: number; carrier: string | null;
-  tracking: string | null; cents: number | null; held: boolean;
+  tracking: string | null; cents: number | null; held: boolean; voided: boolean;
 };
 
 export async function orderPackages(actorUserId: string, orderId: string, client: LabelAuthorityClient = prisma): Promise<OrderPackage[]> {
@@ -517,10 +517,10 @@ export function parseOrderPackages(value: unknown): OrderPackage[] {
   if (!Array.isArray(value) || value.length > 4950) throw new TypeError("Invalid package list");
   return value.map(entry => {
     const row = record(entry, "Order package");
-    if (typeof row.held !== "boolean") throw new TypeError("Invalid package hold");
+    if (typeof row.held !== "boolean" || typeof row.voided !== "boolean") throw new TypeError("Invalid package hold");
     return {
       id: id(row.id, "Package id", 36), itemId: id(row.itemId, "Order item", 191),
-      unit: integer(row.unit, "Package number", 1, 99), held: row.held,
+      unit: integer(row.unit, "Package number", 1, 99), held: row.held, voided: row.voided,
       carrier: nullableString(row.carrier, "Package carrier", 100),
       tracking: nullableString(row.tracking, "Package tracking", 100),
       cents: row.cents === null ? null : money(row.cents, "Package postage"),

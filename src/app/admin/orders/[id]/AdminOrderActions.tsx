@@ -86,6 +86,7 @@ export default function AdminOrderActions({
   reviewNeeded,
   reviewVersion,
   labelStatus,
+  packageLabels,
   labelClawbackStatus,
   canReconcileRefundClaim,
   canInspectClosedRefund,
@@ -95,6 +96,7 @@ export default function AdminOrderActions({
   reviewNeeded: boolean;
   reviewVersion: string | null;
   labelStatus: string | null;
+  packageLabels: { id: string; description: string }[] | null;
   labelClawbackStatus: string | null;
   canReconcileRefundClaim: boolean;
   canInspectClosedRefund: boolean;
@@ -109,7 +111,7 @@ export default function AdminOrderActions({
     initialState,
   );
   const canRecordLabelVoided =
-    labelStatus === "PURCHASED" &&
+    labelStatus === "PURCHASED" && (packageLabels === null || packageLabels.length > 0) &&
     labelClawbackStatus !== "RETRY_PENDING" &&
     labelClawbackStatus !== "RETRYING";
 
@@ -192,17 +194,35 @@ export default function AdminOrderActions({
         <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <p className="text-sm text-amber-900">
             Only use this after staff has voided or reconciled the carrier label outside Grainline.
-            Recording the label as voided removes the app-level refund block.
+            {packageLabels
+              ? " Match the package to the carrier confirmation. Refunds remain blocked while any purchased label is outstanding."
+              : " Recording the label as voided removes the app-level refund block."}
           </p>
           <form
             action={labelAction}
             className="space-y-2"
             onSubmit={(event) => {
-              if (!window.confirm("Confirm that the carrier label has already been voided or externally reconciled. Recording this removes the app-level refund block.")) {
+              const id = new FormData(event.currentTarget).get("packageId");
+              const chosen = packageLabels?.find(option => option.id === id);
+              const confirmed = packageLabels
+                ? chosen && window.confirm(`Confirm the carrier void or external reconciliation for ${chosen.description} only.`)
+                : window.confirm("Confirm that the carrier label has already been voided or externally reconciled. Recording this removes the app-level refund block.");
+              if (!confirmed) {
                 event.preventDefault();
               }
             }}
           >
+            {packageLabels && (
+              <label className="block text-sm font-medium text-amber-950">
+                Purchased label
+                <select name="packageId" required defaultValue=""
+                  className="mt-1 block w-full rounded-md border border-amber-300 bg-white px-3 py-2">
+                  <option value="" disabled>Choose a package</option>
+                  {packageLabels.map(option =>
+                    <option key={option.id} value={option.id}>{option.description}</option>)}
+                </select>
+              </label>
+            )}
             <label htmlFor="label-void-evidence" className="block text-sm font-medium text-amber-950">
               Carrier void or reconciliation evidence
             </label>

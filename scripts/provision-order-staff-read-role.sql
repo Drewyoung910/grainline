@@ -435,6 +435,7 @@ WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL;
 WITH optional_user_report_staff(function_signature) AS (
   VALUES
     ('public."grainline_order_staff_packages"(text, text)'),
+    ('public."grainline_order_staff_package_void"(text, text, uuid, text)'),
     ('public."grainline_user_report_staff_open_count"(text)'),
     ('public."grainline_user_report_staff_open_page"(text, timestamp without time zone, text, integer)'),
     ('public."grainline_user_report_staff_top_reporters"(text, timestamp without time zone, integer)'),
@@ -580,6 +581,7 @@ WITH table_authority AS (
   FROM (
     VALUES
       ('public."grainline_order_staff_packages"(text, text)'),
+    ('public."grainline_order_staff_package_void"(text, text, uuid, text)'),
       ('public."grainline_user_report_staff_open_count"(text)'),
       ('public."grainline_user_report_staff_open_page"(text, timestamp without time zone, text, integer)'),
       ('public."grainline_user_report_staff_top_reporters"(text, timestamp without time zone, integer)'),

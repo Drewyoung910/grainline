@@ -245,6 +245,7 @@ CREATE TABLE public."OrderPackage" (
   carrier varchar(100),
   tracking varchar(100),
   "completedAt" timestamptz,
+  "voidedAt" timestamptz CHECK ("voidedAt" IS NULL OR "transactionId" IS NOT NULL),
   "reversalId" text UNIQUE,
   UNIQUE ("orderId","itemId",unit),
   CHECK (num_nonnulls("claimId","transactionId","rateId",cents) IN (0,4)),
@@ -279,6 +280,11 @@ CREATE TRIGGER grainline_package_seed AFTER INSERT ON public."OrderItem"
 CREATE FUNCTION public.grainline_package_sync() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
+  IF NEW."labelStatus"='VOIDED' AND OLD."labelStatus" IS DISTINCT FROM NEW."labelStatus"
+     AND EXISTS (SELECT FROM public."OrderPackage" WHERE "orderId"=NEW.id
+       AND "transactionId" IS NOT NULL AND "voidedAt" IS NULL) THEN
+    RAISE EXCEPTION 'Reconcile each package label first' USING ERRCODE='23514';
+  END IF;
   IF OLD."shippoRateObjectId" IS NOT NULL AND NEW."shippoRateObjectId" IS NULL THEN
     DELETE FROM public."OrderPackage" WHERE "orderId"=NEW.id;
   ELSIF NEW."labelClawbackReversalId" IS NOT NULL
@@ -289,14 +295,14 @@ BEGIN
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION public.grainline_package_sync() FROM PUBLIC, grainline_app_runtime;
-CREATE TRIGGER grainline_package_sync AFTER UPDATE OF "shippoRateObjectId","labelClawbackReversalId"
+CREATE TRIGGER grainline_package_sync AFTER UPDATE OF "shippoRateObjectId","labelClawbackReversalId","labelStatus"
   ON public."Order" FOR EACH ROW EXECUTE FUNCTION public.grainline_package_sync();
 
 CREATE FUNCTION public.grainline_order_packages(actor text, target text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   SELECT jsonb_agg(jsonb_build_object(
       'id',p.id,'itemId',p."itemId",'unit',p.unit,'carrier',p.carrier,'tracking',p.tracking,
-      'cents',CASE WHEN s."userId"=actor THEN p.cents END,
+      'voided',p."voidedAt" IS NOT NULL,'cents',CASE WHEN s."userId"=actor THEN p.cents END,
       'held',CASE WHEN s."userId"=actor THEN COALESCE(
         o."labelClaimStatus" IN ('PROVIDER_PENDING','PROVIDER_AMBIGUOUS','PROVIDER_RECORDED')
         OR o."labelClawbackStatus"='MANUAL_REVIEW',false) ELSE false END
@@ -313,7 +319,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   FROM public."OrderPackage" p JOIN public."Order" o ON o.id=p."orderId"
     JOIN public."SellerProfile" s ON s.id=o."sellerProfileId" AND s."userId"=actor
     JOIN public."User" u ON u.id=actor AND NOT u.banned AND u."deletedAt" IS NULL
-  WHERE o.id=target AND p.id=parcel AND p."transactionId" IS NOT NULL AND o."labelStatus"='PURCHASED';
+  WHERE o.id=target AND p.id=parcel AND p."voidedAt" IS NULL AND p."transactionId" IS NOT NULL AND o."labelStatus"='PURCHASED';
 $$;
 REVOKE ALL ON FUNCTION public.grainline_order_packages(text,text),
   public.grainline_order_package_download(text,text,uuid) FROM PUBLIC;
@@ -325,7 +331,8 @@ GRANT EXECUTE ON FUNCTION public.grainline_order_packages(text,text),
 CREATE FUNCTION public.grainline_order_staff_packages(actor text, target text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   SELECT jsonb_agg(jsonb_build_object('itemId',p."itemId",'unit',p.unit,
-      'carrier',p.carrier,'tracking',p.tracking) ORDER BY p."itemId",p.unit)
+      'carrier',p.carrier,'tracking',p.tracking,'voided',p."voidedAt" IS NOT NULL,
+      'labelPackageId',CASE WHEN p."transactionId" IS NOT NULL AND p."voidedAt" IS NULL THEN p.id END) ORDER BY p."itemId",p.unit)
     FROM public.grainline_order_staff_detail_v2(actor,target) d
     JOIN public."OrderPackage" p ON p."orderId"=d.order_id
     WHERE SESSION_USER='grainline_staff_read_runtime'
@@ -333,6 +340,52 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION public.grainline_order_staff_packages(text,text) FROM PUBLIC, grainline_app_runtime;
 GRANT EXECUTE ON FUNCTION public.grainline_order_staff_packages(text,text) TO grainline_staff_read_runtime;
+
+CREATE FUNCTION public.grainline_order_staff_package_void(actor text, target text, parcel uuid, evidence text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE
+  locked public."Order"%ROWTYPE;
+  result text;
+BEGIN
+  IF SESSION_USER <> 'grainline_staff_read_runtime' THEN
+    RAISE insufficient_privilege;
+  END IF;
+  PERFORM 1 FROM public."User" WHERE id=actor AND role::text IN ('ADMIN','EMPLOYEE')
+    AND NOT banned AND "deletedAt" IS NULL FOR SHARE;
+  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+  IF evidence IS NULL OR length(btrim(evidence)) NOT BETWEEN 10 AND 1000 THEN
+    RAISE check_violation;
+  END IF;
+  SELECT * INTO locked FROM public."Order" WHERE id=target FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'missing'; END IF;
+  IF locked."labelStatus" IS DISTINCT FROM 'PURCHASED' OR locked."buyerDataPurgedAt" IS NOT NULL
+    OR NOT EXISTS (SELECT FROM public."OrderPackage" WHERE "orderId"=target
+      AND id=parcel AND "transactionId" IS NOT NULL AND "voidedAt" IS NULL)
+  THEN RETURN 'not_purchased'; END IF;
+  IF (locked."labelClaimStatus" IS NOT NULL AND locked."labelClaimStatus"<>'FINALIZED')
+    OR coalesce(locked."labelClawbackStatus",'') NOT IN ('REVERSED','NOT_REQUIRED')
+  THEN RETURN 'active_clawback'; END IF;
+
+  -- Reuse the isolated staff audit and note length checks. Roll back both
+  -- writes if the final order transition cannot fit its own review note.
+  BEGIN
+    result := public.grainline_order_staff_append_note(actor,target,
+      'Package label void/reconciliation '||parcel::text||': '||btrim(evidence));
+    IF result<>'updated' THEN RETURN result; END IF;
+    UPDATE public."OrderPackage" SET "voidedAt"=clock_timestamp() WHERE id=parcel AND "orderId"=target;
+    IF EXISTS (SELECT FROM public."OrderPackage" WHERE "orderId"=target
+      AND "transactionId" IS NOT NULL AND "voidedAt" IS NULL) THEN
+      UPDATE public."Order" SET "reviewNeeded"=true WHERE id=target;
+      RETURN 'updated';
+    END IF;
+    result := public.grainline_order_staff_record_label_voided(actor,target);
+    IF result IS DISTINCT FROM 'updated' THEN RAISE SQLSTATE 'GL001'; END IF;
+  EXCEPTION WHEN SQLSTATE 'GL001' THEN RETURN result;
+  END;
+  RETURN 'updated';
+END $$;
+REVOKE ALL ON FUNCTION public.grainline_order_staff_package_void(text,text,uuid,text) FROM PUBLIC, grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_order_staff_package_void(text,text,uuid,text) TO grainline_staff_read_runtime;
 
 -- Owner-only lookup. Every writer already serializes on Order FOR UPDATE.
 CREATE FUNCTION public.grainline_next_package(target text) RETURNS uuid
@@ -387,6 +440,10 @@ BEGIN
     IF spec.suffix='label_preflight' THEN
       def := replace(def, 'IF source_order."labelStatus"::text = ''PURCHASED'' THEN',
         $src$parcel := public.grainline_next_package(source_order.id);
+  IF parcel IS NOT NULL AND EXISTS (SELECT FROM public."OrderPackage"
+      WHERE "orderId"=source_order.id AND "voidedAt" IS NOT NULL) THEN
+    RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
+  END IF;
   IF source_order."labelStatus"::text = 'PURCHASED' AND
     (parcel IS NULL OR coalesce(source_order."labelClawbackStatus",'') NOT IN ('NOT_REQUIRED','REVERSED')) THEN$src$);
       def := replace(def, 'IF snapshot_items = total_items THEN',
@@ -409,6 +466,14 @@ BEGIN
        COALESCE(locked_order."labelClawbackStatus",'') NOT IN ('NOT_REQUIRED','REVERSED')))$src$);
     END IF;
 
+    IF spec.suffix IN ('label_quote_replace','label_claim','fulfillment_transition') THEN
+      def := replace(def, 'parcel := public.grainline_next_package(locked_order.id);',
+        $src$parcel := public.grainline_next_package(locked_order.id);
+  IF parcel IS NOT NULL AND EXISTS (SELECT FROM public."OrderPackage"
+      WHERE "orderId"=locked_order.id AND "voidedAt" IS NOT NULL) THEN
+    RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
+  END IF;$src$);
+    END IF;
     IF spec.suffix='label_quote_replace' THEN
       def := replace(def,'IF pg_catalog.jsonb_typeof(rate) <> ''object''',
         $src$IF rate->>'packageId' IS DISTINCT FROM parcel::text OR rate->>'objectId' LIKE 'quote-only:%'
@@ -570,9 +635,9 @@ BEGIN
      'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
      'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
      'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
-     'grainline_order_package_download','grainline_order_staff_packages','grainline_order_package_ship');
-  IF definitions IS DISTINCT FROM '11956c8d5057b38fce1f913c98d8734e89dc79f02e52aa274434ab7cc5aac89e' THEN
-    RAISE EXCEPTION 'Package routine definitions changed';
+     'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship');
+  IF definitions IS DISTINCT FROM '22b4989caab37b8b37664fde2bb9b7105db26dc9cb74d9a67d4463c9eb5b495c' THEN
+    RAISE EXCEPTION 'Package routine definitions changed %', definitions;
   END IF;
   IF NOT EXISTS (
     SELECT FROM pg_class c WHERE c.oid='public."OrderPackage"'::regclass
@@ -589,11 +654,11 @@ BEGIN
     CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
     WHERE p.pronamespace='public'::regnamespace AND p.proname IN
       ('grainline_package_seed','grainline_package_sync','grainline_next_package',
-       'grainline_order_staff_packages','grainline_order_packages',
+       'grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_packages',
        'grainline_order_package_download','grainline_order_package_ship')
       AND (p.proowner<>current_user::regrole OR (a.grantee<>p.proowner AND
         (a.is_grantable OR a.grantee IS DISTINCT FROM CASE
-          WHEN p.proname='grainline_order_staff_packages' THEN 'grainline_staff_read_runtime'::regrole::oid
+          WHEN p.proname IN ('grainline_order_staff_packages','grainline_order_staff_package_void') THEN 'grainline_staff_read_runtime'::regrole::oid
           WHEN p.proname IN ('grainline_order_packages','grainline_order_package_download',
             'grainline_order_package_ship') THEN 'grainline_app_runtime'::regrole::oid
         END)))
