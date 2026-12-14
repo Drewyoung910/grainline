@@ -1491,9 +1491,9 @@ test("changing a held line releases the hold before the server judges the change
     replaceWithCompletedCheckout() {},
     fetch: async (url) => {
       calls.push(["update", url]);
-      return { ok: true, json: async () => ({}) };
+      return { ok: true, json: async () => ({ ok: true }) };
     },
-    load: async () => {},
+    load: async () => [],
     notifyCartUpdated() {},
     clearCartSessionStorage() {},
     setSelectedRates() {},

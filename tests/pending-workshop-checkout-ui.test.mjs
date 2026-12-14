@@ -3,6 +3,7 @@ import path from "node:path";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as repairPolicy from "../src/lib/checkoutStockReservationRepairState.ts";
+import * as cartHold from "../src/lib/cartCheckoutHold.ts";
 import * as cartGiftSelection from "../src/lib/cartGiftSelection.ts";
 import * as accountState from "../src/lib/localAccountState.ts";
 import * as recentlyViewed from "../src/lib/recentlyViewed.ts";
@@ -825,7 +826,7 @@ test("account clear discards even a closed Buy Now draft and honors a loaded sig
   assert.equal(window.location.href, "/sign-up");
 });
 
-function cartScreen(t, items, lookup) {
+function cartScreen(t, items, lookup, edits) {
   const originalDocument = globalThis.document;
   globalThis.document = { querySelector: () => null };
   t.after(() => { if (originalDocument === undefined) delete globalThis.document; else globalThis.document = originalDocument; });
@@ -834,7 +835,9 @@ function cartScreen(t, items, lookup) {
   globalThis.window = Object.assign(new EventTarget(), { setTimeout() {} });
   const requests = [], navigation = [];
   const router = { replace: url => navigation.push(url) };
-  globalThis.fetch = async url => {
+  globalThis.fetch = async (url, init) => {
+    if (edits && url === "/api/cart/update") return edits.update(JSON.parse(init.body));
+    if (edits && url === "/api/cart") return edits.read();
     requests.push(url);
     if (url === "/api/cart") return response({ items, checkoutAvailability: { newCheckoutEnabled: true } });
     if (url.endsWith("?open=1")) return response({ clientSecrets: [] });
@@ -851,12 +854,14 @@ function cartScreen(t, items, lookup) {
     "react-dom": { flushSync: fn => fn() },
     "react/jsx-runtime": jsx,
     "next/dynamic": { default: () => "panel" },
-    "next/navigation": { useRouter: () => router, useSearchParams: () => new URLSearchParams("step=payment") },
+    "next/navigation": { useRouter: () => router, useSearchParams: () => new URLSearchParams(edits ? edits.query : "step=payment") },
     "@/lib/localAccountState": accountState,
     "@/lib/cartGiftSelection": cartGiftSelection,
     "@/lib/checkoutStockReservationRepairState": repairPolicy,
-    "@/lib/useQuantitySteps": { useQuantitySteps: () => ({ drafts: new Map() }) },
-    "@/components/Toast": { useToast: () => ({ dismiss() {} }) },
+    "@/lib/useQuantitySteps": loadWithStubs(source("src/lib/useQuantitySteps.ts"), { react: page.react }),
+    "@/lib/cartCheckoutHold": cartHold,
+    "@/components/Toast": { useToast: () => ({ dismiss() {}, toast() {} }) },
+    "@/components/RollingAmount": { default: "rolling-amount" },
     "@/lib/anonymousCart": { readAnonymousCartItems: () => [] },
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String },
     "@/lib/cartSessionStorage": { clearCartSessionStorage() {}, clearCartGiftNotes() {}, readCartSessionJson: () => ({}), writeCartSessionJson() {} },
@@ -876,6 +881,169 @@ const line = { id: "line", quantity: 1, priceCents: 1500, listing: { sellerId: "
 const continueButton = n => n.type === "button" && [n.props.children].flat().some(
   child => typeof child === "string" && child.trim() === "Continue to address",
 );
+function quantityFixture(t, update, read) {
+  const initial = { ...line, listing: { ...line.listing, id: "chair", title: "Chair", maxQuantity: 5 } };
+  let reads = 0;
+  const render = quantity =>
+    response({ items: [{ ...initial, quantity }], checkoutAvailability: { newCheckoutEnabled: true } });
+  const edits = { update, query: "", read: () => (++reads === 1 ? render(1) : read(render)) };
+  const f = cartScreen(t, [initial], null, edits);
+  const picker = () => f.view().find(n => n.props?.["aria-label"] === "Change quantity of Chair").props;
+  return { ...f, edits, picker, choose: q => picker().onChange({ target: { value: String(q) } }) };
+}
+
+test("a lost cart update response refreshes the committed quantity without a second write", async t => {
+  let writes = 0;
+  const f = quantityFixture(
+    t,
+    async () => {
+      writes++;
+      throw new Error("offline");
+    },
+    render => render(2),
+  );
+  f.view();
+  await flush();
+  f.choose(2);
+  await flush();
+  assert.equal(f.picker().value, 2);
+  assert.equal(writes, 1);
+});
+
+test("a failed refresh stops queued quantity edits until the cart is readable again", async t => {
+  const first = deferred(),
+    writes = [];
+  let fail = true;
+  const f = quantityFixture(
+    t,
+    async body => {
+      writes.push(body.quantity);
+      return first.promise;
+    },
+    render => (fail ? response({ error: "offline" }, 503) : render(2)),
+  );
+  f.view();
+  await flush();
+  f.choose(2);
+  f.choose(3);
+  assert.equal(f.picker().value, 3);
+  first.resolve(response({ ok: true }));
+  await flush();
+  assert.deepEqual(writes, [2]);
+  assert.equal(f.view().find(continueButton).props.disabled, true);
+  assert.equal(f.picker().disabled, true);
+  fail = false;
+  f.view()
+    .find(n => n.props.children === "Retry loading cart")
+    .props.onClick();
+  await flush();
+  assert.equal(f.picker().value, 2);
+  assert.equal(f.picker().disabled, false);
+});
+
+for (const conflict of [false, true]) {
+  test(
+    conflict
+      ? "a newer server quantity cancels the queued edit"
+      : "rapid presses show the draft subtotal and save just the latest queued quantity",
+    async t => {
+      const first = deferred(),
+        writes = [];
+      const f = quantityFixture(
+        t,
+        async body => {
+          writes.push(body.quantity);
+          return writes.length === 1 ? first.promise : response({ ok: true });
+        },
+        render => render(conflict ? 5 : writes.at(-1)),
+      );
+      f.view();
+      await flush();
+      f.choose(2);
+      f.choose(3);
+      f.choose(4);
+      const amounts = () =>
+        f
+          .view()
+          .filter(n => n.type === "rolling-amount")
+          .map(n => n.props.cents);
+      assert.deepEqual(writes, [2]);
+      assert.equal(f.picker().value, 4);
+      assert.equal(f.view().find(continueButton).props["aria-busy"], true);
+      assert.deepEqual(amounts(), [6000, 6000]);
+      first.resolve(response({ ok: true }));
+      await flush();
+      assert.deepEqual(writes, conflict ? [2] : [2, 4]);
+      assert.equal(f.picker().value, conflict ? 5 : 4);
+      assert.deepEqual(amounts(), conflict ? [7500, 7500] : [6000, 6000]);
+    },
+  );
+}
+
+test("a lost update and malformed cart read leave checkout blocked until retry", async t => {
+  let writes = 0,
+    retry = false;
+  const f = quantityFixture(
+    t,
+    async () => {
+      writes++;
+      throw new Error("offline");
+    },
+    render => (retry ? render(2) : response({})),
+  );
+  f.view();
+  await flush();
+  f.choose(2);
+  await flush();
+  assert.equal(f.picker().disabled, true);
+  assert.equal(f.view().find(continueButton).props.disabled, true);
+  retry = true;
+  f.view()
+    .find(n => n.props.children === "Retry loading cart")
+    .props.onClick();
+  await flush();
+  assert.equal(f.picker().value, 2);
+  assert.equal(writes, 1);
+});
+
+test("browser Forward cannot resume shipping during a quantity save", async t => {
+  const pending = deferred();
+  const f = quantityFixture(
+    t,
+    () => pending.promise,
+    render => render(2),
+  );
+  f.view();
+  await flush();
+  f.choose(2);
+  f.edits.query = "step=shipping";
+  f.view();
+  assert.equal(f.navigation.at(-1), "/cart");
+  pending.resolve(response({ ok: true }));
+  await flush();
+  assert.equal(f.picker().value, 2);
+});
+
+test("a stock refusal keeps the server explanation and discards extra presses", async t => {
+  const writes = [];
+  const f = quantityFixture(
+    t,
+    async body => {
+      writes.push(body.quantity);
+      return response({ error: "Only one chair remains." }, 409);
+    },
+    render => render(1),
+  );
+  f.view();
+  await flush();
+  f.choose(2);
+  f.choose(3);
+  await flush();
+  assert.deepEqual(writes, [2]);
+  assert.equal(f.picker().value, 1);
+  assert.ok(f.view().some(n => n.props.children === "Only one chair remains."));
+});
+
 const paidCart = { completedSessionIds: ["cs_paid"], clientSecrets: [], processingSessions: [], shippingAddress: null };
 for (const items of [[], [line]]) {
   test(`cart payment recovery fails closed and retries the receipt with ${items.length} remaining lines`, async t => {

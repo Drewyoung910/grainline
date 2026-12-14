@@ -994,6 +994,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return () => accountSignal.removeEventListener("abort", handleLocalAccountStateCleared);
   }, [accountSignal, resetCart]);
 
+  // While a reload, a quantity change or a removal is in flight, quantity
+  // and Remove controls wait, so two updates (and their reloads) cannot race.
+  const holdActionBusy =
+    loading || resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
+    removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0;
+
   // Back and Forward change the URL without remounting, so the step follows it.
   const urlStep = searchParams.get("step");
   const lastUrlStepRef = React.useRef(urlStep);
@@ -1005,6 +1011,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         ? urlStep
         : "review";
     if (stepFromUrl === step) return;
+    // History can bypass the review button while quantities are unconfirmed.
+    if (step === "review" && (holdActionBusy || cartLoadFailed)) {
+      router.replace("/cart", { scroll: false });
+      return;
+    }
     if (step === "payment") {
       // Leaving payment must release the hold, as "Back to shipping" does. Once a
       // payment has gone through, that button refuses, so stay put.
@@ -1084,7 +1095,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     );
   }
 
-  async function load() {
+  async function load(mode: "restore" | "readOnly" = "restore"): Promise<CartItem[] | undefined> {
     if (!routeActiveRef.current) return;
     // Two reloads can overlap, as when Undo lands during another line's save.
     // Only the newest may write, or an older answer could hide a restored line.
@@ -1114,9 +1125,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (!res.ok) {
         throw new Error(data?.error || "Failed to load cart");
       }
+      if (!Array.isArray(data?.items)) throw new Error("Could not verify your cart. Please retry.");
       applyCheckoutAvailability(data);
 
-      if (anonymousItems.length > 0) {
+      if (mode === "restore" && anonymousItems.length > 0) {
         const mergeResult = await mergeAnonymousCartIntoAccount(anonymousItems, accountSignal);
         if (accountSignal.aborted) return;
         // A restore already sent may have committed even after this load
@@ -1141,8 +1153,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         }
         const refreshedData = await refreshed.json();
         if (isStale()) return;
+        if (!Array.isArray(refreshedData?.items)) throw new Error("Could not verify your cart. Please retry.");
         applyCheckoutAvailability(refreshedData);
-        setItems(refreshedData.items || []);
+        setItems(refreshedData.items);
         if (mergeResult.keptAccountQuantity || mergeResult.reducedForStock) {
           toast([
             mergeResult.keptAccountQuantity && "For matching items, we kept your account quantities.",
@@ -1150,11 +1163,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             "Check quantities before checkout.",
           ].filter(Boolean).join(" "), "info");
         }
-        return;
+        return mergeResult.retryableFailure ? undefined : refreshedData.items;
       }
 
       if (isStale()) return;
-      setItems(data.items || []);
+      setItems(data.items);
+      return data.items;
     } catch (e) {
       if (isStale()) return;
       setError((e as Error).message || "Failed to load cart");
@@ -1218,6 +1232,15 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     setPendingQuantities((current) =>
       new Map(current).set(cartItemId, quantity),
     );
+    let submitted = false;
+    let refusal: string | undefined;
+    const invalidateCheckout = () => {
+      clearCartSessionStorage();
+      setSelectedRates({});
+      setClientSecrets([]);
+      setCurrentPaymentIndex(0);
+      clearCompletedCheckoutSessions();
+    };
     try {
       // Changing the cart ends the checkout built from it. Release its hold
       // first, or the update is judged against stock this buyer is holding.
@@ -1248,13 +1271,18 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         }
         setHeldCheckout(null);
       }
+      submitted = true;
       const res = await fetch("/api/cart/update", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ cartItemId, quantity }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || "Failed to update cart");
+      if (!res.ok || data?.ok !== true) {
+        if (!res.ok && typeof data?.error === "string") refusal = data.error;
+        throw new Error("Could not confirm the cart update.");
+      }
+      submitted = false;
       if (!routeActiveRef.current || accountSignal.aborted) return false;
       let removedFromStorage = true;
       if (quantity === 0) {
@@ -1269,23 +1297,37 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           }
         }
       }
+      invalidateCheckout();
+      let confirmed = removedFromStorage;
       if (removedFromStorage) {
-        await load();
+        const latest = await load();
+        if (!routeActiveRef.current || accountSignal.aborted) return false;
+        // Only drain more stepper presses if this write is still current.
+        confirmed = !!latest && (quantity === 0
+          ? !latest.some(item => item.id === cartItemId)
+          : latest.some(item => item.id === cartItemId && item.quantity === quantity));
+        if (latest && !confirmed) setError("Your cart changed. Check the latest quantities before continuing.");
       } else {
         setItems(current => current.filter(item => item.id !== cartItemId));
         toast("Removed from your account. A saved copy in this browser may return on refresh.", "error");
       }
       if (!routeActiveRef.current) return false;
       notifyCartUpdated();
-      // Reset checkout state on cart change
-      clearCartSessionStorage();
-      setSelectedRates({});
-      setClientSecrets([]);
-      setCurrentPaymentIndex(0);
-      clearCompletedCheckoutSessions();
-      return removedFromStorage;
+      return confirmed;
     } catch (e) {
-      setError((e as Error).message);
+      if (!routeActiveRef.current || accountSignal.aborted) return false;
+      if (submitted) {
+        // A dropped response can follow a committed write. Read back once,
+        // without replaying this request or sending queued edits.
+        invalidateCheckout();
+        const latest = await load("readOnly");
+        if (!latest || !routeActiveRef.current || accountSignal.aborted) return false;
+        notifyCartUpdated();
+        if (refusal) setError(refusal);
+        else toast("Cart refreshed. Check your items before continuing.", "info");
+        return false;
+      }
+      setError((e as Error).message || "Could not update your cart.");
       return false;
     } finally {
       setPendingQuantities((current) => {
@@ -1468,11 +1510,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   if ((loading && !hasLoadedCart) || checkingHeldCheckout)
     return <CartLoadingSkeleton />;
 
-  // While a reload, a quantity change or a removal is in flight, quantity
-  // and Remove controls wait, so two updates (and their reloads) cannot race.
-  const holdActionBusy =
-    loading || resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
-    removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0;
   // A processing payment can still be checked, but its cart cannot be edited.
   const cartBusy = holdActionBusy || heldCheckout?.processing === true;
 
@@ -1614,6 +1651,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     hasMixedCurrencies;
 
   // Quantities are edited in review, before requesting fresh shipping rates.
+  // Preview only. Quotes and payment use the confirmed group totals.
+  const reviewQuantity = (item: CartItem) =>
+    stepDrafts.get(item.id) ?? (pendingQuantities.get(item.id) || item.quantity);
+  const reviewSubtotal = (lines: CartItem[]) =>
+    lines.reduce((sum, item) =>
+      sum + (item.livePriceCents ?? item.priceCents) * reviewQuantity(item), 0);
   const sellerSections = groups.map((g) => (
     <section key={g.sellerId}>
       <header className="flex items-center justify-between border-b border-neutral-200/70 pb-3">
@@ -1627,7 +1670,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           <div className="text-sm">
             Subtotal:{" "}
             <RollingAmount
-              cents={g.subtotalCents}
+              cents={reviewSubtotal(g.items)}
               currency={g.currency}
               className="font-semibold"
             />
@@ -1639,7 +1682,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         {g.items.map((i) => {
           const img = i.listing.photos?.[0]?.url;
           const unitPriceCents = i.livePriceCents ?? i.priceCents;
-          const lineCents = unitPriceCents * i.quantity;
+          const shownQuantity = reviewQuantity(i);
+          const lineCents = unitPriceCents * shownQuantity;
           const listingIsActive =
             !i.listing.status || i.listing.status === "ACTIVE";
 
@@ -1731,7 +1775,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                       </div>
                     ))}
 
-                  {(i.quantity > 1 || (i.priceChanged && !i.variantUnavailable)) && (
+                  {(shownQuantity > 1 || (i.priceChanged && !i.variantUnavailable)) && (
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-neutral-600">
                       <span className="shrink-0">
                         {formatCurrencyCents(unitPriceCents, i.listing.currency)}{" "}
@@ -1771,12 +1815,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                           </span>
                         );
                       }
-                      const shownQuantity =
-                        stepDrafts.get(i.id) ??
-                        (pendingQuantities.get(i.id) || i.quantity);
                       // Busy elsewhere waits; this line's own presses keep
                       // counting and collapse into one more save.
-                      const controlsWait = heldCheckout?.processing === true ||
+                      const controlsWait = cartLoadFailed || heldCheckout?.processing === true ||
                         (cartBusy && !stepDrafts.has(i.id));
                       const atLeast = controlsWait || shownQuantity <= 1;
                       // Let buyers reduce an overstock line one unit at a time.
@@ -1852,7 +1893,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                     <button
                       type="button"
                       className="inline-flex min-h-11 shrink-0 items-center pl-4 text-xs font-medium text-red-700 underline underline-offset-2 hover:text-red-800 disabled:opacity-50"
-                      disabled={cartBusy}
+                      disabled={cartBusy || cartLoadFailed}
                       onClick={() => removeItem(i.id)}
                     >
                       Remove
@@ -2292,7 +2333,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
               Subtotal (items only)
             </div>
             <div className="text-lg font-semibold">
-              <RollingAmount cents={grandTotal} currency={cartCurrency} />
+              <RollingAmount cents={reviewSubtotal(items)} currency={cartCurrency} />
             </div>
           </div>
 
@@ -2327,7 +2368,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
               <button
                 type="button"
                 onClick={refreshChangedPrices}
-                disabled={cartBusy}
+                disabled={cartBusy || cartLoadFailed}
                 className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
               >
                 {acceptingPrices ? "Updating prices…" : "Accept updated prices"}

@@ -1064,11 +1064,26 @@ test("Remove clears only the matching guest retry before reloading the account c
       return { ok: true };
     },
     fetch: async () => { events.push("removed"); return Response.json({ ok: true }); },
-    load: async () => events.push(saved), notifyCartUpdated() {}, clearCartSessionStorage() {},
+    load: async () => { events.push(saved); return []; }, notifyCartUpdated() {}, clearCartSessionStorage() {},
     setSelectedRates() {}, setClientSecrets() {}, setCurrentPaymentIndex() {}, clearCompletedCheckoutSessions() {},
   });
   assert.equal(await setQuantity("line", 0), true);
   assert.deepEqual(events, ["removed", ["piece:a,b", 0], [{ lineKey: "piece:c" }]]);
+});
+
+test("a lost Remove reply reconciles once without merging or deleting guest retries", async () => {
+  const events = [];
+  const setQuantity = bindSourceFunction(cartFile, "setQuantity", {
+    routeActiveRef: { current: true }, accountSignal: new AbortController().signal,
+    needsSignIn: false, heldCheckout: null, setPendingQuantities() {}, setError() {},
+    fetch: async () => { events.push("update"); throw new Error("lost reply"); },
+    updateAnonymousCartItem: () => events.push("guest edit"),
+    load: async mode => { events.push(mode); return []; },
+    notifyCartUpdated() {}, clearCartSessionStorage() {}, toast() {},
+    setSelectedRates() {}, setClientSecrets() {}, setCurrentPaymentIndex() {}, clearCompletedCheckoutSessions() {},
+  });
+  assert.equal(await setQuantity("line", 0), false);
+  assert.deepEqual(events, ["update", "readOnly"]);
 });
 
 test("guest cart controls show only the units left across options and undo cannot overwrite a full cart", async () => {
