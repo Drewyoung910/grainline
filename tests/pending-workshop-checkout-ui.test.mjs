@@ -1351,3 +1351,68 @@ for (const open of [false, true]) {
     assert.equal(params.get("session_id"), open ? "cs_open" : "cs_previous");
   });
 }
+
+for (const outcome of ["already_paid", "already_completed", "restored", "lost"]) {
+  test(`cart Back and payment completion share a single decision when rollback is ${outcome}`, async t => {
+    const result = deferred(), requests = [];
+    const second = { sellerId: "other", sellerName: "Other", sessionId: "cs_second", secret: "cs_second_secret_example" };
+    let lookup = { ...openCart, clientSecrets: [...openCart.clientSecrets, second] };
+    const f = cartScreen(t, [line], () => response(lookup), {
+      query: "step=payment",
+      read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+      rollback: body => { requests.push(body); return result.promise; },
+    });
+    f.view();
+    await flush();
+    const view = f.view();
+    const panel = view.find(n => n.type === "panel").props;
+    const back = view.find(n => n.props.children === "← Back to shipping").props.onClick;
+    const pending = back();
+    const again = back();
+    panel.onComplete();
+    assert.equal(f.view().some(n => n.type === "panel" && n.props.clientSecret === second.secret), false);
+    assert.deepEqual(requests, [{ sessionIds: ["cs_open", "cs_second"] }]);
+    result.resolve(outcome === "lost" ? response({}, 503) : response({ results: [
+      { sessionId: "cs_open", status: outcome === "restored" ? "restored" : "failed", reason: outcome },
+      { sessionId: "cs_second", status: "restored" },
+    ] }));
+    await Promise.all([pending, again]);
+    await flush();
+    f.view();
+    panel.onComplete();
+    assert.equal(f.navigation.length, 2);
+    assert.equal(f.navigation[0], "/cart?step=payment");
+    assert.ok(!f.navigation.includes("/cart?step=shipping"));
+    if (outcome !== "already_paid") {
+      const check = () => f.view().find(n => n.props.children === "Check payment status").props.onClick();
+      lookup = { ...paidCart, completedSessionIds: [] };
+      check();
+      await flush();
+      assert.ok(f.view().some(n => n.props.href === "/account/orders"));
+      assert.equal(f.view().some(continueButton), false);
+      lookup = { ...paidCart, completedSessionIds: ["cs_open"] };
+      check();
+      await flush();
+    }
+    assert.equal(f.view().some(n => n.type === "panel"), false);
+    assert.match(f.navigation.at(-1), /^\/checkout\/success\?session_id=cs_open/);
+    assert.equal(new URL(f.navigation.at(-1), "https://example.com").searchParams.get("partial"), "1");
+  });
+}
+
+test("a different open session cannot replace a processing payment during recovery", async t => {
+  let lookup = { ...paidCart, completedSessionIds: [], processingSessions: [{ sellerId: "shop", sessionId: "cs_pending" }] };
+  const f = cartScreen(t, [line], () => response(lookup));
+  f.view();
+  await flush();
+  const check = () => f.view().find(n => n.props.children === "Check payment status").props.onClick();
+  lookup = openCart;
+  check();
+  await flush();
+  assert.equal(f.view().some(n => n.type === "panel"), false);
+  assert.ok(f.view().some(n => n.props.href === "/account/orders"));
+  lookup = { ...paidCart, completedSessionIds: ["cs_pending"] };
+  check();
+  await flush();
+  assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_pending");
+});

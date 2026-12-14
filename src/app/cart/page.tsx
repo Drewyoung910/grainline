@@ -8,6 +8,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import GiftNoteSection from "@/components/GiftNoteSection";
+import CheckoutSteps from "@/components/CheckoutSteps";
 import CheckoutAddressSummary from "@/components/CheckoutAddressSummary";
 import ShippingAddressForm from "@/components/ShippingAddressForm";
 import ShippingRateSelector from "@/components/ShippingRateSelector";
@@ -598,8 +599,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     "retry" | "sign-in" | "receipt" | null
   >(null);
   const activePaymentIdRef = React.useRef<string | null>(null);
-  // The step entrance plays when the step changes, not on a reload. The main
-  // element is keyed by step, so the entrance is part of that step's first
+  const paymentRollbackRef = React.useRef<{ id: string; completed: boolean } | null>(null);
+  // The step entrance plays when the step changes, not on a reload. The content
+  // wrapper is keyed by step, so the entrance is part of that step's first
   // paint and never restarts over content already on screen.
   const [loadedStep] = React.useState(step);
   const [stepChanged, setStepChanged] = React.useState(false);
@@ -653,6 +655,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   );
 
   function replaceWithCompletedCheckout(sessionIds: string[]) {
+    setResumeIssue("receipt");
     clearCartSessionStorage({ includeAddress: true });
     clearCartGiftNotes();
     setHeldCheckout(null);
@@ -725,26 +728,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       return "payment";
     }
 
-    setClientSecrets([]);
-    setCurrentPaymentIndex(0);
-    const retrySecrets = attemptedSecrets.filter((entry) =>
-      retrySessionIds.has(entry.sessionId),
-    );
-    if (retrySecrets.length > 0) {
-      setHeldCheckout({
-        sellerIds: retrySecrets.map((entry) => entry.sellerId),
-        sessionIds: retrySecrets.map((entry) => entry.sessionId),
-        cleanupOnly: true,
-      });
-      setStep("review");
-      router.replace("/cart", { scroll: false });
-      return "retry";
-    }
     if (rollback.completedSessionIds.length > 0) {
       replaceWithCompletedCheckout(rollback.completedSessionIds);
       return "completed";
     }
-
+    setClientSecrets([]);
+    setCurrentPaymentIndex(0);
     setHeldCheckout(null);
     setStep("review");
     router.replace("/cart", { scroll: false });
@@ -815,7 +804,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           ![address.line2, address.phone].every(field => field == null || typeof field === "string")
         ))
       ) throw new Error("Could not verify checkout status.");
-      receiptMayBePartialRef.current = data.receiptMayBePartial === true;
+      // A vanished hold may have become an order. An unrelated or empty
+      // lookup cannot establish that a processing payment was cancelled.
+      if (heldCheckout?.processing && !heldCheckout.sessionIds.some(id => ids.has(id))) {
+        setResumeIssue("retry");
+        return "failed";
+      }
+      receiptMayBePartialRef.current ||= data.receiptMayBePartial === true;
       setResumeIssue(null);
       if (resumedProcessingSessions.length > 0) {
         const heldEntries = [
@@ -840,7 +835,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
       if (resumedSecrets.length === 0 && resumedCompletedIds.length > 0) {
         // Replace, or Back from the receipt lands here and bounces straight back.
-        setResumeIssue("receipt");
         replaceWithCompletedCheckout(resumedCompletedIds);
         return "resumed";
       }
@@ -2182,6 +2176,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       );
       return;
     }
+    if (paymentRollbackRef.current || !activePaymentId || activePaymentIdRef.current !== activePaymentId) return;
+    // Retire this panel synchronously. Stripe may still deliver completion
+    // while the server is trying to expire this whole group.
+    const pending = { id: activePaymentId, completed: false };
+    paymentRollbackRef.current = pending;
+    activePaymentIdRef.current = null;
     setRollingBackCheckout(true);
     setError(null);
     try {
@@ -2191,8 +2191,17 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           .filter((sessionId) => !completedSessionIds.has(sessionId)),
         accountSignal,
       );
-      if (!routeActiveRef.current) return;
-      if (!rollback.ok) {
+      if (!routeActiveRef.current || accountSignal.aborted) return;
+      if (pending.completed && !rollback.completedSessionIds.includes(pending.id) &&
+          !rollback.processingSessionIds.includes(pending.id)) {
+        // Conflicting or lost responses require a fresh server status check.
+        rollback.processingSessionIds.push(pending.id);
+      }
+      if (clientSecrets.length > 1 && (rollback.completedSessionIds.length || rollback.processingSessionIds.length) &&
+          rollback.completedSessionIds.length < clientSecrets.length) {
+        receiptMayBePartialRef.current = true;
+      }
+      if (!rollback.ok || rollback.processingSessionIds.length) {
         const recovery = applyFailedRollbackRecovery(rollback, clientSecrets);
         if (recovery === "payment") {
           setError(
@@ -2200,7 +2209,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           );
         } else if (recovery === "processing") {
           setError(
-            "One payment is still processing. Check its status before changing the cart.",
+            "We couldn’t confirm the final payment status. Check your orders before paying again.",
           );
         } else if (recovery === "retry") {
           setError(
@@ -2221,10 +2230,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       setStep("shipping");
       router.replace("/cart?step=shipping", { scroll: false });
     } finally {
+      paymentRollbackRef.current = null;
       setRollingBackCheckout(false);
     }
   }
 
+  const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const checkoutSteps = [
     { key: "review", label: "Cart" },
     { key: "address", label: "Address" },
@@ -2243,7 +2254,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     && !creatingSession
     && checkoutSteps.findIndex((entry) => entry.key === target) < currentStepIndex;
   const revisitStep = (target: (typeof checkoutSteps)[number]["key"]) => {
-    if (!canRevisitStep(target)) return;
+    if (creatingSessionRef.current || !canRevisitStep(target)) return;
     if (step === "shipping") {
       checkoutAttemptRef.current += 1;
       setSelectedRates({});
@@ -2263,50 +2274,25 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
   return (
     <main
-      key={step}
       data-scroll-anchor
       data-cart-steps={stepChanged ? "" : undefined}
-      className="mx-auto max-w-3xl p-4 sm:p-8 space-y-6"
+      className="mx-auto max-w-4xl space-y-6 p-4 pb-10 sm:p-8 sm:pb-12"
     >
-      <h1 className="font-display text-2xl font-semibold">Your cart</h1>
+      <h1 className="font-display text-2xl font-semibold">
+        {step === "review" ? "Your cart" : "Checkout"}
+      </h1>
 
-      {/* A restrained underline moves between steps. It keeps the progress
-          animation without nesting a second white pill inside the track. */}
-      <ol
-        className="relative mb-6 grid w-full max-w-md grid-cols-4 rounded-xl bg-[#EFEAE0] px-1 py-2 text-sm"
-        aria-label="Checkout progress"
-      >
-        <li
-          role="presentation"
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-1 left-1 h-0.5 w-[calc((100%_-_0.5rem)/4)] rounded-full bg-[#2C1F1A] transition-transform duration-[420ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none"
-          style={{ transform: `translateX(${currentStepIndex * 100}%)` }}
-        />
-        {checkoutSteps.map((entry) => (
-          <li
-            key={entry.key}
-            aria-current={step === entry.key ? "step" : undefined}
-            className={`relative z-[1] px-1 pb-1 text-center transition-colors duration-300 ${
-              step === entry.key
-                ? "font-semibold text-neutral-900"
-                : "text-neutral-600"
-            }`}
-          >
-            {canRevisitStep(entry.key) ? (
-              <button
-                type="button"
-                onClick={() => revisitStep(entry.key)}
-                className="rounded-md px-1 underline-offset-4 hover:text-neutral-900 hover:underline"
-              >
-                {entry.label}
-              </button>
-            ) : (
-              entry.label
-            )}
-          </li>
-        ))}
-      </ol>
+      <CheckoutSteps
+        className="max-w-md"
+        steps={checkoutSteps}
+        current={step}
+        canRevisit={canRevisitStep}
+        onRevisit={revisitStep}
+      />
 
+      {/* Only this part is replaced from step to step; the heading and the bar
+          above stay put. */}
+      <div key={step} data-step-content className="space-y-6">
       {error && (
         <div
           role="alert"
@@ -2337,7 +2323,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                     ? "You have separate checkouts and a payment is processing. Check its status before changing your cart."
                     : "You have separate checkouts. Check their status, or cancel all open checkouts in this cart to start again."
                   : heldCheckout.processing
-                    ? "Your payment is still processing. Your pieces remain held while we wait for confirmation."
+                    ? "Check your payment status before trying again or making changes to your cart."
                     : heldCheckout.cleanupOnly
                       ? "Checkout cleanup needs another try before you can change this cart."
                       : "Your pieces are held for checkout. Editing the cart ends this checkout. Cancel checkout to check available stock before adding more."}
@@ -2472,26 +2458,35 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
       {/* Step 2: Address */}
       {step === "address" && (
-        <div className="max-w-xl py-2">
-          <h2 className="font-display text-2xl text-neutral-900 mb-6">
-            Shipping address
-          </h2>
-          <ShippingAddressForm
-            isSignedIn={!needsSignIn}
-            initialAddress={shippingAddress}
-            onBack={() => revisitStep("review")}
-            onConfirm={(address) => {
-              if (!routeActiveRef.current) return;
-              setShippingAddress(address);
-              clearCartSessionStorage({ includeAddress: true });
-              setSelectedRates({});
-              setClientSecrets([]);
-              setCurrentPaymentIndex(0);
-              clearCompletedCheckoutSessions();
-              setStep("shipping");
-              router.push("/cart?step=shipping", { scroll: false });
-            }}
-          />
+        <div className="grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_16rem]">
+          <div className="min-w-0">
+            <h2 className="font-display text-2xl text-neutral-900 mb-6">
+              Shipping address
+            </h2>
+            <ShippingAddressForm
+              isSignedIn={!needsSignIn}
+              initialAddress={shippingAddress}
+              onBack={() => revisitStep("review")}
+              onConfirm={(address) => {
+                if (!routeActiveRef.current) return;
+                setShippingAddress(address);
+                clearCartSessionStorage({ includeAddress: true });
+                setSelectedRates({});
+                setClientSecrets([]);
+                setCurrentPaymentIndex(0);
+                clearCompletedCheckoutSessions();
+                setStep("shipping");
+                router.push("/cart?step=shipping", { scroll: false });
+              }}
+            />
+          </div>
+          <aside className="rounded-xl bg-[#EFEAE0] p-4 text-sm">
+            <div className="flex justify-between gap-2 font-medium">
+              <span>{itemCount} {itemCount === 1 ? "item" : "items"}</span>
+              <span className="tabular-nums">{formatCurrencyCents(reviewSubtotal(items), cartCurrency)}</span>
+            </div>
+            <p className="mt-2 text-neutral-600">Item subtotal before shipping, gift wrap and tax.</p>
+          </aside>
         </div>
       )}
 
@@ -2504,13 +2499,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             <button
               type="button"
               disabled={creatingSession}
-              onClick={() => {
-                checkoutAttemptRef.current += 1;
-                setSelectedRates({});
-                clearCartSessionStorage();
-                setStep("address");
-                router.push("/cart?step=address", { scroll: false });
-              }}
+              onClick={() => revisitStep("address")}
               className="text-sm text-neutral-500 hover:text-neutral-700 whitespace-nowrap flex-shrink-0 disabled:cursor-wait disabled:opacity-50"
             >
               Change
@@ -2646,13 +2635,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
               <button
                 type="button"
                 disabled={creatingSession}
-                onClick={() => {
-                  checkoutAttemptRef.current += 1;
-                  setSelectedRates({});
-                  clearCartSessionStorage();
-                  setStep("address");
-                  router.push("/cart?step=address", { scroll: false });
-                }}
+                onClick={() => revisitStep("address")}
                 className="w-full text-sm text-neutral-500 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50"
               >
                 ← Back to address
@@ -2683,35 +2666,40 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             </p>
           )}
           {currentPaymentIndex < clientSecrets.length ? (
-            <EmbeddedCheckoutPanel
-              key={clientSecrets[currentPaymentIndex].sessionId}
-              clientSecret={clientSecrets[currentPaymentIndex].secret}
-              sellerName={clientSecrets[currentPaymentIndex].sellerName}
-              currentIndex={currentPaymentIndex + 1}
-              totalCount={clientSecrets.length}
-              onComplete={() => {
-                if (
-                  accountSignal.aborted || !routeActiveRef.current ||
-                  !activePaymentId || activePaymentIdRef.current !== activePaymentId
-                ) return;
-                activePaymentIdRef.current = null;
-                flushSync(() => {
-                  markCheckoutSessionCompleted(
-                    clientSecrets[currentPaymentIndex]?.sessionId,
-                  );
-                });
-                if (currentPaymentIndex < clientSecrets.length - 1) {
-                  setCurrentPaymentIndex((prev) => prev + 1);
-                } else {
-                  // All payments complete — clean up and redirect
-                  const sessionIds = [...new Set([
-                    ...Array.from(completedSessionIds),
-                    ...clientSecrets.map((entry) => entry.sessionId),
-                  ])];
-                  replaceWithCompletedCheckout(sessionIds);
-                }
-              }}
-            />
+            <div inert={rollingBackCheckout} aria-busy={rollingBackCheckout}>
+              <EmbeddedCheckoutPanel
+                key={clientSecrets[currentPaymentIndex].sessionId}
+                clientSecret={clientSecrets[currentPaymentIndex].secret}
+                sellerName={clientSecrets[currentPaymentIndex].sellerName}
+                currentIndex={currentPaymentIndex + 1}
+                totalCount={clientSecrets.length}
+                onComplete={() => {
+                  if (accountSignal.aborted || !routeActiveRef.current || !activePaymentId) return;
+                  const pending = paymentRollbackRef.current;
+                  if (pending?.id === activePaymentId) {
+                    pending.completed = true;
+                    return;
+                  }
+                  if (activePaymentIdRef.current !== activePaymentId) return;
+                  activePaymentIdRef.current = null;
+                  flushSync(() => {
+                    markCheckoutSessionCompleted(
+                      clientSecrets[currentPaymentIndex]?.sessionId,
+                    );
+                  });
+                  if (currentPaymentIndex < clientSecrets.length - 1) {
+                    setCurrentPaymentIndex((prev) => prev + 1);
+                  } else {
+                    // All payments complete — clean up and redirect
+                    const sessionIds = [...new Set([
+                      ...Array.from(completedSessionIds),
+                      ...clientSecrets.map((entry) => entry.sessionId),
+                    ])];
+                    replaceWithCompletedCheckout(sessionIds);
+                  }
+                }}
+              />
+            </div>
           ) : (
             <div className="text-center py-8">
               <p className="text-neutral-600">
@@ -2748,6 +2736,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           )}
         </>
       )}
+      </div>
     </main>
   );
 }

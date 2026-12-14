@@ -1125,7 +1125,7 @@ html[data-sorting] * {
 @media (prefers-reduced-motion: no-preference) {
   /* Checkout: each step's content rises in when the step changes; the
      current step's pill springs in. */
-  [data-cart-steps] > :nth-child(n + 3) {
+  [data-cart-steps] > [data-step-content] {
     animation: step-in 0.4s var(--motion-ease-out) backwards;
   }
   .step-pill-in {

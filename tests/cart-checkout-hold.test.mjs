@@ -12,6 +12,7 @@ import { cartQuantityLimit, heldCheckoutFromResume } from "../src/lib/cartChecko
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
   scope.clientSecretMatchesSession ??= repairPolicy.clientSecretMatchesSession;
+  scope.heldCheckout ??= null;
   scope.setResumeIssue ??= () => {};
   scope.accountSignal ??= new AbortController().signal;
   scope.receiptMayBePartialRef ??= { current: false };
@@ -1343,6 +1344,7 @@ test("Back from payment removes released sessions and keeps the failed live chec
   const scope = {
     rollingBackCheckout: false,
     completedSessionIds: new Set(),
+    activePaymentId: "cs_expired", activePaymentIdRef: { current: "cs_expired" }, paymentRollbackRef: { current: null },
     clientSecrets: originalSecrets,
     setError: (value) => calls.push(["error", value]),
     setRollingBackCheckout: (value) => calls.push(["rolling", value]),

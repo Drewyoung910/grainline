@@ -1026,7 +1026,7 @@ const cartFile = "src/app/cart/page.tsx";
 function accountCart(response) {
   const account = new AbortController();
   const f = creationFixture("cart", response, {
-    accountSignal: account.signal, resumeGenerationRef: { current: 0 },
+    heldCheckout: null, accountSignal: account.signal, resumeGenerationRef: { current: 0 },
     routeAbortRef: { current: new AbortController() }, loadRequestRef: { current: 0 },
     activePaymentIdRef: { current: null },
     resetCart: () => f.calls.push(["reset"]), dismiss() {},
@@ -1068,6 +1068,7 @@ test("account clear prevents late return to shipping and delayed removal or Undo
   const f = accountCart(readySession);
   const ports = {
     ...f.scope, rollingBackCheckout: false, completedSessionIds: new Set(),
+    activePaymentId: "cs_old", activePaymentIdRef: { current: "cs_old" }, paymentRollbackRef: { current: null },
     clientSecrets: [{ sessionId: "cs_old" }], setRollingBackCheckout() {},
     rollbackCheckoutSessions: () => reply.promise, needsSignIn: false,
     setPendingQuantities() {}, heldCheckout: null, notifyCartUpdated() {}, toast() {},

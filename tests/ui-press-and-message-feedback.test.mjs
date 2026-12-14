@@ -47,3 +47,26 @@ test("the conversation tabs keep to their column when they carry counts", () => 
   assert.match(controls, /<SegmentedControl[\s\S]*?\bdense\b/u);
   assert.match(controls, /grid-cols-\[minmax\(0,1fr\)\]/u);
 });
+
+test("the shipping form says what is missing itself instead of the browser's bubble", () => {
+  const form = source("src/components/FulfillmentActionForm.tsx");
+  assert.match(form, /noValidate/u);
+  assert.doesNotMatch(form, /\srequired\n/u);
+  assert.match(form, /Choose the carrier\./u);
+  assert.match(form, /Enter the tracking number\./u);
+  // Nothing is sent until both are there.
+  assert.ok(form.indexOf("if (gap)") < form.indexOf("fetch("));
+  for (const file of ["src/components/FulfillmentActionForm.tsx", "src/components/LabelSection.tsx"]) {
+    assert.doesNotMatch(source(file), /<button(?![^>]*\btype=)[^>]*>/u, file);
+  }
+});
+
+test("the cart and Buy now share one step bar, and only the step's content is replaced", () => {
+  const cart = source("src/app/cart/page.tsx");
+  const buyNow = source("src/components/BuyNowCheckoutModal.tsx");
+  for (const checkout of [cart, buyNow]) assert.match(checkout, /<CheckoutSteps\b/u);
+  assert.match(cart, /<div key=\{step\} data-step-content/u);
+  assert.match(source("src/app/globals.css"), /\[data-cart-steps\] > \[data-step-content\]/u);
+  // The delivery address is never cut off with an ellipsis.
+  assert.doesNotMatch(buyNow, /truncate[^"]*">\s*<span[^>]*>\s*Delivering to/u);
+});

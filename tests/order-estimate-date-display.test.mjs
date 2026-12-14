@@ -244,7 +244,7 @@ test("rejected label purchase shows the error and requires a fresh selection bef
   let cursor = 0;
   const Label = loadWithStubs(source("src/components/LabelSection.tsx"), {
     "@/lib/money": money, "@/lib/listingPackageInput": packageInput,
-    react: { ...React, useState(initial) {
+    react: { ...React, useRef(initial) { return state[cursor++] ??= { current: initial }; }, useState(initial) {
       const index = cursor++;
       if (index === state.length) state.push(initial);
       return [state[index], value => { state[index] = value; }];

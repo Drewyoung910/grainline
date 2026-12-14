@@ -57,6 +57,7 @@ export default function LabelSection({
   shippingTitle,
   currency,
 }: LabelSectionProps) {
+  const requestInFlight = React.useRef(false);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [quote, setQuote] = React.useState<LabelQuote | null>(null);
@@ -70,7 +71,7 @@ export default function LabelSection({
       <div className="space-y-2">
         <div className="flex items-center gap-2">
           <a
-            href={`/api/orders/${orderId}/label`}
+            href={`/api/orders/${orderId}/label${packageId ? "?package=" + encodeURIComponent(packageId) : ""}`}
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-success-solid btn-sm"
@@ -130,6 +131,8 @@ export default function LabelSection({
   }
 
   async function purchaseLabel(rate?: Rate) {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
     let uncertain = !!rate;
     setError(null);
     setLoading(true);
@@ -144,6 +147,7 @@ export default function LabelSection({
       if (res.status === 202 && data.requiresRateSelection) {
         setSelectedRate(null);
         setQuote({ rates: data.rates, parcel: data.parcel });
+        requestInFlight.current = false;
         setLoading(false);
         return;
       }
@@ -164,6 +168,7 @@ export default function LabelSection({
       }
       setSelectedRate(null);
       setQuote(null);
+      requestInFlight.current = false;
       setError((e as Error).message);
       setLoading(false);
     }
@@ -211,7 +216,7 @@ export default function LabelSection({
               <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-neutral-50 has-disabled:cursor-wait has-disabled:opacity-70">
                 <input
                   type="radio"
-                  name="rate"
+                  name={`label-rate-${orderId}-${packageId ?? "order"}`}
                   value={r.objectId}
                   checked={selectedRate?.objectId === r.objectId}
                   onChange={() => setSelectedRate(r)}
@@ -240,16 +245,16 @@ export default function LabelSection({
           </p>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <button
+          <button type="button"
             onClick={confirmRate}
             disabled={!selectedRate || loading || confirming}
-            className="rounded-full bg-[#2C1F1A] px-4 py-2 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-50"
+            className="btn btn-primary btn-sm"
           >
             {confirming ? "Purchasing…" : selectedRate
               ? `Purchase label for ${fmtMoney(selectedRate.amountCents, currency)}`
               : "Purchase label"}
           </button>
-          <button
+          <button type="button"
             onClick={() => { setQuote(null); setSelectedRate(null); setError(null); }}
             disabled={loading || confirming}
             className="text-sm text-neutral-500 hover:text-neutral-800"
@@ -269,10 +274,10 @@ export default function LabelSection({
           {error}
         </div>
       )}
-      <button
+      <button type="button"
         onClick={() => purchaseLabel()}
         disabled={loading}
-        className="rounded-full bg-[#2C1F1A] px-4 py-2 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-50"
+        className="btn btn-primary btn-sm"
       >
         {loading ? "Getting rates…" : "Get label rates"}
       </button>

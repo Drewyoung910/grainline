@@ -62,7 +62,7 @@ describe("Order label fixed-authority release", () => {
     );
     assert.match(route, /source: "shippo_label_mode_mismatch"/);
     assert.doesNotMatch(route, /return privateJson\(\{[\s\S]{0,200}labelUrl/);
-    assert.match(component, /href=\{`\/api\/orders\/\$\{orderId\}\/label`\}/);
+    assert.match(component, /href=\{`\/api\/orders\/\$\{orderId\}\/label\$\{packageId \? "\?package=" \+ encodeURIComponent\(packageId\) : ""\}`\}/);
     assert.doesNotMatch(component, /labelUrl/);
     assert.match(detailAuthority, /grainline_order_seller_detail_v5/);
     assert.doesNotMatch(detailState, /labelUrl|label_url/);

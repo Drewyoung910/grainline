@@ -280,9 +280,9 @@ export default function ShippingRateSelector({
         return (
           <label
             key={rate.objectId}
-            className={`flex items-center justify-between p-3 rounded-md border transition-colors ${disabled ? "cursor-default opacity-70" : "cursor-pointer"} ${
+            className={`flex min-h-[3.75rem] items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-[background-color,border-color,box-shadow] ${disabled ? "cursor-default opacity-70" : "cursor-pointer"} ${
               isSelected
-                ? "bg-amber-50 border-amber-200"
+                ? "border-[#2C1F1A] bg-[#FBF8F3] shadow-[inset_0_0_0_1px_#2C1F1A]"
                 : "bg-white border-neutral-200 hover:border-neutral-300"
             }`}
           >
@@ -294,15 +294,15 @@ export default function ShippingRateSelector({
                 onChange={() => onSelect(rate)}
                 className="radio-spring shrink-0"
               />
-              <span className="min-w-0 text-sm text-neutral-700 [overflow-wrap:anywhere]">
+              <span className="min-w-0 text-sm font-medium text-neutral-900 [overflow-wrap:anywhere]">
                 {rateTitle(rate)}
                 {rate.objectId === "pickup" ? (
-                  <span className="block text-xs text-neutral-500">
+                  <span className="block text-xs font-normal text-neutral-600">
                     Confirm the pickup location with the maker by message before paying.
                   </span>
                 ) : rate.estDays != null && (
-                  <span className="text-xs text-neutral-500 ml-1">
-                    · {rate.estDays === 1 ? "1 business day" : `${rate.estDays} business days`}
+                  <span className="block text-xs font-normal text-neutral-600">
+                    {rate.estDays === 1 ? "1 business day" : `${rate.estDays} business days`}
                   </span>
                 )}
               </span>

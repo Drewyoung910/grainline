@@ -21,7 +21,7 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
   const states = [];
   let index;
   const { default: LabelSection } = loadWithStubs("src/components/LabelSection.tsx", {
-    react: { useState(initial) {
+    react: { useRef(initial) { return states[index++] ??= { current: initial }; }, useState(initial) {
       const id = index++;
       if (!(id in states)) states[id] = initial;
       return [states[id], value => { states[id] = value; }];
@@ -44,10 +44,65 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
     respond = reply;
     await render().find(node => node.type === "button").props.onClick();
     render().find(node => node.type === "input").props.onChange();
-    await render().find(node => node.type === "button").props.onClick();
+    const confirm = render().find(node => node.type === "button").props.onClick;
+    await Promise.all([confirm(), confirm()]);
+    if (held) await confirm();
     assert.deepEqual(requests, [{ packageId }, { packageId, rateObjectId: "rate", expectedAmountCents: 900 }]);
     const buttons = render().filter(node => node.type === "button");
     assert.deepEqual(buttons.map(node => node.props.children), [held ? "Check label status" : "Get label rates"]);
     assert.ok(render().some(node => node.props.role === "alert"));
   }
+});
+
+test("label downloads always use the seller endpoint and preserve the package selection", () => {
+  const Label = loadWithStubs("src/components/LabelSection.tsx", {
+    react: { useRef: () => ({}), useState: value => [value] },
+  }).default;
+  for (const [packageId, suffix] of [[undefined, ""], ["one&two", "?package=one%26two"]]) {
+    const tree = Label({ orderId: "order", packageId, labelStatus: "PURCHASED" });
+    assert.equal(controls(tree).find(n => n.type === "a").props.href, "/api/orders/order/label" + suffix);
+  }
+});
+
+test("manual fulfillment focuses missing fields and submits once for the intended package", async t => {
+  const sent = [], focused = [];
+  let refreshes = 0;
+  const NativeData = globalThis.FormData;
+  t.mock.method(globalThis, "FormData", class extends NativeData {
+    constructor(fields) {
+      super();
+      for (const [key, value] of Object.entries(fields)) this.append(key, value);
+    }
+  });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    sent.push({ url, body: JSON.parse(options.body) });
+    return { type: "opaqueredirect" };
+  });
+  const Form = loadWithStubs("src/components/FulfillmentActionForm.tsx", {
+    react: { useState: value => [value, () => {}], useRef: current => ({ current }), useId: () => "hint" },
+    "next/navigation": { useRouter: () => ({ refresh: () => refreshes++ }) },
+  }).default;
+  for (const action of ["shipped", "replace_tracking", "ready_for_pickup"]) {
+    const delivery = action !== "ready_for_pickup";
+    const tree = Form({ orderId: "order", packageId: delivery ? "unit2" : undefined,
+      action: delivery ? "shipped" : action, replacement: action === "replace_tracking" });
+    const submit = currentTarget => tree.props.onSubmit({ preventDefault() {}, currentTarget });
+    const fields = {};
+    if (delivery) {
+      for (const { props } of controls(tree).filter(n => n.props.name)) {
+        props.ref.current = { focus: () => focused.push(props.name) };
+      }
+      await submit(fields);
+      fields.trackingCarrier = "UPS";
+      fields.trackingNumber = "   ";
+      await submit(fields);
+      assert.deepEqual(focused.splice(0), ["trackingCarrier", "trackingNumber"]);
+      fields.trackingNumber = "  TRACK123  ";
+    }
+    assert.equal(sent.length, 0);
+    await Promise.all([submit(fields), submit(fields)]);
+    assert.deepEqual(sent.splice(0), [{ url: "/api/orders/order/fulfillment",
+      body: delivery ? { action, packageId: "unit2", trackingCarrier: "UPS", trackingNumber: "TRACK123" } : { action } }]);
+  }
+  assert.equal(refreshes, 3);
 });
