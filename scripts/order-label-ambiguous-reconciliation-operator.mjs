@@ -30,10 +30,11 @@ import {
 } from "./postgres-url-safety.mjs";
 
 const { Client } = pg;
+const helpers = createJiti(import.meta.url);
+const { shippoJson } = await helpers.import("../src/lib/shippoHttp.ts");
 const {
   consistentShippoRate, isDefinitiveLabelRejection, matchesRecordedLabel, matchesShippoRateId, providerTrackingNumber,
-} = await createJiti(import.meta.url)
-  .import("../src/lib/shippoRateEvidence.ts");
+} = await helpers.import("../src/lib/shippoRateEvidence.ts");
 
 export const ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRMATION =
   "reconcile-one-reviewed-ambiguous-order-label-claim";
@@ -45,7 +46,6 @@ const RUNTIME_ROLE = "grainline_app_runtime";
 const SHIPPO_ORIGIN = "https://api.goshippo.com";
 const SHIPPO_PAGE_SIZE = 100;
 const MAX_SHIPPO_PAGES = 100;
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,255}$/;
@@ -85,18 +85,9 @@ function reviewedStripeMode(apiKey) {
   throw new Error("STRIPE_SECRET_KEY does not identify a reviewed Stripe credential");
 }
 
-export function parseOrderLabelAmbiguousReconciliationConfig(
-  env = process.env,
-  {
-    evidenceDirectory = ORDER_LABEL_AMBIGUOUS_EVIDENCE_DIRECTORY,
-    evidenceExists = existsSync,
-  } = {},
-) {
+function parseOperatorTarget(env, confirmation) {
   assertDeterministicPostgresEnvironment(env, "Order label ambiguous reconciliation");
-  if (
-    env.ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRM
-      !== ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRMATION
-  ) {
+  if (env.ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRM !== confirmation) {
     throw new Error("Order label ambiguous reconciliation confirmation is invalid");
   }
   const expectedCommit = required(
@@ -107,16 +98,78 @@ export function parseOrderLabelAmbiguousReconciliationConfig(
     throw new Error("Order label ambiguous reconciliation commit is invalid");
   }
   const orderId = required(env, "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_ORDER_ID");
-  const claimId = required(env, "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CLAIM_ID");
   const staffUserId = required(
     env,
     "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_STAFF_USER_ID",
   );
+  if (!isId(orderId) || orderId.length > 191 || !isId(staffUserId) || staffUserId.length > 128) {
+    throw new Error("Order label ambiguous reconciliation identity is invalid");
+  }
+  const directUrl = required(env, "DIRECT_URL");
+  const directUrlSha256 = sha256(directUrl);
+  if (
+    !SHA256_PATTERN.test(required(env, "PRODUCTION_MIGRATION_DIRECT_URL_SHA256"))
+    || directUrlSha256 !== env.PRODUCTION_MIGRATION_DIRECT_URL_SHA256
+  ) {
+    throw new Error("DIRECT_URL does not match the protected Production digest");
+  }
+  const ownerIdentity = parseVercelRuntimeDatabaseIdentity(directUrl, "DIRECT_URL");
+  const reviewed = REVIEWED_PRODUCTION_RUNTIME_IDENTITY;
+  if (
+    ownerIdentity.isPooler
+    || ownerIdentity.username !== OWNER_ROLE
+    || ownerIdentity.endpointId !== reviewed.endpointId
+    || ownerIdentity.region !== reviewed.region
+    || ownerIdentity.databaseName !== reviewed.databaseName
+    || env.MIGRATION_DB_ROLE !== OWNER_ROLE
+  ) {
+    throw new Error("Order label reconciliation database roles or production target drifted");
+  }
+
+  return { directUrl, directUrlSha256, expectedCommit, orderId, staffUserId };
+}
+
+export function parseOrderLabelInspectionConfig(
+  env = process.env,
+  { evidenceDirectory = ORDER_LABEL_AMBIGUOUS_EVIDENCE_DIRECTORY, evidenceExists = existsSync } = {},
+) {
+  const target = parseOperatorTarget(env, "inspect-one-order-label-claim-read-only");
+  for (const key of ["CLAIM_ID", "CLAIM_GENERATION", "REVIEW_SHA256", "TRANSACTION_ID", "EVIDENCE_PATH"]) {
+    if (env[`ORDER_LABEL_AMBIGUOUS_RECONCILIATION_${key}`] != null) {
+      throw new Error("Inspection does not accept reconciliation inputs");
+    }
+  }
+  const attempt = positiveInteger(env, "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_ATTEMPT");
+  if (attempt > 999999) throw new Error("Inspection attempt is out of range");
+  const evidencePath = path.resolve(evidenceDirectory,
+    `order-label-inspection-${target.expectedCommit}-${sha256(target.orderId)}-${attempt}.json`);
+  if (evidenceExists(evidencePath) || evidenceExists(`${evidencePath}.next`)) {
+    throw new Error("Order label inspection evidence path is not fresh");
+  }
+  return Object.freeze({ ...target, evidencePath });
+}
+
+export function parseOrderLabelAmbiguousReconciliationConfig(
+  env = process.env,
+  {
+    evidenceDirectory = ORDER_LABEL_AMBIGUOUS_EVIDENCE_DIRECTORY,
+    evidenceExists = existsSync,
+  } = {},
+) {
+  const target = parseOperatorTarget(env, ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRMATION);
+  const { expectedCommit } = target;
+  const reviewSha256 = env.ORDER_LABEL_AMBIGUOUS_RECONCILIATION_REVIEW_SHA256;
+  const claimId = env.ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CLAIM_ID;
   const claimGeneration = positiveInteger(
     env,
     "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CLAIM_GENERATION",
   );
-  if (!isId(orderId) || !isId(staffUserId) || !CLAIM_PATTERN.test(claimId)) {
+  if (
+    env.ORDER_LABEL_AMBIGUOUS_RECONCILIATION_ATTEMPT != null
+    || (reviewSha256 === undefined
+      ? typeof claimId !== "string" || !CLAIM_PATTERN.test(claimId)
+      : claimId !== undefined || typeof reviewSha256 !== "string" || !SHA256_PATTERN.test(reviewSha256))
+  ) {
     throw new Error("Order label ambiguous reconciliation identity is invalid");
   }
   const requestedTransactionId =
@@ -127,30 +180,15 @@ export function parseOrderLabelAmbiguousReconciliationConfig(
     throw new Error("Order label ambiguous reconciliation transaction identity is invalid");
   }
 
-  const directUrl = required(env, "DIRECT_URL");
-  const databaseUrl = required(env, "DATABASE_URL");
-  const directUrlSha256 = sha256(directUrl);
-  if (
-    !SHA256_PATTERN.test(required(env, "PRODUCTION_MIGRATION_DIRECT_URL_SHA256"))
-    || directUrlSha256 !== env.PRODUCTION_MIGRATION_DIRECT_URL_SHA256
-  ) {
-    throw new Error("DIRECT_URL does not match the protected Production digest");
-  }
-  const ownerIdentity = parseVercelRuntimeDatabaseIdentity(directUrl, "DIRECT_URL");
-  const runtimeIdentity = parseVercelRuntimeDatabaseIdentity(databaseUrl, "DATABASE_URL");
   const reviewed = REVIEWED_PRODUCTION_RUNTIME_IDENTITY;
+  const databaseUrl = required(env, "DATABASE_URL");
+  const runtimeIdentity = parseVercelRuntimeDatabaseIdentity(databaseUrl, "DATABASE_URL");
   if (
-    ownerIdentity.isPooler
-    || ownerIdentity.username !== OWNER_ROLE
-    || runtimeIdentity.isPooler !== true
+    runtimeIdentity.isPooler !== true
     || runtimeIdentity.username !== RUNTIME_ROLE
-    || ownerIdentity.endpointId !== reviewed.endpointId
     || runtimeIdentity.endpointId !== reviewed.endpointId
-    || ownerIdentity.region !== reviewed.region
     || runtimeIdentity.region !== reviewed.region
-    || ownerIdentity.databaseName !== reviewed.databaseName
     || runtimeIdentity.databaseName !== reviewed.databaseName
-    || env.MIGRATION_DB_ROLE !== OWNER_ROLE
     || env.RUNTIME_DB_ROLE !== RUNTIME_ROLE
   ) {
     throw new Error("Order label reconciliation database roles or production target drifted");
@@ -170,11 +208,13 @@ export function parseOrderLabelAmbiguousReconciliationConfig(
   // Generation numbers repeat across orders. Keep the original one-shot
   // filename valid, and allow a private file per claim and inspection.
   const stem = `order-label-ambiguous-reconciliation-${expectedCommit}-${claimGeneration}`;
+  const identity = reviewSha256 ?? sha256(claimId);
   const file = path.basename(evidencePath);
+  const legacyName = claimId && file === stem + ".json";
   const attempt = file.match(/-([1-9][0-9]{0,5})\.json$/)?.[1];
   if (
     path.dirname(evidencePath) !== path.resolve(evidenceDirectory)
-    || (file !== stem + ".json" && (!attempt || file !== `${stem}-${sha256(claimId)}-${attempt}.json`))
+    || (!legacyName && (!attempt || file !== `${stem}-${identity}-${attempt}.json`))
     || evidenceExists(evidencePath)
     || evidenceExists(`${evidencePath}.next`)
   ) {
@@ -182,18 +222,14 @@ export function parseOrderLabelAmbiguousReconciliationConfig(
   }
 
   return Object.freeze({
+    ...target,
     claimGeneration,
-    claimId,
+    ...(reviewSha256 ? { reviewSha256 } : { claimId }),
     databaseUrl,
-    directUrl,
-    directUrlSha256,
     evidencePath,
-    expectedCommit,
-    orderId,
     requestedTransactionId,
     shippoApiKey,
     shippoTestMode,
-    staffUserId,
     stripeSecretKey,
   });
 }
@@ -339,22 +375,10 @@ function exactShippoNextPage(value, currentPage, rateObjectId) {
 }
 
 async function readShippoJson(url, config, fetchImpl) {
-  const response = await fetchImpl(url, {
+  return shippoJson(url, {
+    method: "GET",
     headers: { Authorization: `ShippoToken ${config.shippoApiKey}` },
-    redirect: "error",
-  });
-  if (!response.ok) {
-    throw new Error(`Shippo reconciliation request failed with HTTP ${response.status}`);
-  }
-  const length = response.headers?.get?.("content-length");
-  if (length && (!/^\d+$/.test(length) || Number(length) > MAX_RESPONSE_BYTES)) {
-    throw new Error("Shippo reconciliation response exceeded its size bound");
-  }
-  const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_RESPONSE_BYTES) {
-    throw new Error("Shippo reconciliation response exceeded its size bound");
-  }
-  return JSON.parse(text);
+  }, { timeoutMs: 15_000 }, fetchImpl);
 }
 
 async function loadRateEvidence(transaction, claim, config, fetchImpl) {
@@ -407,8 +431,12 @@ export async function scanOrderLabelProviderTransactions(
   config,
   fetchImpl = fetch,
 ) {
-  const transactions = [];
+  // Retain redacted facts and at most one raw match. Provider pages can
+  // include addresses, tracking numbers and signed label links.
   const scanFacts = [];
+  const transactionIdentities = new Set();
+  let transaction = null;
+  let conflictingPurchase = false;
   let expectedCount = null;
   let page = 1;
   let url = `${SHIPPO_ORIGIN}/transactions/?rate=${encodeURIComponent(claim.rateObjectId)}`
@@ -418,7 +446,9 @@ export async function scanOrderLabelProviderTransactions(
       throw new Error("Shippo transaction scan exceeded its reviewed page bound");
     }
     const payload = object(await readShippoJson(url, config, fetchImpl), "Shippo transaction page");
-    if (!Array.isArray(payload.results) || !Number.isSafeInteger(payload.count) || payload.count < 0) {
+    if (!Array.isArray(payload.results) || payload.results.length > SHIPPO_PAGE_SIZE
+      || !Number.isSafeInteger(payload.count) || payload.count < 0
+      || (payload.count > 0 && !payload.results.length)) {
       throw new Error("Shippo transaction page shape is invalid");
     }
     if (payload.count > SHIPPO_PAGE_SIZE * MAX_SHIPPO_PAGES) {
@@ -428,27 +458,27 @@ export async function scanOrderLabelProviderTransactions(
     if (payload.count !== expectedCount) {
       throw new Error("Shippo transaction scan count changed between pages");
     }
-    scanFacts.push(...payload.results.map((transaction) =>
-      transactionScanFact(transaction, claim.rateObjectId, config.shippoTestMode),
-    ));
-    transactions.push(...payload.results);
+    for (const entry of payload.results) {
+      const fact = transactionScanFact(entry, claim.rateObjectId, config.shippoTestMode);
+      if (transactionIdentities.has(fact.idSha256)) {
+        throw new Error("Shippo transaction scan repeated a transaction identity");
+      }
+      transactionIdentities.add(fact.idSha256);
+      scanFacts.push(fact);
+      if (claimMetadata(entry) === claim.claimId) {
+        if (transaction) throw new Error("Shippo reconciliation found multiple transactions for one exact claim");
+        transaction = entry;
+      } else if (entry.status !== "ERROR" || (entry.label_url != null && entry.label_url !== "")
+        || (entry.tracking_number != null && entry.tracking_number !== "")) {
+        conflictingPurchase = true;
+      }
+    }
     url = exactShippoNextPage(payload.next, page, claim.rateObjectId);
-    if ((transactions.length < expectedCount) !== Boolean(url)) {
+    if (scanFacts.length > expectedCount || (scanFacts.length < expectedCount) !== Boolean(url)) {
       throw new Error("Shippo transaction pagination is incomplete or overlong");
     }
     page += 1;
   }
-  if (transactions.length !== expectedCount) {
-    throw new Error("Shippo transaction scan did not account for the exact result count");
-  }
-  const transactionIdentities = scanFacts.map((fact) => fact.idSha256);
-  if (new Set(transactionIdentities).size !== transactionIdentities.length) {
-    throw new Error("Shippo transaction scan repeated a transaction identity");
-  }
-
-  const matches = transactions.filter((transaction) =>
-    claimMetadata(transaction) === claim.claimId,
-  );
   const providerScanSha256 = sha256(JSON.stringify({
     claimGeneration: claim.claimGeneration,
     rateObjectIdSha256: sha256(claim.rateObjectId),
@@ -457,18 +487,11 @@ export async function scanOrderLabelProviderTransactions(
       : null,
     scanFacts,
   }));
-  if (matches.length > 1) {
-    throw new Error("Shippo reconciliation found multiple transactions for one exact claim");
-  }
-  if (matches.length === 0) {
+  if (!transaction) {
     return Object.freeze({ kind: "no_transaction", providerScanSha256 });
   }
-  const transaction = matches[0];
   // A second purchase on this same rate may have lost its metadata.
-  // Never invite a retry if the scan contains any unresolved transaction.
-  if (transaction.status === "ERROR" && transactions.some(other => other !== transaction &&
-    (other.status !== "ERROR" || (other.label_url != null && other.label_url !== "")
-      || (other.tracking_number != null && other.tracking_number !== "")))) {
+  if (transaction.status === "ERROR" && conflictingPurchase) {
     throw new Error("Shippo rejection has conflicting purchase evidence on the same rate");
   }
   if (
@@ -504,6 +527,10 @@ export async function readOrderLabelAmbiguousClaim(ownerClient, config) {
     [config.staffUserId, config.orderId, config.claimId, config.claimGeneration],
   );
   const value = exactDatabaseResult(result.rows, "Order label ambiguous claim read");
+  return validatedClaim(value, config);
+}
+
+function validatedClaim(value, config) {
   if (!value) {
     throw new Error("Exact ambiguous Order label claim is not available to the reviewed staff actor");
   }
@@ -585,6 +612,64 @@ export async function readOrderLabelAmbiguousClaim(ownerClient, config) {
   return claim;
 }
 
+// The queue exposes an order only. Resolve one purchase in the owner session
+// through the same active-staff and eligibility checks as exact-claim recovery.
+// No transaction remains open during review, provider I/O or application writes.
+async function currentPurchase(ownerClient, config) {
+  await ownerClient.query("BEGIN READ ONLY");
+  try {
+    await ownerClient.query("SET LOCAL lock_timeout = '1s'");
+    await ownerClient.query("SET LOCAL statement_timeout = '5s'");
+    const { rows } = await ownerClient.query(
+      `WITH candidate AS MATERIALIZED (
+         SELECT public.grainline_order_label_ambiguous_claim_read(
+           $1::text, o.id, o."labelClaimId", o."labelClaimGeneration"
+         ) AS result
+         FROM public."Order" AS o
+         WHERE o.id = $2::text AND o."labelClaimId" IS NOT NULL
+       )
+       SELECT result FROM candidate WHERE result->>'outcome' = 'ready'`,
+      [config.staffUserId, config.orderId],
+    );
+    const value = rows.length === 1 ? rows[0].result : null;
+    if (value?.outcome !== "ready" || typeof value.claimId !== "string" || !CLAIM_PATTERN.test(value.claimId)
+      || !Number.isSafeInteger(value.claimGeneration) || value.claimGeneration < 1) {
+      throw new Error("No eligible label purchase is available for review");
+    }
+    return validatedClaim(value, {
+      orderId: config.orderId, claimId: value.claimId, claimGeneration: value.claimGeneration,
+    });
+  } finally {
+    await ownerClient.query("ROLLBACK");
+  }
+}
+
+function purchaseFingerprint(config, claim) {
+  return sha256(JSON.stringify([
+    "order-label-review-v1", config.expectedCommit, config.staffUserId, claim.orderId,
+    claim.claimGeneration, claim.claimId, claim.sellerActorUserId, claim.rateObjectId,
+    claim.amountCents, claim.currency, claim.claimStartedAtEpochMillis,
+  ]));
+}
+
+export async function inspectOrderLabelClaim(ownerClient, config) {
+  const claim = await currentPurchase(ownerClient, config);
+  return Object.freeze({
+    status: "purchase-awaiting-review",
+    productionChanged: false,
+    generatedAt: new Date().toISOString(),
+    exactCommit: config.expectedCommit,
+    staffUserIdSha256: sha256(config.staffUserId),
+    orderIdSha256: sha256(claim.orderId),
+    claimIdSha256: sha256(claim.claimId),
+    claimGeneration: claim.claimGeneration,
+    claimStartedAtEpochMillis: claim.claimStartedAtEpochMillis,
+    amountCents: claim.amountCents,
+    currency: claim.currency,
+    reviewSha256: purchaseFingerprint(config, claim),
+  });
+}
+
 export async function releaseOrderLabelAmbiguousClaim(
   ownerClient,
   config,
@@ -633,6 +718,7 @@ function evidenceFor(config, claim, scan, outcome) {
   return Object.freeze({
     generatedAt: new Date().toISOString(),
     status: outcome.status,
+    ...(config.reviewSha256 && { reviewSha256: config.reviewSha256 }),
     productionChanged: outcome.productionChanged,
     exactCommit: config.expectedCommit,
     target: Object.freeze({
@@ -712,7 +798,20 @@ export async function runOrderLabelAmbiguousReconciliation(
     stripeClient,
   },
 ) {
-  const state = await readOrderLabelAmbiguousClaim(ownerClient, config);
+  const byReview = config.reviewSha256 !== undefined;
+  if (byReview === (config.claimId !== undefined)) {
+    throw new Error("Expected exactly one reconciliation identity");
+  }
+  const state = byReview
+    ? await currentPurchase(ownerClient, config)
+    : await readOrderLabelAmbiguousClaim(ownerClient, config);
+  if (byReview) {
+    if (state.claimGeneration !== config.claimGeneration || purchaseFingerprint(config, state) !== config.reviewSha256) {
+      throw new Error("Label purchase changed since review");
+    }
+    // Pin the rest of this run to this exact attempt, even if the order changes.
+    config = { ...config, claimId: state.claimId };
+  }
   if (state.outcome === "released") {
     const claim = {
       amountCents: null,
@@ -756,6 +855,12 @@ export async function runOrderLabelAmbiguousReconciliation(
   const scan = await scanOrderLabelProviderTransactions(claim, scanConfig, fetchImpl);
   if (state.outcome === "recorded" && scan.kind !== "provider_success") {
     throw new Error("Recorded Order label claim no longer has exact provider SUCCESS evidence");
+  }
+  if (state.outcome === "ready" && scan.kind !== "no_transaction") {
+    const current = await readOrderLabelAmbiguousClaim(ownerClient, config);
+    if (current.outcome !== "ready" || purchaseFingerprint(config, current) !== purchaseFingerprint(config, state)) {
+      throw new Error("Order label purchase changed during carrier review");
+    }
   }
   let outcome;
   if (state.outcome === "recorded") {
@@ -835,7 +940,9 @@ export async function runOrderLabelAmbiguousReconciliation(
 }
 
 async function main() {
-  const config = parseOrderLabelAmbiguousReconciliationConfig();
+  const inspect = process.argv.length === 3 && process.argv[2] === "--inspect";
+  if (!inspect && process.argv.length !== 2) throw new Error("Unexpected label operator arguments");
+  const config = inspect ? parseOrderLabelInspectionConfig() : parseOrderLabelAmbiguousReconciliationConfig();
   assertOrderLabelAmbiguousReconciliationGitState(
     readOrderLabelAmbiguousReconciliationGitState(),
     config.expectedCommit,
@@ -844,9 +951,7 @@ async function main() {
     connectionString: config.directUrl,
     ...postgresChannelBindingClientOptions(new URL(config.directUrl)),
   });
-  const appDependencies = await loadOrderLabelApplicationDependencies();
-  const stripeClient = new Stripe(config.stripeSecretKey);
-  let result;
+  let status;
   try {
     await ownerClient.connect();
     const identity = await ownerClient.query(
@@ -860,22 +965,25 @@ async function main() {
     ) {
       throw new Error("Order label reconciliation owner database identity drifted");
     }
-    result = await runOrderLabelAmbiguousReconciliation(config, {
-      appDependencies,
-      ownerClient,
-      stripeClient,
-    });
-    writeOrderLabelAmbiguousEvidence(config.evidencePath, result.evidence);
+    const evidence = inspect
+      ? await inspectOrderLabelClaim(ownerClient, config)
+      : (await runOrderLabelAmbiguousReconciliation(config, {
+          appDependencies: await loadOrderLabelApplicationDependencies(),
+          ownerClient,
+          stripeClient: new Stripe(config.stripeSecretKey),
+        })).evidence;
+    writeOrderLabelAmbiguousEvidence(config.evidencePath, evidence);
+    status = evidence.status;
   } finally {
     await ownerClient.end().catch(() => {});
   }
   process.stdout.write(`${JSON.stringify({
     evidencePath: config.evidencePath,
-    status: result.outcome.status,
+    status,
   })}\n`);
   if (
-    result.outcome.status === "recorded-with-clawback-follow-up"
-    || result.outcome.status === "provider-escalation-required"
+    status === "recorded-with-clawback-follow-up"
+    || status === "provider-escalation-required"
   ) {
     process.exitCode = 1;
   }

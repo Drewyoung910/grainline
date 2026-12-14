@@ -57,9 +57,3 @@ export function sanitizeShippoProviderErrorBody(text: string) {
     return sanitizeShippoErrorText(trimmed);
   }
 }
-
-export function shippoProviderErrorMessage(prefix: string, status: number, statusText: string | null | undefined, body: string) {
-  const sanitizedBody = sanitizeShippoProviderErrorBody(body);
-  const statusLabel = [status, statusText].filter(Boolean).join(" ");
-  return sanitizedBody ? `${prefix}: ${statusLabel}: ${sanitizedBody}` : `${prefix}: ${statusLabel}`;
-}

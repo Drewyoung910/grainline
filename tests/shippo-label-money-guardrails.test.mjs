@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { shippoJson } from "../src/lib/shippoHttp.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const {
@@ -12,6 +13,15 @@ const {
 
 function source(path) {
   return readFileSync(path, "utf8");
+}
+
+async function shippoClient(request) {
+  return loadWithStubs("src/lib/shippo.ts", {
+    "./env.ts": { requiredProductionEnv: () => "shippo_test_fixture" },
+    "./shippoHttp.ts": { shippoJson: (url, init, limits) => shippoJson(url, init, limits, request) },
+    "./textLength.ts": await import("../src/lib/textLength.ts"),
+    "./shippingQuoteState.ts": await import("../src/lib/shippingQuoteState.ts"),
+  });
 }
 
 describe("Shippo label money guardrails", () => {
@@ -80,12 +90,7 @@ describe("Shippo label money guardrails", () => {
 
   it("does not offer seller rates without a usable shipment ID", async () => {
     let payload;
-    const { shippoRatesMultiPiece } = loadWithStubs("src/lib/shippo.ts", {
-      "./env.ts": { requiredProductionEnv: () => "test" },
-      "./fetchWithTimeout.ts": { fetchWithTimeout: async () => Response.json(payload) },
-      "./textLength.ts": await import("../src/lib/textLength.ts"),
-      "./shippingQuoteState.ts": await import("../src/lib/shippingQuoteState.ts"),
-    });
+    const { shippoRatesMultiPiece } = await shippoClient(async () => Response.json(payload));
     const rates = [{ object_id: "ok", currency: "USD", provider: "UPS", amount: "8.75" }];
     const request = () => shippoRatesMultiPiece({ from: {}, to: {}, parcels: [] });
     for (payload of [null, { rates }, { rates, object_id: 42 }, { rates, object_id: "not valid" }]) {
@@ -180,5 +185,82 @@ describe("Shippo label money guardrails", () => {
       /address_from:\s*\{[\s\S]*?phone:\s*from\.phone,[\s\S]*?street1:\s*from\.street1/,
     );
     assert.doesNotMatch(shippo, /SHIPPO_LABEL_SENDER_PHONE/);
+  });
+});
+
+describe("Complete carrier responses", () => {
+  it("does not accept a late label body after cancellation or repeat the purchase", async () => {
+    const caller = new AbortController();
+    let attempts = 0;
+    let cancelled = false;
+    const request = async () => {
+      attempts++;
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"status":"SUCCESS"}'));
+        },
+        cancel() { cancelled = true; },
+      }));
+    };
+    const { shippoRequest } = await shippoClient(request);
+    const response = shippoRequest("/transactions/", { method: "POST", signal: caller.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    caller.abort();
+    // The aborted stream must settle even if the carrier never closes it.
+    await assert.rejects(response, { name: "AbortError" });
+    assert.equal(cancelled, true);
+    assert.equal(attempts, 1);
+  });
+
+  it("bounds decoded bytes for both quote paths and rejects partial or malformed success", async () => {
+    let reply;
+    const request = async () => reply();
+    const { shippoRequest, shippoRatesMultiPiece } = await shippoClient(request);
+    for (reply of [
+      () => new Response('{"object_id":"shipment"}' + " ".repeat(2 * 1024 * 1024)),
+      () => new Response("{}", { status: 206 }),
+      () => new Response(new Uint8Array([34, 255, 34])),
+      () => new Response("{}", { headers: { "content-length": "9999999" } }),
+    ]) {
+      await assert.rejects(shippoRequest("/shipments/", { method: "POST" }));
+      await assert.rejects(shippoRatesMultiPiece({ from: {}, to: {}, parcels: [] }));
+    }
+  });
+
+  it("enforces the deadline through the last byte and stops reading on overflow", async () => {
+    const url = "https://api.goshippo.com/transactions/";
+    for (const bytes of [2, 3]) {
+      let cancelled = false;
+      const response = new Response(new ReadableStream({
+        start(c) { c.enqueue(new TextEncoder().encode("{}".padEnd(bytes))); },
+        cancel() { cancelled = true; },
+      }));
+      const watchdog = setTimeout(() => {}, 1000);
+      try {
+        await assert.rejects(shippoJson(url, {}, { timeoutMs: 30, maxBytes: 2 }, async () => response),
+          bytes === 2 ? { name: "TimeoutError" } : /size bound/);
+        assert.equal(cancelled, true);
+      } finally {
+        clearTimeout(watchdog);
+      }
+    }
+  });
+
+  it("accepts complete 201 purchases with split Unicode and keeps secrets and addresses out of errors", async () => {
+    const encoder = new TextEncoder();
+    const json = encoder.encode('{"name":"🪵"}');
+    const { shippoRequest } = await shippoClient(async (url, init) => {
+      assert.equal(url, "https://api.goshippo.com/transactions/");
+      assert.equal(init.headers.get("Authorization"), "ShippoToken shippo_test_fixture");
+      assert.equal(init.cache, "no-store");
+      assert.equal(init.redirect, "error");
+      return new Response(new ReadableStream({
+        start(c) { c.enqueue(json.slice(0, 11)); c.enqueue(json.slice(11)); c.close(); },
+      }), { status: 201 });
+    });
+    assert.deepEqual(await shippoRequest("/transactions/", { method: "POST" }), { name: "🪵" });
+    const bad = await shippoClient(async () => new Response('{"address":"private","email":"sample@example.test"}',
+      { status: 500, statusText: "private" }));
+    await assert.rejects(bad.shippoRequest("/shipments/"), { message: "Shippo request failed with HTTP 500" });
   });
 });

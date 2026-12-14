@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import { checkPostageTransfers, comparePostageCorrections, inspectSingleRepayment } from "./postageTransfers.ts";
-import { readResponseTextWithTimeout } from "./responseText.ts";
+import { shippoJson } from "./shippoHttp.ts";
 
 type Expected = Parameters<typeof checkPostageTransfers>[0];
 type Box = Omit<Expected, "labels"> & {
@@ -148,17 +148,11 @@ export async function readPostagePair(box: Box, billing: BillingCredit | null, r
 
   try {
     if (!readers.shippoKey?.startsWith(live ? "shippo_live_" : "shippo_test_")) return conflict;
-    const response = await readers.request(`https://api.goshippo.com/refunds/${refundId}/`, {
-      method: "GET", headers: { Authorization: `ShippoToken ${readers.shippoKey}` },
-      signal: AbortSignal.timeout(timeout), redirect: "error", cache: "no-store",
-    });
-    if (response.status !== 200) {
-      await response.body?.cancel();
-      return unavailable;
-    }
-    const body = await readResponseTextWithTimeout(response);
-    if (new TextEncoder().encode(body).length >= 4096) return unavailable;
-    const refund = JSON.parse(body);
+    const refund = await shippoJson<{ object_id?: unknown; transaction?: unknown; test?: unknown; status?: unknown }>(
+      `https://api.goshippo.com/refunds/${refundId}/`,
+      { method: "GET", headers: { Authorization: `ShippoToken ${readers.shippoKey}` } },
+      { timeoutMs: timeout, maxBytes: 4095 }, readers.request,
+    );
     if (refund?.object_id !== refundId || refund.transaction !== transactionId || refund.test !== !live) {
       return conflict;
     }

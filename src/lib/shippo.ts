@@ -1,8 +1,6 @@
 // src/lib/shippo.ts
-import { fetchWithTimeout } from "./fetchWithTimeout.ts";
-import { readResponseTextWithTimeout } from "./responseText.ts";
+import { shippoJson } from "./shippoHttp.ts";
 import { requiredProductionEnv } from "./env.ts";
-import { shippoProviderErrorMessage } from "./shippoErrorSanitize.ts";
 import { DEFAULT_CURRENCY, normalizeCurrencyCode } from "./money.ts";
 import { isTextWithinCodePointRange } from "./textLength.ts";
 import { hasShippoRateShape, safeProviderShippingCents, safeShippingEstimatedDays } from "./shippingQuoteState.ts";
@@ -100,26 +98,18 @@ export function normalizeShippoShipmentRates(rates: unknown): NormalizedShippoRa
   return [...byId.values()].filter(rate => rate !== null);
 }
 
-// Minimal generic wrapper (some routes import this)
 export async function shippoRequest<T = unknown>(
   path: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  timeoutMs = 15_000,
 ): Promise<T> {
   if (!SHIPPO_API_KEY) throw new Error("Missing SHIPPO_API_KEY");
-  const headers: Record<string, string> = {
-    Authorization: `ShippoToken ${SHIPPO_API_KEY}`,
-    "Content-Type": "application/json",
-    ...(init.headers as Record<string, string> | undefined),
-  };
-  const res = await fetchWithTimeout(`${SHIPPO_BASE}${path}`, { ...init, headers }, 15_000);
-  if (!res.ok) {
-    const text = await readResponseTextWithTimeout(res);
-    throw new Error(shippoProviderErrorMessage("Shippo request failed", res.status, res.statusText, text));
-  }
-  return (await res.json()) as T;
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `ShippoToken ${SHIPPO_API_KEY}`);
+  headers.set("Content-Type", "application/json");
+  return shippoJson<T>(`${SHIPPO_BASE}${path}`, { ...init, headers }, { timeoutMs });
 }
 
-// Your existing multi-piece rating helper (kept as-is)
 export async function shippoRatesMultiPiece(opts: {
   from: SenderAddress;
   to: Address;
@@ -158,21 +148,10 @@ export async function shippoRatesMultiPiece(opts: {
     })),
   };
 
-  const res = await fetchWithTimeout(`${SHIPPO_BASE}/shipments/`, {
+  const shipmentObj = await shippoRequest<{ object_id?: unknown; rates?: unknown }>("/shipments/", {
     method: "POST",
-    headers: {
-      Authorization: `ShippoToken ${SHIPPO_API_KEY}`,
-      "Content-Type": "application/json",
-    },
     body: JSON.stringify({ ...shipment, async: false }),
   }, 20_000);
-
-  if (!res.ok) {
-    const t = await readResponseTextWithTimeout(res);
-    throw new Error(shippoProviderErrorMessage("Shippo create shipment failed", res.status, res.statusText, t));
-  }
-
-  const shipmentObj = await res.json();
   const shipmentId: unknown = shipmentObj?.object_id;
   if (typeof shipmentId !== "string" || !SHIPPO_OBJECT_ID.test(shipmentId)) {
     return { shipmentId: null, rates: [] };

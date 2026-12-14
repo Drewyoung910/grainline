@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { shippoJson } from "../src/lib/shippoHttp.ts";
 import * as shippoRateEvidence from "../src/lib/shippoRateEvidence.ts";
 import * as shippingQuoteState from "../src/lib/shippingQuoteState.ts";
 import { normalizeShippoRateCurrency, classifyShippoTransactionStatus } from "../src/lib/shippo.ts";
@@ -113,6 +114,9 @@ function fixture({ settlement, reportFailure, releaseConflict = false, packageId
         if (path === "/rates/rate") return evidence;
         assert.equal(path, "/transactions/");
         assert.equal(JSON.parse(options.body).metadata, "claim");
+        if (transaction instanceof Response) {
+          return shippoJson("https://api.goshippo.com" + path, options, { timeoutMs: 1000 }, async () => transaction);
+        }
         return transaction;
       },
       shippoRatesMultiPiece: async ({ parcels }) => {
@@ -396,5 +400,22 @@ test("a purchased or changed label tells a stale tab to check status before buyi
     assert.equal((await response.json()).checkLabelStatus, true);
     assert.equal(subject.state.claims, 0);
     assert.equal(subject.state.calls, undefined);
+  }
+});
+
+test("an incomplete or oversized purchase response cannot authorize a second purchase or deduction", async () => {
+  for (const transaction of [
+    Response.json({ ...success, status: "ERROR", label_url: null }, { status: 206 }),
+    new Response(JSON.stringify(success) + " ".repeat(2 * 1024 * 1024)),
+    new Response('{"label_url":"https://private.example/shipping.pdf",'),
+  ]) {
+    const subject = fixture({ transaction });
+    const response = await subject.post(selected);
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).checkLabelStatus, true);
+    assert.deepEqual(subject.state.calls, ["/transactions/"]);
+    assert.deepEqual(subject.state.recorded.map(r => r.outcome), ["AMBIGUOUS"]);
+    assert.doesNotMatch(subject.state.recorded[0].errorSummary, /private\.example/);
+    assert.equal(subject.state.deductions, undefined);
   }
 });

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { settleLabelClawback } from "../src/lib/labelClawbackProvider.ts";
+import * as operator from "../scripts/order-label-ambiguous-reconciliation-operator.mjs";
 import {
   ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRMATION,
   assertOrderLabelAmbiguousReconciliationGitState,
@@ -282,7 +283,7 @@ describe("Order label ambiguous reconciliation operator", () => {
     const escapedFetch = async () => jsonResponse({
       count: 1,
       next: "https://evil.example/transactions/?rate=shippo-rate-1&results=100&page=2",
-      results: [],
+      results: [transaction({ metadata: "other-claim" })],
     });
     await assert.rejects(
       scanOrderLabelProviderTransactions(claim(), parsed, escapedFetch),
@@ -330,6 +331,25 @@ describe("Order label ambiguous reconciliation operator", () => {
           rejection, transaction({ object_id: "other", metadata }),
         ] }),
       }), /conflicting purchase evidence/);
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  it("refuses partial evidence, stalled pagination and more than a page of carrier identities", async () => {
+    const calls = [];
+    const rejection = transaction({ status: "ERROR", label_url: null, tracking_number: null });
+    const next = `https://api.goshippo.com/transactions/?page=2&rate=${RATE_ID}&results=100`;
+    const results = Array.from({ length: 101 }, (_, i) => i === 0 ? rejection
+      : { ...rejection, object_id: "other-" + i, metadata: null });
+    for (const [payload, status, pattern] of [
+      [{ count: 1, results: [rejection], next: null }, 206, /HTTP 206/],
+      [{ count: 101, results, next: null }, 200, /page shape/],
+      [{ count: 1, results: [], next }, 200, /page shape/],
+    ]) {
+      await assert.rejects(runOrderLabelAmbiguousReconciliation(config(os.tmpdir()), {
+        ownerClient: fakeOwnerClient(claim(), calls),
+        fetchImpl: async () => Response.json(payload, { status }),
+      }), pattern);
     }
     assert.deepEqual(calls, []);
   });
@@ -582,5 +602,127 @@ describe("Order label ambiguous reconciliation operator", () => {
     } finally {
       rmSync(directory, { force: true, recursive: true });
     }
+  });
+});
+
+describe("Handoff from the staff order queue to the protected label operator", () => {
+  const prefix = "ORDER_LABEL_AMBIGUOUS_RECONCILIATION_";
+  function inspectEnv(directory) {
+    const env = baseEnv(directory);
+    for (const key of ["DATABASE_URL", "RUNTIME_DB_ROLE", "SHIPPO_API_KEY", "STRIPE_SECRET_KEY",
+      prefix + "CLAIM_GENERATION", prefix + "CLAIM_ID", prefix + "EVIDENCE_PATH"]) delete env[key];
+    env[prefix + "CONFIRM"] = "inspect-one-order-label-claim-read-only";
+    env[prefix + "ATTEMPT"] = "1";
+    return env;
+  }
+
+  function reviewingClient(current, calls = []) {
+    return {
+      async query(sql, params) {
+        calls.push({ sql, params });
+        if (/^(BEGIN|SET LOCAL|ROLLBACK)/.test(sql)) return { rows: [] };
+        assert.match(sql, /grainline_order_label_ambiguous_claim_read/);
+        return { rows: [{ result: current() }] };
+      },
+    };
+  }
+
+  it("needs only the reviewed owner target and exact order, staff and clean commit inputs for inspection", async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "label-inspect-"));
+    try {
+      const env = inspectEnv(directory);
+      const parse = patch => operator.parseOrderLabelInspectionConfig({ ...env, ...patch }, { evidenceDirectory: directory });
+      assert.throws(() => parseOrderLabelAmbiguousReconciliationConfig(env), /confirmation/);
+      for (const [key, value] of Object.entries({
+        CLAIM_ID, CLAIM_GENERATION: "7", REVIEW_SHA256: "b".repeat(64), TRANSACTION_ID: "txn",
+        CONFIRM: ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRMATION, EVIDENCE_PATH: "/tmp/file",
+        ORDER_ID: "x".repeat(192), STAFF_USER_ID: "x".repeat(129), EXPECTED_COMMIT: "main",
+      })) assert.throws(() => parse({ [prefix + key]: value }));
+      for (const attempt of ["0", "01", "1/2", "1000000"]) assert.throws(() => parse({ [prefix + "ATTEMPT"]: attempt }));
+      assert.throws(() => parse({ DIRECT_URL: RUNTIME_URL }), /digest/);
+      assert.throws(() => parse({ MIGRATION_DB_ROLE: "wrong" }), /roles/);
+      const cfg = parse({});
+      const calls = [];
+      const ready = { ...claim(), outcome: "ready" };
+      const client = reviewingClient(() => ready, calls);
+      await assert.rejects(runOrderLabelAmbiguousReconciliation(cfg, { ownerClient: client }), /identity/);
+      assert.equal(calls.length, 0);
+      const report = await operator.inspectOrderLabelClaim(client, cfg);
+      assert.match(calls[0].sql, /^BEGIN .*READ ONLY/);
+      assert.deepEqual(calls.find(c => c.params)?.params, ["staff-1", "order-1"]);
+      assert.equal(calls.at(-1).sql, "ROLLBACK");
+      assert.equal(report.claimGeneration, 7);
+      assert.equal(report.claimIdSha256, sha256(CLAIM_ID));
+      assert.equal(report.amountCents, 475);
+      assert.equal(report.productionChanged, false);
+      assert.match(report.reviewSha256, /^[a-f0-9]{64}$/);
+      writeOrderLabelAmbiguousEvidence(cfg.evidencePath, report);
+      assert.equal(lstatSync(cfg.evidencePath).mode & 0o777, 0o600);
+      const contents = cfg.evidencePath + readFileSync(cfg.evidencePath, "utf8");
+      for (const raw of [OWNER_URL, CLAIM_ID, "staff-1", "order-1", RATE_ID, ready.sellerActorUserId]) {
+        assert.ok(!contents.includes(raw));
+      }
+      assert.throws(() => parse({}), /fresh/);
+      assert.notEqual(parse({ [prefix + "ATTEMPT"]: "2" }).evidencePath, cfg.evidencePath);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed on stale, inaccessible, malformed or completed claims and always ends the read transaction", async () => {
+    const cfg = config(os.tmpdir());
+    for (const row of [null, ...[{ outcome: "conflict" }, { outcome: "released" }, { outcome: "recorded" },
+      { claimId: "missing" }, { orderId: "another" }, { claimGeneration: 0 }, { claimGeneration: 1e18 },
+      { currency: "USD" }].map(patch => ({ ...claim(), outcome: "ready", ...patch }))]) {
+      const calls = [];
+      await assert.rejects(operator.inspectOrderLabelClaim(reviewingClient(() => row, calls), cfg));
+      assert.equal(calls.at(-1)?.sql, "ROLLBACK");
+    }
+  });
+
+  it("pins the reviewed purchase across separate invocations and rechecks before writing", async () => {
+    const directory = os.tmpdir();
+    const row = { ...claim(), outcome: "ready" };
+    let current = row;
+    const ownerClient = reviewingClient(() => current);
+    const report = await operator.inspectOrderLabelClaim(ownerClient, config(directory));
+    const inputs = {
+      [prefix + "CLAIM_ID"]: undefined,
+      [prefix + "REVIEW_SHA256"]: report.reviewSha256,
+      [prefix + "EVIDENCE_PATH"]: path.join(directory,
+        `order-label-ambiguous-reconciliation-${COMMIT}-7-${report.reviewSha256}-1.json`),
+    };
+    for (const patch of [{ CLAIM_ID }, { REVIEW_SHA256: "bad" }, { ATTEMPT: "1" },
+      { EVIDENCE_PATH: baseEnv(directory)[prefix + "EVIDENCE_PATH"] }]) {
+      const [key, value] = Object.entries(patch)[0];
+      assert.throws(() => config(directory, { ...inputs, [prefix + key]: value }));
+    }
+    const reviewed = config(directory, inputs);
+    let scans = 0;
+    const run = (patch = {}, results = []) => runOrderLabelAmbiguousReconciliation({ ...reviewed, ...patch }, {
+      ownerClient,
+      fetchImpl: async () => {
+        scans++;
+        if (results.length) current = null;
+        return jsonResponse({ count: results.length, results, next: null });
+      },
+      appDependencies: { finalizeSellerLabelProviderResult: async () => assert.fail("stale write") },
+    });
+    for (const patch of [{ claimGeneration: 8 }, { staffUserId: "changed" }, { expectedCommit: "c".repeat(40) }]) {
+      await assert.rejects(run(patch), /review/i);
+    }
+    for (const patch of [{ claimId: "order-label-claim:" + randomUUID() }, { amountCents: 476 },
+      { currency: "cad" }, { sellerActorUserId: "changed" }, { claimStartedAtEpochMillis: Date.now() },
+      { rateObjectId: "new-rate" }, { claimGeneration: 8 }]) {
+      current = { ...row, ...patch };
+      await assert.rejects(run(), /review/i);
+    }
+    assert.equal(scans, 0);
+    current = row;
+    const result = await run();
+    assert.equal(result.outcome.status, "provider-escalation-required");
+    assert.equal(result.evidence.reviewSha256, report.reviewSha256);
+    await assert.rejects(run({}, [transaction()]), /not available|changed/);
+    assert.equal(scans, 2);
   });
 });

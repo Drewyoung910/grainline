@@ -133,6 +133,12 @@ These rules exist to survive context compaction and multi-agent handoffs. Read t
   client restart state and retention bounds in
   `docs/listing-stock-consistency-correction.md` when changing either table.
 
+- Use `shippoHttp.ts` for carrier JSON. Keep a deadline through the complete
+  response. A timeout or malformed reply cannot release a label claim. Use
+  [protected order inspection](docs/order-package-access-review.md#from-the-queue-to-one-purchase)
+  for a stopped worker. Never reconcile by order ID alone or expose raw claims
+  in the staff dashboard.
+
 - Label-cost reversal requests use the same `labelClawbackProvider.ts` boundary
   in the purchase route, retry worker and ambiguous-label operator. Never change
   metadata or mint a new key to evade Stripe idempotency conflicts. Automatic
