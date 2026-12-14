@@ -467,6 +467,19 @@ test("Buy Now explicit close still requests cancellation of a resumed payment", 
   assert.equal(f.requests.filter((r) => r.url.endsWith("/rollback")).length, 1);
 });
 
+test("Buy Now retains only the previous shipping description and cost across an address edit", async t => {
+  const f = buyNowDialog(t);
+  f.view();
+  await flush();
+  f.get("address-form").onConfirm({ name: "Test" });
+  const choice = { displayName: "Ground", amountCents: 6100, currency: "usd" };
+  f.get("rates").onSelect({ ...choice, objectId: "rate", token: "old", subjectHash: "old" });
+  f.view().find(n => n.props?.children === "Change").props.onClick();
+  f.get("address-form").onConfirm({ name: "Test again" });
+  assert.equal(f.get("rates").selectedRate, null);
+  assert.deepEqual(f.get("rates").previousChoice, choice);
+});
+
 test("Buy Now stops payment until a replacement shipping rate is chosen", async t => {
   const f = buyNowDialog(t);
   f.view();

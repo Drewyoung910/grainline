@@ -11,7 +11,7 @@ import GiftNoteSection from "@/components/GiftNoteSection";
 import CheckoutAddressSummary from "@/components/CheckoutAddressSummary";
 import ShippingAddressForm from "@/components/ShippingAddressForm";
 import ShippingRateSelector from "@/components/ShippingRateSelector";
-import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
+import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } from "@/types/checkout";
 import {
   anonymousCartLineKey,
   clearAnonymousCart,
@@ -549,6 +549,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     Record<string, SelectedShippingRate>
   >({});
 
+  const [previousChoices, setPreviousChoices] = React.useState<Record<string, ShippingChoiceSummary>>({});
+
   // Embedded checkout state
   const [clientSecrets, setClientSecrets] = React.useState<ClientSecretEntry[]>(
     [],
@@ -1013,6 +1015,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       // response can only clean up sessions opened for the old address/rates.
       checkoutAttemptRef.current += 1;
     }
+    // A history round trip must not make the old token payable while
+    // the new shipping choices are still loading.
+    if (step === "shipping") setSelectedRates({});
     setStep(stepFromUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlStep]);
@@ -2083,6 +2088,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       setClientSecrets([]);
       setCurrentPaymentIndex(0);
       clearCompletedCheckoutSessions();
+      setSelectedRates({});
       setStep("shipping");
       router.replace("/cart?step=shipping", { scroll: false });
     } finally {
@@ -2393,15 +2399,21 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   sellerDisplayName={g.sellerName}
                   address={shippingAddress}
                   selectedRate={selectedRates[g.sellerId] ?? null}
+                  previousChoice={previousChoices[g.sellerId]}
+                  unitCount={g.items.reduce((total, item) => total + item.quantity, 0)}
                   disabled={creatingSession}
-                  onSelect={(rate) =>
+                  onSelect={(rate) => {
+                    if (rate) {
+                      const { displayName, amountCents, currency } = rate;
+                      setPreviousChoices(prev => ({ ...prev, [g.sellerId]: { displayName, amountCents, currency } }));
+                    }
                     setSelectedRates((prev) => {
                       const next = { ...prev };
                       if (rate) next[g.sellerId] = rate;
                       else delete next[g.sellerId];
                       return next;
-                    })
-                  }
+                    });
+                  }}
                 />
               ))}
             </div>

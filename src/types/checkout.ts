@@ -20,6 +20,9 @@ export type SelectedShippingRate = {
   expiresAt: number    // Unix timestamp seconds
 }
 
+// A display-only comparison. Never reuse the old token after a cart edit.
+export type ShippingChoiceSummary = Pick<SelectedShippingRate, "displayName" | "amountCents" | "currency">
+
 export function isFallbackRate(rate: SelectedShippingRate): boolean {
   return rate.objectId === "fallback"
 }

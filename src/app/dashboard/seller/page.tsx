@@ -46,6 +46,14 @@ import {
   sellerShopSettingsDatabaseErrorMessage,
   validateSellerShippingInput,
 } from "@/lib/sellerShopSettingsInput";
+import {
+  MAX_LISTING_PACKAGE_DIMENSION_IN,
+  MAX_LISTING_PACKAGE_WEIGHT_LB,
+  MIN_SHOP_PACKAGE_VALUE,
+  parseShopPackageInput,
+  storedPackageDimensionCmToIn,
+  storedPackageWeightGramsToLb,
+} from "@/lib/listingPackageInput";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { withDbUserContext } from "@/lib/dbUserContext";
 import { listingOwnerCounts } from "@/lib/listingOwnerAccess";
@@ -53,8 +61,6 @@ import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 import Link from "next/link";
 
 const MAX_SELLER_SHIPPING_MONEY_CENTS = 500_000; // $5,000
-const MAX_DEFAULT_PACKAGE_DIMENSION_IN = 240;
-const MAX_DEFAULT_PACKAGE_WEIGHT_LB = 500;
 type SellerSettingsSection = "operations" | "shipping" | "notifications" | "updates";
 
 const inputClass =
@@ -65,15 +71,6 @@ const checkboxClass =
 function shortText(v: unknown, maxLength: number) {
   const s = typeof v === "string" ? sanitizeText(v).slice(0, maxLength).trim() : "";
   return s || null;
-}
-function toBoundedNonNegativeFloat(v: unknown, max: number) {
-  const raw = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim() : "";
-  // Accept ".5" as well as "0.5".
-  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw)) return null;
-  const n = Number(raw);
-  if (n == null) return null;
-  if (n < 0 || n > max) return null;
-  return n;
 }
 
 async function updateSellerProfile(_prevState: unknown, formData: FormData) {
@@ -157,18 +154,13 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   if (!shippingInputResult.ok) return shippingInputResult;
   const { shipFromCountry, preferredCarriers } = shippingInputResult.value;
 
-  // Default package — form accepts inches/lb but DB stores cm/g.
-  // Conversions: 1 in = 2.54 cm; 1 lb = 453.592 g.
-  const inToCm = (v: number | null) => (v == null ? null : Math.round(v * 2.54 * 10) / 10);
-  const lbToG = (v: number | null) => (v == null ? null : Math.round(v * 453.592));
-  const defaultPkgLengthCm = inToCm(toBoundedNonNegativeFloat(formData.get("defaultPkgLengthIn"), MAX_DEFAULT_PACKAGE_DIMENSION_IN));
-  const defaultPkgWidthCm = inToCm(toBoundedNonNegativeFloat(formData.get("defaultPkgWidthIn"), MAX_DEFAULT_PACKAGE_DIMENSION_IN));
-  const defaultPkgHeightCm = inToCm(toBoundedNonNegativeFloat(formData.get("defaultPkgHeightIn"), MAX_DEFAULT_PACKAGE_DIMENSION_IN));
-  const defaultPkgWeightGrams = (() => {
-    const raw = toBoundedNonNegativeFloat(formData.get("defaultPkgWeightLb"), MAX_DEFAULT_PACKAGE_WEIGHT_LB);
-    if (raw == null) return null;
-    return lbToG(raw);
-  })();
+  const parcel = parseShopPackageInput({
+    lengthIn: formData.get("defaultPkgLengthIn"),
+    widthIn: formData.get("defaultPkgWidthIn"),
+    heightIn: formData.get("defaultPkgHeightIn"),
+    weightLb: formData.get("defaultPkgWeightLb"),
+  });
+  if (!parcel.ok) return parcel;
 
   try {
     await withDbUserContext(seller.userId, (client) =>
@@ -191,10 +183,10 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
         shipFromPostal,
         shipFromCountry,
         shipFromPhone,
-        defaultPkgLengthCm,
-        defaultPkgWidthCm,
-        defaultPkgHeightCm,
-        defaultPkgWeightGrams,
+        defaultPkgLengthCm: parcel.value.packagedLengthCm,
+        defaultPkgWidthCm: parcel.value.packagedWidthCm,
+        defaultPkgHeightCm: parcel.value.packagedHeightCm,
+        defaultPkgWeightGrams: parcel.value.packagedWeightGrams,
       }),
     );
   } catch (error) {
@@ -540,7 +532,7 @@ export default async function SellerSettingsPage({
         <div className="border-t border-neutral-100 pt-4 space-y-3">
           <h2 className="text-lg font-semibold font-display">Default package size</h2>
           <p className="text-xs text-neutral-500">
-            Used for live carrier quotes when a listing doesn&apos;t specify its own packaged dimensions and weight.
+            Enter measurements for one packed item. Each blank measurement on a listing uses its shop default. Leave a field empty to clear that default.
           </p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <label className="space-y-1">
@@ -551,15 +543,11 @@ export default async function SellerSettingsPage({
                 type="number"
                 inputMode="decimal"
                 step="any"
-                min="0"
-                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                min={MIN_SHOP_PACKAGE_VALUE}
+                max={MAX_LISTING_PACKAGE_DIMENSION_IN}
                 placeholder="Length (in)"
                 autoComplete="off"
-                defaultValue={
-                  currentRow?.defaultPkgLengthCm != null
-                    ? Math.round((currentRow.defaultPkgLengthCm / 2.54) * 10) / 10
-                    : ""
-                }
+                defaultValue={storedPackageDimensionCmToIn(currentRow?.defaultPkgLengthCm) ?? ""}
                 className={inputClass}
               />
             </label>
@@ -571,15 +559,11 @@ export default async function SellerSettingsPage({
                 type="number"
                 inputMode="decimal"
                 step="any"
-                min="0"
-                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                min={MIN_SHOP_PACKAGE_VALUE}
+                max={MAX_LISTING_PACKAGE_DIMENSION_IN}
                 placeholder="Width (in)"
                 autoComplete="off"
-                defaultValue={
-                  currentRow?.defaultPkgWidthCm != null
-                    ? Math.round((currentRow.defaultPkgWidthCm / 2.54) * 10) / 10
-                    : ""
-                }
+                defaultValue={storedPackageDimensionCmToIn(currentRow?.defaultPkgWidthCm) ?? ""}
                 className={inputClass}
               />
             </label>
@@ -591,15 +575,11 @@ export default async function SellerSettingsPage({
                 type="number"
                 inputMode="decimal"
                 step="any"
-                min="0"
-                max={MAX_DEFAULT_PACKAGE_DIMENSION_IN}
+                min={MIN_SHOP_PACKAGE_VALUE}
+                max={MAX_LISTING_PACKAGE_DIMENSION_IN}
                 placeholder="Height (in)"
                 autoComplete="off"
-                defaultValue={
-                  currentRow?.defaultPkgHeightCm != null
-                    ? Math.round((currentRow.defaultPkgHeightCm / 2.54) * 10) / 10
-                    : ""
-                }
+                defaultValue={storedPackageDimensionCmToIn(currentRow?.defaultPkgHeightCm) ?? ""}
                 className={inputClass}
               />
             </label>
@@ -611,15 +591,11 @@ export default async function SellerSettingsPage({
                 type="number"
                 inputMode="decimal"
                 step="any"
-                min="0"
-                max={MAX_DEFAULT_PACKAGE_WEIGHT_LB}
+                min={MIN_SHOP_PACKAGE_VALUE}
+                max={MAX_LISTING_PACKAGE_WEIGHT_LB}
                 placeholder="Weight (lb)"
                 autoComplete="off"
-                defaultValue={
-                  currentRow?.defaultPkgWeightGrams != null
-                    ? Math.round((currentRow.defaultPkgWeightGrams / 453.592) * 10) / 10
-                    : ""
-                }
+                defaultValue={storedPackageWeightGramsToLb(currentRow?.defaultPkgWeightGrams) ?? ""}
                 className={inputClass}
               />
             </label>

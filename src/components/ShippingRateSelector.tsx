@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { preferredAutomaticShippingRate } from "@/lib/shippingQuoteState";
-import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
+import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } from "@/types/checkout";
 
 type QuoteRate = {
   label: string;
@@ -29,6 +29,8 @@ function rateTitle(rate: SelectedShippingRate): string {
 type Props = {
   sellerId: string;
   sellerDisplayName: string;
+  previousChoice?: ShippingChoiceSummary;
+  unitCount?: number;
   address: ShippingAddress;
   onSelect: (rate: SelectedShippingRate | null) => void;
   selectedRate: SelectedShippingRate | null;
@@ -59,6 +61,8 @@ function toSelectedRate(r: QuoteRate): SelectedShippingRate {
 export default function ShippingRateSelector({
   sellerId,
   sellerDisplayName,
+  previousChoice,
+  unitCount = 1,
   address,
   onSelect,
   selectedRate,
@@ -74,7 +78,7 @@ export default function ShippingRateSelector({
   const selectedRateRef = useRef<SelectedShippingRate | null>(selectedRate);
   // Once the buyer has seen a selection, a retry with a cleared selection
   // must not behave like the first quote and choose a new service for them.
-  const [hadSelection, setHadSelection] = useState(selectedRate !== null);
+  const [hadSelection, setHadSelection] = useState(selectedRate !== null || previousChoice !== undefined);
 
   const quoteBodyStr = JSON.stringify(quoteBodyExtra ?? null);
 
@@ -235,9 +239,23 @@ export default function ShippingRateSelector({
 
   return (
     <fieldset className="space-y-2" disabled={disabled} aria-busy={disabled || undefined}>
-      <legend className="text-sm font-medium text-neutral-500">Shipping from {sellerDisplayName}</legend>
+      <legend className="text-sm font-medium text-neutral-500 [overflow-wrap:anywhere]">
+        Shipping from {sellerDisplayName}{unitCount > 1 && ` · ${unitCount} items`}
+      </legend>
+      {unitCount > 1 && rates.some(rate =>
+        !["pickup", "seller-free", "seller-flat", "fallback"].includes(rate.carrier)
+      ) && (
+        <p className="text-xs text-neutral-600">
+          Carrier quotes use the combined weight of these items. Changing the quantity can change which services are available.
+        </p>
+      )}
       {hadSelection && !selectedRate && (
         <p role="status" className="text-sm font-medium text-neutral-800">
+          {previousChoice && (
+            <span className="block font-normal [overflow-wrap:anywhere]">
+              Previous choice: {previousChoice.displayName} · {formatCurrencyCents(previousChoice.amountCents, previousChoice.currency)}
+            </span>
+          )}
           Shipping was updated. Please choose a delivery option again.
         </p>
       )}
@@ -257,15 +275,15 @@ export default function ShippingRateSelector({
                 : "bg-white border-neutral-200 hover:border-neutral-300"
             }`}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <input
                 type="radio"
                 name={`shipping-${sellerId}`}
                 checked={isSelected}
                 onChange={() => onSelect(rate)}
-                className="radio-spring"
+                className="radio-spring shrink-0"
               />
-              <span className="text-sm text-neutral-700">
+              <span className="min-w-0 text-sm text-neutral-700 [overflow-wrap:anywhere]">
                 {rateTitle(rate)}
                 {rate.objectId === "pickup" ? (
                   <span className="block text-xs text-neutral-500">
@@ -278,7 +296,7 @@ export default function ShippingRateSelector({
                 )}
               </span>
             </div>
-            <span className="text-sm font-medium text-neutral-900">
+            <span className="ml-2 shrink-0 text-sm font-medium tabular-nums text-neutral-900">
               {rate.amountCents === 0
                 ? "Free"
                 : formatCurrencyCents(rate.amountCents, rate.currency)}

@@ -237,20 +237,23 @@ export default function SellerHandbookPage() {
 
           <h3>Calculated rates (recommended)</h3>
           <p>
-            Enter packaged dimensions and weight on each listing (inches and pounds, we convert internally for the
-            carriers). Grainline pulls live rates from USPS, UPS, FedEx, and DHL at checkout. Buyers see actual rates
-            for their address, and you can purchase the label directly from your Sales dashboard. The cost is
-            deducted from your payout automatically.
+            Measure one packed item in inches and pounds, including the box and padding. Each blank measurement
+            uses its matching default from Shop Settings. For several items from your shop, checkout estimates one
+            parcel using the combined weight and the largest length, width and height. A heavier parcel may qualify
+            for different services. Check that your items can ship together in a box that size.
           </p>
           <p>
-            You can also pre-set <strong>default package dimensions</strong> in Shop Settings, used as a fallback for
-            listings that don&apos;t specify their own size.
+            Checkout requests carrier rates using the buyer&apos;s city, state and ZIP code. The label quote uses
+            the full address and can differ from the amount the buyer paid. Review the service and price in Sales
+            before you buy a label. The label cost is deducted from your payout.
           </p>
 
           <h3>Flat-rate shipping</h3>
           <p>
             If you ship a lot of similar-size items, flat-rate is simpler. Set one rate per shop in Shop Settings.
-            Optional &quot;free shipping over $X&quot; threshold encourages larger orders.
+            A free shipping threshold applies to that flat rate when the subtotal for your shop reaches the
+            threshold. If you choose calculated shipping, your flat rate can serve as a backup when carrier
+            quotes are unavailable.
           </p>
 
           <h3>Local pickup</h3>

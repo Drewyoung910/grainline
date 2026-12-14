@@ -198,7 +198,7 @@ for (const kind of ["buyer", "seller"]) {
   });
 }
 
-function labelHtml(date, client = false, labelStatus = "PURCHASED", fulfillmentStatus = "PENDING") {
+function labelHtml(date, client = false, labelStatus = "PURCHASED", fulfillmentStatus = "PENDING", shippingAmountCents = 500) {
   const LocalDate = loadWithStubs(source("src/components/LocalDate.tsx"), {
     react: { ...React, useSyncExternalStore: (_subscribe, getClientSnapshot, getServerSnapshot) => client ? getClientSnapshot() : getServerSnapshot() },
   }).default;
@@ -207,7 +207,7 @@ function labelHtml(date, client = false, labelStatus = "PURCHASED", fulfillmentS
   }).default;
   return renderToStaticMarkup(React.createElement(Label, {
     orderId: "order-fixture", labelStatus, labelCarrier: "UPS", labelTrackingNumber: "tracking-fixture",
-    labelPurchasedAt: date, fulfillmentStatus, shippingAmountCents: 500, currency: "usd",
+    labelPurchasedAt: date, fulfillmentStatus, shippingAmountCents, currency: "usd",
   }));
 }
 
@@ -238,10 +238,13 @@ test("an invalid purchased timestamp is not rendered as Invalid Date", () => {
   assert.doesNotMatch(labelHtml("not-a-date"), /Invalid Date|dateTime=/);
 });
 
-test("default label purchase affordance remains unactivated and unchanged", () => {
+test("label purchase separates the buyer charge from the maker cost even on free shipping", () => {
   const html = labelHtml(null, false, null);
   assert.match(html, />Purchase Label<\/button>/);
-  assert.match(html, /Estimated label cost: \$5\.00/);
+  assert.match(html, /buyer paid \$5\.00 for shipping/);
+  const free = labelHtml(null, false, null, "PENDING", 0);
+  assert.match(free, /buyer paid \$0\.00 for shipping/);
+  assert.doesNotMatch(html + free, /Estimated label cost/);
   assert.doesNotMatch(html, /Label purchased|Purchased:/);
 });
 

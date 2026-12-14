@@ -351,6 +351,7 @@ test("browser history invalidates cart creation before it shows the previous ste
     router: { replace: (...args) => calls.push(["replace", ...args]) },
     handleReturnToShippingFromPayment() {},
     setStep: (value) => calls.push(["step", value]),
+    setSelectedRates: value => calls.push(["rates", value]),
   };
   const compiled = ts.transpileModule(`const effect = ${effect};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
@@ -358,7 +359,7 @@ test("browser history invalidates cart creation before it shows the previous ste
   new Function(...Object.keys(scope), `${compiled}; effect();`)(...Object.values(scope));
 
   assert.equal(scope.checkoutAttemptRef.current, 5);
-  assert.deepEqual(calls, [["step", "address"]]);
+  assert.deepEqual(calls, [["rates", {}], ["step", "address"]]);
 });
 
 test("an invalidated cart creation keeps its lock until late-session rollback settles", async () => {
@@ -605,7 +606,7 @@ test("a confirmed resumed payment clears the earlier failure, while an absent se
   }
 });
 
-function shippingFixture(t, oldResponse, { mode = "cart", refresh } = {}) {
+function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoice, unitCount } = {}) {
   const original = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
   t.after(() => Object.assign(globalThis, original));
   let timerId = 0;
@@ -643,15 +644,15 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh } = {}) {
   const Selector = loadWithStubs(source("src/components/ShippingRateSelector.tsx"), {
     react,
     "react/jsx-runtime": { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: () => "$12.34" },
+    "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: cents => "$" + (cents / 100).toFixed(2) },
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
   }).default;
   const render = (postalCode, selectedRate = null, disabled = false) => {
     cursor = 0;
     effects = [];
-    const tree = Selector({ disabled, sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
-      quoteBodyExtra: mode === "single" ? { mode, listingId: "fixture", quantity: 1 } : undefined });
+    const tree = Selector({ disabled, previousChoice, unitCount, sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
+      quoteBodyExtra: mode === "single" ? { mode, listingId: "fixture", quantity: unitCount ?? 1 } : undefined });
     for (const effect of effects) effect();
     return tree;
   };
@@ -676,6 +677,38 @@ for (const mode of ["cart", "single"]) {
   const original = { label: "Ground", objectId: "rate", carrier: "UPS", currency: "usd",
     estDays: 4, amountCents: 750, subjectHash: "basket", token: "first", expiresAt: 2_000_000_000 };
   const offer = rate => ({ ok: true, json: async () => ({ rates: [rate] }) });
+
+  test(`${mode} returning to shipping after an edit shows the prior price and requires a fresh selection`, async t => {
+    const previousChoice = { displayName: "UPS Ground (4d)", currency: "usd", amountCents: 6100 };
+    const replacement = { ...original, amountCents: 27000, label: "Express", subjectHash: "updated" };
+    const f = shippingFixture(t, offer(replacement), { mode, previousChoice, unitCount: 2 });
+    f.render("78701");
+    await flush();
+    assert.deepEqual(f.selections, [null]);
+    const tree = f.render("78701");
+    assert.equal(findRadio(tree).props.checked, false);
+    assert.match(JSON.stringify(tree), /UPS Ground/);
+    assert.match(JSON.stringify(tree), /61[.]00/);
+    assert.match(JSON.stringify(tree), /270[.]00/);
+    assert.match(JSON.stringify(tree), /2 items/);
+    assert.match(JSON.stringify(tree), /combined weight/);
+    if (mode === "single") assert.equal(JSON.parse(f.requests[0].body).quantity, 2);
+    assert.doesNotMatch(f.requests[0].body, /Ground|6100|previousChoice/);
+    findRadio(tree).props.onChange();
+    assert.equal(f.selections.at(-1).token, replacement.token);
+    assert.doesNotMatch(JSON.stringify(f.render("78701", f.selections.at(-1))), /UPS Ground/);
+  });
+
+  for (const carrier of ["seller-free", "seller-flat", "fallback", "pickup"]) {
+    test(`${mode} ${carrier} does not explain the rate as weight-based`, async t => {
+      const f = shippingFixture(t, offer({ ...original, carrier, objectId: carrier }), { mode, unitCount: 2 });
+      f.render("78701");
+      await flush();
+      const tree = f.render("78701");
+      assert.ok(findRadio(tree));
+      assert.doesNotMatch(JSON.stringify(tree), /combined weight/);
+    });
+  }
 
   for (const [reason, changes] of Object.entries({
     price: { amountCents: 1750 },

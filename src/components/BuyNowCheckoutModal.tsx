@@ -9,7 +9,7 @@ import CheckoutSteps from "./CheckoutSteps";
 import ShippingAddressForm from "./ShippingAddressForm";
 import ShippingRateSelector from "./ShippingRateSelector";
 import GiftNoteSection from "./GiftNoteSection";
-import type { ShippingAddress, SelectedShippingRate } from "@/types/checkout";
+import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } from "@/types/checkout";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { ChevronRight } from "@/components/icons";
@@ -115,6 +115,7 @@ export default function BuyNowCheckoutModal({
   const [selectedRate, setSelectedRate] = useState<SelectedShippingRate | null>(
     null,
   );
+  const [previousChoice, setPreviousChoice] = useState<ShippingChoiceSummary | undefined>(undefined);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   // Set when the payment form is an earlier checkout for this piece, which
@@ -251,6 +252,10 @@ export default function BuyNowCheckoutModal({
     (rate: SelectedShippingRate | null) => {
       if (creatingSessionRef.current) return;
       resetCheckoutState({ rollback: true });
+      if (rate) {
+        const { displayName, amountCents, currency } = rate;
+        setPreviousChoice({ displayName, amountCents, currency });
+      }
       setSelectedRate(rate);
     },
     [resetCheckoutState],
@@ -274,6 +279,7 @@ export default function BuyNowCheckoutModal({
     if (!isOpen) {
       historySessionRef.current = null;
       setWaitingForReturn(false);
+      setPreviousChoice(undefined);
       resetCheckoutState({ rollback: true });
       setResumeFailed(false);
       setResumingSession(true);
@@ -712,6 +718,8 @@ export default function BuyNowCheckoutModal({
                 sellerDisplayName={sellerName}
                 address={shippingAddress}
                 selectedRate={selectedRate}
+                previousChoice={previousChoice}
+                unitCount={quantity}
                 onSelect={handleRateSelected}
                 disabled={creatingSession}
                 quoteBodyExtra={{
