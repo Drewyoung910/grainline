@@ -881,6 +881,7 @@ function cartScreen(t, items, lookup, edits) {
   const requests = [], navigation = [];
   const router = { replace: url => navigation.push(url) };
   globalThis.fetch = async (url, init) => {
+    if (edits?.rollback && url.endsWith("/rollback")) return edits.rollback(JSON.parse(init.body));
     if (edits && url === "/api/cart/update") return edits.update(JSON.parse(init.body));
     if (edits && url === "/api/cart") return edits.read();
     requests.push(url);
@@ -1166,6 +1167,76 @@ for (const processing of [false, true]) {
     f.view();
     assert.deepEqual(f.navigation.slice(count), ["/cart"]);
     assert.ok(f.view().some(n => n.props.children === action));
+  });
+}
+
+const separateHolds = {
+  verificationRequired: true, clientSecrets: [], shippingAddress: null, completedSessionIds: [],
+  processingSessions: [], separateCheckouts: [
+    { sellerId: "maker", sessionId: "cs_one", processing: false }, { sellerId: "second", sessionId: "cs_two", processing: false },
+  ],
+};
+
+for (const processing of [false, true]) {
+  test(`separate checkout recovery requires deliberate action (processing ${processing})`, async t => {
+    const f = cartScreen(t, [line], () => response({ ...separateHolds,
+      separateCheckouts: separateHolds.separateCheckouts.map((entry, i) => ({ ...entry, processing: processing && i === 1 })),
+    }));
+    f.view();
+    await flush();
+    const view = f.view();
+    assert.equal(view.some(n => n.type === "panel" || n.props.children === "Continue to payment"), false);
+    assert.ok(view.some(n => n.props.children === "Check payment status"));
+    assert.equal(view.some(n => n.props.children === "Cancel open checkouts"), !processing);
+    assert.ok(view.some(n => String(n.props.children).includes("separate checkouts")));
+    assert.equal(view.some(n => n.props.children === "Cancel checkout"), false);
+  });
+}
+
+test("cart banner cancels separate holds only on an explicit click and sends both IDs", async t => {
+  const sent = [];
+  const f = cartScreen(t, [line], null, {
+    query: "", banner: separateHolds,
+    read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+    rollback: body => {
+      sent.push(body.sessionIds);
+      return response({ results: body.sessionIds.map(sessionId => ({ sessionId, status: "restored" })) });
+    },
+  });
+  f.view();
+  await flush();
+  const view = f.view();
+  assert.deepEqual(sent, []);
+  assert.equal(view.some(n => n.props.children === "Continue to payment"), false);
+  await view.find(n => n.props.children === "Cancel open checkouts").props.onClick();
+  await flush();
+  assert.deepEqual(sent, [["cs_one", "cs_two"]]);
+  assert.ok(f.view().some(continueButton));
+});
+
+for (const reason of ["already_paid", "already_completed", "expire_failed"]) {
+  test('separate checkout cancellation accounts for a concurrent result — ' + reason, async t => {
+    const f = cartScreen(t, [line], null, {
+      query: "", banner: separateHolds,
+      read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+      rollback: () => response({ results: [
+        { sessionId: "cs_one", status: "failed", reason: "already_paid" },
+        { sessionId: "cs_two", status: "failed", reason },
+      ] }),
+    });
+    f.view();
+    await flush();
+    f.view().find(n => n.props.children === "Cancel open checkouts").props.onClick();
+    await flush();
+    const view = f.view();
+    assert.equal(view.some(continueButton), false);
+    assert.equal(f.navigation.some(url => url.includes("session_id")), false);
+    assert.equal(f.navigation.includes("/account/orders"), reason === "already_paid");
+    if (reason === "already_completed") {
+      assert.ok(view.some(n => n.props.children === "Check payment status"));
+      assert.equal(view.some(n => n.props.children === "Cancel open checkouts"), false);
+    }
+    if (reason === "expire_failed") assert.ok(view.some(n => n.props.children === "Cancel open checkouts"));
   });
 }
 

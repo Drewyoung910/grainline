@@ -775,6 +775,18 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
       // Never filter away a malformed payment and interpret what remains
       // as permission to start over. The server returns all three lists.
+      if (data.separateCheckouts !== undefined) {
+        const held = heldCheckoutFromResume(data);
+        if (!held?.multipleCheckouts) throw new Error("Could not verify separate checkouts.");
+        setResumeIssue(null);
+        setClientSecrets([]);
+        setCurrentPaymentIndex(0);
+        clearCompletedCheckoutSessions();
+        setHeldCheckout(held);
+        setStep("review");
+        router.replace("/cart", { scroll: false });
+        return held.processing ? "processing" : "cleanup";
+      }
       const resumedSecrets: ClientSecretEntry[] = data.clientSecrets;
       const resumedCompletedIds: string[] = data.completedSessionIds;
       const resumedProcessingSessions: { sellerId: string; sessionId: string }[] = data.processingSessions;
@@ -888,16 +900,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (!res.ok) throw new Error("Checkout lookup failed");
       const data = await res.json();
       if (!current()) return;
-      if (data?.verificationRequired === true) {
-        setResumeIssue("retry");
-        return;
-      }
       const held = heldCheckoutFromResume(data);
       if (!held) {
         const empty = Array.isArray(data?.clientSecrets) && data.clientSecrets.length === 0 &&
           (data.processingSessions === undefined ||
             (Array.isArray(data.processingSessions) && data.processingSessions.length === 0));
-        if (knownHold || !empty) setResumeIssue("retry");
+        if (knownHold || !empty || data?.verificationRequired === true || data?.separateCheckouts !== undefined) setResumeIssue("retry");
         return;
       }
       setHeldCheckout(held);
@@ -920,7 +928,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   }
 
   async function cancelHeldCheckout() {
-    if (!routeActiveRef.current || !heldCheckout || cancellingHeldCheckout) return;
+    if (!routeActiveRef.current || !heldCheckout || heldCheckout.processing || cancellingHeldCheckout) return;
     setCancellingHeldCheckout(true);
     setError(null);
     try {
@@ -953,6 +961,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         }
       }
       if (finishedSessionIds.length > 0) {
+        if (heldCheckout.multipleCheckouts) {
+          // Separate attempts have separate receipts. Never combine their IDs.
+          router.replace("/account/orders");
+          return;
+        }
         replaceWithCompletedCheckout(finishedSessionIds);
         return;
       }
@@ -1242,6 +1255,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       return true;
     }
 
+    if (heldCheckout?.processing || heldCheckout?.multipleCheckouts) return false;
     setPendingQuantities((current) =>
       new Map(current).set(cartItemId, quantity),
     );
@@ -1411,7 +1425,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   }
 
   async function refreshChangedPrices() {
-    if (!routeActiveRef.current) return;
+    if (!routeActiveRef.current || heldCheckout?.processing || heldCheckout?.multipleCheckouts) return;
     const changedItems = items.filter(
       (item) => item.priceChanged && !item.variantUnavailable,
     );
@@ -1524,7 +1538,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return <CartLoadingSkeleton />;
 
   // A processing payment can still be checked, but its cart cannot be edited.
-  const cartBusy = holdActionBusy || heldCheckout?.processing === true;
+  const editsBlocked = heldCheckout?.processing === true || heldCheckout?.multipleCheckouts === true;
+  const cartBusy = holdActionBusy || editsBlocked;
 
   const removeItem = (cartItemId: string) => {
     if (removingIds.has(cartItemId)) return;
@@ -1830,7 +1845,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                       }
                       // Busy elsewhere waits; this line's own presses keep
                       // counting and collapse into one more save.
-                      const controlsWait = cartLoadFailed || heldCheckout?.processing === true ||
+                      const controlsWait = cartLoadFailed || editsBlocked ||
                         (cartBusy && !stepDrafts.has(i.id));
                       const atLeast = controlsWait || shownQuantity <= 1;
                       // Let buyers reduce an overstock line one unit at a time.
@@ -2315,14 +2330,18 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           {heldCheckout && (
             <div className="flex flex-col gap-3 rounded-md bg-[#EFEAE0] p-4 text-sm text-neutral-800 sm:flex-row sm:items-center sm:justify-between">
               <span>
-                {heldCheckout.cleanupOnly
+                {heldCheckout.multipleCheckouts
                   ? heldCheckout.processing
+                    ? "You have separate checkouts and a payment is processing. Check its status before changing your cart."
+                    : "You have separate checkouts. Check their status, or cancel all open checkouts in this cart to start again."
+                  : heldCheckout.processing
                     ? "Your payment is still processing. Your pieces remain held while we wait for confirmation."
-                    : "Checkout cleanup needs another try before you can change this cart."
-                  : "Your pieces are held for checkout. Editing the cart ends this checkout. Cancel checkout to check available stock before adding more."}
+                    : heldCheckout.cleanupOnly
+                      ? "Checkout cleanup needs another try before you can change this cart."
+                      : "Your pieces are held for checkout. Editing the cart ends this checkout. Cancel checkout to check available stock before adding more."}
               </span>
               <div className="flex shrink-0 flex-wrap gap-2">
-                {heldCheckout.processing ? (
+                {heldCheckout.processing || heldCheckout.multipleCheckouts ? (
                   <button
                     type="button"
                     onClick={() => void continueHeldCheckout()}
@@ -2350,7 +2369,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   >
                     {cancellingHeldCheckout
                       ? "Cancelling..."
-                      : "Cancel checkout"}
+                      : heldCheckout.multipleCheckouts ? "Cancel open checkouts" : "Cancel checkout"}
                   </button>
                 )}
               </div>

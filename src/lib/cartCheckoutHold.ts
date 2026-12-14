@@ -10,6 +10,7 @@ export type HeldCheckout = Readonly<{
   // Stripe has completed the Session but has not confirmed payment. The hold
   // must remain non-payable and non-cancellable until that state resolves.
   processing?: boolean;
+  multipleCheckouts?: boolean;
 }>;
 
 export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
@@ -17,13 +18,24 @@ export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
     clientSecrets?: unknown;
     processingSessions?: unknown;
     verificationRequired?: unknown;
+    separateCheckouts?: unknown;
+    completedSessionIds?: unknown;
+    shippingAddress?: unknown;
   } | null;
   const open = candidate?.clientSecrets;
   const processing = candidate?.processingSessions === undefined ? [] : candidate.processingSessions;
-  if (candidate?.verificationRequired === true || !Array.isArray(open) || !Array.isArray(processing)) return null;
-  // Cancellation must include every session. Dropping a malformed processing
-  // entry would also make a non-cancellable payment look safe to cancel.
-  const held = [...open, ...processing];
+  if (!Array.isArray(open) || !Array.isArray(processing)) return null;
+  const separate = candidate?.separateCheckouts;
+  const multiple = separate !== undefined;
+  if (multiple) {
+    if (candidate?.verificationRequired !== true || open.length || !Array.isArray(candidate.processingSessions) ||
+        processing.length ||
+        candidate.shippingAddress !== null || !Array.isArray(candidate.completedSessionIds) ||
+        candidate.completedSessionIds.length || !Array.isArray(separate) || separate.length < 2 ||
+        !separate.every(entry => typeof entry?.processing === "boolean")) return null;
+  } else if (candidate?.verificationRequired === true) return null;
+  // Dropping one malformed entry could make a processing hold cancellable.
+  const held = multiple ? separate : [...open, ...processing];
   const seen = new Set<string>();
   if (!held.length) return null;
   for (const entry of held) {
@@ -32,10 +44,13 @@ export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
         seen.has(entry.sessionId)) return null;
     seen.add(entry.sessionId);
   }
+  if (multiple && new Set(held.map(entry => entry.sellerId)).size !== held.length) return null;
+  const waiting = multiple ? held.some(entry => entry.processing) : processing.length > 0;
   return Object.freeze({
     sellerIds: held.map((entry) => entry.sellerId),
     sessionIds: held.map((entry) => entry.sessionId),
-    ...(processing.length > 0 ? { cleanupOnly: true, processing: true } : {}),
+    ...(multiple ? { multipleCheckouts: true, cleanupOnly: true } : {}),
+    ...(waiting ? { cleanupOnly: true, processing: true } : {}),
   });
 }
 

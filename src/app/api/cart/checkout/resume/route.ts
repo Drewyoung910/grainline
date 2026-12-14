@@ -121,6 +121,7 @@ export async function GET(req: Request) {
     const completedSessionIds: string[] = [];
     const processingSessions: { sellerId: string; sessionId: string }[] = [];
     let shippingAddress: ResumedShippingAddress | null = null;
+    let multipleCheckouts = false;
     let activeCheckoutGroupId: string | null = null;
 
     const deadline = started + (openOnly ? LOOKUP_MS : RECOVERY_MS);
@@ -207,9 +208,8 @@ export async function GET(req: Request) {
         continue;
       }
       if (session.status === "open" && blockedUserIds.has(seller.userId)) continue;
-      if (activeCheckoutGroupId && activeCheckoutGroupId !== metadata.checkoutGroupId)
-        continue;
-      activeCheckoutGroupId = metadata.checkoutGroupId;
+      activeCheckoutGroupId ??= metadata.checkoutGroupId;
+      if (activeCheckoutGroupId !== metadata.checkoutGroupId) multipleCheckouts = true;
       if (session.status === "complete") {
         processingSessions.push({ sellerId, sessionId: session.id });
         continue;
@@ -232,18 +232,26 @@ export async function GET(req: Request) {
       });
     }
 
+    // A partial list cannot authorize cleanup. A complete list spanning
+    // different attempts cannot authorize a combined payment or receipt.
+    if (incomplete && (clientSecrets.length || processingSessions.length)) {
+      return privateJson({
+        verificationRequired: true, clientSecrets: [], completedSessionIds: [],
+        processingSessions: [], shippingAddress: null,
+      });
+    }
+    if (multipleCheckouts) {
+      return privateJson({
+        // Older clients must ask for verification rather than assume no holds.
+        verificationRequired: true, clientSecrets: [], completedSessionIds: [],
+        processingSessions: [], shippingAddress: null,
+        separateCheckouts: [
+          ...clientSecrets.map(({ sellerId, sessionId }) => ({ sellerId, sessionId, processing: false })),
+          ...processingSessions.map(entry => ({ ...entry, processing: true })),
+        ],
+      });
+    }
     if (openOnly) {
-      // Cancellation and cart edits use the entire list. A partial list
-      // would release only some shops while implying all were cancelled.
-      if (incomplete && (clientSecrets.length || processingSessions.length)) {
-        return privateJson({
-          verificationRequired: true,
-          clientSecrets: [],
-          completedSessionIds: [],
-          processingSessions: [],
-          shippingAddress: null,
-        });
-      }
       // Keep the existing keys for cached clients. The cart banner needs
       // only seller/session handles, never credentials or the buyer's address.
       return privateJson({

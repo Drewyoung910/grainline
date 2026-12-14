@@ -53,6 +53,24 @@ test("a cart hold never offers partial cancellation from inconsistent session ha
   }
 });
 
+test("separate checkouts cannot authorize partial or contradictory cleanup", () => {
+  const one = { sellerId: "one", sessionId: "cs_one", processing: false };
+  const two = { sellerId: "two", sessionId: "cs_two", processing: false };
+  const payload = {
+    clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+    verificationRequired: true, separateCheckouts: [one, two],
+  };
+  for (const invalid of [
+    { clientSecrets: [one] }, { completedSessionIds: ["cs_paid"] }, { processingSessions: [one] },
+    { shippingAddress: delivery }, { verificationRequired: false }, { separateCheckouts: [one] },
+    { processingSessions: undefined }, { completedSessionIds: undefined },
+    { separateCheckouts: [one, { ...two, processing: undefined }] },
+    { separateCheckouts: [one, { ...two, processing: "false" }] },
+    { separateCheckouts: [one, { ...two, sellerId: "one" }] },
+    { separateCheckouts: [one, { ...two, sessionId: "cs_one" }] },
+  ]) assert.equal(heldCheckoutFromResume({ ...payload, ...invalid }), null);
+});
+
 test("an open session is a hold; a finished one is not", () => {
   assert.deepEqual(
     heldCheckoutFromResume({
@@ -87,7 +105,7 @@ test("an open session is a hold; a finished one is not", () => {
   assert.equal(heldCheckoutFromResume({ error: "nope" }), null);
   assert.equal(heldCheckoutFromResume(null), null);
   const cartPage = readFileSync("src/app/cart/page.tsx", "utf8");
-  assert.match(cartPage, /heldCheckout\.processing \? \(/);
+  assert.match(cartPage, /heldCheckout\.processing \|\| heldCheckout\.multipleCheckouts \? \(/);
   assert.match(cartPage, /!heldCheckout\.processing && \(/);
   assert.match(
     cartPage,
@@ -1877,6 +1895,56 @@ function checkoutSellers(count) {
     metadata: { ...delivery, quotedToLine1: `Address ${i}` },
   }));
 }
+
+for (const processing of [false, true]) {
+  for (const reverse of [false, true]) {
+    test(`separate live checkout groups return only combined holds (processing ${processing}, reversed ${reverse})`, async () => {
+      const sessionConfigs = checkoutSellers(4);
+      sessionConfigs[1].metadata.checkoutGroupId = "second";
+      if (processing) sessionConfigs[1].status = "complete";
+      Object.assign(sessionConfigs[3], { status: "complete", paymentStatus: "paid" });
+      if (reverse) sessionConfigs.reverse();
+      const subject = resumeRoute({ sessionConfigs });
+      for (const query of ["?open=1", ""]) {
+        const res = await subject.get(query);
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.verificationRequired, true);
+        assert.deepEqual(body.clientSecrets, []);
+        assert.deepEqual(body.completedSessionIds, []);
+        assert.doesNotMatch(JSON.stringify(body), /secret_|Address |cs_3|5550100|checkoutGroupId/);
+        const hold = heldCheckoutFromResume(body);
+        assert.deepEqual([...hold.sessionIds].sort(), ["cs_0", "cs_1", "cs_2"]);
+        assert.equal(hold.multipleCheckouts, true);
+        assert.equal(hold.cleanupOnly, true);
+        assert.equal(Boolean(hold.processing), processing);
+      }
+      assert.equal(subject.state.completedLookups, 0);
+    });
+  }
+}
+
+test("a failed third lookup prevents even separate groups from offering cancellation", async () => {
+  const sessionConfigs = checkoutSellers(3);
+  sessionConfigs[1].metadata.checkoutGroupId = "second";
+  sessionConfigs[2].lockState = "preparing";
+  const subject = resumeRoute({ sessionConfigs });
+  const banner = await (await subject.get("?open=1")).json();
+  assert.equal(banner.verificationRequired, true);
+  assert.equal(heldCheckoutFromResume(banner), null);
+  assert.equal((await subject.get()).status, 503);
+});
+
+test("after the other checkout expires, only the remaining group resumes", async () => {
+  const sessionConfigs = checkoutSellers(2);
+  sessionConfigs[1].metadata.checkoutGroupId = "second";
+  const subject = resumeRoute({ sessionConfigs });
+  assert.equal((await (await subject.get()).json()).verificationRequired, true);
+  sessionConfigs[0].status = "expired";
+  const result = await (await subject.get()).json();
+  assert.equal(result.shippingAddress.line1, "Address 1");
+  assert.deepEqual(result.clientSecrets.map(entry => entry.sessionId), ["cs_1"]);
+});
 
 function slowReads() {
   let active = 0, peak = 0;
