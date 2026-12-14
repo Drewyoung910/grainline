@@ -80,7 +80,10 @@ export default function AddToCartButton({
         return;
       }
       if (result.unchanged) {
-        toast("Your cart already holds every one that's in stock.", "info");
+        const message = anonymousSnapshot.listingType === "MADE_TO_ORDER"
+          ? "This made-to-order option is already in your cart."
+          : "You can’t add more of this piece. Check the quantities in your cart.";
+        toast(message, "info", { action: { label: "View cart", onClick: () => router.push("/cart") } });
         return;
       }
       notifyCartUpdated();

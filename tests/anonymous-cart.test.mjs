@@ -106,3 +106,70 @@ describe("anonymous cart", () => {
     assert.deepEqual(removed.items, []);
   });
 });
+
+describe("guest quantities share the listing stock", () => {
+  const option = (color, quantity, maxQuantity = 3) => ({
+    listingId: "piece", selectedVariantOptionIds: [color], quantity,
+    snapshot: { ...snapshot, maxQuantity },
+  });
+
+  it("reserves room for the other options on add, update and removal", () => {
+    const storage = memoryStorage();
+    const first = addAnonymousCartItem(option("red", 2), storage);
+    const second = addAnonymousCartItem(option("blue", 2), storage);
+    assert.equal(second.capped, true);
+    assert.equal(second.item.quantity, 1);
+    const third = addAnonymousCartItem(option("green", 1), storage);
+    assert.equal(third.unchanged, true);
+    assert.equal(third.item, null);
+    assert.equal(addAnonymousCartItem(option("red", 1), storage).unchanged, true);
+    assert.deepEqual(readAnonymousCartItems(storage).map(item => item.quantity), [2, 1]);
+    const stale = updateAnonymousCartItem(first.item.lineKey, 3, storage);
+    assert.equal(stale.ok, false);
+    assert.equal(stale.stockChanged, true);
+    assert.equal(anonymousCartCount(storage), 3);
+    assert.equal(updateAnonymousCartItem(second.item.lineKey, 0, storage).ok, true);
+    assert.equal(updateAnonymousCartItem(first.item.lineKey, 3, storage).ok, true);
+    assert.equal(anonymousCartCount(storage), 3);
+  });
+
+  it("keeps independent listings and made-to-order choices separate and honors explicit zero", () => {
+    const storage = memoryStorage();
+    assert.equal(addAnonymousCartItem(option("red", 1, 0), storage).unchanged, true);
+    assert.equal(anonymousCartCount(storage), 0);
+    addAnonymousCartItem(option("red", 3), storage);
+    const blue = { ...option("blue", 3), listingId: "other" };
+    assert.equal(addAnonymousCartItem(blue, storage).item.quantity, 3);
+    for (const color of ["pink", "purple"]) {
+      const custom = { ...option(color, 2), listingId: "custom",
+        snapshot: { ...snapshot, listingType: "MADE_TO_ORDER", maxQuantity: 1 } };
+      assert.equal(addAnonymousCartItem(custom, storage).item.quantity, 1);
+      assert.equal(addAnonymousCartItem(custom, storage).unchanged, true);
+    }
+    assert.equal(anonymousCartCount(storage), 8);
+  });
+
+  it("lets a new listing snapshot refresh stock without changing the other option’s price or identity", () => {
+    const storage = memoryStorage();
+    const first = addAnonymousCartItem(option("red", 1, 1), storage);
+    const fresh = option("blue", 1, 4);
+    fresh.snapshot.priceCents += 500;
+    addAnonymousCartItem(fresh, storage);
+    const updated = updateAnonymousCartItem(first.item.lineKey, 3, storage);
+    assert.equal(updated.ok, true);
+    assert.equal(updated.items[0].snapshot.maxQuantity, 4);
+    assert.equal(updated.items[0].snapshot.priceCents, first.item.snapshot.priceCents);
+    assert.equal(updated.items[0].addedAt, first.item.addedAt);
+    assert.equal(anonymousCartCount(storage), 4);
+  });
+
+  it("does not drop legacy overstock and permits reductions even while another line takes all stock", () => {
+    const storage = memoryStorage();
+    storage.setItem(ANONYMOUS_CART_KEY, JSON.stringify([option("red", 3), option("blue", 3)]));
+    const [red] = readAnonymousCartItems(storage);
+    assert.equal(anonymousCartCount(storage), 6);
+    assert.equal(updateAnonymousCartItem(red.lineKey, 2, storage).ok, true);
+    assert.equal(updateAnonymousCartItem(red.lineKey, 3, storage).ok, false);
+    assert.equal(anonymousCartCount(storage), 5);
+  });
+});

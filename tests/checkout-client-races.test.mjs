@@ -1025,3 +1025,65 @@ test("Remove clears only the matching guest retry before reloading the account c
   assert.equal(await setQuantity("line", 0), true);
   assert.deepEqual(events, ["removed", ["piece:a,b", 0], [{ lineKey: "piece:c" }]]);
 });
+
+test("guest cart controls show only the units left across options and undo cannot overwrite a full cart", async () => {
+  const cart = await import("../src/lib/anonymousCart.ts");
+  const project = bindSourceFunction(cartFile, "cartItemsFromAnonymous", { ...cart, DEFAULT_CURRENCY: "usd" });
+  const line = (name, quantity) => ({
+    listingId: "piece", lineKey: "piece:" + name, quantity, selectedVariantOptionIds: [name],
+    snapshot: { listingType: "IN_STOCK", maxQuantity: 3 },
+  });
+  const first = line("one", 2);
+  const second = line("two", 1);
+  const items = project([first, second]);
+  assert.deepEqual(items.map(item => item.listing.maxQuantity), [2, 1]);
+  assert.deepEqual(items[0].sharedStock, { available: 3, inCart: 3 });
+  assert.equal(project([first])[0].listing.maxQuantity, 3);
+  assert.equal(project([first, line("two", 2)])[0].stockExceeded, true);
+  for (const saved of [[line("two", 2)], Array.from({ length: 100 }, (_, id) =>
+    ({ ...second, listingId: String(id), lineKey: String(id) }))]) {
+    const events = [];
+    const restore = bindSourceFunction(cartFile, "restoreRemovedItem", {
+      ...cart, routeActiveRef: { current: true }, setError() {},
+      cartItemsFromAnonymous: project, setItems: items => assert.equal(items.length, saved.length),
+      readAnonymousCartItems: () => saved, writeAnonymousCartItems: () => events.push("write"),
+      toast: message => events.push(message),
+    });
+    await restore(items[0], { item: first, index: 0 });
+    assert.equal(events.length, 1);
+    assert.match(events[0], /cart|stock/);
+  }
+});
+
+test("guest removal across tabs cannot offer Undo for a missing item and ordinary Undo keeps both options", async () => {
+  const cart = await import("../src/lib/anonymousCart.ts");
+  const data = new Map();
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) };
+  const make = color => cart.addAnonymousCartItem({
+    listingId: "piece", quantity: 1, selectedVariantOptionIds: [color],
+    snapshot: { title: "Chair", sellerName: "Shop", sellerId: "maker", priceCents: 500,
+      listingType: "IN_STOCK", maxQuantity: 2 },
+  }, storage).item;
+  const first = make("red");
+  const second = make("blue");
+  const project = bindSourceFunction(cartFile, "cartItemsFromAnonymous", { ...cart, DEFAULT_CURRENCY: "usd" });
+  let shown;
+  let error;
+  const ports = {
+    ...cart, routeActiveRef: { current: true }, needsSignIn: true, setError: value => { error = value; },
+    readAnonymousCartItems: () => cart.readAnonymousCartItems(storage),
+    updateAnonymousCartItem: (key, count) => cart.updateAnonymousCartItem(key, count, storage),
+    writeAnonymousCartItems: items => cart.writeAnonymousCartItems(items, storage),
+    cartItemsFromAnonymous: project, setItems: rows => { shown = rows; },
+    notifyCartUpdated() {}, clearCartSessionStorage() {}, setSelectedRates() {}, setClientSecrets() {},
+    setCurrentPaymentIndex() {}, clearCompletedCheckoutSessions() {}, toast: message => assert.fail(message),
+  };
+  const remove = bindSourceFunction(cartFile, "setQuantity", ports);
+  assert.equal(await remove(first.lineKey, 0), true);
+  assert.equal(await remove(first.lineKey, 0), false);
+  assert.match(error, /cart changed/);
+  assert.deepEqual(shown.map(row => row.id), [second.lineKey]);
+  await bindSourceFunction(cartFile, "restoreRemovedItem", ports)({}, { item: first, index: 0 });
+  assert.deepEqual(ports.readAnonymousCartItems(), [first, second]);
+  assert.deepEqual(shown.map(row => row.listing.maxQuantity), [1, 1]);
+});

@@ -157,6 +157,41 @@ export function clearAnonymousCart(storage: CartStorage | null = getBrowserStora
   }
 }
 
+// Guest snapshots are a display limit only. Account restore and checkout
+// still check live inventory. One listing's options share its stock.
+export function anonymousLineStock(
+  items: readonly AnonymousCartItem[],
+  line: Pick<AnonymousCartItem, "listingId" | "lineKey" | "snapshot">,
+  freshStock?: number | null,
+) {
+  if (line.snapshot.listingType === "MADE_TO_ORDER") {
+    return { maxQuantity: 1, sharedStock: null };
+  }
+  let available = line.snapshot.maxQuantity ?? null;
+  let other = 0;
+  let inCart = 0;
+  for (const item of items) {
+    if (item.listingId !== line.listingId) continue;
+    inCart += item.quantity;
+    if (item.lineKey !== line.lineKey) other += item.quantity;
+    const stock = item.snapshot.maxQuantity;
+    if (stock != null && item.snapshot.listingType !== "MADE_TO_ORDER") {
+      available = Math.min(available ?? stock, stock);
+    }
+  }
+  available = freshStock ?? available;
+  if (available === null) return { maxQuantity: MAX_CART_QUANTITY, sharedStock: null };
+  return {
+    maxQuantity: Math.min(MAX_CART_QUANTITY, Math.max(0, available - other)),
+    sharedStock: other > 0 ? { available, inCart } : null,
+  };
+}
+
+export function canRestoreAnonymousCartItem(items: readonly AnonymousCartItem[], item: AnonymousCartItem) {
+  return items.length < MAX_ANONYMOUS_CART_LINES
+    && item.quantity <= anonymousLineStock(items, item).maxQuantity;
+}
+
 export function addAnonymousCartItem(
   input: AnonymousCartItemInput,
   storage: CartStorage | null = getBrowserStorage(),
@@ -168,25 +203,22 @@ export function addAnonymousCartItem(
   }
 
   const selectedVariantOptionIds = normalizeVariantOptionIds(input.selectedVariantOptionIds);
-  const lineKey = anonymousCartLineKey(input.listingId, selectedVariantOptionIds);
+  const listingId = input.listingId.trim();
+  const lineKey = anonymousCartLineKey(listingId, selectedVariantOptionIds);
   const items = readAnonymousCartItems(storage);
   const existing = items.find((item) => item.lineKey === lineKey);
   const quantityToAdd = normalizeQuantity(input.quantity ?? 1);
-  const wantedQuantity = snapshot.listingType === "MADE_TO_ORDER"
-    ? 1
-    : Math.min(MAX_CART_QUANTITY, (existing?.quantity ?? 0) + quantityToAdd);
-  // Never hold more than the stock the listing showed; the account cart
-  // would refuse the whole line on sign-in.
-  const stockLimit = snapshot.maxQuantity != null && snapshot.maxQuantity > 0 ? snapshot.maxQuantity : null;
-  const nextQuantity = stockLimit != null ? Math.min(wantedQuantity, stockLimit) : wantedQuantity;
+  const wantedQuantity = (existing?.quantity ?? 0) + quantityToAdd;
+  const { maxQuantity } = anonymousLineStock(items, { listingId, lineKey, snapshot }, snapshot.maxQuantity);
+  const nextQuantity = Math.min(wantedQuantity, maxQuantity);
   const capped = nextQuantity < wantedQuantity;
-  if (capped && existing && existing.quantity >= nextQuantity) {
-    return { ok: true, items, item: existing, capped: true, unchanged: true };
+  if (nextQuantity <= (existing?.quantity ?? 0)) {
+    return { ok: true, items, item: existing ?? null, capped: true, unchanged: true };
   }
 
   const nextItem: AnonymousCartItem = {
     lineKey,
-    listingId: input.listingId.trim(),
+    listingId,
     quantity: nextQuantity,
     selectedVariantOptionIds,
     addedAt: existing?.addedAt ?? Date.now(),
@@ -197,9 +229,13 @@ export function addAnonymousCartItem(
   if (!existing && items.length >= MAX_ANONYMOUS_CART_LINES) {
     return { ok: false, items, item: null };
   }
-  const nextItems = existing
-    ? items.map((item) => (item.lineKey === lineKey ? nextItem : item))
-    : [...items, nextItem];
+  const nextItems = items.map(item => {
+    if (item.lineKey === lineKey) return nextItem;
+    if (item.listingId !== listingId || snapshot.maxQuantity == null
+      || snapshot.listingType === "MADE_TO_ORDER" || item.snapshot.listingType === "MADE_TO_ORDER") return item;
+    return { ...item, snapshot: { ...item.snapshot, maxQuantity: snapshot.maxQuantity } };
+  });
+  if (!existing) nextItems.push(nextItem);
   const ok = writeAnonymousCartItems(nextItems, storage);
   return { ok, items: ok ? nextItems : items, item: ok ? nextItem : null, capped };
 }
@@ -208,8 +244,14 @@ export function updateAnonymousCartItem(
   lineKey: string,
   quantity: number,
   storage: CartStorage | null = getBrowserStorage(),
-): { ok: boolean; items: AnonymousCartItem[] } {
+): { ok: boolean; items: AnonymousCartItem[]; stockChanged?: boolean } {
   const items = readAnonymousCartItems(storage);
+  const current = items.find(item => item.lineKey === lineKey);
+  // Another tab may have consumed the remaining units. Never silently
+  // rewrite its changes or block a reduction of a legacy overstock line.
+  if (!current || (quantity > current.quantity && quantity > anonymousLineStock(items, current).maxQuantity)) {
+    return { ok: false, items, stockChanged: true };
+  }
   const nextItems = quantity <= 0
     ? items.filter((item) => item.lineKey !== lineKey)
     : items.map((item) => {

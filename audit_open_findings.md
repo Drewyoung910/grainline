@@ -2,6 +2,7 @@
 
 ## 2026-12-13 — Shipping and fulfillment
 
+- **Local fix pending release.** [Guest cart quantities](docs/analytics-review-20261212.md#december-13-guest-variant-quantities) could exceed shared stock across options. Undo could evict another line when the cart filled during the undo window. Test a cross-tab cart and the sign-in transition before release.
 - **Local fix pending release.** [Contradictory rate evidence](docs/analytics-review-20261212.md#december-13-conflicting-carrier-quotes) could change the signed checkout price based on response order or allow a label for a different rate to pass purchase and download verification. Both reproduced with synthetic responses on `2f51885af`. No evidence establishes an affected live purchase.
 - **Open until reviewed and released.** [Buyer quotes and seller retries](docs/analytics-review-20261212.md#december-13-paid-shipping-and-label-retries) have local fixes for paid-order projection failures and wrong expected label amounts after a rejection (#698). Seller label rates now show the order option and current prices. The historical buyer price difference remains unverified.
 - **Database draft only.** Reproduced [manual tracking overwritten during a label purchase](docs/analytics-review-20261212.md#december-13-manual-tracking-and-label-claims) (#21). Both lock orders passed locally. The shipping app changes alone leave the race open.

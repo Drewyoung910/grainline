@@ -14,6 +14,8 @@ import ShippingRateSelector from "@/components/ShippingRateSelector";
 import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } from "@/types/checkout";
 import {
   anonymousCartLineKey,
+  anonymousLineStock,
+  canRestoreAnonymousCartItem,
   clearAnonymousCart,
   readAnonymousCartItems,
   updateAnonymousCartItem,
@@ -232,37 +234,38 @@ function newCheckoutGroupId() {
 }
 
 function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
-  return items.map((item) => ({
-    id: item.lineKey,
-    quantity: item.quantity,
-    priceCents: item.snapshot.priceCents,
-    livePriceCents: item.snapshot.priceCents,
-    livePriceVersion: 1,
-    priceVersion: 1,
-    priceChanged: false,
-    variantUnavailable: false,
-    stockExceeded: false,
-    variantLabels: item.snapshot.variantLabels ?? [],
-    selectedVariantOptionIds: item.selectedVariantOptionIds,
-    listing: {
-      id: item.listingId,
-      title: item.snapshot.title,
-      sellerId: item.snapshot.sellerId,
-      currency: item.snapshot.currency ?? DEFAULT_CURRENCY,
-      listingType: item.snapshot.listingType ?? undefined,
-      maxQuantity:
-        item.snapshot.listingType === "MADE_TO_ORDER"
-          ? 1
-          : Math.max(1, item.snapshot.maxQuantity ?? 99),
-      status: "ACTIVE",
-      sellerName: item.snapshot.sellerName,
-      sellerVacationMode: false,
-      sellerUnavailable: false,
-      photos: item.snapshot.imageUrl ? [{ url: item.snapshot.imageUrl }] : [],
-      offersGiftWrapping: !!item.snapshot.offersGiftWrapping,
-      giftWrappingPriceCents: item.snapshot.giftWrappingPriceCents ?? null,
-    },
-  }));
+  return items.map((item) => {
+    const { maxQuantity, sharedStock } = anonymousLineStock(items, item);
+    return {
+      id: item.lineKey,
+      quantity: item.quantity,
+      priceCents: item.snapshot.priceCents,
+      livePriceCents: item.snapshot.priceCents,
+      livePriceVersion: 1,
+      priceVersion: 1,
+      priceChanged: false,
+      variantUnavailable: false,
+      stockExceeded: item.quantity > maxQuantity,
+      sharedStock,
+      variantLabels: item.snapshot.variantLabels ?? [],
+      selectedVariantOptionIds: item.selectedVariantOptionIds,
+      listing: {
+        id: item.listingId,
+        title: item.snapshot.title,
+        sellerId: item.snapshot.sellerId,
+        currency: item.snapshot.currency ?? DEFAULT_CURRENCY,
+        listingType: item.snapshot.listingType ?? undefined,
+        maxQuantity,
+        status: "ACTIVE",
+        sellerName: item.snapshot.sellerName,
+        sellerVacationMode: false,
+        sellerUnavailable: false,
+        photos: item.snapshot.imageUrl ? [{ url: item.snapshot.imageUrl }] : [],
+        offersGiftWrapping: !!item.snapshot.offersGiftWrapping,
+        giftWrappingPriceCents: item.snapshot.giftWrappingPriceCents ?? null,
+      },
+    };
+  });
 }
 
 async function mergeAnonymousCartIntoAccount(
@@ -1193,7 +1196,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     if (needsSignIn) {
       const result = updateAnonymousCartItem(cartItemId, quantity);
       if (!result.ok) {
-        setError("Could not update your saved cart in this browser.");
+        if (result.stockChanged) {
+          setItems(cartItemsFromAnonymous(result.items));
+          setError("Your cart changed. Check the available quantities and try again.");
+        } else {
+          setError("Could not update your saved cart in this browser.");
+        }
         return false;
       }
       setItems(cartItemsFromAnonymous(result.items));
@@ -1304,6 +1312,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             (entry) => entry.lineKey === anonymousEntry.item.lineKey,
           )
         ) {
+          if (!canRestoreAnonymousCartItem(current, anonymousEntry.item)) {
+            setItems(cartItemsFromAnonymous(current));
+            throw new Error("Your cart changed. Check the stock and space in your cart before adding this item again.");
+          }
           const next = [...current];
           next.splice(
             Math.min(anonymousEntry.index, next.length),
@@ -1471,7 +1483,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     if (needsSignIn) {
       const saved = readAnonymousCartItems();
       const index = saved.findIndex((entry) => entry.lineKey === cartItemId);
-      if (index >= 0) anonymousEntry = { item: saved[index], index };
+      if (index < 0) {
+        setItems(cartItemsFromAnonymous(saved));
+        setError("Your cart changed in another tab. Check your items before continuing.");
+        return;
+      }
+      anonymousEntry = { item: saved[index], index };
     }
     const offerUndo = (ok: boolean) => {
       if (!ok || !removed || !routeActiveRef.current) return;
@@ -1691,7 +1708,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                       Selected options are no longer available
                     </div>
                   )}
-                  {i.stockExceeded &&
+                  {i.stockExceeded && needsSignIn && (
+                    <div className="text-xs text-red-600 mt-0.5">
+                      Your saved quantity exceeds the last known stock. Sign in to check availability.
+                    </div>
+                  )}
+                  {i.stockExceeded && !needsSignIn &&
                     !i.variantUnavailable &&
                     (heldSellerIds.has(i.listing.sellerId) ? (
                       <div className="text-xs text-neutral-600 mt-0.5">
@@ -2265,7 +2287,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
               items before continuing.
             </div>
           )}
-          {hasStockExceeded && (
+          {hasStockExceeded && !needsSignIn && (
             <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
               Some quantities exceed current stock. Adjust those quantities
               before continuing.

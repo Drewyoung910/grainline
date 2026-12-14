@@ -419,6 +419,8 @@ Before releasing [paid shipping and label retries](analytics-review-20261212.md#
 
 For [manual tracking and label claims](analytics-review-20261212.md#december-13-manual-tracking-and-label-claims), package a separately reviewed forward migration only after the explicit picker and conflict handler reach all serving versions. Check for pre-existing pending, ambiguous or recorded purchases conflicting with manual tracking and reconcile them individually. Repeat the real two-session rehearsal on the exact release chain. Verify signatures, owner, role setup, grants, RLS, rollback and postflight. A rollback to the old routines reopens the race and the null-rate claim. Do not run the disposable draft against a hosted database.
 
+Check [guest variant quantities](analytics-review-20261212.md#december-13-guest-variant-quantities) in two tabs. Fill remaining stock in another option, try a stale increase, then remove and undo. Exercise the 100-line limit. Sign in with changed live stock and verify which quantities remain and what the buyer is told.
+
 Before shipping [cart quantity changes](analytics-review-20261212.md#december-13-cart-quantities-and-shipping-choices), test the cart client and update route together, including old tabs, both stock and made-to-order lines, a held checkout and stale price confirmations. Confirm single and double quantities for the same service and packing assumptions through seller label preview. Never promise the price of two separate labels with the one-parcel fulfillment flow.
 
 ## December 13 reservation repair
