@@ -1,6 +1,6 @@
 # Grainline Checkout Script Inventory
 
-Last updated: 2026-12-12
+Last updated: 2026-12-14
 
 This document is the launch evidence record for scripts and third-party browser code that can execute on Grainline checkout/payment surfaces. It supports the PCI SAQ A / PCI DSS v4 payment-page control process documented in `docs/security-hardening-plan.md`.
 
@@ -20,6 +20,7 @@ This document is the launch evidence record for scripts and third-party browser 
 | Clerk client runtime | `@clerk/nextjs` provider and auth components | Sitewide, including covered surfaces when signed in | Session state and authenticated checkout eligibility | CSP allowlist is explicit for Clerk domains and the custom Clerk domain. Clerk does not receive raw card data. |
 | Sentry browser runtime | `@sentry/nextjs` | Sitewide, including covered surfaces | Error telemetry and CSP/security monitoring | Browser events are tunneled through `/monitoring`; CSP reports are sent to `/api/csp-report`. Do not add PII to Sentry user context. |
 | Vercel Web Analytics (`/_vercel/insights/script.js`, same origin) | `@vercel/analytics` via `src/components/SiteAnalytics.tsx` | `/listing/[id]`. Not mounted on `/cart` or `/checkout/*`; a visitor who navigates there from another page still has the already-loaded script in memory, and no page view is sent | Count visitors and page views | Approved by Drew 2026-12-12. Served from Grainline's own origin, so CSP is unchanged. Sets no cookies. `beforeSend` drops payment and staff pages, removes query strings and hashes, and removes private ids (`src/lib/analyticsPath.ts`). It cannot read the Stripe payment iframe. |
+| Vercel Speed Insights (`/_vercel/speed-insights/script.js`, same origin) | `@vercel/speed-insights` via `src/components/SiteAnalytics.tsx` | `/listing/[id]`. Not loaded on `/cart` or `/checkout/*`; a visitor who navigates there from another page still has the already-loaded script in memory, and its measurements for those pages are dropped | Measure how quickly pages load and respond | Approved by Drew 2026-12-14. Served from Grainline's own origin, so CSP is unchanged. Sets no cookies and stores nothing in the browser. `beforeSend` drops payment pages, staff pages and any page whose address names one order, case or conversation, and removes query strings and hashes (`src/lib/analyticsPath.ts`). Measurements also carry a selector for the slow element. It cannot read the Stripe payment iframe. |
 
 ## Current Findings
 

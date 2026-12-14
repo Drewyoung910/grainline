@@ -552,9 +552,14 @@ describe("post-launch UI follow-ups", () => {
     const textFocus = /:where\(input, textarea, select, \[contenteditable="true"\]\):not\([^\n]+\):focus-visible\s*\{([^}]+)\}/.exec(globals)?.[1];
     assert.ok(textFocus, "text entry retains its shared focus rule");
     assert.match(textFocus, /outline: none;/);
-    // Drew, 2026-12-13: not a thin dark outline. One warm edge and a soft glow,
-    // defined once and shared by fields and the shells that hold them.
-    assert.match(globals, /--field-focus-edge: #c39a68;/);
+    // Drew, 2026-12-13 and 14: not a dark outline, and not a crisp ring. A soft
+    // oak light, defined once and shared by fields and the shells around them.
+    const everyday = globals.slice(0, globals.indexOf("@media (prefers-contrast: more)"));
+    assert.match(everyday, /--field-focus-edge: rgb\(195 154 104 \/ 0\.45\);/);
+    const glow = /--field-focus-glow: ([^;]+);/.exec(everyday)?.[1] ?? "";
+    assert.match(glow, /^0 0 22px /);
+    assert.doesNotMatch(glow, /0 0 0 \d/, "a spread with no blur draws a ring");
+    assert.match(globals, /@media \(prefers-contrast: more\) \{\s*:root \{\s*--field-focus-edge: #7a5527;/);
     assert.equal(globals.match(/border-color: var\(--field-focus-edge\);/g)?.length, 2, "fields and field shells share one edge");
     assert.equal(globals.match(/box-shadow: var\(--field-focus-glow\);/g)?.length, 2, "and one glow");
     assert.match(globals, /@utility field-shell \{[\s\S]*?&:focus-within/);

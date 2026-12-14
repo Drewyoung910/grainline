@@ -1,5 +1,6 @@
-// What a page view may tell Vercel Web Analytics: the path, and only the part
-// of it that names a page rather than a person's order, case or conversation.
+// What a page view or speed measurement may tell Vercel: the path, and only the
+// part of it that names a page rather than a person's order, case or
+// conversation.
 const PAYMENT_OR_STAFF = /^\/(?:cart|checkout|admin)(?:\/|$)/;
 
 /** The path to report, or null when the page must not be reported at all. */
@@ -33,4 +34,15 @@ export function analyticsUrl(rawUrl: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The URL to report a speed measurement under, or null to drop it. A
+ * measurement also names the slow element, whose id can repeat the record id
+ * in the address, so pages about one order, case or conversation aren't
+ * measured at all.
+ */
+export function speedUrl(rawUrl: string): string | null {
+  const url = analyticsUrl(rawUrl);
+  return url !== null && new URL(url).pathname === new URL(rawUrl).pathname ? url : null;
 }

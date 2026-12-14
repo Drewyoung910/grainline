@@ -236,7 +236,7 @@ describe("retention and ops-health follow-ups", () => {
     assert.match(claude, /cheap `HeadBucketCommand` reachability probe only/);
   });
 
-  it("keeps approved Vercel Web Analytics disclosed and wrapped, and Speed Insights absent", () => {
+  it("keeps approved Vercel Web Analytics and Speed Insights disclosed and wrapped", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8"));
     const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
     const layout = readFileSync("src/app/layout.tsx", "utf8");
@@ -244,18 +244,17 @@ describe("retention and ops-health follow-ups", () => {
     const launch = readFileSync("docs/launch-checklist.md", "utf8");
 
     assert.match(launch, /Confirm production and preview values in Vercel/);
-    // Drew approved Web Analytics on 2026-12-12. It may only load through the
-    // wrapper that skips payment and staff pages and strips private URL parts.
+    // Drew approved Web Analytics on 2026-12-12 and Speed Insights on
+    // 2026-12-14. They may only load through the wrapper that skips payment and staff pages and strips private URL parts.
     assert.match(JSON.stringify(deps), /@vercel\/analytics/);
-    assert.doesNotMatch(JSON.stringify(deps), /@vercel\/speed-insights/);
+    assert.match(JSON.stringify(deps), /@vercel\/speed-insights/);
     assert.match(layout, /<SiteAnalytics \/>/);
     assert.doesNotMatch(layout, /@vercel\/analytics|@vercel\/speed-insights|<SpeedInsights/);
     assert.match(privacy, /Vercel Web Analytics to count visitors and page views/);
-    assert.doesNotMatch(privacy, /Speed Insights/);
-    assert.match(
-      readFileSync("docs/checkout-script-inventory.md", "utf8"),
-      /Vercel Web Analytics \(`\/_vercel\/insights\/script\.js`, same origin\)/,
-    );
+    assert.match(privacy, /Vercel Speed Insights to\s+measure how quickly pages load and respond/);
+    const scripts = readFileSync("docs/checkout-script-inventory.md", "utf8");
+    assert.match(scripts, /Vercel Web Analytics \(`\/_vercel\/insights\/script\.js`, same origin\)/);
+    assert.match(scripts, /Vercel Speed Insights \(`\/_vercel\/speed-insights\/script\.js`, same origin\)/);
   });
 
   it("keeps verbose health token comparison constant-time", () => {
