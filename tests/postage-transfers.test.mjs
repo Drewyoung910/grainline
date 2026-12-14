@@ -1,7 +1,7 @@
-import { readPostagePair, reconcilePostagePair, recheckPostageRepayment } from "../src/lib/postageProvider.ts";
+import { readPostageCorrections, readPostagePair, reconcilePostagePair, recheckPostageRepayment } from "../src/lib/postageProvider.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkPostageTransfers as check } from "../src/lib/postageTransfers.ts";
+import { checkPostageTransfers as check, comparePostageCorrections } from "../src/lib/postageTransfers.ts";
 import { comparePostageEvidence } from "../src/lib/postageReview.ts";
 
 const orderId = "sample";
@@ -240,4 +240,111 @@ test("late checks fail closed on missing records, unknown writes and lost respon
   assert.equal(writes,1);
   assert.equal(await recheckPostageRepayment(box,source.transfers,async()=>"recorded"),"unavailable");
   assert.equal(await recheckPostageRepayment(box,source.transfers,async()=>"conflict"),"conflict");
+});
+
+function correctionFixture(amounts = [250,6100]) {
+  const changed = payments.map((t,i)=>({...t,amount_reversed:amounts[i],reversed:amounts[i]===t.amount}));
+  const links = labels.map((l,i)=>({packageId:l.packageId, reversedCents:amounts[i],
+    repaymentReversalId:"trr_return"+i, correctionId:"tr_fixed"+i}));
+  const reversals = deductions.map((d,i)=>({...d, id:links[i].repaymentReversalId, transfer:payments[i].id,
+    amount:amounts[i],created:4,balance_transaction:"txn_return"+i}));
+  const fixes = payments.map((t,i)=>({...t,id:links[i].correctionId,amount:amounts[i],created:5,
+    balance_transaction:"txn_fixed"+i,metadata:{reason:"postage_correction",orderId,
+      packageId:labels[i].packageId,repaymentId:t.id,repaymentReversalId:reversals[i].id}}));
+  const compare = () => comparePostageCorrections({...expected,corrections:links},original,deductions,
+    changed,reversals,fixes);
+  return {changed,links,reversals,fixes,compare};
+}
+
+test("partial and full corrections match by original deduction and destination in any order",()=>{
+  const {compare,links,reversals,fixes,changed} = correctionFixture();
+  fixes.reverse();
+  links.reverse();
+  changed.reverse();
+  reversals.reverse();
+  assert.deepEqual(compare(),{state:"compared",packages:[
+    {packageId:"parcel1",correctedCents:250},{packageId:"parcel2",correctedCents:6100}]});
+  assert.deepEqual(check(expected,original,deductions,changed),{state:"conflict"});
+});
+
+test("equally priced packages reject reused, missing and swapped corrective transfers",()=>{
+  for(const alter of [
+    f=>f.links.pop(),f=>f.reversals.pop(),f=>f.fixes.pop(),f=>f.changed.pop(),
+    f=>f.fixes.push(f.fixes[0]),f=>f.reversals.push(f.reversals[1]),
+    f=>f.links[1]=f.links[0],f=>f.fixes[1]=f.fixes[0],f=>f.reversals[0]=f.reversals[1],
+    f=>f.changed[0]=f.changed[1],f=>f.links[1].correctionId=f.links[0].correctionId,
+    f=>f.links[0].repaymentReversalId=f.links[1].repaymentReversalId,
+    f=>f.fixes[0].metadata=f.fixes[1].metadata,f=>f.fixes[0].metadata.orderId="another",
+    f=>f.fixes[0].metadata.packageId="parcel2",f=>f.fixes[1].metadata.repaymentId=payments[0].id,
+    f=>f.fixes[1].metadata.repaymentReversalId=f.reversals[0].id,
+    f=>f.links[0].correctionId=f.fixes[0].id=payments[1].id,
+    f=>f.links[0].repaymentReversalId=f.reversals[0].id=f.fixes[0].metadata.repaymentReversalId=deductions[1].id,
+  ]){
+    const f=correctionFixture([250,250]);
+    alter(f);
+    assert.deepEqual(f.compare(),{state:"conflict"},String(alter));
+  }
+});
+
+test("stale amounts, duplicate balances and reversals of corrections stay unresolved",()=>{
+  for(const patch of [{amount:249},{amount:251},{amount_reversed:1},{currency:"eur"},{destination:"acct_other"},
+    {metadata:null},{source_transaction:chargeId},{livemode:true},{created:3},{balance_transaction:"txn_return1"},
+    {balance_transaction:"txn_paid0"},{balance_transaction:"txn_fixed1"}]){
+    const f=correctionFixture();
+    Object.assign(f.fixes[0],patch);
+    assert.deepEqual(f.compare(),{state:"conflict"});
+  }
+  for(const patch of [{created:2},{transfer:payments[1].id},{amount:249},{source_refund:"re_buyer"},
+    {currency:"eur"},{balance_transaction:"txn_cost0"}]){
+    const f=correctionFixture();
+    Object.assign(f.reversals[0],patch);
+    assert.deepEqual(f.compare(),{state:"conflict"});
+  }
+  const f=correctionFixture();
+  f.changed[0].amount_reversed++;
+  assert.deepEqual(f.compare(),{state:"conflict"});
+});
+
+test("correction reads use specific transfers once, with no requests for duplicate links", async () => {
+  const {links,changed,reversals,fixes} = correctionFixture();
+  const input = {...expected,corrections:links};
+  const calls = [];
+  const transfers = {
+    async retrieve(id,opts) {
+      calls.push([id,opts]);
+      return [original,...changed,...fixes].find(t=>t.id===id);
+    },
+    async retrieveReversal(id,ref,opts) {
+      calls.push([id,ref,opts]);
+      return [...deductions,...reversals].find(t=>t.id===ref && (t.transfer.id??t.transfer)===id);
+    },
+  };
+  for (const patch of [{labels:Array(101).fill(labels[0])},{corrections:[links[0],links[0]]},
+    {labels:[labels[0],labels[0]]}, ...[{correctionId:payments[1].id},{repaymentReversalId:deductions[0].id},
+      {correctionId:"../"},{packageId:"other"},{reversedCents:6101}].map(x=>({corrections:[{...links[0],...x}]}))]) {
+    assert.deepEqual(await readPostageCorrections({...input,...patch},transfers),{state:"conflict"});
+  }
+  assert.equal(calls.length,0);
+  const pending = readPostageCorrections(input,transfers);
+  input.corrections = [];
+  assert.deepEqual(await pending,{state:"compared",packages:[
+    {packageId:"parcel1",correctedCents:250},{packageId:"parcel2",correctedCents:6100}]});
+  assert.equal(calls.length,9);
+  assert.equal(calls.filter(c=>c.length===2 && c[0]===transferId).length,1);
+  for (const call of calls) assert.deepEqual(call.at(-1),{timeout:4000,maxNetworkRetries:0});
+  transfers.retrieveReversal = async()=>{throw new Error("private");};
+  assert.deepEqual(await readPostageCorrections({...input,corrections:links},transfers),{state:"unavailable"});
+});
+
+test("a slow transfer read exhausts the shared budget before checking more packages", async t => {
+  const {links} = correctionFixture();
+  let now = 0;
+  t.mock.method(performance,"now",()=>now);
+  let reads = 0;
+  const transfers = {
+    async retrieve() { reads++; now=10001; return original; },
+    async retrieveReversal() { reads++; return deductions[0]; },
+  };
+  assert.deepEqual(await readPostageCorrections({...expected,corrections:links},transfers),{state:"unavailable"});
+  assert.equal(reads,1);
 });

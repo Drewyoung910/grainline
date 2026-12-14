@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { checkPostageTransfers, inspectSingleRepayment } from "./postageTransfers.ts";
+import { checkPostageTransfers, comparePostageCorrections, inspectSingleRepayment } from "./postageTransfers.ts";
 import { readResponseTextWithTimeout } from "./responseText.ts";
 
 type Expected = Parameters<typeof checkPostageTransfers>[0];
@@ -153,4 +153,70 @@ export async function reconcilePostagePair(
     // Do not return database exceptions or provider references to callers.
   }
   return "unavailable";
+}
+
+// Isolated read-only review. Require a trusted inventory for the whole order.
+// Fetch the original once and bound concurrent requests to one package.
+export async function readPostageCorrections(
+  input: Parameters<typeof comparePostageCorrections>[0], transfers: Readers["transfers"],
+) {
+  const conflict = { state: "conflict" } as const;
+  if (!input.labels.length || input.labels.length > 100 || !input.corrections.length
+    || input.corrections.length > input.labels.length) return conflict;
+  const { transferId, destination, orderId, chargeId, live } = input;
+  const labels = input.labels.map(label => ({...label}));
+  const corrections = input.corrections.map(link => ({...link}));
+  const expected = { transferId, destination, orderId, chargeId, live, labels, corrections };
+  const known = new Map(labels.map(label => [label.packageId,label]));
+  const linked = new Map(corrections.map(link => [link.packageId,link]));
+  const ids = new Set([transferId]);
+  if (known.size !== labels.length || linked.size !== corrections.length) return conflict;
+  for (const label of labels) {
+    if (!validRepayment({transferId, destination, orderId, chargeId, live, label})) return conflict;
+    ids.add(label.reversalId);
+    ids.add(label.repaymentId);
+  }
+  for (const link of corrections) {
+    const label = known.get(link.packageId);
+    if (!label || !Number.isSafeInteger(link.reversedCents) || link.reversedCents < 1
+      || link.reversedCents > label.cents || typeof link.correctionId !== "string"
+      || !/^tr_[A-Za-z0-9]{1,252}$/.test(link.correctionId)
+      || typeof link.repaymentReversalId !== "string"
+      || !/^trr_[A-Za-z0-9]{1,251}$/.test(link.repaymentReversalId)) return conflict;
+    ids.add(link.correctionId);
+    ids.add(link.repaymentReversalId);
+  }
+  if (ids.size !== 1 + 2 * (labels.length + corrections.length)) return conflict;
+
+  // Share a ten-second budget across reads. Never accept a partial snapshot.
+  const deadline = performance.now() + 10_000;
+  const options = () => {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining < 1) throw new Error("Postage comparison timed out");
+    return { timeout: Math.min(timeout,remaining), maxNetworkRetries: 0 };
+  };
+  try {
+    const original = await transfers.retrieve(transferId, options());
+    const deductions = [], repayments = [], reversals = [], fixes = [];
+    for (const label of labels) {
+      const [deduction, repayment] = await Promise.all([
+        transfers.retrieveReversal(transferId, label.reversalId, options()),
+        transfers.retrieve(label.repaymentId, options()),
+      ]);
+      deductions.push(deduction);
+      repayments.push(repayment);
+      const link = linked.get(label.packageId);
+      if (!link) continue;
+      const [reversal, fix] = await Promise.all([
+        transfers.retrieveReversal(label.repaymentId, link.repaymentReversalId, options()),
+        transfers.retrieve(link.correctionId, options()),
+      ]);
+      reversals.push(reversal);
+      fixes.push(fix);
+    }
+    if (performance.now() >= deadline) return { state: "unavailable" } as const;
+    return comparePostageCorrections(expected, original, deductions, repayments, reversals, fixes);
+  } catch {
+    return { state: "unavailable" } as const;
+  }
 }

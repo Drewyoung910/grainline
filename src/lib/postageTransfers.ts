@@ -42,13 +42,17 @@ function inspectTransfers(
     || ref(original.destination) !== destination || deductions.length !== labels.length
     || repayments.length !== labels.length) return conflict;
 
+  if (!labels.length || new Set(labels.map(l => l.packageId)).size !== labels.length
+    || new Set(labels.map(l => l.reversalId)).size !== labels.length
+    || new Set(labels.map(l => l.repaymentId)).size !== labels.length) return conflict;
   const expectedLabels = new Map(labels.map(l => [l.reversalId, l]));
   const byId = new Map(deductions.map(d => [d.id, d]));
   const balances = new Set([ref(original.balance_transaction)]);
   let total = 0;
   for (const label of labels) {
     const d = byId.get(label.reversalId);
-    if (!d || d.object !== "transfer_reversal" || !/^trr_[A-Za-z0-9]+$/.test(d.id)
+    if (!Number.isSafeInteger(label.cents) || label.cents < 1 || label.cents > 500000 || label.currency !== "usd"
+      || !d || d.object !== "transfer_reversal" || !/^trr_[A-Za-z0-9]+$/.test(d.id)
       || ref(d.transfer) !== transferId || d.source_refund !== null
       || d.metadata?.orderId !== orderId || d.metadata.reason !== "label_cost_deduction"
       || d.amount !== label.cents || d.currency !== label.currency
@@ -63,6 +67,7 @@ function inspectTransfers(
   for (const t of repayments) {
     const reversalId = t.metadata?.reversalId;
     const deduction = byId.get(reversalId);
+    byId.delete(reversalId);
     const label = expectedLabels.get(reversalId);
     if (!deduction || !label || t.id !== label.repaymentId || t.id === transferId || !validTransfer(t, live)
       || t.amount !== label.cents
@@ -96,4 +101,65 @@ export function inspectSingleRepayment(
 ) {
   if (expected.labels.length !== 1) return "conflict";
   return inspectTransfers(expected, original, [deduction], [repayment]).state;
+}
+
+// Read-only comparison of one complete order snapshot. The IDs and amount
+// must come from independent records. A match never dismisses a review.
+type Correction = {
+  packageId: string;
+  reversedCents: number;
+  repaymentReversalId: string;
+  correctionId: string;
+};
+
+export function comparePostageCorrections(
+  expected: Expected<Omit<Label, "transactionId">> & { corrections: readonly Correction[] },
+  original: Transfer, deductions: readonly Deduction[], repayments: readonly Transfer[],
+  reversals: readonly Deduction[], corrections: readonly Transfer[],
+) {
+  const conflict = { state: "conflict" } as const;
+  const { labels, orderId, live, destination } = expected;
+  if (inspectTransfers(expected, original, deductions, repayments).state !== "reversed"
+    || !expected.corrections.length || expected.corrections.length !== corrections.length
+    || corrections.length !== reversals.length) return conflict;
+
+  const byPackage = new Map(expected.corrections.map(c => [c.packageId, c]));
+  const byPayment = new Map(repayments.map(t => [t.id, t]));
+  const byReversal = new Map(reversals.map(r => [r.id, r]));
+  const byCorrection = new Map(corrections.map(t => [t.id, t]));
+  const balances = new Set([original, ...deductions, ...repayments].map(t => ref(t.balance_transaction)));
+  const deductionIds = new Set(deductions.map(d => d.id));
+  const matched = [];
+  for (const label of labels) {
+    const payment = byPayment.get(label.repaymentId);
+    if (!payment) return conflict;
+    const link = byPackage.get(label.packageId);
+    if (!link && payment.amount_reversed === 0) continue;
+    if (!link || !payment.amount_reversed || link.reversedCents !== payment.amount_reversed) return conflict;
+    const reversal = byReversal.get(link.repaymentReversalId);
+    const correction = byCorrection.get(link.correctionId);
+    if (!reversal || !correction || deductionIds.has(reversal.id)
+      || byPayment.has(correction.id) || correction.id === original.id
+      || reversal.object !== "transfer_reversal" || !/^trr_[A-Za-z0-9]+$/.test(reversal.id)
+      || ref(reversal.transfer) !== payment.id || reversal.source_refund !== null
+      || reversal.currency !== "usd" || reversal.amount !== link.reversedCents
+      || !Number.isSafeInteger(reversal.created) || reversal.created < payment.created
+      || !/^txn_[A-Za-z0-9]+$/.test(ref(reversal.balance_transaction) ?? "")
+      || !validTransfer(correction, live) || correction.amount_reversed !== 0
+      || correction.amount !== reversal.amount || correction.created < reversal.created
+      || correction.source_transaction !== null || ref(correction.destination) !== destination
+      || correction.metadata?.reason !== "postage_correction" || correction.metadata.orderId !== orderId
+      || correction.metadata.packageId !== label.packageId || correction.metadata.repaymentId !== payment.id
+      || correction.metadata.repaymentReversalId !== reversal.id) return conflict;
+
+    byReversal.delete(reversal.id);
+    byCorrection.delete(correction.id);
+    balances.add(ref(reversal.balance_transaction));
+    balances.add(ref(correction.balance_transaction));
+    matched.push({ packageId: label.packageId, correctedCents: reversal.amount });
+  }
+  if (matched.length !== corrections.length || balances.size !== 1 + 2 * (labels.length + matched.length)) {
+    return conflict;
+  }
+  return { state: "compared", packages: matched } as const;
 }

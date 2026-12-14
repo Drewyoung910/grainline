@@ -1316,7 +1316,7 @@ async function packages(a, b, afterPause, installRefunds) {
       const original = { transferId: beforeRefunds.stripeTransferId, destination: "acct_proof" };
       const credits = labels.map(({transactionId}, i) => ({ transactionId, currency: "usd", cents: 6100,
         id: "credit" + i, status: "credited" }));
-      const { checkPostageTransfers } = await import("../../src/lib/postageTransfers.ts");
+      const { checkPostageTransfers, comparePostageCorrections } = await import("../../src/lib/postageTransfers.ts");
       const transfer = { object:"transfer", id:"tr_proof", source_transaction:"ch_proof", destination:"acct_proof",
         balance_transaction:"txn_sale", amount:30000, amount_reversed:12200, reversed:false, livemode:false,
         created:Math.floor(Date.now()/1000)-60, currency:"usd" };
@@ -1335,6 +1335,26 @@ async function packages(a, b, afterPause, installRefunds) {
       assert.equal(comparePostageEvidence(snapshot).state, "matched");
       assert.deepEqual(await postageReview(), { reason: "postage", dismissible: false });
       await provePostageRecords(a.db, staffDb, staffUrl, orderId, snapshot);
+      // A $2.50 correction covers the first box's reversal only. It must
+      // never replace the original receipt or clear the separate credit issue.
+      const correction = { packageId:labels[0].packageId, reversedCents:250,
+        repaymentReversalId:"trr_return", correctionId:"tr_correction" };
+      const changed = [{...reimbursements[0],amount_reversed:250},reimbursements[1]];
+      const returned = { ...reversalReceipts[0], id:correction.repaymentReversalId, transfer:changed[0].id,
+        amount:250, created:changed[0].created+1, balance_transaction:"txn_return" };
+      const fixed = { ...reimbursements[0], id:correction.correctionId, amount:250, created:returned.created+1,
+        balance_transaction:"txn_corrected", metadata:{reason:"postage_correction",orderId,
+          packageId:correction.packageId,repaymentId:changed[0].id,repaymentReversalId:returned.id} };
+      const compare = link => comparePostageCorrections({...expected,corrections:[link]}, transfer,
+        reversalReceipts,changed,[returned],[fixed]);
+      assert.deepEqual(compare({...correction,packageId:labels[1].packageId}),{state:"conflict"});
+      assert.deepEqual(compare(correction),{state:"compared",packages:[{packageId:labels[0].packageId,correctedCents:250}]});
+      const afterComparison = (await staffDb.query(
+        "SELECT public.grainline_postage_panel('checker',$1) AS panel",[orderId])).rows[0].panel;
+      assert.equal(afterComparison.closeVersion,null);
+      assert.deepEqual(afterComparison.entries.find(e=>e.parcel===correction.packageId).issues,
+        {reversedCents:250,creditChanged:true,pairChanged:true});
+      assert.deepEqual(await postageReview(), { reason:"postage", dismissible:false });
       const saved = new Map(["NODE_ENV","POSTAGE_REHEARSAL","ADMIN_PIN_COOKIE_SECRET"]
         .map(key => [key,process.env[key]]));
       try {
