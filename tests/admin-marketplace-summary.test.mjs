@@ -107,7 +107,7 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, searches = async () => ({ state: "disabled" }), stats, read, support, coverage, mapCoverage, workload = async () => ({ state: "disabled" }), retries = async () => null, packages = false, checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, searches = async () => ({ state: "disabled" }), stats, read, support, coverage, mapCoverage, workload = async () => ({ state: "disabled" }), retries = async () => null, disputes = async () => null, packages = false, checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
@@ -117,7 +117,7 @@ async function render({ access = true, searches = async () => ({ state: "disable
     "@/lib/adminRefundWorkload": { readRefundWorkload: workload },
     "@/lib/adminOpsSnapshot": { readOpsSnapshot: operations },
     "@/lib/shipping-token": { PACKAGE_FULFILLMENT: packages },
-    "@/lib/adminLabelRetries": { readLabelRetries: retries },
+    "@/lib/adminRecoveryChecks": { readRecoveryChecks: job => job === "order-dispute-recovery" ? disputes() : retries() },
     "@/lib/adminCheckoutChecks": { readCheckoutChecks: checks },
     "@/lib/adminCaseBatches": { readCaseBatches: caseBatches },
     "@/lib/adminEmailBatches": { readEmailBatches: batches },
@@ -154,6 +154,7 @@ test("PIN challenge is rendered before any reporting read", async () => {
     searches: () => assert.fail("search read before PIN"),
     workload: () => assert.fail("refund read before PIN"), quotes: () => assert.fail("quote read before PIN"),
     checks: () => assert.fail("checkout checks before PIN"),
+    disputes: () => assert.fail("dispute read before PIN"),
     retries: () => assert.fail("label read before PIN"),
     caseBatches: () => assert.fail("case summary read before PIN"),
     batches: () => assert.fail("scheduled email read before PIN"),
@@ -1136,15 +1137,27 @@ test("search coverage shows comparable rates with their own denominators and no 
 
 test("postage attempts stay distinct from review inventory and missing reports", async () => {
   const show = async (report, packages = false) => (await render({ read: async () => ({ state: "disabled" }),
-    packages, retries: async () => report })).html.split("Shipping label cost retries")[1].split("</section>")[0];
+    packages, retries: async () => report })).html.split("Shipping label cost retries")[1].split("Dispute recovery")[0];
   const empty = { start: 0, end: day, completed: 0, failed: 1, unfinished: 1, missing: 45, unusable: 1, totals: null };
   assert.match(await show(null), /Retry counts unavailable/);
   assert.doesNotMatch(await show(empty), /No retry attempts|Retry attempts|filter=labels/);
   const partial = { ...empty, completed: 1, missing: 44 };
   assert.match(await show({ ...partial, totals: { attempted: 0 } }), /No retry attempts in validated runs/);
-  const html = await show({ ...partial, totals: { attempted: 7, reversed: 3, failed: 3, manualReview: 2, skipped: 1 } }, true);
+  const html = await show({ ...partial, totals: { attempted: 7, finalized: 3, failed: 3, manualReview: 2, skipped: 1 } }, true);
   assert.match(html, /1 of 48 half-hour checks reported.*1 failed, 1 unfinished, 44 missing, 1 unusable/);
   assert.match(html, /Of those failures, sent for review<[^>]+><[^>]+>2</);
   assert.match(html, /Check unconfirmed deductions/);
   assert.match(html, /orders\?filter=labels/);
+});
+
+test("dispute recovery distinguishes actions from payments and the label queue", async () => {
+  const show = async report => (await render({ read: async () => ({ state: "disabled" }),
+    packages: true, disputes: async () => report })).html.split("Dispute recovery</h3>")[1].split("</section>")[0];
+  assert.match(await show(null), /Recovery counts unavailable/);
+  const partial = { start: 0, end: day, completed: 1, failed: 1, unfinished: 0, missing: 45, unusable: 1 };
+  const html = await show({ ...partial, totals: { attempted: 5, finalized: 3, failed: 1, manualReview: 1, skipped: 1 } });
+  assert.match(html, /Finalized actions<[^>]+><[^>]+>3</);
+  assert.match(html, /required no transfer/);
+  assert.match(html, /Check unconfirmed actions/);
+  assert.doesNotMatch(html, /filter=labels|deductions|recovered funds/);
 });

@@ -1,17 +1,20 @@
 import "server-only";
 import { prisma } from "@/lib/db";
 
-const minutes = { "email-outbox": 5, "checkout-stock-reservations": 15, "label-clawback-retry": 30 };
+const minutes = { "email-outbox": 5, "checkout-stock-reservations": 15, "label-clawback-retry": 30, "order-dispute-recovery": 30 };
 type Job = keyof typeof minutes | "case-auto-close";
 
-// All three workers claim a UTC minute bucket and have a one-minute budget.
+// These workers claim a UTC minute bucket and have a one-minute budget.
 export function minuteWindow(job: keyof typeof minutes, size: number) {
   const now = Date.now();
   const slot = minutes[job] * 60_000;
   const end = Math.floor((now - 60_000) / slot) * slot;
   const start = end - size * slot;
+  // The dispute worker uses :05 and :35 as keys throughout each half hour.
+  // Keep the coverage boundary at :00/:30 even for a late invocation.
+  const offset = job === "order-dispute-recovery" ? 5 * 60_000 : 0;
   const ids = Array.from({ length: size }, (_, i) =>
-    job + ":" + new Date(start + i * slot).toISOString().slice(0, 16));
+    job + ":" + new Date(start + i * slot + offset).toISOString().slice(0, 16));
   return { job, now, start, end, slot, ids };
 }
 

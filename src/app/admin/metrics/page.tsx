@@ -5,7 +5,7 @@ import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats"
 import { getStaffActiveCaseCountForRequest, supportDeadlinesForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
 import { readSearchWeek, type SearchWeek } from "@/lib/searchCoverage";
 import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
-import { readLabelRetries } from "@/lib/adminLabelRetries";
+import { readRecoveryChecks } from "@/lib/adminRecoveryChecks";
 import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { readCheckoutChecks } from "@/lib/adminCheckoutChecks";
 import { readCaseBatches } from "@/lib/adminCaseBatches";
@@ -144,34 +144,35 @@ function CheckoutChecks({ report }: { report: Awaited<ReturnType<typeof readChec
   );
 }
 
-function LabelRetries({ report }: { report: Awaited<ReturnType<typeof readLabelRetries>> }) {
+function RecoveryChecks({ report, dispute = false }: { dispute?: boolean; report: Awaited<ReturnType<typeof readRecoveryChecks>> }) {
   const totals = report?.totals;
   return (
     <div className="mt-3 rounded-2xl bg-white p-4 text-sm shadow-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className="font-semibold">Shipping label cost retries</h3>
+        <h3 className="font-semibold">{dispute ? "Dispute recovery" : "Shipping label cost retries"}</h3>
         {report && <span className="text-xs text-neutral-600">{times.formatRange(report.start, report.end)} UTC</span>}
       </div>
-      {!report ? <p className="mt-1 text-amber-900">Retry counts unavailable. Check worker alerts.</p> : (
+      {!report ? <p className="mt-1 text-amber-900">{dispute ? "Recovery" : "Retry"} counts unavailable. Check worker alerts.</p> : (
         <p className={report.completed === 48 ? "mt-1" : "mt-1 text-amber-900"}>
           {report.completed} of 48 half-hour checks reported.
           {report.completed < 48 && <> {report.failed} failed, {report.unfinished} unfinished, {report.missing} missing, {report.unusable} unusable.</>}
         </p>
       )}
-      {totals && (totals.attempted === 0 ? <p>No retry attempts in validated runs.</p> : (
+      {totals && (totals.attempted === 0 ? <p>No {dispute ? "recovery" : "retry"} attempts in validated runs.</p> : (
         <>
           <CheckCounts rows={[
-            ["Retry attempts", totals.attempted],
-            ["Postage deductions recorded", totals.reversed],
+            [dispute ? "Recovery attempts" : "Retry attempts", totals.attempted],
+            [dispute ? "Finalized actions" : "Postage deductions recorded", totals.finalized],
             ["Failed attempts", totals.failed],
             ["Of those failures, sent for review", totals.manualReview],
             ["Outcome unconfirmed", totals.skipped],
           ]} />
-          <p className="mt-1 text-xs text-neutral-600">Repeated attempts count again. Initial purchases are excluded.</p>
-          {totals.skipped > 0 && <p className="mt-1 text-amber-900">Check unconfirmed deductions against provider records before taking action.</p>}
+          <p className="mt-1 text-xs text-neutral-600">Repeated attempts count again.{" "}
+            {dispute ? "Finalized actions include reversals, restorations and checks that required no transfer." : "Initial purchases are excluded."}</p>
+          {totals.skipped > 0 && <p className="mt-1 text-amber-900">Check unconfirmed {dispute ? "actions" : "deductions"} against provider records before taking action.</p>}
         </>
       ))}
-      {PACKAGE_FULFILLMENT === true && (
+      {!dispute && PACKAGE_FULFILLMENT === true && (
         <Link href="/admin/orders?filter=labels" prefetch={false} className="mt-2 inline-block font-medium underline underline-offset-4">
           View current label review queue
         </Link>
@@ -1187,7 +1188,7 @@ export default async function AdminMetricsPage({ searchParams }: {
   const showCoverage = request === "1";
   const showMap = request === "map";
   const coverageReadAt = showCoverage || showMap ? new Date() : null;
-  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, checks, retries, coverage, mapCoverage, workload, searches] = await Promise.all([
+  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, checks, retries, disputes, coverage, mapCoverage, workload, searches] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
@@ -1198,7 +1199,8 @@ export default async function AdminMetricsPage({ searchParams }: {
     readEmailBatches(),
     readCaseBatches(),
     readCheckoutChecks(),
-    readLabelRetries(),
+    readRecoveryChecks("label-clawback-retry"),
+    readRecoveryChecks("order-dispute-recovery"),
     showCoverage ? readCatalogCoverage() : undefined,
     showMap ? readMapCoverage() : undefined,
     readRefundWorkload(staff.id),
@@ -1223,7 +1225,8 @@ export default async function AdminMetricsPage({ searchParams }: {
         <CheckoutChecks report={checks} />
         <ScheduledCases report={caseBatches} />
         <ScheduledEmail report={batches} />
-        <LabelRetries report={retries} />
+        <RecoveryChecks report={retries} />
+        <RecoveryChecks report={disputes} dispute />
       </section>
       <Snapshot stats={stats} />
       <CategoryCoverage rows={coverage} readAt={coverageReadAt} />

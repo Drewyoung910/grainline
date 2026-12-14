@@ -106,7 +106,7 @@ test("scheduled postage retries reconcile worker output across the UTC day bound
   t.mock.timers.enable({ apis: ["Date"], now: now - 1 });
   await db.exec('TRUNCATE "CronRun"');
   const name = "label-clawback-retry";
-  const { readLabelRetries } = loadWithStubs("src/lib/adminLabelRetries.ts", { "@/lib/adminScheduledRuns": scheduled });
+  const { readRecoveryChecks } = loadWithStubs("src/lib/adminRecoveryChecks.ts", { "@/lib/adminScheduledRuns": scheduled });
   const claims = ["finalized", "recorded_failure", "stale_claim", "recorded_failure"];
   const retry = loadWithStubs("src/lib/labelClawbackRetry.ts", {
     "@/lib/orderLabelAuthority": { claimLabelClawbackBatch: () => claims.length ? [claims.shift()] : [] },
@@ -138,18 +138,77 @@ test("scheduled postage retries reconcile worker output across the UTC day bound
   const last = (now - 1800000 - start) / slot;
   await add(last, { ...saved.counts, private: "message", orderId: 123456789 }, "COMPLETED", name);
   t.mock.timers.tick(60000);
-  assert.equal((await readLabelRetries()).missing, 48);
+  assert.equal((await readRecoveryChecks("label-clawback-retry")).missing, 48);
   t.mock.timers.tick(1);
   const bad = [{ manualReview: 3 }, { skipped: 0 }, { reversed: 0.5 }, { attempted: 3 },
     { scanned: 11, attempted: 11, reversed: 8 }, { failed: "2" }, { attempted: null }];
   for (const [i, patch] of bad.entries()) await add(last - 2 * (i + 1), { ...saved.counts, ...patch }, "COMPLETED", name);
   await add(last - 94, saved.counts, "FAILED", name);
   await add(last - 96, saved.counts, "COMPLETED", name);
-  assert.deepEqual(await readLabelRetries(), {
+  assert.deepEqual(await readRecoveryChecks("label-clawback-retry"), {
     start: now - 86400000, end: now, completed: 1, failed: 1, unfinished: 0, missing: 39, unusable: 7,
-    totals: { attempted: 4, reversed: 1, failed: 2, manualReview: 1, skipped: 1 },
+    totals: { attempted: 4, finalized: 1, failed: 2, manualReview: 1, skipped: 1 },
   });
   assert.doesNotMatch(JSON.stringify(projected), /orderId|123456789|private|message|clawback/);
+});
+
+test("actual dispute worker summaries use :05/:35 keys and count manual review only within failures", async t => {
+  const midnight = Date.UTC(2027, 0, 1);
+  t.mock.timers.enable({ apis: ["Date"], now: midnight - 1 });
+  await db.exec('TRUNCATE "CronRun"');
+  const name = "order-dispute-recovery";
+  const { readRecoveryChecks } = loadWithStubs("src/lib/adminRecoveryChecks.ts", { "@/lib/adminScheduledRuns": scheduled });
+  const claims = ["finalized", "recorded_failure", "stale", "recorded_failure"];
+  const retry = loadWithStubs("src/lib/orderDisputeRecoveryRetry.ts", {
+    "@/lib/orderDisputeRecoveryAuthority": { claimOrderDisputeRecoveryBatch: () => claims.length ? [claims.shift()] : [] },
+    "@/lib/orderDisputeRecoveryProvider": {
+      disputeRecoveryErrorSummary: () => "private",
+      settleOrderDisputeRecovery: outcome => ({
+        providerFailed: outcome === "recorded_failure",
+        finalized: { outcome, status: claims.length === 0 ? "MANUAL_REVIEW" : "RETRY" },
+      }),
+    },
+  });
+  let saved;
+  const route = loadWithStubs("src/app/api/cron/order-dispute-recovery/route.ts", {
+    "next/server": { NextResponse: Response },
+    "@/lib/cronAuth": { verifyCronRequest: () => true },
+    "@/lib/cronMonitor": { withSentryCronMonitor: (_, schedule, run) => {
+      const actual = JSON.parse(readFileSync("vercel.json", "utf8")).crons.find(x => x.path === "/api/cron/" + name);
+      assert.equal(actual.schedule, "5,35 * * * *");
+      assert.equal(schedule.value, actual.schedule);
+      return run();
+    } },
+    "@/lib/orderDisputeRecoveryRetry": retry,
+    "@/lib/cronRun": {
+      beginCronRun: (job, bucket) => ({ acquired: true, job, bucket }),
+      completeCronRun: (run, counts) => { saved = { ...run, counts }; },
+      failCronRun: (_, error) => { throw error; },
+    },
+  });
+  assert.equal((await route.GET({})).status, 200);
+  assert.equal(saved.job, name);
+  assert.equal(saved.bucket, "2026-12-31T23:35");
+  const store = async (key, summary) => {
+    const at = Date.parse(key + ":00Z");
+    await db.query('INSERT INTO "CronRun" VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [name + ":" + key, name, key, "COMPLETED", JSON.stringify(summary), new Date(at), new Date(at + 500)]);
+  };
+  await store(saved.bucket, { ...saved.counts, recoveryId: 123456789, error: "private" });
+  t.mock.timers.tick(60000);
+  assert.equal((await readRecoveryChecks(name)).missing, 48);
+  t.mock.timers.tick(1);
+  await store("2026-12-31T00:05", { scanned: 2, finalized: 2, failed: 0, manualReview: 0, skipped: 0 });
+  await store("2026-12-30T23:35", saved.counts);
+  await store("2026-12-31T23:30", saved.counts);
+  const bad = [{ finalized: 2 }, { manualReview: 3 }, { scanned: 11, finalized: 8 },
+    { finalized: undefined, reversed: 1 }, { skipped: -1, finalized: 3 }];
+  for (const [i, patch] of bad.entries()) await store("2026-12-31T1" + i + ":05", { ...saved.counts, ...patch });
+  assert.deepEqual(await readRecoveryChecks(name), {
+    start: midnight - 86400000, end: midnight, completed: 2, failed: 0, unfinished: 0, missing: 41, unusable: 5,
+    totals: { attempted: 6, finalized: 3, failed: 2, manualReview: 1, skipped: 1 },
+  });
+  assert.doesNotMatch(JSON.stringify(projected), /private|recoveryId|123456789|dispute|reversed/);
 });
 
 test("invalid slot positions cannot double count a run", async () => {
@@ -157,8 +216,8 @@ test("invalid slot positions cannot double count a run", async () => {
     const reader = loadWithStubs("src/lib/adminScheduledRuns.ts", {
       "@/lib/db": { prisma: { $queryRaw: async () => slots.map(slot => ({ slot, state: "FAILED" })) } },
     });
-    const { readLabelRetries } = loadWithStubs("src/lib/adminLabelRetries.ts", { "@/lib/adminScheduledRuns": reader });
-    assert.equal(await readLabelRetries(), null);
+    const { readRecoveryChecks } = loadWithStubs("src/lib/adminRecoveryChecks.ts", { "@/lib/adminScheduledRuns": reader });
+    assert.equal(await readRecoveryChecks("label-clawback-retry"), null);
   }
 });
 
