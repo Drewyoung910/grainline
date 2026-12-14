@@ -24,6 +24,19 @@ test("reject inconsistent panel responses and provider data before rendering", a
   }
 });
 
+test("a mismatched receipt explains the hold without offering a decision", async () => {
+  const View = loadWithStubs(dir+"PostageReview.tsx",{"@/lib/money":money,
+    "./postageActions":{confirmPostage:async()=>""}}).default;
+  const read = result => authority.readPostagePanel({$queryRaw:async()=>[{result}]},"checker","order");
+  const row = {...item,state:"mismatch",version:null};
+  const held = {...panel,entries:[row]};
+  const html = renderToStaticMarkup(React.createElement(View,{orderId:"order",panel:await read(held)}));
+  assert.match(html,/no longer matches the order or label/);
+  assert.doesNotMatch(html,/<form|<button|Close postage review|12345678-aaaa/);
+  await assert.rejects(read({...held,closeVersion:version}));
+  await assert.rejects(read({...held,entries:[{...row,version}]}));
+});
+
 test("receipt pages keep global numbering and cannot offer closure from a partial preview", async () => {
   const View = loadWithStubs(dir+"PostageReview.tsx",{"@/lib/money":money,
     "./postageActions":{confirmPostage:async()=>""}}).default;

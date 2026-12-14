@@ -30,6 +30,8 @@ CREATE TABLE public."PostageEvidence" (
   repayment bytea UNIQUE,
   "matchedAt" timestamptz,
   "acknowledgedAt" timestamptz,
+  "acknowledgedDigest" bytea,
+  CHECK (("acknowledgedAt" IS NULL) = ("acknowledgedDigest" IS NULL)),
   "challengedAt" timestamptz,
   challenge text CHECK (challenge IN ('different_pair','credit_changed','repayment_changed')),
   CHECK (("challengedAt" IS NULL) = (challenge IS NULL)),
@@ -106,6 +108,28 @@ INSERT INTO public."PostageEvidence" (parcel,"orderId","voidedAt",cents,currency
   FROM public."OrderPackage" p JOIN public."Order" o ON o.id=p."orderId"
   WHERE p."voidedAt" IS NOT NULL;
 
+-- One binding rule for provider evidence and staff decisions. Tracking
+-- cleanup can remove a package, but cannot substitute a different payment.
+-- A retained package must still identify the very same voided label.
+CREATE VIEW public.grainline_postage_bindings WITH (security_invoker=true) AS
+  SELECT e.parcel,e."orderId",f.fingerprint,
+    ((e."acknowledgedAt" IS NULL OR e."acknowledgedDigest"=f.fingerprint)
+     AND e.charge=sha256(convert_to(o."stripeChargeId",'UTF8'))
+     AND e.transfer=sha256(convert_to(o."stripeTransferId",'UTF8'))
+     AND e.currency=o.currency
+     AND (p.id IS NULL OR (p."orderId"=e."orderId" AND p."voidedAt"=e."voidedAt"
+       AND p.cents=e.cents AND e.purchase=sha256(convert_to(p."transactionId",'UTF8'))
+       AND e.deduction=sha256(convert_to(p."reversalId",'UTF8'))))) IS TRUE AS valid
+  FROM public."PostageEvidence" e JOIN public."Order" o ON o.id=e."orderId"
+  LEFT JOIN public."OrderPackage" p ON p.id=e.parcel
+  -- Bind only the original facts, independent of session timezone or bytea
+  -- display format. Later challenges and correction history are separate.
+  CROSS JOIN LATERAL (SELECT sha256(convert_to(jsonb_build_array(
+    e."orderId",e.parcel,extract(epoch FROM e."voidedAt"),e.cents,e.currency,
+    encode(e.purchase,'hex'),encode(e.deduction,'hex'),encode(e.transfer,'hex'),encode(e.charge,'hex'),
+    encode(e.refund,'hex'),encode(e.credit,'hex'),encode(e.repayment,'hex'))::text,'UTF8')) AS fingerprint) f;
+REVOKE ALL ON public.grainline_postage_bindings FROM PUBLIC,grainline_app_runtime,grainline_staff_read_runtime;
+
 -- Resolve only the intersection of two independent financial records. No
 -- reverse lookup by amount or order, and no access to names or addresses.
 CREATE FUNCTION public.grainline_postage_resolve(purchase_id text, reversal_id text)
@@ -115,8 +139,7 @@ LANGUAGE sql STABLE STRICT SET search_path=pg_catalog AS $resolve$
     FROM public."PostageEvidence" e JOIN public."Order" o ON e."orderId"=o.id
     WHERE e.purchase=sha256(convert_to(purchase_id,'UTF8'))
       AND e.deduction=sha256(convert_to(reversal_id,'UTF8'))
-      AND e.transfer=sha256(convert_to(o."stripeTransferId",'UTF8'))
-      AND e.charge=sha256(convert_to(o."stripeChargeId",'UTF8'))
+      AND EXISTS (SELECT FROM public.grainline_postage_bindings b WHERE b.parcel=e.parcel AND b.valid)
       AND e."challengedAt" IS NULL AND e.cents>0 AND e.currency='usd';
 $resolve$;
 REVOKE ALL ON FUNCTION public.grainline_postage_resolve(text,text)
@@ -143,10 +166,9 @@ BEGIN
   IF NOT FOUND OR receipt.cents IS DISTINCT FROM amount OR receipt.currency<>denomination
     OR receipt.purchase IS DISTINCT FROM sha256(convert_to(purchase_id,'UTF8'))
     OR receipt.deduction IS DISTINCT FROM sha256(convert_to(reversal_id,'UTF8'))
-    OR receipt.charge IS DISTINCT FROM sha256(convert_to(original_charge,'UTF8'))
-    OR receipt.transfer IS DISTINCT FROM sha256(convert_to(original_transfer,'UTF8')) THEN RETURN 'conflict'; END IF;
-  IF NOT EXISTS (SELECT FROM public."Order" o WHERE o.id=target
-    AND o."stripeTransferId"=original_transfer AND o."stripeChargeId"=original_charge) THEN RETURN 'conflict'; END IF;
+    OR NOT EXISTS (SELECT FROM public."Order" o JOIN public.grainline_postage_bindings b ON b."orderId"=o.id
+      WHERE o.id=target AND b.parcel=box AND b.valid
+      AND o."stripeTransferId"=original_transfer AND o."stripeChargeId"=original_charge) THEN RETURN 'conflict'; END IF;
   IF receipt."matchedAt" IS NOT NULL THEN
     IF receipt.refund=f AND receipt.credit=c AND receipt.repayment=r THEN
       RETURN CASE WHEN receipt."challengedAt" IS NULL THEN 'replay' ELSE 'challenged' END;
@@ -219,12 +241,12 @@ BEGIN
   PERFORM FROM public."Order" WHERE id=target AND "reviewNeeded"
     AND "stripeTransferId"=original_transfer AND "stripeChargeId"=original_charge FOR UPDATE;
   IF NOT FOUND THEN RETURN 'conflict'; END IF;
+  IF EXISTS (SELECT FROM public.grainline_postage_bindings WHERE "orderId"=target AND NOT valid)
+    THEN RETURN 'conflict'; END IF;
   FOR receipt IN SELECT * FROM public."PostageEvidence" WHERE "orderId"=target ORDER BY parcel FOR UPDATE LOOP
     observed := observed+1;
     item := snapshot->(receipt.parcel::text);
     IF observed>supplied OR jsonb_typeof(item) IS DISTINCT FROM 'object' OR receipt."matchedAt" IS NULL
-      OR receipt.transfer IS DISTINCT FROM sha256(convert_to(original_transfer,'UTF8'))
-      OR receipt.charge IS DISTINCT FROM sha256(convert_to(original_charge,'UTF8'))
       OR receipt.deduction IS DISTINCT FROM sha256(convert_to(item->>'reversalId','UTF8'))
       OR receipt.repayment IS DISTINCT FROM sha256(convert_to(item->>'repaymentId','UTF8'))
       OR item->'cents' IS DISTINCT FROM to_jsonb(receipt.cents)
@@ -267,20 +289,22 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $r
 DECLARE
   receipt public."PostageEvidence"%ROWTYPE;
   token text;
+  fingerprint bytea;
   stamp text;
 BEGIN
   IF session_user<>'grainline_staff_read_runtime' THEN RAISE insufficient_privilege; END IF;
   PERFORM FROM public."User" WHERE id=actor AND role='ADMIN' AND NOT banned AND "deletedAt" IS NULL FOR SHARE;
   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
-  SELECT xmin::text INTO stamp FROM public."Order" WHERE id=target FOR UPDATE;
+  SELECT xmin::text INTO stamp FROM public."Order" WHERE id=target AND "reviewNeeded" FOR UPDATE;
   IF NOT FOUND THEN RETURN '{"state":"unavailable"}'; END IF;
   SELECT * INTO receipt FROM public."PostageEvidence" WHERE "orderId"=target AND parcel=box FOR UPDATE;
   IF NOT FOUND THEN RETURN '{"state":"unavailable"}'; END IF;
   IF receipt."matchedAt" IS NULL THEN RETURN '{"state":"pending"}'; END IF;
   IF receipt."challengedAt" IS NOT NULL THEN RETURN '{"state":"challenged"}'; END IF;
+  SELECT b.fingerprint INTO fingerprint FROM public.grainline_postage_bindings b WHERE b.parcel=box AND b.valid;
+  IF NOT FOUND THEN RETURN '{"state":"mismatch"}'; END IF;
   IF receipt."acknowledgedAt" IS NOT NULL THEN RETURN '{"state":"acknowledged"}'; END IF;
-  token := encode(sha256(convert_to(jsonb_build_array(actor,target,box,stamp,receipt.cents,
-    receipt.purchase,receipt.deduction,receipt.transfer,receipt.charge,receipt.refund,receipt.credit,receipt.repayment)::text,'UTF8')),'hex');
+  token := encode(sha256(convert_to(jsonb_build_array(actor,stamp,encode(fingerprint,'hex'))::text,'UTF8')),'hex');
   IF seen IS NULL THEN
     RETURN jsonb_build_object('state','matched','version',token,'cents',receipt.cents,'currency',receipt.currency);
   END IF;
@@ -290,7 +314,8 @@ BEGIN
      OR repayment_digest IS DISTINCT FROM encode(receipt.repayment,'hex') THEN
     RETURN '{"state":"mismatch"}';
   END IF;
-  UPDATE public."PostageEvidence" SET "acknowledgedAt"=clock_timestamp() WHERE parcel=box;
+  UPDATE public."PostageEvidence" SET "acknowledgedAt"=clock_timestamp(),"acknowledgedDigest"=fingerprint
+    WHERE parcel=box;
   INSERT INTO public."AdminAuditLog" (id,"adminId",action,"targetType","targetId",metadata,undone,"createdAt")
     VALUES ('postage:'||box::text,actor,'ACKNOWLEDGE_POSTAGE_PAIR','ORDER',target,
       jsonb_build_object('packageId',box,'version',token,'cents',receipt.cents),false,clock_timestamp() AT TIME ZONE 'UTC');
@@ -370,17 +395,15 @@ BEGIN
       AND NOT EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=target)
       AND NOT EXISTS (SELECT FROM public."RefundObservation" WHERE "orderId"=target)
       AND NOT EXISTS (SELECT FROM public."OrderPaymentEvent" WHERE "orderId"=target AND "eventType" IN ('REFUND','DISPUTE'))
+      AND NOT EXISTS (SELECT FROM public.grainline_postage_bindings WHERE "orderId"=target AND NOT valid)
       AND NOT EXISTS (
-        SELECT FROM public."OrderPackage" p LEFT JOIN public."PostageEvidence" e ON e.parcel=p.id AND e."orderId"=target
-        WHERE p."orderId"=target AND p."voidedAt" IS NOT NULL AND (e.parcel IS NULL
-          OR e.purchase IS DISTINCT FROM sha256(convert_to(p."transactionId",'UTF8'))
-          OR e.deduction IS DISTINCT FROM sha256(convert_to(p."reversalId",'UTF8'))
-          OR e.cents IS DISTINCT FROM p.cents))
+        SELECT FROM public."OrderPackage" p WHERE p."orderId"=target AND p."voidedAt" IS NOT NULL
+          AND NOT EXISTS (SELECT FROM public."PostageEvidence" e WHERE e.parcel=p.id AND e."orderId"=target))
   ) THEN RETURN '{"state":"held"}'; END IF;
   SELECT count(*),encode(sha256(convert_to(jsonb_build_array(actor,target,stamp,
-    jsonb_agg(jsonb_build_array(parcel,refund,credit,repayment) ORDER BY parcel))::text,'UTF8')),'hex')
+    jsonb_agg(encode("acknowledgedDigest",'hex') ORDER BY parcel))::text,'UTF8')),'hex')
     INTO boxes,token FROM public."PostageEvidence" WHERE "orderId"=target
-    HAVING bool_and("acknowledgedAt" IS NOT NULL AND "challengedAt" IS NULL);
+    HAVING count(*) BETWEEN 1 AND 4950 AND bool_and("acknowledgedAt" IS NOT NULL AND "challengedAt" IS NULL);
   IF NOT FOUND THEN RETURN '{"state":"held"}'; END IF;
   IF seen IS NULL THEN RETURN jsonb_build_object('state','ready','version',token,'boxes',boxes); END IF;
   IF seen<>token THEN RETURN '{"state":"stale"}'; END IF;

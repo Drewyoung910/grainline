@@ -7,7 +7,7 @@ const parcel = z.uuid();
 const entry = z.strictObject({
   parcel, ordinal:z.number().int().positive().nullable(),
   cents:z.number().int().min(0).max(500000).nullable(), currency:z.literal("usd"),
-  state:z.enum(["pending","matched","acknowledged","challenged"]),
+  state:z.enum(["pending","matched","acknowledged","challenged","mismatch"]),
   issues:z.strictObject({
     comparedCents:z.number().int().positive().nullable(),
     creditChanged:z.boolean(), pairChanged:z.boolean(), reversedCents:z.number().int().nonnegative(),

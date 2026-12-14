@@ -62,6 +62,7 @@ const status = {
   pending: "Waiting for both a carrier credit and a maker repayment.",
   matched: "Carrier credit and maker repayment match the label cost.",
   acknowledged: "Receipt acknowledged.",
+  mismatch: "This receipt no longer matches the order or label. Verify the original payment and package before proceeding.",
   challenged: "Evidence changed. Investigate the discrepancy before proceeding.",
 };
 

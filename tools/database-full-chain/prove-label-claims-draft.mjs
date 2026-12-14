@@ -196,6 +196,7 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
       'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN'
     ]) privilege WHERE has_table_privilege(current_user,'public."PostageEvidence"',privilege)`);
     assert.deepEqual(rights.rows, []);
+    await assert.rejects(client.query('SELECT * FROM public.grainline_postage_bindings'), {code:"42501"});
     await assert.rejects(client.query('SELECT * FROM public."PostageEvidence"'), {code:"42501"});
     await assert.rejects(client.query('DELETE FROM public."PostageEvidence"'), {code:"42501"});
     await assert.rejects(resolve(0,0,client), {code:"42501"});
@@ -426,16 +427,29 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   }
   assert.deepEqual(await panel(), { page:1,total:1,entries:[{parcel, ordinal:1, cents:725, currency:"usd",
     state:"pending", version:null}], closeVersion:null });
-  const record = await owner.query(`SELECT public.grainline_postage_record_pair(
+  const recordPair = () => owner.query(`SELECT public.grainline_postage_record_pair(
     'retiredparcel',$1,repeat('c',31)||'1','trr_past1','tr_retiredparcel','ch_retiredparcel',725,'usd',
     'billPast','tr_repaidPast','pastRefund') AS result`,[parcel]);
-  assert.equal(record.rows[0].result,"recorded");
+  assert.equal((await recordPair()).rows[0].result,"recorded");
   assert.deepEqual(await close(),{state:"held"});
   const matched = await panel();
   assert.equal(matched.entries[0].state,"matched");
   assert.equal(matched.closeVersion,null);
   const acknowledge = {action:"acknowledge",parcel,version:matched.entries[0].version,
     creditDigest:receiptDigest("billPast"), repaymentDigest:receiptDigest("tr_repaidPast")};
+  // Synthetic drift in an existing package must block both the matching
+  // worker and the staff action, including an already-open confirmation.
+  const setPrice = cents => owner.query('UPDATE public."OrderPackage" SET cents=$1 WHERE id=$2',[cents,parcel]);
+  await setPrice(726);
+  try {
+    assert.deepEqual(await lookup(),[]);
+    assert.equal((await recordPair()).rows[0].result,"conflict");
+    assert.deepEqual(await panel(),{...matched,entries:[{...matched.entries[0],state:"mismatch",version:null}]});
+    assert.match(await actions.confirm(acknowledge),/do not match/);
+  } finally {
+    await setPrice(725);
+  }
+  assert.deepEqual(await panel(),matched);
   assert.match(await actions.confirm({...acknowledge,creditDigest:receiptDigest("other")}),/do not match/);
   assert.deepEqual(await panel(),matched);
   assert.match(await actions.confirm(acknowledge,true),/PIN/);
@@ -445,6 +459,13 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   const ready = await close();
   assert.equal(ready.state,"ready");
   assert.equal(ready.boxes,1);
+  await setPrice(726);
+  try {
+    assert.deepEqual(await close(ready.version),{state:"held"});
+    assert.equal((await panel()).entries[0].state,"mismatch");
+  } finally {
+    await setPrice(725);
+  }
   assert.deepEqual(await close(ready.version,"otherchecker"),{state:"stale"});
   await owner.query(`ALTER TABLE public."AdminAuditLog" ADD CONSTRAINT lab_close_failure
     CHECK (action<>'CLOSE_POSTAGE_REVIEW') NOT VALID`);
@@ -476,13 +497,23 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   }
   // One retained package and 100 archived receipts. The final receipt
   // must block closure even when the first page is fully acknowledged.
-  const addArchived = (start,end) => owner.query(`INSERT INTO public."PostageEvidence"
-    (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer,charge,refund,credit,repayment,"matchedAt","acknowledgedAt")
+  // Bulk seed prior decisions using the same receipt identity as the staff action.
+  const acknowledgeArchived = () => owner.query(`UPDATE public."PostageEvidence" e
+    SET "acknowledgedAt"=now(),"acknowledgedDigest"=b.fingerprint
+    FROM public.grainline_postage_bindings b
+    WHERE e.parcel=b.parcel AND b.valid AND e."orderId"='retiredparcel' AND e."acknowledgedAt" IS NULL
+      AND e.parcel::text LIKE 'aaaabbbb-cccc-4111-8111-%'
+      AND e.parcel<>'aaaabbbb-cccc-4111-8111-000000000100'`);
+  const addArchived = async (start,end) => {
+    await owner.query(`INSERT INTO public."PostageEvidence"
+    (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer,charge,refund,credit,repayment,"matchedAt")
     SELECT ('aaaabbbb-cccc-4111-8111-'||lpad(n::text,12,'0'))::uuid,'retiredparcel',now(),725,'usd',
-      sha256(('pagination-purchase'||n)::bytea),sha256(('pagination-deduction'||n)::bytea),sha256(('pagination-transfer'||n)::bytea),
-      sha256(('pagination-charge'||n)::bytea),sha256(('pagination-refund'||n)::bytea),sha256(('pagination-credit'||n)::bytea),
-      sha256(('pagination-repayment'||n)::bytea),now(),CASE WHEN n<>100 THEN now() END
+      sha256(('pagination-purchase'||n)::bytea),sha256(('pagination-deduction'||n)::bytea),sha256('tr_retiredparcel'::bytea),
+      sha256('ch_retiredparcel'::bytea),sha256(('pagination-refund'||n)::bytea),sha256(('pagination-credit'||n)::bytea),
+      sha256(('pagination-repayment'||n)::bytea),now()
     FROM generate_series($1::integer,$2::integer) n`,[start,end]);
+    await acknowledgeArchived();
+  };
   await addArchived(1,100);
   try {
     for (const client of [appDb,staff]) {
@@ -512,6 +543,45 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
       receiptDigest("pagination-credit100"),receiptDigest("pagination-repayment100")])).rows[0].result,{state:"recorded"});
     const allReady = await close();
     assert.equal(allReady.boxes,101);
+    await staff.query("BEGIN");
+    try {
+      await staff.query("SET LOCAL bytea_output='escape'; SET LOCAL TIME ZONE 'Pacific/Auckland'");
+      assert.deepEqual(await close(),allReady);
+    } finally {
+      await staff.query("ROLLBACK");
+    }
+    const setArchivedAmount = cents => owner.query(`UPDATE public."PostageEvidence" SET cents=$1
+      WHERE parcel='aaaabbbb-cccc-4111-8111-000000000001'`,[cents]);
+    await setArchivedAmount(726);
+    try {
+      const refreshed = await secondPage();
+      const decision = await close(allReady.version);
+      assert.deepEqual({canClose:!!refreshed.closeVersion,state:decision.state},{canClose:false,state:"held"});
+      assert.equal((await panel()).entries[1].state,"mismatch");
+    } finally {
+      await setArchivedAmount(725);
+    }
+    // Change only the archived payment binding on page one. A previously
+    // ready final page must never authorize a different charge or transfer.
+    for (const [column,correct] of [["charge","ch_retiredparcel"],["transfer","tr_retiredparcel"]]) {
+      const bind = id => owner.query(`UPDATE public."PostageEvidence" SET ${column}=sha256(convert_to($1,'UTF8'))
+        WHERE parcel='aaaabbbb-cccc-4111-8111-000000000001'`,[id]);
+      await bind(correct+"Other");
+      try {
+        const preview = await close();
+        await staff.query("BEGIN");
+        try {
+          const decision = await close(allReady.version);
+          assert.deepEqual({preview:preview.state,decision:decision.state},{preview:"held",decision:"held"});
+        } finally {
+          await staff.query("ROLLBACK");
+        }
+        assert.equal((await secondPage()).closeVersion,null);
+        assert.equal((await panel()).entries[1].state,"mismatch");
+      } finally {
+        await bind(correct);
+      }
+    }
     assert.equal((await panel()).closeVersion,null);
     assert.equal((await secondPage()).closeVersion,allReady.version);
     assert.deepEqual(await close(ready.version),{state:"stale"});
@@ -524,13 +594,17 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
     assert.equal(max.entries.at(-1).parcel,"aaaabbbb-cccc-4111-8111-000000004949");
     assert.ok(max.closeVersion);
     assert.equal((await secondPage()).closeVersion,null);
-    await owner.query(`UPDATE public."PostageEvidence" SET "acknowledgedAt"=NULL
+    await owner.query(`UPDATE public."PostageEvidence" SET "acknowledgedAt"=NULL,"acknowledgedDigest"=NULL
       WHERE parcel='aaaabbbb-cccc-4111-8111-000000000001'`);
     const blocked = await finalPage();
     assert.ok(blocked.entries.every(row=>row.state==="acknowledged"));
     assert.equal(blocked.closeVersion,null);
     assert.deepEqual(await close(max.closeVersion),{state:"held"});
+    await acknowledgeArchived();
+    assert.equal((await close()).state,"ready");
     await addArchived(4950,4950);
+    assert.deepEqual(await close(),{state:"held"});
+    assert.deepEqual(await close(max.closeVersion),{state:"held"});
     await assert.rejects(staff.query("SELECT public.grainline_postage_panel('checker','retiredparcel',1)"),{code:"22023"});
     console.log("PG17 staff receipt pages, 4950 maximum, cross-page holds and stale closure passed");
   } finally {
@@ -548,6 +622,8 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   assert.deepEqual(actions.refreshed,["/admin/orders/retiredparcel","/admin/orders","/admin/flagged"]);
   assert.equal(await panel(),null);
   assert.deepEqual(await close(ready.version),{state:"unchanged"});
+  assert.deepEqual((await staff.query(`SELECT public.grainline_postage_review(
+    'checker','retiredparcel',$1) AS result`,[parcel])).rows[0].result,{state:"unavailable"});
   assert.equal((await owner.query(`SELECT FROM public."AdminAuditLog"
     WHERE "targetId"='retiredparcel' AND action='CLOSE_POSTAGE_REVIEW'`)).rowCount,1);
   assert.equal((await appDb.query(`SELECT public.grainline_seller_refund_preflight(
@@ -1525,6 +1601,19 @@ async function packages(a, b, afterPause, installRefunds) {
         for (const client of [a.db,staffDb]) {
           await assert.rejects(saveCorrections(client,orderId,transfer.id,expected.chargeId,{}),{code:"42501"});
           await assert.rejects(client.query('SELECT * FROM public."PostageReference"'),{code:"42501"});
+        }
+        // A correction to box one cannot rely on a changed sibling, even
+        // when the provider snapshot for the corrected box is still exact.
+        await owner.query("BEGIN");
+        try {
+          const sibling = await owner.query(`UPDATE public."PostageEvidence"
+            SET credit=sha256('different-credit'::bytea) WHERE parcel=$1 AND "acknowledgedAt" IS NOT NULL`,
+            [labels[1].packageId]);
+          assert.equal(sibling.rowCount,1);
+          assert.equal(await write(saveCorrections.bind(null,owner)),"conflict");
+          assert.equal((await owner.query('SELECT FROM public."PostageEvidence" WHERE correction IS NOT NULL')).rowCount,0);
+        } finally {
+          await owner.query("ROLLBACK");
         }
         for (const patch of [{reversedCents:249},{repaymentId:changed[1].id},{correctionId:changed[1].id},
           {repaymentReversalId:labels[1].reversalId}]) {
