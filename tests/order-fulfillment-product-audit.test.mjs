@@ -14,7 +14,7 @@ describe("Order fulfillment product-audit contract", () => {
     const buyerPage = source("src/app/dashboard/orders/[id]/page.tsx");
     const buyerReceiptForm = source("src/components/BuyerReceiptConfirmationForm.tsx");
 
-    assert.match(sellerRoute, /z\.enum\(\["ready_for_pickup", "shipped", "update_notes"\]\)/);
+    assert.match(sellerRoute, /z\.enum\(\["ready_for_pickup", "shipped", "replace_tracking", "update_notes"\]\)/);
     assert.doesNotMatch(sellerRoute, /case "picked_up"|case "delivered"/);
     assert.match(sellerRoute, /finalizeSellerOrderFulfillment\(\{/);
     assert.match(sellerRoute, /updateSellerOrderNotes\(\{/);

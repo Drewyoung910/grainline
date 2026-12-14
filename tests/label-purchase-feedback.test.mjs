@@ -105,7 +105,9 @@ test("manual fulfillment focuses missing fields and submits once for the intende
   });
   t.mock.method(globalThis, "fetch", async (url, options) => {
     sent.push({ url, body: JSON.parse(options.body) });
-    return { type: "opaqueredirect" };
+    assert.equal(options.headers["X-Grainline-Receipt"], "1");
+    const { action, packageId = null } = JSON.parse(options.body);
+    return Response.json({ ok: true, orderId: "order", action, packageId });
   });
   const Form = loadWithStubs("src/components/FulfillmentActionForm.tsx", {
     react: { useState: value => [value, () => {}], useRef: current => ({ current }), useId: () => "hint" },
@@ -130,8 +132,22 @@ test("manual fulfillment focuses missing fields and submits once for the intende
     }
     assert.equal(sent.length, 0);
     await Promise.all([submit(fields), submit(fields)]);
+    await submit(fields);
     assert.deepEqual(sent.splice(0), [{ url: "/api/orders/order/fulfillment",
       body: delivery ? { action, packageId: "unit2", trackingCarrier: "UPS", trackingNumber: "TRACK123" } : { action } }]);
   }
   assert.equal(refreshes, 3);
+  for (const reply of [{ type: "opaqueredirect", status: 0 }, new Response(null, { status: 408 }),
+    new Response("offline", { status: 503 }),
+    Response.json({ ok: true, orderId: "order", action: "shipped", packageId: "unit1" }),
+    Response.json({ ok: true, orderId: "order", action: "replace_tracking", packageId: "unit2" })]) {
+    let attempts = 0;
+    t.mock.method(globalThis, "fetch", async () => { attempts++; return reply; });
+    const tree = Form({ orderId: "order", action: "shipped", packageId: "unit2" });
+    const event = { preventDefault() {}, currentTarget: { trackingCarrier: "UPS", trackingNumber: "TRACK123" } };
+    await tree.props.onSubmit(event);
+    await tree.props.onSubmit(event);
+    assert.equal(attempts, 1);
+    assert.equal(refreshes, 3);
+  }
 });

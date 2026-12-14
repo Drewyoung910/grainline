@@ -38,7 +38,7 @@ export async function processLabelClawbackRetryBatch(opts: {
     if (!claim) break;
     result.scanned += 1;
     result.attempted += 1;
-    const { finalized, providerFailed, providerError } = await settleLabelClawback(
+    const { finalized, providerFailed } = await settleLabelClawback(
       claim, stripeClient, finalizeLabelClawback, { now, deadline },
     );
     if (!providerFailed) {
@@ -51,14 +51,14 @@ export async function processLabelClawbackRetryBatch(opts: {
       } else {
         result.skipped += 1;
       }
-      Sentry.captureException(providerError, {
-        tags: { source: "label_cost_clawback_retry" },
-        extra: {
-          orderId: claim.orderId,
-          claimId: claim.claimId,
-          attemptCount: claim.attemptCount,
-        },
-      });
+      try {
+        Sentry.captureException(new Error("Postage deduction retry failed"), {
+          tags: { source: "label_cost_clawback_retry" },
+          extra: { orderId: claim.orderId, claimId: claim.claimId, attemptCount: claim.attemptCount },
+        });
+      } catch {
+        // The database already recorded this attempt. Continue with the next claim.
+      }
     }
   }
   return result;

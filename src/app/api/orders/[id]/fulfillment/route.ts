@@ -220,6 +220,12 @@ export async function POST(
         return privateJson({ error: "Forbidden" }, { status: 403 });
       }
       if (result.outcome === "conflict") return conflictResponse(result.reason);
+      if (req.headers.get("X-Grainline-Receipt") === "1") {
+        return privateJson({
+          ok: true, orderId: result.orderId, action: payload.action,
+          packageId: payload.packageId ?? null,
+        });
+      }
     }
 
     return NextResponse.redirect(

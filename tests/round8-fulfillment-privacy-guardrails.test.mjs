@@ -35,7 +35,8 @@ describe("Round 8 fulfillment fraud-chain guardrails", () => {
     assert.match(buyerReceiptForm, /event\.preventDefault\(\)/);
     assert.match(buyerReceiptForm, /if \(submittingRef\.current\) return/);
     assert.match(buyerReceiptForm, /redirect: "manual"/);
-    assert.match(buyerReceiptForm, /response\.type !== "opaqueredirect" && !response\.ok/);
+    assert.match(buyerReceiptForm, /"X-Grainline-Receipt": "1"/);
+    assert.match(buyerReceiptForm, /receipt\.orderId !== orderId/);
     assert.match(buyerReceiptForm, /readApiErrorMessage\(response, "This order could not be updated\."\)/);
     assert.match(buyerReceiptForm, /router\.refresh\(\)/);
     assert.match(buyerReceiptForm, /disabled=\{pending\}/);

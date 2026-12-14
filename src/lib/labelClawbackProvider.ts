@@ -28,6 +28,8 @@ function purchasedMillis(value: string | null | undefined) {
   // The historical fixed record returns timestamp-without-time-zone stored in UTC.
   // The successor batch returns an explicit zone; never use the machine's local zone.
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)?$/.test(value)) return null;
+  // Date.parse silently rolls 24:00 into the next day, moving the replay window.
+  if (Number(value.slice(11, 13)) > 23) return null;
   const day = Date.parse(`${value.slice(0, 10)}T00:00:00Z`);
   if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== value.slice(0, 10)) return null;
   const millis = Date.parse(/(?:Z|[+-]\d\d:\d\d)$/.test(value) ? value : `${value}Z`);
@@ -57,11 +59,12 @@ export function labelClawbackRequest(intent: LabelClawbackIntent) {
 function transferId(reversal: Reversal) {
   return typeof reversal.transfer === "string" ? reversal.transfer : reversal.transfer?.id;
 }
-function validateMatch(reversal: Reversal, intent: LabelClawbackIntent) {
+function validateMatch(reversal: Reversal, intent: LabelClawbackIntent, observedAt: number) {
   const purchased = purchasedMillis(intent.labelPurchasedAt);
-  if (!/^trr_[A-Za-z0-9]+$/.test(reversal.id) || transferId(reversal) !== intent.stripeTransferId
+  if (typeof reversal.id !== "string" || reversal.id.length > 255 || !/^trr_[A-Za-z0-9]+$/.test(reversal.id) || transferId(reversal) !== intent.stripeTransferId
     || reversal.amount !== intent.amountCents || reversal.currency !== intent.currency
     || !Number.isSafeInteger(reversal.created) || reversal.created <= 0
+    || !Number.isFinite(observedAt) || reversal.created * 1000 > observedAt + LABEL_CLAWBACK_CLOCK_SKEW_MS
     || (purchased !== null && reversal.created * 1000 < purchased - LABEL_CLAWBACK_CLOCK_SKEW_MS)
     || reversal.source_refund != null) throw new Error("Label reversal provider evidence is ambiguous");
 }
@@ -88,7 +91,7 @@ export async function recoverOrCreateLabelClawback(intent: LabelClawbackIntent, 
   // label on that same Order can have an indistinguishable historical reversal.
   const reversal = await client.transfers.createReversal(request.transferId, request.params,
     { ...options(), idempotencyKey: request.idempotencyKey });
-  validateMatch(reversal, intent);
+  validateMatch(reversal, intent, now());
   if (reversal.metadata?.orderId !== intent.orderId
     || reversal.metadata.reason !== request.params.metadata.reason) {
     throw new Error("Label reversal result metadata is invalid");

@@ -28,6 +28,7 @@ export default function FulfillmentActionForm({
   const submitting = useRef(false);
   const errorId = useId();
   const [pending, setPending] = useState(false);
+  const [result, setResult] = useState<"saved" | "unknown" | null>(null);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -44,30 +45,49 @@ export default function FulfillmentActionForm({
     }
     submitting.current = true;
     setPending(true);
+    const requestedAction = replacement ? "replace_tracking" : action;
     try {
       const res = await fetch(`/api/orders/${orderId}/fulfillment`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // Success answers 303 back to this page; don't follow it.
+        headers: { "Content-Type": "application/json", "X-Grainline-Receipt": "1" },
         redirect: "manual",
         body: JSON.stringify({
-          action: replacement ? "replace_tracking" : action,
+          action: requestedAction,
           packageId,
           trackingCarrier: form.get("trackingCarrier") ?? undefined,
           trackingNumber: String(form.get("trackingNumber") ?? "").trim() || undefined,
         }),
       });
-      if (res.type !== "opaqueredirect" && !res.ok) {
+      if (res.status >= 400 && res.status < 500 && res.status !== 408) {
         setError(await readApiErrorMessage(res, "This order could not be updated."));
+        submitting.current = false;
+        setPending(false);
         return;
       }
-      router.refresh();
+      const receipt = res.status === 200 ? await res.json() : null;
+      if (receipt?.ok !== true || receipt.orderId !== orderId ||
+          receipt.action !== requestedAction || receipt.packageId !== (packageId ?? null)) {
+        setResult("unknown");
+        return;
+      }
+      setResult("saved");
     } catch {
-      setError("Network error. Please try again.");
-    } finally {
-      submitting.current = false;
-      setPending(false);
+      setResult("unknown");
+      return;
     }
+    router.refresh();
+  }
+
+  if (result) {
+    return (
+      <div className="space-y-2 text-sm" role="status">
+        <p>{result === "saved" ? "Update saved. Refreshing the order…"
+          : "We couldn’t confirm the update. Check the order before trying again."}</p>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
+          Check order status
+        </button>
+      </div>
+    );
   }
 
   return (

@@ -78,7 +78,7 @@ function compileComponent(path, dependencies, globals = {}) {
   return compiledModule.exports.default;
 }
 
-function buyerReceiptFixture(responses, packageCount) {
+function buyerReceiptFixture(responses, packageCount, method = "SHIPPING") {
   const runtime = createHookRuntime();
   let fetchCalls = 0;
   let refreshCalls = 0;
@@ -98,7 +98,7 @@ function buyerReceiptFixture(responses, packageCount) {
   );
   const render = () => {
     runtime.beginRender(render);
-    tree = Component({ orderId: "order-1", method: "SHIPPING", packageCount });
+    tree = Component({ orderId: "order-1", method, packageCount });
   };
   render();
   return {
@@ -115,14 +115,14 @@ test("receipt confirmation covers every package without changing the single-box 
 });
 
 test("buyer receipt confirmation remains locked after success until the refreshed tree replaces it", async () => {
-  const fixture = buyerReceiptFixture([{ type: "opaqueredirect", ok: false }]);
+  const fixture = buyerReceiptFixture([Response.json({ ok: true, orderId: "order-1", action: "delivered" })]);
   const event = { preventDefault() {} };
 
   await fixture.form.props.onSubmit(event);
   assert.equal(fixture.fetchCalls, 1);
   assert.equal(fixture.refreshCalls, 1);
-  assert.equal(fixture.button.props.disabled, true);
-  assert.equal(fixture.button.props.children, "Confirming…");
+  assert.equal(fixture.button, false);
+  assert.match(JSON.stringify(fixture.form), /Receipt confirmed/);
 
   await fixture.form.props.onSubmit(event);
   assert.equal(fixture.fetchCalls, 1, "a stale pre-refresh form must not submit twice");
@@ -131,8 +131,8 @@ test("buyer receipt confirmation remains locked after success until the refreshe
 
 test("buyer receipt confirmation unlocks after an API failure so the buyer can retry", async () => {
   const fixture = buyerReceiptFixture([
-    { type: "basic", ok: false },
-    { type: "opaqueredirect", ok: false },
+    { status: 409, ok: false },
+    Response.json({ ok: true, orderId: "order-1", action: "delivered" }),
   ]);
   const event = { preventDefault() {} };
 
@@ -206,4 +206,23 @@ test("image recrop accessible names retain image context and expose busy progres
   assert.equal(loading.button.props["aria-label"], "Adjust gallery image 2: Loading...");
   resolveFile({});
   await open;
+});
+
+test("receipt redirects and mismatched responses cannot imply delivery or resubmit", async () => {
+  for (const response of [{ type: "opaqueredirect", status: 0 }, new Response(null, { status: 408 }),
+    Response.json({}, { status: 503 }),
+    Response.json({ ok: true, orderId: "other", action: "delivered" }),
+    Response.json({ ok: true, orderId: "order-1", action: "picked_up" }), new Response("sign in")]) {
+    const fixture = buyerReceiptFixture([response], 2);
+    const submit = fixture.form.props.onSubmit;
+    await submit({ preventDefault() {} });
+    await submit({ preventDefault() {} });
+    assert.equal(fixture.fetchCalls, 1);
+    assert.equal(fixture.refreshCalls, 0);
+    assert.match(JSON.stringify(fixture.form), /Check order status/);
+    assert.doesNotMatch(JSON.stringify(fixture.form), /Receipt confirmed/);
+  }
+  const pickup = buyerReceiptFixture([Response.json({ ok: true, orderId: "order-1", action: "picked_up" })], 0, "PICKUP");
+  await pickup.form.props.onSubmit({ preventDefault() {} });
+  assert.equal(pickup.refreshCalls, 1);
 });

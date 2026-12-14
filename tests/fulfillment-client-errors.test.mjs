@@ -9,7 +9,7 @@ import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 const require = createRequire(import.meta.url);
 const path = "src/app/api/orders/[id]/fulfillment/route.ts";
 
-function route(result = { outcome: "ok" }) {
+function route(result = { outcome: "ok" }, buyer = false) {
   const state = { finalized: [], logged: 0 };
   const stub = () => new Proxy(function () {}, {
     get: (_target, key) => (key === "then" ? undefined : stub()),
@@ -46,13 +46,14 @@ function route(result = { outcome: "ok" }) {
       updateSellerOrderNotes: async () => ({ outcome: "ok" }),
     },
     "@/lib/orderFulfillmentFinalization": {
+      finalizeBuyerOrderReceipt: async () => result,
       finalizeSellerOrderFulfillment: async (input) => {
         state.finalized.push(input);
         return result;
       },
     },
   };
-  const javascript = ts.transpileModule(readFileSync(path, "utf8"), {
+  const javascript = ts.transpileModule(readFileSync(buyer ? path.replace("fulfillment", "confirm-delivery") : path, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   const exports = {};
@@ -63,9 +64,9 @@ function route(result = { outcome: "ok" }) {
   const params = { params: Promise.resolve({ id: "order" }) };
   return {
     state,
-    postJson: (body) => exports.POST(new Request("https://example.test/f", {
+    postJson: (body, headers = {}) => exports.POST(new Request("https://example.test/f", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
     }), params),
     postText: () => exports.POST(new Request("https://example.test/f", {
@@ -120,4 +121,32 @@ test("outside replacement tracking must explicitly target a shipment package", a
   assert.equal((await subject.postJson({ ...input, packageId })).status, 303);
   assert.equal(subject.state.finalized[0].replacement, true);
   assert.equal(subject.state.finalized[0].packageId, packageId);
+});
+
+test("opt-in order confirmations bind package, replacement and receipt while old clients keep 303", async () => {
+  const headers = { "X-Grainline-Receipt": "1" };
+  const packageId = "2bb37910-32f7-468a-b85a-c578517feaba";
+  for (const action of ["shipped", "replace_tracking", "ready_for_pickup"]) {
+    const box = action !== "ready_for_pickup";
+    const input = box ? { action, packageId, trackingCarrier: "UPS", trackingNumber: "TRACK123" } : { action };
+    const subject = route({ outcome: box ? "package_recorded" : "changed", orderId: "order", packageId });
+    assert.deepEqual(await (await subject.postJson(input, headers)).json(),
+      { ok: true, orderId: "order", action, packageId: box ? packageId : null });
+    assert.equal((await subject.postJson(input)).status, 303);
+    assert.equal((await route({ outcome: "conflict", reason: "state_changed" }).postJson(input, headers)).status, 409);
+  }
+  for (const action of ["delivered", "picked_up"]) {
+    const buyer = route({ outcome: "changed", orderId: "order", action, auditLogId: "private" }, true);
+    assert.deepEqual(await (await buyer.postJson({}, headers)).json(), { ok: true, orderId: "order", action });
+    assert.equal((await buyer.postJson({})).status, 303);
+  }
+});
+
+test("requesting a receipt never lets a maker mark an order delivered or collected", async () => {
+  const seller = route();
+  for (const action of ["delivered", "picked_up"]) {
+    const response = await seller.postJson({ action }, { "X-Grainline-Receipt": "1" });
+    assert.equal(response.status, 400);
+  }
+  assert.deepEqual(seller.state.finalized, []);
 });

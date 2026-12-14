@@ -19,12 +19,12 @@ function provider() {
     async createReversal(...args) { calls.push(["create", ...args]); return reversal; },
   } };
 }
-function retrySubject(claims, client, finalize, clock = () => now, take = 1) {
+function retrySubject(claims, client, finalize, clock = () => now, take = 1, captureException = () => {}) {
   const { outputText } = ts.transpileModule(readFileSync("src/lib/labelClawbackRetry.ts", "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
   const localModule = { exports: {} };
   const dependencies = {
-    "@sentry/nextjs": { captureException() {} }, "@/lib/stripe": { stripe: client },
+    "@sentry/nextjs": { captureException }, "@/lib/stripe": { stripe: client },
     "@/lib/labelClawbackState": { labelClawbackErrorMessage, labelClawbackIdempotencyKey },
     "@/lib/labelClawbackProvider": { settleLabelClawback },
     "@/lib/orderLabelAuthority": { claimLabelClawbackBatch: async () => claims.splice(0, 1), finalizeLabelClawback: finalize },
@@ -93,7 +93,7 @@ test("lost response and lost local acknowledgement recover one existing deductio
 });
 
 test("late or missing clocks never issue another POST", async () => {
-  for (const labelPurchasedAt of [undefined, null, "bad", "2026-09-08T00:00:00Z", "2026-02-30T11:00:00Z",
+  for (const labelPurchasedAt of [undefined, null, "bad", "2026-09-06T24:00:00Z", "2026-09-08T00:00:00Z", "2026-02-30T11:00:00Z",
     new Date(now - LABEL_CLAWBACK_SAFE_REPLAY_MS).toISOString(), "2026-09-01T00:00:00Z"]) {
     const client = provider();
     await assert.rejects(recoverOrCreateLabelClawback({ ...intent, labelPurchasedAt }, client, timing), /window/);
@@ -118,7 +118,7 @@ test("UTC naive clocks are interpreted explicitly and equivalent offsets keep th
 
 test("returned money and identity must match the exact requested deduction", async () => {
   for (const patch of [{ amount: 476 }, { currency: "eur" }, { transfer: "tr_wrong" },
-    { source_refund: "re_unrelated" }, { created: 1 }, { id: "bad" }]) {
+    { source_refund: "re_unrelated" }, { created: 1 }, { created: now / 1000 + 301 }, { id: ["trr_one"] }, { id: "trr_" + "x".repeat(252) }, { id: "bad" }]) {
     const bad = provider();
     bad.transfers.createReversal = async (...args) => {
       bad.calls.push(args); return { ...reversal, ...patch };
@@ -207,4 +207,25 @@ test("provider retention expiry cannot turn a lost-response retry into a second 
   current += 25 * 60 * 60 * 1000;
   await assert.rejects(recoverOrCreateLabelClawback(intent, client, { now: () => current }), /window/);
   assert.equal(debits, 1);
+});
+
+test("a failed report cannot strand the next postage claim or disclose the provider response", async () => {
+  const client = provider();
+  const keys = [], reports = [], writes = [];
+  client.transfers.createReversal = async (_transfer, _params, options) => {
+    keys.push(options.idempotencyKey);
+    if (keys.length === 1) throw new Error("private provider response");
+    return { ...reversal, metadata: { ...reversal.metadata, orderId: "order2" } };
+  };
+  const result = await retrySubject([claim, { ...claim, orderId: "order2", transactionId: "shippo2",
+    claimId: "order-label-claim:other" }], client, async input => {
+    writes.push([input.orderId, input.outcome]);
+    return input.outcome === "SUCCESS" ? { outcome: "finalized" }
+      : { outcome: "recorded_failure", clawbackStatus: "RETRY_PENDING" };
+  }, () => now, 2, error => { reports.push(error.message); throw new Error("offline"); });
+  assert.deepEqual(keys, ["label-cost:order1:shippo1:475", "label-cost:order2:shippo2:475"]);
+  assert.deepEqual(writes, [["order1", "FAILED"], ["order2", "SUCCESS"]]);
+  assert.deepEqual(reports, ["Postage deduction retry failed"]);
+  assert.equal(result.failed, 1);
+  assert.equal(result.reversed, 1);
 });

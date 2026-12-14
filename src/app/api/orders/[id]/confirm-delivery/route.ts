@@ -82,6 +82,9 @@ export async function POST(
     }
     if (result.outcome === "conflict") return conflictResponse(result.reason);
 
+    if (req.headers.get("X-Grainline-Receipt") === "1") {
+      return privateJson({ ok: true, orderId: result.orderId, action: result.action });
+    }
     return NextResponse.redirect(
       new URL(`/dashboard/orders/${id}`, APP_BASE_URL),
       { status: 303 },
