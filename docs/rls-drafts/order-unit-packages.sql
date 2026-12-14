@@ -1,4 +1,4 @@
--- Rehearsal only. Apply after order-manual-tracking-label-claims.sql.
+-- Rehearsal only. Requires order-manual-tracking-label-claims.sql and order-label-clawback-clock.sql.
 -- Preserve the existing single in-flight provider claim and money retry
 -- protocol per order. Each completed parcel has its own permanent identity.
 BEGIN;
@@ -10,6 +10,19 @@ BEGIN
   IF current_setting('grainline.disposable_lab',true) IS DISTINCT FROM 'label_claims'
      OR current_user <> 'ci' OR current_database() <> 'grainline_ci' THEN
     RAISE EXCEPTION 'Disposable label lab required';
+  END IF;
+  -- The retry worker needs the original purchase time to safely replay a
+  -- lost deduction. Without it, the next package cannot be released.
+  IF NOT EXISTS (
+    SELECT FROM pg_proc p WHERE p.oid =
+      'public.grainline_order_label_clawback_claim_batch(integer)'::regprocedure
+      AND p.proowner=current_user::regrole AND p.prosecdef
+      AND p.proconfig=ARRAY['search_path=pg_catalog']
+      AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex') =
+          'eda0e89ee69103400c1e3b376513d38b834aec1cadb3dcfea4dedbf2d910c0c3'
+      AND has_function_privilege('grainline_app_runtime',p.oid,'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'Label retry purchase clock missing or changed';
   END IF;
 END $$;
 

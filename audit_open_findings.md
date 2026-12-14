@@ -2,6 +2,8 @@
 
 ## 2026-12-13 — Shipping and fulfillment
 
+- **Open until release.** [Lost label deduction responses](docs/analytics-review-20261212.md#december-13-label-deduction-recovery) can block the next box without the original purchase time. The combined draft passed the local retry and rollback rehearsal.
+
 - **Open until release.** [One package per physical unit](docs/analytics-review-20261212.md#december-13-per-unit-shipping) is implemented locally behind disabled switches. The existing path combines two 100 lb items into one parcel. The database change is a disposable draft. [Staff tracking and mixed labels](docs/analytics-review-20261212.md#staff-tracking-and-mixed-labels) passed locally. The [package grant rehearsal](docs/analytics-review-20261212.md#package-permission-rehearsal) passed locally. The final migration, rollback, payment and carrier integration still need release evidence.
 - **Local fix pending release.** [Quote recovery](docs/analytics-review-20261212.md#december-13-buyer-quote-recovery) handles stale shipping, cart drift, price changes and device clock skew.
 

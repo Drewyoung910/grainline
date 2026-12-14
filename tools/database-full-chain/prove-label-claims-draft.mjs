@@ -164,7 +164,6 @@ async function race(first, second, labelFirst) {
   assert.deepEqual(row, { labelClaimStatus: labelFirst ? "PROVIDER_PENDING" : null,
     trackingNumber: labelFirst ? null : "MANUAL123", fulfillmentStatus: labelFirst ? "PENDING" : "SHIPPED",
     shippingAmountCents: 900 });
-  return winner;
 }
 
 await owner.connect();
@@ -193,21 +192,64 @@ try {
     "shipFromCity"='Austin',"shipFromState"='TX',"shipFromPostal"='78701',
     "shipFromCountry"='US',"shipFromPhone"='+15125550123' WHERE "sellerProfileId"='shop'`);
   const manualDraft = readFileSync("docs/rls-drafts/order-manual-tracking-label-claims.sql", "utf8");
+  const clockDraft = readFileSync("docs/rls-drafts/order-label-clawback-clock.sql", "utf8");
   const packagesDraft = readFileSync("docs/rls-drafts/order-unit-packages.sql", "utf8");
   assert.deepEqual(await auditGrants(deriveGrantInventory()), []);
   await checkPrice(b, "price-current");
-  await owner.query(manualDraft);
+  // Start the provider request on the unmodified predecessor.
+  const legacy = { actorUserId: "maker", orderId: "pre-upgrade" };
+  await seedOrder(legacy.orderId);
+  const rate = { objectId: "rate-original", amountCents: 725, currency: "usd", label: "UPS Ground" };
+  assert.equal((await labels.replaceSellerLabelQuote({
+    ...legacy, shipmentId: "before", rates: [rate],
+  }, a)).outcome, "changed");
+  const pending = await labels.claimSellerLabelPurchase({ ...legacy, rateObjectId: rate.objectId }, a);
+  assert.equal(pending.outcome, "claimed");
+
+  const bundle = [manualDraft, clockDraft, packagesDraft].map(sql => {
+    assert.equal(sql.match(/^BEGIN;|^COMMIT;/gm)?.join(" "), "BEGIN; COMMIT;");
+    return sql.replace(/^BEGIN;|^COMMIT;/gm, "");
+  }).join("\n");
+  const inventory = deriveGrantInventory(findRepositoryRoot(), { draftSql: bundle });
+  const predecessors = async () => (await owner.query(`
+    SELECT oid, prosrc, proacl FROM pg_proc WHERE proname IN
+      ('grainline_order_seller_fulfillment_transition','grainline_order_seller_label_claim',
+       'grainline_order_label_clawback_claim_batch','grainline_order_seller_label_provider_record',
+       'grainline_order_buyer_detail_v4','grainline_case_open') ORDER BY oid`)).rows;
+  const baseline = await predecessors();
+  assert.equal(baseline.length, 6);
+  const apply = async injectDrift => {
+    await owner.query("BEGIN");
+    try {
+      await owner.query(bundle);
+      // Match the audit connection's ordinary namespace for policy expressions.
+      await owner.query("SET LOCAL search_path TO DEFAULT");
+      if (injectDrift) await owner.query('ALTER TABLE public."OrderPackage" NO FORCE ROW LEVEL SECURITY');
+      const issues = await auditGrants(inventory);
+      if (issues.length) throw new Error(issues.join("\n"));
+      await owner.query("COMMIT");
+    } catch (error) {
+      await owner.query("ROLLBACK");
+      throw error;
+    }
+  };
+  await assert.rejects(owner.query(packagesDraft), /Label retry purchase clock missing or changed/);
+  await owner.query("ROLLBACK");
+  await assert.rejects(apply(true), /OrderPackage must have FORCE ROW LEVEL SECURITY/);
+  assert.deepEqual(await predecessors(), baseline);
+  assert.equal((await owner.query(`SELECT to_regclass('public."OrderPackage"') AS ledger`)).rows[0].ledger, null);
+  assert.deepEqual(await auditGrants(deriveGrantInventory()), []);
+  await apply(false);
+  await provePackageGrants(inventory);
+  console.log("PG17 combined upgrade rolled back on failed permission audit and retried cleanly");
   await checkPrice(b, "price-draft");
-  const pending = await race(a, b, true);
+  await race(a, b, true);
   await race(b, a, false);
-  await owner.query(packagesDraft);
-  await provePackageGrants(deriveGrantInventory(findRepositoryRoot(), { draftSql: manualDraft + "\n" + packagesDraft }));
   // Settle the original provider reply after upgrading, without buying again.
-  const legacy = { actorUserId: "maker", orderId: "label-first" };
   const completed = await labels.recordSellerLabelProviderResult({
     ...legacy, claimId: pending.claimId, claimGeneration: pending.claimGeneration,
     outcome: "SUCCESS", transactionId: "legacytx", labelUrl: "https://example.test/legacy",
-    rateObjectId: "rate-1", amountCents: 725, currency: "usd", carrier: "UPS", trackingNumber: "PRIOR1",
+    rateObjectId: rate.objectId, amountCents: 725, currency: "usd", carrier: "UPS", trackingNumber: "PRIOR1",
   }, b);
   assert.equal(completed.outcome, "recorded");
   assert.deepEqual(await labels.orderPackages("maker", legacy.orderId, a), []);
@@ -463,7 +505,9 @@ async function interruptPackages(a,b) {
     const [one,two] = await parcels();
     const rate = { objectId: "ship-" + scenario, amountCents: 725, currency: "usd", label: "UPS Ground" };
     const quote = packageId => labels.replaceSellerLabelQuote({
-      ...input, shipmentId: "quote-" + scenario, rates: [{ ...rate, packageId }],
+      ...input, shipmentId: "quote-" + packageId, rates: [{
+        ...rate, packageId, objectId: packageId === one.id ? rate.objectId : "second-" + scenario,
+      }],
     }, b);
     assert.equal((await quote(two.id)).outcome, "conflict");
     assert.equal((await quote(one.id)).outcome, "changed");
@@ -502,11 +546,8 @@ async function interruptPackages(a,b) {
     assert.equal(result.clawbackStatus, scenario === "refund" ? "MANUAL_REVIEW" : "RETRYING");
     assert.equal((await quote(two.id)).outcome, "conflict");
     if (scenario === "deduction") {
-      const settled = await labels.finalizeLabelClawback({
-        ...key, clawbackGeneration: result.clawbackGeneration, outcome: "FAILED", errorSummary: "timeout",
-      }, b);
-      assert.equal(settled.outcome, "recorded_failure");
-      assert.equal((await quote(two.id)).outcome, "conflict");
+      await lostDeductionReply(result, a, b, parcels, () => quote(two.id));
+      continue;
     }
     assert.equal((await parcels())[1].held, true);
     assert.equal((await owner.query(`SELECT count(*) FROM public."Notification" WHERE link='/dashboard/orders/'||$1`,
@@ -619,4 +660,51 @@ async function provePackageGrants(inventory) {
   await createCiRoleScriptCallbacks().convergeRoles(createPostgresAdapter(owner), findRepositoryRoot(), { migration: null });
   assert.deepEqual(await auditGrants(inventory), []);
   console.log("PG17 package grants, intentional drift and role provisioning replay passed");
+}
+
+async function lostDeductionReply(result, a, b, parcels, secondQuote) {
+  const provider = await import("../../src/lib/labelClawbackProvider.ts");
+  const calls = [];
+  const receipts = new Map();
+  const stripeClient = { transfers: {
+    async createReversal(transfer, params, options) {
+      const key = options.idempotencyKey;
+      calls.push({ transfer, params, key });
+      if (receipts.has(key)) return receipts.get(key);
+      receipts.set(key, { ...params, transfer, id: "trr_recovered", currency: "usd",
+        created: Math.floor(Date.now() / 1000) });
+      throw new Error("Provider processed the deduction but the response was lost");
+    },
+  } };
+  const finalize = input => labels.finalizeLabelClawback(input, b);
+  const first = await provider.settleLabelClawback(result, stripeClient, finalize);
+  assert.equal(first.finalized.outcome, "recorded_failure");
+  assert.equal(receipts.size, 1);
+  assert.equal((await parcels())[1].held, true);
+  assert.equal((await secondQuote()).outcome, "conflict");
+  await owner.query(`UPDATE public."Order" SET "labelClawbackNextAttemptAt"=now()-interval '1 minute'
+    WHERE id=$1`, [result.orderId]);
+  const worker = loadWithStubs("src/lib/labelClawbackRetry.ts", {
+    "@/lib/labelClawbackProvider": provider,
+    "@/lib/orderLabelAuthority": {
+      claimLabelClawbackBatch: limit => labels.claimLabelClawbackBatch(limit, a),
+      finalizeLabelClawback: finalize,
+    },
+    "@sentry/nextjs": { captureException: () => {} },
+  });
+  const run = () => worker.processLabelClawbackRetryBatch({ stripeClient, take: 1 });
+  const recovery = await run();
+  assert.equal(recovery.reversed, 1, JSON.stringify(recovery));
+  assert.equal((await run()).scanned, 0);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(receipts.size, 1);
+  assert.equal(calls[0].params.amount, 725);
+  assert.deepEqual((await owner.query(`SELECT "reversalId" FROM public."OrderPackage"
+    WHERE "orderId"=$1 ORDER BY unit`, [result.orderId])).rows, [{ reversalId: "trr_recovered" }, { reversalId: null }]);
+  assert.equal((await parcels())[1].held, false);
+  assert.deepEqual(await finalize({ ...result, outcome: "SUCCESS", reversalId: "trr_late" }),
+    { outcome: "conflict", reason: "stale_claim" });
+  assert.equal((await secondQuote()).outcome, "changed");
+  console.log("PG17 lost reversal response recovered once for the first label and unlocked the second");
 }
