@@ -1,3 +1,4 @@
+import { SETTLEMENT_CURRENCY } from "./money.ts";
 import type Stripe from "stripe";
 import { comparePostageEvidence } from "./postageReview.ts";
 
@@ -17,7 +18,7 @@ function ref(value: string | { id: string } | null) {
 
 function validTransfer(t: Transfer, mode: boolean) {
   return t.object === "transfer" && /^tr_[a-zA-Z0-9]+$/.test(t.id) && t.livemode === mode
-    && t.currency === "usd" && Number.isSafeInteger(t.amount) && t.amount > 0
+    && t.currency === SETTLEMENT_CURRENCY && Number.isSafeInteger(t.amount) && t.amount > 0
     && Number.isSafeInteger(t.amount_reversed) && t.amount_reversed >= 0 && t.amount_reversed <= t.amount
     && t.reversed === (t.amount_reversed === t.amount)
     && Number.isSafeInteger(t.created) && t.created > 0
@@ -27,7 +28,7 @@ function validTransfer(t: Transfer, mode: boolean) {
 function validReversal(row: Deduction, parent: Transfer) {
   return row.object === "transfer_reversal" && ref(row.transfer) === parent.id
     && typeof row.id === "string" && /^trr_[A-Za-z0-9]{1,251}$/.test(row.id)
-    && row.currency === "usd" && Number.isSafeInteger(row.amount) && row.amount > 0
+    && row.currency === SETTLEMENT_CURRENCY && Number.isSafeInteger(row.amount) && row.amount > 0
     && Number.isSafeInteger(row.created) && row.created >= parent.created
     && /^txn_[A-Za-z0-9]+$/.test(ref(row.balance_transaction) ?? "");
 }
@@ -62,7 +63,7 @@ function inspectTransfers(
   let total = 0;
   for (const label of labels) {
     const d = byId.get(label.reversalId);
-    if (!Number.isSafeInteger(label.cents) || label.cents < 1 || label.cents > 500000 || label.currency !== "usd"
+    if (!Number.isSafeInteger(label.cents) || label.cents < 1 || label.cents > 500000 || label.currency !== SETTLEMENT_CURRENCY
       || !d || !validReversal(d, original) || d.source_refund !== null
       || d.metadata?.orderId !== orderId || d.metadata.reason !== "label_cost_deduction"
       || d.amount !== label.cents) return conflict;

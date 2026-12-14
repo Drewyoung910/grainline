@@ -120,7 +120,7 @@ export async function saveSellerProfileDrafts(
 ) {
   const { drafts, saved, sellerProfileId } = input;
   for (const faqId of drafts.faqIdsToRemove) await removeOwnerSellerFaq(tx, faqId);
-  const kept = saved.faqs.filter((faq) => !drafts.faqIdsToRemove.includes(faq.id));
+  const kept: Faq[] = saved.faqs.filter((faq) => !drafts.faqIdsToRemove.includes(faq.id));
   for (const { question, answer } of drafts.faqsToAdd) {
     // A repeat of a save whose answer never came back.
     if (kept.some((faq) => faq.question === question && faq.answer === answer)) continue;
@@ -128,6 +128,7 @@ export async function saveSellerProfileDrafts(
     if (result.resultStatus === "LIMIT_REACHED") {
       throw new SellerProfileDraftRefusal(`You can add up to ${SELLER_FAQ_LIMIT} FAQs. Remove one to add another.`);
     }
+    kept.push({ question, answer });
   }
 
   const featured = new Set(saved.featuredListingIds);

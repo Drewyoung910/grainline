@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
+import { verifyPaidCartReadiness } from "./paid-cart-readiness.mjs";
 import { verifyRefundReadiness } from "./refund-runtime-readiness.mjs";
 import { packageStage } from "../src/lib/packageStage.mjs";
 
@@ -287,6 +288,7 @@ async function inspectRole({
       throw stopped();
     }
     await verifyRefundReadiness(client, "neondb_owner");
+    await verifyPaidCartReadiness(client, "neondb_owner");
     await verifyPackageReadiness(client, "neondb_owner");
     await client.query("COMMIT");
   } catch {
@@ -303,6 +305,11 @@ export async function verifyPrivateTableRuntimeReadiness({
 } = {}) {
   if (env.VERCEL !== "1" || env.VERCEL_ENV !== "production") {
     return Object.freeze({ enforced: false, environment: env.VERCEL_ENV ?? null });
+  }
+  // These staff tools depend on disposable SQL drafts with no production migration.
+  if (env.ADMIN_MARKETPLACE_COHORT_ENABLED === "true" || env.ADMIN_REFUND_WORKLOAD_ENABLED === "true"
+      || env.ADMIN_REFUND_COMPARISON === "test" || env.POSTAGE_REHEARSAL === "1") {
+    throw new Error("Production cannot enable draft-only staff tools");
   }
   assertVercelRuntimeDatabaseIsolation(env, {
     requireOrderStaffReadDatabase: true,

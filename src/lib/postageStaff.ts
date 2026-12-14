@@ -1,3 +1,4 @@
+import { SETTLEMENT_CURRENCY } from "./money.ts";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 
@@ -6,7 +7,7 @@ const version = z.string().regex(/^[0-9a-f]{64}$/);
 const parcel = z.uuid();
 const entry = z.strictObject({
   parcel, ordinal:z.number().int().positive().nullable(),
-  cents:z.number().int().min(0).max(500000).nullable(), currency:z.literal("usd"),
+  cents:z.number().int().min(0).max(500000).nullable(), currency:z.literal(SETTLEMENT_CURRENCY),
   state:z.enum(["pending","matched","acknowledged","challenged","mismatch"]),
   issues:z.strictObject({
     comparedCents:z.number().int().positive().nullable(),

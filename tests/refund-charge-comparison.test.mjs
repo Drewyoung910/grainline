@@ -68,6 +68,15 @@ function fixture() {
   return Object.assign(check, { client, provider, run: () => compareRefundCharge(client, provider, "admin", "order") });
 }
 
+test("refund review requires explicit settlement currency before contacting Stripe", async () => {
+  for (const currency of [undefined, null, "", "USD", " usd", "cad"]) {
+    const f = fixture();
+    f.evidence.currency = currency;
+    assert.equal(await f.run(), "incomplete");
+    assert.deepEqual(f.calls, ["staff"]);
+  }
+});
+
 function interruptedFixture(f = fixture(), source = "SELLER") {
   const claim = "order_refund_claim_12345678-1234-4321-8123-123456789abc";
   const scope = (source === "SELLER" ? "seller" : "blocked-checkout") + "-refund:" + claim + ":FULL:1000";

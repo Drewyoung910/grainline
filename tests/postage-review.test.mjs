@@ -29,7 +29,7 @@ test("missing and delayed evidence stays attached to the correct equal-price box
 test("reused receipts, duplicate targets, unrelated refunds and amount errors never net against a sibling", () => {
   for (const key of ["labels", "credits", "repayments"]) {
     const [one, two] = full[key];
-    for (const patch of [{ cents: 6101 }, { cents: 0 }, { cents: 6100.1 }, { currency: "eur" },
+    for (const patch of [{ cents: 6101 }, { cents: 0 }, { cents: 6100.1 }, { currency: "eur" }, { currency: undefined }, { currency: "USD" },
       ...(key === "labels" ? [{ packageId: two.packageId }, { reversalId: two.reversalId }] :
         [{ id: two.id }, { status: "unknown" }, { id: "" }]),
       ...(key === "credits" ? [{ id: one.transactionId }] : []),

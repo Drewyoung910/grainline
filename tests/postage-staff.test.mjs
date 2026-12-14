@@ -18,7 +18,7 @@ test("reject inconsistent panel responses and provider data before rendering", a
   assert.deepEqual(await read(panel),panel);
   assert.equal(await read(null),null);
   for (const data of [{...panel, closeVersion:version},{...panel,total:2,entries:[item,item]},
-    ...[{transactionId:"private"},{cents:-1},{currency:"eur"},{version:null},{state:"pending"}]
+    ...[{transactionId:"private"},{cents:-1},{currency:"eur"}, {currency:undefined}, {currency:"USD"},{version:null},{state:"pending"}]
       .map(patch=>({...panel,entries:[{...item,...patch}]}))]) {
     await assert.rejects(read(data));
   }

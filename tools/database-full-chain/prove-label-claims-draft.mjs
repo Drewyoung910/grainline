@@ -22,6 +22,7 @@ import * as body from "../../src/lib/requestBody.ts";
 import * as shipping from "../../src/lib/shippingQuoteState.ts";
 import pg from "pg";
 import { packageSwitches } from "../../src/lib/packageStage.mjs";
+import { verifyPaidCartReadiness } from "../../scripts/paid-cart-readiness.mjs";
 import { verifyRefundReadiness } from "../../scripts/refund-runtime-readiness.mjs";
 import { verifyPackageReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
 import { correctionClient, correctionInventory } from "../../tests/helpers/postage-corrections.mjs";
@@ -1375,7 +1376,20 @@ try {
     }
     console.log("Refund replay restored only purchased stock");
     // Inspect the exact staged ledger before the separate postage experiment.
-    if (held) await provePaidCartRemainder({ owner, direct: target, target: app, root, lab, inspect });
+    if (held) {
+      const clients = [a.db, staff];
+      for (const client of clients) await assert.rejects(verifyPaidCartReadiness(client, "ci"), /writer or RLS differs/);
+      await provePaidCartRemainder({ owner, direct: target, target: app, root, lab, inspect });
+      for (const client of clients) await verifyPaidCartReadiness(client, "ci");
+      const writer = "public.grainline_stripe_checkout_order_create(text,bigint,text,text,timestamp without time zone,jsonb)";
+      await owner.query(`GRANT EXECUTE ON FUNCTION ${writer} TO grainline_staff_read_runtime`);
+      try {
+        await assert.rejects(verifyPaidCartReadiness(staff, "ci"), /writer or RLS differs/);
+      } finally {
+        await owner.query(`REVOKE EXECUTE ON FUNCTION ${writer} FROM grainline_staff_read_runtime`);
+      }
+      console.log("PG17 paid cart build check rejected predecessor and staff grant drift on real logins");
+    }
   });
   await mixedPackages(a, b);
   await interruptPackages(a, b, staffDb);

@@ -1,4 +1,7 @@
-export const DEFAULT_CURRENCY = "usd";
+// Reconciliation requires explicit provider evidence in this currency.
+// A display default must never fill in a missing currency on a receipt.
+export const SETTLEMENT_CURRENCY = "usd";
+export const DEFAULT_CURRENCY = SETTLEMENT_CURRENCY;
 export const INVALID_CURRENCY_AMOUNT = "Invalid amount";
 const DEFAULT_LOCALE = "en-US";
 const ISO_CURRENCY_PATTERN = /^[A-Z]{3}$/;

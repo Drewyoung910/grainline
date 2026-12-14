@@ -168,7 +168,9 @@ export function verifySellerProfilePublicConsumerContracts(root) {
       // Listing-wide cart stock adds one reviewed ownerCartItemWhere call for
       // the aggregate over every option line of the same listing. It is still
       // actor- and cart-bound, and the cart mutation tests execute the check.
-      || reviewedNonTargetFactoryCalls.length !== 73
+      // Quantity changes now lock the buyer's cart item by id and cart
+      // in SQL, removing one ownerCartItemWhere call.
+      || reviewedNonTargetFactoryCalls.length !== 72
       // Commission preparation replaces fifteen reviewed app-side factory
       // calls with fixed CommissionRequest/CommissionInterest authorities.
       // Their visibility, actor, and bound contracts are executed separately.
@@ -191,7 +193,9 @@ export function verifySellerProfilePublicConsumerContracts(root) {
       // AdminAuditLog preparation moves its deletion selector and retry
       // payload construction behind fixed authorities, removing two more
       // app-side residual shapes without adding SellerProfile access.
-      || reviewedNonTargetResiduals.length !== 10) {
+      // Cart increments and single-unit additions now have explicit data
+      // shapes, removing two opaque CartItem arguments.
+      || reviewedNonTargetResiduals.length !== 8) {
     throw new Error(
       `SellerProfile opaque-shape review drifted: target=${targetOpaqueShapes.length}; `
       + `factoryCalls=${reviewedNonTargetFactoryCalls.length}; residuals=${reviewedNonTargetResiduals.length}`,

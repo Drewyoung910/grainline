@@ -141,3 +141,13 @@ test("shop profile: an unavailable addition cannot evict even an eligible replac
   await assert.rejects(f.save(read), f.SellerProfileDraftRefusal);
   assert.deepEqual(f.calls, []);
 });
+
+test("one save adds an identical cleaned FAQ only once and keeps distinct answers", async () => {
+  const f = drafts();
+  const faq = { question: "Finish?", answer: "Oil" };
+  const read = f.readSellerProfileDrafts(f.form({ faq: {
+    remove: [], add: [faq, { ...faq, answer: " Oil " }, { ...faq, answer: "Wax" }],
+  } }));
+  await f.save(read);
+  assert.deepEqual(f.calls, [["add", "Finish?", "Oil"], ["add", "Finish?", "Wax"]]);
+});

@@ -34,7 +34,7 @@ test("two equal reimbursements match independently and still need separate carri
 
 test("charge, environment, reversal and destination must all match original records", () => {
   for (const patch of [{source_transaction:"ch_other"},{destination:"acct_new"},{livemode:true},
-    {amount_reversed:12199},{amount:12000},{balance_transaction:null},{currency:"eur"}]) {
+    {amount_reversed:12199},{amount:12000},{balance_transaction:null},{currency:"eur"}, {currency:undefined}, {currency:"USD"}]) {
     assert.deepEqual(check(expected,{...original,...patch},deductions,payments),{state:"conflict"});
   }
   for (const patch of [{transfer:"tr_other"},{source_refund:"re_buyer"},{amount:6101},{created:0},
@@ -117,7 +117,7 @@ test("Shippo success without independent credit amount cannot prove repayment", 
 test("reject wrong mode, untrusted identifiers and mismatched billing before any reads", async () => {
   const source = readers();
   for (const patch of [{status:"pending"},{status:"reversed"},{id:undefined},{id:refundId},{refundId:"other"},{transactionId:"wrong"},
-    {cents:6099},{currency:"eur"},{live:true}]) {
+    {cents:6099},{currency:"eur"}, {currency:undefined}, {currency:"USD"},{live:true}]) {
     assert.deepEqual(await readPostagePair(box,{...bill,...patch},source),{state:"conflict"});
   }
   for (const patch of [{refundId:"../"},{refundId:transactionId},{repaymentId:transferId},{reversalId:"bad"}]) {
@@ -261,7 +261,7 @@ test("invalid or missing billing data never becomes evidence of a reversal",asyn
   }
   assert.equal(reads,0);
   for (const patch of [{status:"pending"},{status:"unknown"},{id:"other"},{refundId:transactionId},
-    {transactionId:refundId},{live:true},{currency:"eur"},{cents:-1},{cents:null},{cents:500001},{cents:1.2}]) {
+    {transactionId:refundId},{live:true},{currency:"eur"}, {currency:undefined}, {currency:"USD"},{cents:-1},{cents:null},{cents:500001},{cents:1.2}]) {
     assert.equal(await recheckPostageCredit(priorCredit,async()=>({...bill,status:"reversed",...patch}),report),"conflict");
   }
   for (const read of [async()=>null,async()=>{throw new Error("private");}]) {
@@ -340,7 +340,7 @@ test("equally priced packages reject reused, missing and swapped corrective tran
 });
 
 test("stale amounts, duplicate balances and reversals of corrections stay unresolved",()=>{
-  for(const patch of [{amount:249},{amount:251},{amount_reversed:1},{currency:"eur"},{destination:"acct_other"},
+  for(const patch of [{amount:249},{amount:251},{amount_reversed:1},{currency:"eur"}, {currency:undefined}, {currency:"USD"},{destination:"acct_other"},
     {metadata:null},{source_transaction:chargeId},{livemode:true},{created:3},{balance_transaction:"txn_return1"},
     {balance_transaction:"txn_paid0"},{balance_transaction:"txn_fixed1"}]){
     const f=correctionFixture();
@@ -348,7 +348,7 @@ test("stale amounts, duplicate balances and reversals of corrections stay unreso
     assert.deepEqual(f.compare(),{state:"conflict"});
   }
   for(const patch of [{created:2},{transfer:payments[1].id},{amount:249},{source_refund:"re_buyer"},
-    {currency:"eur"},{balance_transaction:"txn_cost0"}]){
+    {currency:"eur"}, {currency:undefined}, {currency:"USD"},{balance_transaction:"txn_cost0"}]){
     const f=correctionFixture();
     Object.assign(f.reversals[0],patch);
     assert.deepEqual(f.compare(),{state:"conflict"});

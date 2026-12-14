@@ -33,6 +33,7 @@ import { cleanSellerProfileRichText, SELLER_PROFILE_TEXT_LIMITS } from "@/lib/se
 import { safeRateLimit, sellerProfileRatelimit } from "@/lib/ratelimit";
 import { revalidateFeaturedMakerCaches } from "@/lib/searchCache";
 import { withDbUserContext } from "@/lib/dbUserContext";
+import { isTransactionRetryError } from "@/lib/transactionRetry";
 import {
   hasSellerProfileDrafts,
   readSellerProfileDrafts,
@@ -43,11 +44,12 @@ import { SELLER_FEATURED_LISTING_LIMIT } from "@/lib/sellerProfileLimits";
 import {
   clearSellerOwnerAvatar,
   sellerOwnerProfileEditorState,
+  readSellerOwnerProfileEditorState,
   updateSellerOwnerProfile,
 } from "@/lib/sellerOwnerPrivateAccess";
 import { listingOwnerSummaryRows } from "@/lib/listingOwnerAccess";
 import { expireOpenCheckoutSessionsForSeller } from "@/lib/checkoutSessionExpiry";
-import { sellerPublicListingCards } from "@/lib/sellerProfilePublicAccess";
+import { sellerListingCardsInContext, sellerPublicListingCards } from "@/lib/sellerProfilePublicAccess";
 import WorkspacePageHeader from "@/components/WorkspacePageHeader";
 
 const inputClass =
@@ -242,22 +244,21 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
     return { ok: false, error: SHOP_TEXT_SLUR_MESSAGE };
   }
 
-  const saved = hasSellerProfileDrafts(drafts)
-    ? await sellerOwnerProfileEditorState(seller.id, seller.userId)
-    : null;
-  if (!saved && hasSellerProfileDrafts(drafts)) {
-    return { ok: false, error: "Your FAQs and featured listings couldn't be loaded. Reload the page and try again." };
-  }
-
-  const eligibleListingIds = saved && drafts.listingsToFeature.length
-    ? (await sellerPublicListingCards(seller.userId, [
-      ...new Set([...(saved.featuredListingIds ?? []), ...drafts.listingsToFeature]),
-    ])).filter((card) => card.sellerProfileId === seller.id).map((card) => card.listingId)
-    : [];
-
+  const hasDrafts = hasSellerProfileDrafts(drafts);
   let duplicateDisplayName = false;
   const save = withDbUserContext(seller.userId, async (tx) => {
-    if (saved) {
+    if (hasDrafts) {
+      // A concurrent Save can change both FAQs and featured picks. Read them
+      // again on every attempt, on the connection that will write them.
+      const saved = await readSellerOwnerProfileEditorState(tx, seller.id);
+      if (!saved) {
+        throw new SellerProfileDraftRefusal("Your FAQs and featured listings couldn't be loaded. Reload the page and try again.");
+      }
+      const eligibleListingIds = drafts.listingsToFeature.length
+        ? (await sellerListingCardsInContext(tx, [
+          ...new Set([...(saved.featuredListingIds ?? []), ...drafts.listingsToFeature]),
+        ])).filter((card) => card.sellerProfileId === seller.id).map((card) => card.listingId)
+        : [];
       await saveSellerProfileDrafts(tx, {
         sellerProfileId: seller.id,
         drafts,
@@ -297,12 +298,19 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
       userId: seller.userId,
       sellerProfileId: seller.id,
     });
-  }, { timeout: 15_000, maxWait: 5_000 });
+  }, {
+    timeout: 15_000, maxWait: 5_000,
+    // Drafts are read-modify-write. Retry only aborted database work.
+    ...(hasDrafts && { isolationLevel: "Serializable", transactionRetry: true }),
+  });
   try {
     await save;
   } catch (error) {
     // One refused draft keeps everything as it was, and says why.
     if (error instanceof SellerProfileDraftRefusal) return { ok: false, error: error.message };
+    if (hasDrafts && error instanceof Error && isTransactionRetryError(error)) {
+      return { ok: false, error: "Another update interrupted this save. Your edits are still here. Please try saving again." };
+    }
     throw error;
   }
 

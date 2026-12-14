@@ -2062,23 +2062,37 @@ export async function sellerActorConversationContextListing(
     readSellerActorConversationContextListing(client, conversationId));
 }
 
-export async function sellerPublicListingCards(
-  viewerUserId: string | null,
-  listingIds: string[],
-) {
+function validateListingCardIds(listingIds: string[]) {
   const normalizedIds = [...new Set(listingIds)];
-  if (normalizedIds.length === 0) return Object.freeze([] as SellerPublicListingCard[]);
   if (
     normalizedIds.length > 100
     || normalizedIds.some((listingId) => !/^[A-Za-z0-9._:-]{1,191}$/u.test(listingId))
   ) {
     throw new RangeError("Seller public listing-card input is outside the supported range");
   }
+  return normalizedIds;
+}
+
+export async function sellerPublicListingCards(
+  viewerUserId: string | null,
+  listingIds: string[],
+) {
+  const normalizedIds = validateListingCardIds(listingIds);
+  if (!normalizedIds.length) return Object.freeze([] as SellerPublicListingCard[]);
   if (viewerUserId) {
     return withDbUserContext(viewerUserId, (client) =>
       readSellerPublicListingCards(client, normalizedIds));
   }
   return readSellerPublicListingCards(prisma, normalizedIds);
+}
+
+export async function sellerListingCardsInContext(
+  tx: DbUserContextTransactionClient,
+  listingIds: string[],
+) {
+  const normalizedIds = validateListingCardIds(listingIds);
+  if (!normalizedIds.length) return Object.freeze([] as SellerPublicListingCard[]);
+  return readSellerPublicListingCards(tx, normalizedIds);
 }
 
 export async function sellerPublicRecentlyViewedListings(

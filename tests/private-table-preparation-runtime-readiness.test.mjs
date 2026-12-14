@@ -202,7 +202,20 @@ test("readiness gate skips non-production builds without connecting", async () =
   assert.equal(constructed, false);
 });
 
+test("draft-only staff controls cannot ship enabled", async () => {
+  for (const [name, value] of Object.entries({
+    ADMIN_MARKETPLACE_COHORT_ENABLED: "true", ADMIN_REFUND_WORKLOAD_ENABLED: "true",
+    ADMIN_REFUND_COMPARISON: "test", POSTAGE_REHEARSAL: "1",
+  })) {
+    await assert.rejects(verifyPrivateTableRuntimeReadiness({
+      env: { ...productionEnv, [name]: value },
+      ClientImpl: class { constructor() { assert.fail("connected before checking drafts"); } },
+    }), /draft-only staff tools/);
+  }
+});
+
 test("production readiness accepts sealed activated runtime bodies read-only", async () => {
+  let repairedCart = true;
   const calls = [];
   class FixtureClient {
     constructor(config) {
@@ -213,6 +226,12 @@ test("production readiness accepts sealed activated runtime bodies read-only", a
     async connect() { calls.push(this.staff ? "staff-connect" : "runtime-connect"); }
     async query(sql, values) {
       calls.push(`${this.staff ? "staff" : "runtime"}:${sql}`);
+      if (sql.includes("grainline_stripe_checkout_order_create")) {
+        assert.deepEqual(values, ["neondb_owner"]);
+        return { rows: [{ digest: repairedCart
+          ? "ec5ec2a2a11c92db22648d1a3fbf8bae5fe04b5c113596a6a49eddbf4cd78742"
+          : "10593d084718b4a5d33c12ce17c5d49bab65602d9ed547747c5a6c47e27add69" }] };
+      }
       if (sql.includes("grainline_refund_inspection_begin")) {
         assert.deepEqual(values, ["neondb_owner", null]);
         return { rows: [{ ready: true }] };
@@ -260,6 +279,12 @@ test("production readiness accepts sealed activated runtime bodies read-only", a
   assert.ok(calls.some((call) => call.includes("staff:BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")));
   assert.equal(calls.filter(call => call.includes("grainline_refund_inspection_begin")).length, 2);
   assert.deepEqual(calls.slice(-2), ["staff:COMMIT", "staff-end"]);
+  assert.equal(calls.filter(call => call.includes("grainline_stripe_checkout_order_create")).length, 2);
+  repairedCart = false;
+  await assert.rejects(verifyPrivateTableRuntimeReadiness({
+    env: productionEnv, ClientImpl: FixtureClient,
+  }), /readiness gate stopped/);
+  assert.deepEqual(calls.slice(-2), ["runtime:ROLLBACK", "runtime-end"]);
 });
 
 test("production readiness fails closed when a reviewed function is absent", async () => {

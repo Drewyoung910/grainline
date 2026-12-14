@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
 import React from "react";
+import { Prisma } from "@prisma/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import sanitizeHtml from "sanitize-html";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
@@ -24,13 +25,45 @@ const limits = loadWithStubs(source("src/lib/sellerProfileLimits.ts"));
 // saver, not extracted copies. Auth, rate admission, owner reads/writes and
 // cache invalidation are explicit non-live ports; this is not database-policy
 // or native form proof.
-async function fixture({ stored = [], publicCards = [] } = {}) {
+async function fixture({ stored = [], publicCards = [], concurrentFaq = null, conflict = null } = {}) {
   const cardReads = [], toggles = [];
   const session = { userId: "clerk-fixture" }, admission = { success: true };
   const writes = [], profileWrites = [], invalidations = [], rates = [], ownerReads = [];
   let atLimit = false;
+  const attempts = [], snapshots = [];
+  const retry = loadWithStubs(source("src/lib/transactionRetry.ts"), { "@prisma/client": { Prisma } });
+  const context = loadWithStubs(source("src/lib/dbUserContext.ts"), {
+    "@/lib/dbUserContextState": loadWithStubs(source("src/lib/dbUserContextState.ts")),
+    "@/lib/transactionRetry": retry,
+    "@/lib/db": { prisma: {
+      async $transaction(work, options) {
+        const tx = {
+          async $queryRaw(parts, userId) {
+            assert.match(parts.join("?"), /set_config\('app.user_id'/);
+            tx.userId = userId;
+            return [{ user_id: userId }];
+          },
+        };
+        attempts.push({ tx, options });
+        const result = await work(tx);
+        if (conflict) throw conflict;
+        if (concurrentFaq && attempts.length === 1) {
+          throw Object.assign(new Error("concurrent write"), { code: "40001" });
+        }
+        return result;
+      },
+    } },
+  });
   const privateAccess = {
     sellerOwnerProfileEditorState: async () => ({ displayName: "Oak", faqs: [], featuredListingIds: stored }),
+    readSellerOwnerProfileEditorState: async (tx, sellerId) => {
+      assert.equal(tx, attempts.at(-1).tx);
+      assert.equal(tx.userId, "actor");
+      assert.equal(sellerId, "seller");
+      snapshots.push(tx);
+      const faqs = concurrentFaq && attempts.length > 1 ? [concurrentFaq] : [];
+      return { displayName: "Oak", faqs, featuredListingIds: stored };
+    },
     toggleSellerOwnerFeaturedListing: async (tx, { sellerProfileId, listingId }) => {
       toggles.push([tx.userId, sellerProfileId, listingId]);
       return { applied: true, featured: !stored.includes(listingId) };
@@ -57,12 +90,14 @@ async function fixture({ stored = [], publicCards = [] } = {}) {
     "@/lib/sellerOwnerPrivateAccess": privateAccess,
     "@/lib/sellerProfileDrafts": drafts,
     "@/lib/sellerProfileLimits": limits,
-    "@/lib/dbUserContext": { withDbUserContext: async (userId, work) => work({ userId }) },
+    "@/lib/dbUserContext": context,
+    "@/lib/transactionRetry": retry,
     "@/lib/uploadPersistenceVerification": { filterVerifiedFirstPartyMediaUrlsForUser: async () => [] },
     "@/lib/sellerProfileText": { SELLER_PROFILE_TEXT_LIMITS: {}, cleanSellerProfileRichText: () => null },
     "@/lib/sellerShopSettingsInput": { parseOptionalMoneyField: () => ({ ok: true, value: null }) },
-    "@/lib/sellerProfilePublicAccess": { sellerPublicListingCards: async (actor, ids) => {
-      cardReads.push([actor, ids]);
+    "@/lib/sellerProfilePublicAccess": { sellerListingCardsInContext: async (tx, ids) => {
+      assert.equal(tx, snapshots.at(-1));
+      cardReads.push([tx.userId, ids]);
       return publicCards;
     } },
     "@/lib/listingOwnerAccess": { listingOwnerSummaryRows: async () => [] },
@@ -78,7 +113,7 @@ async function fixture({ stored = [], publicCards = [] } = {}) {
   assert.ok(form?.props.action, "the FAQs sit inside the Save profile form");
   ownerReads.length = 0;
   return {
-    form, writes, profileWrites, invalidations, rates, ownerReads, session, admission, cardReads, toggles,
+    form, writes, profileWrites, attempts, snapshots, invalidations, rates, ownerReads, session, admission, cardReads, toggles,
     setAtLimit: () => { atLimit = true; },
     async submit(question = "Can you match a finish?", answer = "Yes, please send a sample.") {
       const data = new FormData(); data.set("displayName", "Oak");
@@ -205,4 +240,47 @@ test("Save profile refuses incomplete FAQ drafts without updating the shop", asy
     assert.deepEqual(f.profileWrites, []);
     assert.deepEqual(f.cardReads, []);
   }
+});
+
+test("a concurrent profile save rereads FAQs before replaying only the database work", async () => {
+  const faq = { id: "earlier", question: "Finish?", answer: "Oil" };
+  const f = await fixture({ concurrentFaq: faq });
+  assert.deepEqual(await f.submit(faq.question, faq.answer), { ok: true });
+  assert.equal(f.attempts.length, 2);
+  assert.equal(f.snapshots.length, 2);
+  assert.notEqual(f.snapshots[0], f.snapshots[1]);
+  for (const attempt of f.attempts) assert.equal(attempt.options.isolationLevel, "Serializable");
+  assert.deepEqual(f.writes, [["actor", faq.question, faq.answer]], "only the aborted attempt tried to insert");
+  assert.equal(f.rates.length, 1);
+  assert.equal(f.ownerReads.length, 1);
+  assert.equal(f.invalidations.filter(path => path === "/seller/seller").length, 1);
+});
+
+test("saving profile fields alone needs no draft snapshot or stronger isolation", async () => {
+  const f = await fixture();
+  const data = new FormData();
+  data.set("displayName", "Oak");
+  assert.deepEqual(await f.form.props.action(null, data), { ok: true });
+  assert.equal(f.attempts.length, 1);
+  assert.equal(f.attempts[0].options.isolationLevel, undefined);
+  assert.deepEqual(f.snapshots, []);
+  assert.deepEqual(f.profileWrites, ["actor"]);
+});
+
+test("repeated conflicts preserve profile input without announcing a save", async () => {
+  const f = await fixture({ conflict: Object.assign(new Error("write conflict"), { code: "40001" }) });
+  const result = await f.submit();
+  assert.equal(result.ok, false);
+  assert.match(result.error, /try saving again/);
+  assert.equal(f.form.props.preserveOnError, true);
+  assert.equal(f.snapshots.length, 3);
+  assert.equal(f.rates.length, 1);
+  assert.deepEqual(f.invalidations, []);
+});
+
+test("unknown save failures are not replayed as transaction conflicts", async () => {
+  const f = await fixture({ conflict: new Error("connection lost") });
+  await assert.rejects(f.submit(), /connection lost/);
+  assert.equal(f.attempts.length, 1);
+  assert.deepEqual(f.invalidations, []);
 });

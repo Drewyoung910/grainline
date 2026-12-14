@@ -1008,25 +1008,30 @@ export function sellerOwnerProfileEditorState(
   sellerProfileId: string,
   userId: string,
 ) {
-  return withDbUserContext(userId, async (client) => {
-    const rows = await client.$queryRaw<Array<{
-      sellerProfileId: unknown;
-      state: unknown;
-    }>>`
-      SELECT *
-        FROM public.grainline_seller_owner_profile_editor_state(
-          ${sellerProfileId}::text
-        )
-    `;
-    if (rows.length === 0) return null;
-    const row = rows[0];
-    if (
-      rows.length !== 1
-      || row.sellerProfileId !== sellerProfileId
-      || !isSellerOwnerProfileEditorState(row.state)
-    ) {
-      throw new Error("Seller owner profile-editor authority returned an invalid result");
-    }
-    return row.state;
-  });
+  return withDbUserContext(userId, (tx) => readSellerOwnerProfileEditorState(tx, sellerProfileId));
+}
+
+export async function readSellerOwnerProfileEditorState(
+  client: DbUserContextTransactionClient,
+  sellerProfileId: string,
+) {
+  const rows = await client.$queryRaw<Array<{
+    sellerProfileId: unknown;
+    state: unknown;
+  }>>`
+    SELECT *
+      FROM public.grainline_seller_owner_profile_editor_state(
+        ${sellerProfileId}::text
+      )
+  `;
+  if (rows.length === 0) return null;
+  const row = rows[0];
+  if (
+    rows.length !== 1
+    || row.sellerProfileId !== sellerProfileId
+    || !isSellerOwnerProfileEditorState(row.state)
+  ) {
+    throw new Error("Seller owner profile-editor authority returned an invalid result");
+  }
+  return row.state;
 }

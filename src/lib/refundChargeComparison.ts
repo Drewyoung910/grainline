@@ -1,3 +1,4 @@
+import { SETTLEMENT_CURRENCY } from "./money.ts";
 import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 
@@ -151,7 +152,7 @@ export async function compareRefundCharge(
   const s = await snapshot();
   if (!s || !s.revision || typeof s.charge !== "string"
     || !/^ch_[A-Za-z0-9]{1,252}$/.test(s.charge) || typeof s.intent !== "string"
-    || !/^pi_[A-Za-z0-9]{1,252}$/.test(s.intent) || !positive(s.charged) || s.currency !== "usd"
+    || !/^pi_[A-Za-z0-9]{1,252}$/.test(s.intent) || !positive(s.charged) || s.currency !== SETTLEMENT_CURRENCY
     || (s.transfer !== null && (typeof s.transfer !== "string" || !/^tr_[A-Za-z0-9]{1,252}$/.test(s.transfer)))
     || !Array.isArray(s.history) || !s.history.length || s.history.length > limit) return "incomplete";
   if (s.disputed !== false) return "dispute";

@@ -1,3 +1,5 @@
+import { SETTLEMENT_CURRENCY } from "./money.ts";
+
 // Compare a complete snapshot for one order. Never initiates a transfer,
 // grants approval or releases a refund. The transfer destination must come
 // from the original payment, even when the maker has since changed accounts.
@@ -41,7 +43,7 @@ export function comparePostageEvidence({ transferId, destination, labels, credit
   for (const label of labels) {
     const credit = byTransaction.get(label.transactionId);
     const repayment = byReversal.get(label.reversalId);
-    if (label.currency !== "usd" || !Number.isSafeInteger(label.cents) || label.cents < 1 || label.cents > 500000
+    if (label.currency !== SETTLEMENT_CURRENCY || !Number.isSafeInteger(label.cents) || label.cents < 1 || label.cents > 500000
       || (credit && (credit.id === label.transactionId || !sameAmount(label, credit) || !["pending", "credited", "denied"].includes(credit.status)))
       || (repayment && (!sameAmount(label, repayment) || repayment.transferId !== transferId
         || repayment.destination !== destination || repayment.id === transferId

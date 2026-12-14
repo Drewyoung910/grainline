@@ -1,3 +1,4 @@
+import { SETTLEMENT_CURRENCY } from "./money.ts";
 import type Stripe from "stripe";
 import { checkPostageTransfers, comparePostageCorrections, inspectSingleRepayment } from "./postageTransfers.ts";
 import { shippoJson } from "./shippoHttp.ts";
@@ -36,7 +37,7 @@ function validRepayment({ label, live, transferId, orderId, chargeId, destinatio
     || !/^trr_[A-Za-z0-9]{1,251}$/.test(reversalId)
     || !/^tr_[A-Za-z0-9]{1,252}$/.test(repaymentId) || repaymentId === transferId) return false;
 
-  if (label.currency !== "usd" || !validPackage(orderId,label.packageId,label.cents,live)
+  if (label.currency !== SETTLEMENT_CURRENCY || !validPackage(orderId,label.packageId,label.cents,live)
     || typeof chargeId !== "string" || !/^ch_[A-Za-z0-9]+$/.test(chargeId)
     || typeof destination !== "string" || !/^acct_[A-Za-z0-9]+$/.test(destination)) return false;
 
@@ -119,7 +120,7 @@ export async function recheckPostageCredit(
     const row = await read(creditId);
     if (!row) return "unavailable";
     if (row.id !== creditId || row.transactionId !== transactionId || row.refundId !== refundId
-      || row.live !== live || row.currency !== "usd" || !Number.isSafeInteger(row.cents)
+      || row.live !== live || row.currency !== SETTLEMENT_CURRENCY || !Number.isSafeInteger(row.cents)
       || row.cents < 0 || row.cents > 500000) return "conflict";
     if (row.status === "posted" && row.cents === cents) return "unchanged";
     if (row.status !== "posted" && row.status !== "reversed") return "conflict";
@@ -143,7 +144,7 @@ export async function readPostagePair(box: Box, billing: BillingCredit | null, r
   if (!validRepayment(box) || !validCarrierIds(transactionId,refundId)) return conflict;
 
   if (billing && (billing.status !== "posted" || billing.refundId !== refundId || billing.transactionId !== transactionId
-    || billing.live !== live || billing.currency !== "usd" || billing.cents !== label.cents
+    || billing.live !== live || billing.currency !== SETTLEMENT_CURRENCY || billing.cents !== label.cents
     || !validCreditId(billing.id,transactionId,refundId))) return conflict;
 
   try {

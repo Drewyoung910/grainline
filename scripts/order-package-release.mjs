@@ -1,5 +1,6 @@
 // No provider credentials, dispatch or migration execution. The caller supplies
 // a checked connection and a new temporary directory outside the source tree.
+import { verifyPaidCartReadiness } from "./paid-cart-readiness.mjs";
 import { verifyRefundReadiness } from "./refund-runtime-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -117,17 +118,7 @@ export async function inspectPackageRelease(client, root, destination, requested
     const installed = state === "installed" || refunds;
     if (requested === CART_MIGRATION) {
       assert.ok(refunds, "Apply the refund lifecycle separately first");
-      const [writer] = (await client.query(`
-        SELECT encode(sha256(convert_to(prosrc,'UTF8')), 'hex') AS digest
-          FROM pg_proc WHERE oid = 'public.grainline_stripe_checkout_order_create(text,bigint,text,text,timestamp without time zone,jsonb)'::regprocedure
-           AND prosecdef AND proowner=current_user::regrole AND proconfig=ARRAY['search_path=pg_catalog']
-           AND (SELECT count(*)=2 FROM pg_class
-             WHERE oid IN ('public."Cart"'::regclass,'public."CartItem"'::regclass)
-               AND relrowsecurity AND relforcerowsecurity AND relowner=current_user::regrole)`)).rows;
-      assert.equal(writer?.digest, cart
-        ? "ec5ec2a2a11c92db22648d1a3fbf8bae5fe04b5c113596a6a49eddbf4cd78742"
-        : "10593d084718b4a5d33c12ce17c5d49bab65602d9ed547747c5a6c47e27add69",
-      "Paid cart writer or RLS differs from the recorded release");
+      await verifyPaidCartReadiness(client, identity.actor, cart);
     } else if (requested === REFUND_MIGRATION) {
       assert.ok(!cart, "Refund preparation superseded by cart release");
       assert.ok(installed, "Apply the package preparation separately first");
