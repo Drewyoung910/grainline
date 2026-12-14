@@ -16,6 +16,7 @@ $check$;
 -- No FK to the tracking row. Account cleanup must be free to delete it.
 CREATE TABLE public."PostageEvidence" (
   parcel uuid PRIMARY KEY,
+  "openedVersion" uuid,
   "orderId" text NOT NULL REFERENCES public."Order"(id) ON DELETE RESTRICT,
   "voidedAt" timestamptz NOT NULL,
   cents integer CHECK (cents BETWEEN 0 AND 500000),
@@ -38,6 +39,7 @@ CREATE TABLE public."PostageEvidence" (
     AND currency='usd' AND cents IS NOT NULL AND cents>0)),
   CHECK ("acknowledgedAt" IS NULL OR "matchedAt" IS NOT NULL)
 );
+CREATE UNIQUE INDEX postage_one_active_review ON public."PostageEvidence" ("orderId") WHERE "openedVersion" IS NOT NULL;
 CREATE INDEX ON public."PostageEvidence" ("orderId");
 ALTER TABLE public."PostageEvidence" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."PostageEvidence" FORCE ROW LEVEL SECURITY;
@@ -112,6 +114,7 @@ BEGIN
     IF receipt.refund=f AND receipt.credit=c AND receipt.repayment=r THEN RETURN 'replay'; END IF;
     UPDATE public."PostageEvidence" SET "challengedAt"=clock_timestamp(),challenge='different_pair'
       WHERE parcel=box;
+    UPDATE public."Order" SET "reviewNeeded"=true WHERE id=target AND NOT "reviewNeeded";
     RETURN 'challenged';
   END IF;
   BEGIN
@@ -140,6 +143,7 @@ BEGIN
     THEN RETURN 'conflict'; END IF;
   IF receipt.challenge IS NULL THEN
     UPDATE public."PostageEvidence" SET "challengedAt"=clock_timestamp(),challenge=reason WHERE parcel=box;
+    UPDATE public."Order" SET "reviewNeeded"=true WHERE id=target AND NOT "reviewNeeded";
   END IF;
   RETURN 'challenged';
 END
@@ -181,4 +185,98 @@ END
 $review$;
 REVOKE ALL ON FUNCTION public.grainline_postage_review(text,text,uuid,text) FROM PUBLIC, grainline_app_runtime;
 GRANT EXECUTE ON FUNCTION public.grainline_postage_review(text,text,uuid,text) TO grainline_staff_read_runtime;
+-- Invalidate the active marker on any order update. Only the wrapper below
+-- can establish a fresh marker after the void action has completed.
+CREATE FUNCTION public.grainline_postage_invalidate() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $invalidate$
+BEGIN
+  UPDATE public."PostageEvidence" SET "openedVersion"=NULL
+    WHERE "orderId"=NEW.id AND "openedVersion" IS NOT NULL;
+  RETURN NEW;
+END
+$invalidate$;
+REVOKE ALL ON FUNCTION public.grainline_postage_invalidate() FROM PUBLIC,grainline_app_runtime,grainline_staff_read_runtime;
+CREATE TRIGGER grainline_postage_invalidate AFTER UPDATE ON public."Order"
+  FOR EACH ROW WHEN (OLD."reviewNeeded") EXECUTE FUNCTION public.grainline_postage_invalidate();
+
+-- Only this wrapper can establish that a new hold came from package voiding.
+-- A pre-existing flag, a later order write or a legacy void stays manual.
+CREATE FUNCTION public.grainline_postage_void(actor text,target text,box uuid,note text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $void$
+DECLARE
+  clean boolean;
+  result text;
+BEGIN
+  IF session_user<>'grainline_staff_read_runtime' THEN RAISE insufficient_privilege; END IF;
+  PERFORM FROM public."User" WHERE id=actor AND role IN ('ADMIN','EMPLOYEE')
+    AND NOT banned AND "deletedAt" IS NULL FOR SHARE;
+  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+  PERFORM FROM public."Order" WHERE id=target FOR UPDATE;
+  SELECT NOT o."reviewNeeded" OR EXISTS (
+    SELECT FROM public."PostageEvidence" e WHERE e."orderId"=target AND e."openedVersion" IS NOT NULL
+  ) INTO clean FROM public."Order" o WHERE o.id=target FOR UPDATE;
+  result := public.grainline_order_staff_package_void(actor,target,box,note);
+  IF result='updated' AND clean THEN
+    UPDATE public."PostageEvidence" e SET "openedVersion"=gen_random_uuid()
+      FROM public."Order" o WHERE o.id=target AND o."reviewNeeded" AND e."orderId"=target AND e.parcel=box;
+  END IF;
+  RETURN result;
+END
+$void$;
+REVOKE ALL ON FUNCTION public.grainline_postage_void(text,text,uuid,text) FROM PUBLIC,grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_postage_void(text,text,uuid,text) TO grainline_staff_read_runtime;
+
+-- Separate confirmation after all individual receipts have been acknowledged.
+-- Do not modify any claim, transfer, refund guard or shipping history.
+CREATE FUNCTION public.grainline_postage_close(actor text,target text,seen text DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $close$
+DECLARE
+  stamp uuid;
+  token text;
+  boxes integer;
+BEGIN
+  IF session_user<>'grainline_staff_read_runtime' THEN RAISE insufficient_privilege; END IF;
+  PERFORM FROM public."User" WHERE id=actor AND role='ADMIN' AND NOT banned AND "deletedAt" IS NULL FOR SHARE;
+  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+  IF current_setting('transaction_isolation')<>'read committed' THEN RETURN '{"state":"held"}'; END IF;
+  PERFORM FROM public."Order" WHERE id=target AND "reviewNeeded" FOR UPDATE;
+  IF NOT FOUND THEN RETURN '{"state":"unchanged"}'; END IF;
+  SELECT "openedVersion" INTO stamp FROM public."PostageEvidence"
+    WHERE "orderId"=target AND "openedVersion" IS NOT NULL;
+  IF stamp IS NULL OR NOT EXISTS (
+    SELECT FROM public."Order" o WHERE o.id=target
+      AND o."labelClawbackGeneration">0 AND o."labelClawbackStatus"='REVERSED'
+      AND o."stripeTransferId" IS NOT NULL AND o."stripeChargeId" IS NOT NULL
+      AND o."refundClaimId" IS NULL AND o."caseResolutionClaimId" IS NULL
+      AND o."blockedCheckoutRefundRequiredAt" IS NULL AND o."sellerRefundId" IS NULL
+      AND coalesce(o."sellerRefundAmountCents",0)=0 AND o."sellerRefundLockedAt" IS NULL
+      AND NOT o."paymentRefundBlocked" AND NOT o."paymentOpenDisputeBlocked"
+      AND NOT EXISTS (SELECT FROM public."Case" WHERE "orderId"=target)
+      AND NOT EXISTS (SELECT FROM public."OrderDisputeRecovery" WHERE "orderId"=target)
+      AND NOT EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=target)
+      AND NOT EXISTS (SELECT FROM public."RefundObservation" WHERE "orderId"=target)
+      AND NOT EXISTS (SELECT FROM public."OrderPaymentEvent" WHERE "orderId"=target AND "eventType" IN ('REFUND','DISPUTE'))
+      AND NOT EXISTS (
+        SELECT FROM public."OrderPackage" p LEFT JOIN public."PostageEvidence" e ON e.parcel=p.id AND e."orderId"=target
+        WHERE p."orderId"=target AND p."voidedAt" IS NOT NULL AND (e.parcel IS NULL
+          OR e.purchase IS DISTINCT FROM sha256(convert_to(p."transactionId",'UTF8'))
+          OR e.deduction IS DISTINCT FROM sha256(convert_to(p."reversalId",'UTF8'))
+          OR e.cents IS DISTINCT FROM p.cents))
+  ) THEN RETURN '{"state":"held"}'; END IF;
+  SELECT count(*),encode(sha256(convert_to(jsonb_build_array(actor,target,stamp,
+    jsonb_agg(jsonb_build_array(parcel,refund,credit,repayment) ORDER BY parcel))::text,'UTF8')),'hex')
+    INTO boxes,token FROM public."PostageEvidence" WHERE "orderId"=target
+    HAVING bool_and("acknowledgedAt" IS NOT NULL AND challenge IS NULL);
+  IF NOT FOUND THEN RETURN '{"state":"held"}'; END IF;
+  IF seen IS NULL THEN RETURN jsonb_build_object('state','ready','version',token,'boxes',boxes); END IF;
+  IF seen<>token THEN RETURN '{"state":"stale"}'; END IF;
+  UPDATE public."Order" SET "reviewNeeded"=false WHERE id=target;
+  INSERT INTO public."AdminAuditLog" (id,"adminId",action,"targetType","targetId",metadata,undone,"createdAt")
+    VALUES ('postage-close:'||token,actor,'CLOSE_POSTAGE_REVIEW','ORDER',target,
+      jsonb_build_object('version',token,'boxes',boxes),false,clock_timestamp() AT TIME ZONE 'UTC');
+  RETURN '{"state":"closed"}';
+END
+$close$;
+REVOKE ALL ON FUNCTION public.grainline_postage_close(text,text,text) FROM PUBLIC,grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_postage_close(text,text,text) TO grainline_staff_read_runtime;
 COMMIT;

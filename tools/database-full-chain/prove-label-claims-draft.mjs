@@ -180,6 +180,8 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   }
   assert.equal((await review(1,second.version)).state,"recorded");
   assert.equal((await audits()).length,2);
+  assert.deepEqual((await staff.query("SELECT public.grainline_postage_close('checker',$1) AS state",
+    [order])).rows[0].state,{state:"held"});
   assert.equal(await challenge("repayment_changed",repayments[0].id), "challenged");
   assert.equal(await challenge("credit_changed",credits[0].id), "challenged");
   assert.equal(await record(0), "challenged");
@@ -236,7 +238,7 @@ function deletionService(prisma, effects, failures) {
   return load("@/lib/accountDeletion");
 }
 
-async function provePackageDeletion(prisma) {
+async function provePackageDeletion(prisma, staff, appDb) {
   const url = new URL(target);
   url.username = "grainline_account_deletion_runtime";
   url.password = randomUUID();
@@ -261,15 +263,19 @@ async function provePackageDeletion(prisma) {
       "listingType","stockQuantity","isPrivate","createdAt","updatedAt")
       VALUES ('oldpiece','oldshop','Test','Fixture',5000,'usd','ACTIVE','IN_STOCK',1,false,now(),now())`);
   await seedOrder("retiredparcel",true,user,"oldshop","oldpiece");
-  await owner.query(`UPDATE public."Order" SET "reviewNeeded"=true,
+  await owner.query(`UPDATE public."Order" SET "labelStatus"='PURCHASED',
+    "labelClawbackStatus"='REVERSED',"labelClawbackGeneration"=2,
     "createdAt"=now()-interval '210 days',"paidAt"=now()-interval '210 days',
     "fulfillmentStatus"='DELIVERED',"deliveredAt"=now()-interval '200 days',
     "trackingNumber"='OLDTRACK',"trackingCarrier"='UPS' WHERE id='retiredparcel';
     UPDATE public."OrderPackage" SET "claimId"='pastclaim'||unit,"transactionId"=repeat('c',31)||unit,
     "rateId"='pastrate'||unit, cents=725,carrier='UPS',tracking='OLDTRACK'||unit,
-    "reversalId"='trr_past'||unit,"completedAt"=now()-interval '205 days',
-    "voidedAt"=CASE WHEN unit=1 THEN now()-interval '204 days' END
+    "reversalId"='trr_past'||unit,"completedAt"=now()-interval '205 days'
     WHERE "orderId"='retiredparcel'`);
+  const [first] = (await owner.query(`SELECT id FROM public."OrderPackage"
+    WHERE "orderId"='retiredparcel' AND unit=1`)).rows;
+  assert.equal((await staff.query(`SELECT public.grainline_postage_void(
+    'agent','retiredparcel',$1,'Carrier confirmed cancellation') AS outcome`,[first.id])).rows[0].outcome,"updated");
   const lookup = async () => (await owner.query(`SELECT * FROM public.grainline_postage_resolve(
     repeat('c',31)||'1','trr_past1')`)).rows;
   const before = await lookup();
@@ -279,9 +285,69 @@ async function provePackageDeletion(prisma) {
   assert.deepEqual((await deletion.getAccountDeletionBlockers(maker)).map(b=>[b.code,b.count]),[["seller_orders",1]]);
   await assert.rejects(deletion.anonymizeUserAccount(user), /obligations changed after lock: buyer_orders:1/);
   assert.equal((await owner.query(`SELECT FROM public."OrderPackage" WHERE "orderId"='retiredparcel'`)).rowCount,2);
-  // A separate, previously resolved historical order state. No application
-  // authority to clear this hold is being tested or granted here.
-  await owner.query(`UPDATE public."Order" SET "reviewNeeded"=false WHERE id='retiredparcel'`);
+  const close = async (seen = null, actor = "checker", client = staff) =>
+    (await client.query("SELECT public.grainline_postage_close($1,'retiredparcel',$2) AS result",
+      [actor,seen])).rows[0].result;
+  await assert.rejects(close(null,"checker",appDb),{code:"42501"});
+  await assert.rejects(close(null,"agent"),{code:"42501"});
+  assert.deepEqual(await close(),{state:"held"});
+  const parcel = before[0].packageId;
+  const review = async seen => (await staff.query(
+    "SELECT public.grainline_postage_review('checker','retiredparcel',$1,$2) AS result",[parcel,seen])).rows[0].result;
+  const record = await owner.query(`SELECT public.grainline_postage_record_pair(
+    'retiredparcel',$1,repeat('c',31)||'1','trr_past1','tr_retiredparcel',725,'usd',
+    'billPast','tr_repaidPast','pastRefund') AS result`,[parcel]);
+  assert.equal(record.rows[0].result,"recorded");
+  assert.deepEqual(await close(),{state:"held"});
+  assert.equal((await review((await review(null)).version)).state,"recorded");
+  const ready = await close();
+  assert.equal(ready.state,"ready");
+  assert.equal(ready.boxes,1);
+  assert.deepEqual(await close(ready.version,"otherchecker"),{state:"stale"});
+  await owner.query(`ALTER TABLE public."AdminAuditLog" ADD CONSTRAINT lab_close_failure
+    CHECK (action<>'CLOSE_POSTAGE_REVIEW') NOT VALID`);
+  try {
+    await assert.rejects(close(ready.version),{code:"23514"});
+    assert.deepEqual(await close(),ready);
+  } finally {
+    await owner.query('ALTER TABLE public."AdminAuditLog" DROP CONSTRAINT lab_close_failure');
+  }
+  await staff.query("BEGIN");
+  try {
+    await staff.query("SELECT public.grainline_order_staff_append_note('checker','retiredparcel','Additional review required')");
+    assert.deepEqual(await close(ready.version),{state:"held"});
+  } finally {
+    await staff.query("ROLLBACK");
+  }
+  await staff.query("BEGIN");
+  try {
+    const sibling = (await owner.query(`SELECT id FROM public."OrderPackage"
+      WHERE "orderId"='retiredparcel' AND unit=2`)).rows[0];
+    assert.equal((await staff.query(`SELECT public.grainline_postage_void(
+      'checker','retiredparcel',$1,'Second cancellation confirmed') AS outcome`,[sibling.id])).rows[0].outcome,"updated");
+    assert.deepEqual(await close(ready.version),{state:"held"});
+    assert.deepEqual(await close(),{state:"held"});
+    assert.equal((await staff.query(`SELECT public.grainline_postage_review(
+      'checker','retiredparcel',$1) AS result`,[sibling.id])).rows[0].result.state,"pending");
+  } finally {
+    await staff.query("ROLLBACK");
+  }
+  assert.deepEqual(await close(ready.version),{state:"closed"});
+  assert.deepEqual(await close(ready.version),{state:"unchanged"});
+  assert.equal((await owner.query(`SELECT FROM public."AdminAuditLog"
+    WHERE "targetId"='retiredparcel' AND action='CLOSE_POSTAGE_REVIEW'`)).rowCount,1);
+  assert.equal((await appDb.query(`SELECT public.grainline_seller_refund_preflight(
+    'retiringmaker','retiredparcel') AS decision`)).rows[0].decision,"LABEL_BLOCKED");
+  // Simulate a later adverse report in a branch of this fixture.
+  await owner.query("BEGIN");
+  try {
+    assert.equal((await owner.query(`SELECT public.grainline_postage_challenge(
+      'retiredparcel',$1,'credit_changed','billPast') AS outcome`,[parcel])).rows[0].outcome,"challenged");
+    assert.equal((await owner.query(`SELECT "reviewNeeded" FROM public."Order"
+      WHERE id='retiredparcel'`)).rows[0].reviewNeeded,true);
+  } finally {
+    await owner.query("ROLLBACK");
+  }
   assert.deepEqual(await deletion.getAccountDeletionBlockers(maker),[]);
   assert.deepEqual(await deletion.anonymizeUserAccount(maker),{ok:true,alreadyDeleted:false});
   assert.deepEqual((await owner.query(`SELECT "buyerName","shipToLine1","trackingNumber","shippoRateObjectId",
@@ -1135,7 +1201,7 @@ async function packages(a, b, afterPause, installRefunds) {
       assert.equal(comparePostageEvidence(snapshot).state, "matched");
       assert.deepEqual(await postageReview(), { reason: "postage", dismissible: false });
       await provePostageRecords(a.db, staffDb, staffUrl, orderId, snapshot);
-      await provePackageDeletion(prisma);
+      await provePackageDeletion(prisma, staffDb, a.db);
       const staffOrder = await staffRead();
       assert.equal(staffOrder.reviewVersion, null);
       assert.match(staffOrder.reviewReason, /carrier credit/);
