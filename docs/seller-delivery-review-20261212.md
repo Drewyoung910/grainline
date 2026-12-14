@@ -8,7 +8,7 @@ The earlier delivery candidate `cd8f2029d` expected the compatible app to descen
 
 The old gate rejected a replay with #838 as the application and #839 as the later commit. Git graph comparisons were real, while GitHub workflow status and API responses were simulated. The corrected minimum is #838's merge `650add4896defb703f8f65be22d25198b7f97bb3`. Repeating the check accepted that pair and rejected the #837 merge, the package-only commit and the original divergent branch. This proves the ancestry check only. The later commit in that test has no delivery migration. No deployment was verified.
 
-Use this branch's delivery patch once. Do not stack the old delivery draft, the earlier #811 migration or the original intermediate commits on top. The combined review preserves main's unrelated terms-redirect and buyer-case test assertions. The delivery migration matches `cd8f2029d` byte for byte. Its SHA-256 is `1184f7b3578b8301ba06d0a6dfe55f17aa125acae3ee2e31b5faea2f6fa4284a`.
+Use this branch's delivery patch once. Do not stack the old delivery draft, the earlier #811 migration or the original intermediate commits on top. The combined review preserves main's unrelated terms-redirect and buyer-case test assertions. The December 14 revision aligns calculated package limits with checkout. Its SHA-256 is `8b92b90d25a399c3bfdc02e4cb3ff0b34f274a9b6bf1cb9eb7e1874360086469`. The earlier staged and build evidence below applies to `2a1fe9a50`. Repeat those gates before release. Do not replace an applied migration if a predecessor has been deployed.
 
 ## Database and product impact
 
@@ -30,3 +30,9 @@ Use this branch's delivery patch once. Do not stack the old delivery draft, the 
 2. Verify a deployed, compatible main app with authenticated seller completion, the reviewed shipping changes and no dependency on the new functions. Verify the actual Vercel source revision against the reviewed commit independently. The public marker can fall back to a build variable. Check aliases, deployment ID and predecessor traffic drain.
 3. Reconcile this patch against current main, rerun exact hosted CI and obtain independent review. The workflow requires successful push checks and a prior compatible application. Require separate explicit authorization for each merge, deployment and production database operation.
 4. Only after the protected database postflight, grant audit and unchanged held set are verified can a new consumer be promoted. Retain the compatible pre-delivery app for rollback. Stop on an ambiguous ledger. Preserve applied migration bytes and use a reviewed forward correction for schema changes.
+
+## December 14 package limits
+
+Checkout rejects calculated shipping for one unit weighing over 500,000 grams or measuring over 1,000 cm on any axis. The earlier draft treated every positive finite size as eligible. The revised owner check covers listing overrides and shop defaults, including the no-active-listing path. Pickup and a valid flat price remain sufficient. No table, grant, role or policy changes relative to the previous draft.
+
+The 471-migration PostgreSQL 17 suite passed, including the owner read and onboarding completion. The separate staff report passed on the same migration set with owner comparison enabled. Nineteen focused tests passed. The local proof uses synthetic records only. The previous staged rehearsal, hosted CI, protected release checks and provider acceptance remain separate gates. Recheck the migration ledger before applying this candidate.

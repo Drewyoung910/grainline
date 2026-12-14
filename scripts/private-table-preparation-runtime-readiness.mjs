@@ -117,7 +117,7 @@ export const PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS = Object.freeze([
   Object.freeze({
     identity: "grainline_seller_owner_delivery_state(text)",
     executeRole: "runtime",
-    sourceSha256: "0c3bf1c5f4f7dd51a4046cf86da5a0e08ba53a4627a9f2547ec723c88d0ef7ff",
+    sourceSha256: "23820760643092f9150dd0d6c7847458859fd1af5c162ba140a0756ceada0be5",
   }),
   Object.freeze({
     identity: "grainline_seller_owner_onboarding_complete(text,text)",

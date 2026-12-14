@@ -139,10 +139,10 @@ AS $grainline_seller_owner_delivery_state$
       OR COALESCE(p."shipFromCountry", 'US') !~ '[^[:space:]]' THEN false
     -- An explicit zero on a listing overrides even a complete shop default.
     WHEN inventory.active > 0 THEN inventory.all_packaged
-    ELSE COALESCE(p."defaultPkgWeightGrams", 0) > 0
-      AND COALESCE(p."defaultPkgLengthCm", 0) > 0 AND p."defaultPkgLengthCm" < 'Infinity'::float8
-      AND COALESCE(p."defaultPkgWidthCm", 0) > 0 AND p."defaultPkgWidthCm" < 'Infinity'::float8
-      AND COALESCE(p."defaultPkgHeightCm", 0) > 0 AND p."defaultPkgHeightCm" < 'Infinity'::float8
+    ELSE COALESCE(p."defaultPkgWeightGrams", 0) BETWEEN 1 AND 500000
+      AND COALESCE(p."defaultPkgLengthCm", 0) > 0 AND p."defaultPkgLengthCm" <= 1000
+      AND COALESCE(p."defaultPkgWidthCm", 0) > 0 AND p."defaultPkgWidthCm" <= 1000
+      AND COALESCE(p."defaultPkgHeightCm", 0) > 0 AND p."defaultPkgHeightCm" <= 1000
     END,
     inventory.total > 0,
     inventory.public_stock > 0
@@ -155,10 +155,10 @@ AS $grainline_seller_owner_delivery_state$
       pg_catalog.count(*) FILTER (WHERE l.status = 'ACTIVE' AND NOT l."isPrivate"
         AND (l."listingType" = 'MADE_TO_ORDER' OR l."stockQuantity" > 0)) AS public_stock,
       pg_catalog.bool_and(
-        COALESCE(l."packagedWeightGrams", p."defaultPkgWeightGrams", 0) > 0
-        AND dims.len > 0 AND dims.len < 'Infinity'::float8
-        AND dims.wid > 0 AND dims.wid < 'Infinity'::float8
-        AND dims.hgt > 0 AND dims.hgt < 'Infinity'::float8
+        COALESCE(l."packagedWeightGrams", p."defaultPkgWeightGrams", 0) BETWEEN 1 AND 500000
+        AND dims.len > 0 AND dims.len <= 1000
+        AND dims.wid > 0 AND dims.wid <= 1000
+        AND dims.hgt > 0 AND dims.hgt <= 1000
       ) FILTER (WHERE l.status = 'ACTIVE') AS all_packaged
     FROM public."Listing" l
     CROSS JOIN LATERAL (VALUES (
