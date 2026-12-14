@@ -712,7 +712,7 @@ test("a confirmed resumed payment clears the earlier failure, while an absent se
   }
 });
 
-function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoice, unitCount } = {}) {
+function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoice, unitCount, onReviewCart } = {}) {
   const original = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
   t.after(() => Object.assign(globalThis, original));
   let timerId = 0;
@@ -759,7 +759,7 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
   const render = (postalCode, selectedRate = null, disabled = false) => {
     cursor = 0;
     effects = [];
-    const tree = Selector({ disabled, previousChoice, unitCount, sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
+    const tree = Selector({ disabled, onReviewCart, previousChoice, unitCount, sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
       quoteBodyExtra: mode === "single"
         ? { mode, listingId: "fixture", quantity: unitCount ?? 1, selectedVariantOptionIds: ["oak"] }
         : { reviewedCart: [{ id: "line", quantity: unitCount ?? 1, priceVersion: 9 }] } });
@@ -767,6 +767,25 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
     return tree;
   };
   return { render, requests, selections, timers, delays };
+}
+
+for (const status of [409, 429, 503]) {
+  test(`shipping error ${status} only sends the buyer back for an outdated cart`, async t => {
+    let reviews = 0;
+    const f = shippingFixture(t, Response.json({ error: "Quote unavailable" }, { status }), {
+      onReviewCart: () => reviews++,
+    });
+    f.render("78701");
+    await flush();
+    const tree = f.render("78701");
+    const button = tree.props.children[1].props.children.find(child => child.type === "button");
+    assert.equal(button.props.children, status === 409 ? "Review updated cart" : "Retry");
+    button.props.onClick();
+    f.render("78701");
+    await flush();
+    assert.equal(reviews, status === 409 ? 1 : 0);
+    assert.equal(f.requests.length, status === 409 ? 1 : 2);
+  });
 }
 
 function pickupQuote(token) {

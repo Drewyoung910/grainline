@@ -47,6 +47,7 @@ function rateTitle(rate: SelectedShippingRate): string {
 type Props = {
   sellerId: string;
   sellerDisplayName: string;
+  onReviewCart?: () => void;
   previousChoice?: ShippingChoiceSummary;
   unitCount?: number;
   address: ShippingAddress;
@@ -78,6 +79,7 @@ export default function ShippingRateSelector({
   sellerId,
   sellerDisplayName,
   previousChoice,
+  onReviewCart,
   unitCount = 1,
   address,
   onSelect,
@@ -87,7 +89,7 @@ export default function ShippingRateSelector({
 }: Props) {
   const [rates, setRates] = useState<SelectedShippingRate[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<"review" | "retry" | null>(null);
   const [errorMessage, setErrorMessage] = useState("Unable to get shipping rates. Check the address or try again before continuing.");
   const [warningMessage, setWarningMessage] = useState("");
   const [requestRevision, setRequestRevision] = useState(0);
@@ -143,7 +145,7 @@ export default function ShippingRateSelector({
     };
     async function fetchRates() {
       setLoading(true);
-      setError(false);
+      setError(null);
       setErrorMessage("Unable to get shipping rates. Check the address or try again before continuing.");
       setWarningMessage("");
       setRates([]);
@@ -172,7 +174,7 @@ export default function ShippingRateSelector({
           if (ignoreReply()) return;
           setErrorMessage(message);
           onSelect(null);
-          setError(true);
+          setError(res.status === 409 && onReviewCart ? "review" : "retry");
           return;
         }
         const data = await res.json();
@@ -181,7 +183,7 @@ export default function ShippingRateSelector({
         if (!Array.isArray(quoteRates) || quoteRates.length === 0 || !consistentQuote(quoteRates)) {
           if (typeof data.error === "string") setErrorMessage(data.error);
           onSelect(null);
-          setError(true);
+          setError("retry");
           return;
         }
         if (typeof data.warning === "string") setWarningMessage(data.warning);
@@ -221,7 +223,7 @@ export default function ShippingRateSelector({
         if (ignoreReply()) return;
         setErrorMessage("We couldn’t refresh shipping options. Please try again.");
         onSelect(null);
-        setError(true);
+        setError("retry");
       } finally {
         if (!ignoreReply()) setLoading(false);
       }
@@ -261,14 +263,14 @@ export default function ShippingRateSelector({
             type="button"
             ref={retryButton}
             disabled={disabled}
-            onClick={() => {
+            onClick={error === "review" ? onReviewCart : () => {
               retryRequested.current = true;
               setLoading(true);
               setRequestRevision((revision) => revision + 1);
             }}
             className="btn btn-secondary btn-sm shrink-0"
           >
-            Retry
+            {error === "review" ? "Review updated cart" : "Retry"}
           </button>
         </div>
       </div>

@@ -2231,6 +2231,59 @@ test("ordinary checkout keeps the reviewed makers when another tab adds a shop b
   assert.deepEqual(f.opened.map(body => body.checkoutSellerIds), [["m0", "m1"], ["m0", "m1"]]);
 });
 
+test("quote conflict reloads quantities once and preserves the buyer address for a new quote", async t => {
+  let reads = 0;
+  const f = cartScreen(t, [line], null, {
+    query: "",
+    read: () => response({ items: [{ ...line, quantity: ++reads }], checkoutAvailability: { newCheckoutEnabled: true } }),
+  });
+  f.view();
+  await flush();
+  f.view().find(continueButton).props.onClick();
+  f.view().find(n => n.type === "cart-address").props.onConfirm(openCart.shippingAddress);
+  const first = f.view().find(n => n.type === "cart-rates").props;
+  assert.equal(first.unitCount, 1);
+  first.onSelect({ objectId: "old-rate", amountCents: 100, currency: "usd" });
+  f.view().find(n => n.type === "cart-rates").props.onReviewCart();
+  assert.ok(!f.view().some(continueButton));
+  await flush();
+  f.view().find(continueButton).props.onClick();
+  const address = f.view().find(n => n.type === "cart-address").props;
+  assert.deepEqual(address.initialAddress, openCart.shippingAddress);
+  address.onConfirm(address.initialAddress);
+  const next = f.view().find(n => n.type === "cart-rates").props;
+  assert.equal(next.quoteBodyExtra.reviewedCart[0].quantity, 2);
+  assert.equal(next.selectedRate, null);
+  assert.equal(reads, 2);
+});
+
+test("history back to review waits for fresh cart data and fails closed until retry", async t => {
+  let reads = 0;
+  const edits = {
+    query: "",
+    read: () => ++reads === 2 ? response({ error: "Cart unavailable" }, 503)
+      : response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+  };
+  const f = cartScreen(t, [line], null, edits);
+  f.view();
+  await flush();
+  f.view().find(continueButton).props.onClick();
+  edits.query = "step=address";
+  f.view().find(n => n.type === "cart-address").props.onConfirm(openCart.shippingAddress);
+  edits.query = "step=shipping";
+  f.view();
+  edits.query = "";
+  f.view();
+  assert.ok(!f.view().some(continueButton));
+  await flush();
+  const failed = f.view();
+  assert.equal(failed.find(continueButton)?.props.disabled, true);
+  failed.find(n => n.props.children === "Retry loading cart").props.onClick();
+  await flush();
+  assert.equal(f.view().find(continueButton).props.disabled, false);
+  assert.equal(reads, 3);
+});
+
 function heldCartScreen(t, lookup, rollback, banner = openCart) {
   return cartScreen(t, [line], lookup, {
     query: "", banner, rollback,

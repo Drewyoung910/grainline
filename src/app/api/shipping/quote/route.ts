@@ -224,7 +224,7 @@ function pickupOnlyResponse({
   });
 }
 
-function quoteBlockedResponse(error: string, status = HTTP_STATUS.BAD_REQUEST) {
+function quoteBlockedResponse(error: string, status: number = HTTP_STATUS.BAD_REQUEST) {
   return privateJson({ rates: [], error }, { status });
 }
 
@@ -334,7 +334,7 @@ export async function POST(req: Request) {
             const line = reviewed.get(item.id);
             return !line || line.quantity !== item.quantity || line.priceVersion !== item.priceVersion;
           })) {
-          return quoteBlockedResponse("Your cart changed. Review your cart before choosing shipping.");
+          return quoteBlockedResponse("Your cart changed. Review your cart before choosing shipping.", HTTP_STATUS.CONFLICT);
         }
       }
       if (!cart || cart.items.length === 0) {
@@ -413,14 +413,14 @@ export async function POST(req: Request) {
         // Do not sign a stale subtotal or apply a free-shipping threshold to it.
         const choice = resolveListingVariantSelection(listing.variantGroups, item.selectedVariantOptionIds ?? []);
         if (!choice.ok || choice.variantKey !== item.variantKey) {
-          return quoteBlockedResponse("An option changed. Review your cart before choosing shipping.");
+          return quoteBlockedResponse("An option changed. Review your cart before choosing shipping.", HTTP_STATUS.CONFLICT);
         }
         const unitPrice = listing.priceCents + choice.variantAdjustCents;
         if (validateVariantUnitPriceCents(unitPrice) || cartPriceReviewState({
           oldPriceCents: item.priceCents, newPriceCents: unitPrice,
           oldPriceVersion: item.priceVersion, newPriceVersion: listing.priceVersion,
         })) {
-          return quoteBlockedResponse("A price changed. Review your cart before choosing shipping.");
+          return quoteBlockedResponse("A price changed. Review your cart before choosing shipping.", HTTP_STATUS.CONFLICT);
         }
       }
 

@@ -1112,6 +1112,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     // A history round trip must not make the old token payable while
     // the new shipping choices are still loading.
     if (step === "shipping") setSelectedRates({});
+    if (stepFromUrl === "review") refreshCartReview();
     setStep(stepFromUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlStep]);
@@ -1279,6 +1280,15 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     // Never retry a saved guest-cart mutation on a notification.
     void latestLoad.current("readOnly");
   }, [remoteChange, canRefreshReview]);
+
+  function refreshCartReview() {
+    // History and in-page navigation both invalidate the old review. Hide
+    // stale controls while re-reading, without replaying a guest merge.
+    setHasLoadedCart(false);
+    setRemoteChange(false);
+    setError(null);
+    void latestLoad.current("readOnly");
+  }
 
   function invalidateCheckout() {
     clearCartSessionStorage();
@@ -2354,9 +2364,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       clearCartSessionStorage();
     }
     if (target === "review") {
-      // The cart may have changed in another tab or while fetching a quote.
-      // Refresh stock, choices and price confirmations before the next edit.
-      void load();
+      refreshCartReview();
       setStep("review");
       router.push("/cart", { scroll: false });
     } else {
@@ -2657,6 +2665,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   sellerDisplayName={g.sellerName}
                   address={shippingAddress}
                   selectedRate={selectedRates[g.sellerId] ?? null}
+                  onReviewCart={() => revisitStep("review")}
                   previousChoice={previousChoices[g.sellerId]}
                   quoteBodyExtra={{
                     reviewedCart: g.items.map(({ id, quantity, priceVersion }) => ({ id, quantity, priceVersion })),

@@ -248,7 +248,7 @@ test("unavailable choices and stale prices cannot produce a signed shipping opti
     line("oak", 1, { priceCents: 5100 }),
   ]) {
     const result = await quote([item]);
-    assert.ok([400, 409].includes(result.status), String(result.status));
+    assert.equal(result.status, 409);
     assert.deepEqual(result.calls, []);
     assert.deepEqual(result.rates, []);
   }
@@ -269,7 +269,7 @@ test("shipping rejects same-price replacements and shifted quantities before quo
     [[{ ...original[0], priceVersion: 2 }], [original[0]]],
   ]) {
     const result = await quote(current, { reviewedCart: reviewedCart(seen) });
-    assert.equal(result.status, 400);
+    assert.equal(result.status, 409);
     assert.deepEqual(result.calls, []);
     assert.match(result.error, /cart changed/i);
   }
