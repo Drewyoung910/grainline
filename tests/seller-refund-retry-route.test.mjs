@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import vm from "node:vm";
 import ts from "typescript";
 import * as sqlErrors from "../src/lib/prismaRawSqlError.ts";
@@ -28,12 +29,21 @@ const refund = { primaryRefundId: "re_1", refundIds: ["re_1"] };
 
 // The real route, with the database and Stripe replaced. Which state the order
 // is in comes from these answers, as it would from the fixed SQL functions.
-function fixture({ decisions, claimResult = { ...claim, action: decisions[0] === "PROCESSING" ? "replay" : "claimed" }, provider = async () => refund, finalizeErrors = [] }) {
+function fixture({ decisions, claimResult = { ...claim, action: decisions[0] === "PROCESSING" ? "replay" : "claimed" }, provider = async () => refund, finalizeErrors = [], cacheFailures }) {
   const path = "src/app/api/orders/[id]/refund/route.ts";
   const state = { claims: 0, providerCalls: 0, finalized: 0, ambiguous: [] };
   const queue = [...decisions];
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
+    "@/lib/searchCache": loadWithStubs("src/lib/searchCache.ts", {
+      "next/cache": { revalidateTag(tag, mode) {
+        cacheFailures.push([tag, mode]);
+        throw new Error("sensitive fixture");
+      } },
+      "@/lib/serverErrorLogger": { logServerError(e, ctx) {
+        cacheFailures.push([ctx.tags.tag, e.message]);
+      } },
+    }),
     zod: require("zod"),
     "@/lib/prismaRawSqlError": sqlErrors,
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
@@ -73,7 +83,7 @@ function fixture({ decisions, claimResult = { ...claim, action: decisions[0] ===
       finalizeSellerOrderRefund: async () => {
         state.finalized += 1;
         if (finalizeErrors.length) throw finalizeErrors.shift();
-        return { restoredActiveListingCount: 0 };
+        return { restoredActiveListingCount: cacheFailures ? 1 : 0 };
       },
     },
     "@/lib/marketplaceRefunds": { StripeRefundTerminalStatusError: TerminalStatus },
@@ -193,5 +203,20 @@ test("a durable record only reports completion for a confirmed refund, without p
       ok: true, orderId: "order", refundAmountCents: 5000, currency: "usd", refundFinal: status === "succeeded",
     });
     assert.equal(subject.state.finalized, 1);
+  }
+});
+
+test("cache failures after a durable seller refund cannot retry or hide it", async () => {
+  for (const transient of [false, true]) {
+    const cacheFailures = [];
+    const subject = fixture({ decisions: ["READY"], cacheFailures,
+      finalizeErrors: transient ? [new Error("disconnect")] : [] });
+    const result = await subject.post();
+    assert.equal(result.status, 200);
+    assert.equal((await result.json()).ok, true);
+    assert.equal(subject.state.providerCalls, 1);
+    assert.equal(subject.state.finalized, transient ? 2 : 1);
+    assert.deepEqual(cacheFailures, ["popular-listing-tags", "home-featured-maker"].flatMap(tag =>
+      [[tag, "max"], [tag, "Inventory cache refresh failed"]]));
   }
 });

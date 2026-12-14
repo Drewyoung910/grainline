@@ -98,3 +98,21 @@ test("a later provider exception takes precedence over recorded status and hides
   assert.doesNotMatch(html, /Refund issued|Refund processing|<button/);
   assert.equal(p.requests.length, 0);
 });
+
+for (const refundState of ["NONE", "PROCESSING"]) {
+  test("a staff hold prevents another submission before refresh from " + refundState, async t => {
+    const p = panel(t, { refundState });
+    const submit = p.button(refundState === "NONE" ? "Confirm full refund" : "Try the refund again");
+    submit();
+    p.requests[0].resolve(Response.json({ error: "Do not retry or ship" }, { status: 409 }));
+    await new Promise(resolve => setImmediate(resolve));
+    const html = p.render();
+    assert.match(html, /Do not retry or ship/);
+    assert.match(html, /Check refund status/);
+    assert.doesNotMatch(html, /Try the refund again|retry the existing|Refund in full|Confirm full refund/);
+    submit();
+    assert.equal(p.requests.length, 1);
+    assert.match(p.render({ refundState: "AMBIGUOUS" }), /Refund needs review/);
+    assert.match(p.render({ refundState: "RECORDED" }), /Refund issued/);
+  });
+}

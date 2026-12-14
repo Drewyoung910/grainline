@@ -17,7 +17,7 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ releaseConflict = false, packageId, fulfillment = false, blocked = [], preflight = "ready", storedRateUsable = false, rates, transaction, evidence } = {}) {
+function fixture({ settlement, reportFailure, releaseConflict = false, packageId, fulfillment = false, blocked = [], preflight = "ready", storedRateUsable = false, rates, transaction, evidence } = {}) {
   const spent = [];
   const state = { quotes: 0, claims: 0, preflights: 0 };
   const purchaseLimiter = { name: "purchase" };
@@ -25,6 +25,14 @@ function fixture({ releaseConflict = false, packageId, fulfillment = false, bloc
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     zod: require("zod"),
+    "@/lib/labelClawbackProvider": { settleLabelClawback: async () => {
+      state.deductions = (state.deductions ?? 0) + 1;
+      return settlement();
+    } },
+    "@/lib/serverErrorLogger": { logServerError: (error, context) => {
+      state.report = [error.message, context.source];
+      if (reportFailure) throw new Error("reporting offline");
+    } },
     "@/lib/shipping-token": { PACKAGE_FULFILLMENT: fulfillment },
     "@/lib/db": { prisma: { $transaction: async run => {
       const before = state.claims;
@@ -63,8 +71,8 @@ function fixture({ releaseConflict = false, packageId, fulfillment = false, bloc
       rateLimitResponse: (_reset, message) => Response.json({ error: message }, { status: 429 }),
     },
     "@/lib/orderLabelAuthority": {
-      sellerLabelPreflight: async () => (state.preflights += 1, preflight === "conflict"
-        ? { outcome: "conflict", reason: "active_case" }
+      sellerLabelPreflight: async () => (state.preflights += 1, preflight !== "ready"
+        ? { outcome: "conflict", reason: preflight === "conflict" ? "active_case" : preflight }
         : {
         outcome: "ready", currency: "usd", storedRateUsable, packageId,
         packageSource: "CHECKOUT_SNAPSHOT",
@@ -92,7 +100,8 @@ function fixture({ releaseConflict = false, packageId, fulfillment = false, bloc
       finalizeSellerLabelProviderResult: async (result) => {
         (state.recorded ??= []).push(result);
         if (result.outcome === "REJECTED") return { outcome: releaseConflict ? "conflict" : "released" };
-        return { outcome: "recorded", orderId: "order", carrier: result.carrier };
+        return { outcome: "recorded", orderId: "order", carrier: result.carrier,
+          ...(settlement ? { stripeTransferId: "tr_fixture", clawbackStatus: "RETRYING" } : {}) };
       },
     },
     "@/lib/shippo": {
@@ -346,4 +355,39 @@ test("a provider rejection alone does not confirm the database released the purc
   const body = await (await subject.post(selected)).json();
   assert.equal(body.checkLabelStatus, true);
   assert.equal(body.rejected, undefined);
+});
+
+test("payment recovery never reopens a committed label or repeats the provider purchase", async () => {
+  for (const packageId of [undefined, firstBox]) {
+    for (const outcome of ["finalized", "recorded_failure", "conflict", "lost"]) {
+      const subject = fixture({
+        transaction: success, packageId, fulfillment: !!packageId, reportFailure: outcome === "lost",
+        settlement: () => {
+          if (outcome === "lost") throw new Error("private provider response");
+          return { finalized: { outcome }, providerFailed: outcome === "recorded_failure" };
+        },
+      });
+      const response = await subject.post({ ...selected, packageId });
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.equal(data.ok, true);
+      assert.equal(data.order.labelStatus, "PURCHASED");
+      assert.deepEqual(subject.state.calls, ["/transactions/"]);
+      assert.deepEqual(subject.state.recorded.map(r => r.outcome), ["SUCCESS"]);
+      assert.equal(subject.state.deductions, 1);
+      assert.deepEqual(subject.state.report, outcome === "finalized" ? undefined :
+        ["Postage deduction needs follow-up", "label_cost_clawback"]);
+    }
+  }
+});
+
+test("a purchased or changed label tells a stale tab to check status before buying", async () => {
+  for (const preflight of ["label_purchased", "stale_claim"]) {
+    const subject = fixture({ preflight });
+    const response = await subject.post(selected);
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).checkLabelStatus, true);
+    assert.equal(subject.state.claims, 0);
+    assert.equal(subject.state.calls, undefined);
+  }
 });

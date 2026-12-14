@@ -38,10 +38,7 @@ import {
   finalizeBlockedCheckoutOrderRefund,
   finalizeSellerOrderRefund,
 } from "@/lib/orderRefundFinalization";
-import {
-  revalidateFeaturedMakerCaches,
-  revalidateListingSearchCaches,
-} from "@/lib/searchCache";
+import { refreshCommittedInventoryCaches } from "@/lib/searchCache";
 
 export type RefundReconciliationActionState = {
   ok: boolean;
@@ -354,8 +351,7 @@ export async function reconcileAmbiguousOrderRefund(
     );
     phase = "complete";
     if (finalized.restoredActiveListingCount > 0) {
-      revalidateListingSearchCaches();
-      revalidateFeaturedMakerCaches();
+      refreshCommittedInventoryCaches();
     }
     revalidatePath(`/admin/orders/${orderId}`);
     revalidatePath("/admin/flagged");

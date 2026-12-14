@@ -103,8 +103,9 @@ function conflictResponse(reason: OrderLabelConflictReason) {
     case "unpaid":
     case "refunded":
     case "state_changed":
-    case "label_purchased":
       return privateJson({ error: "Order state changed. Refresh and try again." }, { status: HTTP_STATUS.CONFLICT });
+    case "label_purchased":
+      return privateJson({ checkLabelStatus: true, alreadyPurchased: true, error: "A label has already been purchased. Refresh the order to download it." }, { status: HTTP_STATUS.CONFLICT });
     case "open_dispute":
       return privateJson({ error: "Resolve the open payment dispute before purchasing a label." }, { status: HTTP_STATUS.CONFLICT });
     case "active_case":
@@ -121,7 +122,7 @@ function conflictResponse(reason: OrderLabelConflictReason) {
     case "rate_expired":
       return privateJson({ error: "Shipping rate expired. Request a current quote." }, { status: HTTP_STATUS.CONFLICT });
     case "stale_claim":
-      return privateJson({ error: "The label purchase changed. Refresh and try again." }, { status: HTTP_STATUS.CONFLICT });
+      return privateJson({ checkLabelStatus: true, error: "The label purchase changed. Refresh the order to check it." }, { status: HTTP_STATUS.CONFLICT });
     case "label_unavailable":
       return privateJson({ error: "The label is unavailable." }, { status: HTTP_STATUS.NOT_FOUND });
   }
@@ -360,6 +361,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return privateJson({ rejected: true, error: `Shippo label purchase failed: ${detail}` }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
 
+    let recorded;
     try {
       const rate = await currentShippoRate(claim, transaction.rate, true);
       if (!rate) throw new TypeError("Shippo transaction did not verify the fixed rate");
@@ -375,7 +377,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         || normalizedCurrency !== claim.currency) {
         throw new TypeError("Shippo label result did not match the fixed claim");
       }
-      const recorded = await finalizeSellerLabelProviderResult({
+      recorded = await finalizeSellerLabelProviderResult({
         actorUserId: actor.id, orderId, claimId: claim.claimId,
         claimGeneration: claim.claimGeneration, outcome: "SUCCESS",
         transactionId, labelUrl, rateObjectId: claim.rateObjectId,
@@ -386,27 +388,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (recorded.outcome !== "recorded") {
         throw new TypeError("Recorded Order label changed state unexpectedly");
       }
-
-      if (recorded.clawbackStatus === "RETRYING" && recorded.stripeTransferId) {
-        const { finalized, providerFailed, providerError } = await settleLabelClawback(
-          { ...recorded, stripeTransferId: recorded.stripeTransferId }, stripe, finalizeLabelClawback,
-        );
-        if (providerFailed) {
-          Sentry.captureException(providerError, {
-            tags: { source: "label_cost_clawback" }, extra: { orderId, claimId: recorded.claimId },
-          });
-        }
-        if (finalized.outcome !== "finalized" && finalized.outcome !== "recorded_failure") {
-          throw new Error("Label reversal acknowledgement changed claim state");
-        }
-      }
-
-      return privateJson({ ok: true, order: {
-        id: recorded.orderId, labelStatus: "PURCHASED",
-        labelCarrier: recorded.carrier, labelTrackingNumber: recorded.trackingNumber,
-        labelPurchasedAt: recorded.labelPurchasedAt,
-        fulfillmentStatus: recorded.fulfillmentStatus,
-      } });
     } catch (error) {
       await finalizeSellerLabelProviderResult({
         actorUserId: actor.id, orderId, claimId: claim.claimId,
@@ -420,6 +401,36 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       });
       return privateJson({ checkLabelStatus: true, error: "Shippo returned a label that could not be verified. Support must reconcile it." }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
+
+    // The purchase is durable. A lost Stripe acknowledgement belongs to
+    // the existing deduction worker, never to the Shippo purchase claim.
+    if (recorded.clawbackStatus === "RETRYING" && recorded.stripeTransferId) {
+      let followUp = false;
+      try {
+        const { finalized, providerFailed } = await settleLabelClawback(
+          { ...recorded, stripeTransferId: recorded.stripeTransferId }, stripe, finalizeLabelClawback,
+        );
+        followUp = providerFailed || finalized.outcome !== "finalized";
+      } catch {
+        followUp = true;
+      }
+      if (followUp) {
+        try {
+          logServerError(new Error("Postage deduction needs follow-up"), {
+            source: "label_cost_clawback", extra: { orderId, claimId: recorded.claimId },
+          });
+        } catch {
+          // The durable claim remains recoverable even if reporting is down.
+        }
+      }
+    }
+
+    return privateJson({ ok: true, order: {
+      id: recorded.orderId, labelStatus: "PURCHASED",
+      labelCarrier: recorded.carrier, labelTrackingNumber: recorded.trackingNumber,
+      labelPurchasedAt: recorded.labelPurchasedAt,
+      fulfillmentStatus: recorded.fulfillmentStatus,
+    } });
   } catch (error) {
     if (error instanceof LabelPriceChanged) {
       return privateJson({ error: "The label price changed. Get fresh rates and choose again." }, { status: HTTP_STATUS.CONFLICT });

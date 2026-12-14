@@ -35,10 +35,10 @@ async function repair({ retrieved = session, expiry = expired, result = "deferre
       },
     } } } },
     "@/lib/checkoutSessionLock": { releaseCheckoutLock: (...args) => releases.push(args) },
-    "@/lib/searchCache": {
-      revalidateListingSearchCaches: () => cache.push("listing"),
-      revalidateFeaturedMakerCaches: () => cache.push("maker"),
-    },
+    "@/lib/searchCache": loadWithStubs("src/lib/searchCache.ts", {
+      "next/cache": { revalidateTag(tag) { cache.push(tag); fault(); } },
+      "@/lib/serverErrorLogger": { logServerError: fault },
+    }),
     "@sentry/nextjs": {
       captureMessage: (msg, ctx) => alerts.push([msg, ctx]),
       captureException: () => {},
@@ -106,7 +106,7 @@ test("expiry replies must confirm the same expired unpaid session for both repai
     assert.deepEqual(ok.actions, ["expire:" + session.id, "SESSION_EXPIRED_RESTORE"]);
     assert.equal(ok.summary.expired, 1);
     assert.deepEqual(ok.releases, [["lock", session.id]]);
-    assert.deepEqual(ok.cache, ["listing", "maker"]);
+    assert.deepEqual(ok.cache, ["popular-listing-tags", "home-featured-maker"]);
   }
 });
 

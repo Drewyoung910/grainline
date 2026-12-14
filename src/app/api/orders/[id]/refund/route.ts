@@ -10,7 +10,7 @@ import {
   refundRatelimit,
   safeRateLimit,
 } from "@/lib/ratelimit";
-import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
+import { refreshCommittedInventoryCaches } from "@/lib/searchCache";
 import {
   sellerRefundPreflightConflictResponse,
 } from "@/lib/refundRouteState";
@@ -243,10 +243,6 @@ export async function POST(
         claim: refundClaim,
         evidence: providerEvidence,
       });
-      if (refundRecordResult.restoredActiveListingCount > 0) {
-        revalidateListingSearchCaches();
-        revalidateFeaturedMakerCaches();
-      }
     } catch (err) {
       if (refundId) {
         // A receipt conflict is permanent for this order snapshot.
@@ -265,10 +261,6 @@ export async function POST(
             claim: refundClaim,
             evidence: refundProviderEvidence,
           });
-          if (refundRecordResult.restoredActiveListingCount > 0) {
-            revalidateListingSearchCaches();
-            revalidateFeaturedMakerCaches();
-          }
         } catch (dbError) {
           if (getPrismaRawSqlState(dbError) === "G1301") return await holdReceipt();
           Sentry.captureException(dbError, {
@@ -329,6 +321,7 @@ export async function POST(
     if (!refundId || !refundRecordResult) {
       throw new Error("Seller refund completed without durable refund authority");
     }
+    if (refundRecordResult.restoredActiveListingCount > 0) refreshCommittedInventoryCaches();
     return privateJson({
       ok: true,
       orderId,

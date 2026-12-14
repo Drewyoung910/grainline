@@ -348,3 +348,15 @@ describe("email outbox worker", () => {
     assert.equal(calls[0][2], "provider_unavailable");
   });
 });
+
+it("persists retryable mail failure even if the reporting hook throws", async () => {
+  const { calls, dependencies } = harness({
+    sendLegacy: async () => { throw new Error("send failed"); },
+    classifyFailure: () => "provider_retryable",
+    sanitizeFailure: () => "provider unavailable",
+    onFailure: () => { throw new Error("telemetry offline"); },
+  });
+  assert.equal(await processClaimedEmailOutboxJob(claim(), dependencies), "failed");
+  assert.deepEqual(callNames(calls), ["reserveGlobal", "begin", "fail"]);
+  assert.deepEqual(calls.at(-1).slice(2), ["provider_retryable", "provider unavailable"]);
+});

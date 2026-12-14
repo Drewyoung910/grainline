@@ -137,14 +137,14 @@ describe("public cache invalidation guardrails", () => {
     const stockRestore = source("src/lib/checkoutStockRestore.ts");
     const stockRoute = source("src/app/api/listings/[id]/stock/route.ts");
 
-    assert.match(webhook, /revalidateFeaturedMakerCaches,[\s\S]*revalidateListingSearchCaches,/);
+    assert.match(webhook, /refreshCommittedInventoryCaches/);
     assert.match(paidCheckoutAuthority, /UPDATE public\."Listing" AS listing[\s\S]*SET status = 'SOLD_OUT'/);
     assert.match(paidCheckoutAuthority, /source_listing_visibility_changed := source_listing_visibility_changed OR FOUND/);
-    assert.match(webhook, /createdOrder\.listingVisibilityChanged[\s\S]*revalidateListingSearchCaches\(\)[\s\S]*revalidateFeaturedMakerCaches\(\)/);
+    assert.match(webhook, /createdOrder\.listingVisibilityChanged[\s\S]*refreshCommittedInventoryCaches\(\)/);
 
     assert.match(refund, /refundRecordResult = await finalizeSellerOrderRefund\(\{/);
     assert.doesNotMatch(refund, /(?:prisma|tx)\.listing\.(?:update|updateMany)/);
-    assert.match(refund, /refundRecordResult\.restoredActiveListingCount > 0[\s\S]*revalidateListingSearchCaches\(\)[\s\S]*revalidateFeaturedMakerCaches\(\)/);
+    assert.match(refund, /refundRecordResult\.restoredActiveListingCount > 0[\s\S]*refreshCommittedInventoryCaches\(\)/);
 
     assert.match(
       caseResolve,
@@ -152,20 +152,20 @@ describe("public cache invalidation guardrails", () => {
     );
     assert.match(
       caseResolve,
-      /finalized\.stockStatusRestoredCount > 0[\s\S]*revalidateListingSearchCaches\(\)[\s\S]*revalidateFeaturedMakerCaches\(\)/,
+      /finalized\.stockStatusRestoredCount > 0[\s\S]*refreshCommittedInventoryCaches\(\)/,
     );
     assert.doesNotMatch(caseResolve, /(?:prisma|tx)\.listing\.updateMany/);
 
-    assert.match(stockRestore, /import \{ revalidateFeaturedMakerCaches, revalidateListingSearchCaches \}/);
+    assert.match(stockRestore, /import \{ refreshCommittedInventoryCaches \}/);
     assert.match(
       stockRestore,
-      /finalizeCheckoutStockReservationRepair\([\s\S]*result\.stockVisibilityChanged > 0[\s\S]*revalidateListingSearchCaches\(\)[\s\S]*revalidateFeaturedMakerCaches\(\)/,
+      /finalizeCheckoutStockReservationRepair\([\s\S]*result\.stockVisibilityChanged > 0[\s\S]*refreshCommittedInventoryCaches\(\)/,
     );
     assert.match(
       stockRestore,
       /restoreCheckoutStockReservationFromWebhook\([\s\S]*handleFixedReservationTransition\(reservationRestore,/,
     );
-    assert.match(stockRestore, /transition\.stockVisibilityChanged > 0[\s\S]*revalidateListingSearchCaches\(\)[\s\S]*revalidateFeaturedMakerCaches\(\)/);
+    assert.match(stockRestore, /transition\.stockVisibilityChanged > 0[\s\S]*refreshCommittedInventoryCaches\(\)/);
 
     assert.match(stockRoute, /import \{ revalidateFeaturedMakerCaches, revalidateListingSearchCaches \}/);
     assert.match(stockRoute, /updated\.previousStatus !== updated\.status[\s\S]*revalidateListingSearchCaches\(\)[\s\S]*revalidateFeaturedMakerCaches\(\)/);

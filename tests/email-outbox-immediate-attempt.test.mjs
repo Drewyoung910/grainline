@@ -9,12 +9,12 @@ const require = createRequire(import.meta.url);
 const path = "src/lib/emailOutbox.ts";
 
 // The real outbox module with its ports stubbed.
-function fixture({ claim = async () => ({ preferenceKey: null, recipientEmail: "a@example.com", createdAt: new Date(1) }), unsubscribeUrl = "https://example.test/u" } = {}) {
+function fixture({ report, claim = async () => ({ preferenceKey: null, recipientEmail: "a@example.com", createdAt: new Date(1) }), unsubscribeUrl = "https://example.test/u" } = {}) {
   const state = { sentry: [], messages: [], workerDeps: null, enqueued: null };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     "@sentry/nextjs": {
-      captureException: (error, context) => state.sentry.push({ error, context }),
+      captureException: report ?? ((error, context) => state.sentry.push({ error, context })),
       captureMessage: (message, context) => state.messages.push({ message, context }),
     },
     "@/lib/emailOutboxAccess": {
@@ -97,4 +97,14 @@ test("a missing unsubscribe secret raises an alarm, not a silent wait", async ()
   await subject.exports.processEmailOutboxJobById("job");
   assert.equal(subject.state.messages.length, 1);
   assert.equal(subject.state.messages[0].context.level, "error");
+});
+
+test("an outbox and reporting outage together cannot reject a committed action", async () => {
+  let reports = 0;
+  const subject = fixture({
+    claim: async () => { throw new Error("database offline"); },
+    report: () => { reports++; throw new Error("telemetry offline"); },
+  });
+  assert.equal(await subject.exports.processEmailOutboxJobById("job"), "failed");
+  assert.equal(reports, 1);
 });

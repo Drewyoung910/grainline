@@ -34,9 +34,8 @@ export default function SellerRefundPanel({
   const router = useRouter();
   const [confirming, setConfirming] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const inFlight = React.useRef(false);
-  const [feedback, setFeedback] = React.useState<"recorded" | "pending" | "unknown" | null>(null);
+  const submitted = React.useRef(false);
+  const [feedback, setFeedback] = React.useState<"recorded" | "pending" | "unknown" | { error: string } | null>(null);
   const refundProcessing = refundState === "PROCESSING" || refundState === "AMBIGUOUS";
   const refundAmbiguous = refundState === "AMBIGUOUS";
 
@@ -76,6 +75,8 @@ export default function SellerRefundPanel({
     );
   }
 
+  if (refundState === "PROCESSING" && feedback) return statusNotice();
+
   if (refundProcessing) {
     return (
       <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -85,7 +86,7 @@ export default function SellerRefundPanel({
             ? "Stripe refund status is unclear. Staff must reconcile this order before another refund is attempted."
             : "The refund is awaiting confirmation. If the request was interrupted, you can retry the existing attempt."}
         </div>
-        {!refundAmbiguous && (feedback ? statusNotice() : (
+        {!refundAmbiguous && (
           <div className="mt-3 space-y-2">
             <button
               type="button"
@@ -96,9 +97,8 @@ export default function SellerRefundPanel({
             >
               {loading ? "Checking…" : "Try the refund again"}
             </button>
-            {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
           </div>
-        ))}
+        )}
       </div>
     );
   }
@@ -121,11 +121,11 @@ export default function SellerRefundPanel({
   function statusNotice() {
     return (
       <div role="status" className="card-section space-y-3 p-4 text-sm">
-        <p>{feedback === "unknown"
+        {feedback && typeof feedback === "object" ? <p role="alert">{feedback.error}</p> : <p>{feedback === "unknown"
           ? "We couldn’t confirm the result. Check the order before trying again."
           : feedback === "pending"
             ? "Refund submitted. We’re waiting for confirmation."
-            : "Refund recorded. Updating this order…"}</p>
+            : "Refund recorded. Updating this order…"}</p>}
         <p>Wait for confirmation before shipping or handing over the order.</p>
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>
           Check refund status
@@ -135,10 +135,9 @@ export default function SellerRefundPanel({
   }
 
   async function submitFullRefund() {
-    if (inFlight.current || feedback) return;
-    inFlight.current = true;
+    if (submitted.current || feedback) return;
+    submitted.current = true;
     setLoading(true);
-    setError(null);
     try {
       const res = await fetch(`/api/orders/${orderId}/refund`, {
         method: "POST",
@@ -156,14 +155,15 @@ export default function SellerRefundPanel({
           && typeof data.refundFinal === "boolean") {
         setFeedback(data.refundFinal ? "recorded" : "pending");
       } else if (!res.ok && res.status < 500 && typeof data?.error === "string" && data.error) {
-        setError(data.error);
+        // A conflict can mean staff now own the refund. A delayed or failed
+        // refresh must not leave a second submission beside that warning.
+        setFeedback({ error: data.error });
       } else {
         setFeedback("unknown");
       }
     } catch {
       setFeedback("unknown");
     } finally {
-      inFlight.current = false;
       setConfirming(false);
       setLoading(false);
       router.refresh();
@@ -186,18 +186,9 @@ export default function SellerRefundPanel({
         fulfillment, and inventory stay consistent.
       </p>
 
-      {error && (
-        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-          {error}
-        </div>
-      )}
-
       {!confirming ? (
         <button
-          onClick={() => {
-            setConfirming(true);
-            setError(null);
-          }}
+          onClick={() => setConfirming(true)}
           className="btn btn-secondary btn-sm justify-center"
         >
           Refund in full ({fmtMoney(orderTotalCents, currency)})

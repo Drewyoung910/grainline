@@ -307,11 +307,15 @@ export async function processEmailOutboxJobById(id: string) {
     if (!claim) return "unclaimed" as const;
     return await processEmailOutboxClaim(claim);
   } catch (error) {
-    Sentry.captureException(error, {
-      level: "warning",
-      tags: { source: "email_outbox", status: "immediate_attempt_failed" },
-      extra: { emailOutboxId: id },
-    });
+    try {
+      Sentry.captureException(error, {
+        level: "warning",
+        tags: { source: "email_outbox", status: "immediate_attempt_failed" },
+        extra: { emailOutboxId: id },
+      });
+    } catch {
+      // A failed report cannot change the result of the committed transaction.
+    }
     return "failed" as const;
   }
 }

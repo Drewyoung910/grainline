@@ -48,10 +48,7 @@ import { createOrderFromPaidCheckout } from "@/lib/orderPaidCheckoutAuthority";
 import { readCheckoutPostpaymentProjection } from "@/lib/orderCheckoutPostpaymentAuthority";
 import { firstSaleCongratsDedupKey } from "@/lib/orderCheckoutPostpaymentState";
 import { readExistingCheckoutOrder } from "@/lib/orderCheckoutExistingAuthority";
-import {
-  revalidateFeaturedMakerCaches,
-  revalidateListingSearchCaches,
-} from "@/lib/searchCache";
+import { refreshCommittedInventoryCaches } from "@/lib/searchCache";
 import {
   checkoutItemsSubtotalCents,
   isLikelyThinStripeEventObject,
@@ -806,11 +803,6 @@ export async function POST(req: Request) {
               claim: refundClaim,
               evidence: refundProviderEvidence,
             });
-            if (refundRecordResult.restoredActiveListingCount > 0) {
-              revalidateListingSearchCaches();
-              revalidateFeaturedMakerCaches();
-            }
-
           } catch (refundError) {
             if (refundId) {
               if (getPrismaRawSqlState(refundError) === "G1301") return await holdReceipt(refundError);
@@ -834,10 +826,6 @@ export async function POST(req: Request) {
                   claim: refundClaim,
                   evidence: refundProviderEvidence,
                 });
-                if (refundRecordResult.restoredActiveListingCount > 0) {
-                  revalidateListingSearchCaches();
-                  revalidateFeaturedMakerCaches();
-                }
               } catch (dbError) {
                 if (getPrismaRawSqlState(dbError) === "G1301") return await holdReceipt(dbError);
                 Sentry.captureException(dbError, {
@@ -876,6 +864,7 @@ export async function POST(req: Request) {
               "Blocked checkout refund completed without durable refund authority.",
             );
           }
+          if (refundRecordResult.restoredActiveListingCount > 0) refreshCommittedInventoryCaches();
         } catch (refundError) {
           if (refundId || retryBlockedCheckoutRefund) {
             throw refundError;
@@ -1033,8 +1022,7 @@ export async function POST(req: Request) {
 
       await releaseCheckoutLock(checkoutLockKey, sessionId);
       if (createdOrder.listingVisibilityChanged) {
-        revalidateListingSearchCaches();
-        revalidateFeaturedMakerCaches();
+        refreshCommittedInventoryCaches();
       }
       if (createdOrder.invalidReason) {
         await refundBlockedCheckout({

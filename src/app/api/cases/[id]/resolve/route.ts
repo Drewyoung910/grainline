@@ -31,10 +31,7 @@ import { logServerError } from "@/lib/serverErrorLogger";
 import { HTTP_STATUS } from "@/lib/httpStatus";
 import { requireStaffAdminPinForApi } from "@/lib/adminPinApi";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
-import {
-  revalidateFeaturedMakerCaches,
-  revalidateListingSearchCaches,
-} from "@/lib/searchCache";
+import { refreshCommittedInventoryCaches } from "@/lib/searchCache";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -432,8 +429,7 @@ export async function POST(
     }
 
     if (finalized.stockStatusRestoredCount > 0) {
-      revalidateListingSearchCaches();
-      revalidateFeaturedMakerCaches();
+      refreshCommittedInventoryCaches();
     }
 
     return privateJson({

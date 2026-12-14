@@ -12,11 +12,19 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
   const packageId = "311bdd68-3e39-4474-8d23-485d4387db6b";
   const quote = { requiresRateSelection: true, rates: [{ objectId: "rate", amountCents: 900, label: "Ground" }] };
   const requests = [];
-  let respond;
+  let respond, initial = quote, reloads = 0;
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    location: { reload() { reloads++; } },
+  } });
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else delete globalThis.window;
+  });
   t.mock.method(globalThis, "fetch", async (_url, options) => {
     const body = JSON.parse(options.body);
     requests.push(body);
-    return body.rateObjectId ? respond() : Response.json(quote, { status: 202 });
+    return body.rateObjectId ? respond() : Response.json(initial, { status: 202 });
   });
   const states = [];
   let index;
@@ -35,6 +43,10 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
   }
   for (const [reply, held] of [
     [() => { throw new Error("connection lost"); }, true],
+    [() => Response.json({}), true],
+    [() => Response.json({ ok: true, order: { id: "other", labelStatus: "PURCHASED" } }), true],
+    [() => Response.json(quote, { status: 202 }), true],
+    [() => Response.json({ checkLabelStatus: true, alreadyPurchased: true }, { status: 409 }), true],
     [() => Response.json({ checkLabelStatus: true }, { status: 409 }), true],
     [() => new Response("gateway error", { status: 502 }), true],
     [() => Response.json({ rejected: true, error: "Rejected" }, { status: 502 }), false],
@@ -51,6 +63,23 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
     const buttons = render().filter(node => node.type === "button");
     assert.deepEqual(buttons.map(node => node.props.children), [held ? "Check label status" : "Get label rates"]);
     assert.ok(render().some(node => node.props.role === "alert"));
+  }
+  assert.equal(reloads, 0);
+  states.length = requests.length = 0;
+  respond = () => Response.json({ ok: true, order: { id: "order", labelStatus: "PURCHASED" } });
+  await render().find(node => node.type === "button").props.onClick();
+  render().find(node => node.type === "input").props.onChange();
+  const buy = render().find(node => node.type === "button").props.onClick;
+  await Promise.all([buy(), buy()]);
+  assert.equal(reloads, 1);
+  assert.equal(requests.length, 2);
+  for (const rates of [null, [], [null], [{ ...quote.rates[0], amountCents: -1 }]]) {
+    initial = { ...quote, rates };
+    states.length = requests.length = 0;
+    await render().find(node => node.type === "button").props.onClick();
+    assert.deepEqual(requests, [{ packageId }]);
+    assert.ok(render().some(node => node.props.role === "alert"));
+    assert.ok(!render().some(node => node.type === "input"));
   }
 });
 

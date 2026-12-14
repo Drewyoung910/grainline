@@ -1,7 +1,7 @@
 import * as Sentry from "@sentry/nextjs";
 import type { Prisma } from "@prisma/client";
 import { releaseCheckoutLock, releasePreparingCheckoutLock } from "@/lib/checkoutSessionLock";
-import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
+import { refreshCommittedInventoryCaches } from "@/lib/searchCache";
 import { stripe } from "@/lib/stripe";
 import { checkoutStockReservationRepairAction, matchesCheckoutAttempt, matchesReservedSession } from "@/lib/checkoutStockReservationRepairState";
 import {
@@ -183,8 +183,7 @@ export async function repairClaimedCheckoutStockReservations(
         await releaseCheckoutLock(result.checkoutLockKey, result.stripeSessionId);
       }
       if (result.stockVisibilityChanged > 0) {
-        revalidateListingSearchCaches();
-        revalidateFeaturedMakerCaches();
+        refreshCommittedInventoryCaches();
       }
     } catch {
       summary.failed++;
@@ -225,8 +224,7 @@ async function handleFixedReservationTransition(
     await releaseCheckoutLock(transition.checkoutLockKey, sessionId);
   }
   if (transition.stockVisibilityChanged > 0) {
-    revalidateListingSearchCaches();
-    revalidateFeaturedMakerCaches();
+    refreshCommittedInventoryCaches();
   }
   return true;
 }
@@ -328,8 +326,7 @@ export async function recoverFailedCheckoutCreation(input: {
       const aborted = await abortCheckoutStockReservation({ reservationId, buyerId, payloadHash });
       result = aborted.result;
       if (aborted.stockVisibilityChanged > 0) {
-        revalidateListingSearchCaches();
-        revalidateFeaturedMakerCaches();
+        refreshCommittedInventoryCaches();
       }
     }
     if (result === "restored" || result === "terminal" || result === "completed") {

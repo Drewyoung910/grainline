@@ -81,7 +81,7 @@ export function checkoutRouteFixture(path, {
     },
     "@/lib/checkoutStockReservationRepairState": repairState,
     "@/lib/privacyTelemetry": { hashIdentifierForTelemetry: () => "hashed" },
-    "@/lib/searchCache": { revalidateListingSearchCaches() {}, revalidateFeaturedMakerCaches() {} },
+    "@/lib/searchCache": { refreshCommittedInventoryCaches() {} },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: buyerId, email: "b@example.test" }) },
     "@/lib/ratelimit": {

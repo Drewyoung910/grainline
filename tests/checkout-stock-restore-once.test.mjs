@@ -24,7 +24,7 @@ function subject({
         calls.lastRelease = [key, id];
       },
     },
-    "@/lib/searchCache": { revalidateFeaturedMakerCaches() {}, revalidateListingSearchCaches() {} },
+    "@/lib/searchCache": { refreshCommittedInventoryCaches() {} },
     "@/lib/stripe": { stripe: {} },
     "@/lib/checkoutStockReservationRepairState": { checkoutStockReservationRepairAction() {} },
     "@/lib/checkoutStockReservationAuthority": {

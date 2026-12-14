@@ -240,7 +240,11 @@ export async function processClaimedEmailOutboxJob(
       });
     }
     const errorClass = dependencies.classifyFailure(error);
-    dependencies.onFailure?.(error, errorClass, claim);
+    try {
+      dependencies.onFailure?.(error, errorClass, claim);
+    } catch {
+      // An observer outage must not skip the durable retry decision below.
+    }
     return appliedResult(
       await dependencies.fail(
         claim,

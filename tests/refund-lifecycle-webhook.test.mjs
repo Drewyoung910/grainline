@@ -37,6 +37,10 @@ async function deliver(payload, options = {}) {
     },
   };
   const { POST } = loadWithStubs("src/app/api/stripe/webhook/route.ts", {
+    "@/lib/searchCache": loadWithStubs("src/lib/searchCache.ts", {
+      "next/cache": { revalidateTag(tag) { calls.push([tag]); throw new Error("offline"); } },
+      "@/lib/serverErrorLogger": { logServerError() { throw new Error("telemetry offline"); } },
+    }),
     "next/headers": { headers: async () => new Headers({ "stripe-signature": options.bad ? "bad" : header }) },
     "next/server": { NextResponse: Response },
     "@/lib/db": { prisma: { ...db, $transaction: (run) => run(db) } },
@@ -84,7 +88,7 @@ async function deliver(payload, options = {}) {
       "@/lib/orderRefundFinalization": { finalizeBlockedCheckoutOrderRefund: async () => {
         calls.push(["record"]);
         if (options.errors.length) throw options.errors.shift();
-        return { restoredActiveListingCount: 0 };
+        return { restoredActiveListingCount: options.restock ? 1 : 0 };
       } },
       "@/lib/orderRefundReconciliationAuthority": { markOrderRefundClaimAmbiguous: async ({ claim, reason }) =>
         calls.push(["review", claim.claimId, claim.claimGeneration, reason]) },
@@ -197,6 +201,10 @@ test("a blocked checkout holds a mismatched receipt and keeps the signed lease r
     assert.deepEqual(calls.map(row => row[0]), ["reserve", "provider", "record", ...(transient ? ["record"] : []), "review", "fail"]);
     assert.deepEqual(calls.at(-2), ["review", "claim", 2n, "BLOCKED_CHECKOUT_PROVIDER_AMBIGUOUS"]);
   }
+  const stale = await deliver(checkout, { checkout: true, errors: [], restock: true });
+  assert.equal(stale.status, 200);
+  assert.deepEqual(stale.calls.map(row => row[0]), ["reserve", "provider", "record",
+    "popular-listing-tags", "home-featured-maker", "complete"]);
   const retry = await deliver(checkout, { checkout: true, errors: [new Error("disconnect")] });
   assert.equal(retry.status, 200);
   assert.deepEqual(retry.calls.map(row => row[0]), ["reserve", "provider", "record", "record", "complete"]);
