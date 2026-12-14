@@ -14,6 +14,9 @@ export type HeldCheckout = Readonly<{
   // must remain non-payable and non-cancellable until that state resolves.
   processingSessionIds?: readonly string[];
   multipleCheckouts?: boolean;
+  // A paid lock was also present. It might belong to another group.
+  // This is never a receipt identity or a session to cancel.
+  paymentSeen?: boolean;
   // Local draft retention only. Never use released shops as checkout participants.
   releasedGiftSellerIds?: readonly string[];
 }>;
@@ -23,6 +26,7 @@ export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
     clientSecrets?: unknown;
     processingSessions?: unknown;
     verificationRequired?: unknown;
+    paymentSeen?: unknown;
     separateCheckouts?: unknown;
     completedSessionIds?: unknown;
     shippingAddress?: unknown;
@@ -55,6 +59,7 @@ export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
   return Object.freeze({
     sellerIds: held.map((entry) => entry.sellerId),
     sessionIds: held.map((entry) => entry.sessionId),
+    ...(candidate?.paymentSeen === true ? { paymentSeen: true } : {}),
     ...(multiple ? { multipleCheckouts: true, cleanupOnly: true } : {}),
     ...(waiting.length ? { cleanupOnly: true, processingSessionIds: waiting } : {}),
   });
@@ -96,6 +101,7 @@ export function remainingCheckoutHold(
     sellerIds: held.sellerIds.filter((_, index) => remaining.has(held.sessionIds[index])),
     sessionIds: held.sessionIds.filter(id => remaining.has(id)),
     cleanupOnly: true,
+    ...(held.paymentSeen ? { paymentSeen: true } : {}),
     ...(held.multipleCheckouts ? { multipleCheckouts: true } : {}),
     ...(processingSessionIds.length ? { processingSessionIds } : {}),
   };

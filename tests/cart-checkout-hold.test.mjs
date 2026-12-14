@@ -465,7 +465,7 @@ for (const [status, paymentStatus] of [["expired", "unpaid"], ["complete", "paid
         clientSecret: "cs_new_secret_x", status: "open", paymentStatus: "unpaid" },
     ] });
     assert.deepEqual(heldCheckoutFromResume(await (await subject.get("?open=1")).json()), {
-      sellerIds: ["new"], sessionIds: ["cs_new"],
+      sellerIds: ["new"], sessionIds: ["cs_new"], ...(paymentStatus === "paid" ? { paymentSeen: true } : {}),
     });
     const result = await (await subject.get()).json();
     assert.deepEqual(result.completedSessionIds, []);
@@ -1927,6 +1927,7 @@ for (const processing of [false, true]) {
         const hold = heldCheckoutFromResume(body);
         assert.deepEqual([...hold.sessionIds].sort(), ["cs_0", "cs_1", "cs_2"]);
         assert.equal(hold.multipleCheckouts, true);
+        assert.equal(hold.paymentSeen, true);
         assert.equal(hold.cleanupOnly, true);
         assert.deepEqual(hold.processingSessionIds, processing ? ["cs_1"] : undefined);
       }
@@ -1943,6 +1944,7 @@ test("paid lock discovery preserves another shop's active checkout without consu
     sessionConfigs[1].status = status;
     const banner = await (await subject.get("?open=1")).json();
     assert.equal(banner.paidCheckout, undefined);
+    assert.equal(heldCheckoutFromResume(banner).paymentSeen, true);
     assert.deepEqual(heldCheckoutFromResume(banner).sessionIds, ["cs_1"]);
     assert.doesNotMatch(JSON.stringify(banner), /cs_0|secret|Address 0/);
   }
@@ -2268,6 +2270,7 @@ test("verified paid shops count toward the resumed group while unrelated paid at
     const subject = resumeRoute({ sessionConfigs });
     const body = await (await subject.get()).json();
     assert.equal(body.receiptMayBePartial, otherGroup ? true : undefined);
+    assert.equal(body.paymentSeen, otherGroup ? true : undefined);
     assert.deepEqual(body.completedSessionIds, otherGroup ? [] : ["cs_1"]);
     assert.deepEqual(body.completedSellerIds, otherGroup ? undefined : ["seller1"]);
   }

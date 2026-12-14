@@ -2375,6 +2375,95 @@ function heldCartScreen(t, lookup, rollback, banner = openCart) {
   });
 }
 
+for (const kind of ["open", "processing", "separate", "retry"]) {
+  test("a paid shop alongside " + kind + " holds never returns to an editable cart on cancellation", async t => {
+    const processing = kind === "processing";
+    const separate = kind === "separate";
+    const banner = {
+      ...(separate ? separateHolds : {
+        clientSecrets: processing ? [] : [{ sellerId: "shop", sessionId: "cs_open" }],
+        processingSessions: processing ? [{ sellerId: "shop", sessionId: "cs_open" }] : [],
+      }), paymentSeen: true,
+    };
+    const calls = [];
+    const f = heldCartScreen(t, null, ({ sessionIds }) => {
+      calls.push(sessionIds);
+      const retry = kind === "retry" && calls.length === 1;
+      return response({ ok: !retry, results: sessionIds.map(sessionId => ({
+        sessionId, status: retry ? "failed" : "restored",
+      })) });
+    }, banner);
+    f.view();
+    await flush();
+    const view = f.view();
+    assert.ok(view.some(n => n.props.href === "/account/orders"));
+    assert.ok(view.find(n => n.props.children === "Remove").props.disabled);
+    assert.ok(view.some(n => n.props.children === (processing || separate ? "Check payment status" : "Continue to payment")));
+    const cancel = () => f.view().find(n => n.props.children === (separate ? "Cancel open checkouts" : "Cancel checkout"));
+    if (processing) {
+      assert.equal(cancel(), undefined);
+      return;
+    }
+    cancel().props.onClick();
+    await flush();
+    if (kind === "retry") {
+      assert.ok(f.view().some(n => n.props.href === "/account/orders"));
+      cancel().props.onClick();
+      await flush();
+    }
+    assert.deepEqual(calls, separate ? [["cs_one", "cs_two"]] : kind === "retry" ? [["cs_open"], ["cs_open"]] : [["cs_open"]]);
+    const settled = f.view();
+    assert.ok(settled.some(n => n.props.children === "Refresh cart"));
+    assert.ok(!settled.some(n => continueButton(n) || n.type === "panel"));
+    assert.ok(!f.navigation.some(url => url.includes("session_id")));
+  });
+}
+
+for (const back of [false, true]) {
+  test("an unrelated paid shop cannot join a resumed receipt or silently reopen shipping, back=" + back, async t => {
+    let lookup = { ...openCart, paymentSeen: true };
+    const sent = [];
+    const f = cartScreen(t, [line], () => response(lookup), {
+      query: "step=payment", read: () => response({ items: [line] }),
+      rollback: ({ sessionIds }) => {
+        sent.push(sessionIds);
+        return response({ ok: true, results: sessionIds.map(sessionId => ({ sessionId, status: "restored" })) });
+      },
+    });
+    f.view();
+    await flush();
+    lookup = openCart;
+    f.view().find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+    const view = f.view();
+    const panel = view.find(n => n.type === "panel").props;
+    assert.deepEqual([panel.currentIndex, panel.totalCount], [1, 1]);
+    assert.ok(view.some(n => n.props.href === "/account/orders"));
+    if (back) {
+      await view.find(n => n.props.children === "Cancel remaining checkout").props.onClick();
+      assert.deepEqual(sent, [["cs_open"]]);
+      assert.ok(f.view().some(n => n.props.children === "Refresh cart"));
+      assert.equal(f.navigation.at(-1), "/cart");
+    } else {
+      panel.onComplete();
+      assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_open");
+      assert.deepEqual(sent, []);
+    }
+  });
+}
+
+test("paid banner still lets the buyer resume the verified remaining maker", async t => {
+  const f = heldCartScreen(t, () => response({ ...openCart, completedSessionIds: ["cs_paid"] }), null,
+    { paymentSeen: true, clientSecrets: [{ sellerId: "shop", sessionId: "cs_open" }] });
+  f.view();
+  await flush();
+  f.view().find(n => n.props.children === "Continue to payment").props.onClick();
+  await flush();
+  const panel = f.view().find(n => n.type === "panel").props;
+  assert.equal(panel.currentIndex, 2);
+  assert.equal(panel.clientSecret, openCart.clientSecrets[0].secret);
+});
+
 test("direct cart entry with a paid lock offers orders and refresh without selecting a receipt", async t => {
   const f = heldCartScreen(t, () => assert.fail("unexpected recovery"), null, {
     clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,

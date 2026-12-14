@@ -1797,3 +1797,13 @@ History now retires creation, waits for cleanup of newly opened sessions and coa
 Nine lifecycle tests cover single and multiple shops, two successive history changes, remote cart events, delayed cleanup and status responses. Headless Chrome with simulated navigation, address input and provider responses confirmed that review waited for release, and that unknown release required a status check before one fresh read. These checks did not use a live browser checkout or real Stripe account.
 
 Final checks passed 445 focused and 1,466 selected tests without skips, TypeScript, scoped ESLint and whitespace checks.
+
+### Returning to the cart with paid and open shops
+
+The lightweight cart lookup could see a paid session and still present only a generic hold for the other maker. Cancelling that hold could return the buyer to the editable cart while the paid order was still being recorded. No duplicate charge was demonstrated. The existing cancellation list already excluded the paid lock.
+
+The banner now carries a boolean payment reminder alongside open or processing holds. No paid session ID, buyer address or secret is added to the banner. Orders are accessible while the buyer checks status, continues payment or explicitly cancels open holds. Quantity and price edits wait for resolution. A successful cancellation with this reminder points to orders and an explicit cart refresh, without picking a receipt. A full status lookup keeps unrelated payments out of numbering and receipt links. No extra provider reads, history query, schema or RLS changes.
+
+Nine initial route and component checks failed on the missing reminder or orders link. Added coverage for separate attempts in either order, processing, repeated cancellation, a remaining maker, and rechecking or leaving a different payment group. A temporary headless Chrome run using synthetic replies verified that only the open shop was sent to cancellation and the cart did not automatically restart. The first wider run failed a source assertion for the resumed fields. Updated it to include the reminder while retaining the no-persisted-secrets checks. No real payment, account or production requests.
+
+Final verification passed 452 focused and 1,473 selected tests without skips, TypeScript, scoped lint and whitespace checks.

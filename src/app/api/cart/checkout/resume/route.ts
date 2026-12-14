@@ -268,6 +268,7 @@ export async function GET(req: Request) {
         // Older clients must ask for verification rather than assume no holds.
         verificationRequired: true, clientSecrets: [], completedSessionIds: [],
         processingSessions: [], shippingAddress: null,
+        ...(paid.size ? { paymentSeen: true } : {}),
         separateCheckouts: [
           ...clientSecrets.map(({ sellerId, sessionId }) => ({ sellerId, sessionId, processing: false })),
           ...processingSessions.map(entry => ({ ...entry, processing: true })),
@@ -281,7 +282,8 @@ export async function GET(req: Request) {
         // A paid lock can outlive the provider redirect while the order is
         // recorded. Don't hide a different shop's resumable checkout.
         ...(paid.size && !clientSecrets.length && !processingSessions.length
-          ? { verificationRequired: true, paidCheckout: true } : {}),
+          ? { verificationRequired: true, paidCheckout: true }
+          : paid.size ? { paymentSeen: true } : {}),
         clientSecrets: clientSecrets.map(({ sellerId, sessionId }) => ({ sellerId, sessionId })),
         completedSessionIds: [],
         processingSessions,
@@ -410,6 +412,10 @@ export async function GET(req: Request) {
     return privateJson({
       clientSecrets,
       completedSessionIds,
+      // A paid cart lock outside this group can warrant an orders link,
+      // but never add that session to this payment sequence or receipt.
+      ...([...paid.values()].some(entry => entry.groupId !== completedCheckoutGroupId)
+        ? { paymentSeen: true } : {}),
       ...(skippedGiftSellerIds.length ? { skippedGiftSellerIds } : {}),
       ...(completedSellerIds.length && (clientSecrets.length || processingSessions.length || skippedGiftSellerIds.length)
         ? { completedSellerIds } : {}),
