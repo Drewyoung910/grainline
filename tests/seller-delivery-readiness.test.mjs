@@ -41,6 +41,16 @@ test("calculated rates need a full ship-from address; the package can come from 
   assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, ...fullPackage }), true);
 });
 
+test("shop setup handles legacy origins and invalid flat rates like checkout", () => {
+  assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, shipFromCountry: null }), true);
+  for (const key of Object.keys(fullAddress)) {
+    assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, [key]: " \t " }), false, key);
+  }
+  for (const price of [-1, 2.5, 500001, 500000]) {
+    assert.equal(sellerDeliveryReady({ ...none, shippingFlatRateCents: price }), price === 500000);
+  }
+});
+
 test("the Workshop flags a missing delivery option but not an unknown one", () => {
   const base = {
     ordersToShip: 0, ordersToShipCapped: false, orderNames: [], unreadMessages: 0,
@@ -53,4 +63,14 @@ test("the Workshop flags a missing delivery option but not an unknown one", () =
   assert.deepEqual(workshopShopStatus({ ...status, deliveryReady: false }), { label: "No delivery option", open: false });
   // A failed read is neither open nor closed.
   assert.deepEqual(workshopShopStatus({ ...status, deliveryReady: null }), { label: "Status unavailable", open: false, unknown: true });
+});
+
+test("a setup banner or an unknown payment state never suggests publishing", () => {
+  const draft = { ordersToShip: 0, ordersToShipCapped: false, orderNames: [], unreadMessages: 0,
+    underReview: 0, rejected: 0, lowStock: [], liveListingCount: 0, unpublishedCount: 1 };
+  for (const chargesEnabled of [null, undefined, false, true]) {
+    const rows = workshopAttentionRows({ ...draft, chargesEnabled });
+    assert.equal(rows.some(row => row.key === "nothing-live"), chargesEnabled === true);
+    assert.equal(rows.some(row => row.key === "payouts"), chargesEnabled === false);
+  }
 });

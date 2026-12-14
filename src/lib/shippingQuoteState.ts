@@ -53,7 +53,24 @@ export function safeProviderShippingCents(value: unknown) {
   return cents;
 }
 
-function safeSellerShippingCents(value: number | null | undefined) {
+// Keep checkout and seller setup on the same origin requirements. Only a
+// missing country gets the legacy US default. Keep provider input unchanged.
+export function checkoutShippingOrigin(seller: {
+  shipFromName?: string | null;
+  shipFromLine1: string | null;
+  shipFromLine2?: string | null;
+  shipFromCity: string | null;
+  shipFromState: string | null;
+  shipFromPostal: string | null;
+  shipFromCountry: string | null;
+}) {
+  const { shipFromLine1: line1, shipFromCity: city, shipFromState: state, shipFromPostal: postal } = seller;
+  const country = seller.shipFromCountry ?? "US";
+  if (!line1?.trim() || !city?.trim() || !state?.trim() || !postal?.trim() || !country.trim()) return null;
+  return { name: seller.shipFromName, line1, line2: seller.shipFromLine2, city, state, postal, country };
+}
+
+export function safeSellerShippingCents(value: number | null | undefined) {
   return typeof value === "number"
     && Number.isSafeInteger(value)
     && value >= 0

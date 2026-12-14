@@ -70,6 +70,23 @@ async function quote(items, request = {}, plan = {}) {
   return { status: response.status, calls, outcomes, ...await response.json() };
 }
 
+test("a complete package still needs a usable origin, a valid flat rate or pickup", async () => {
+  const address = { shipFromLine1: "1 Example", shipFromCity: "Sample", shipFromState: "TX",
+    shipFromPostal: "77777", shipFromCountry: "US", shippingFlatRateCents: null, allowLocalPickup: false };
+  for (const [change, expected] of [
+    [{ shipFromCountry: null }, true],
+    ...Object.keys(address).filter(key => key.startsWith("shipFrom")).map(key => [{ [key]: " \t " }, false]),
+    ...[-1, 2.5, 500001, 0, 500000].map(price =>
+      [{ shipFromCity: null, shippingFlatRateCents: price }, price === 0 || price === 500000]),
+    [{ shipFromCity: null, allowLocalPickup: true }, true],
+  ]) {
+    const seller = { ...address, ...change };
+    const response = await quote([line("oak", 1)], {}, { seller });
+    assert.equal(response.status, 200);
+    assert.equal(response.rates.length > 0, expected, JSON.stringify(change));
+  }
+});
+
 function checkout(items) {
   return checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", { cartItems: items, shippingToken });
 }

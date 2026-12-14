@@ -64,7 +64,7 @@ for (const mode of ["cart", "single"]) {
         preferredCarriers: scenario.startsWith("filtered with") || ["filter only", "carrier filtered", "malformed filtered"].includes(scenario)
           ? ["FedEx"] : ["malformed sibling", "duplicate excluded"].includes(scenario) ? ["UPS"] : [],
         shipFromLine1: "100 ExampleOrigin Street", shipFromState: "Texas",
-        shipFromCountry: "US", shipFromPostal: "77777", city: "Publicville",
+        shipFromCountry: scenario === "carrier rates" ? null : "US", shipFromPostal: "77777", city: "Publicville",
         allowLocalPickup: scenario.startsWith("duplicate") ? scenario === "duplicate pickup" : scenario.startsWith("oversize") ? scenario === "oversize pickup" : incomplete ? scenario === "mixed pickup" : !badText && ![
           "filtered with invalid match", "filtered with flat", "filtered with usable match", "amount fallback", "disabled", "signing error", "filter only", "carrier fallback",
           "malformed only", "malformed container", "empty rates",
@@ -219,6 +219,7 @@ for (const mode of ["cart", "single"]) {
       assert.equal(parcels.length, expectsParcel ? 1 : 0, "only request a rate for a complete parcel");
       if (expectsParcel) {
         assert.equal(parcels[0].address_from.city, "Originville");
+        assert.equal(parcels[0].address_from.country, "US");
         assert.equal(parcels[0].address_to.street1, "Rate quote only");
         assert.equal(parcels[0].parcels[0].weight, mixed ? 400 : quantity * selected.packagedWeightGrams);
       }

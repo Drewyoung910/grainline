@@ -10,12 +10,12 @@ describe("PR E onboarding summary follow-ups", () => {
   it("keeps final summary copy conditional on completing Stripe and listing requirements", () => {
     const wizard = source("src/app/dashboard/onboarding/OnboardingWizard.tsx");
 
-    assert.match(wizard, /const stripeReady = chargesEnabled \|\| completed\.step3/);
+    assert.match(wizard, /const stripeReady = hasStripeAccount && chargesEnabled/);
     assert.match(wizard, /const canComplete = stripeReady && listingCount > 0/);
-    // "Ready" also needs a delivery option buyers can choose at checkout.
-    assert.match(wizard, /canComplete && deliveryReady \? "Your shop is ready" : "Finish your shop setup"/);
+    // A saved listing can still be a draft.
+    assert.match(wizard, /canComplete && deliveryReady \? "Review your shop settings" : "Finish your shop setup"/);
     assert.match(wizard, /add a flat rate, local pickup, or your ship-from address"/);
-    assert.match(wizard, /Complete the remaining items below before opening your dashboard/);
+    assert.match(wizard, /Connect Stripe and save a listing to finish setup/);
   });
 
   it("keeps every summary section revisitable and keeps saved listings reachable", () => {

@@ -1,3 +1,4 @@
+import { hasSupportedStripeLink } from "@/lib/stripeConnectV2State";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
@@ -464,7 +465,7 @@ export async function sellerOwnerOnboardingMutationState(
     return privateState ? {
       id: profile.id,
       userId: profile.userId,
-      chargesEnabled: profile.chargesEnabled,
+      chargesEnabled: profile.chargesEnabled && hasSupportedStripeLink(privateState),
       _count: profile._count,
       onboardingStep: privateState.onboardingStep,
     } : null;

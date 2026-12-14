@@ -1,3 +1,4 @@
+import { hasSupportedStripeLink } from "@/lib/stripeConnectV2State";
 import { redirect } from "next/navigation";
 import { ensureSeller } from "@/lib/ensureSeller";
 import { stripe } from "@/lib/stripe";
@@ -33,11 +34,11 @@ export default async function OnboardingPage({
   }
 
   // Check actual Stripe account status (charges_enabled), not just whether an account ID exists
-  let chargesEnabled = !!sp.stripeAccountId && sp.chargesEnabled;
-  const hasStripeAccount = !!sp.stripeAccountId;
+  const hasStripeAccount = hasSupportedStripeLink(sp);
+  let chargesEnabled = hasStripeAccount && sp.chargesEnabled;
   let refreshUnavailable = false;
   // Over the limit, show the saved status rather than calling Stripe on every load.
-  const mayAskStripe = !!sp.stripeAccountId
+  const mayAskStripe = hasStripeAccount
     // Keep passive page refreshes from consuming the account-creation/status
     // endpoint's allowance for the same user.
     && (await safeRateLimit(stripeConnectRatelimit, `onboarding:${seller.userId}`)).success;
@@ -64,6 +65,7 @@ export default async function OnboardingPage({
 
   return (
     <OnboardingWizard
+      key={seller.id}
       sellerId={seller.id}
       initialStep={sp.onboardingStep}
       displayName={sp.displayName}

@@ -1,8 +1,7 @@
-// Whether a buyer can get at least one delivery option at checkout. Mirrors
-// the shipping quote: a flat rate or local pickup always gives an option;
-// calculated rates need a full ship-from address. The package size can come
-// from each listing's own packaged dimensions, so a missing shop default does
-// not by itself leave buyers without an option.
+import { checkoutShippingOrigin, safeSellerShippingCents } from "./shippingQuoteState.ts";
+
+// Shop-level configuration only. Calculated rates also depend on the
+// package for each listing and carrier availability at the destination.
 export type SellerDeliverySettings = Readonly<{
   shippingFlatRateCents: number | null;
   allowLocalPickup: boolean;
@@ -18,9 +17,6 @@ export type SellerDeliverySettings = Readonly<{
 }>;
 
 export function sellerDeliveryReady(settings: SellerDeliverySettings): boolean {
-  if (settings.shippingFlatRateCents != null || settings.allowLocalPickup) return true;
-  return Boolean(
-    settings.shipFromLine1 && settings.shipFromCity && settings.shipFromState
-    && settings.shipFromPostal && settings.shipFromCountry,
-  );
+  return settings.allowLocalPickup || safeSellerShippingCents(settings.shippingFlatRateCents) !== null ||
+    checkoutShippingOrigin(settings) !== null;
 }

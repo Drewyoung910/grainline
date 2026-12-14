@@ -110,7 +110,7 @@ describe("Workshop overview", () => {
     );
     assert.equal(workshopAttentionRows({ ...quiet, chargesEnabled: false })[0].href, "/dashboard/seller");
     assert.deepEqual(
-      workshopAttentionRows({ ...quiet, liveListingCount: 0, unpublishedCount: 1 }).map((row) => row.key),
+      workshopAttentionRows({ ...quiet, chargesEnabled: true, liveListingCount: 0, unpublishedCount: 1 }).map((row) => row.key),
       ["nothing-live"],
     );
     // Without payouts, publishing is impossible, so only the payouts row shows.

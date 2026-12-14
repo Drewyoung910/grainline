@@ -762,7 +762,7 @@ export default function AnalyticsPage() {
             {setupRequired.chargesEnabled ? "Finish setup to start accepting orders" : "Connect Stripe to start accepting orders"}
           </p>
           <p className="mt-2 text-sm text-neutral-600">
-            Analytics unlock after your shop setup is complete and buyers can pay you.
+            You can view analytics once Stripe can accept payments. You can finish the rest of setup later.
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
             <Link

@@ -205,7 +205,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
   // without payouts, and not for a shop that is only sold out, sold, in review
   // or private custom pieces.
   if (
-    input.chargesEnabled !== false
+    input.chargesEnabled === true
     && input.liveListingCount === 0
     && (input.unpublishedCount ?? 0) > 0
   ) {
@@ -213,7 +213,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       key: "nothing-live",
       icon: "tag",
       title: "Nothing is live",
-      detail: "Publish a draft or unhide a listing so buyers can order",
+      detail: "Review your drafts and hidden listings to choose what to publish",
       href: "/dashboard/listings",
     });
   }

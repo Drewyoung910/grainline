@@ -1,4 +1,5 @@
 // src/app/dashboard/page.tsx
+import { hasSupportedStripeLink } from "@/lib/stripeConnectV2State";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
@@ -82,7 +83,7 @@ async function DashboardPageContent({
   }
   const vacationMode = dashboardSeller.vacationMode;
   const vacationReturnDate = dashboardSeller.vacationReturnDate;
-  const chargesEnabled = dashboardSeller.chargesEnabled;
+  const chargesEnabled = dashboardSeller.chargesEnabled && hasSupportedStripeLink(sellerPrivate);
   const deliveryReady = deliverySettings ? sellerDeliveryReady(deliverySettings) : null;
 
   const attentionRows = workshopAttentionRows({
@@ -129,7 +130,7 @@ async function DashboardPageContent({
             <div>
               <p className="font-semibold">Finish setup to start selling</p>
               <p className="mt-1 text-amber-800">
-                You can keep editing drafts and shop settings now. Complete setup before your listings can go live.
+                You can keep editing drafts and shop settings now. Connect Stripe before publishing a listing.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

@@ -14,6 +14,7 @@ import {
   type SignedRateFields,
 } from "@/lib/shipping-token";
 import {
+  checkoutShippingOrigin,
   filterShippoRatesForCheckout,
   resolveSellerCheckoutShippingPolicy,
   safeFallbackShippingCents,
@@ -287,23 +288,7 @@ export async function POST(req: Request) {
     let heightCm = 0;
     let subjectHash = "";
 
-    let shipFrom:
-      | {
-          name?: string | null;
-          line1?: string | null;
-          line2?: string | null;
-          city?: string | null;
-          state?: string | null;
-          postal?: string | null;
-          country?: string | null;
-          defaults?: {
-            weight?: number | null;
-            len?: number | null;
-            wid?: number | null;
-            hgt?: number | null;
-          };
-        }
-      | null = null;
+    let from: ReturnType<typeof checkoutShippingOrigin>;
 
     // Zod establishes the US destination shape before sanitization. The HMAC
     // below binds the normalized city/state/postal/country and checkout derives
@@ -459,21 +444,7 @@ export async function POST(req: Request) {
         0,
       );
 
-      shipFrom = {
-        name: seller.shipFromName,
-        line1: seller.shipFromLine1,
-        line2: seller.shipFromLine2,
-        city: seller.shipFromCity,
-        state: seller.shipFromState,
-        postal: seller.shipFromPostal ?? undefined,
-        country: seller.shipFromCountry ?? "US",
-        defaults: {
-          weight: seller.defaultPkgWeightGrams ?? null,
-          len: seller.defaultPkgLengthCm ?? null,
-          wid: seller.defaultPkgWidthCm ?? null,
-          hgt: seller.defaultPkgHeightCm ?? null,
-        },
-      };
+      from = checkoutShippingOrigin(seller);
 
       // Aggregate: sum weights, take max dims (simple heuristic)
       for (const it of cart.items) {
@@ -573,21 +544,7 @@ export async function POST(req: Request) {
       sellerFlatRateCents = seller.shippingFlatRateCents;
       sellerFreeShippingOverCents = seller.freeShippingOverCents;
 
-      shipFrom = {
-        name: seller.shipFromName,
-        line1: seller.shipFromLine1,
-        line2: seller.shipFromLine2,
-        city: seller.shipFromCity,
-        state: seller.shipFromState,
-        postal: seller.shipFromPostal ?? undefined,
-        country: seller.shipFromCountry ?? "US",
-        defaults: {
-          weight: seller.defaultPkgWeightGrams ?? null,
-          len: seller.defaultPkgLengthCm ?? null,
-          wid: seller.defaultPkgWidthCm ?? null,
-          hgt: seller.defaultPkgHeightCm ?? null,
-        },
-      };
+      from = checkoutShippingOrigin(seller);
 
       const w = listing.packagedWeightGrams ?? seller.defaultPkgWeightGrams ?? 0;
       const l = listing.packagedLengthCm ?? seller.defaultPkgLengthCm ?? 0;
@@ -700,14 +657,7 @@ export async function POST(req: Request) {
       shippingWidthCm: widthCm,
       shippingHeightCm: heightCm,
     }).shippingPackageComplete;
-    if (
-      !shipFrom?.line1?.trim() ||
-      !shipFrom.city?.trim() ||
-      !shipFrom.state?.trim() ||
-      !shipFrom.postal?.trim() ||
-      !shipFrom.country?.trim() ||
-      !packagesComplete || !fitsLabel
-    ) {
+    if (!from || !packagesComplete || !fitsLabel) {
       outcome = sellerShippingPolicy.configuredRate ? "seller" : sellerAllowsPickup ? "pickup" : "setup";
       if (sellerShippingPolicy.configuredRate) {
         return privateJson({ rates: configuredAndPickupRates() });
@@ -725,10 +675,6 @@ export async function POST(req: Request) {
     }
 
     type ShippoShipment = { rates?: unknown };
-    const from = {
-      name: shipFrom.name, line1: shipFrom.line1, line2: shipFrom.line2,
-      city: shipFrom.city, state: shipFrom.state, postal: shipFrom.postal, country: shipFrom.country,
-    };
     const lookup = async (parcel: Omit<ParcelLine, "quantity">) => {
       const shipment = await shippoRequest<ShippoShipment>("/shipments/", {
         method: "POST",
