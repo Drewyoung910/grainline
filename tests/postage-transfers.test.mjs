@@ -1,3 +1,4 @@
+import { readPostagePair } from "../src/lib/postageProvider.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkPostageTransfers as check } from "../src/lib/postageTransfers.ts";
@@ -52,4 +53,108 @@ test("corrections, substitutions, missing or duplicated repayments fail closed",
   for (const list of [[], payments.slice(1),[payments[0],payments[0]]]) {
     assert.deepEqual(check(expected,original,deductions,list),{state:"conflict"});
   }
+});
+
+const refundId = "a".repeat(32);
+const transactionId = "b".repeat(32);
+const box = { orderId, transferId, destination, chargeId, live:false,
+  label:{...labels[0], transactionId, refundId} };
+const bill = {status:"posted",id:"bill_123", transactionId, refundId, currency:"usd", cents:6100, live:false};
+function readers(patch = {}) {
+  const calls = [];
+  return {
+    calls, shippoKey:"shippo_test_fixture",
+    async request(url, init) {
+      calls.push([url,init]);
+      return Response.json({object_id:refundId,transaction:transactionId,status:"SUCCESS",test:true,
+        object_owner:"private@example.test", ...patch});
+    },
+    transfers: {
+      async retrieve(id,options) {
+        calls.push([id,options]);
+        return id === transferId ? original : payments[0];
+      },
+      async retrieveReversal(id, reversal, options) {
+        calls.push([id,reversal,options]);
+        return deductions[0];
+      },
+    },
+  };
+}
+
+test("read only by bound IDs, without logging or returning provider bodies", async () => {
+  const source = readers();
+  const result = await readPostagePair(box,bill,source);
+  assert.deepEqual(result, {state:"matched", credit:{id:bill.id, transactionId, currency:"usd", cents:6100,
+    status:"credited"}, repayment:{id:"tr_paid1", reversalId:"trr_box1", transferId, destination,
+    cents:6100, currency:"usd", status:"paid"}});
+  const [[url, init], ...stripe] = source.calls;
+  assert.equal(url, "https://api.goshippo.com/refunds/"+refundId+"/");
+  assert.equal(init.headers.Authorization, "ShippoToken shippo_test_fixture");
+  assert.equal(init.method,"GET");
+  assert.equal(init.redirect,"error");
+  assert.equal(init.cache,"no-store");
+  assert.ok(init.signal instanceof AbortSignal);
+  const options = {timeout:4000,maxNetworkRetries:0};
+  assert.deepEqual(stripe,[[transferId,options],[transferId,"trr_box1",options],["tr_paid1",options]]);
+});
+
+test("Shippo success without independent credit amount cannot prove repayment", async () => {
+  for (const [status,state] of [["SUCCESS","needs_billing"],["PENDING","pending"],["QUEUED","pending"],
+    ["ERROR","conflict"],["REFUNDED","conflict"]]) {
+    const source = readers({status,amount:"61.00",currency:"USD"});
+    assert.deepEqual(await readPostagePair(box,null,source),{state});
+    assert.equal(source.calls.length,1);
+  }
+  for (const patch of [{object_id:"other"},{transaction:"other"},{status:"PENDING"},{test:false},{test:null}]) {
+    const source = readers(patch);
+    assert.deepEqual(await readPostagePair(box,bill,source),{state:"conflict"});
+    assert.equal(source.calls.length,1);
+  }
+});
+
+test("reject wrong mode, untrusted identifiers and mismatched billing before any reads", async () => {
+  const source = readers();
+  for (const patch of [{status:"pending"},{status:"reversed"},{id:undefined},{id:refundId},{refundId:"other"},{transactionId:"wrong"},
+    {cents:6099},{currency:"eur"},{live:true}]) {
+    assert.deepEqual(await readPostagePair(box,{...bill,...patch},source),{state:"conflict"});
+  }
+  for (const patch of [{refundId:"../"},{refundId:transactionId},{repaymentId:transferId},{reversalId:"bad"}]) {
+    assert.deepEqual(await readPostagePair({...box,label:{...box.label,...patch}},null,source),{state:"conflict"});
+  }
+  assert.deepEqual(await readPostagePair({...box,live:true},null,source),{state:"conflict"});
+  assert.equal(source.calls.length,0);
+});
+
+test("provider errors stay inconclusive and changed repayments block a match", async () => {
+  for (const request of [async()=>new Response("private",{status:503}),async()=>new Response("invalid"),
+    async()=>Response.json({large:"x".repeat(5000)}),async()=>{throw new Error("private");}]) {
+    assert.deepEqual(await readPostagePair(box,bill,{...readers(),request}),{state:"unavailable"});
+  }
+  const source = readers();
+  source.transfers.retrieveReversal = async()=>{throw new Error("private");};
+  assert.deepEqual(await readPostagePair(box,bill,source),{state:"unavailable"});
+  const changed = readers();
+  changed.transfers.retrieve = async id => id === transferId ? original : {...payments[0],amount_reversed:1};
+  assert.deepEqual(await readPostagePair(box,bill,changed),{state:"conflict"});
+});
+
+test("two equal boxes cannot exchange billing records, deductions or repayments", async () => {
+  const second = { ...box, label:{ ...labels[1], transactionId:"c".repeat(32), refundId:"d".repeat(32) } };
+  const otherBill = { ...bill, id:"bill_456", transactionId:second.label.transactionId, refundId:second.label.refundId };
+  const source = readers({object_id:otherBill.refundId,transaction:otherBill.transactionId});
+  assert.deepEqual(await readPostagePair(second,bill,source),{state:"conflict"});
+  assert.equal(source.calls.length,0);
+  assert.deepEqual(await readPostagePair(second,otherBill,source),{state:"conflict"});
+  source.transfers.retrieveReversal = async()=>deductions[1];
+  assert.deepEqual(await readPostagePair(second,otherBill,source),{state:"conflict"});
+  source.transfers.retrieve = async id => id === transferId ? original : payments[1];
+  const one = await readPostagePair(box,bill,readers());
+  const two = await readPostagePair(second,otherBill,source);
+  assert.equal(two.state,"matched");
+  const snapshot = { ...expected, labels:[box.label,second.label], credits:[two.credit,one.credit],
+    repayments:[one.repayment,two.repayment] };
+  assert.equal(comparePostageEvidence(snapshot).state,"matched");
+  const reused = await readPostagePair(second,{...otherBill,id:bill.id},source);
+  assert.deepEqual(comparePostageEvidence({...snapshot,credits:[one.credit,reused.credit]}),{state:"conflict"});
 });

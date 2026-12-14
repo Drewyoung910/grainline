@@ -1,0 +1,91 @@
+import type Stripe from "stripe";
+import { checkPostageTransfers } from "./postageTransfers.ts";
+import { readResponseTextWithTimeout } from "./responseText.ts";
+
+type Expected = Parameters<typeof checkPostageTransfers>[0];
+type Box = Omit<Expected, "labels"> & {
+  label: Expected["labels"][number] & { refundId: string };
+};
+
+// A separate, authenticated billing entry is required for the amount.
+// Shipping rates, label costs and refund status cannot supply this record.
+type BillingCredit = {
+  id: string; refundId: string; transactionId: string; live: boolean;
+  currency: string; cents: number; status: "posted";
+};
+type Readers = {
+  transfers: Pick<Stripe["transfers"], "retrieve" | "retrieveReversal">;
+  shippoKey: string;
+  request: typeof fetch;
+};
+
+const shippoId = /^[a-f0-9]{32}$/;
+const timeout = 4000;
+
+// One box per background check, never during checkout. All IDs must come
+// from trusted records. No discovery by metadata, amount or list position.
+export async function readPostagePair(box: Box, billing: BillingCredit | null, readers: Readers) {
+  const conflict = { state: "conflict" } as const;
+  const unavailable = { state: "unavailable" } as const;
+  const { live, transferId, orderId, chargeId, destination } = box;
+  const label = { ...box.label };
+  billing = billing && { ...billing };
+  const { transactionId, refundId, reversalId, repaymentId } = label;
+  if (![transactionId, refundId, reversalId, repaymentId, transferId].every(id => typeof id === "string")
+    || typeof live !== "boolean" || !shippoId.test(transactionId) || !shippoId.test(refundId)
+    || transactionId === refundId || !/^tr_[A-Za-z0-9]{1,252}$/.test(transferId)
+    || !/^trr_[A-Za-z0-9]{1,251}$/.test(reversalId)
+    || !/^tr_[A-Za-z0-9]{1,252}$/.test(repaymentId) || repaymentId === transferId) return conflict;
+
+  if (label.currency !== "usd" || !Number.isSafeInteger(label.cents) || label.cents <= 0 || label.cents > 500000
+    || ![label.packageId, orderId].every(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,255}$/.test(id))
+    || typeof chargeId !== "string" || !/^ch_[A-Za-z0-9]+$/.test(chargeId)
+    || typeof destination !== "string" || !/^acct_[A-Za-z0-9]+$/.test(destination)) return conflict;
+
+  if (billing && (billing.status !== "posted" || billing.refundId !== refundId || billing.transactionId !== transactionId
+    || billing.live !== live || billing.currency !== "usd" || billing.cents !== label.cents
+    || typeof billing.id !== "string" || billing.id === transactionId || billing.id === refundId
+    || !/^[A-Za-z0-9._:-]{1,255}$/.test(billing.id))) return conflict;
+
+  try {
+    if (!readers.shippoKey?.startsWith(live ? "shippo_live_" : "shippo_test_")) return conflict;
+    const response = await readers.request(`https://api.goshippo.com/refunds/${refundId}/`, {
+      method: "GET", headers: { Authorization: `ShippoToken ${readers.shippoKey}` },
+      signal: AbortSignal.timeout(timeout), redirect: "error", cache: "no-store",
+    });
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      return unavailable;
+    }
+    const body = await readResponseTextWithTimeout(response);
+    if (new TextEncoder().encode(body).length >= 4096) return unavailable;
+    const refund = JSON.parse(body);
+    if (refund?.object_id !== refundId || refund.transaction !== transactionId || refund.test !== !live) {
+      return conflict;
+    }
+    if (refund.status === "PENDING" || refund.status === "QUEUED") {
+      return billing ? conflict : { state: "pending" } as const;
+    }
+    if (refund.status !== "SUCCESS") return conflict;
+    if (!billing) return { state: "needs_billing" } as const;
+
+    const options = { timeout, maxNetworkRetries: 0 };
+    const [original, deduction, repayment] = await Promise.all([
+      readers.transfers.retrieve(transferId, options),
+      readers.transfers.retrieveReversal(transferId, reversalId, options),
+      readers.transfers.retrieve(repaymentId, options),
+    ]);
+    const result = checkPostageTransfers(
+      { live, transferId, orderId, chargeId, destination, labels: [label] }, original, [deduction], [repayment],
+    );
+    if (result.state !== "verified") return conflict;
+    return {
+      state: "matched",
+      credit: { id: billing.id, transactionId, currency: billing.currency, cents: billing.cents, status: "credited" },
+      repayment: result.repayments[0],
+    } as const;
+  } catch {
+    // Never expose provider bodies, credentials or private shipping data.
+    return unavailable;
+  }
+}
