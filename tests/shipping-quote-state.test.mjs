@@ -136,6 +136,8 @@ describe("shipping quote state helpers", () => {
     assert.equal(quoteOnlyRateObjectId(""), "");
     assert.equal(quoteOnlyRateObjectId(null), "");
     assert.equal(quoteOnlyRateObjectId("rate id"), "");
+    assert.equal(quoteOnlyRateObjectId("x".repeat(244)).length, 255);
+    assert.equal(quoteOnlyRateObjectId("x".repeat(245)), "");
     assert.equal(quoteOnlyRateObjectId("x".repeat(256)), "");
     assert.equal(isQuoteOnlyRateObjectId("quote-only:rate_123"), true);
     assert.equal(isQuoteOnlyRateObjectId("rate_123"), false);
@@ -372,7 +374,8 @@ describe("shipping quote state helpers", () => {
 
     assert.match(labelRoute, /isPickupRateObjectId,[\s\S]*isQuoteOnlyRateObjectId,[\s\S]*from "@\/lib\/shippingQuoteState"/);
     assert.match(labelRoute, /!isQuoteOnlyRateObjectId\(value\)/);
-    assert.match(labelRoute, /!selectedRateId && !preflight\.storedRateUsable/);
+    assert.match(labelRoute, /if \(!selectedRateId\)/);
+    assert.doesNotMatch(labelRoute, /preflight\.storedRateUsable/);
     assert.match(labelRoute, /replaceSellerLabelQuote\(\{/);
     assert.match(labelRoute, /to: \{[\s\S]*\.\.\.preflight\.shipTo/);
   });

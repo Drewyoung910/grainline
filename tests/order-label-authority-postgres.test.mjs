@@ -525,6 +525,33 @@ describe(`Order label fixed authority in PostgreSQL (${corrected ? "corrected dr
       'seller-user-1', 'order-1', 'rate-1') AS result`)).rows[0].result;
   }
 
+  it("uses a fresh selected label amount after provider rejection and keeps the buyer charge", async () => {
+    const database = await createPartialRefundLabelDatabase();
+    try {
+      const first = await prepareClaim(database);
+      assert.equal(first.amountCents, 725);
+      const rejected = await asRuntime(database, `SELECT public.grainline_order_seller_label_provider_record(
+        'seller-user-1', 'order-1', $1, $2, 'REJECTED',
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'declined') AS result`,
+      [first.claimId, first.claimGeneration]);
+      assert.equal(rejected.rows[0].result.outcome, "released");
+      await asRuntime(database, `SELECT public.grainline_order_seller_label_quote_replace(
+        'seller-user-1', 'order-1', 'shipment-retry',
+        '[{"objectId":"rate-retry","amountCents":815,"currency":"usd","label":"UPS Ground","carrier":"UPS","service":"Ground"}]'::jsonb)`);
+      const retry = (await asRuntime(database, `SELECT public.grainline_order_seller_label_claim(
+        'seller-user-1', 'order-1', 'rate-retry') AS result`)).rows[0].result;
+      assert.equal(retry.outcome, "claimed");
+      assert.equal(retry.rateObjectId, "rate-retry");
+      assert.equal(retry.amountCents, 815);
+      assert.ok(retry.claimGeneration > first.claimGeneration);
+      const order = await database.query(`SELECT "shippingAmountCents", "quotedShippingAmountCents"
+        FROM public."Order" WHERE id = 'order-1'`);
+      assert.deepEqual(order.rows, [{ shippingAmountCents: 900, quotedShippingAmountCents: 900 }]);
+    } finally {
+      await database.close();
+    }
+  });
+
   function recordOutcome(database, claim, outcome) {
     return asRuntime(database, `SELECT public.grainline_order_seller_label_provider_record(
       'seller-user-1', 'order-1', $1, $2, $3, 'txn-outcome',

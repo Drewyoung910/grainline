@@ -313,12 +313,12 @@ export async function replaceSellerLabelQuote(
 }
 
 export async function claimSellerLabelPurchase(
-  input: { actorUserId: string; orderId: string; rateObjectId?: string | null },
+  input: { actorUserId: string; orderId: string; rateObjectId: string },
   client: LabelAuthorityClient = prisma,
 ): Promise<SellerLabelClaimResult> {
   const actor = normalizeDbUserContextUserId(input.actorUserId);
   const orderId = id(input.orderId, "Order label Order id", 191);
-  const rateId = input.rateObjectId == null ? null : id(input.rateObjectId, "Order label rate id");
+  const rateId = id(input.rateObjectId, "Order label rate id");
   const value = await oneResult(client, Prisma.sql`
     SELECT public.grainline_order_seller_label_claim(
       ${actor}::text, ${orderId}::text, ${rateId}::text
@@ -328,7 +328,7 @@ export async function claimSellerLabelPurchase(
   if (unauthorized) return unauthorized;
   const row = record(value, "Order label claim");
   if (row.outcome === "conflict") return conflict(row, "Order label claim");
-  if (row.outcome !== "claimed" || row.orderId !== orderId) {
+  if (row.outcome !== "claimed" || row.orderId !== orderId || row.rateObjectId !== rateId) {
     throw new TypeError("Order label claim result is invalid");
   }
   const claimId = string(row.claimId, "Order label claim id", 255);

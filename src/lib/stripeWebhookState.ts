@@ -5,7 +5,8 @@ import {
   isStaleRefundLock,
 } from "./refundLockState.ts";
 import { STRIPE_DISPUTE_CLOSED_STATUSES } from "./refundRouteState.ts";
-import { SHIPPING_ESTIMATED_DAYS_MAX } from "./shippingRateBounds.ts";
+import { MAX_ORDER_RATE_ID_LENGTH, SHIPPING_ESTIMATED_DAYS_MAX, titleImpliesLocalPickup } from "./shippingRateBounds.ts";
+import { isPickupRateObjectId, isQuoteOnlyRateObjectId } from "./shippingQuoteState.ts";
 
 export { SHIPPING_ESTIMATED_DAYS_MAX };
 
@@ -338,8 +339,24 @@ export function checkoutItemsSubtotalCents({
   return Math.max(0, checkoutSubtotalCents - safeGiftWrappingPriceCents);
 }
 
+// For an already-paid checkout, the session's selected ID distinguishes
+// carrier service from maker pickup even when Stripe omits the display name.
+// Preserve the original title for legacy sessions with no such evidence.
+export function paidCheckoutShippingTitle(id: string | null, title: string | undefined): string | null {
+  if (isPickupRateObjectId(id)) {
+    return title && titleImpliesLocalPickup(title) ? title : "Local pickup";
+  }
+  if (title && isQuoteOnlyRateObjectId(id) && titleImpliesLocalPickup(title)) {
+    return title.replace(/pickup/gi, "collection");
+  }
+  return title || null;
+}
+
 export function normalizeShippoRateObjectId(value: string | null | undefined): string | null {
   if (!value) return null;
+  // Never truncate into a different rate. This non-purchasable ID is
+  // optional and the maker still needs a fresh full-address label quote.
+  if (isQuoteOnlyRateObjectId(value) && value.length > MAX_ORDER_RATE_ID_LENGTH) return null;
   const normalized = value.trim().toLowerCase();
   return normalized === "pickup" || normalized === "fallback" ? null : value;
 }

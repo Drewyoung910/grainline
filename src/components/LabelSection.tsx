@@ -20,6 +20,7 @@ export type LabelSectionProps = {
   labelPurchasedAt: string | null; // ISO string
   fulfillmentStatus: string;
   shippingAmountCents: number;
+  shippingTitle: string | null;
   currency: string;
 };
 
@@ -37,6 +38,7 @@ export default function LabelSection({
   labelPurchasedAt,
   fulfillmentStatus,
   shippingAmountCents,
+  shippingTitle,
   currency,
 }: LabelSectionProps) {
   const [loading, setLoading] = React.useState(false);
@@ -109,6 +111,7 @@ export default function LabelSection({
       });
       const data = await res.json();
       if (res.status === 202 && data.requiresRateSelection) {
+        setSelectedRate(null);
         setRates(data.rates as Rate[]);
         setLoading(false);
         return;
@@ -117,6 +120,9 @@ export default function LabelSection({
       // Success — reload to show updated label state
       window.location.reload();
     } catch (e) {
+      // A rejected or uncertain attempt must go through preflight again.
+      setSelectedRate(null);
+      setRates(null);
       setError((e as Error).message);
       setLoading(false);
     }
@@ -134,14 +140,13 @@ export default function LabelSection({
     return (
       <div className="space-y-3">
         <div className="text-sm font-medium text-neutral-800">Select a shipping rate</div>
+        {shippingTitle && (
+          <p className="text-sm [overflow-wrap:anywhere]">Checkout option · {shippingTitle}</p>
+        )}
         <p className="text-xs text-neutral-500">
           The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping. Check the service and label cost before purchase.
+          If the service is missing, you can buy a label elsewhere and enter tracking manually.
         </p>
-        {error && (
-          <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-            {error}
-          </div>
-        )}
         <ul className="divide-y rounded border bg-white">
           {rates.map((r) => (
             <li key={r.objectId}>
@@ -157,14 +162,14 @@ export default function LabelSection({
                   disabled={loading || confirming}
                   className="shrink-0 accent-[#2C1F1A]"
                 />
-                <div className="flex-1 text-sm">
+                <div className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
                   <span className="font-medium">{r.carrier ?? r.label}</span>
                   {r.service && r.carrier ? <span className="text-neutral-600"> {r.service}</span> : null}
                   {r.estDays ? (
                     <span className="text-neutral-500"> · {r.estDays}d est.</span>
                   ) : null}
                 </div>
-                <div className="text-sm font-medium tabular-nums">
+                <div className="shrink-0 text-sm font-medium tabular-nums">
                   {fmtMoney(r.amountCents, currency)}
                 </div>
               </label>
@@ -191,11 +196,11 @@ export default function LabelSection({
     );
   }
 
-  // --- Default: purchase button ---
+  // --- Default: request rates ---
   return (
     <div className="space-y-1.5">
       {error && (
-        <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           {error}
         </div>
       )}
@@ -204,7 +209,7 @@ export default function LabelSection({
         disabled={loading}
         className="rounded-full bg-[#2C1F1A] px-4 py-2 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-50"
       >
-        {loading ? "Getting rates…" : "Purchase Label"}
+        {loading ? "Getting rates…" : "Get label rates"}
       </button>
       <p className="text-xs text-neutral-500">
         The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping. Your label may cost more or less.

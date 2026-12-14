@@ -28,7 +28,7 @@ for (const mode of ["single", "cart"]) {
     objectId: "rate", amountCents: 500, currency: "usd", displayName: "Ground",
     carrier: "USPS", estDays: 3, subjectHash,
   };
-  function checkout(wrap, existingLock = null) {
+  function checkout(wrap, existingLock = null, selected = rate) {
     let hash;
     const { post, state } = checkoutRouteFixture(path, {
       listingOverrides: {
@@ -43,18 +43,37 @@ for (const mode of ["single", "cart"]) {
       payloadHash: (value) => (hash = checkoutPayloadHash(value)),
     });
     const signed = shippingToken.signRate({
-      ...rate, contextId: mode === "single" ? "listing_1" : "seller",
+      ...selected, contextId: mode === "single" ? "listing_1" : "seller",
       buyerId: "buyer", buyerCity: "Austin", buyerState: "TX", buyerPostal: "78701", buyerCountry: "US",
     });
     return {
       state,
       lock: () => ({ state: "ready", payloadHash: hash, clientSecret: "cs_test_saved_secret_x", sessionId: "cs_test_saved" }),
       pay: (reviewedAmounts, fields) => post({
-        quantity: 2, selectedVariantOptionIds: ["oak"], selectedRate: { ...rate, ...signed },
+        quantity: 2, selectedVariantOptionIds: ["oak"], selectedRate: { ...selected, ...signed },
         giftWrapping: true, reviewedAmounts, ...fields,
       }),
     };
   }
+
+  for (const [reason, fields] of [
+    ["overlong stored rate", { objectId: "quote-only:" + "x".repeat(245) }],
+    ["carrier pickup title", { objectId: "quote-only:delivery", displayName: "Parcel PICKUP Point" }],
+  ]) {
+    test(`${mode}: even an earlier signed ${reason} stops before stock or payment`, async () => {
+      const f = checkout(500, null, { ...rate, ...fields });
+      const res = await f.pay({ itemsCents: 11000, wrapCents: 500 });
+      assert.equal(res.status, 422);
+      assert.match((await res.json()).error, /shipping option/i);
+      assert.deepEqual([f.state.lockReads, f.state.reservations, f.state.createCalls], [0, 0, 0]);
+    });
+  }
+
+  test(`${mode}: a boundary-length shipping ID still permits payment`, async () => {
+    const f = checkout(500, null, { ...rate, objectId: "quote-only:" + "x".repeat(244) });
+    assert.equal((await f.pay({ itemsCents: 11000, wrapCents: 500 })).status, 200);
+    assert.equal(f.state.createCalls, 1);
+  });
 
   test(`${mode}: changed review stops before lock, reservation or payment`, async () => {
     const f = checkout(500);

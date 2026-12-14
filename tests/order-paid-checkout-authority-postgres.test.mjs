@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import * as webhook from "../src/lib/stripeWebhookState.ts";
 import { PGlite } from "@electric-sql/pglite";
 import { sourceSnapshot, provider, paidCheckoutFixtureSql } from "./helpers/order-paid-checkout-fixture.mjs";
 
@@ -180,6 +181,75 @@ describe("Order paid-checkout authority", () => {
       );
     } finally {
       await db.exec("ROLLBACK").catch(() => {});
+    }
+  });
+
+  it("rejects the raw predecessor rate overflow and carrier title that SQL interprets as pickup", async () => {
+    await db.exec("SET ROLE grainline_app_runtime");
+    try {
+      await assert.rejects(apply("evt_paid_order", 1n, provider({
+        shippoRateObjectId: "quote-only:" + "x".repeat(245),
+      })), /provider string is invalid/);
+      await assert.rejects(apply("evt_paid_order", 1n, provider({
+        shippingTitle: "Parcel Pickup Point", shippoRateObjectId: "quote-only:ground",
+      })), /fulfillment projection is invalid/);
+    } finally {
+      await db.exec("RESET ROLE");
+    }
+  });
+
+  for (const [name, id, title, expectedId] of [
+    ["longest supported ID", "quote-only:" + "x".repeat(244), "Ground", "quote-only:" + "x".repeat(244)],
+    ["old oversized quote", "quote-only:" + "x".repeat(245), "Ground", null],
+    ["carrier collection", "quote-only:ground", "Parcel Pickup Point", "quote-only:ground"],
+  ]) {
+    it(`records and replays a paid ${name} as shipping without changing the charge`, async () => {
+      const projection = provider({
+        shippoRateObjectId: webhook.normalizeShippoRateObjectId(id),
+        shippingTitle: webhook.paidCheckoutShippingTitle(id, title),
+      });
+      await db.exec("BEGIN");
+      try {
+        await db.exec("SET LOCAL ROLE grainline_app_runtime");
+        const result = await apply("evt_paid_order", 1n, projection);
+        assert.equal(result[0].outcome, "created");
+        const replay = await apply("evt_paid_order", 1n, projection);
+        assert.equal(replay[0].outcome, "replayed");
+        assert.equal(replay[0].order_id, result[0].order_id);
+        await db.exec("RESET ROLE");
+        const orders = rows(await db.query(`
+          SELECT "fulfillmentMethod", "shippoRateObjectId", "chargedTotalCents", "shippingAmountCents"
+          FROM public."Order" WHERE "stripeSessionId" = 'cs_test_proof'
+        `));
+        assert.deepEqual(orders, [{ fulfillmentMethod: "SHIPPING", shippoRateObjectId: expectedId,
+          chargedTotalCents: 650, shippingAmountCents: 100 }]);
+      } finally {
+        await db.exec("ROLLBACK");
+      }
+    });
+  }
+
+  it("keeps explicit local pickup when the paid session omits the display name", async () => {
+    await db.exec("BEGIN");
+    try {
+      const snapshot = sourceSnapshot();
+      snapshot.seller.allowLocalPickup = true;
+      await db.query(`UPDATE public."CheckoutStockReservation" SET "sourceSnapshot" = $1::jsonb
+        WHERE id = 'reservation-1'`, [JSON.stringify(snapshot)]);
+      await db.exec("SET LOCAL ROLE grainline_app_runtime");
+      const result = await apply("evt_paid_order", 1n, provider({
+        shippingTitle: webhook.paidCheckoutShippingTitle("pickup", undefined),
+        shippoRateObjectId: webhook.normalizeShippoRateObjectId("pickup"),
+        shippingAmountCents: 0, quotedShippingAmountCents: 0, chargedTotalCents: 550,
+      }));
+      assert.equal(result[0].outcome, "created");
+      await db.exec("RESET ROLE");
+      assert.deepEqual(rows(await db.query(`
+        SELECT "fulfillmentMethod", "shippoRateObjectId", "shippingAmountCents"
+        FROM public."Order" WHERE "stripeSessionId" = 'cs_test_proof'
+      `)), [{ fulfillmentMethod: "PICKUP", shippoRateObjectId: null, shippingAmountCents: 0 }]);
+    } finally {
+      await db.exec("ROLLBACK");
     }
   });
 

@@ -82,19 +82,12 @@ function isPurchasableRateObjectId(value: string | null | undefined): value is s
 }
 
 function prioritizeAndTrim(rates: FixedLabelRate[], max = 4): FixedLabelRate[] {
-  const scored = rates.map((rate) => {
-    const isUps = (rate.carrier || "").toLowerCase().includes("ups");
-    const isGround = (rate.service || "").toLowerCase().includes("ground")
-      || rate.label.toLowerCase().includes("ground");
-    return { ...rate, boost: isUps && isGround ? 1 : 0 };
-  });
-  scored.sort((left, right) =>
-    right.boost - left.boost
-    || left.amountCents - right.amountCents
+  const sorted = [...rates].sort((left, right) =>
+    left.amountCents - right.amountCents
     || (left.estDays ?? 999) - (right.estDays ?? 999));
   const seen = new Set<string>();
   const selected: FixedLabelRate[] = [];
-  for (const { boost: _boost, ...rate } of scored) {
+  for (const rate of sorted) {
     const key = `${(rate.carrier || "").toLowerCase()}|${(rate.service || rate.label).toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -207,7 +200,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (preflight.outcome === "conflict") return conflictResponse(preflight.reason);
 
     const selectedRateId = payload.rateObjectId ?? null;
-    if (!selectedRateId && !preflight.storedRateUsable) {
+    // After a rejected purchase the stored ID can belong to the seller's
+    // last label while the order amount still belongs to the buyer's quote.
+    // Only an explicit selection can claim a priced, unexpired label rate.
+    if (!selectedRateId) {
       const { rates, shipmentId } = await shippoRatesMultiPiece({
         from: {
           ...preflight.shipFrom,

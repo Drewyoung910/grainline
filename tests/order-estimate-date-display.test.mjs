@@ -226,7 +226,7 @@ for (const client of [false, true]) {
     assert.match(html, /href="\/api\/orders\/order-fixture\/label" target="_blank" rel="noopener noreferrer"/);
     assert.match(html, /Label purchased/);
     assert.match(html, /https:\/\/www\.ups\.com\/track\?tracknum=tracking-fixture/);
-    assert.doesNotMatch(html, /Purchase Label<\/button>/);
+    assert.doesNotMatch(html, /Get label rates<\/button>/);
   });
 }
 
@@ -238,9 +238,55 @@ test("an invalid purchased timestamp is not rendered as Invalid Date", () => {
   assert.doesNotMatch(labelHtml("not-a-date"), /Invalid Date|dateTime=/);
 });
 
+test("rejected label purchase shows the error and requires a fresh selection before retry", async t => {
+  const state = [];
+  let cursor = 0;
+  const Label = loadWithStubs(source("src/components/LabelSection.tsx"), {
+    "@/lib/money": money,
+    react: { ...React, useState(initial) {
+      const index = cursor++;
+      if (index === state.length) state.push(initial);
+      return [state[index], value => { state[index] = value; }];
+    } },
+  }).default;
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    assert.equal(url, "/api/orders/order-fixture/label");
+    const payload = JSON.parse(body);
+    sent.push(payload);
+    if (payload.rateObjectId) return Response.json({ error: "Carrier declined" }, { status: 409 });
+    return Response.json({ requiresRateSelection: true, rates: [
+      { objectId: "rate-1", label: "UPS Ground", amountCents: 725 },
+    ] }, { status: 202 });
+  });
+  function render() {
+    cursor = 0;
+    const tree = Label({ orderId: "order-fixture", fulfillmentStatus: "PENDING",
+      shippingTitle: "USPS Priority", shippingAmountCents: 900, currency: "usd" });
+    return { html: renderToStaticMarkup(tree), button: nodes(tree).find(node => node.type === "button"),
+      radio: nodes(tree).find(node => node.type === "input") };
+  }
+  await render().button.props.onClick();
+  const picker = render();
+  assert.match(picker.html, /USPS Priority/);
+  assert.match(picker.html, /buyer paid \$9\.00/);
+  assert.match(picker.html, /UPS Ground/);
+  assert.match(picker.html, /\$7\.25/);
+  assert.equal(picker.button.props.disabled, true);
+  picker.radio.props.onChange();
+  await render().button.props.onClick();
+  const retry = render();
+  assert.match(retry.html, /Carrier declined/);
+  assert.equal(retry.radio, undefined);
+  await retry.button.props.onClick();
+  assert.deepEqual(sent, [{}, { rateObjectId: "rate-1" }, {}]);
+  assert.equal(render().button.props.disabled, true);
+  assert.equal(render().radio.props.checked, false);
+});
+
 test("label purchase separates the buyer charge from the maker cost even on free shipping", () => {
   const html = labelHtml(null, false, null);
-  assert.match(html, />Purchase Label<\/button>/);
+  assert.match(html, />Get label rates<\/button>/);
   assert.match(html, /buyer paid \$5\.00 for shipping/);
   const free = labelHtml(null, false, null, "PENDING", 0);
   assert.match(free, /buyer paid \$0\.00 for shipping/);

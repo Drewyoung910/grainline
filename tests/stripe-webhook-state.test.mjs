@@ -16,6 +16,7 @@ const {
   isStaleStripeEvent,
   latestSuccessfulRefund,
   normalizeShippoRateObjectId,
+  paidCheckoutShippingTitle,
   POSTGRES_INT_MAX,
   payoutFailureState,
   parseBoundedPositiveInt,
@@ -495,6 +496,16 @@ describe("Stripe webhook state helpers", () => {
       }),
       null,
     );
+  });
+
+  it("preserves explicit maker pickup, legacy titles and unambiguous shipping on paid events", () => {
+    assert.equal(paidCheckoutShippingTitle("pickup", undefined), "Local pickup");
+    assert.equal(paidCheckoutShippingTitle("pickup", "Local Pickup (Free)"), "Local Pickup (Free)");
+    assert.equal(paidCheckoutShippingTitle(null, "Legacy pickup"), "Legacy pickup");
+    assert.equal(paidCheckoutShippingTitle(null, undefined), null);
+    assert.equal(paidCheckoutShippingTitle("quote-only:ground", "Ground (3d)"), "Ground (3d)");
+    assert.equal(paidCheckoutShippingTitle("quote-only:ground", "Pickup Point PICKUP"), "collection Point collection");
+    assert.equal(normalizeShippoRateObjectId("quote-only:" + "x".repeat(255)), null);
   });
 
   it("does not persist synthetic Shippo pickup/fallback IDs", () => {

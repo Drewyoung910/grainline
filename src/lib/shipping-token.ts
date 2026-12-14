@@ -1,4 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { MAX_ORDER_RATE_ID_LENGTH, titleImpliesLocalPickup } from "./shippingRateBounds.ts";
+import { isPickupRateObjectId } from "./shippingQuoteState.ts";
 
 export const SHIPPING_RATE_TOKEN_TTL_SECONDS = 30 * 60;
 export const SHIPPING_RATE_FUTURE_SKEW_SECONDS = 5 * 60;
@@ -194,6 +196,16 @@ export function verifyRate(
       ok: false,
       error: "Invalid shipping rate.",
       status: 400,
+    };
+  }
+
+  // Older tabs can still present a correctly signed but unfulfillable offer.
+  if (fields.objectId.length > MAX_ORDER_RATE_ID_LENGTH ||
+      titleImpliesLocalPickup(fields.displayName) !== isPickupRateObjectId(fields.objectId)) {
+    return {
+      ok: false,
+      error: "Please go back and select a new shipping option.",
+      status: 422,
     };
   }
 

@@ -39,11 +39,20 @@ async function deliver(payload, options = {}) {
     "@/lib/stripe": { stripe: {
       webhooks: stripe.webhooks, events: { retrieve: async () => options.full },
       checkout: { sessions: {
-        retrieve: async () => payload.data.object, listLineItems: async () => ({ data: [], has_more: false }),
+        retrieve: async () => payload.data.object, listLineItems: async () => ({ data: options.lines ?? [], has_more: false }),
       } },
     } },
     "@/lib/stripeWebhookState": webhook,
     "@/lib/prismaRawSqlError": sqlErrors,
+    ...(options.lines ? {
+      "@/lib/checkoutPaymentIntentRefs": refs,
+      "@/lib/orderCheckoutExistingAuthority": { readExistingCheckoutOrder: async () => ({ outcome: "absent" }) },
+      "@/lib/orderPaidCheckoutAuthority": { createOrderFromPaidCheckout: async input => {
+        calls.push(["write", input]);
+        return { outcome: "created" };
+      } },
+      "@/lib/orderCheckoutPostpaymentAuthority": { readCheckoutPostpaymentProjection: async () => ({ outcome: "blocked" }) },
+    } : {}),
     ...(options.checkout ? {
       "@/lib/security": { logSecurityEvent: () => {} },
       "@/lib/checkoutPaymentIntentRefs": refs,
@@ -127,6 +136,39 @@ for (const [name, patch] of Object.entries({
     const { status, calls } = await deliver({ ...event, data: { object: { ...refund, ...patch } } });
     assert.ok(status >= 400);
     assert.deepEqual(calls.map(row => row[0]), ["reserve", "fail"]);
+  });
+}
+
+for (const mode of ["single", "cart"]) {
+  test(`signed ${mode} completion preserves the charged shipping amount and local pickup decision`, async () => {
+    for (const [selectedRateObjectId, display_name, expectedTitle, expectedId, cents] of [
+      ["quote-only:" + "x".repeat(255), "Express", "Express", null, 27000],
+      ["quote-only:point", "Carrier Pickup Point", "Carrier collection Point", "quote-only:point", 6100],
+      ["pickup", undefined, "Local pickup", null, 0],
+      ["quote-only:normal", "Ground", "Ground", "quote-only:normal", 6100],
+    ]) {
+      const metadata = { buyerId: "buyer", checkoutReservationId: "reservation", selectedRateObjectId,
+        ...(mode === "cart" ? { cartId: "cart" } : { listingId: "piece" }),
+        quotedShippingAmountCents: String(cents), quotedToLine1: "1 Main", quotedToCity: "Austin",
+        quotedToState: "TX", quotedToPostalCode: "78701" };
+      const lines = [{ quantity: 2, price: { unit_amount: 5500,
+        product: { metadata: { listingId: "piece", cartItemId: "line", variantKey: "oak" } } } }];
+      const session = { id: "cs_paid", object: "checkout.session", payment_status: "paid", currency: "usd",
+        metadata, amount_total: 11000 + cents, amount_subtotal: 11000,
+        shipping_cost: { amount_subtotal: cents, shipping_rate: { display_name } },
+        payment_intent: { id: "pi_paid", latest_charge: { id: "ch_paid", transfer: "tr_paid" } } };
+      const { status, calls } = await deliver({ ...event, id: "evt_paid", type: "checkout.session.completed",
+        data: { object: session } }, { lines });
+      assert.equal(status, 200);
+      assert.deepEqual(calls.map(row => row[0]), ["reserve", "write", "complete"]);
+      const { provider } = calls[1][1];
+      assert.equal(provider.shippingTitle, expectedTitle);
+      assert.equal(provider.shippoRateObjectId, expectedId);
+      assert.equal(provider.shippingAmountCents, cents);
+      assert.equal(provider.chargedTotalCents, 11000 + cents);
+      assert.deepEqual(provider.paidItems, [{ sourceKey: mode === "cart" ? "line" : "single:piece",
+        listingId: "piece", quantity: 2, unitAmountCents: 5500, variantKey: "oak" }]);
+    }
   });
 }
 

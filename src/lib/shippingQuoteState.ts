@@ -1,4 +1,4 @@
-import { SHIPPING_ESTIMATED_DAYS_MAX } from "./shippingRateBounds.ts";
+import { MAX_ORDER_RATE_ID_LENGTH, SHIPPING_ESTIMATED_DAYS_MAX, titleImpliesLocalPickup } from "./shippingRateBounds.ts";
 
 export const DEFAULT_FALLBACK_SHIPPING_CENTS = 1500;
 export const MIN_FALLBACK_SHIPPING_CENTS = 500;
@@ -127,7 +127,8 @@ export function isPickupRateObjectId(value: string | null | undefined) {
 
 export function quoteOnlyRateObjectId(objectId: string | null | undefined) {
   const trimmed = objectId?.trim();
-  return trimmed && /^[A-Za-z0-9._:-]{1,255}$/.test(trimmed)
+  return trimmed && trimmed.length + SHIPPO_QUOTE_ONLY_RATE_PREFIX.length <= MAX_ORDER_RATE_ID_LENGTH
+    && /^[A-Za-z0-9._:-]+$/.test(trimmed)
     ? `${SHIPPO_QUOTE_ONLY_RATE_PREFIX}${trimmed}`
     : "";
 }
@@ -169,6 +170,7 @@ export function checkoutRateText(value: unknown) {
   const carrier = safeProviderLabelPart(value.provider || value.carrier);
   const service = safeProviderLabelPart(value.servicelevel?.name || value.service);
   if (!objectId || !carrier || !service) return null;
+  if (titleImpliesLocalPickup(carrier) || titleImpliesLocalPickup(service)) return null;
   return { objectId, carrier, service, amount: value.amount, estimatedDays: value.estimated_days };
 }
 

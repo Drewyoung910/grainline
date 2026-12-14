@@ -24,6 +24,9 @@ const listing = {
 };
 
 const unusableText = {
+  "prefixed id too long": { object_id: "x".repeat(245) },
+  "carrier pickup service": { servicelevel: { name: "Parcel PICKUP Point" } },
+  "carrier pickup name": { provider: "Pickup Carrier" },
   "missing id": { object_id: null },
   "invalid id": { object_id: "rate id" },
   "blank service": { servicelevel: { name: "  " } },
@@ -130,7 +133,10 @@ for (const mode of ["cart", "single"]) {
             const invalid = [null, { ...rate, provider: {} }, { ...rate, object_id: 3 },
               { ...rate, servicelevel: { name: "   " } },
               { ...rate, object_id: "bad", currency: ["USD"] }];
-            if (scenario === "malformed sibling" || scenario === "malformed filtered") invalid.push(rate);
+            if (scenario === "malformed sibling" || scenario === "malformed filtered") {
+              invalid.push({ ...rate, object_id: "x".repeat(245) },
+                { ...rate, object_id: "nearby", servicelevel: { name: "Shop Pickup" } }, rate);
+            }
             return { rates: invalid };
           }
           return { rates: [rate] };

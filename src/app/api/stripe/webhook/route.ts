@@ -57,6 +57,7 @@ import {
   isStaleStripeEvent,
   latestSuccessfulRefund,
   normalizeShippoRateObjectId,
+  paidCheckoutShippingTitle,
   parseBoundedPositiveInt,
   parseOptionalNonNegativeInt,
   requireCheckoutChargedTotalCents,
@@ -628,7 +629,6 @@ export async function POST(req: Request) {
         service?: string;
         service_level?: { name?: string };
       } | null;
-      const shippingTitle: string | undefined = shippingRateObj?.display_name || undefined;
       const taxAmountCents: number = s.total_details?.amount_tax ?? 0;
 
       const buyerEmail: string | undefined = s.customer_details?.email || undefined;
@@ -673,10 +673,8 @@ export async function POST(req: Request) {
 
       // Shippo IDs from metadata / selected shipping rate
       const shippoShipmentId: string | null = sessionMeta.shippoShipmentId || null;
-      const selectedRateObjectId: string | null = sessionMeta.selectedRateObjectId || null;
-      const shippoRateObjectId: string | null = normalizeShippoRateObjectId(
-        selectedRateObjectId || shippingRateObj?.metadata?.objectId || null,
-      );
+      const selectedRateObjectId = sessionMeta.selectedRateObjectId || shippingRateObj?.metadata?.objectId || null;
+      const shippoRateObjectId = normalizeShippoRateObjectId(selectedRateObjectId);
 
       // estDays stored in shipping rate metadata at checkout time; default 7 if missing/out-of-range
       const rawEstDays = shippingRateObj?.metadata?.estDays;
@@ -984,7 +982,7 @@ export async function POST(req: Request) {
           currency,
           chargedTotalCents,
           itemsSubtotalCents,
-          shippingTitle: shippingTitle ?? null,
+          shippingTitle: paidCheckoutShippingTitle(selectedRateObjectId, shippingRateObj?.display_name),
           shippingAmountCents,
           taxAmountCents,
           buyerEmail: buyerEmail ?? null,

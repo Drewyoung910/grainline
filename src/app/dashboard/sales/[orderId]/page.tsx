@@ -773,6 +773,7 @@ export default async function SellerOrderDetailPage({
                     labelPurchasedAt={order.labelPurchasedAt?.toISOString() ?? null}
                     fulfillmentStatus={status}
                     shippingAmountCents={shipping}
+                    shippingTitle={order.shippingTitle}
                     currency={currency}
                   />
 

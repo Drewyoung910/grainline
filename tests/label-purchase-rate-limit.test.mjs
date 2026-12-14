@@ -13,7 +13,7 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ blocked = [], preflight = "ready" } = {}) {
+function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, rates } = {}) {
   const spent = [];
   const state = { quotes: 0, claims: 0, preflights: 0 };
   const purchaseLimiter = { name: "purchase" };
@@ -48,11 +48,14 @@ function fixture({ blocked = [], preflight = "ready" } = {}) {
       sellerLabelPreflight: async () => (state.preflights += 1, preflight === "conflict"
         ? { outcome: "conflict", reason: "active_case" }
         : {
-        outcome: "ready", currency: "usd", storedRateUsable: false,
+        outcome: "ready", currency: "usd", storedRateUsable,
         packageWeightGrams: 500, packageLengthCm: 10, packageWidthCm: 10, packageHeightCm: 10,
         shipFrom: { ...address, phone: "5125550100" }, shipTo: address,
       }),
-      replaceSellerLabelQuote: async () => ({ outcome: "stored" }),
+      replaceSellerLabelQuote: async (quote) => {
+        state.stored = JSON.parse(JSON.stringify(quote.rates));
+        return { outcome: "changed" };
+      },
       claimSellerLabelPurchase: async () => {
         state.claims += 1;
         return { outcome: "conflict", reason: "rate_expired" };
@@ -64,7 +67,7 @@ function fixture({ blocked = [], preflight = "ready" } = {}) {
         state.quotes += 1;
         return {
           shipmentId: "shipment",
-          rates: [{ objectId: "rate", amount: 900, currency: "USD", provider: "USPS", servicelevel_name: "Ground" }],
+          rates: rates ?? [{ objectId: "rate", amount: 900, currency: "USD", provider: "USPS", servicelevel_name: "Ground" }],
         };
       },
       normalizeShippoRateCurrency: (value) => value.toLowerCase(),
@@ -98,6 +101,38 @@ test("getting label rates does not use up the label purchase limit", async () =>
   assert.equal(response.status, 202);
   assert.equal(subject.state.quotes, 1);
   assert.deepEqual(subject.spent, ["request"]);
+});
+
+test("retrying without an explicit choice only quotes, even when a prior label rate is stored", async () => {
+  for (const body of [{}, { rateObjectId: null }]) {
+    const subject = fixture({ storedRateUsable: true });
+    const response = await subject.post(body);
+    assert.equal(response.status, 202);
+    const result = await response.json();
+    assert.equal(result.requiresRateSelection, true);
+    assert.deepEqual(subject.state.stored, result.rates);
+    assert.equal(subject.state.quotes, 1);
+    assert.equal(subject.state.claims, 0);
+    assert.deepEqual(subject.spent, ["request"]);
+  }
+});
+
+test("the four cheapest distinct label services are shown and stored, with faster ties first", async () => {
+  const rates = [
+    ["expensive", "UPS", "Ground", 27000, 5],
+    ["slow", "USPS", "Ground", 6100, 5],
+    ["duplicate", "USPS", "Air", 8000, 1],
+    ["fast", "USPS", "Air", 6100, 2],
+    ["saver", "UPS", "Saver", 6500, 3],
+    ["other", "FedEx", "Ground", 7000, 4],
+  ].map(([objectId, provider, servicelevel_name, amount, est_days]) =>
+    ({ objectId, provider, servicelevel_name, amount, est_days, currency: "USD" }));
+  const subject = fixture({ rates });
+  const response = await subject.post({});
+  assert.equal(response.status, 202);
+  const result = await response.json();
+  assert.deepEqual(result.rates.map(rate => rate.objectId), ["fast", "slow", "saver", "other"]);
+  assert.deepEqual(subject.state.stored, result.rates);
 });
 
 test("buying a chosen rate spends one purchase token", async () => {
