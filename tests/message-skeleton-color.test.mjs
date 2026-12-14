@@ -15,13 +15,14 @@ describe("message skeleton colors", () => {
 
     const inbox = source("src/app/messages/page.tsx");
     assert.equal(existsSync(new URL("../src/app/messages/[id]/loading.tsx", import.meta.url)), true);
-    assert.match(source("src/app/messages/loading.tsx"), /aria-label="Loading messages"/);
+    assert.match(source("src/app/messages/loading.tsx"), /<MessagesInboxSkeleton \/>/);
+    assert.match(source("src/components/MessagesInboxSkeleton.tsx"), /aria-label="Loading messages"/);
     assert.match(inbox, /<Suspense fallback={<MessagesInboxSkeleton \/>}>/);
     assert.match(inbox, /async function MessagesInbox/);
   });
 
   it("matches the loaded inbox and uses the shared skeleton sweep", () => {
-    const inbox = source("src/app/messages/page.tsx");
+    const inbox = source("src/components/MessagesInboxSkeleton.tsx");
     const thread = source("src/app/messages/[id]/loading.tsx");
 
     // Match the restored open list, with a visible base surface even if the
@@ -31,6 +32,14 @@ describe("message skeleton colors", () => {
     assert.match(thread, /search-skeleton/);
     assert.doesNotMatch(inbox, /bg-\[#E3DCCB\] animate-pulse/);
     assert.doesNotMatch(thread, /bg-\[#E3DCCB\] animate-pulse/);
+  });
+
+  it("opens Messages on desktop straight to Choose a conversation, not a thread skeleton", () => {
+    for (const path of ["src/app/messages/page.tsx", "src/components/MessagesInboxSkeleton.tsx"]) {
+      assert.match(source(path), /<ChooseConversation \/>/, path);
+    }
+    assert.match(source("src/app/messages/layout.tsx"), /role="status"[\s\S]*Loading messages/);
+    assert.doesNotMatch(source("src/app/messages/layout.tsx"), /InboxLoading|ChooseConversation|skeleton/);
   });
 
   it("keeps the thread fallback in the same cream pane and composer as the loaded UI", () => {

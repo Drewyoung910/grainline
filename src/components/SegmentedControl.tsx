@@ -14,7 +14,8 @@ export type SegmentOption = {
 };
 
 // The motion study's sliding toggle: a cream track with a white thumb that
-// springs to the chosen option. Radio mode is a keyboard radiogroup (arrow
+// glides to the chosen option. No bounce: it carried the thumb past the last
+// option and into the gap that frames it. Radio mode is a keyboard radiogroup (arrow
 // keys, Home, End); link mode moves the thumb as soon as an option is clicked,
 // before the next page arrives.
 export default function SegmentedControl({
@@ -26,6 +27,7 @@ export default function SegmentedControl({
   name,
   size = "md",
   fullWidth = false,
+  dense = false,
   linkScroll,
   onLinkClick,
   navigateHref,
@@ -43,6 +45,9 @@ export default function SegmentedControl({
   name?: string;
   size?: "sm" | "md";
   fullWidth?: boolean;
+  /** Less space is guaranteed around each label, for tracks that carry counts
+   * in a narrow column. Spare width is still shared out between them. */
+  dense?: boolean;
   linkScroll?: boolean;
   onLinkClick?: () => void;
   // A URL-backed owner can combine this choice with other pending controls.
@@ -74,24 +79,52 @@ export default function SegmentedControl({
   } | null>(null);
   const suppressClickRef = React.useRef(false);
   const [thumb, setThumb] = React.useState<{ left: number; width: number; animate: boolean } | null>(null);
+  // Wider than the row that holds it (Listings on a phone): a swipe scrolls
+  // the row, and only a mouse can still pull the thumb.
+  const [scrollViewportWidth, setScrollViewportWidth] = React.useState(0);
+  const overflows = scrollViewportWidth > 0;
 
   React.useLayoutEffect(() => {
     const measure = () => {
       const element = optionRefs.current.get(activeValue);
       if (!element) return;
       setThumb((previous) => ({
+        // Layout offsets, not getBoundingClientRect: the option is usually
+        // still springing back from its own press when this runs.
         left: element.offsetLeft,
         width: element.offsetWidth,
         animate: previous !== null,
       }));
+      const row = trackRef.current?.parentElement;
+      setScrollViewportWidth(row && row.scrollWidth > row.clientWidth + 1
+        && ["auto", "scroll"].includes(getComputedStyle(row).overflowX) ? row.clientWidth : 0);
     };
     measure();
     const track = trackRef.current;
     if (!track || typeof ResizeObserver === "undefined") return;
+    // The options too: a late font or a changed count resizes them without
+    // resizing a full-width track.
     const observer = new ResizeObserver(measure);
     observer.observe(track);
+    if (track.parentElement) observer.observe(track.parentElement);
+    for (const element of optionRefs.current.values()) observer.observe(element);
     return () => observer.disconnect();
   }, [activeValue, optionKey]);
+
+  // Keep the chosen option on screen when the row scrolls, without moving the page.
+  React.useEffect(() => {
+    const row = trackRef.current?.parentElement;
+    const element = optionRefs.current.get(activeValue);
+    if (!scrollViewportWidth || !row || !element) return;
+    // The row and track may have different offset parents. Measure both
+    // against the viewport without including the pressed option's scale.
+    const track = trackRef.current;
+    if (!track) return;
+    const left = row.scrollLeft + track.getBoundingClientRect().left - row.getBoundingClientRect().left
+      - row.clientLeft + element.offsetLeft - (row.clientWidth - element.offsetWidth) / 2;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    row.scrollTo({ left: Math.max(0, left), behavior: reduce ? "auto" : "smooth" });
+  }, [activeValue, scrollViewportWidth, optionKey]);
 
   const choose = (next: string) => {
     // A second fast click on the still-current URL value must cancel a pending
@@ -152,6 +185,7 @@ export default function SegmentedControl({
       onKeyDown={linkMode ? undefined : onKeyDown}
       onPointerDown={(event) => {
         if (event.button !== 0 || !event.isPrimary || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (overflows && event.pointerType !== "mouse") return;
         dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false,
           value: activeValue, startValue: activeValue, sourceValue: value, sourceResetKey: resetKey };
       }}
@@ -216,14 +250,17 @@ export default function SegmentedControl({
         event.preventDefault();
         event.stopPropagation();
       }}
-      className={`relative touch-pan-y ${fullWidth ? "grid w-full grid-flow-col auto-cols-auto" : "inline-grid w-max justify-self-start grid-flow-col auto-cols-auto"} rounded-full bg-[#EAE4D9] p-1 ring-1 ring-inset ring-[#2C1F1A]/[0.07] ${className}`}
+      // A link is draggable by default, and the browser's own drag cancels the
+      // slide, so every URL-backed slider stood still when it was pulled.
+      onDragStart={(event) => event.preventDefault()}
+      className={`relative ${overflows ? "touch-auto" : "touch-pan-y"} ${fullWidth ? "grid w-full grid-flow-col auto-cols-auto" : "inline-grid w-max justify-self-start grid-flow-col auto-cols-auto"} rounded-full bg-[#EAE4D9] p-1 ring-1 ring-inset ring-[#2C1F1A]/[0.07] ${className}`}
     >
       {thumb && (
         <span
           aria-hidden="true"
           className={`pointer-events-none absolute bottom-1 left-0 top-1 rounded-full bg-white shadow-[0_1px_2px_rgba(44,31,26,0.12),0_0_0_0.5px_rgba(44,31,26,0.06)] ${
             thumb.animate
-              ? "transition-[translate,width] duration-[420ms] ease-[cubic-bezier(0.34,1.2,0.64,1)] motion-reduce:transition-none"
+              ? "transition-[translate,width] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
               : ""
           }`}
           style={{ width: thumb.width, translate: `${thumb.left}px 0` }}
@@ -235,7 +272,7 @@ export default function SegmentedControl({
         // carries the white fill itself so nothing flashes.
         const fallbackFill = selected && !thumb ? " bg-white shadow-[0_1px_2px_rgba(44,31,26,0.12),0_0_0_0.5px_rgba(44,31,26,0.06)]" : "";
         const optionClass = `relative z-[1] inline-flex ${height} items-center justify-center ${
-          fullWidth ? "rounded-full px-2.5 text-center leading-[1.15]" : "whitespace-nowrap rounded-full px-3"
+          fullWidth ? `rounded-full ${dense ? "px-1.5" : "px-2.5"} text-center leading-[1.15]` : "whitespace-nowrap rounded-full px-3"
         } ${text} font-medium transition-colors duration-300 focus-visible:outline-offset-[-2px] ${
           selected ? "text-[#2C1F1A]" : "text-neutral-600 hover:text-neutral-900"
         }${fallbackFill}`;
@@ -250,6 +287,7 @@ export default function SegmentedControl({
               ref={setRef}
               href={option.href}
               scroll={linkScroll}
+              draggable={false}
               aria-label={option.ariaLabel}
               aria-current={selected ? "page" : undefined}
               onPointerUp={(event) => event.currentTarget.blur()}

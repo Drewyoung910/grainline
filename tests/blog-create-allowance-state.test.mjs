@@ -63,7 +63,7 @@ async function fixture({ role = "USER", missingSellerAtSubmit = false, writeFail
   });
   const authority = loadWithStubs(source("src/lib/blogFeaturedListingAccess.ts"), {
     "@/lib/blog": blog, "@prisma/client": { ListingStatus: { ACTIVE: "ACTIVE" } },
-    "@/lib/listingOwnerAccess": { listingOwnerSummaryRows: async (...args) => { featuredReads.push(args); return ids.map(id => ({ id })); } },
+    "@/lib/listingOwnerAccess": { listingOwnerSummaryRows: async (...args) => { featuredReads.push(args); return ids.map(id => ({ id, photos: [] })); } },
     "@/lib/listingPublicCatalogAccess": { listingPublicCatalogPage: async (...args) => { featuredReads.push(args); return { listings: ids.map(id => ({ id })) }; } },
   });
   const tx = { blogPost: { create: async ({ data }) => {
@@ -95,6 +95,7 @@ async function fixture({ role = "USER", missingSellerAtSubmit = false, writeFail
     "next/server": { after: callback => scheduled.push(callback) },
   });
   const tree = await loaded.default(), action = nodes(tree).find(node => node.type === "blog-form").props.action;
+  featuredReads.length = 0; // the editor's cover photos; only what saving reads is counted below
   return {
     rates, writes, slugReads, mediaReads, featuredReads, scheduled, session, actor,
     createAttempts: () => createAttempts,

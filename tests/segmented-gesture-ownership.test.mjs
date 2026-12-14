@@ -294,3 +294,78 @@ test("native modified links do not invoke or mutate the shared query resolver", 
   assert.deepEqual(f.navigations, []);
   assert.deepEqual(f.linkClicks, []);
 });
+
+test("sliders: a link option can't start the browser's own drag, which cancelled the slide", () => {
+  const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
+  const react = {
+    useState: (initial) => [typeof initial === "function" ? initial() : initial, () => {}],
+    useRef: (initial) => ({ current: initial }), useEffect() {}, useLayoutEffect() {},
+  };
+  const SegmentedControl = loadWithStubs("src/components/SegmentedControl.tsx", {
+    react, "react/jsx-runtime": jsx, "next/link": { default: "a" }, "next/navigation": { useRouter: () => ({}) },
+  }).default;
+  const tree = SegmentedControl({ label: "Filter", value: "all", options: [{ value: "all", label: "All", href: "/a" }, { value: "sold", label: "Sold", href: "/b" }] });
+  const links = [tree.props.children].flat(2).filter((node) => node?.type === "a");
+  assert.equal(links.length, 2);
+  assert.ok(links.every((link) => link.props.draggable === false));
+  let prevented = false;
+  tree.props.onDragStart({ preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+});
+
+test("a resized tab row centers its selection relative to the scroller, not the page", t => {
+  const observed = new Set(), scrolls = [], slots = [];
+  let index, layout, effect, resize;
+  const row = { clientWidth: 200, clientLeft: 1, scrollWidth: 500, scrollLeft: 30,
+    getBoundingClientRect: () => ({ left: 320 }), scrollTo: options => scrolls.push(options) };
+  const track = { parentElement: row, offsetLeft: 780, getBoundingClientRect: () => ({ left: 301 }) };
+  const globals = {
+    window: { matchMedia: () => ({ matches: true }) },
+    getComputedStyle: () => ({ overflowX: "auto" }),
+    ResizeObserver: class {
+      constructor(fn) { resize = fn; }
+      observe(node) { observed.add(node); }
+      disconnect() { observed.clear(); }
+    },
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => { if (prior) Object.defineProperty(globalThis, name, prior); else delete globalThis[name]; });
+  }
+  const hooks = {
+    useRef(value) { return slots[index++] ??= { current: value }; },
+    useState(value) {
+      const cell = hooks.useRef(value);
+      return [cell.current, next => { cell.current = typeof next === "function" ? next(cell.current) : next; }];
+    },
+    useLayoutEffect(fn) { layout = fn; },
+    useEffect(fn) { effect = fn; },
+  };
+  const Control = loadWithStubs("src/components/SegmentedControl.tsx", {
+    react: hooks, "react/jsx-runtime": jsx, "next/navigation": { useRouter: () => ({}) },
+  }).default;
+  function render() {
+    index = 0;
+    const tree = Control({ label: "Filter", value: "all", options: [{ label: "All", value: "all" }] });
+    tree.props.ref.current = track;
+    nodes(tree).find(node => node.props?.role === "radio").props.ref({ offsetLeft: 200, offsetWidth: 60 });
+    return tree;
+  }
+  render();
+  const cleanup = layout();
+  assert.ok(observed.has(row));
+  assert.match(render().props.className, /touch-auto/);
+  effect();
+  assert.deepEqual(scrolls, [{ left: 140, behavior: "auto" }]);
+  row.clientWidth = 160;
+  resize();
+  render();
+  effect();
+  assert.equal(scrolls.at(-1).left, 160);
+  row.clientWidth = 600;
+  resize();
+  assert.match(render().props.className, /touch-pan-y/);
+  cleanup();
+  assert.equal(observed.size, 0);
+});

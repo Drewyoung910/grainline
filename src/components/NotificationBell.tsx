@@ -557,7 +557,7 @@ export default function NotificationBell({
       <button
         ref={triggerRef}
         onClick={handleOpen}
-        className={`group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 motion-safe:active:scale-[0.92] ${open && !closing ? "bg-current/10" : ""}`}
+        className={`group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press ${open && !closing ? "bg-current/10" : ""}`}
         aria-label="Notifications"
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -643,11 +643,11 @@ export default function NotificationBell({
           </ul>
 
           {/* Footer */}
-          <div className={`p-1.5 ${notificationFooterClass}`}>
+          <div className={notificationFooterClass}>
             <Link
               href="/dashboard/notifications"
               onClick={closeDropdown}
-              className="flex min-h-10 items-center justify-center rounded-xl text-[13px] font-medium text-neutral-700 transition-[background-color,color,scale] duration-150 hover:bg-[#F7F5F0] hover:text-neutral-900 active:bg-[#EFEAE0] motion-safe:active:scale-[0.97]"
+              className={`flex min-h-12 items-center justify-center text-[13px] font-medium text-neutral-700 transition-colors duration-150 hover:text-neutral-900 active:bg-[#EFEAE0] focus-visible:outline-offset-[-2px] ${notificationRowHoverClass}`}
             >
               See all notifications
             </Link>

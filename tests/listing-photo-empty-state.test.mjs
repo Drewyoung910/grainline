@@ -163,6 +163,7 @@ test("existing crop guard: a late file read cannot open under the actual Alt edi
   const Grid = loadWithStubs(source("src/components/EditPhotoGrid.tsx"), {
     react: gridRuntime.react, "react/jsx-runtime": jsx, "@/components/ImageRecropButton": { default: "crop-control" },
     "@/lib/dialogFocus": { useBodyScrollLock: () => {}, useDialogFocus: () => {} }, "@/lib/formDraftChange": { notifyFormDraftChange: () => {} },
+    "@/hooks/useSortableGrid": { useSortableGrid: () => ({ listRef: { current: null }, move: () => {}, announcement: "" }) },
   }).default;
   gridTree = gridRuntime.render(Grid, props);
   const cropProps = nodes(gridTree).find(node => node.type === "crop-control").props;
@@ -184,4 +185,52 @@ test("existing crop guard: a late file read cannot open under the actual Alt edi
     const retry = nodes(cropTree).find(node => node.type === "button").props.onClick(); resolveFile({ name: "original.jpg" }); await retry;
     cropTree = cropRuntime.render(Crop, cropProps); assert.ok(nodes(cropTree).some(node => node.type === "crop-modal"));
   } finally { activeDialog = null; gridRuntime.cleanup(); cropRuntime.cleanup(); }
+});
+
+for (const action of ["move", "remove"]) {
+  test(`a crop finishing after a photo ${action} never replaces the next photo`, () => {
+    const r = runtime();
+    let move;
+    const props = { photos: ["oak", "ash"].map(id => ({ id, url: id, altText: id })) };
+    const Grid = loadWithStubs(source("src/components/EditPhotoGrid.tsx"), {
+      react: r.react, "react/jsx-runtime": jsx,
+      "@/components/ImageRecropButton": { default: "crop" },
+      "@/components/PhotoOrderControls": { PhotoRemoveButton: "remove" },
+      "@/lib/sortableGrid": loadWithStubs(source("src/lib/sortableGrid.ts")),
+      "@/hooks/useSortableGrid": { useSortableGrid: fn => { move = fn; return { move: fn }; } },
+    }).default;
+    const render = () => nodes(r.render(Grid, props));
+    const initial = render();
+    const finishCrop = initial.find(node => node.type === "crop").props.onCropped;
+    if (action === "move") move(0, 1);
+    else initial.find(node => node.type === "remove").props.onRemove(0);
+    render();
+    finishCrop("oak-crop");
+    const manifest = JSON.parse(render().find(node => node.props.name === "photoManifestJson").props.value);
+    assert.deepEqual(manifest.map(p => [p.id, p.url, p.altText]), action === "move"
+      ? [["ash", "ash", "ash"], ["oak", "oak-crop", "oak"]]
+      : [["ash", "ash", "ash"]]);
+    r.cleanup();
+  });
+}
+
+test("workshop gallery reorders the submitted alt text with the image through a delayed crop", () => {
+  const r = runtime();
+  const props = { initialUrls: ["oak", "ash"], initialAltTexts: ["Oak cabinet", "Ash bowl"] };
+  const Gallery = loadWithStubs(source("src/components/GalleryUploader.tsx"), {
+    react: { ...r.react, useId: () => "id" }, "react/jsx-runtime": jsx,
+    "@/components/ImageRecropButton": { default: "crop" },
+    "@/lib/sortableGrid": loadWithStubs(source("src/lib/sortableGrid.ts")),
+    "@/hooks/useSortableGrid": { useSortableGrid: move => ({ move }) },
+  }).default;
+  const render = () => nodes(r.render(Gallery, props));
+  const initial = render();
+  const finishCrop = initial.find(node => node.type === "crop").props.onCropped;
+  initial.find(node => node.props["aria-label"] === "Move gallery image 1 later").props.onClick();
+  render();
+  finishCrop("oak-crop");
+  const values = name => render().filter(node => node.props.name === name).map(node => node.props.value);
+  assert.deepEqual(values("galleryImageUrls"), ["ash", "oak-crop"]);
+  assert.deepEqual(values("galleryAltTexts"), ["Ash bowl", "Oak cabinet"]);
+  r.cleanup();
 });

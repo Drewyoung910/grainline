@@ -84,8 +84,7 @@ describe("post-launch UI follow-ups", () => {
     ]) {
       const text = source(path);
       assert.match(text, /border-neutral-200/);
-      assert.match(text, /bg-\[#2C1F1A\]/);
-      assert.match(text, /rounded-md/);
+      assert.match(text, /btn btn-sm btn-primary/, "uploads use the shared button");
       assert.doesNotMatch(text, /bg-black/);
     }
   });
@@ -544,7 +543,7 @@ describe("post-launch UI follow-ups", () => {
     );
   });
 
-  it("keeps text entry on the global field-focus contract without local halos", () => {
+  it("keeps text entry on the shared field-focus contract without local halos", () => {
     const globals = source("src/app/globals.css");
     const blogComment = source("src/components/BlogCommentForm.tsx");
     const messageComposer = source("src/components/MessageComposer.tsx");
@@ -553,14 +552,15 @@ describe("post-launch UI follow-ups", () => {
     const textFocus = /:where\(input, textarea, select, \[contenteditable="true"\]\):not\([^\n]+\):focus-visible\s*\{([^}]+)\}/.exec(globals)?.[1];
     assert.ok(textFocus, "text entry retains its shared focus rule");
     assert.match(textFocus, /outline: none;/);
-    assert.match(textFocus, /box-shadow: none;/);
-    assert.match(messageComposer, /focus-within:border-stone-400/);
-    assert.doesNotMatch(messageComposer, /focus-within:shadow|focus-within:ring/);
-    assert.match(
-      globals,
-      /border-color: #a8a29e;/,
-      "fields use the quiet stone border Drew approved, not a dark keyline",
-    );
+    // Drew, 2026-12-13: not a thin dark outline. One warm edge and a soft glow,
+    // defined once and shared by fields and the shells that hold them.
+    assert.match(globals, /--field-focus-edge: #c39a68;/);
+    assert.equal(globals.match(/border-color: var\(--field-focus-edge\);/g)?.length, 2, "fields and field shells share one edge");
+    assert.equal(globals.match(/box-shadow: var\(--field-focus-glow\);/g)?.length, 2, "and one glow");
+    assert.match(globals, /@utility field-shell \{[\s\S]*?&:focus-within/);
+    assert.doesNotMatch(globals, /border-color: #a8a29e;/);
+    assert.match(messageComposer, /field-shell/);
+    assert.doesNotMatch(messageComposer, /focus-within:/);
     assert.match(globals, /:where\(\[tabindex="-1"\]\):focus \{\s*outline: none;/);
     assert.match(globals, /outline: 2px solid #78716c;/, "keyboard focus remains visible without espresso frames");
     assert.match(blogComment, /rounded-md border border-neutral-200 bg-white/);
@@ -571,10 +571,10 @@ describe("post-launch UI follow-ups", () => {
       "src/components/BanUserButton.tsx",
       "src/app/admin/users/page.tsx",
     ]) {
-      assert.doesNotMatch(source(path), /focus(?:-visible)?:ring/, `${path} inherits the shared quiet field border`);
+      assert.doesNotMatch(source(path), /focus(?:-visible)?:ring/, `${path} inherits the shared field focus`);
     }
-    // The composer is a pill: the field is borderless and the pill's border
-    // shifts quietly, with no lift shadow (Drew, 2026-12-12).
+    // The composer is a pill: the field is borderless and the pill takes the
+    // shared focus edge.
     assert.doesNotMatch(messageComposer, /focus:border|focus:ring/);
     assert.match(docs, /Blog comment form[\s\S]*inherits the sitewide text-field focus treatment/);
     assert.match(docs, /MessageComposer\.tsx[\s\S]*sitewide field-focus treatment/);

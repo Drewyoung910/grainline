@@ -531,7 +531,7 @@ export default async function NewListingPage({
 
         <div>
           <label htmlFor="listing-price" className="block text-sm font-medium text-neutral-700 mb-1">Price</label>
-          <div className="flex items-center rounded-md border border-neutral-200 bg-white focus-within:border-stone-400">
+          <div className="flex items-center rounded-md border border-neutral-200 bg-white field-shell">
             <span className="pl-3 text-sm text-neutral-500" aria-hidden="true">$</span>
             <input id="listing-price" name="price" type="text" inputMode="decimal" pattern={"\\d+(\\.\\d{1,2})?|\\.\\d{1,2}"} required placeholder="0.00" className="w-full rounded-md border-0 bg-transparent px-2 py-2 text-sm focus-visible:shadow-none focus-visible:outline-none" />
           </div>

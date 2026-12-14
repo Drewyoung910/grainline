@@ -90,6 +90,7 @@ async function DashboardPageContent({
     ordersToShipCapped: orderQueue?.capped ?? false,
     // What to make or pack, not who bought it.
     orderNames: (orderQueue?.awaiting ?? []).map((order) => order.items[0]?.title ?? sellerFacingOrderBuyerLabel(order, "Buyer")),
+    orderImageUrl: orderQueue?.awaiting[0]?.items[0]?.imageUrl ?? null,
     unreadMessages: unreadMessages ?? 0,
     underReview: listingAttention?.underReview ?? 0,
     underReviewTitle: listingAttention?.underReviewTitle ?? null,
@@ -226,9 +227,20 @@ async function DashboardPageContent({
                     href={row.href}
                     className="group flex items-center gap-3.5 py-3"
                   >
-                    <span className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#EFEAE0] text-[#2C1F1A]">
-                      <Icon size={18} />
-                    </span>
+                    {row.imageUrl ? (
+                      <MediaImage
+                        src={row.imageUrl}
+                        alt=""
+                        width={38}
+                        height={38}
+                        className="size-[38px] shrink-0 rounded-[10px] bg-[#EFEAE0] object-cover"
+                        fallbackClassName="size-[38px] shrink-0 rounded-[10px] bg-[#EFEAE0]"
+                      />
+                    ) : (
+                      <span className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#EFEAE0] text-[#2C1F1A]">
+                        <Icon size={18} />
+                      </span>
+                    )}
                     <span className="min-w-0 flex-1">
                       <span className="block font-medium text-neutral-900">{row.title}</span>
                       <span className="block text-sm text-neutral-500 sm:truncate">{row.detail}</span>

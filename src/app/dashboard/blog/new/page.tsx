@@ -17,7 +17,7 @@ import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { parseCreateBlogStatus } from "@/lib/blogStatusInput";
 import { fanOutBlogPostToFollowers } from "@/lib/followerBlogNotifications";
 import { sellerOwnerBlogEditor } from "@/lib/sellerProfileOwnerAccess";
-import { verifiedBlogFeaturedListingIds } from "@/lib/blogFeaturedListingAccess";
+import { listingsWithCovers, verifiedBlogFeaturedListingIds } from "@/lib/blogFeaturedListingAccess";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -131,6 +131,9 @@ export default async function NewBlogPostPage() {
       isStaff: isStaffUser,
       listingIds: featuredListingIds,
     });
+    if (verifiedFeaturedListingIds.length !== new Set(featuredListingIds).size) {
+      return { ok: false, error: "A selected listing is no longer available. Remove it from the selection and try again." };
+    }
 
     // Field/media/type refusals do not spend a daily admission. Keep it before
     // slug probing and the write, including all collision retries. Publishing
@@ -247,7 +250,7 @@ export default async function NewBlogPostPage() {
         <BlogPostForm
           action={createBlogPost}
           isStaff={isStaff}
-          listings={seller ? [...seller.listings] : []}
+          listings={seller ? await listingsWithCovers(me.id, seller.listings) : []}
           submitLabel="Create Post"
         />
       </section>

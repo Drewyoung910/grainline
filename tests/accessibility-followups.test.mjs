@@ -250,8 +250,8 @@ describe("accessibility follow-ups", () => {
     assert.match(galleryUploader, /ariaLabel=\{`Adjust gallery image \$\{i \+ 1\}`\}/);
     assert.match(recropButton, /aria-label=\{accessibleButtonLabel\}/);
     assert.match(galleryUploader, /aria-label=\{`Edit alt text for gallery image \$\{i \+ 1\}`\}/);
-    assert.match(galleryUploader, /aria-label=\{`Move gallery image \$\{i \+ 1\} left`\}/);
-    assert.match(galleryUploader, /aria-label=\{`Move gallery image \$\{i \+ 1\} right`\}/);
+    assert.match(galleryUploader, /aria-label=\{`Move gallery image \$\{i \+ 1\} earlier`\}/);
+    assert.match(galleryUploader, /aria-label=\{`Move gallery image \$\{i \+ 1\} later`\}/);
     assert.match(galleryUploader, /aria-label=\{`Remove gallery image \$\{i \+ 1\}`\}/);
     assert.match(galleryUploader, /const closeAltEditor = React\.useCallback\(\(\) => \{\s*setAltEditingIndex\(null\);\s*setAltDraft\(""\);/);
     for (const modal of [photoManager, editPhotoGrid]) {

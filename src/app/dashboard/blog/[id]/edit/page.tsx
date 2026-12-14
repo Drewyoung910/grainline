@@ -17,7 +17,7 @@ import { captureProfanityFlag } from "@/lib/profanityTelemetry";
 import { parseUpdateBlogStatus } from "@/lib/blogStatusInput";
 import { fanOutBlogPostToFollowers } from "@/lib/followerBlogNotifications";
 import { sellerOwnerBlogEditor } from "@/lib/sellerProfileOwnerAccess";
-import { verifiedBlogFeaturedListingIds } from "@/lib/blogFeaturedListingAccess";
+import { listingsWithCovers, verifiedBlogFeaturedListingIds } from "@/lib/blogFeaturedListingAccess";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -42,11 +42,12 @@ export default async function EditBlogPostPage({
         materialDisclosure: true,
         metaDescription: true, coverImageUrl: true, videoUrl: true,
       type: true, status: true, tags: true, featuredListingIds: true,
-      authorId: true,
+      authorId: true, updatedAt: true,
     },
   });
   if (!post || post.authorId !== me.id) return notFound();
 
+  const openedAt = post.updatedAt.getTime();
   const isStaff = me.role === "EMPLOYEE" || me.role === "ADMIN";
 
   const seller = await sellerOwnerBlogEditor(me.id);
@@ -72,6 +73,10 @@ export default async function EditBlogPostPage({
       },
     });
     if (!existing || existing.authorId !== author.id) return { ok: false, error: "Post not found." };
+
+    if (existing.updatedAt.getTime() !== openedAt) {
+      return { ok: false, error: "This post changed after you opened it. Copy your edits before reloading the latest version." };
+    }
 
     const isStaffUser = author.role === "EMPLOYEE" || author.role === "ADMIN";
 
@@ -140,6 +145,9 @@ export default async function EditBlogPostPage({
       isStaff: isStaffUser,
       listingIds: featuredListingIds,
     });
+    if (verifiedFeaturedListingIds.length !== new Set(featuredListingIds).size) {
+      return { ok: false, error: "A selected listing is no longer available. Remove it from the selection and try again." };
+    }
 
     // `publishedAt` is the first-publication timestamp. Keep it when a post is
     // archived/drafted so re-publishing cannot look like a brand-new post.
@@ -239,7 +247,7 @@ export default async function EditBlogPostPage({
         action={updateBlogPost}
         isStaff={isStaff}
         allowArchive
-        listings={seller ? [...seller.listings] : []}
+        listings={seller ? await listingsWithCovers(me.id, seller.listings) : []}
         submitLabel="Save changes"
         defaultValues={{
           title: post.title,

@@ -8,7 +8,10 @@ import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { uploadedFileUrls } from "@/lib/uploadedFileUrl";
-import { ChevronRight } from "@/components/icons";
+import { ChevronLeft, ChevronRight } from "@/components/icons";
+import { PhotoOrderHint } from "@/components/PhotoOrderControls";
+import { useSortableGrid } from "@/hooks/useSortableGrid";
+import { movedItem } from "@/lib/sortableGrid";
 
 export default function GalleryUploader({
   initialUrls = [],
@@ -28,8 +31,6 @@ export default function GalleryUploader({
   const altDialogRef = React.useRef<HTMLDivElement>(null);
   const altDialogTitleId = React.useId();
   const altTextareaId = React.useId();
-  const dragItem = React.useRef<number | null>(null);
-  const dragOverItem = React.useRef<number | null>(null);
   const altEditorOpen = altEditingIndex !== null;
 
   const closeAltEditor = React.useCallback(() => {
@@ -65,23 +66,9 @@ export default function GalleryUploader({
     );
   }
 
-  function movePhoto(from: number, to: number) {
-    if (from === to || from < 0 || to < 0 || from >= urls.length || to >= urls.length) return;
-    const nextUrls = [...urls];
-    const nextAlts = [...altTexts];
-    const [url] = nextUrls.splice(from, 1);
-    const [alt] = nextAlts.splice(from, 1);
-    nextUrls.splice(to, 0, url);
-    nextAlts.splice(to, 0, alt ?? "");
-    updateUrlsAndAlts(nextUrls, nextAlts);
-  }
-
-  function handleDrop() {
-    if (dragItem.current == null || dragOverItem.current == null) return;
-    movePhoto(dragItem.current, dragOverItem.current);
-    dragItem.current = null;
-    dragOverItem.current = null;
-  }
+  const { listRef, move: movePhoto, announcement } = useSortableGrid((from, to) => {
+    updateUrlsAndAlts(movedItem(urls, from, to), movedItem(altTexts, from, to));
+  }, "Gallery image");
 
   function openAltEditor(index: number) {
     setAltEditingIndex(index);
@@ -107,28 +94,22 @@ export default function GalleryUploader({
 
       {/* Existing images grid */}
       {urls.length > 0 && (
-        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+        <div ref={listRef} className="relative grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           {urls.map((url, i) => (
             <div
-              key={`${url}:${i}`}
-              className="group relative"
-              draggable
-              onDragStart={() => {
-                dragItem.current = i;
-              }}
-              onDragEnter={() => {
-                dragOverItem.current = i;
-              }}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={handleDrop}
+              // Follows the photo, not its place, so sorting never rebuilds it.
+              key={urls.indexOf(url) === i ? url : `${url}:${i}`}
+              data-sortable-item=""
+              className="relative rounded-xl"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={url}
                 alt={`Gallery ${i + 1}`}
-                className="aspect-[3/2] w-full rounded-md border border-neutral-200 object-cover"
+                className="aspect-[3/2] w-full rounded-xl border border-neutral-200 bg-[#EFEAE0] object-cover"
+                draggable={false}
               />
-              <div className="absolute bottom-1 left-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1">
                 <div className="flex flex-wrap gap-1">
                   <ImageRecropButton
                     imageUrl={url}
@@ -137,46 +118,47 @@ export default function GalleryUploader({
                     filename={`gallery-${i + 1}.jpg`}
                     label="Adjust"
                     ariaLabel={`Adjust gallery image ${i + 1}`}
-                    onCropped={(newUrl) => editUrls((prev) => prev.map((value, index) => index === i ? newUrl : value))}
-                    className="rounded-md bg-white/95 px-2 py-1 text-[11px] font-medium text-neutral-900 shadow-sm ring-1 ring-neutral-200 hover:bg-white disabled:opacity-50"
+                    onCropped={(newUrl) => editUrls((prev) => {
+                      const target = prev.indexOf(url);
+                      if (target < 0 || target !== prev.lastIndexOf(url)) return prev;
+                      return prev.map((value, index) => index === target ? newUrl : value);
+                    })}
+                    className="rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-medium text-neutral-900 shadow-sm ring-1 ring-neutral-200 hover:bg-white disabled:opacity-50"
                   />
                   <button
                     type="button"
                     onClick={() => openAltEditor(i)}
                     aria-label={`Edit alt text for gallery image ${i + 1}`}
-                    className="rounded-md bg-white/95 px-2 py-1 text-[11px] font-medium text-neutral-900 shadow-sm ring-1 ring-neutral-200 hover:bg-white"
+                    className="rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-medium text-neutral-900 shadow-sm ring-1 ring-neutral-200 hover:bg-white"
                   >
                     Alt
                   </button>
                 </div>
-              </div>
-              <div className="absolute bottom-1 right-1 flex gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                <button
-                  type="button"
-                  onClick={() => movePhoto(i, i - 1)}
-                  disabled={i === 0}
-                  className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs shadow-sm hover:bg-neutral-50 disabled:opacity-40"
-                  style={{ borderRadius: "9999px" }}
-                  aria-label={`Move gallery image ${i + 1} left`}
-                >
-                  ←
-                </button>
-                <button
-                  type="button"
-                  onClick={() => movePhoto(i, i + 1)}
-                  disabled={i === urls.length - 1}
-                  className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs shadow-sm hover:bg-neutral-50 disabled:opacity-40"
-                  style={{ borderRadius: "9999px" }}
-                  aria-label={`Move gallery image ${i + 1} right`}
-                >
-                  <ChevronRight size={16} />
-                </button>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => movePhoto(i, i - 1)}
+                    disabled={i === 0}
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs shadow-sm hover:bg-neutral-50 disabled:opacity-40"
+                    aria-label={`Move gallery image ${i + 1} earlier`}
+                  >
+                    <ChevronLeft size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => movePhoto(i, i + 1)}
+                    disabled={i === urls.length - 1}
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white text-xs shadow-sm hover:bg-neutral-50 disabled:opacity-40"
+                    aria-label={`Move gallery image ${i + 1} later`}
+                  >
+                    <ChevronRight size={16} />
+                  </button>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => removePhoto(i)}
-                className="absolute top-1 right-1 bg-white border border-neutral-200 rounded-full h-7 w-7 text-sm flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-red-50 hover:text-red-600 after:absolute after:-inset-2"
-                style={{ borderRadius: "9999px" }}
+                className="absolute right-1.5 top-1.5 bg-white border border-neutral-200 rounded-full h-8 w-8 text-sm flex items-center justify-center hover:bg-red-50 hover:text-red-600 after:absolute after:-inset-2"
                 aria-label={`Remove gallery image ${i + 1}`}
               >
                 ×
@@ -186,13 +168,15 @@ export default function GalleryUploader({
         </div>
       )}
 
+      <p role="status" className="sr-only">{announcement}</p>
+
       {urls.length < maxImages && (
         <UploadButton
           endpoint="galleryImage"
           maxFiles={maxImages - urls.length}
           cropAspect={3 / 2}
           appearance={{
-            button: "bg-[#2C1F1A] text-white text-xs px-3 py-2 hover:bg-[#3A2A24]",
+            button: "btn btn-sm btn-primary",
             container: "inline-block",
             allowedContent: "hidden",
           }}
@@ -207,7 +191,7 @@ export default function GalleryUploader({
       )}
 
       <p className="text-xs text-neutral-500">
-        {urls.length}/{maxImages} photos uploaded
+        {urls.length}/{maxImages} photos uploaded.{urls.length > 1 && <>{" "}<PhotoOrderHint /></>}
       </p>
 
       {altEditingIndex != null && (

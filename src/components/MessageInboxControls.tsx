@@ -16,12 +16,15 @@ export function messageInboxHref(tab: MessageInboxTab, query: string, workspace?
   return suffix ? `/messages?${suffix}` : "/messages";
 }
 
+// Red means something needs you. Conversations waiting on the other person
+// don't, so theirs is a plain number, which also keeps the tabs inside the
+// narrow list beside a thread.
 function CountBadge({ children, tone, more = false }: { children: number; tone: "alert" | "neutral"; more?: boolean }) {
   return (
     <span
-      className={`ml-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] tabular-nums text-white ${
-        tone === "alert" ? "bg-red-600" : "bg-[#2C1F1A]"
-      }`}
+      className={tone === "alert"
+        ? "ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] tabular-nums text-white"
+        : "ml-1 text-[11px] tabular-nums text-neutral-600"}
     >
       {children > 99 ? "99+" : more ? `${children}+` : children}
     </span>
@@ -56,12 +59,14 @@ export default function MessageInboxControls({
     : messageInboxHref(nextTab, query, workspace);
 
   return (
-    <div className="grid min-w-0 gap-3">
+    // minmax(0, 1fr): the tabs can never stretch the search box past the pane.
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <SegmentedControl
         label="Conversations"
         value={tab}
         fullWidth
         size="sm"
+        dense
         className="max-w-full"
         onChange={controlled ? (value) => onTabChange?.(value as MessageInboxTab) : undefined}
         options={[
@@ -100,7 +105,7 @@ export default function MessageInboxControls({
       >
         {tab !== "inbox" && <input type="hidden" name="tab" value={tab} />}
         {workspace && <input type="hidden" name="workspace" value={workspace} />}
-        <div className="group/search flex min-h-11 min-w-0 flex-1 items-center overflow-hidden rounded-full border border-[#2C1F1A]/16 bg-white shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] transition-[border-color,box-shadow] focus-within:border-[#2C1F1A]/28 focus-within:shadow-[0_10px_24px_-15px_rgba(44,31,26,0.9)]">
+        <div className="group/search flex min-h-11 min-w-0 flex-1 items-center overflow-hidden rounded-full border border-[#2C1F1A]/16 bg-white shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] field-shell">
           <button
             type="submit"
             aria-label="Search messages"

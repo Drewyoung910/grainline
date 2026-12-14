@@ -1,16 +1,20 @@
 // src/components/PhotoManager.tsx
 "use client";
 
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useRef } from "react";
 import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import ImageRecropButton from "@/components/ImageRecropButton";
 import UploadButton from "@/components/R2UploadButton";
 import { emitToast } from "@/components/Toast";
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { uploadedFileUrls } from "@/lib/uploadedFileUrl";
-import { ChevronRight } from "@/components/icons";
+import { PHOTO_ACTION_CLASS, PhotoMoveButtons, PhotoOrderHint, PhotoRemoveButton } from "@/components/PhotoOrderControls";
+import { useSortableGrid } from "@/hooks/useSortableGrid";
+import { movedItem } from "@/lib/sortableGrid";
 
 type ManagedPhoto = {
+  // Stays the same when the photo moves or is re-cropped.
+  key: string;
   url: string;
   // Pre-crop source preserved so re-crop can zoom back out to the full
   // original frame instead of treating the currently-displayed (possibly
@@ -23,21 +27,12 @@ type ManagedPhoto = {
 export default function PhotoManager({ max = 8 }: { max?: number }) {
   const [photos, setPhotos] = useState<ManagedPhoto[]>([]);
   const [altModalIdx, setAltModalIdx] = useState<number | null>(null);
-  const [dragEnabled, setDragEnabled] = useState(false);
   const altDialogRef = useRef<HTMLDivElement>(null);
 
-  // Drag state
-  const dragItem = useRef<number | null>(null);
-  const dragOverItem = useRef<number | null>(null);
   const altModalOpen = altModalIdx !== null && !!photos[altModalIdx];
 
   useDialogFocus(altModalOpen, altDialogRef, () => setAltModalIdx(null));
   useBodyScrollLock(altModalOpen);
-
-  useEffect(() => {
-    const coarsePointer = window.matchMedia?.("(pointer: coarse)")?.matches ?? false;
-    setDragEnabled(!coarsePointer && "ondragstart" in document);
-  }, []);
 
   // Photo changes come from buttons and drags, not form fields, so tell the
   // form a draft changed (it warns before leaving and keeps the edit if a
@@ -48,52 +43,9 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
     notifyFormDraftChange(rootRef.current);
   };
 
-  function handleDragStart(e: React.DragEvent, idx: number) {
-    dragItem.current = idx;
-    e.dataTransfer.effectAllowed = "move";
-    const img = e.currentTarget.querySelector("img");
-    if (img) e.dataTransfer.setDragImage(img, 50, 50);
-  }
-
-  function handleDragOver(e: React.DragEvent, idx: number) {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-    dragOverItem.current = idx;
-  }
-
-  function handleDrop(e: React.DragEvent) {
-    e.preventDefault();
-    const from = dragItem.current;
-    const to = dragOverItem.current;
-    dragItem.current = null;
-    dragOverItem.current = null;
-    if (from === null || to === null || from === to) return;
-
-    editPhotos((prev) => {
-      const next = [...prev];
-      const [dragged] = next.splice(from, 1);
-      next.splice(to, 0, dragged);
-      return next;
-    });
-  }
-
-  const moveUp = useCallback((index: number) => {
-    if (index <= 0) return;
-    editPhotos((prev) => {
-      const next = [...prev];
-      [next[index - 1], next[index]] = [next[index], next[index - 1]];
-      return next;
-    });
-  }, []);
-
-  const moveDown = useCallback((index: number) => {
-    editPhotos((prev) => {
-      if (index >= prev.length - 1) return prev;
-      const next = [...prev];
-      [next[index], next[index + 1]] = [next[index + 1], next[index]];
-      return next;
-    });
-  }, []);
+  const { listRef, move, announcement } = useSortableGrid((from, to) => {
+    editPhotos((prev) => movedItem(prev, from, to));
+  });
 
   const remove = useCallback((index: number) => {
     editPhotos((prev) => prev.filter((_, i) => i !== index));
@@ -105,18 +57,8 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
     );
   }, []);
 
-  const makeCover = useCallback((index: number) => {
-    if (index <= 0) return;
-    editPhotos((prev) => {
-      const next = [...prev];
-      const [moved] = next.splice(index, 1);
-      next.unshift(moved);
-      return next;
-    });
-  }, []);
-
-  const replacePhoto = useCallback((index: number, url: string) => {
-    editPhotos((prev) => prev.map((photo, i) => i === index ? { ...photo, url } : photo));
+  const replacePhoto = useCallback((source: ManagedPhoto, url: string) => {
+    editPhotos((prev) => prev.map((photo) => photo.key === source.key && photo.url === source.url ? { ...photo, url } : photo));
   }, []);
 
   return (
@@ -125,8 +67,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
         <UploadButton
           endpoint="listingImage"
           appearance={{
-            button:
-              "rounded-md bg-[#2C1F1A] px-3 py-2 text-white hover:bg-[#3A2A24]",
+            button: "btn btn-sm btn-primary",
             container: "inline-block",
             allowedContent: "hidden",
           }}
@@ -136,6 +77,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
           }}
           onClientUploadComplete={(files) => {
             const newPhotos: ManagedPhoto[] = uploadedFileUrls(files).map((url) => ({
+              key: url,
               url,
               originalUrl: url, // upload IS the original (no crop applied yet)
               altText: "",
@@ -149,7 +91,7 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
       )}
 
       <p className="text-xs text-neutral-500">
-        Upload up to {max} photos (12MB each). First photo is the cover.
+        Upload up to {max} photos (12MB each). First photo is the cover.{photos.length > 1 && <>{" "}<PhotoOrderHint /></>}
         Cards crop to a 4:5 portrait, so center your subject. Use Re-crop later if you want to control the framing.
       </p>
 
@@ -171,109 +113,67 @@ export default function PhotoManager({ max = 8 }: { max?: number }) {
       />
 
       {photos.length > 0 && (
-        <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+        <ul ref={listRef} className="relative grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
           {photos.map((photo, i) => (
             <li
-              key={`${photo.url}-${i}`}
-              draggable={dragEnabled}
-              onDragStart={dragEnabled ? (e) => handleDragStart(e, i) : undefined}
-              onDragOver={dragEnabled ? (e) => handleDragOver(e, i) : undefined}
-              onDrop={dragEnabled ? (e) => handleDrop(e) : undefined}
-              onDragEnd={dragEnabled ? () => {
-                dragItem.current = null;
-                dragOverItem.current = null;
-              } : undefined}
-              className={`rounded-lg border border-neutral-200 overflow-hidden bg-white select-none ${
-                dragEnabled ? "cursor-grab active:cursor-grabbing" : ""
-              }`}
+              key={photo.key}
+              data-sortable-item=""
+              className="rounded-xl border border-neutral-200 bg-white"
             >
-              <div className="relative" draggable={false}>
+              <div className="relative">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={photo.url}
                   alt={photo.altText || `Photo ${i + 1}`}
-                  className="aspect-[4/5] w-full object-cover"
+                  className="aspect-[4/5] w-full rounded-t-[11px] bg-[#EFEAE0] object-cover"
                   draggable={false}
                 />
                 {i === 0 && (
-                  <span className="absolute left-2 top-2 rounded bg-black/80 px-2 py-0.5 text-xs text-white">
+                  <span className="absolute left-2 top-2 rounded-full bg-[#2C1F1A]/90 px-2.5 py-0.5 text-xs font-medium text-[#FBF8F3]">
                     Cover
                   </span>
                 )}
-                <button
-                  type="button"
-                  onClick={() => remove(i)}
-                  className="absolute right-2 top-2 flex min-h-11 min-w-11 items-center justify-center rounded-full bg-black/70 text-white hover:bg-black/85 transition-colors"
-                  title="Remove photo"
-                  aria-label={`Remove photo ${i + 1}`}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                    <line x1="18" y1="6" x2="6" y2="18" />
-                    <line x1="6" y1="6" x2="18" y2="18" />
-                  </svg>
-                </button>
+                <PhotoRemoveButton index={i} onRemove={remove} />
               </div>
 
               {/* Bottom controls */}
-              <div className="p-2 flex flex-wrap items-center gap-2 text-xs" draggable={false}>
-                <div className="flex flex-wrap items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 p-2">
+                <PhotoMoveButtons index={i} count={photos.length} onMove={move} />
+                {i !== 0 && (
                   <button
                     type="button"
-                    onClick={() => moveUp(i)}
-                    disabled={i === 0}
-                    className="min-h-11 min-w-11 rounded border border-neutral-200 px-2 hover:bg-neutral-50 disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="Move earlier"
-                    aria-label={`Move photo ${i + 1} earlier in order`}
+                    onClick={() => move(i, 0)}
+                    className={PHOTO_ACTION_CLASS}
+                    aria-label={`Make photo ${i + 1} the cover photo`}
                   >
-                    ←
+                    Cover
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => moveDown(i)}
-                    disabled={i === photos.length - 1}
-                    className="min-h-11 min-w-11 rounded border border-neutral-200 px-2 hover:bg-neutral-50 disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="Move later"
-                    aria-label={`Move photo ${i + 1} later in order`}
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                </div>
-                <div className="flex items-center gap-1">
-                  <ImageRecropButton
-                    imageUrl={photo.url}
-                    originalImageUrl={photo.originalUrl}
-                    endpoint="listingImage"
-                    cropAspect={4 / 5}
-                    filename={`listing-photo-${i + 1}.jpg`}
-                    label="Re-crop"
-                    onCropped={(url) => replacePhoto(i, url)}
-                    className="min-h-11 rounded border border-neutral-200 px-3 hover:bg-neutral-50 disabled:opacity-50"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setAltModalIdx(i)}
-                    className="min-h-11 rounded border border-neutral-200 px-3 hover:bg-neutral-50"
-                    title="Edit alt text"
-                    aria-label={`Edit alt text for photo ${i + 1}`}
-                  >
-                    {photo.altText ? "Alt ✓" : "Alt"}
-                  </button>
-                  {i !== 0 && (
-                    <button
-                      type="button"
-                      onClick={() => makeCover(i)}
-                      className="min-h-11 rounded border border-neutral-200 px-3 hover:bg-neutral-50"
-                      aria-label={`Make photo ${i + 1} the cover photo`}
-                    >
-                      Cover
-                    </button>
-                  )}
-                </div>
+                )}
+                <ImageRecropButton
+                  imageUrl={photo.url}
+                  originalImageUrl={photo.originalUrl}
+                  endpoint="listingImage"
+                  cropAspect={4 / 5}
+                  filename={`listing-photo-${i + 1}.jpg`}
+                  label="Re-crop"
+                  onCropped={(url) => replacePhoto(photo, url)}
+                  className={PHOTO_ACTION_CLASS}
+                />
+                <button
+                  type="button"
+                  onClick={() => setAltModalIdx(i)}
+                  className={PHOTO_ACTION_CLASS}
+                  title="Edit alt text"
+                  aria-label={`Edit alt text for photo ${i + 1}`}
+                >
+                  {photo.altText ? "Alt ✓" : "Alt"}
+                </button>
               </div>
             </li>
           ))}
         </ul>
       )}
+      <p role="status" className="sr-only">{announcement}</p>
 
       {/* Alt text modal */}
       {altModalIdx !== null && photos[altModalIdx] && (

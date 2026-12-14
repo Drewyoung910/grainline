@@ -59,10 +59,10 @@ function SideLink({ item, current }: { item: WorkspaceNavItem; current: boolean 
     <Link
       href={item.href}
       aria-current={current ? "page" : undefined}
-      className={`flex min-h-10 items-center gap-2.5 rounded-xl px-3 py-1.5 text-[15px] transition-colors duration-150 ${
+      className={`press flex min-h-[34px] [@media(pointer:coarse)]:min-h-11 items-center gap-2.5 rounded-xl px-3 py-1 text-[15px] transition-[background-color,color,box-shadow,scale] duration-150 ease-out ${
         current
           ? "bg-white font-medium text-neutral-900 shadow-[0_1px_0_rgba(44,31,26,0.08),0_6px_16px_-12px_rgba(0,0,0,0.4)]"
-          : "text-neutral-600 hover:bg-[#EFEAE0] hover:text-neutral-900"
+          : "text-neutral-600 hover:bg-[#EFEAE0] hover:text-neutral-900 active:bg-[#E3DCCB]"
       }`}
     >
       <Icon size={18} className="shrink-0" />
@@ -196,7 +196,7 @@ export default function WorkspaceSidebar({
               <p className="mx-3 mb-1.5 mt-4 text-xs font-semibold uppercase tracking-[0.06em] text-neutral-500">
                 {group.label}
               </p>
-              <div className="grid gap-0.5">
+              <div className="grid gap-1.5">
                 {group.items.map((item) => (
                   <SideLink key={item.href} item={item} current={current === item.href} />
                 ))}

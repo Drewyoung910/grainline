@@ -45,14 +45,18 @@ export default function MessageComposer({
   }, []);
 
   // Keep fast sends quiet. A pending reply is not proof of delivery.
-  const [sendingSlowly, setSendingSlowly] = React.useState(false);
+  const [sendingFor, setSendingFor] = React.useState<"moment" | "while" | null>(null);
   React.useEffect(() => {
     if (!pending) {
-      setSendingSlowly(false);
+      setSendingFor(null);
       return;
     }
-    const timer = window.setTimeout(() => setSendingSlowly(true), 600);
-    return () => window.clearTimeout(timer);
+    const soon = window.setTimeout(() => setSendingFor("moment"), 600);
+    const later = window.setTimeout(() => setSendingFor("while"), 8000);
+    return () => {
+      window.clearTimeout(soon);
+      window.clearTimeout(later);
+    };
   }, [pending]);
 
   // Grow with the text up to 160px. Measured after every value change,
@@ -127,7 +131,7 @@ export default function MessageComposer({
           ) : null}
         </div>
       ) : null}
-      <div className="flex w-full min-w-0 items-end gap-2 rounded-[1.4rem] border border-[#2C1F1A]/16 bg-white py-1.5 pl-4 pr-1.5 shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] transition-colors duration-200 focus-within:border-stone-400">
+      <div className="flex w-full min-w-0 items-end gap-2 rounded-[1.4rem] border border-[#2C1F1A]/16 bg-white py-1.5 pl-4 pr-1.5 shadow-[0_4px_14px_-12px_rgba(44,31,26,0.75)] field-shell">
         <textarea
           ref={taRef}
           name="body"
@@ -152,7 +156,7 @@ export default function MessageComposer({
         {canSend ? (
           <SubmitButton
             pendingLabel={<span className="opacity-60">{sendIcon}</span>}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#2C1F1A] text-[#FBF8F3] transition-[background-color,scale] hover:bg-[#3A2A24] disabled:opacity-60 motion-safe:active:scale-95"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#2C1F1A] text-[#FBF8F3] transition-[background-color,scale] hover:bg-[#3A2A24] disabled:opacity-60 press"
             aria-label="Send message"
           >
             {sendIcon}
@@ -169,8 +173,8 @@ export default function MessageComposer({
         )}
       </div>
 
-      <p role="status" className={pending && sendingSlowly ? "mt-1.5 px-2 text-xs text-neutral-600" : "sr-only"}>
-        {pending && sendingSlowly ? "Sending…" : ""}
+      <p role="status" className={pending && sendingFor ? "mt-1.5 px-2 text-xs text-neutral-600" : "sr-only"}>
+        {pending && sendingFor === "while" ? "Still sending. Keep this page open." : pending && sendingFor ? "Sending…" : ""}
       </p>
       {nearLimit ? (
         <p id="message-length" aria-live="polite" className="mt-1.5 px-2 text-right text-xs tabular-nums text-neutral-500">
