@@ -104,6 +104,12 @@ export type SignedRateFields = {
   subjectHash?: string | null;
 };
 
+// No environment switch. Release only after every writer and reader of
+// package labels is compatible and the database preparation is verified.
+export const PACKAGE_FULFILLMENT: boolean = false;
+const ISSUE_UNIT_QUOTES: boolean = false;
+export const PER_UNIT_SHIPPING: boolean = PACKAGE_FULFILLMENT && ISSUE_UNIT_QUOTES;
+
 export function shippingRateSubjectHash(value: unknown): string {
   return createHash("sha256")
     .update(JSON.stringify(value))

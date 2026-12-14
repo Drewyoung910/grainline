@@ -3,7 +3,7 @@ import { auth } from "@clerk/nextjs/server";
 import { clientSecretMatchesSession, isReadyCheckoutLock, matchesCheckoutAttempt } from "@/lib/checkoutStockReservationRepairState";
 import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
-import { shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
+import { PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
@@ -378,6 +378,7 @@ export async function POST(req: Request) {
     const contextId = body.sellerId;
     const sellerDefaults = checkoutPrivateState;
     const subjectHash = shippingRateSubjectHash({
+      ...(PER_UNIT_SHIPPING === true && resolvedSellerItems.reduce((n, item) => n + item.quantity, 0) > 1 ? { packagePlan: "unit-v1" } : {}),
       mode: "cart",
       sellerId,
       items: resolvedSellerItems

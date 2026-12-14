@@ -1,4 +1,7 @@
 // src/app/dashboard/sales/[orderId]/page.tsx
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
+import { orderPackages } from "@/lib/orderLabelAuthority";
+import PackageTracking, { packageName } from "@/components/PackageTracking";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
@@ -117,6 +120,9 @@ export default async function SellerOrderDetailPage({
   const order = await readSellerOrderDetail(me.id, orderId);
 
   if (!order) notFound();
+  const packages = PACKAGE_FULFILLMENT === true ? await orderPackages(me.id, order.id) : [];
+  const nextBox = packages.find(parcel => !parcel.carrier);
+  const previousCostCents = packages.reduce((sum, parcel) => sum + (parcel.cents ?? 0), 0);
   const externalRefund = (
     await sellerRefundOutcomes(me.id, [order.id])
   ).get(order.id) ?? null;
@@ -270,8 +276,8 @@ export default async function SellerOrderDetailPage({
         pickedUpAt={order.pickedUpAt}
         fulfillmentMethod={method}
         fulfillmentStatus={status}
-        trackingNumber={order.trackingNumber}
-        trackingCarrier={order.trackingCarrier}
+        trackingNumber={packages.length ? null : order.trackingNumber}
+        trackingCarrier={packages.length ? null : order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
         estimateHasPassed={estimateHasPassed}
         fulfillmentStopped={fulfillmentStopped}
@@ -655,7 +661,8 @@ export default async function SellerOrderDetailPage({
             <br />
             {order.shipToCountry}
           </div>
-          {order.trackingNumber && (() => {
+          {packages.length > 0 ? <PackageTracking packages={packages} items={order.items} orderId={order.id}
+            trackingUrl={trackingUrl} seller /> : order.trackingNumber && (() => {
             const url = trackingUrl(order.trackingCarrier, order.trackingNumber);
             return (
               <div className="mt-2 text-neutral-700">
@@ -763,7 +770,27 @@ export default async function SellerOrderDetailPage({
                 </div>
               )}
 
-              {method === "SHIPPING" && ((status === "PENDING" && !caseUnresolved) || order.labelStatus === "PURCHASED") && (
+              {nextBox && status === "PENDING" && !caseUnresolved && (
+                <section key={nextBox.id} className="space-y-3">
+                  <h3 className="font-medium">Package {packages.indexOf(nextBox) + 1} of {packages.length}</h3>
+                  <p className="text-sm [overflow-wrap:anywhere]">
+                    {packageName(myItems.find(item => item.id === nextBox.itemId), nextBox.unit)}
+                  </p>
+                  {nextBox.held ? (
+                    <p role="status">A label is being processed or needs review. Refresh before continuing. If it stays pending, contact support.</p>
+                  ) : (
+                    <>
+                      <LabelSection orderId={order.id} packageId={nextBox.id} previousCostCents={previousCostCents}
+                        labelStatus={null} labelCarrier={null} labelTrackingNumber={null} labelPurchasedAt={null}
+                        fulfillmentStatus={status} shippingAmountCents={shipping} shippingTitle={order.shippingTitle} currency={currency} />
+                      <p className="text-sm">Already shipped this box? Enter its tracking number below.</p>
+                      <FulfillmentActionForm orderId={order.id} packageId={nextBox.id} action="shipped" />
+                      <p className="text-xs text-neutral-600">The order is marked shipped after the last package.</p>
+                    </>
+                  )}
+                </section>
+              )}
+              {!packages.length && method === "SHIPPING" && ((status === "PENDING" && !caseUnresolved) || order.labelStatus === "PURCHASED") && (
                 <div className="space-y-4">
                   <LabelSection
                     orderId={order.id}

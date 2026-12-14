@@ -1,4 +1,5 @@
 // src/app/api/shipping/quote/route.ts
+import { quoteUnitShipping, type ParcelLine } from "@/lib/unitShipping";
 import { auth } from "@clerk/nextjs/server";
 import { countQuoteOutcome, type QuoteOutcome } from "@/lib/quoteReliability";
 import { prisma } from "@/lib/db";
@@ -6,6 +7,7 @@ import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { shippoRequest } from "@/lib/shippo";
 import {
+  PER_UNIT_SHIPPING,
   shippingRateSubjectHash,
   signRate,
   type SignedRateFields,
@@ -15,6 +17,7 @@ import {
   PICKUP_RATE_OBJECT_ID,
   resolveSellerCheckoutShippingPolicy,
   safeFallbackShippingCents,
+  type NormalizedCheckoutShippoRate,
   type SellerConfiguredShippingRate,
 } from "@/lib/shippingQuoteState";
 import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrderState";
@@ -171,7 +174,7 @@ function sellerConfiguredRate({
   subjectHash,
   ...destination
 }: {
-  rate: SellerConfiguredShippingRate;
+  rate: Omit<SellerConfiguredShippingRate, "objectId"> & { objectId: string };
   currency: string;
   contextId: string;
   buyerId: string;
@@ -277,6 +280,7 @@ export async function POST(req: Request) {
     let sellerFreeShippingOverCents: number | null = null;
     let itemsSubtotalCents = 0;
     let totalWeightGrams = 0;
+    const parcelLines: ParcelLine[] = [];
     let packagesComplete = true;
     let lengthCm = 0;
     let widthCm = 0;
@@ -485,12 +489,15 @@ export async function POST(req: Request) {
         if (![w, l, wi, h].every((value) => Number.isFinite(value) && value > 0)) {
           packagesComplete = false;
         }
+        parcelLines.push({ weightGrams: w, lengthCm: l, widthCm: wi, heightCm: h, quantity: qty });
         totalWeightGrams += w * qty;
         lengthCm = Math.max(lengthCm, l);
         widthCm = Math.max(widthCm, wi);
         heightCm = Math.max(heightCm, h);
       }
       subjectHash = shippingRateSubjectHash({
+        ...(PER_UNIT_SHIPPING === true && parcelLines.reduce((n, line) => n + line.quantity, 0) > 1
+          ? { packagePlan: "unit-v1" } : {}),
         mode: "cart",
         sellerId,
         items: cart.items
@@ -588,6 +595,7 @@ export async function POST(req: Request) {
       const h = listing.packagedHeightCm ?? seller.defaultPkgHeightCm ?? 0;
 
       packagesComplete = [w, l, wi, h].every((value) => Number.isFinite(value) && value > 0);
+      parcelLines.push({ weightGrams: w, lengthCm: l, widthCm: wi, heightCm: h, quantity: qty });
       totalWeightGrams = w * qty;
       lengthCm = l;
       widthCm = wi;
@@ -606,6 +614,8 @@ export async function POST(req: Request) {
       }
       itemsSubtotalCents = unitPriceCents * qty;
       subjectHash = shippingRateSubjectHash({
+        ...(PER_UNIT_SHIPPING === true && parcelLines.reduce((n, line) => n + line.quantity, 0) > 1
+          ? { packagePlan: "unit-v1" } : {}),
         mode: "single",
         listingId: listing.id,
         quantity: qty,
@@ -620,6 +630,8 @@ export async function POST(req: Request) {
     } else {
       return privateJson({ error: "Bad mode" }, { status: HTTP_STATUS.BAD_REQUEST });
     }
+
+    const separate = PER_UNIT_SHIPPING === true && parcelLines.reduce((n, line) => n + line.quantity, 0) > 1;
 
     // contextId ties the HMAC signature to either the seller (cart)
     // or the specific listing (buy-now). This prevents a cheap rate
@@ -645,7 +657,10 @@ export async function POST(req: Request) {
         ReturnType<typeof sellerConfiguredRate> | ReturnType<typeof pickupRate>
       > = sellerShippingPolicy.configuredRate
         ? [sellerConfiguredRate({
-            rate: sellerShippingPolicy.configuredRate,
+            rate: separate ? {
+              ...sellerShippingPolicy.configuredRate,
+              objectId: `quote-only:unit-v1:${sellerShippingPolicy.configuredRate.carrier}`,
+            } : sellerShippingPolicy.configuredRate,
             currency,
             contextId,
             buyerId: me.id,
@@ -668,7 +683,10 @@ export async function POST(req: Request) {
 
     // The label preflight applies the snapshot limits to the combined
     // parcel. Several valid individual items can exceed them together.
-    const fitsLabel = checkoutShippingPackageSnapshot({
+    const fitsLabel = separate ? parcelLines.every(line => checkoutShippingPackageSnapshot({
+      shippingWeightGrams: line.weightGrams, shippingLengthCm: line.lengthCm,
+      shippingWidthCm: line.widthCm, shippingHeightCm: line.heightCm,
+    }).shippingPackageComplete) : checkoutShippingPackageSnapshot({
       shippingWeightGrams: totalWeightGrams,
       shippingLengthCm: lengthCm,
       shippingWidthCm: widthCm,
@@ -691,41 +709,82 @@ export async function POST(req: Request) {
       }
       return privateJson({
         rates: [],
-        error: packagesComplete && !fitsLabel
+        error: !separate && packagesComplete && !fitsLabel
           ? "This order is too large for a single shipping label. Reduce the quantity or contact the maker about delivery."
           : "Shipping isn't set up for this order yet. Contact the maker about delivery options.",
       });
     }
 
     type ShippoShipment = { rates?: unknown };
-    let rates: unknown;
-
-    try {
-      // Build Shippo shipment + fetch rates (async=false embeds rates)
+    const from = {
+      name: shipFrom.name, line1: shipFrom.line1, line2: shipFrom.line2,
+      city: shipFrom.city, state: shipFrom.state, postal: shipFrom.postal, country: shipFrom.country,
+    };
+    const lookup = async (parcel: Omit<ParcelLine, "quantity">) => {
       const shipment = await shippoRequest<ShippoShipment>("/shipments/", {
         method: "POST",
-        body: JSON.stringify(
-          buildShippoCheckoutQuoteShipment({
-            from: {
-              name: shipFrom.name,
-              line1: shipFrom.line1,
-              line2: shipFrom.line2,
-              city: shipFrom.city,
-              state: shipFrom.state,
-              postal: shipFrom.postal,
-              country: shipFrom.country,
-            },
-            to: shipTo,
-            parcel: {
-              lengthCm,
-              widthCm,
-              heightCm,
-              weightGrams: totalWeightGrams,
-            },
-          }),
-        ),
+        body: JSON.stringify(buildShippoCheckoutQuoteShipment({ from, to: shipTo, parcel })),
       });
-      rates = shipment?.rates;
+      return shipment?.rates;
+    };
+    const signCarrierRates = (validRates: NormalizedCheckoutShippoRate[]) => validRates
+      .map(({ label, amountCents, carrier, service, estDays, objectId }) => {
+        const { token, expiresAt } = signRate({
+          objectId,
+          amountCents,
+          currency,
+          displayName: label,
+          carrier,
+          estDays,
+          contextId,
+          buyerId: me.id,
+          subjectHash,
+          ...signedDestination,
+        });
+
+        return {
+          label,
+          amountCents,
+          currency,
+          carrier,
+          service,
+          estDays,
+          taxBehavior: "exclusive" as const,
+          objectId,
+          token,
+          expiresAt,
+          subjectHash,
+        };
+      });
+
+    if (separate) {
+      const result = await quoteUnitShipping(parcelLines, lookup, currency, sellerPreferredCarriers);
+      if (result.error === "unavailable") {
+        logServerError(result.cause, { source: "shipping_quote_shippo_fallback", extra: { mode, sellerId, contextId } });
+      }
+      if ("rates" in result && result.rates) {
+        const signed = signCarrierRates(result.rates);
+        if (sellerAllowsPickup) signed.unshift(pickupRate({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination }));
+        outcome = "carrier";
+        return privateJson({ rates: signed });
+      }
+      if (sellerShippingPolicy.configuredRate && (result.error === "empty" || result.error === "unavailable")) {
+        outcome = "seller";
+        return privateJson({ rates: configuredAndPickupRates() });
+      }
+      if (sellerAllowsPickup) {
+        outcome = "pickup";
+        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
+      }
+      outcome = result.error === "filtered" ? "filtered" : result.error === "invalid" ? "invalid" : "error";
+      return privateJson({ rates: [], error: result.error === "limit"
+        ? "This order has too many different package sizes to quote together. Split it into smaller orders or contact the maker."
+        : "We couldn’t get a shipping price for every package. Try again or contact the maker." });
+    }
+
+    let rates: unknown;
+    try {
+      rates = await lookup({ lengthCm, widthCm, heightCm, weightGrams: totalWeightGrams });
     } catch (err) {
       logServerError(err, {
         source: "shipping_quote_shippo_fallback",
@@ -806,35 +865,7 @@ export async function POST(req: Request) {
       return unusableQuote();
     }
 
-    const out = validRates
-      .map(({ label, amountCents, carrier, service, estDays, objectId }) => {
-        const { token, expiresAt } = signRate({
-          objectId,
-          amountCents,
-          currency,
-          displayName: label,
-          carrier,
-          estDays,
-          contextId,
-          buyerId: me.id,
-          subjectHash,
-          ...signedDestination,
-        });
-
-        return {
-          label,
-          amountCents,
-          currency,
-          carrier,
-          service,
-          estDays,
-          taxBehavior: "exclusive" as const,
-          objectId,
-          token,
-          expiresAt,
-          subjectHash,
-        };
-      });
+    const out = signCarrierRates(validRates);
 
     if (out.length === 0) {
       if (sellerShippingPolicy.configuredRate) {

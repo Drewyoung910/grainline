@@ -1,3 +1,4 @@
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
@@ -24,6 +25,7 @@ import { APP_BASE_URL } from "@/lib/appBaseUrl";
 import { DEAUTHORIZED_SELLER_FULFILLMENT_HOLD_MESSAGE } from "@/lib/orderReviewHolds";
 
 const FulfillmentSchema = z.object({
+  packageId: z.uuid().optional(),
   action: z.enum(["ready_for_pickup", "shipped", "update_notes"]),
   trackingCarrier: z.string().max(100).optional().nullable(),
   trackingNumber: z.string().max(100).optional().nullable(),
@@ -199,12 +201,14 @@ export async function POST(
       } else if (trackingCarrier || trackingNumber) {
         return privateJson({ error: "Tracking only applies to shipped orders." }, { status: 400 });
       }
+      if (payload.packageId && PACKAGE_FULFILLMENT !== true) return conflictResponse("state_changed");
       const result = await finalizeSellerOrderFulfillment({
         actorUserId: me.id,
         orderId: id,
         action: payload.action,
         trackingCarrier,
         trackingNumber,
+        ...(payload.packageId ? { packageId: payload.packageId } : {}),
       });
       if (result.outcome === "unauthorized") {
         return privateJson({ error: "Forbidden" }, { status: 403 });

@@ -1,3 +1,5 @@
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
+import { parseOrderPackages } from "@/lib/orderLabelAuthority";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
@@ -42,11 +44,27 @@ async function exportPages<T>(input: {
             )
         `);
     const page = input.parse(rows, PAGE_LIMIT);
+    // Fetch package tracking in the same bounded groups as the export.
+    // Never export label URLs, provider ids or a seller's costs to the buyer.
+    const packages = new Map<string, ReturnType<typeof parseOrderPackages>>();
+    if (PACKAGE_FULFILLMENT === true && page.values.length > 0) {
+      const orderIds = page.values.map(value => (value as { id: string }).id);
+      const groups = await input.client.$queryRaw<Array<{ id: string; parcels: unknown }>>(Prisma.sql`
+        SELECT id, public.grainline_order_packages(${input.actorUserId}::text, id) AS parcels
+          FROM unnest(ARRAY[${Prisma.join(orderIds)}]::text[]) AS orders(id)
+      `);
+      if (groups.length !== orderIds.length) throw new TypeError("Incomplete package export");
+      for (const group of groups) packages.set(group.id, parseOrderPackages(group.parcels));
+    }
     for (const value of page.values) {
       const valueId = (value as { id: string }).id;
       if (ids.has(valueId)) throw new TypeError("Order export repeated an order id");
       ids.add(valueId);
-      exported.push(value);
+      const parcels = packages.get(valueId);
+      exported.push(parcels?.length ? { ...value, packages: parcels.map((parcel, index) => ({
+        packageNumber: index + 1, trackingCarrier: parcel.carrier, trackingNumber: parcel.tracking,
+        ...(input.participant === "seller" ? { postageCents: parcel.cents } : {}),
+      })) } : value);
     }
     if (page.values.length < PAGE_LIMIT) return exported;
     if (

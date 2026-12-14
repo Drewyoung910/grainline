@@ -44,7 +44,8 @@ export async function finalizeSellerLabelProviderResult(
         },
         buyer: { name: result.buyerName, email: result.buyerEmail },
         carrier: result.carrier,
-        trackingNumber: result.trackingNumber,
+        trackingNumber: result.multiplePackages ? null : result.trackingNumber,
+        ...(result.multiplePackages ? { multiplePackages: true } : {}),
       });
       const enqueued = await enqueueEmailOutboxOnce({
         ...email,

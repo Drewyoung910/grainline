@@ -78,7 +78,7 @@ function compileComponent(path, dependencies, globals = {}) {
   return compiledModule.exports.default;
 }
 
-function buyerReceiptFixture(responses) {
+function buyerReceiptFixture(responses, packageCount) {
   const runtime = createHookRuntime();
   let fetchCalls = 0;
   let refreshCalls = 0;
@@ -98,7 +98,7 @@ function buyerReceiptFixture(responses) {
   );
   const render = () => {
     runtime.beginRender(render);
-    tree = Component({ orderId: "order-1", method: "SHIPPING" });
+    tree = Component({ orderId: "order-1", method: "SHIPPING", packageCount });
   };
   render();
   return {
@@ -108,6 +108,11 @@ function buyerReceiptFixture(responses) {
     get button() { return tree.props.children[0]; },
   };
 }
+
+test("receipt confirmation covers every package without changing the single-box prompt", () => {
+  assert.equal(buyerReceiptFixture([], 2).button.props.confirm, "Have you received every package in this order?");
+  assert.equal(buyerReceiptFixture([], 0).button.props.confirm, "Confirm that you received this order?");
+});
 
 test("buyer receipt confirmation remains locked after success until the refreshed tree replaces it", async () => {
   const fixture = buyerReceiptFixture([{ type: "opaqueredirect", ok: false }]);

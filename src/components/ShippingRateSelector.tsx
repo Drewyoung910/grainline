@@ -241,7 +241,11 @@ export default function ShippingRateSelector({
       <legend className="text-sm font-medium text-neutral-500 [overflow-wrap:anywhere]">
         Shipping from {sellerDisplayName}{unitCount > 1 && ` · ${unitCount} items`}
       </legend>
-      {unitCount > 1 && rates.some(rate =>
+      {unitCount > 1 && rates.some(rate => rate.objectId.startsWith("quote-only:unit-v1:")) ? (
+        <p className="text-xs text-neutral-600">
+          Each item ships separately. Shipping prices cover all {unitCount} packages.
+        </p>
+      ) : unitCount > 1 && rates.some(rate =>
         !["pickup", "seller-free", "seller-flat", "fallback"].includes(rate.carrier)
       ) && (
         <p className="text-xs text-neutral-600">

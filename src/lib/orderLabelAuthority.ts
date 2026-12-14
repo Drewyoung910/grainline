@@ -49,6 +49,7 @@ export type SellerLabelPreflightResult =
       storedRateObjectId: string | null;
       storedRateAmountCents: number | null;
       storedRateUsable: boolean;
+      packageId?: string;
       packageSource: "CHECKOUT_SNAPSHOT" | "LEGACY_LIVE";
       packageWeightGrams: number;
       packageLengthCm: number;
@@ -100,6 +101,7 @@ export type SellerLabelProviderRecordResult =
       currency: string;
       carrier: string;
       trackingNumber: string | null;
+      multiplePackages?: true;
       labelPurchasedAt: string;
       fulfillmentStatus: "PENDING" | "SHIPPED";
       auditLogId: string;
@@ -263,6 +265,7 @@ export async function sellerLabelPreflight(
     storedRateAmountCents: row.storedRateAmountCents == null
       ? null : money(row.storedRateAmountCents, "Order label stored amount"),
     storedRateUsable: row.storedRateUsable === true,
+    ...(row.packageId == null ? {} : { packageId: id(row.packageId, "Package id", 36) }),
     packageSource: source,
     packageWeightGrams: positiveMeasurement(
       row.packageWeightGrams,
@@ -405,6 +408,7 @@ export async function recordSellerLabelProviderResult(
     currency: currency(row.currency, "Order label currency"),
     carrier: string(row.carrier, "Order label carrier", 100),
     trackingNumber: nullableString(row.trackingNumber, "Order label tracking", 100),
+    ...(row.multiplePackages === true ? { multiplePackages: true } : {}),
     labelPurchasedAt: string(row.labelPurchasedAt, "Order label purchased at", 64),
     fulfillmentStatus,
     auditLogId: id(row.auditLogId, "Order label audit id"),
@@ -461,12 +465,14 @@ export async function claimLabelClawbackBatch(
 }
 
 export async function sellerLabelDownload(
-  input: { actorUserId: string; orderId: string },
+  input: { actorUserId: string; orderId: string; packageId?: string },
   client: LabelAuthorityClient = prisma,
 ): Promise<SellerLabelDownloadResult> {
   const actor = normalizeDbUserContextUserId(input.actorUserId);
   const orderId = id(input.orderId, "Order label Order id", 191);
-  const value = await oneResult(client, Prisma.sql`
+  const value = await oneResult(client, input.packageId ? Prisma.sql`
+    SELECT public.grainline_order_package_download(${actor}::text, ${orderId}::text, ${input.packageId}::uuid) AS result
+  ` : Prisma.sql`
     SELECT public.grainline_order_seller_label_download(${actor}::text, ${orderId}::text) AS result
   `, "Order label download");
   const unauthorized = nullableAuthority(value);
@@ -491,4 +497,33 @@ export async function sellerLabelDownload(
 
 export function isValidProviderLabelUrl(value: unknown): value is string {
   return isTextWithinCodePointRange(value, 1, 2048) && HTTPS_URL.test(value);
+}
+
+export type OrderPackage = {
+  id: string; itemId: string; unit: number; carrier: string | null;
+  tracking: string | null; cents: number | null; held: boolean;
+};
+
+export async function orderPackages(actorUserId: string, orderId: string, client: LabelAuthorityClient = prisma): Promise<OrderPackage[]> {
+  const actor = normalizeDbUserContextUserId(actorUserId);
+  const value = await oneResult(client, Prisma.sql`
+    SELECT public.grainline_order_packages(${actor}::text, ${id(orderId, "Order id", 191)}::text) AS result
+  `, "Order packages");
+  return parseOrderPackages(value);
+}
+
+export function parseOrderPackages(value: unknown): OrderPackage[] {
+  if (value === null) return [];
+  if (!Array.isArray(value) || value.length > 4950) throw new TypeError("Invalid package list");
+  return value.map(entry => {
+    const row = record(entry, "Order package");
+    if (typeof row.held !== "boolean") throw new TypeError("Invalid package hold");
+    return {
+      id: id(row.id, "Package id", 36), itemId: id(row.itemId, "Order item", 191),
+      unit: integer(row.unit, "Package number", 1, 99), held: row.held,
+      carrier: nullableString(row.carrier, "Package carrier", 100),
+      tracking: nullableString(row.tracking, "Package tracking", 100),
+      cents: row.cents === null ? null : money(row.cents, "Package postage"),
+    };
+  });
 }

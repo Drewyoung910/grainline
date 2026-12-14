@@ -26,6 +26,8 @@ type LabelQuote = {
 
 export type LabelSectionProps = {
   orderId: string;
+  packageId?: string;
+  previousCostCents?: number;
   labelStatus: string | null;
   labelCarrier: string | null;
   labelTrackingNumber: string | null;
@@ -44,6 +46,8 @@ const TERMINAL_STATUSES = ["SHIPPED", "DELIVERED", "PICKED_UP"];
 
 export default function LabelSection({
   orderId,
+  packageId,
+  previousCostCents = 0,
   labelStatus,
   labelCarrier,
   labelTrackingNumber,
@@ -118,7 +122,7 @@ export default function LabelSection({
       const res = await fetch(`/api/orders/${orderId}/label`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(packageId ? { ...body, packageId } : body),
       });
       const data = await res.json();
       if (res.status === 202 && data.requiresRateSelection) {
@@ -156,7 +160,8 @@ export default function LabelSection({
           <p className="text-sm [overflow-wrap:anywhere]">Checkout option · {shippingTitle}</p>
         )}
         <p className="text-xs text-neutral-500">
-          The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping. If the service is missing, you can buy postage elsewhere and enter tracking manually.
+          {packageId ? <>Buyer paid {fmtMoney(shippingAmountCents, currency)} for all packages. Labels already purchased here total {fmtMoney(previousCostCents, currency)}.</>
+            : <>The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping. If the service is missing, you can buy postage elsewhere and enter tracking manually.</>}
         </p>
         {parcel && (
           <div className="space-y-1 rounded-md bg-[#EFEAE0] px-3 py-2 text-sm text-neutral-800">
@@ -169,7 +174,8 @@ export default function LabelSection({
               {parcel.source === "LEGACY_LIVE"
                 ? "This estimate uses current package settings because the original measurements are incomplete."
                 : "This estimate uses the package settings saved at checkout."}{" "}
-              Check your packed box before buying. If it differs or you need multiple boxes, buy postage separately. This order accepts one tracking number.
+              {packageId ? "Check this box before buying. Each label covers one item." :
+                "Check your packed box before buying. If it differs or you need multiple boxes, buy postage separately. This order accepts one tracking number."}
             </p>
           </div>
         )}
@@ -202,9 +208,9 @@ export default function LabelSection({
             </li>
           ))}
         </ul>
-        {selectedRate && selectedRate.amountCents > shippingAmountCents && (
+        {selectedRate && previousCostCents + selectedRate.amountCents > shippingAmountCents && (
           <p role="status" className="text-sm text-neutral-700">
-            This label costs {fmtMoney(selectedRate.amountCents - shippingAmountCents, currency)} more than the buyer paid for shipping.
+            {packageId ? "Including this label, postage will cost" : "This label costs"} {fmtMoney(previousCostCents + selectedRate.amountCents - shippingAmountCents, currency)} more than the buyer paid for shipping.
           </p>
         )}
         <div className="flex flex-wrap items-center gap-3">
@@ -245,7 +251,8 @@ export default function LabelSection({
         {loading ? "Getting rates…" : "Get label rates"}
       </button>
       <p className="text-xs text-neutral-500">
-        The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping. Your label may cost more or less.
+        {packageId ? <>Buyer paid {fmtMoney(shippingAmountCents, currency)} for all packages. Labels already purchased here total {fmtMoney(previousCostCents, currency)}.</>
+          : <>The buyer paid {fmtMoney(shippingAmountCents, currency)} for shipping. Your label may cost more or less.</>}
       </p>
     </div>
   );

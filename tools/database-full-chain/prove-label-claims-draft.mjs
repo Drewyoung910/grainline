@@ -43,16 +43,23 @@ async function connect() {
   return { db, $queryRaw: async query => (await db.query(query.text, query.values)).rows };
 }
 
-async function seedOrder(orderId) {
+async function seedOrder(orderId, separate = false) {
   await owner.query("BEGIN");
   await owner.query(`INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt",
     "stripeSessionId","stripeChargeId",currency,"chargedTotalCents","itemsSubtotalCents",
     "shippingAmountCents","quotedShippingAmountCents","shippoRateObjectId","taxAmountCents",
     "fulfillmentMethod","fulfillmentStatus") VALUES
     ($1,'buyer','shop',now(),now(),'cs_'||$1,'ch_'||$1,'usd',10900,10000,900,900,'rate-old',0,'SHIPPING','PENDING')`, [orderId]);
+  if (separate) await owner.query(`UPDATE public."Order" SET
+    "shippoRateObjectId"='quote-only:unit-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',"stripeTransferId"='tr_'||$1,
+    "buyerName"='Fixture', "shipToLine1"='1 Example',"shipToCity"='Dallas',"shipToState"='TX',
+    "shipToPostalCode"='75001',"shipToCountry"='US' WHERE id=$1`, [orderId]);
   await owner.query(`INSERT INTO public."OrderItem"
     (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
-    VALUES ($1,$1,'piece','shop',1,10000,now())`, [orderId]);
+    VALUES ($1,$1,'piece','shop',$2,$3,now())`, [orderId, separate ? 2 : 1, separate ? 5000 : 10000]);
+  if (separate) await owner.query(`UPDATE public."OrderItem" SET "listingSnapshot"=
+    '{"shippingPackageComplete":true,"shippingWeightGrams":45360,"shippingLengthCm":70,"shippingWidthCm":50,"shippingHeightCm":30}'
+    WHERE "orderId"=$1`, [orderId]);
   await owner.query("COMMIT");
 }
 
@@ -185,7 +192,262 @@ try {
   await checkPrice(b, "price-draft");
   await race(a, b, true);
   await race(b, a, false);
+  await owner.query(readFileSync("docs/rls-drafts/order-unit-packages.sql", "utf8"));
+  await checkPrice(b, "legacy-after-packages");
+  await packages(a, b);
+  await interruptPackages(a, b);
   console.log("PG17 label claims passed with both lock orders and separate runtime sessions");
 } finally {
   await Promise.all([...connections, owner].map(db => db.end()));
+}
+
+async function packages(a, b) {
+  await assert.rejects(a.db.query('SELECT * FROM public."OrderPackage"'), { code: "42501" });
+  await assert.rejects(a.db.query("SELECT public.grainline_next_package('x')"), { code: "42501" });
+  const orderId = await paidPackageOrder(a);
+  const read = (actor = "maker", order = orderId) => labels.orderPackages(actor, order, b);
+  const planned = await read();
+  assert.deepEqual(planned.map(p => p.unit), [1,2]);
+  assert.deepEqual(await read("unknown"), []);
+  assert.deepEqual(await read("maker","price-draft"), []);
+  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: app.href }) });
+  const receipts = new Map();
+  const keys = new Set();
+  const charges = [];
+  const emails = [];
+  const deps = {
+    ...imports, zod: { z }, "@/lib/db": { prisma }, "@/lib/httpStatus": http, "@/lib/privateResponse": responses,
+    "@/lib/requestBody": body, "@/lib/shippingQuoteState": shipping, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: true },
+    "@clerk/nextjs/server": { auth: () => ({ userId: "maker" }) },
+    "@/lib/ensureUser": { ensureUserByClerkId: () => ({ id: "maker" }), isAccountAccessError: () => false },
+    "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
+    "@/lib/serverErrorLogger": { logServerError: error => { throw error; } },
+    "@/lib/shippoRateEvidence": await import("../../src/lib/shippoRateEvidence.ts"),
+    "@/lib/labelClawbackProvider": await import("../../src/lib/labelClawbackProvider.ts"),
+    "@/lib/labelClawbackState": await import("../../src/lib/labelClawbackState.ts"),
+    "@/lib/email": { renderOrderShippedEmail: options => {
+      assert.equal(options.multiplePackages, true);
+      assert.equal(options.trackingNumber, null);
+      return {};
+    } },
+    "@/lib/emailOutbox": { enqueueEmailOutboxOnce: email => { emails.push(email); return {}; } },
+    "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: { ORDER_FULFILLMENT: "order_fulfillment" } },
+    "@/lib/stripe": { stripe: { transfers: { createReversal: (transfer, params, options) => {
+      keys.add(options.idempotencyKey);
+      charges.push(params.amount);
+      return { id: "trr_lab" + charges.length, currency: "usd", transfer, ...params, created: Math.floor(Date.now()/1000) };
+    } } } },
+    "@/lib/shippo": {
+      normalizeShippoRateCurrency: value => value.toLowerCase(),
+      shippoCredentialTestMode: () => true, classifyShippoTransactionStatus: status => status,
+      shippoRatesMultiPiece: ({ parcels }) => {
+        assert.deepEqual(parcels, [{ weight: { value: 45360, unit: "g" }, length: "70", width: "50", height: "30" }]);
+        const n = receipts.size + 1;
+        return { shipmentId: "shipment-" + n, rates: [
+          { objectId: "rate-" + n, amount: 6100, currency: "USD", provider: "UPS", servicelevel_name: "Ground" },
+        ] };
+      },
+      shippoRequest: (path, options) => {
+        if (!options) return receipts.get(path.split("/").pop());
+        const { rate, metadata } = JSON.parse(options.body);
+        const n = receipts.size + 1;
+        assert.equal(rate, "rate-" + n);
+        const receipt = { status: "SUCCESS", test: true, object_id: "txn-" + n, metadata,
+          tracking_number: "TRACK" + n, label_url: "https://example.test/label-" + n,
+          rate: { test: true, object_id: rate, amount: "61.00", currency: "USD", provider: "UPS" } };
+        receipts.set(receipt.object_id, receipt);
+        return receipt;
+      },
+    },
+  };
+  deps["@/lib/orderLabelAuthority"] = loadWithStubs("src/lib/orderLabelAuthority.ts", deps);
+  deps["@/lib/orderLabelFinalization"] = loadWithStubs("src/lib/orderLabelFinalization.ts", deps);
+  const { POST, GET } = loadWithStubs("src/app/api/orders/[id]/label/route.ts", deps);
+  const params = { params: Promise.resolve({ id: orderId }) };
+  const post = data => POST(new Request("https://example.test/label", {
+    method: "POST", body: JSON.stringify(data),
+  }), params);
+  try {
+    const details = loadWithStubs("src/lib/orderParticipantDetailAuthority.ts", {
+      ...deps, "@/lib/orderParticipantDetailState": await import("../../src/lib/orderParticipantDetailState.ts"),
+    });
+    const input = { actorUserId: "maker", orderId };
+    const track = { action: "shipped", trackingCarrier: "UPS", trackingNumber: "EXTERNAL1" };
+    assert.equal((await manual.transitionSellerOrderFulfillment({ ...input, ...track }, a)).outcome, "conflict");
+    assert.equal((await post({})).status, 409);
+    assert.equal((await post({ packageId: planned[1].id })).status, 409);
+    for (const [index, parcel] of planned.entries()) {
+      const packageId = parcel.id;
+      const quote = await post({ packageId });
+      assert.equal(quote.status, 202, await quote.clone().text());
+      const [rate] = (await quote.json()).rates;
+      const purchase = { packageId, rateObjectId: rate.objectId, expectedAmountCents: rate.amountCents };
+      const results = await Promise.all([post(purchase),post(purchase)]);
+      assert.deepEqual(results.map(r => r.status).sort(), [200,409], await Promise.all(results.map(r => r.text())));
+      assert.equal(receipts.size, index + 1);
+      assert.equal(charges.length, index + 1);
+      assert.equal(emails.length, index);
+      const sale = await details.readSellerOrderDetail("maker", orderId);
+      assert.equal(sale.labelStatus, "PURCHASED");
+      assert.equal(sale.items[0].id, parcel.itemId);
+      const purchaseView = await details.readBuyerOrderDetail("buyer", orderId);
+      assert.equal(purchaseView.fulfillmentStatus, index ? "SHIPPED" : "PENDING");
+      assert.equal(purchaseView.caseOpenLabelBlocked, false);
+      if (index === 0) {
+        await owner.query(`UPDATE public."Order" SET "estimatedDeliveryDate"=now()-interval '1 day' WHERE id=$1`, [orderId]);
+        await b.db.query("BEGIN");
+        try {
+          const opened = await b.db.query(`SELECT * FROM public.grainline_case_open(
+            'buyer',$1,'NOT_RECEIVED','Only one of two boxes has arrived so far.')`, [orderId]);
+          assert.equal(opened.rowCount, 1);
+          assert.equal((await labels.sellerLabelPreflight(input,b)).reason, "active_case");
+        } finally {
+          await b.db.query("ROLLBACK");
+        }
+      }
+      const state = (await owner.query(`SELECT "fulfillmentStatus","shippingAmountCents","reviewNeeded","reviewNote",
+        (SELECT count(*)::int FROM public."Notification" WHERE link='/dashboard/orders/'||$1) n
+        FROM public."Order" WHERE id=$1`, [orderId])).rows[0];
+      assert.deepEqual(state, { fulfillmentStatus: index ? "SHIPPED" : "PENDING", shippingAmountCents: 12200, reviewNeeded: false, reviewNote: null, n: index });
+      assert.equal((await post(purchase)).status, 409);
+      assert.equal((await labels.sellerLabelDownload({ ...input, actorUserId: "buyer", packageId }, b)).outcome, "unauthorized");
+    }
+    const audit = await owner.query(`SELECT action,metadata->>'newStatus' AS status FROM public."SystemAuditLog"
+      WHERE "targetId"=$1 AND id LIKE 'order-label-audit:%' ORDER BY action`, [orderId]);
+    assert.deepEqual(audit.rows, [{ action: "ORDER_FULFILLMENT_TRANSITION", status: "SHIPPED" },
+      { action: "ORDER_PACKAGE_LABEL_RECORDED", status: "PENDING" }]);
+    const exports = loadWithStubs("src/lib/orderParticipantExportAuthority.ts", {
+      ...deps, "@/lib/orderParticipantExportState": await import("../../src/lib/orderParticipantExportState.ts"),
+    });
+    const buyer = (await exports.exportBuyerOrders("buyer")).find(row => row.id === orderId);
+    const seller = (await exports.exportSellerOrders("maker")).find(row => row.id === orderId);
+    assert.deepEqual(buyer.packages.map(p => p.trackingNumber), ["TRACK1","TRACK2"]);
+    assert.ok(buyer.packages.every(p => !("postageCents" in p)));
+    assert.deepEqual(seller.packages.map(p => p.postageCents), [6100,6100]);
+    assert.equal(keys.size, 2);
+    assert.deepEqual(charges,[6100,6100]);
+    assert.deepEqual((await read("buyer")).map(p => [p.tracking, p.cents]), [["TRACK1",null],["TRACK2",null]]);
+    assert.deepEqual((await read()).map(p => p.cents), [6100,6100]);
+    assert.equal((await owner.query(`SELECT count(DISTINCT "reversalId") FROM public."OrderPackage"`)).rows[0].count,"2");
+    for (const [index, parcel] of planned.entries()) {
+      const download = await GET(new Request("https://example.test/label?package=" + parcel.id), params);
+      assert.equal(download.headers.get("location"), "https://example.test/label-" + (index + 1));
+    }
+    await seedOrder("outside", true);
+    const [one, two] = await read("maker", "outside");
+    const send = (packageId, trackingNumber) => manual.transitionSellerOrderFulfillment({
+      ...input, ...track, orderId: "outside", packageId, trackingNumber,
+    }, a);
+    assert.equal((await send(two.id,"EXTERNAL2")).outcome, "conflict");
+    assert.equal((await send(one.id,"EXTERNAL1")).outcome, "package_recorded");
+    assert.equal((await send(one.id,"EXTERNAL2")).outcome, "conflict");
+    assert.equal((await send(two.id,"EXTERNAL1")).outcome, "conflict");
+    assert.equal((await send(two.id,"EXTERNAL2")).newStatus, "SHIPPED");
+    await owner.query(`UPDATE public."Order" SET "shippoRateObjectId"=NULL WHERE id=$1`, [orderId]);
+    assert.deepEqual(await read(), []);
+    console.log("Two separate purchases, payout deductions, downloads, tracking, replay, manual and cleanup passed");
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+async function paidPackageOrder(runtime) {
+  const { sourceSnapshot, provider } = await import("../../tests/helpers/order-paid-checkout-fixture.mjs");
+  const { quoteUnitShipping } = await import("../../src/lib/unitShipping.ts");
+  const { normalizeShippoRateObjectId } = await import("../../src/lib/stripeWebhookState.ts");
+  const source = sourceSnapshot();
+  Object.assign(source.seller, { id: "shop", userId: "maker", displayName: "Maker" });
+  source.item.quantity = 2;
+  Object.assign(source.item.listing, { id: "piece", sellerId: "shop", priceCents: 10000,
+    packagedWeightGrams: 45360, packagedLengthCm: 70, packagedWidthCm: 50, packagedHeightCm: 30 });
+  await owner.query(`UPDATE public."SellerProfile" SET "chargesEnabled"=true,
+    "acceptingNewOrders"=true, "vacationMode"=false WHERE id='shop';
+    UPDATE public."SellerProfilePrivate" SET "stripeAccountId"='acct_proof',
+    "stripeAccountVersion"='v2' WHERE "sellerProfileId"='shop';
+    INSERT INTO public."StripeWebhookEvent" (id,type,"sourceObjectId","claimGeneration","processingStartedAt","createdAt","updatedAt")
+    VALUES ('evt_packages','checkout.session.completed','cs_test_packages',1,now(),now(),now())`);
+  await owner.query(`INSERT INTO public."CheckoutStockReservation" (id,"checkoutLockKey","payloadHash",
+    "buyerId","sellerId","stripeSessionId",status,"reservedItems","sourceSnapshot","expiresAt","createdAt","updatedAt")
+    VALUES ('packageproof','single:buyer:piece',repeat('7',32),'buyer','shop','cs_test_packages','SESSION_CREATED',
+    '[{"listingId":"piece","sellerId":"shop","quantity":2}]',$1::jsonb,now()+interval '30 min',now(),now())`,
+    [JSON.stringify(source)]);
+  const quote = await quoteUnitShipping([{ quantity: 2, weightGrams: 45360, lengthCm: 70, widthCm: 50, heightCm: 30 }],
+    async () => [{ object_id: "ground", amount: "61", currency: "USD", provider: "UPS", service: "Ground" }], "usd", []);
+  const [service] = quote.rates;
+  const payment = provider({ chargedTotalCents: 32250, itemsSubtotalCents: 20000, shippingAmountCents: service.amountCents,
+    shippingCarrier: service.carrier, shippingTitle: service.label, shippingService: service.service,
+    quotedShippingAmountCents: service.amountCents, shippoShipmentId: null,
+    shippoRateObjectId: normalizeShippoRateObjectId(service.objectId),
+    paidItems: [{ sourceKey: "single:piece", listingId: "piece", variantKey: "", quantity: 2, unitAmountCents: 10000 }] });
+  const paid = new Date(Date.now() - 10000).toISOString();
+  const apply = async () => (await runtime.db.query(`SELECT * FROM public.grainline_stripe_checkout_order_create(
+    'evt_packages',1,'packageproof','cs_test_packages',$2::timestamp,$1::jsonb)`,
+    [JSON.stringify(payment), paid])).rows[0];
+  const created = await apply();
+  assert.equal(created.outcome, "created");
+  assert.equal(created.invalid_reason, null);
+  assert.equal((await apply()).order_id, created.order_id);
+  console.log("PG17 paid order created and replayed using per-unit quote");
+  return created.order_id;
+}
+
+async function interruptPackages(a,b) {
+  for (const scenario of ["rejected", "ambiguous", "refund", "deduction"]) {
+    const orderId = "interrupt-" + scenario;
+    await seedOrder(orderId, true);
+    const input = { actorUserId: "maker", orderId };
+    const parcels = () => labels.orderPackages("maker", orderId, b);
+    const [one,two] = await parcels();
+    const rate = { objectId: "ship-" + scenario, amountCents: 725, currency: "usd", label: "UPS Ground" };
+    const quote = packageId => labels.replaceSellerLabelQuote({
+      ...input, shipmentId: "quote-" + scenario, rates: [{ ...rate, packageId }],
+    }, b);
+    assert.equal((await quote(two.id)).outcome, "conflict");
+    assert.equal((await quote(one.id)).outcome, "changed");
+    const claim = () => labels.claimSellerLabelPurchase({ ...input, rateObjectId: rate.objectId }, a);
+    const winner = await claim();
+    assert.equal(winner.outcome, "claimed");
+    const key = { ...input, claimId: winner.claimId, claimGeneration: winner.claimGeneration };
+    const track = () => manual.transitionSellerOrderFulfillment({ ...input, packageId: one.id,
+      action: "shipped",trackingNumber: "EXTERNAL1",trackingCarrier: "UPS" }, b);
+    assert.equal((await track()).outcome, "conflict");
+    if (scenario === "rejected") {
+      assert.equal((await labels.recordSellerLabelProviderResult({ ...key, outcome: "REJECTED" }, b)).outcome, "released");
+      assert.equal((await claim()).outcome, "conflict");
+      assert.equal((await track()).outcome, "package_recorded");
+      assert.equal((await quote(two.id)).outcome, "changed");
+      continue;
+    }
+    if (scenario === "ambiguous") {
+      assert.equal((await labels.recordSellerLabelProviderResult({ ...key, outcome: "AMBIGUOUS" }, a)).outcome, "ambiguous");
+      assert.equal((await labels.recordSellerLabelProviderResult({ ...key, outcome: "REJECTED" }, a)).outcome, "conflict");
+      assert.equal((await claim()).outcome, "conflict");
+      assert.equal((await track()).outcome, "conflict");
+      assert.equal((await parcels())[0].held, true);
+      continue;
+    }
+    if (scenario === "refund") {
+      await owner.query(`UPDATE public."Order" SET "sellerRefundLockedAt"=now(),"sellerRefundId"='pending'
+        WHERE id=$1`, [orderId]);
+    }
+    const result = await labels.recordSellerLabelProviderResult({
+      ...key, outcome: "SUCCESS", transactionId: "tx-" + scenario, labelUrl: "https://example.test/label",
+      rateObjectId: rate.objectId, amountCents: rate.amountCents, currency: "usd", carrier:"UPS", trackingNumber:"KNOWN1",
+    }, a);
+    assert.equal(result.outcome, "recorded");
+    assert.equal(result.fulfillmentStatus, "PENDING");
+    assert.equal(result.clawbackStatus, scenario === "refund" ? "MANUAL_REVIEW" : "RETRYING");
+    assert.equal((await quote(two.id)).outcome, "conflict");
+    if (scenario === "deduction") {
+      const settled = await labels.finalizeLabelClawback({
+        ...key, clawbackGeneration: result.clawbackGeneration, outcome: "FAILED", errorSummary: "timeout",
+      }, b);
+      assert.equal(settled.outcome, "recorded_failure");
+      assert.equal((await quote(two.id)).outcome, "conflict");
+    }
+    assert.equal((await parcels())[1].held, true);
+    assert.equal((await owner.query(`SELECT count(*) FROM public."Notification" WHERE link='/dashboard/orders/'||$1`,
+      [orderId])).rows[0].count, "0");
+  }
+  console.log("PG17 rejection, ambiguous provider, refund and deduction retry boundaries passed");
 }

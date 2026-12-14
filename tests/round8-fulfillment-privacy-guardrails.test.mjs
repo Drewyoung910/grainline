@@ -30,7 +30,7 @@ describe("Round 8 fulfillment fraud-chain guardrails", () => {
     assert.doesNotMatch(salesPage, /Mark delivered/);
     assert.doesNotMatch(salesPage, /name="action" value="picked_up"/);
     assert.match(salesPage, /Waiting for the buyer to confirm pickup/);
-    assert.match(buyerPage, /<BuyerReceiptConfirmationForm orderId=\{order\.id\} method=\{method\} \/>/);
+    assert.match(buyerPage, /<BuyerReceiptConfirmationForm orderId=\{order\.id\} method=\{method\} packageCount=\{packages\.length\} \/>/);
     assert.doesNotMatch(buyerPage, /action=\{`\/api\/orders\/\$\{order\.id\}\/confirm-delivery`\}/);
     assert.match(buyerReceiptForm, /event\.preventDefault\(\)/);
     assert.match(buyerReceiptForm, /if \(submittingRef\.current\) return/);

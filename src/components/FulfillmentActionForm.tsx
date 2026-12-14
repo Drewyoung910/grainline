@@ -8,9 +8,11 @@ import { readApiErrorMessage } from "@/lib/apiError";
 // number) shows here on the order page instead of a raw JSON page.
 export default function FulfillmentActionForm({
   orderId,
+  packageId,
   action,
 }: {
   orderId: string;
+  packageId?: string;
   action: "shipped" | "ready_for_pickup";
 }) {
   const router = useRouter();
@@ -30,6 +32,7 @@ export default function FulfillmentActionForm({
         redirect: "manual",
         body: JSON.stringify({
           action,
+          packageId,
           trackingCarrier: form.get("trackingCarrier") ?? undefined,
           trackingNumber: form.get("trackingNumber") ?? undefined,
         }),
@@ -70,7 +73,7 @@ export default function FulfillmentActionForm({
             className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
           />
           <button className="btn btn-secondary btn-sm" disabled={pending}>
-            {pending ? "Saving…" : "Mark shipped"}
+            {pending ? "Saving…" : packageId ? "Save package tracking" : "Mark shipped"}
           </button>
         </div>
       ) : (

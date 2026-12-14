@@ -4,7 +4,7 @@ import { stripe } from "@/lib/stripe";
 import { ensureUserByClerkId } from "@/lib/ensureUser";
 import { checkoutRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { isFallbackRate } from "@/types/checkout";
-import { shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
+import { PER_UNIT_SHIPPING, shippingRateExpiresAtIsTooFarFuture, shippingRateSubjectHash, verifyRate } from "@/lib/shipping-token";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { accountAccessErrorResponse } from "@/lib/apiAccountAccess";
 import { calculateCheckoutAmounts, checkoutPriceChanged } from "@/lib/checkoutAmounts";
@@ -274,6 +274,7 @@ export async function POST(req: Request) {
     // signed by /api/shipping/quote; clients cannot force the fallback objectId.
     const contextId = body.listingId;
     const subjectHash = shippingRateSubjectHash({
+      ...(PER_UNIT_SHIPPING === true && body.quantity > 1 ? { packagePlan: "unit-v1" } : {}),
       mode: "single",
       listingId: listing.id,
       quantity: body.quantity,

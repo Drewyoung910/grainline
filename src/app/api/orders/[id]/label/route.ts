@@ -1,3 +1,4 @@
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { auth } from "@clerk/nextjs/server";
 import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
@@ -52,6 +53,7 @@ import {
 import { stripe } from "@/lib/stripe";
 
 const LabelSchema = z.object({
+  packageId: z.uuid().optional(),
   rateObjectId: z.string().min(1).max(255).optional().nullable(),
   expectedAmountCents: z.number().int().min(0).max(MAX_PROVIDER_SHIPPING_CENTS).optional(),
 });
@@ -189,12 +191,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       throw error;
     }
 
+    if (payload.packageId && PACKAGE_FULFILLMENT !== true) return conflictResponse("state_changed");
     const preflight = await sellerLabelPreflight({ actorUserId: actor.id, orderId });
     if (preflight.outcome === "unauthorized") {
       return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
     }
     if (preflight.outcome === "conflict") return conflictResponse(preflight.reason);
 
+    if (preflight.packageId !== payload.packageId) return conflictResponse("state_changed");
     const selectedRateId = payload.rateObjectId ?? null;
     // After a rejected purchase the stored ID can belong to the seller's
     // last label while the order amount still belongs to the buyer's quote.
@@ -238,7 +242,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         return privateJson({ error: "No current shipping label rates are available." }, { status: HTTP_STATUS.BAD_GATEWAY });
       }
       const stored = await replaceSellerLabelQuote({
-        actorUserId: actor.id, orderId, shipmentId, rates: fixedRates,
+        actorUserId: actor.id, orderId, shipmentId,
+        rates: preflight.packageId ? fixedRates.map(rate => ({ ...rate, packageId: preflight.packageId })) : fixedRates,
       });
       if (stored.outcome === "unauthorized") return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
       if (stored.outcome === "conflict") return conflictResponse(stored.reason);
@@ -435,7 +440,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     if (!success) return privateResponse(rateLimitResponse(reset, "Too many label downloads."));
 
     const { id: orderId } = await params;
-    const proof = await sellerLabelDownload({ actorUserId: actor.id, orderId });
+    const parcel = PACKAGE_FULFILLMENT === true ? new URL(_req.url).searchParams.get("package") : null;
+    if (parcel !== null && !z.uuid().safeParse(parcel).success) return conflictResponse("label_unavailable");
+    const proof = await sellerLabelDownload({ actorUserId: actor.id, orderId, ...(parcel ? { packageId: parcel } : {}) });
     if (proof.outcome === "unauthorized") return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
     if (proof.outcome === "conflict") return conflictResponse(proof.reason);
 

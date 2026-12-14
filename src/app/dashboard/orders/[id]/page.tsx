@@ -1,4 +1,7 @@
 // src/app/dashboard/orders/[id]/page.tsx
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
+import { orderPackages } from "@/lib/orderLabelAuthority";
+import PackageTracking from "@/components/PackageTracking";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
@@ -131,6 +134,7 @@ export default async function BuyerOrderDetailPage({
   const order = await readBuyerOrderDetail(me.id, id);
 
   if (!order) notFound();
+  const packages = PACKAGE_FULFILLMENT === true ? await orderPackages(me.id, order.id) : [];
   const historicalItems = order.items;
   const externalRefund = (
     await buyerRefundOutcomes(me.id, [order.id])
@@ -356,8 +360,8 @@ export default async function BuyerOrderDetailPage({
         pickedUpAt={order.pickedUpAt}
         fulfillmentMethod={method}
         fulfillmentStatus={status}
-        trackingNumber={order.trackingNumber}
-        trackingCarrier={order.trackingCarrier}
+        trackingNumber={packages.length ? null : order.trackingNumber}
+        trackingCarrier={packages.length ? null : order.trackingCarrier}
         estimatedDeliveryDate={order.estimatedDeliveryDate}
         estimateHasPassed={estimateHasPassed}
         fulfillmentStopped={fulfillmentStopped}
@@ -552,7 +556,8 @@ export default async function BuyerOrderDetailPage({
             <br />
             {order.shipToCountry}
           </div>
-          {order.trackingNumber && (() => {
+          {packages.length > 0 ? <PackageTracking packages={packages} items={order.items} orderId={order.id}
+            trackingUrl={trackingUrl} /> : order.trackingNumber && (() => {
             const url = trackingUrl(order.trackingCarrier, order.trackingNumber);
             return (
               <div className="mt-2 text-neutral-700">
@@ -654,10 +659,12 @@ export default async function BuyerOrderDetailPage({
                 {method === "PICKUP" ? "Picked up your order?" : "Received your order?"}
               </div>
               <div className="mt-0.5 text-neutral-600">
-                Confirm receipt once the piece is in your hands.
+                {packages.length > 1
+                  ? "Wait until every package has arrived before confirming delivery."
+                  : "Confirm receipt once the piece is in your hands."}
               </div>
             </div>
-            <BuyerReceiptConfirmationForm orderId={order.id} method={method} />
+            <BuyerReceiptConfirmationForm orderId={order.id} method={method} packageCount={packages.length} />
           </div>
         </section>
       )}

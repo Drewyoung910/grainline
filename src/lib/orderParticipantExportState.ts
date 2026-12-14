@@ -143,6 +143,7 @@ function items(value: unknown): ParticipantOrderExportItem[] {
 }
 
 type OrderExportBase = Readonly<{
+  packages?: { packageNumber: number; trackingCarrier: string | null; trackingNumber: string | null; postageCents?: number | null }[];
   id: string;
   createdAt: Date;
   paidAt: Date | null;

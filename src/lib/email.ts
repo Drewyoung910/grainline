@@ -516,6 +516,7 @@ export function renderOrderShippedEmail(opts: {
   buyer: { name?: string | null; email: string };
   carrier?: string | null;
   trackingNumber?: string | null;
+  multiplePackages?: boolean;
 }) {
   const { order, buyer, carrier, trackingNumber } = opts;
   const name = buyer.name || "there";
@@ -530,9 +531,11 @@ export function renderOrderShippedEmail(opts: {
 
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order is on its way.</p>
-    ${trackingSection}
+    ${opts.multiplePackages
+      ? `<p style="font-size:14px;margin:16px 0;">Your items are shipping separately and may arrive on different days. View your order to track each package.</p>`
+      : trackingSection}
     ${order.estimatedDeliveryDate && !deliveryEstimatePassed(order.estimatedDeliveryDate, new Date()) ? `<p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}
-    <p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;">When it arrives, please confirm delivery on your order page.</p>
+    <p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;">${opts.multiplePackages ? "Please confirm delivery only after all packages have arrived." : "When it arrives, please confirm delivery on your order page."}</p>
     ${btn("View order", orderUrl)}
   `;
 

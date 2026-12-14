@@ -5,6 +5,7 @@
 // before signing up. Sections are anchored (id="fees", id="guild", etc.)
 // so footer + dashboard links can deep-link straight to the section.
 import Link from "next/link";
+import { PER_UNIT_SHIPPING } from "@/lib/shipping-token";
 import type { Metadata } from "next";
 import { defaultOpenGraphImages } from "@/lib/siteMetadata";
 import PublicPageHeader from "@/components/PublicPageHeader";
@@ -238,9 +239,13 @@ export default function SellerHandbookPage() {
           <h3>Calculated rates (recommended)</h3>
           <p>
             Measure one packed item in inches and pounds, including the box and padding. Each blank measurement
-            uses its matching default from Shop Settings. For several items from your shop, checkout estimates one
+            uses its matching default from Shop Settings.{" "}
+            {PER_UNIT_SHIPPING ? <>Pack each item separately, including multiple copies of the same item.
+            Checkout adds up the carrier prices for all boxes. In Sales, buy one label or enter outside
+            tracking for each box. The order is marked shipped when the last package is ready.</>
+            : <>For several items from your shop, checkout estimates one
             parcel using the combined weight and the largest length, width and height. A heavier parcel may qualify
-            for different services. Check that your items can ship together in a box that size.
+            for different services. Check that your items can ship together in a box that size.</>}
           </p>
           <p>
             Checkout requests carrier rates using the buyer&apos;s city, state and ZIP code. The label quote uses

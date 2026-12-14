@@ -22,6 +22,7 @@ export type OrderFulfillmentConflictReason =
 export type SellerFulfillmentAction = "shipped" | "ready_for_pickup";
 
 export type SellerFulfillmentAuthorityResult =
+  | { outcome: "package_recorded"; orderId: string; packageId: string }
   | { outcome: "unauthorized" }
   | { outcome: "conflict"; reason: OrderFulfillmentConflictReason }
   | {
@@ -143,6 +144,7 @@ export async function transitionSellerOrderFulfillment(
     actorUserId: string;
     orderId: string;
     action: SellerFulfillmentAction;
+    packageId?: string;
     trackingCarrier?: string | null;
     trackingNumber?: string | null;
   },
@@ -153,7 +155,12 @@ export async function transitionSellerOrderFulfillment(
   if (input.action !== "shipped" && input.action !== "ready_for_pickup") {
     throw new TypeError("Order seller-fulfillment action is invalid");
   }
-  const rows = await client.$queryRaw<Array<{ result: unknown }>>(Prisma.sql`
+  const rows = await client.$queryRaw<Array<{ result: unknown }>>(input.packageId ? Prisma.sql`
+    SELECT public.grainline_order_package_ship(
+      ${input.packageId}::uuid, ${actorUserId}::text, ${orderId}::text, ${input.action}::text,
+      ${input.trackingCarrier ?? null}::text, ${input.trackingNumber ?? null}::text
+    ) AS result
+  ` : Prisma.sql`
     SELECT public.grainline_order_seller_fulfillment_transition(
       ${actorUserId}::text,
       ${orderId}::text,
@@ -164,6 +171,12 @@ export async function transitionSellerOrderFulfillment(
   `);
   if (rows.length !== 1) {
     throw new TypeError("Order seller-fulfillment returned invalid cardinality");
+  }
+  if (input.packageId && input.action === "shipped" && rows[0].result != null) {
+    const result = requireRecord(rows[0].result, "Package tracking");
+    if (result.outcome === "package_recorded" && result.orderId === orderId && result.packageId === input.packageId) {
+      return { outcome: "package_recorded", orderId, packageId: input.packageId };
+    }
   }
   const base = baseResult(rows[0].result, "Order seller-fulfillment");
   if (base.outcome !== "changed") return base;

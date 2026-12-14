@@ -10,7 +10,7 @@ delete process.env.SHIPPING_RATE_SECRET_PREVIOUS;
 
 const modules = { zod: { z } };
 for (const name of [
-  "usStates", "shippingQuoteState", "sellerOrderState", "addressFields", "requestBody",
+  "unitShipping", "usStates", "shippingQuoteState", "sellerOrderState", "addressFields", "requestBody",
   "privateResponse", "httpStatus", "shippingQuoteProvider", "listingVariants", "orderItemSnapshot",
   "stockMutationState", "cartPriceReviewState",
 ]) modules["@/lib/" + name] = await import("../src/lib/" + name + ".ts");
@@ -32,7 +32,7 @@ function line(option, quantity, overrides = {}) {
   };
 }
 
-async function quote(items, request = {}) {
+async function quote(items, request = {}, plan = {}) {
   const calls = [];
   const cart = async () => ({ id: "cart", items });
   const { POST } = loadWithStubs("src/app/api/shipping/quote/route.ts", {
@@ -46,13 +46,14 @@ async function quote(items, request = {}) {
     "@/lib/sellerShippingPrivateAccess": { sellerShippingQuoteState: async () => {
       calls.push("private");
       return { shipFromLine1: "1 Example", shipFromCity: "Sample", shipFromState: "TX",
-        shipFromPostal: "77777", shipFromCountry: "US", useCalculatedShipping: true };
+        shipFromPostal: "77777", shipFromCountry: "US", useCalculatedShipping: true, ...plan.seller };
     } },
     "@/lib/money": { DEFAULT_CURRENCY: "usd" },
-    "@/lib/shipping-token": shippingToken,
+    "@/lib/shipping-token": plan.token ?? shippingToken,
     "@/lib/shippo": { shippoRequest: async (_path, options) => {
       const payload = JSON.parse(options.body);
       calls.push(payload.parcels);
+      if (plan.lookup) return plan.lookup(payload.parcels[0]);
       const ground = { object_id: "ground", amount: "61.00", currency: "USD", provider: "UPS", service: "Ground" };
       const air = { ...ground, object_id: "air", amount: "270.00", service: "Air" };
       // Synthetic service cutoff, not a claim about any carrier's tariff.
@@ -269,5 +270,107 @@ test("reordering cart lines, independent stock and one made-to-order piece per o
     const response = await f.post({ selectedRate: { ...rate, displayName: rate.label } });
     assert.equal(response.status, 200, JSON.stringify(await response.json()));
     assert.equal(f.state.createCalls, 1);
+  }
+});
+
+const separateToken = { ...shippingToken, PER_UNIT_SHIPPING: true };
+const groundRate = { object_id: "g", currency: "USD", provider: "UPS",
+  servicelevel: { token: "ups_ground", name: "Ground" }, amount: "61.00", estimated_days: 3 };
+const separatePlan = { token: separateToken, lookup: () => ({ rates: [groundRate] }) };
+
+for (const mode of ["cart", "single"]) {
+  test(mode + " two 100 lb pieces use one price lookup, charge for both and never sign a 200 lb box", async () => {
+    const item = line("oak", 2, { packagedWeightGrams: 45360 });
+    const fields = mode === "single"
+      ? { listingId: item.listingId, quantity: 2, selectedVariantOptionIds: ["oak"] } : {};
+    const response = await quote([item], { mode, ...fields }, separatePlan);
+    assert.deepEqual(response.calls, ["private", [{ weight: 45360, length: 70, width: 50, height: 30,
+      distance_unit: "cm", mass_unit: "g" }]]);
+    const [rate] = response.rates;
+    assert.equal(rate.amountCents, 12200);
+    assert.match(rate.objectId, /^quote-only:unit-v1:[a-zA-Z0-9_-]{32}$/);
+    const legacy = await quote([item], { mode, ...fields });
+    for (const [token, choice, allowed] of [[separateToken, rate, true], [shippingToken, rate, false],
+      [separateToken, legacy.rates[0], false], [separateToken, { ...rate, amountCents: 6100 }, false]]) {
+      const path = mode === "single" ? "checkout/single" : "checkout-seller";
+      const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
+        cartItems: [item], listingOverrides: item.listing, shippingToken: token,
+      });
+      const res = await f.post({ ...fields, selectedRate: { ...choice, displayName: choice.label },
+        reviewedAmounts: { itemsCents: 10000, wrapCents: 0 } });
+      assert.equal(res.status, allowed ? 200 : 400, JSON.stringify(await res.json()));
+      assert.equal(f.state.createCalls, Number(allowed));
+      if (!allowed) continue;
+      assert.equal(f.state.shippingOptions.length, 1);
+      const charge = f.state.shippingOptions[0].shipping_rate_data;
+      assert.equal(charge.fixed_amount.amount, 12200);
+      assert.equal(charge.metadata.objectId, rate.objectId);
+      assert.equal(f.state.lines[0].quantity, 2);
+      assert.equal(f.state.lines[0].price_data.product_data.metadata.shippingWeightGrams, "45360");
+    }
+  });
+}
+
+test("separate boxes share a service, use the slowest estimate and price all quantities", async () => {
+  const items = [line("oak", 2), line("maple", 1, { packagedWidthCm: 51 })];
+  const response = await quote(items, {}, { token: separateToken, lookup: ({ width }) => ({
+    rates: width === 50 ? [groundRate, { ...groundRate, object_id: "air", amount: "1",
+      servicelevel: { token: "air", name: "Air" } }]
+      : [{ ...groundRate, object_id: "second", amount: "23.25", estimated_days: 6 }],
+  }) });
+  assert.equal(response.calls.length, 3);
+  assert.equal(response.rates.length, 1);
+  assert.equal(response.rates[0].amountCents, 14525);
+  assert.equal(response.rates[0].estDays, 6);
+  assert.equal(response.rates[0].label, "UPS Ground (6d)");
+  for (const other of [null, [], [null], [groundRate], [groundRate, { ...groundRate, object_id: "other" }],
+    [{ ...groundRate, servicelevel: { token: "different", name: "Ground" } }],
+    [{ ...groundRate, amount: "4900.00" }], [{ ...groundRate, currency: "CAD" }],
+    [{ ...groundRate, provider: "Other" }]]) {
+    const failed = await quote(items, {}, { token: separateToken,
+      lookup: ({ width }) => ({ rates: width === 50 ? [groundRate] : other }) });
+    assert.deepEqual(failed.rates, []);
+    assert.ok(failed.error);
+  }
+});
+
+test("per-unit quotes preserve shop policies, exclude pickup charges, bound requests and refuse partial totals", async () => {
+  const items = [line("oak", 2)];
+  for (const free of [false, true]) {
+    const result = await quote(items, {}, { ...separatePlan, seller: {
+      useCalculatedShipping: false, shippingFlatRateCents: 795, freeShippingOverCents: free ? 8000 : null, allowLocalPickup: true,
+    } });
+    assert.deepEqual(result.calls, ["private"]);
+    assert.deepEqual(result.rates.map(rate => rate.amountCents), [free ? 0 : 795, 0]);
+    assert.match(result.rates[0].objectId, /^quote-only:unit-v1:seller-/);
+    assert.equal(result.rates[1].objectId, "pickup");
+  }
+  for (const lookup of [() => ({ rates: [] }), () => { throw new Error("timeout"); }]) {
+    const failure = await quote(items, {}, { token: separateToken, lookup });
+    assert.deepEqual(failure.rates, []);
+    const pickup = await quote(items, {}, { token: separateToken, lookup, seller: { allowLocalPickup: true } });
+    assert.equal(pickup.pickupOnly, true);
+    assert.deepEqual(pickup.rates.map(rate => rate.objectId), ["pickup"]);
+  }
+  const over = await modules["@/lib/unitShipping"].quoteUnitShipping(Array.from({ length: 7 },
+    (_, i) => ({ weightGrams: i + 1, lengthCm: 70, widthCm: 10, heightCm: 10, quantity: 1 })),
+    () => assert.fail("unexpected carrier call"), "usd", []);
+  assert.equal(over.error, "limit");
+});
+
+test("a failed box cannot bypass a carrier restriction or invalid rate on another box", async () => {
+  const items = [line("oak", 1), line("maple", 1, { packagedWidthCm: 51 })];
+  const seller = { shippingFlatRateCents: 795, preferredCarriers: ["UPS"] };
+  for (const outage of [() => ({ rates: [] }), () => { throw new Error("timeout"); }]) {
+    const fallback = await quote(items, {}, { token: separateToken, seller, lookup: outage });
+    assert.deepEqual(fallback.rates.map(rate => rate.amountCents), [795]);
+    for (const width of [50, 51]) {
+      for (const rates of [[{ ...groundRate, provider: "FedEx" }], [null]]) {
+        const blocked = await quote(items, {}, { token: separateToken, seller,
+          lookup: parcel => parcel.width === width ? outage() : { rates } });
+        assert.deepEqual(blocked.rates, []);
+        assert.ok(blocked.error);
+      }
+    }
   }
 });

@@ -8,7 +8,9 @@ import { readApiErrorMessage } from "@/lib/apiError";
 export default function BuyerReceiptConfirmationForm({
   orderId,
   method,
+  packageCount = 0,
 }: {
+  packageCount?: number;
   orderId: string;
   method: "PICKUP" | "SHIPPING";
 }) {
@@ -50,7 +52,9 @@ export default function BuyerReceiptConfirmationForm({
       <ConfirmButton
         confirm={isPickup
           ? "Confirm that you picked up this order?"
-          : "Confirm that you received this order?"}
+          : packageCount > 1
+            ? "Have you received every package in this order?"
+            : "Confirm that you received this order?"}
         className="btn btn-primary btn-sm"
         disabled={pending}
       >

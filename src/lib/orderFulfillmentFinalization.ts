@@ -34,6 +34,7 @@ export async function finalizeSellerOrderFulfillment(input: {
   actorUserId: string;
   orderId: string;
   action: "shipped" | "ready_for_pickup";
+  packageId?: string;
   trackingCarrier?: string | null;
   trackingNumber?: string | null;
 }): Promise<SellerFulfillmentAuthorityResult> {
@@ -82,7 +83,8 @@ export async function finalizeSellerOrderFulfillment(input: {
             },
             buyer: { name: result.buyerName, email: result.buyerEmail },
             carrier: result.trackingCarrier,
-            trackingNumber: result.trackingNumber,
+            trackingNumber: input.packageId ? null : result.trackingNumber,
+            ...(input.packageId ? { multiplePackages: true } : {}),
           })
         : renderReadyForPickupEmail({
             order: { id: result.orderId },

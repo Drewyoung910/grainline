@@ -1,0 +1,103 @@
+import type { ShippingQuoteProviderParcel } from "./shippingQuoteProvider.ts";
+import {
+  filterShippoRatesForCheckout, hasShippoRateShape, MAX_PROVIDER_SHIPPING_CENTS,
+  quoteOnlyRateObjectId, type NormalizedCheckoutShippoRate,
+} from "./shippingQuoteState.ts";
+import { shippingRateSubjectHash } from "./shipping-token.ts";
+
+export type ParcelLine = ShippingQuoteProviderParcel & { quantity: number };
+
+// Bound provider fan-out per buyer request. Repeated units never add requests.
+// Only share a price lookup. A rate for purchasing a label is always single-use.
+const MAX_DISTINCT_LOOKUPS = 6;
+
+export async function quoteUnitShipping(
+  lines: readonly ParcelLine[],
+  lookup: (parcel: ShippingQuoteProviderParcel) => Promise<unknown>,
+  currency: string,
+  preferredCarriers: string[],
+) {
+  const groups = new Map<string, ParcelLine>();
+  for (const line of lines) {
+    const { weightGrams, lengthCm, widthCm, heightCm, quantity } = line;
+    if (!Number.isSafeInteger(quantity) || ![weightGrams, lengthCm, widthCm, heightCm, quantity].every(n => Number.isFinite(n) && n > 0)
+        || quantity > 99 || weightGrams > 500000 || Math.max(lengthCm, widthCm, heightCm) > 1000) {
+      return { error: "invalid" } as const;
+    }
+    const key = [weightGrams, lengthCm, widthCm, heightCm].join(":");
+    const current = groups.get(key);
+    if (current) current.quantity += quantity;
+    else groups.set(key, { ...line });
+  }
+  if (!groups.size) return { error: "invalid" } as const;
+  if (groups.size > MAX_DISTINCT_LOOKUPS) return { error: "limit" } as const;
+
+  const results = await Promise.all(Array.from(groups.values(), async ({ quantity, ...parcel }) => {
+    let raw: unknown;
+    try {
+      raw = await lookup(parcel);
+    } catch (cause) {
+      return { error: "unavailable", cause } as const;
+    }
+    if (!Array.isArray(raw)) return { error: "invalid" } as const;
+    const { rates, blockedByCarrierPreference, invalidResponse } =
+      filterShippoRatesForCheckout({ rates: raw, currency, preferredCarriers });
+    if (blockedByCarrierPreference) return { error: "filtered" } as const;
+    if (!rates.length) return { error: invalidResponse ? "invalid" : "empty" } as const;
+
+    // Two different boxes must offer the same carrier and service. Never
+    // join on truncated display text or combine Ground with an air service.
+    const tokens = new Map<string, string | null>();
+    if (groups.size > 1) {
+      for (const row of raw) {
+        if (!hasShippoRateShape(row)) continue;
+        const id = quoteOnlyRateObjectId(row.object_id);
+        const token: unknown = (row.servicelevel as { token?: unknown } | null)?.token;
+        const value = typeof token === "string" && /^[A-Za-z0-9_.:-]{1,100}$/.test(token) ? token : null;
+        tokens.set(id, tokens.has(id) && tokens.get(id) !== value ? null : value);
+      }
+    }
+    const byService = new Map<string, NormalizedCheckoutShippoRate | null>();
+    for (const rate of rates) {
+      const token = groups.size === 1 ? rate.objectId : tokens.get(rate.objectId);
+      if (!token) continue;
+      const key = JSON.stringify([rate.carrier, rate.service, token]);
+      byService.set(key, byService.has(key) ? null : rate);
+    }
+    return { quantity, byService };
+  }));
+
+  // A timeout or empty response can allow the maker's fallback price.
+  // Neither may hide a malformed or disallowed rate on another box.
+  const offers = [];
+  let unavailable: { error: "unavailable"; cause: unknown } | undefined;
+  for (const result of results) {
+    if (result.error === "invalid" || result.error === "filtered") return { error: result.error } as const;
+    if (result.error === "unavailable") unavailable = result;
+    if (result.byService) offers.push(result);
+  }
+  if (unavailable) return unavailable;
+  if (offers.length !== groups.size) return { error: "empty" } as const;
+  const rates: NormalizedCheckoutShippoRate[] = [];
+  for (const [key, first] of offers[0].byService) {
+    if (!first) continue;
+    let amountCents = 0;
+    let estDays: number | null = first.estDays;
+    const components: [string, number, number][] = [];
+    for (const { quantity, byService } of offers) {
+      const rate = byService.get(key);
+      if (!rate || components.some(([id]) => id === rate.objectId)) break;
+      amountCents += rate.amountCents * quantity;
+      estDays = estDays === null || rate.estDays === null ? null : Math.max(estDays, rate.estDays);
+      components.push([rate.objectId, quantity, rate.amountCents]);
+    }
+    if (components.length !== offers.length || !Number.isSafeInteger(amountCents) ||
+        amountCents > MAX_PROVIDER_SHIPPING_CENTS) continue;
+    const label = `${first.carrier} ${first.service}${estDays === null ? "" : ` (${estDays}d)`}`;
+    if (label.length > 100) continue;
+    rates.push({ ...first, label, estDays, amountCents,
+      objectId: `quote-only:unit-v1:${shippingRateSubjectHash(components)}` });
+  }
+  if (!rates.length) return { error: "no-common-rate" } as const;
+  return { rates: rates.sort((a, b) => a.amountCents - b.amountCents).slice(0, 12) };
+}
