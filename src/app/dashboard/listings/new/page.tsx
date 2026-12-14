@@ -372,6 +372,7 @@ async function createListing(_prevState: unknown, formData: FormData) {
   }
   // Only notify followers if the listing went live (not held for review)
   const finalListing = await listingOwnerActionState(seller.userId, created.id);
+  if (!finalListing || finalListing.archivedAt) redirect("/dashboard/listings");
   if (finalListing?.status === "ACTIVE" && activatedByThisReview) {
     await syncGuildMemberListingThreshold(seller.id).catch((error) => {
       logServerError(error, {

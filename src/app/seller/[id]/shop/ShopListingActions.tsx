@@ -26,16 +26,12 @@ const SHOP_DANGER_ACTION_CLASS = `${SHOP_ACTION_BASE} border-stone-300 bg-white 
 
 export default function ShopListingActions({ listingId, status }: Props) {
   const [isPending, startTransition] = React.useTransition();
-  const [toast, setToast] = React.useState<string | null>(null);
-
-  function showToast(msg: string) {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3000);
-  }
+  const [toast, showToast] = React.useState<string | null>(null);
 
   // A rejected request (offline, a dropped connection) may or may not have
   // reached us, so say the change is unconfirmed rather than nothing at all.
   function runAction(work: () => Promise<void>) {
+    showToast(null);
     startTransition(async () => {
       try {
         await work();
@@ -57,7 +53,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
           disabled={isPending}
           onClick={() =>
             runAction(async () => {
-              const result = await publishListingAction(listingId);
+              const result = await publishListingAction(listingId, "DRAFT");
               if ("error" in result) {
                 showToast(result.error);
               } else if (result.warning) {
@@ -161,7 +157,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
           disabled={isPending}
           onClick={() =>
             runAction(async () => {
-              const result = await publishListingAction(listingId);
+              const result = await publishListingAction(listingId, "REJECTED");
               if ("error" in result) {
                 showToast(result.error);
               } else if (result.warning) {

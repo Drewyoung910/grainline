@@ -33,7 +33,7 @@ function formWith(fields) {
   return form;
 }
 
-async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, publish }) {
+async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, publish, cacheFailures }) {
   const statusWrites = [];
   const contentUpdates = [];
   let currentStatus = listing.status;
@@ -63,6 +63,8 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   const page = loadWithStubs("src/app/dashboard/listings/[id]/edit/page.tsx", {
     "node:crypto": crypto,
     "@/app/seller/[id]/shop/actions": { publishListingAction: publish },
+    "next/cache": { revalidatePath() { if (cacheFailures) throw Error("cache unavailable"); } },
+    "@/lib/serverErrorLogger": { logServerError: (_, info) => cacheFailures?.push(info.source) },
     "@prisma/client": { ListingStatus },
     "next/navigation": {
       notFound: () => { throw new Error("not found"); },
@@ -372,6 +374,7 @@ test("new listing submission requires explicit intent and keeps the verified ori
   const writes = [];
   let prior = null;
   const effects = [];
+  let finalState = { status: "ACTIVE" };
   const page = loadWithStubs("src/app/dashboard/listings/new/page.tsx", {
     "next/server": { after: () => effects.push("scheduled") },
     "@/lib/sellerProfileOwnerAccess": {
@@ -415,7 +418,7 @@ test("new listing submission requires explicit intent and keeps the verified ori
       listingOwnerAiReviewContext: async () => ({
         sellerProfileId: "seller-1", listingUpdatedAt: new Date(0), photoUrls: ["cropped"], recentTitles: [],
       }),
-      listingOwnerActionState: async () => ({ status: "ACTIVE" }),
+      listingOwnerActionState: async () => finalState,
       savedListingAttempt: async (actor, attempt) => {
         assert.equal(actor, "user-1");
         assert.equal(attempt, writes[0].listingAttempt);
@@ -462,10 +465,18 @@ test("new listing submission requires explicit intent and keeps the verified ori
   data.set("listingAttempt", crypto.randomUUID());
   await assert.rejects(action(null, data), /redirect:\/listing\/created$/);
   assert.deepEqual(effects, ["ACTIVE", "listing_create_guild_threshold", "listing_create_cache_refresh", "first", "scheduled"]);
+  for (finalState of [null, { status: "ACTIVE", archivedAt: new Date() }]) {
+    effects.length = writes.length = 0;
+    data.set("listingAttempt", crypto.randomUUID());
+    await assert.rejects(action(null, data), /redirect:\/dashboard\/listings$/);
+    assert.deepEqual(effects, ["ACTIVE"]);
+  }
 });
 
 test("publishing a reserved draft with uncertain delivery opens recovery for the saved listing", async () => {
+  const cacheFailures = [];
   const { action, contentUpdates } = await loadEditAction({
+    cacheFailures,
     listing: { ...baseListing, isPrivate: true, customOrderConversationId: "thread", reservedForUserId: "buyer" },
     publish: async (id, revision) => {
       assert.equal(id, baseListing.id);
@@ -477,5 +488,36 @@ test("publishing a reserved draft with uncertain delivery opens recovery for the
     action(null, formWith({ ...validForm, publish: "true" })),
     /redirect:\/dashboard\/listings\/custom\?savedListing=listing-1/,
   );
+  assert.deepEqual(cacheFailures, ["listing_edit_cache_refresh"]);
   assert.equal(contentUpdates.length, 1);
+});
+
+test("saved edits survive a declined or unconfirmed publication without a second submission", async () => {
+  for (const lost of [true, false]) {
+    let calls = 0;
+    const { action, contentUpdates } = await loadEditAction({
+      listing: { ...baseListing, photos: soldOutInStock.photos },
+      publish: async () => {
+        calls++;
+        if (lost) throw Error("connection lost");
+        return { error: "Turn off vacation mode." };
+      },
+    });
+    const result = await action(null, formWith({ ...validForm, photoManifestJson: JSON.stringify([photo]), publish: "true" }));
+    assert.match(result.error, /edits were saved/);
+    assert.match(result.error, lost ? /confirm publication/ : /vacation mode/);
+    assert.equal(calls, 1);
+    assert.equal(contentUpdates.length, 1);
+  }
+});
+
+test("archiving after publication returns to Workshop instead of opening the removed listing", async () => {
+  const edit = await loadEditAction({
+    listing: { ...baseListing, photos: soldOutInStock.photos },
+    publish: async () => {
+      edit.changeSavedListing({ status: "HIDDEN", archivedAt: new Date() });
+      return { status: "ACTIVE" };
+    },
+  });
+  await assert.rejects(edit.action(null, formWith({ ...validForm, photoManifestJson: JSON.stringify([photo]), publish: "true" })), /redirect:\/dashboard\/listings$/);
 });

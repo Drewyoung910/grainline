@@ -4,9 +4,11 @@ import { publishListingAction } from "@/app/seller/[id]/shop/actions";
 
 export default function ResubmitButton({
   listingId,
+  revision,
   label = "Resubmit",
 }: {
   listingId: string;
+  revision: number;
   label?: string;
 }) {
   const [isPending, startTransition] = useTransition();
@@ -20,7 +22,7 @@ export default function ResubmitButton({
           setMessage(null);
           startTransition(async () => {
             try {
-              const result = await publishListingAction(listingId);
+              const result = await publishListingAction(listingId, revision);
               if ("error" in result) {
                 setMessage(result.error);
               } else if (result.warning) {

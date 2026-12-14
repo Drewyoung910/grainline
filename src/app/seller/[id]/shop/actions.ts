@@ -262,11 +262,16 @@ export async function markAvailableAction(listingId: string) {
   return publishListingAction(listingId, listing.updatedAt.getTime());
 }
 
-export async function publishListingAction(listingId: string, expectedRevision?: number): Promise<PublishListingResult> {
+export async function publishListingAction(listingId: string, expected: number | "DRAFT" | "REJECTED"): Promise<PublishListingResult> {
   const owned = await getOwnedListing(listingId);
   if (!owned.ok) return { error: owned.error };
   const listing = owned.listing;
-  if (expectedRevision !== undefined && expectedRevision !== listing.updatedAt.getTime()) {
+  // Workshop and Edit have a revision. Shop cards only carry the status
+  // displayed when the seller chose Publish or Resubmit.
+  const matches = typeof expected === "number"
+    ? expected === listing.updatedAt.getTime()
+    : (expected === "DRAFT" || expected === "REJECTED") && expected === listing.status;
+  if (!matches) {
     return { error: "This listing changed. Reload it and review the saved details before publishing." };
   }
   const blockReason = publishListingBlockReason(listing);

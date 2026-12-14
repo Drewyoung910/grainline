@@ -552,38 +552,53 @@ async function updateListing(
   // source listings the Save branch above already runs AI re-review, so no
   // Publish button is shown on those statuses.
   let checkBuyerLink = false;
-  if (wantsPublish) {
-    const current = await listingOwnerActionState(actor.id, listingId);
-    if (
-      current && (
-        current.status === ListingStatus.DRAFT ||
-        current.status === ListingStatus.HIDDEN ||
-        current.status === ListingStatus.REJECTED
-      )
-    ) {
+  let publicationError: string | undefined;
+  if (wantsPublish && (
+    listing.status === ListingStatus.DRAFT ||
+    listing.status === ListingStatus.HIDDEN ||
+    listing.status === ListingStatus.REJECTED
+  )) {
+    try {
       const { publishListingAction } = await import("@/app/seller/[id]/shop/actions");
       const publishResult = await publishListingAction(listingId, updatedListing.updatedAt.getTime());
       if ("error" in publishResult) {
-        return { ok: false, error: publishResult.error };
-      }
-      if (publishResult.warning) {
-        if (!current.isPrivate || !current.customOrderConversationId || !current.reservedForUserId) {
-          return { ok: false, error: publishResult.warning };
+        publicationError = `Your edits were saved. ${publishResult.error}`;
+      } else if (publishResult.warning) {
+        if (listing.isPrivate && listing.customOrderConversationId && listing.reservedForUserId) {
+          checkBuyerLink = true;
+        } else {
+          publicationError = publishResult.warning;
         }
-        checkBuyerLink = true;
       }
+    } catch (error) {
+      logServerError(error, {
+        source: "listing_edit_publish_unconfirmed",
+        level: "warning",
+        extra: { listingId, sellerId: listing.sellerId },
+      });
+      publicationError = "Your edits were saved. We couldn’t confirm publication. Check Workshop listings before trying again.";
     }
   }
 
-  revalidatePath(`/dashboard/listings/${listingId}/edit`);
-  revalidatePath(`/listing/${listingId}`);
-  revalidatePath(`/seller/${listing.sellerId}`);
-  revalidatePath(`/seller/${listing.sellerId}/shop`);
-  revalidatePath("/dashboard");
-  revalidatePath("/browse");
-  revalidateListingSearchCaches();
-  revalidateFeaturedMakerCaches();
+  try {
+    revalidatePath(`/dashboard/listings/${listingId}/edit`);
+    revalidatePath(`/listing/${listingId}`);
+    revalidatePath(`/seller/${listing.sellerId}`);
+    revalidatePath(`/seller/${listing.sellerId}/shop`);
+    revalidatePath("/dashboard");
+    revalidatePath("/dashboard/listings");
+    revalidatePath("/browse");
+    revalidateListingSearchCaches();
+    revalidateFeaturedMakerCaches();
+  } catch (error) {
+    logServerError(error, {
+      source: "listing_edit_cache_refresh",
+      level: "warning",
+      extra: { listingId, sellerId: listing.sellerId },
+    });
+  }
 
+  if (publicationError) return { ok: false, error: publicationError };
   if (checkBuyerLink) {
     redirect(`/dashboard/listings/custom?savedListing=${encodeURIComponent(listingId)}`);
   }
@@ -592,8 +607,9 @@ async function updateListing(
   // Public listing path 404s for DRAFT, HIDDEN, REJECTED, PENDING_REVIEW — must
   // redirect to the edit page with a saved banner instead of the public URL.
   const final = await listingOwnerActionState(actor.id, listingId);
-  const finalStatus = final?.status ?? listing.status;
-  const finalTitle = final?.title ?? updatedListing.title;
+  if (!final || final.archivedAt) redirect("/dashboard/listings");
+  const finalStatus = final.status;
+  const finalTitle = final.title;
 
   if (
     finalStatus === ListingStatus.ACTIVE ||

@@ -222,7 +222,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                       </Link>
                     )}
 
-                    {l.status === "REJECTED" && <ResubmitButton listingId={l.id} />}
+                    {l.status === "REJECTED" && <ResubmitButton listingId={l.id} revision={l.updatedAt.getTime()} />}
 
                     {l.status === "PENDING_REVIEW" && (
                       <InlineActionButton
@@ -249,7 +249,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                         )}
 
                         {l.status === "HIDDEN" ? (
-                          <ResubmitButton listingId={l.id} label="Unhide" />
+                          <ResubmitButton listingId={l.id} revision={l.updatedAt.getTime()} label="Unhide" />
                         ) : l.status === "ACTIVE" || l.status === "SOLD_OUT" ? (
                           <InlineActionButton
                             action={setStatus.bind(null, l.id, ListingStatus.HIDDEN)}
@@ -258,10 +258,10 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                             Hide
                           </InlineActionButton>
                         ) : l.status === "DRAFT" ? (
-                          <ResubmitButton listingId={l.id} label="Publish" />
+                          <ResubmitButton listingId={l.id} revision={l.updatedAt.getTime()} label="Publish" />
                         ) : l.status === "SOLD" ? (
                           // Same publish path as the shop page's Mark available.
-                          <ResubmitButton listingId={l.id} label="Mark available" />
+                          <ResubmitButton listingId={l.id} revision={l.updatedAt.getTime()} label="Mark available" />
                         ) : null}
                       </>
                     )}

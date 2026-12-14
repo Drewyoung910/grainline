@@ -71,7 +71,7 @@ test("a stale review cannot trigger publication effects", async () => {
 test("failures after a successful transition never submit a second verdict", async () => {
   for (const hold of [false, true]) {
     const { actions, effects } = fixture({ refreshFailure: true, guildFailure: true, hold });
-    const result = await actions.publishListingAction("piece");
+    const result = await actions.publishListingAction("piece", 123);
     const status = hold ? "PENDING_REVIEW" : "ACTIVE";
     assert.deepEqual(result, { status });
     assert.deepEqual(effects.filter(value => ["ACTIVE", "PENDING_REVIEW"].includes(value)), [status]);
@@ -84,7 +84,7 @@ test("sold reservations require clear order and checkout evidence through both s
   const row = { isPrivate: true, status: "SOLD", reservedForUserId: "buyer", customOrderConversationId: "thread" };
   for (const name of ["markAvailableAction", "publishListingAction"]) {
     const { actions, effects } = fixture({ row, allowReopen: false });
-    assert.match((await actions[name]("piece")).error, /order or an open checkout/);
+    assert.match((await actions[name]("piece", 123)).error, /order or an open checkout/);
     assert.deepEqual(effects, [["maker", "piece"]]);
   }
   const correction = fixture({ row, allowReopen: true, uncertain: true, refreshFailure: true });
@@ -101,15 +101,20 @@ test("a reserved draft sends the buyer link without scheduling public announceme
   const { actions, effects } = fixture({ row: {
     isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread",
   } });
-  assert.deepEqual(await actions.publishListingAction("piece"), { status: "ACTIVE" });
+  assert.deepEqual(await actions.publishListingAction("piece", 123), { status: "ACTIVE" });
   assert.deepEqual(effects, ["review", "ACTIVE", "buyer", "guild"]);
 });
 
-test("a changed draft stops before review and a stale verdict sends no notifications", async () => {
-  const changed = fixture();
-  assert.match((await changed.actions.publishListingAction("piece", 122)).error, /listing changed/i);
-  assert.deepEqual(changed.effects, []);
-  const stale = fixture({ stale: true });
-  assert.match((await stale.actions.publishListingAction("piece", 123)).error, /state changed/i);
-  assert.deepEqual(stale.effects, ["review", "ACTIVE"]);
+test("shop actions do not publish a piece moved to another status in a second tab", async () => {
+  for (const [status, expected] of [
+    ["DRAFT", "REJECTED"], ["SOLD", "DRAFT"], ["HIDDEN", "DRAFT"], ["SOLD", "SOLD"], ["DRAFT", undefined],
+  ]) {
+    const { actions, effects } = fixture({ row: { status } });
+    assert.match((await actions.publishListingAction("piece", expected)).error, /listing changed/i);
+    assert.deepEqual(effects, []);
+  }
+  for (const status of ["DRAFT", "REJECTED"]) {
+    const { actions } = fixture({ row: { status } });
+    assert.equal((await actions.publishListingAction("piece", status)).status, "ACTIVE");
+  }
 });
