@@ -79,6 +79,9 @@ export default function SegmentedControl({
   } | null>(null);
   const suppressClickRef = React.useRef(false);
   const [thumb, setThumb] = React.useState<{ left: number; width: number; animate: boolean } | null>(null);
+  // Wider than the row that holds it (Listings on a phone): a swipe scrolls
+  // the row, and only a mouse can still pull the thumb.
+  const [overflows, setOverflows] = React.useState(false);
 
   React.useLayoutEffect(() => {
     const measure = () => {
@@ -91,6 +94,8 @@ export default function SegmentedControl({
         width: element.offsetWidth,
         animate: previous !== null,
       }));
+      const row = trackRef.current?.parentElement;
+      if (row) setOverflows(row.scrollWidth > row.clientWidth + 1 && getComputedStyle(row).overflowX !== "visible");
     };
     measure();
     const track = trackRef.current;
@@ -102,6 +107,16 @@ export default function SegmentedControl({
     for (const element of optionRefs.current.values()) observer.observe(element);
     return () => observer.disconnect();
   }, [activeValue, optionKey]);
+
+  // Keep the chosen option on screen when the row scrolls, without moving the page.
+  React.useEffect(() => {
+    const row = trackRef.current?.parentElement;
+    const element = optionRefs.current.get(activeValue);
+    if (!overflows || !row || !element) return;
+    const left = trackRef.current!.offsetLeft + element.offsetLeft - (row.clientWidth - element.offsetWidth) / 2;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    row.scrollTo({ left: Math.max(0, left), behavior: reduce ? "auto" : "smooth" });
+  }, [activeValue, overflows]);
 
   const choose = (next: string) => {
     // A second fast click on the still-current URL value must cancel a pending
@@ -162,6 +177,7 @@ export default function SegmentedControl({
       onKeyDown={linkMode ? undefined : onKeyDown}
       onPointerDown={(event) => {
         if (event.button !== 0 || !event.isPrimary || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (overflows && event.pointerType !== "mouse") return;
         dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false,
           value: activeValue, startValue: activeValue, sourceValue: value, sourceResetKey: resetKey };
       }}
@@ -226,7 +242,10 @@ export default function SegmentedControl({
         event.preventDefault();
         event.stopPropagation();
       }}
-      className={`relative touch-pan-y ${fullWidth ? "grid w-full grid-flow-col auto-cols-auto" : "inline-grid w-max justify-self-start grid-flow-col auto-cols-auto"} rounded-full bg-[#EAE4D9] p-1 ring-1 ring-inset ring-[#2C1F1A]/[0.07] ${className}`}
+      // A link is draggable by default, and the browser's own drag cancels the
+      // slide, so every URL-backed slider stood still when it was pulled.
+      onDragStart={(event) => event.preventDefault()}
+      className={`relative ${overflows ? "touch-auto" : "touch-pan-y"} ${fullWidth ? "grid w-full grid-flow-col auto-cols-auto" : "inline-grid w-max justify-self-start grid-flow-col auto-cols-auto"} rounded-full bg-[#EAE4D9] p-1 ring-1 ring-inset ring-[#2C1F1A]/[0.07] ${className}`}
     >
       {thumb && (
         <span
@@ -260,6 +279,7 @@ export default function SegmentedControl({
               ref={setRef}
               href={option.href}
               scroll={linkScroll}
+              draggable={false}
               aria-label={option.ariaLabel}
               aria-current={selected ? "page" : undefined}
               onPointerUp={(event) => event.currentTarget.blur()}

@@ -84,7 +84,7 @@ export default function TagsInput({
   };
 
   return (
-    <div ref={rootRef} className="rounded-md border border-neutral-200 bg-white px-2 py-2 focus-within:border-stone-400 transition-colors">
+    <div ref={rootRef} className="rounded-md border border-neutral-200 bg-white px-2 py-2 field-shell">
       <div className="flex flex-wrap items-center gap-2">
         {tags.map((t) => (
           <span

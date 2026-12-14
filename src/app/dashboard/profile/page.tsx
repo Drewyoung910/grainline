@@ -10,13 +10,14 @@ import ProfileAvatarUploader from "@/components/ProfileAvatarUploader";
 import InitialsAvatar from "@/components/InitialsAvatar";
 import ProfileWorkshopUploader from "@/components/ProfileWorkshopUploader";
 import GalleryUploader from "@/components/GalleryUploader";
-import ActionForm, { SubmitButton } from "@/components/ActionForm";
+import ActionForm from "@/components/ActionForm";
 import type { Metadata } from "next";
 import { ListingStatus } from "@prisma/client";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 import CharCounter from "@/components/CharCounter";
-import InlineActionButton from "@/components/InlineActionButton";
+import FeaturedListingEditor from "@/components/FeaturedListingEditor";
+import ShopFaqEditor from "@/components/ShopFaqEditor";
 import RemoveAvatarButton from "./RemoveAvatarButton";
 import { normalizeDisplayNameForLookup, sanitizeText, sanitizeRichText, sanitizeUserName, truncateText } from "@/lib/sanitize";
 import { containsSlur, SHOP_TEXT_SLUR_MESSAGE } from "@/lib/profanity";
@@ -33,13 +34,15 @@ import { safeRateLimit, sellerProfileRatelimit } from "@/lib/ratelimit";
 import { revalidateFeaturedMakerCaches } from "@/lib/searchCache";
 import { withDbUserContext } from "@/lib/dbUserContext";
 import {
-  createOwnerSellerFaq,
-  removeOwnerSellerFaq,
-} from "@/lib/sellerFaqAccess";
+  hasSellerProfileDrafts,
+  readSellerProfileDrafts,
+  saveSellerProfileDrafts,
+  SellerProfileDraftRefusal,
+} from "@/lib/sellerProfileDrafts";
+import { SELLER_FEATURED_LISTING_LIMIT } from "@/lib/sellerProfileLimits";
 import {
   clearSellerOwnerAvatar,
   sellerOwnerProfileEditorState,
-  toggleSellerOwnerFeaturedListing,
   updateSellerOwnerProfile,
 } from "@/lib/sellerOwnerPrivateAccess";
 import { listingOwnerSummaryRows } from "@/lib/listingOwnerAccess";
@@ -53,12 +56,6 @@ const textareaClass =
   "w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm";
 const checkboxClass =
   "h-4 w-4 rounded border-neutral-300 text-neutral-900 accent-[#2C1F1A] focus:ring-neutral-300";
-const primaryButtonClass =
-  "rounded-md bg-[#2C1F1A] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-50";
-const SELLER_FAQ_LIMIT = 20;
-const FAQ_QUESTION_MAX_CHARS = 200;
-const FAQ_ANSWER_MAX_CHARS = 2000;
-const SELLER_FEATURED_LISTING_LIMIT = 6;
 const MAX_GIFT_WRAPPING_PRICE_CENTS = 10_000; // $100
 const SELLER_PROFILE_URL_ERROR =
   "Enter valid https:// links for your website/social profiles, and use uploaded Grainline images for profile photos.";
@@ -233,15 +230,34 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   if (!giftWrappingPriceResult.ok) return giftWrappingPriceResult;
   const giftWrappingPriceCents = giftWrappingPriceResult.value;
 
+  const draftResult = readSellerProfileDrafts(formData);
+  if (!draftResult.ok) return draftResult;
+  const { drafts } = draftResult;
+
   if (containsSlur([
     displayName, tagline, bio, storyTitle, storyBody,
     returnPolicy, customOrderPolicy, shippingPolicy, ...galleryAltTexts,
+    ...drafts.faqsToAdd.flatMap((faq) => [faq.question, faq.answer]),
   ].join("\n"))) {
     return { ok: false, error: SHOP_TEXT_SLUR_MESSAGE };
   }
 
+  const saved = hasSellerProfileDrafts(drafts)
+    ? await sellerOwnerProfileEditorState(seller.id, seller.userId)
+    : null;
+  if (!saved && hasSellerProfileDrafts(drafts)) {
+    return { ok: false, error: "Your FAQs and featured listings couldn't be loaded. Reload the page and try again." };
+  }
+
   let duplicateDisplayName = false;
-  await withDbUserContext(seller.userId, async (tx) => {
+  const save = withDbUserContext(seller.userId, async (tx) => {
+    if (saved) {
+      await saveSellerProfileDrafts(tx, {
+        sellerProfileId: seller.id,
+        drafts,
+        saved: { faqs: saved.faqs, featuredListingIds: saved.featuredListingIds ?? [] },
+      });
+    }
     const result = await updateSellerOwnerProfile(tx, {
       sellerProfileId: seller.id,
       displayName,
@@ -275,7 +291,14 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
       userId: seller.userId,
       sellerProfileId: seller.id,
     });
-  });
+  }, { timeout: 15_000, maxWait: 5_000 });
+  try {
+    await save;
+  } catch (error) {
+    // One refused draft keeps everything as it was, and says why.
+    if (error instanceof SellerProfileDraftRefusal) return { ok: false, error: error.message };
+    throw error;
+  }
 
   if (!acceptingNewOrders) {
     after(() =>
@@ -299,51 +322,7 @@ async function updateSellerProfile(_prevState: unknown, formData: FormData) {
   return { ok: true };
 }
 
-async function addFaq(_prevState: unknown, formData: FormData): Promise<{ ok: boolean; error?: string }> {
-  "use server";
-  const { userId } = await auth();
-  if (!userId) return { ok: false, error: "Sign in again to add a FAQ." };
-  const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return { ok: false, error: "Too many profile updates. Try again shortly." };
-  const { me, seller } = await ensureSeller();
-
-  const question = sanitizeText(String(formData.get("question") ?? ""));
-  const answer = sanitizeRichText(String(formData.get("answer") ?? ""));
-  if (!question || !answer) return { ok: false, error: "Add both a question and an answer." };
-  if (Array.from(question).length > FAQ_QUESTION_MAX_CHARS) {
-    return { ok: false, error: `Keep the FAQ question to ${FAQ_QUESTION_MAX_CHARS} characters or fewer.` };
-  }
-  if (Array.from(answer).length > FAQ_ANSWER_MAX_CHARS) {
-    return { ok: false, error: `Keep the FAQ answer to ${FAQ_ANSWER_MAX_CHARS.toLocaleString("en-US")} characters or fewer.` };
-  }
-  if (containsSlur(`${question}\n${answer}`)) return { ok: false, error: SHOP_TEXT_SLUR_MESSAGE };
-
-  const result = await createOwnerSellerFaq(me.id, question, answer);
-  if (result.resultStatus === "LIMIT_REACHED") {
-    return { ok: false, error: `You can add up to ${SELLER_FAQ_LIMIT} FAQs. Remove one to add another.` };
-  }
-
-  revalidatePath("/dashboard/profile");
-  revalidatePath(`/seller/${seller.id}`);
-  return { ok: true };
-}
-
 type ProfileRowActionState = { ok: boolean; error?: string };
-
-async function deleteFaq(faqId: string): Promise<ProfileRowActionState> {
-  "use server";
-  const { userId } = await auth();
-  if (!userId) return { ok: false, error: "Sign in again to delete this FAQ." };
-  const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return { ok: false, error: "Too many profile updates. Please wait a moment and try again." };
-  const { me, seller } = await ensureSeller();
-
-  await removeOwnerSellerFaq(me.id, faqId);
-
-  revalidatePath("/dashboard/profile");
-  revalidatePath(`/seller/${seller.id}`);
-  return { ok: true };
-}
 
 async function removeSellerAvatar(): Promise<ProfileRowActionState> {
   "use server";
@@ -366,45 +345,6 @@ async function removeSellerAvatar(): Promise<ProfileRowActionState> {
   revalidatePath(`/seller/${seller.id}`);
   revalidateFeaturedMakerCaches();
   revalidatePath("/");
-  return { ok: true };
-}
-
-// The button asks for a state (featured or not). If the listing is already
-// in that state (a doubled click, a page that's out of date) nothing is
-// written; otherwise one toggle runs. Never a second, corrective toggle: each
-// toggle commits on its own, so a correction could undo someone else's change.
-async function setFeaturedListing(listingId: string, featured: boolean): Promise<ProfileRowActionState> {
-  "use server";
-  const { userId } = await auth();
-  if (!userId) return { ok: false, error: "Sign in again to change featured listings." };
-  const { success } = await safeRateLimit(sellerProfileRatelimit, userId);
-  if (!success) return { ok: false, error: "Too many profile updates. Please wait a moment and try again." };
-  const { seller } = await ensureSeller();
-
-  const current = await sellerOwnerProfileEditorState(seller.id, seller.userId);
-  if (current && (current.featuredListingIds ?? []).includes(listingId) === featured) {
-    revalidatePath("/dashboard/profile");
-    return { ok: true };
-  }
-
-  const input = { sellerProfileId: seller.id, listingId };
-  const result = await toggleSellerOwnerFeaturedListing(seller.userId, input);
-
-  revalidatePath("/dashboard/profile");
-  revalidatePath(`/seller/${seller.id}`);
-  revalidateFeaturedMakerCaches();
-  revalidatePath("/");
-  if (!result.applied) {
-    return {
-      ok: false,
-      error: featured
-        ? `You can feature up to ${SELLER_FEATURED_LISTING_LIMIT} listings.`
-        : "Couldn't unfeature this listing. Reload the page and try again.",
-    };
-  }
-  if (result.featured !== featured) {
-    return { ok: false, error: "This listing's featured state changed in another window. The page has been refreshed." };
-  }
   return { ok: true };
 }
 
@@ -443,9 +383,7 @@ export default async function ProfilePage({
     publicListingCardPages.flat().map((listing) => listing.listingId),
   );
   const eligibleListings = activeListings.filter((listing) => eligibleListingIds.has(listing.id));
-  const featured = new Set(
-    (fullSeller.featuredListingIds ?? []).filter((listingId) => eligibleListingIds.has(listingId)),
-  );
+  const featured = (fullSeller.featuredListingIds ?? []).filter((listingId) => eligibleListingIds.has(listingId));
 
   return (
     <main className="mx-auto max-w-3xl space-y-8 px-4 py-8 sm:px-8">
@@ -470,7 +408,7 @@ export default async function ProfilePage({
 
       <WorkspacePageHeader
         title="Shop profile"
-        description="What buyers see on your shop page. Press Save profile to keep your changes; FAQs and featured listings save right away."
+        description="What buyers see on your shop page. Press Save profile to keep your changes."
         actions={
           <Link
             href={publicSellerPath(seller.id, seller.displayName)}
@@ -791,11 +729,36 @@ export default async function ProfilePage({
           </div>
         </section>
 
+        {/* ── G. FAQs ───────────────────────────────────────────────────────── */}
+        <section className="card-section space-y-4 p-6">
+          <h2 className="border-b border-neutral-100 pb-2 text-lg font-semibold font-display">FAQs</h2>
+          <ShopFaqEditor key={fullSeller.faqs.map((faq) => faq.id).join()} faqs={fullSeller.faqs.map(({ id, question, answer }) => ({ id, question, answer }))} />
+        </section>
+
+        {/* ── H. Featured Listings ──────────────────────────────────────────── */}
+        <section className="card-section space-y-4 p-6">
+          <div>
+            <h2 className="border-b border-neutral-100 pb-2 text-lg font-semibold font-display">Featured Listings</h2>
+            <p className="mt-1 text-sm text-neutral-500">
+              Choose up to {SELLER_FEATURED_LISTING_LIMIT} active listings for the top of your profile.
+            </p>
+          </div>
+          {eligibleListings.length === 0 ? (
+            <p className="text-sm text-neutral-500">No public, orderable listings are available to feature.</p>
+          ) : (
+            <FeaturedListingEditor
+              key={featured.join()}
+              listings={eligibleListings.map((listing) => ({ id: listing.id, title: listing.title, photoUrl: listing.photos[0]?.url ?? null }))}
+              featuredIds={featured}
+            />
+          )}
+        </section>
+
         {/* Pinned on every size, so a long page never hides the only Save.
             On phones it floats clear of the bottom edge: a bar touching that
             edge makes iOS Safari paint its toolbar area a solid colour. */}
         <div className="fixed inset-x-[6vw] bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-[1.75rem] border border-[#2C1F1A]/10 bg-[#F7F5F0]/95 p-2 shadow-[0_18px_40px_-20px_rgba(44,31,26,0.55)] backdrop-blur-md sm:sticky sm:inset-x-auto sm:bottom-4 sm:flex sm:items-center sm:justify-between sm:gap-4 sm:rounded-2xl sm:px-4 sm:py-3">
-          <p className="hidden text-sm text-neutral-600 sm:block">Changes above save when you press Save profile.</p>
+          <p className="hidden text-sm text-neutral-600 sm:block">Your changes save when you press Save profile.</p>
           <button
             type="submit"
             className="btn btn-primary w-full sm:w-auto"
@@ -804,139 +767,6 @@ export default async function ProfilePage({
           </button>
         </div>
       </ActionForm>
-
-      {/* ── FAQs ───────────────────────────────────────────────────────────── */}
-      <section className="card-section space-y-4 p-6">
-        <h2 className="border-b border-neutral-100 pb-2 text-lg font-semibold font-display">FAQs</h2>
-
-        {fullSeller.faqs.length === 0 ? (
-          <p className="text-sm text-neutral-500">No FAQs yet.</p>
-        ) : (
-          <ul>
-            {fullSeller.faqs.map((faq) => (
-              <li
-                key={faq.id}
-                className="flex items-start justify-between gap-4 border-b border-neutral-100 py-3 last:border-b-0"
-              >
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium text-sm">{faq.question}</p>
-                  <p className="text-sm text-neutral-600 mt-1 whitespace-pre-line break-words">{faq.answer}</p>
-                </div>
-                <InlineActionButton
-                  action={deleteFaq.bind(null, faq.id)}
-                  confirm="Delete this FAQ?"
-                  pendingLabel="Deleting…"
-                  className="btn btn-danger btn-sm shrink-0"
-                >
-                  Delete
-                </InlineActionButton>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {fullSeller.faqs.length >= SELLER_FAQ_LIMIT ? (
-          <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            You can add up to {SELLER_FAQ_LIMIT} FAQs.
-          </p>
-        ) : (
-          <ActionForm action={addFaq} preserveOnError className="space-y-3 rounded-md border border-neutral-200 bg-white p-4">
-            <h3 className="text-sm font-medium">Add a FAQ</h3>
-            <div>
-              <label htmlFor="profile-faq-question" className="block text-xs text-neutral-500 mb-1">Question</label>
-              <input
-                id="profile-faq-question"
-                name="question"
-                autoComplete="off"
-                aria-describedby="profile-faq-question-limit"
-                required
-                className={inputClass}
-                placeholder="e.g. Can you match an existing finish?"
-              />
-              <p id="profile-faq-question-limit" className="mt-1 text-xs text-neutral-500">
-                Up to {FAQ_QUESTION_MAX_CHARS} characters.
-              </p>
-            </div>
-            <div>
-              <label htmlFor="profile-faq-answer" className="block text-xs text-neutral-500 mb-1">Answer</label>
-              <textarea
-                id="profile-faq-answer"
-                name="answer"
-                autoComplete="off"
-                aria-describedby="profile-faq-answer-limit"
-                required
-                rows={3}
-                className={textareaClass}
-                placeholder="Your answer..."
-              />
-              <p id="profile-faq-answer-limit" className="mt-1 text-xs text-neutral-500">
-                Up to {FAQ_ANSWER_MAX_CHARS.toLocaleString("en-US")} characters. Longer answers won’t be saved until you shorten them.
-              </p>
-            </div>
-            <SubmitButton className={primaryButtonClass} pendingLabel="Adding…">
-              Add FAQ
-            </SubmitButton>
-          </ActionForm>
-        )}
-      </section>
-
-      {/* ── Featured Listings ──────────────────────────────────────────────── */}
-      <section className="card-section space-y-4 p-6">
-        <div>
-          <h2 className="border-b border-neutral-100 pb-2 text-lg font-semibold font-display">Featured Listings</h2>
-          <p className="text-sm text-neutral-500 mt-1">
-            Select up to {SELLER_FEATURED_LISTING_LIMIT} active listings to feature at the top of your profile.
-          </p>
-        </div>
-
-        {eligibleListings.length === 0 ? (
-          <p className="text-sm text-neutral-500">No public, orderable listings are available to feature.</p>
-        ) : (
-          <ul className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-            {eligibleListings.map((listing) => {
-              const isFeatured = featured.has(listing.id);
-              const thumb = listing.photos[0]?.url ?? null;
-              return (
-                <li
-                  key={listing.id}
-                  className={`relative card-listing ${
-                    isFeatured ? "ring-2 ring-amber-400" : ""
-                  }`}
-                >
-                  {isFeatured && (
-                    <span className="absolute top-2 left-2 z-10 bg-amber-400 text-amber-900 text-xs font-medium px-2 py-0.5 rounded-full">
-                      Featured
-                    </span>
-                  )}
-                  {thumb ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={thumb}
-                      alt={listing.title}
-                      className="h-32 w-full object-cover"
-                    />
-                  ) : (
-                    <div className="h-32 w-full bg-neutral-100" />
-                  )}
-                  <div className="p-3">
-                    <p className="text-xs font-medium truncate">{listing.title}</p>
-                    <div className="mt-2">
-                      <InlineActionButton
-                        action={setFeaturedListing.bind(null, listing.id, !isFeatured)}
-                        pendingLabel={isFeatured ? "Unfeaturing…" : "Featuring…"}
-                        className={`btn btn-sm ${isFeatured ? "btn-warning" : "btn-secondary"}`}
-                        disabled={!isFeatured && featured.size >= SELLER_FEATURED_LISTING_LIMIT}
-                      >
-                        {isFeatured ? "Unfeature" : "Feature"}
-                      </InlineActionButton>
-                    </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
     </main>
   );
 }

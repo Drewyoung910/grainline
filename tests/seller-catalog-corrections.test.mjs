@@ -109,8 +109,9 @@ test("featured-listing slots prune stale rows and accept only public orderable l
   assert.match(profile, /includeArchived: false/u);
   assert.match(profile, /sellerPublicListingCards\(me\.id, listingIds\)/u);
   assert.match(profile, /const eligibleListings = activeListings\.filter/u);
-  assert.match(profile, /featuredListingIds[\s\S]*filter\(\(listingId\) => eligibleListingIds\.has\(listingId\)\)/u);
-  assert.match(profile, /disabled=\{!isFeatured && featured\.size >= SELLER_FEATURED_LISTING_LIMIT\}/u);
+  assert.match(profile, /featuredListingIds[\s\S]*\.filter\(\(listingId\) => eligibleListingIds\.has\(listingId\)\)/u);
+  assert.match(source("src/components/FeaturedListingEditor.tsx"), /max=\{SELLER_FEATURED_LISTING_LIMIT\}/u);
+  assert.match(source("src/components/ListingPicker.tsx"), /!selected && full/u);
 });
 
 test("featured-listing correction executes pruning, removal, and eligibility atomically", async () => {

@@ -79,6 +79,8 @@ export function plural(count: number, one: string, many = `${one}s`): string {
 
 export type WorkshopAttentionInput = Readonly<{
   ordersToShip: number;
+  // Photo of the first piece named in orderNames.
+  orderImageUrl?: string | null;
   ordersToShipCapped: boolean;
   orderNames: readonly string[];
   unreadMessages: number;
@@ -106,6 +108,8 @@ export type WorkshopAttentionRow = Readonly<{
   title: string;
   detail: string;
   href: string;
+  /** The piece to work on next; it replaces the icon when it has a photo. */
+  imageUrl?: string | null;
 }>;
 
 // Most urgent first: money already paid, then people waiting, then shop state.
@@ -128,6 +132,7 @@ export function workshopAttentionRows(input: WorkshopAttentionInput): WorkshopAt
       title: `${count} to fulfill`,
       detail: [...new Set(input.orderNames)].slice(0, 3).join(" · ") || "Paid and waiting on you",
       href: "/dashboard/sales",
+      imageUrl: input.orderImageUrl ?? null,
     });
   } else if (input.ordersToShipCapped) {
     // Only the newest orders were read. An older one could still be waiting, so

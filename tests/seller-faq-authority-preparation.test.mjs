@@ -87,12 +87,18 @@ describe("SellerFaq compatible authority preparation", () => {
     assert.doesNotMatch(dashboard, /(?:prisma|tx)\.sellerFaq\./u);
     assert.doesNotMatch(exportRoute, /(?:prisma|tx)\.sellerFaq\./u);
     assert.doesNotMatch(deletion, /(?:prisma|tx)\.sellerFaq\./u);
-    assert.match(dashboard, /createOwnerSellerFaq\(me\.id, question, answer\)/u);
-    assert.match(dashboard, /removeOwnerSellerFaq\(me\.id, faqId\)/u);
+    const drafts = source("src/lib/sellerProfileDrafts.ts");
+    assert.doesNotMatch(drafts, /(?:prisma|tx)\.sellerFaq\./u);
+    assert.match(dashboard, /withDbUserContext\(seller\.userId, async \(tx\) => \{[\s\S]*saveSellerProfileDrafts\(tx,/u);
+    assert.match(drafts, /createOwnerSellerFaq\(tx, question, answer\)/u);
+    assert.match(drafts, /removeOwnerSellerFaq\(tx, faqId\)/u);
     assert.match(exportRoute, /ownerSellerFaqExportRows\(user\.id\)/u);
     assert.match(deletion, /cleanupSellerFaqsForAccountDeletion\(tx,/u);
     assert.match(access, /randomUUID\(\)/u);
-    assert.match(access, /withSerializableDbUserContext\(userId,/u);
+    // The limit holds without a wider isolation because the operation locks the
+    // account and the shop before it counts.
+    const create = migration.slice(migration.indexOf("grainline_seller_faq_owner_create("), migration.indexOf("LIMIT_REACHED"));
+    assert.equal(create.match(/FOR UPDATE;/gu)?.length, 2);
   });
 
   it("retains the existing public and owner profile projections", () => {

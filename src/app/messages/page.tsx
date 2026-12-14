@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { userIdByClerkId } from "@/lib/userIdentityAccess";
 import { formatSnippet } from "@/lib/messageSnippet";
-import { MessageCircle } from "@/components/icons";
+import ChooseConversation from "@/components/ChooseConversation";
+import MessagesInboxSkeleton from "@/components/MessagesInboxSkeleton";
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { firstSearchParams } from "@/lib/queryParams";
@@ -22,37 +23,6 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 type MessagesPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
-
-function MessagesInboxSkeleton() {
-  // Mirrors the loaded inbox: on phones the list is the page; on desktop the
-  // conversation rail already fills the left pane, so the right pane stays
-  // empty while the page loads.
-  return (
-    <main className="lg:h-full" aria-busy="true" aria-label="Loading messages">
-      <section className="mx-auto min-w-0 max-w-2xl px-4 pb-8 pt-5 sm:px-6 lg:hidden">
-        <div className="pb-4">
-          <div className="mb-4 flex items-center justify-between">
-            <h1 className="font-display page-title">Messages</h1>
-          </div>
-          <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-10 w-full rounded-full" />
-          <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse mt-3 h-11 w-full rounded-full" />
-        </div>
-        <ul className="grid gap-0.5">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <li key={index} className="flex items-center gap-3 rounded-xl px-3 py-3">
-              <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse size-10 shrink-0 rounded-full" />
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-3.5 w-2/3 rounded-full" />
-                <div className="search-skeleton bg-[#EAE4D9] motion-safe:animate-pulse h-3 w-5/6 rounded-full" />
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <div className="hidden h-full lg:block" />
-    </main>
-  );
-}
 
 export default function MessagesPage(props: MessagesPageProps) {
   return (
@@ -228,14 +198,7 @@ async function MessagesInbox({
         </div>
       </section>
 
-      {/* Desktop: the thread opens here once a conversation is chosen. */}
-      <div className="hidden h-full flex-col items-center justify-center px-6 text-center lg:flex">
-        <span className="float-gently flex size-14 items-center justify-center rounded-full bg-[#EFEAE0] text-[#2C1F1A]">
-          <MessageCircle size={24} />
-        </span>
-        <p className="mt-4 font-display text-2xl text-neutral-900">Choose a conversation</p>
-        <p className="mt-1.5 max-w-xs text-sm text-neutral-500">Pick someone on the left to read and reply. New messages show up here as they arrive.</p>
-      </div>
+      <ChooseConversation />
     </main>
   );
 }

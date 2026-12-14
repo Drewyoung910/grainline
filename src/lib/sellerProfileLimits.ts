@@ -1,0 +1,4 @@
+export const SELLER_FAQ_LIMIT = 20;
+export const FAQ_QUESTION_MAX_CHARS = 200;
+export const FAQ_ANSWER_MAX_CHARS = 2000;
+export const SELLER_FEATURED_LISTING_LIMIT = 6;

@@ -87,7 +87,8 @@ describe("public cache invalidation guardrails", () => {
     assert.match(sellerProfile, /import \{ revalidateFeaturedMakerCaches \} from "@\/lib\/searchCache"/);
     assert.match(sellerProfile, /updateSellerProfile[\s\S]*revalidateFeaturedMakerCaches\(\)[\s\S]*revalidatePath\("\/"\)/);
     assert.match(sellerProfile, /removeSellerAvatar[\s\S]*revalidateFeaturedMakerCaches\(\)[\s\S]*revalidatePath\("\/"\)/);
-    assert.match(sellerProfile, /setFeaturedListing[\s\S]*revalidateFeaturedMakerCaches\(\)[\s\S]*revalidatePath\("\/"\)/);
+    // Featured listings save with the profile, before the same refresh.
+    assert.match(sellerProfile, /saveSellerProfileDrafts\(tx,[\s\S]*revalidateFeaturedMakerCaches\(\)[\s\S]*revalidatePath\("\/"\)/);
   });
 
   it("invalidates featured-maker caches when review ratings change", () => {

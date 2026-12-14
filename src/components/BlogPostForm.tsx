@@ -5,6 +5,7 @@ import UploadButton from "@/components/R2UploadButton";
 import { BLOG_BODY_MAX_CHARS, BLOG_TYPE_LABELS, MAX_BLOG_FEATURED_LISTINGS, blogFeaturedSelectionError, generateSlug } from "@/lib/blog";
 import MarkdownToolbar from "./MarkdownToolbar";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
+import ListingPicker, { type PickableListing } from "@/components/ListingPicker";
 import { emitToast } from "@/components/Toast";
 import { uploadedFileUrl } from "@/lib/uploadedFileUrl";
 import type { BlogPostType } from "@prisma/client";
@@ -15,15 +16,11 @@ const inputClass =
   "w-full rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm";
 const selectClass =
   "rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm";
-const checkboxClass =
-  "h-4 w-4 rounded border-neutral-300 text-neutral-900 accent-[#2C1F1A] focus:ring-neutral-300";
-
-type Listing = { id: string; title: string };
 
 type Props = {
   action: (prevState: unknown, formData: FormData) => Promise<{ ok: boolean; error?: string }>;
   isStaff: boolean;
-  listings: Listing[];
+  listings: PickableListing[];
   submitLabel?: string;
   // Archived only applies to a post that exists; creating one accepts Draft
   // or Published.
@@ -249,27 +246,16 @@ export default function BlogPostForm({ action, isStaff, listings, submitLabel = 
             {featuredIds.length} / {MAX_BLOG_FEATURED_LISTINGS} selected
           </p>
           {featuredError && <p id="blog-featured-error" role="alert" className="text-sm text-red-700">{featuredError}</p>}
-          <div className="scrollbar-hidden max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-3">
-            {listings.map((l) => (
-              <label key={l.id} className={`flex items-center gap-2 text-sm ${!featuredIds.includes(l.id) && featuredIds.length >= MAX_BLOG_FEATURED_LISTINGS ? "cursor-not-allowed text-neutral-400" : "cursor-pointer"}`}>
-                <input
-                  type="checkbox"
-                  name="featuredListingIds"
-                  value={l.id}
-                  checked={featuredIds.includes(l.id)}
-                  disabled={!featuredIds.includes(l.id) && featuredIds.length >= MAX_BLOG_FEATURED_LISTINGS}
-                  onChange={(event) => {
-                    const checked = event.target.checked;
-                    setFeaturedIds(current => checked
-                      ? current.includes(l.id) || current.length >= MAX_BLOG_FEATURED_LISTINGS ? current : [...current, l.id]
-                      : current.filter(id => id !== l.id));
-                  }}
-                  className={checkboxClass}
-                />
-                {l.title}
-              </label>
-            ))}
-          </div>
+          <ListingPicker
+            listings={listings}
+            selectedIds={featuredIds}
+            max={MAX_BLOG_FEATURED_LISTINGS}
+            name="featuredListingIds"
+            onToggle={(id, selected) => setFeaturedIds(current => selected
+              ? current.includes(id) || current.length >= MAX_BLOG_FEATURED_LISTINGS ? current : [...current, id]
+              : current.filter(item => item !== id))}
+            className="scrollbar-hidden max-h-[28rem] overflow-y-auto rounded-xl border border-neutral-200 bg-white p-2"
+          />
         </fieldset>
       )}
 
