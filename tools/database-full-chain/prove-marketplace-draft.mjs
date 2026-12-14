@@ -626,6 +626,31 @@ try {
     COMMIT;`);
   const repeat = async () => (await report())[10].early_buyers;
   assert.deepEqual(await repeat(), { paid: 20, again: 10 });
+  // Shift the same signup week and all its payments together. Six weeks
+  // leaves a complete first window but never a complete second window.
+  const shiftSample = async days => owner.query(`WITH moved AS (
+    UPDATE public."User" SET "createdAt"="createdAt"+$1*interval '1 day'
+    WHERE id IN (SELECT k FROM repeat_sample) RETURNING id
+  ) UPDATE public."Order" SET "paidAt"="paidAt"+$1*interval '1 day',
+      "createdAt"="createdAt"+$1*interval '1 day' WHERE "buyerId" IN (SELECT id FROM moved)`, [days]);
+  await shiftSample(35);
+  assert.deepEqual((await report())[5].early_buyers, { paid: 20, again: null });
+  assert.equal((await readShopCohorts("mx_admin")).state, "available");
+  await shiftSample(21);
+  assert.equal((await report())[2].early_buyers, null);
+  await shiftSample(-56);
+  assert.deepEqual(await repeat(), { paid: 20, again: 10 });
+  // Removing one first shop from both groups must hide even the total.
+  await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now()
+    WHERE id IN ('repeat_1_0','repeat_11_0')`);
+  assert.equal(await repeat(), null);
+  await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=NULL
+    WHERE id IN ('repeat_1_0','repeat_11_0')`);
+  // A scrubbed payment on day 31 is inside this buyer's follow-up.
+  // It cannot change the first 30 days or be classified as no repeat.
+  await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now() WHERE id='repeat_10_1'`);
+  assert.deepEqual(await repeat(), { paid: 20, again: null });
+  await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=NULL WHERE id='repeat_10_1'`);
   // At ten accounts outside the reported payer group the pair can be shown.
   // At nine we still show registrations but withhold both payment counts.
   const moveCohort = async n => owner.query(`UPDATE public."User"
@@ -643,17 +668,17 @@ try {
   // distinct first shops on the non-returning side.
   await owner.query(`UPDATE public."Order" SET "paidAt"="paidAt"+interval '6 minutes'
     WHERE id='repeat_11_0'`);
-  assert.equal(await repeat(), null);
+  assert.deepEqual(await repeat(), { paid: 20, again: null });
   await owner.query(`UPDATE public."Order" SET "paidAt"="paidAt"-interval '6 minutes'
     WHERE id='repeat_11_0'`);
   assert.deepEqual(await repeat(), { paid: 20, again: 10 });
   // Reclassifying a scrubbed order as absent could shift the first payment.
-  // Withhold the pair if either group loses its tenth buyer or first shop.
+  // Withhold the split if either group loses its tenth buyer or first shop.
   await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now() WHERE id='repeat_1_0'`);
-  assert.equal(await repeat(), null);
+  assert.deepEqual(await repeat(), { paid: 19, again: null });
   await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=NULL WHERE id='repeat_1_0';
     UPDATE public."User" SET "deletedAt"=now() WHERE id='repeat_11'`);
-  assert.equal(await repeat(), null);
+  assert.deepEqual(await repeat(), { paid: 19, again: null });
   await owner.query(`UPDATE public."User" SET "deletedAt"=NULL WHERE id='repeat_11'`);
   assert.deepEqual(await repeat(), { paid: 20, again: 10 });
 

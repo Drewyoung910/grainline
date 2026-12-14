@@ -641,6 +641,30 @@ test("local account counts stay independent of shop starts and never expose a sm
   }
 });
 
+test("first payments mature independently without exposing a withheld repeat count", async (t) => {
+  const { rows, read, clock } = fixture(t);
+  const row = rows[4]; // Exactly 37 days from the start of the signup week.
+  row.accounts_created = 20;
+  row.early_buyers = { paid: 10, again: null };
+  assert.equal((await read("admin")).state, "available");
+  const { html } = await render({ read });
+  assert.match(html, /10 of 20 \(50%\)/);
+  assert.match(html, /Pending or withheld/);
+  assert.doesNotMatch(html, /0 of 10 |NaN|Infinity/);
+  for (const paid of [9, 11]) {
+    row.early_buyers = { paid, again: null };
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  row.early_buyers = { paid: 10, again: null };
+  const before = Date.now() - 1;
+  row.mature = false;
+  row.paid_in_30_days = null;
+  clock.mock.mockImplementation(() => before);
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
+  row.early_buyers = null;
+  assert.equal((await read("admin")).state, "available");
+});
+
 test("early buyer counts require a complete follow-up and both groups to meet the privacy floor", async (t) => {
   const { rows, read, clock } = fixture(t);
   for (const invalid of [
@@ -661,7 +685,7 @@ test("early buyer counts require a complete follow-up and both groups to meet th
   rows[8].early_buyers = null;
   rows[9].early_buyers = { paid: 25, again: 10 };
   const { html } = await render({ read });
-  for (const label of ["Early repeat payments", "24 hours", "10 of 25", "40%", "Sep 28",
+  for (const label of ["First and repeat payments", "24 hours", "10 of 25", "40%", "Sep 28",
     "First payment within 30 days", "25 of 45 (55.6%)", "Paid again", "account creation"]) {
     assert.ok(html.includes(label), label);
   }
@@ -669,7 +693,7 @@ test("early buyer counts require a complete follow-up and both groups to meet th
   rows[9].early_buyers = null;
   assert.match((await render({ read })).html, /No signup weeks meet/);
   const off = await render({ read: async () => ({ state: "disabled" }) });
-  assert.doesNotMatch(off.html, /Early repeat payments/);
+  assert.doesNotMatch(off.html, /First and repeat payments/);
 });
 
 test("checkout reads reject sparse, unrecognized or out-of-window cells", async (t) => {

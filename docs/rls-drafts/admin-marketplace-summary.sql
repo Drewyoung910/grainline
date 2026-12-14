@@ -393,28 +393,34 @@ BEGIN
     JOIN recent_accounts b ON b.id = o."buyerId"
     LEFT JOIN public."SellerProfile" s ON s.id = o."sellerProfileId"
     LEFT JOIN public."User" maker ON maker.id = s."userId"
-    WHERE b.started + interval '67 days' <= cutoff
+    WHERE b.started + interval '37 days' <= cutoff
       AND o."paidAt" >= this_monday - interval '84 days' AND o."paidAt" < cutoff
-      AND o."paidAt" >= b.joined AND o."paidAt" < b.joined + interval '60 days'
+      AND o."paidAt" >= b.joined AND o."paidAt" < b.joined +
+        CASE WHEN b.started + interval '67 days' <= cutoff THEN interval '60 days' ELSE interval '30 days' END
       AND o."stripeSessionId" ~ '[^[:space:]]'
     WINDOW first_order AS (PARTITION BY b.id ORDER BY o."paidAt", o.id)
   ), buyers AS (
     SELECT started, buyer, first_shop,
+           pg_catalog.bool_and(eligible) AS followup_intact,
            pg_catalog.bool_or(paid_at >= first_at + interval '24 hours') AS again
     FROM early_orders
     WHERE first_at < joined + interval '30 days' AND paid_at < first_at + interval '30 days'
     GROUP BY started, buyer, first_shop
-    -- A scrubbed payment cannot be silently replaced by a later first order.
-    HAVING pg_catalog.bool_and(eligible)
+    -- Keep the denominator fixed to the first window. Never move a scrubbed
+    -- first payment forward or count an incomplete follow-up as no return.
+    HAVING pg_catalog.bool_and(eligible) FILTER (WHERE paid_at < joined + interval '30 days')
   ), repeat_payments AS (
     SELECT started, pg_catalog.count(*) AS payers, pg_catalog.jsonb_build_object(
-      'paid', pg_catalog.count(*), 'again', pg_catalog.count(*) FILTER (WHERE again)
+      'paid', pg_catalog.count(*),
+      'again', CASE WHEN started + interval '67 days' <= cutoff
+                     AND pg_catalog.bool_and(followup_intact)
+                     AND pg_catalog.count(DISTINCT first_shop) FILTER (WHERE again) >= 10
+                     AND pg_catalog.count(DISTINCT first_shop) FILTER (WHERE NOT again) >= 10
+                    THEN pg_catalog.count(*) FILTER (WHERE again) END
     ) AS counts
     FROM buyers GROUP BY started
-    -- One row per buyer. Ten different first shops in each outcome also
-    -- guarantees ten different buyers on both sides of the fraction.
-    HAVING pg_catalog.count(DISTINCT first_shop) FILTER (WHERE again) >= 10
-       AND pg_catalog.count(DISTINCT first_shop) FILTER (WHERE NOT again) >= 10
+    -- One first shop per buyer. The signup complement is checked below.
+    HAVING pg_catalog.count(DISTINCT first_shop) >= 10
   )
   SELECT pg_catalog.to_char(w.start_at, 'YYYY-MM-DD'),
          CASE WHEN c.starts >= 10 THEN c.starts::integer END,

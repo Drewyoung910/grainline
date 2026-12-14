@@ -922,16 +922,16 @@ function EarlyBuyers({ rows }: { rows: Week[] }) {
     accounts_created !== null && early_buyers ? [{ week_start, accounts_created, ...early_buyers }] : []);
   return (
     <section aria-labelledby="early-buyers">
-      <h2 id="early-buyers" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Early repeat payments</h2>
+      <h2 id="early-buyers" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">First and repeat payments</h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
         Each row covers one week of account creation. Of those who paid in their first 30 days,
         how many paid again at least 24 hours and less than 30 days after the first payment?
         This skips most split carts and misses same-day returns.
       </p>
       <p className="mt-2 max-w-3xl text-sm text-neutral-600">
-        We wait 60 days after each signup week. Refunded orders count. Missing or
-        anonymized records can lower these figures. Both buyer groups need at least
-        10 different first shops, with at least 10 accounts outside the early buyer group.
+        First payments appear 30 days after the signup week ends. We require at least 10 first shops
+        and 10 accounts outside the buyer group. Repeat results take 60 days and require 10 first shops
+        in each group. Refunded orders count. Missing or anonymized records can reduce or hide results.
       </p>
       {available.length ? (
         <dl className="mt-3 divide-y divide-neutral-200 rounded-2xl bg-white px-4 text-sm">
@@ -946,7 +946,9 @@ function EarlyBuyers({ rows }: { rows: Week[] }) {
                 </dd>
                 <dd>
                   <span className="block text-neutral-600">Paid again</span>
-                  <strong>{portion(again, paid)}</strong>
+                  {again === null
+                    ? <span className="text-neutral-600">Pending or withheld</span>
+                    : <strong>{portion(again, paid)}</strong>}
                 </dd>
               </div>
             );
@@ -1114,7 +1116,7 @@ function ReportIndex({ trends, quotes, searches }: {
     ["deadlines", "Order preparation"],
     ["delivery-cases", "Buyer cases"],
     ["commission-interest", "Commission interest"],
-    ["early-buyers", "Repeat payments"],
+    ["early-buyers", "First and repeat payments"],
   );
   return (
     <details className="mt-1 text-sm">

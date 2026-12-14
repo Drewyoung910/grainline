@@ -12,7 +12,7 @@ type Cohort = {
   shop_opens: { days7: number | null; days30: number | null } | null;
   delivery_cases: { opened: number; without_opening: number } | null;
   commission_interest: { requests: number; with_interest: number } | null;
-  early_buyers: { paid: number; again: number } | null;
+  early_buyers: { paid: number; again: number | null } | null;
   reservation_outcomes: Partial<Record<typeof reservationGroups[number], number>> | null;
   deadline_results: Partial<Record<"shipping" | "pickup", { met: number; missed: number }>> | null;
   shipping_bands: Partial<Record<typeof shippingGroups[number], number>> | null;
@@ -98,11 +98,10 @@ function validShopOpens(group: Cohort["shop_opens"], starts: number | null, star
 
 function validBuyers(group: Cohort["early_buyers"], accounts: number | null, start: number, now: number) {
   if (group === null) return true;
-  // Allow both 30-day windows for everyone who joined during the week.
-  if (start + 67 * day > now || !group || typeof group !== "object" ||
+  if (start + 37 * day > now || !group || typeof group !== "object" ||
       Array.isArray(group) || Object.keys(group).length !== 2) return false;
   return count(accounts) && count(group.paid) && accounts - group.paid >= 10 &&
-    count(group.again) && group.paid - group.again >= 10;
+    (group.again === null || (start + 67 * day <= now && count(group.again) && group.paid - group.again >= 10));
 }
 
 function valid(rows: Cohort[], now: number) {
