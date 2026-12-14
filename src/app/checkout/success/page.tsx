@@ -125,7 +125,7 @@ export default async function CheckoutSuccessPage({
   searchParams: Promise<{ session_id?: string | string[]; session_ids?: string | string[]; partial?: string | string[] }>;
 }) {
   const params = await searchParams;
-  const { sessionId, sessionIds: rawSessionIds } = checkoutSuccessParams(params);
+  const { sessionId, sessionIds: rawSessionIds, partial: partialLink } = checkoutSuccessParams(params);
   if (!isCheckoutSessionId(sessionId)) redirect("/cart");
   const { sessionIds: requestedSessionIds, truncatedCount } = checkoutSuccessSessionIds({
     sessionId,
@@ -134,22 +134,19 @@ export default async function CheckoutSuccessPage({
 
   // Signing in comes back to the whole group, not just the primary session.
   const others = requestedSessionIds.filter((id) => id !== sessionId);
-  const partial = truncatedCount > 0 || params.partial === "1";
+  const partial = truncatedCount > 0 || partialLink;
   const me = await ensureUserForPage(checkoutReceiptPath(sessionId, requestedSessionIds, partial));
-  const receiptNotice = (missingShops = false) => partial || missingShops ? (
+  const receiptNotice = (missingShops = false, showOrderLink = false) => partial || missingShops ? (
     <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
       This may be a partial receipt. {truncatedCount > 0 && (
         <>{truncatedCount} additional checkout {truncatedCount === 1 ? "session was" : "sessions were"} omitted. </>
       )}
       Amounts shown cover only the orders listed here.{" "}
-      {missingShops && (
-        <>
-          Each maker is paid separately.{" "}
-          <Link href="/cart" prefetch={false} className="underline underline-offset-4">Check your cart</Link>{" "}
-          for any remaining shops.{" "}
-        </>
+      {missingShops && "Each maker is paid separately. "}
+      {partial && showOrderLink && "Check your orders before paying again. "}
+      {showOrderLink && (
+        <Link href="/account/orders" prefetch={false} className="underline underline-offset-4">See all orders</Link>
       )}
-      <Link href="/account/orders" prefetch={false} className="underline underline-offset-4">See all orders</Link>
     </p>
   ) : null;
 
@@ -211,7 +208,6 @@ export default async function CheckoutSuccessPage({
   // is a display hint only. It cannot establish another charge or authorize a read.
   const originalShops = Number(sessionMetadata.cartSellerCount);
   const missingShops = Number.isSafeInteger(originalShops) && originalShops > sessionIds.length;
-  const notice = receiptNotice(missingShops);
 
   // A cart checkout with several makers reads the whole group; a single
   // checkout reads its one session.
@@ -241,6 +237,7 @@ export default async function CheckoutSuccessPage({
 
   const pendingCount = sessionIds.length - orders.length;
   const waiting = pendingCount > 0 || unconfirmedCount > 0;
+  const notice = receiptNotice(missingShops, !waiting);
   const confirmation = (
     <p className="text-neutral-600 text-sm">
       {sessionIds.length} {sessionIds.length === 1 ? "payment" : "payments"} confirmed.
@@ -263,11 +260,17 @@ export default async function CheckoutSuccessPage({
     </div>
   ) : null;
 
+  // A missing maker can mean a separate unpaid shop, a delayed order or
+  // incomplete history. Offer cart review only after all known orders arrive.
+  const canReviewCart = !waiting && !partial &&
+    (missingShops || sessionMetadata.otherMakersInCart === "true");
   const actions = (
     <div className="flex flex-wrap gap-3">
       <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
-      {!waiting && !partial && !missingShops && sessionMetadata.otherMakersInCart === "true" ? (
-        <Link href="/cart" prefetch={false} className="btn btn-secondary">Return to remaining makers</Link>
+      {canReviewCart ? (
+        <Link href="/cart" prefetch={false} className="btn btn-secondary">
+          {missingShops ? "Review your cart" : "Return to remaining makers"}
+        </Link>
       ) : (
         <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
       )}

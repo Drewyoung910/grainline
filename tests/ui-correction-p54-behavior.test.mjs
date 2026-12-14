@@ -760,3 +760,64 @@ test("the receipt effect recounts once per change in recorded orders", () => {
   for (const recordedOrders of [1, 1, 1, 2, 2, 3]) Recount({ recordedOrders });
   assert.equal(updates, 3);
 });
+
+for (const scenario of ["missing", "delayed sibling", "read error", "unknown", "limited", "unpaid-extra"]) {
+  test("multi-maker receipt withholds the cart prompt while unresolved — " + scenario, async () => {
+    const result = await receiptFixture(scenario === "delayed sibling" ? "same" : scenario, {
+      extras: ["missing", "read error"].includes(scenario) ? "" : "cs_other",
+      override: () => ({
+        metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "3", otherMakersInCart: "true" },
+      }),
+      readOrders: (_, ids, orders) => {
+        if (scenario === "read error") throw Error("unavailable");
+        return scenario === "missing" ? [] : [orders[ids[0]]];
+      },
+    });
+    const links = nodes(result.tree).map(n => n.props?.href);
+    assert.match(result.text, /partial receipt/i);
+    assert.match(result.text, /don’t pay again/);
+    assert.ok(links.includes("/account/orders") && links.includes("/support"));
+    assert.ok(!links.includes("/cart"));
+    assert.equal(links.filter(href => href === "/account/orders").length, 1);
+    if (scenario === "delayed sibling") {
+      assert.deepEqual(result.reads, [["cs_primary", "cs_other"]]);
+      assert.match(result.text, /1\s+order is\s+still being recorded/);
+      assert.ok(links.includes("/dashboard/orders/primary"));
+    }
+    assert.doesNotMatch(result.text, /check your cart|return to remaining makers/i);
+    assert.equal(nodes(result.tree).some(n => n.type === "processing-refresh"), scenario !== "read error");
+  });
+}
+
+test("a recorded direct return offers one cart review, unless history was explicitly incomplete", async () => {
+  for (const partial of [undefined, "1"]) {
+    const result = await receiptFixture("same", { extras: "", partial, override: () => ({
+      metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "3", otherMakersInCart: "true" },
+    }) });
+    assert.match(result.text, /partial receipt/i);
+    assert.deepEqual(result.reads, [["cs_primary"]]);
+    const cart = nodes(result.tree).filter(n => n.props?.href === "/cart");
+    assert.equal(cart.length, partial ? 0 : 1);
+    if (!partial) assert.equal(cart[0].props.prefetch, false);
+    assert.ok(!nodes(result.tree).some(n => n.type === "processing-refresh"));
+  }
+});
+
+test("ambiguous receipt links retain the warning through sign-in without expanding payment reads", async () => {
+  for (const params of [
+    { partial: ["0", "1"] },
+    { partial: ["1", "1"] },
+    { primary: ["cs_primary", "cs_other"] },
+    { extras: "not-a-session" },
+  ]) {
+    const result = await receiptFixture("same", {
+      extras: "", ...params,
+      override: () => ({ metadata: { buyerId: "buyer", checkoutGroupId: "current", otherMakersInCart: "true" } }),
+    });
+    assert.deepEqual(result.retrieves, ["cs_primary"]);
+    assert.deepEqual(result.reads, [["cs_primary"]]);
+    assert.match(result.text, /partial receipt/i);
+    assert.equal(result.returnUrl, "/checkout/success?session_id=cs_primary&partial=1");
+    assert.ok(!nodes(result.tree).some(n => n.props?.href === "/cart"));
+  }
+});

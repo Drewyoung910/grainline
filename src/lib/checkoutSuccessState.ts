@@ -52,13 +52,18 @@ export function checkoutReceiptPath(sessionId: string, sessionIds: readonly stri
 export function checkoutSuccessParams(params: {
   session_id?: string | string[];
   session_ids?: string | string[];
+  partial?: string | string[];
 } | null | undefined) {
   const rawSessionId = params?.session_id;
   const rawSessionIds = params?.session_ids;
-  return {
-    sessionId: Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId,
-    sessionIds: Array.isArray(rawSessionIds) ? rawSessionIds.join(",") : rawSessionIds,
-  };
+  const sessionId = Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId;
+  const sessionIds = Array.isArray(rawSessionIds) ? rawSessionIds.join(",") : rawSessionIds;
+  // Repeated primaries never authorize extra reads. Preserve uncertainty
+  // across sign-in if a link conflicts or drops an unreadable session.
+  const partial = Array.isArray(params?.partial) ? params.partial.includes("1") : params?.partial === "1";
+  const conflicting = Array.isArray(rawSessionId) && rawSessionId.some(id => id !== sessionId);
+  const malformed = sessionIds?.split(",").some(id => id.trim() && !isCheckoutSessionId(id.trim()));
+  return { sessionId, sessionIds, partial: partial || conflicting || Boolean(malformed) };
 }
 
 export type CheckoutSessionGroupCheck = { id: string; status: "same" | "foreign" | "unknown" };
