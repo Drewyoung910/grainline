@@ -34,7 +34,7 @@ export default function PrivacyPage() {
 
       {/* Header */}
       <div className="mb-10">
-        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 12, 2026" />
+        <PublicPageHeader eyebrow="Legal" title="Privacy Policy" description="Last Updated: December 14, 2026" />
 
         <div className="mt-8 max-w-3xl rounded-lg border border-red-300 bg-red-50 px-5 py-4 text-sm text-red-900">
           <strong>DRAFT — Under Attorney Review.</strong> Last reviewed March 30, 2026. This document
@@ -406,9 +406,11 @@ export default function PrivacyPage() {
               <strong>Vercel</strong> — Cloud hosting and infrastructure. The Platform is hosted on
               Vercel&apos;s servers. Vercel processes web requests and may access request data
               including IP addresses in the course of providing hosting services. We also use
-              Vercel Web Analytics to count visitors and page views. It does not set cookies, and we
-              send it page paths without search terms, order numbers, or conversation identifiers. It
-              is not used on cart, checkout, or staff pages.{" "}
+              Vercel Web Analytics to count visitors and page views, and Vercel Speed Insights to
+              measure how quickly pages load and respond, along with the browser, device type,
+              connection speed, and country. Neither sets cookies, and we send them page paths
+              without search terms, order numbers, or conversation identifiers. They are not used on
+              cart, checkout, or staff pages.{" "}
               <a href="https://vercel.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="underline">vercel.com/legal/privacy-policy</a>
             </li>
             <li>

@@ -1,24 +1,39 @@
 "use client";
 
 import { Analytics, type BeforeSendEvent } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import { usePathname } from "next/navigation";
-import { analyticsPath, analyticsRoute, analyticsUrl } from "@/lib/analyticsPath";
+import { analyticsPath, analyticsRoute, analyticsUrl, speedUrl } from "@/lib/analyticsPath";
 
 function withoutPrivateParts(event: BeforeSendEvent): BeforeSendEvent | null {
   const url = analyticsUrl(event.url);
   return url === null ? null : { ...event, url };
 }
 
-// Vercel Web Analytics: cookieless page-view counts, loaded from our own
-// origin. It is not mounted on payment (cart, checkout) or staff pages; see
+function measuredPagesOnly<T extends { url: string }>(event: T): T | null {
+  const url = speedUrl(event.url);
+  return url === null ? null : { ...event, url };
+}
+
+// Vercel Web Analytics (page views) and Speed Insights (how fast pages load
+// and respond). Both are cookieless and load from our own origin. Neither
+// loads on payment (cart, checkout) or staff pages; see
 // docs/checkout-script-inventory.md.
 export default function SiteAnalytics() {
   const pathname = usePathname();
   const path = pathname ? analyticsPath(pathname) : null;
-  if (path === null) return null;
-  // Name the page ourselves. Left to itself the package works out a route from
-  // the address, and on pages without route params it uses the query string for
-  // that. Its Next types omit these two props, but it applies them last.
-  const named = { route: analyticsRoute(path), path };
-  return <Analytics {...named} beforeSend={withoutPrivateParts} />;
+  const route = path === null ? null : analyticsRoute(path);
+  // Name the page ourselves. Left to themselves the packages work out a route
+  // from the address, and on pages without route params they use the query
+  // string for that. Their Next types omit these props, but apply them last.
+  const view = { route, path };
+  // Speed Insights stays mounted: remounting it would leave its route stuck on
+  // the page before the cart. With no route it doesn't load its script.
+  const speed = { route };
+  return (
+    <>
+      {path !== null && <Analytics {...view} beforeSend={withoutPrivateParts} />}
+      <SpeedInsights {...speed} beforeSend={measuredPagesOnly} />
+    </>
+  );
 }
