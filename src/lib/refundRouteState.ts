@@ -135,7 +135,7 @@ export function sellerRefundPreflightConflictResponse(
       return {
         status: HTTP_STATUS.CONFLICT,
         error:
-          "This order has a shipping label, so it can't be refunded from here. Contact support and we'll sort out the label and the refund.",
+          "Contact support with the order number before refunding. We need to check the shipping label and any postage charges or credits.",
       };
     case "NO_PAYMENT":
       return {

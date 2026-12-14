@@ -178,7 +178,23 @@ export function collectPrivateTableRuntimeReadinessIssues(
 // inside their existing read-only transactions, without reading order data.
 export async function verifyPackageReadiness(client, owner, stage = packageStage) {
   if (stage.PACKAGE_FULFILLMENT === false) return;
-  if (stage.PACKAGE_FULFILLMENT !== true) throw stopped();
+  if (stage.PACKAGE_FULFILLMENT !== true || typeof stage.PER_UNIT_SHIPPING !== "boolean") throw stopped();
+  // Keep readers available during a pause. New unit quotes require the
+  // postage holds on seller and Case claims and the provider retry check.
+  if (stage.PER_UNIT_SHIPPING) {
+    const guards = await client.query(String.raw`
+      SELECT count(*)=4 AND bool_and(proowner=$1::regrole AND
+        has_function_privilege(oid,'EXECUTE')=(current_user='grainline_app_runtime'))
+        AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'
+'
+          ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') =
+          '638d4270622bcdcd9bce8b943a438619dd4d7fa4994899b9ee7b78d8959b8242' AS ready
+      FROM pg_catalog.pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
+        ('grainline_seller_refund_preflight','grainline_seller_refund_claim',
+         'grainline_case_staff_resolution_prepare','grainline_refund_create_allowed')
+    `, [owner]);
+    if (guards.rows.length !== 1 || guards.rows[0].ready !== true) throw stopped();
+  }
   const result = await client.query(String.raw`
     WITH routines AS (
       SELECT p.oid, p.proname, p.proowner,

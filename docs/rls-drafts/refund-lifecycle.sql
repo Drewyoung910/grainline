@@ -318,14 +318,17 @@ BEGIN
         $guard$  IF public.grainline_refund_needs_review(locked_order.id) THEN
     RETURN 'AMBIGUOUS';
   END IF;
-  -- Postage reduces the original transfer even after an external void.
-  -- A later free label clears the latest reversal ID, not the generation.
-  IF locked_order."sellerRefundId" IS NULL AND locked_order."stripeTransferId" IS NOT NULL
-     AND (locked_order."labelClawbackGeneration">0 OR locked_order."labelClawbackReversalId" IS NOT NULL) THEN
-    RETURN 'LABEL_BLOCKED';
-  END IF;
 
   -- This is the exact predecessor cleanup$guard$);
+      -- Check postage after stale legacy lock cleanup. Preserve the existing
+      -- dispute and recorded-refund decisions and the pending discovery path.
+      definition := replace(definition,$old$  ELSIF locked_order."labelStatus"::text = 'PURCHASED'$old$,
+        $guard$  ELSIF (locked_order."stripeTransferId" IS NOT NULL
+        AND (locked_order."labelClawbackGeneration">0 OR locked_order."labelClawbackReversalId" IS NOT NULL))
+        OR locked_order."labelStatus"::text = 'PURCHASED'$guard$);
+      IF regexp_count(definition,'labelClawbackGeneration') <> 1 THEN
+        RAISE EXCEPTION 'Refund postage check missed';
+      END IF;
     ELSIF spec.kind='claim' THEN
       -- Repeat at claim time in case a notice raced the preflight.
       definition := replace(definition,$old$  IF locked_order."sellerRefundId" = 'pending'$old$,

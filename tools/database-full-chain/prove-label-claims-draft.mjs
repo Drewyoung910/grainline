@@ -1,4 +1,5 @@
 // Run once after apply-ci-chain on an empty, marked PostgreSQL 17 lab.
+// With --with-refunds use a fresh full chain marked refund_ordering.
 // With --held start on a fresh marked lab instead. Rebuild the release baseline there.
 // No Shippo or Stripe calls. Two independent app sessions use the real
 // wrappers and Prisma SQL parameters on the same contested order.
@@ -186,6 +187,12 @@ async function race(first, second, labelFirst) {
 }
 
 await owner.connect();
+const withRefunds = process.argv.includes("--with-refunds");
+const refundDrafts = withRefunds ? ["refund-observation-order.sql", "refund-lifecycle.sql"].map(file => {
+  const draft = readFileSync(join(findRepositoryRoot(), "docs/rls-drafts", file), "utf8");
+  assert.deepEqual(draft.match(/^(?:BEGIN|COMMIT|ROLLBACK);/gm), ["BEGIN;", "COMMIT;"]);
+  return draft;
+}) : [];
 const lab = mkdtempSync(join(tmpdir(), "grainline-labels-"));
 try {
   const [info] = (await owner.query(`SELECT current_user,current_database() AS db,
@@ -194,7 +201,8 @@ try {
   assertDisposablePostgresTarget(target.href, info.version, { expectedMajor: "17" });
   assert.equal(info.current_user, "ci");
   assert.equal(info.db, "grainline_ci");
-  assert.equal(info.marker, "label_claims");
+  assert.equal(info.marker, withRefunds ? "refund_ordering" : "label_claims");
+  if (withRefunds) assert.ok(!process.argv.includes("--held"), "Refund drafts require the full predecessor chain");
   const root = findRepositoryRoot();
   const name = PACKAGE_MIGRATION;
   const staged = join(root, "prisma/staged", name);
@@ -303,6 +311,33 @@ try {
        'grainline_order_buyer_detail_v4','grainline_case_open') ORDER BY oid`)).rows;
   const baseline = await predecessors();
   assert.equal(baseline.length, 6);
+  if (withRefunds) {
+    // Simulate a failed final check after installing in the opposite order.
+    // DDL stays inside this transaction. Neither draft enters Prisma history.
+    await owner.query("BEGIN");
+    try {
+      for (const draft of refundDrafts) await owner.query(draft.replace(/^(?:BEGIN|COMMIT);/gm, ""));
+      await owner.query(sql);
+      await owner.query("SET LOCAL search_path TO DEFAULT");
+      const locked = await owner.query(`
+        SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace
+          AND relname IN ('RefundObservation','RefundInspection','OrderPackage') AND relrowsecurity AND relforcerowsecurity
+          ORDER BY relname`);
+      assert.deepEqual(locked.rows.map(row => row.relname), ["OrderPackage", "RefundInspection", "RefundObservation"]);
+      const issues = await auditGrants(inventory);
+      assert.ok(issues.includes("live DB has untracked grainline_* function grainline_refund_create_allowed"));
+      console.log("PG17 package-only grant inventory refused the unregistered refund draft");
+    } finally {
+      await owner.query("ROLLBACK");
+    }
+    assert.deepEqual(await predecessors(), baseline);
+    assert.deepEqual((await owner.query(`SELECT to_regclass('public."RefundObservation"') AS refunds,
+      to_regclass('public."RefundInspection"') AS inspections, to_regclass('public."OrderPackage"') AS packages`)).rows,
+      [{ refunds: null, inspections: null, packages: null }]);
+    await ledger(false);
+    assert.deepEqual(await auditGrants(predecessorInventory), []);
+    console.log("PG17 refund-first and package installation rolled back together");
+  }
   const failPermissionAudit = async () => {
     await owner.query("BEGIN");
     try {
@@ -437,7 +472,8 @@ async function packages(a, b, afterPause) {
   await staffDb.connect();
   connections.push(staffDb);
   for (const client of [a.db, staffDb]) {
-    for (const stage of ["prepared","active","paused"]) await buildGate(client, stage);
+    for (const stage of ["prepared","paused"]) await buildGate(client, stage);
+    await assert.rejects(buildGate(client, "active"), /readiness gate stopped/);
   }
   for (const [damage, restore, client] of [
     ["GRANT EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_release(text,text,text,bigint,text,text) TO grainline_staff_read_runtime",
@@ -451,11 +487,11 @@ async function packages(a, b, afterPause) {
   ]) {
     await owner.query(damage);
     try {
-      await assert.rejects(buildGate(client, "active"), /readiness gate stopped/);
+      await assert.rejects(buildGate(client, "prepared"), /readiness gate stopped/);
     } finally {
       await owner.query(restore);
     }
-    await buildGate(client, "active");
+    await buildGate(client, "prepared");
   }
   console.log("PG17 package build guard passed both logins and refused missing triggers and grant drift");
   const query = "SELECT public.grainline_order_staff_packages($1,$2) AS packages";
@@ -731,6 +767,51 @@ async function packages(a, b, afterPause) {
     // Package-only predecessor. The separate refund lifecycle draft must hold
     // this case for seller accounting before any real provider request.
     await refund("READY");
+    if (withRefunds) {
+      const deductions = async () => (await owner.query(`
+        SELECT "stripeTransferId", "labelClawbackGeneration",
+          (SELECT SUM(cents)::int FROM public."OrderPackage"
+           WHERE "orderId"=o.id AND "reversalId" IS NOT NULL) AS deducted
+        FROM public."Order" o WHERE id=$1`, [orderId])).rows[0];
+      const beforeRefunds = await deductions();
+      assert.ok(beforeRefunds.stripeTransferId);
+      assert.equal(beforeRefunds.deducted, 12200);
+      assert.ok(beforeRefunds.labelClawbackGeneration > 0);
+      for (const draft of refundDrafts) await owner.query(draft);
+      for (const client of [a.db, staffDb]) {
+        await assert.rejects(client.query('SELECT * FROM public."RefundInspection"'), { code: "42501" });
+        await assert.rejects(client.query('SELECT * FROM public."RefundObservation"'), { code: "42501" });
+        await assert.rejects(client.query('SELECT * FROM public."OrderPackage"'), { code: "42501" });
+      }
+      await refund("LABEL_BLOCKED");
+      await owner.query(`UPDATE public."Order" SET "sellerRefundId"='pending',
+        "sellerRefundLockedAt"=now()-interval '20 minutes' WHERE id=$1`, [orderId]);
+      try {
+        await refund("LABEL_BLOCKED");
+      } finally {
+        await owner.query(`UPDATE public."Order" SET "sellerRefundId"=NULL,"sellerRefundLockedAt"=NULL WHERE id=$1`, [orderId]);
+      }
+      assert.deepEqual(await deductions(), beforeRefunds);
+      assert.deepEqual(await shipment(), before);
+      for (const client of [a.db, staffDb]) await buildGate(client, "active");
+      const guard = "public.grainline_refund_create_allowed(text,text,text)";
+      await owner.query(`ALTER FUNCTION ${guard} COST 99`);
+      try {
+        await assert.rejects(buildGate(a.db, "active"), /readiness gate stopped/);
+        await buildGate(a.db, "paused");
+      } finally {
+        await owner.query(`ALTER FUNCTION ${guard} COST 100`);
+      }
+      await buildGate(a.db, "active");
+      await owner.query(`GRANT EXECUTE ON FUNCTION ${guard} TO grainline_staff_read_runtime`);
+      try {
+        await assert.rejects(buildGate(staffDb, "active"), /readiness gate stopped/);
+      } finally {
+        await owner.query(`REVOKE EXECUTE ON FUNCTION ${guard} FROM grainline_staff_read_runtime`);
+      }
+      await buildGate(staffDb, "active");
+      console.log("PG17 refund lifecycle held two voided labels with 12200 cents deducted");
+    }
     assert.equal((await pdf(second)).status, 403);
     assert.equal(await reconcile(second), "not_purchased");
     await owner.query(`INSERT INTO public."OrderPaymentEvent" (id,"orderId","stripeEventId","stripeObjectId","stripeObjectType",
@@ -741,6 +822,8 @@ async function packages(a, b, afterPause) {
           'orderingAction','applied'),extract(epoch FROM now())::bigint
       FROM public."Order" WHERE id=$1`, [orderId]);
     assert.equal((await updateTracking(second, { trackingNumber: "UPDATED2" })).reason, "open_dispute");
+    if (withRefunds) assert.equal((await a.db.query(
+      "SELECT public.grainline_seller_refund_preflight('maker',$1) AS decision", [orderId])).rows[0].decision, "OPEN_DISPUTE");
     console.log("PG17 shipped replacement preserved dates, sibling PDF and refund hold and refused dispute");
     await seedOrder("outside", true);
     const [one, two] = await read("maker", "outside");

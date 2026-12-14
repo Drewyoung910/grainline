@@ -203,6 +203,13 @@ describe("refund route state", () => {
     );
   });
 
+  it("covers postage still under review without implying a voided label remains active", () => {
+    const result = sellerRefundPreflightConflictResponse("LABEL_BLOCKED");
+    assert.equal(result.status, 409);
+    assert.match(result.error, /Contact support with the order number/);
+    assert.match(result.error, /postage charges or credits/);
+  });
+
   it("blocks seller refunds after a shipping label has been purchased", () => {
     assert.equal(orderHasPurchasedLabel({ labelStatus: null }), false);
     assert.equal(orderHasPurchasedLabel({ labelStatus: "PURCHASED" }), true);

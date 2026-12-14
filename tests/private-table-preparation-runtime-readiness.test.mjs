@@ -277,3 +277,23 @@ test("package readers require database readiness even during a shipping pause", 
     await verifyPackageReadiness({ query: async () => ({ rows: [{ ready: true }] }) }, "ci", switches);
   }
 });
+
+test("unit issuance requires both the postage refund checks and the package checks", async () => {
+  for (const missing of ["refund", "package", null]) {
+    const checks = [];
+    const client = { query: async sql => {
+      const check = sql.includes("grainline_refund_create_allowed") ? "refund" : "package";
+      checks.push(check);
+      return { rows: [{ ready: check !== missing }] };
+    } };
+    const active = verifyPackageReadiness(client, "ci", packageSwitches("active"));
+    if (missing) await assert.rejects(active, /readiness gate stopped/);
+    else await active;
+    assert.deepEqual(checks, missing === "refund" ? ["refund"] : ["refund", "package"]);
+    checks.length = 0;
+    if (missing !== "package") {
+      await verifyPackageReadiness(client, "ci", packageSwitches("paused"));
+      assert.deepEqual(checks, ["package"]);
+    }
+  }
+});
