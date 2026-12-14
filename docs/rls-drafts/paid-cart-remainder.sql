@@ -1,7 +1,18 @@
--- Review fragment only. Replace the terminal cart DELETE inside
--- grainline_stripe_checkout_order_create after the existing replay return.
--- No new grants or callable functions. Inputs are the validated reservation.
-  IF source_mode = 'cart' THEN
+-- Draft only. Preserve the reviewed order writer, ownership and grants.
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '15s';
+DO $patch$
+DECLARE
+  writer regprocedure := 'public.grainline_stripe_checkout_order_create(text,bigint,text,text,timestamp without time zone,jsonb)'::regprocedure;
+  old_cleanup constant text := $before$  IF source_mode = 'cart' THEN
+    DELETE FROM public."CartItem" AS cart_item
+     WHERE cart_item.id IN (
+       SELECT retained.item->>'cartItemId'
+         FROM pg_catalog.jsonb_array_elements(source_items) AS retained(item)
+     );
+  END IF;$before$;
+  new_cleanup constant text := $after$  IF source_mode = 'cart' THEN
     FOR source_item_key, source_quantity IN
       SELECT cart_item.id, cart_item.quantity - (retained.item->>'quantity')::integer
         FROM pg_catalog.jsonb_array_elements(source_items) AS retained(item)
@@ -27,4 +38,24 @@
         DELETE FROM public."CartItem" WHERE id = source_item_key;
       END IF;
     END LOOP;
+  END IF;$after$;
+  definition text;
+  body text;
+BEGIN
+  SELECT pg_catalog.pg_get_functiondef(oid), prosrc INTO STRICT definition, body
+    FROM pg_catalog.pg_proc
+   WHERE oid = writer AND prosecdef AND proowner = CURRENT_USER::regrole
+     AND proconfig = ARRAY['search_path=pg_catalog'];
+  IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body, 'UTF8')), 'hex')
+       <> '10593d084718b4a5d33c12ce17c5d49bab65602d9ed547747c5a6c47e27add69'
+     OR pg_catalog.strpos(body, old_cleanup) = 0 THEN
+    RAISE EXCEPTION 'Paid checkout predecessor differs from reviewed source';
   END IF;
+  EXECUTE pg_catalog.replace(definition, old_cleanup, new_cleanup);
+  IF (SELECT prosrc FROM pg_catalog.pg_proc WHERE oid = writer)
+       IS DISTINCT FROM pg_catalog.replace(body, old_cleanup, new_cleanup) THEN
+    RAISE EXCEPTION 'Unexpected paid checkout replacement';
+  END IF;
+END;
+$patch$;
+COMMIT;

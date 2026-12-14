@@ -61,19 +61,22 @@ test("the manually reviewed opaque User-query frontier is immutable", () => {
   // Listing-wide cart stock adds one more reviewed ownerCartItemWhere use. It
   // repeats the existing { cartId, listingId } shape, so the unique frontier
   // and digest remain unchanged.
-  assert.equal(report.opaqueShapes.length, 83);
+  // The two metro filters moved together from browse to cityDirectory.
+  // Cart add now uses explicit quantity writes instead of two opaque data
+  // arguments. The locked item read now uses buyer-scoped FOR UPDATE SQL.
+  assert.equal(report.opaqueShapes.length, 80);
   // Author pagination shares its exact public predicate/cutoff across metadata
   // count and page slice. Only the author-page frontier changes: two copies of
   // publicBlogPostWhere({ sellerProfileId: author.id }) become one cached
   // publicBlogPostWhere({ sellerProfileId }) plus its returned `where` use.
   // The actual author-page behavior proof pins shared object identity and all
   // published/account-active/seller-orderable restrictions. No User access.
-  assert.equal(reviewedFactories.length, 65);
-  assert.equal(reviewedResidual.length, 18);
+  assert.equal(reviewedFactories.length, 64);
+  assert.equal(reviewedResidual.length, 16);
   assert.equal(report.opaqueFactoryShapes.length, 11);
   assert.deepEqual(digest(reviewedFactories), {
     unique: 50,
-    sha256: "8a1c491baa9ce3dd1a04d5e93eff84bbbad9af991c451b3ba59c951cad3a340a",
+    sha256: "10b86ab4593fd4a09c7a3f70b1ae7325a974ebf8f7fe63f9a7b599236976744d",
   });
   assert.deepEqual(digest(reviewedResidual), {
     unique: 13,

@@ -34,6 +34,7 @@ const CartUpdateSchema = z.object({
   cartItemId: z.string().min(1).optional(),
   listingId: z.string().min(1).optional(),
   quantity: z.number().int().min(0).max(99),
+  expectedQuantity: z.number().int().min(1).max(99).optional(),
   acceptPrice: z.object({
     cents: z.number().int().positive(),
     version: z.number().int().positive(),
@@ -175,7 +176,9 @@ export async function POST(req: Request) {
 
       const lockedItem = await lockOwnerCartItem(me.id, item.cartId, item.id, tx);
 
-      if (!lockedItem) {
+      // A paid checkout or another tab may have consumed units since the
+      // buyer saw this line. Older clients still get the read-to-lock check.
+      if (!lockedItem || lockedItem.quantity !== (parsed.expectedQuantity ?? item.quantity)) {
         return {
           ok: false as const,
           error: "Cart item changed. Refresh and try again.",

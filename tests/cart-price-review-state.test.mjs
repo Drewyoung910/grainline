@@ -68,7 +68,7 @@ test("the checkout route does not accept a changed price on the buyer's behalf",
 
 // Run the route with a mutable, locked cart line. The seller has changed the
 // price since this buyer added it. The cart and listing are separate records.
-function cartFixture({ stockQuantity = 4, otherQuantity = 0 } = {}) {
+function cartFixture({ beforeLock, stockQuantity = 4, otherQuantity = 0 } = {}) {
   const line = { id: "line", cartId: "cart", listingId: "piece", priceCents: 1000, priceVersion: 1, quantity: 2 };
   const listing = {
     id: "piece", listingType: "IN_STOCK", stockQuantity, status: "ACTIVE",
@@ -88,7 +88,8 @@ function cartFixture({ stockQuantity = 4, otherQuantity = 0 } = {}) {
       ownerCartByUserId: () => ({ id: "cart" }),
       findOwnerCartItemById: () => ({ ...line }),
       lockOwnerCart: () => {},
-      lockOwnerCartItem: () => ({ ...line }),
+      lockOwnerCartItem: () => { beforeLock?.(line); return { ...line }; },
+      deleteOwnerCartItem: () => { line.quantity = 0; },
       ownerCartItemListingQuantityStats: () => ({ _sum: { quantity: line.quantity + otherQuantity } }),
       ownerCartItemQuantityStats: () => ({ _sum: { quantity: line.quantity + otherQuantity } }),
       updateOwnerCartItemQuantity(actor, cart, id, data) {
@@ -98,11 +99,24 @@ function cartFixture({ stockQuantity = 4, otherQuantity = 0 } = {}) {
       },
     },
   });
-  const update = (quantity, acceptPrice) => POST(new Request("https://example.test/api/cart/update", {
-    method: "POST", body: JSON.stringify({ cartItemId: line.id, quantity, acceptPrice }),
+  const update = (quantity, acceptPrice, expectedQuantity) => POST(new Request("https://example.test/api/cart/update", {
+    method: "POST", body: JSON.stringify({ cartItemId: line.id, quantity, acceptPrice, expectedQuantity }),
   }));
   return { line, update };
 }
+
+test("stale edits cannot replace or remove the remainder left by paid checkout", async () => {
+  for (const quantity of [0, 3]) {
+    const { line, update } = cartFixture();
+    assert.equal((await update(quantity, undefined, 3)).status, 409);
+    assert.equal(line.quantity, 2);
+    assert.equal((await update(quantity, undefined, 2)).status, 200);
+    assert.equal(line.quantity, quantity);
+    const raced = cartFixture({ beforeLock: item => { item.quantity = 1; } });
+    assert.equal((await raced.update(quantity)).status, 409);
+    assert.equal(raced.line.quantity, 1);
+  }
+});
 
 test("quantity presses preserve the price warning until the exact displayed price is accepted", async () => {
   const { line, update } = cartFixture();

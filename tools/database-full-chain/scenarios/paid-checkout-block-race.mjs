@@ -110,7 +110,7 @@ async function asRuntime(database, sql, params = []) {
   }
 }
 
-async function seedBlockedPair(database, seller, direction) {
+export async function seedBlockedPair(database, seller, direction, { cartItemId } = {}) {
   const suffix = direction === "buyer_blocks_seller" ? "buyer" : "seller";
   const now = new Date();
   const buyerId = `full_chain_702_buyer_${suffix}`;
@@ -119,6 +119,12 @@ async function seedBlockedPair(database, seller, direction) {
   const sessionId = `cs_test_fullchain702${suffix}`;
   const reservationId = `full_chain_702_reservation_${suffix}`;
   const snapshot = singleSourceSnapshot({ buyerId, seller, listingId });
+  const provider = providerProjection({ listingId, suffix });
+  if (cartItemId) {
+    snapshot.items = [{ ...snapshot.item, cartItemId }];
+    delete snapshot.item;
+    provider.paidItems[0].sourceKey = cartItemId;
+  }
 
   await database.query(
     `INSERT INTO public."User"
@@ -154,7 +160,7 @@ async function seedBlockedPair(database, seller, direction) {
        $9, $10, $10)`,
     [
       reservationId,
-      `single:${buyerId}:${listingId}`,
+      cartItemId ? `checkout:cart:${buyerId}:seller:${seller.sellerProfileId}` : `single:${buyerId}:${listingId}`,
       "7".repeat(32),
       buyerId,
       seller.sellerProfileId,
@@ -185,7 +191,7 @@ async function seedBlockedPair(database, seller, direction) {
     reservationId,
     sessionId,
     paidAt: new Date(now.getTime() - 60 * 1000),
-    provider: providerProjection({ listingId, suffix }),
+    provider,
   };
 }
 

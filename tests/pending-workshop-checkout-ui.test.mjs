@@ -940,6 +940,23 @@ function quantityFixture(t, update, read) {
   return { ...f, edits, picker, choose: q => picker().onChange({ target: { value: String(q) } }) };
 }
 
+test("queued quantity edits compare against the last confirmed write, even before a rerender", async t => {
+  const first = deferred();
+  const writes = [];
+  const f = quantityFixture(t, async body => {
+    writes.push([body.expectedQuantity, body.quantity]);
+    return writes.length === 1 ? first.promise : response({ ok: true });
+  }, render => render(writes.at(-1)[1]));
+  f.view();
+  await flush();
+  f.choose(2);
+  f.choose(3);
+  first.resolve(response({ ok: true }));
+  await flush();
+  assert.deepEqual(writes, [[1, 2], [2, 3]]);
+  assert.equal(f.picker().value, 3);
+});
+
 test("a lost cart update response refreshes the committed quantity without a second write", async t => {
   let writes = 0;
   const f = quantityFixture(

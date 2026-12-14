@@ -499,9 +499,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     ReadonlyMap<string, number>
   >(() => new Map());
   const loadRequestRef = React.useRef(0);
-  const { drafts: stepDrafts, step: stepQuantity } = useQuantitySteps(
-    (itemId, quantity) => setQuantity(itemId, quantity),
-  );
+  const { drafts: stepDrafts, step: stepQuantity } = useQuantitySteps(setQuantity);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   // Set when the cart itself could not be read, so an empty list means
@@ -1233,7 +1231,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return () => channel.close();
   }, []);
 
-  async function setQuantity(cartItemId: string, quantity: number) {
+  async function setQuantity(cartItemId: string, quantity: number, expectedQuantity: number) {
     if (!routeActiveRef.current) return false;
     setError(null);
     if (needsSignIn) {
@@ -1304,7 +1302,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       const res = await fetch("/api/cart/update", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cartItemId, quantity }),
+        body: JSON.stringify({ cartItemId, quantity, expectedQuantity }),
       });
       const data = await res.json();
       if (!res.ok || data?.ok !== true) {
@@ -1546,6 +1544,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const removeItem = (cartItemId: string) => {
     if (removingIds.has(cartItemId)) return;
     const removed = items.find((item) => item.id === cartItemId);
+    if (!removed) return;
     let anonymousEntry: { item: AnonymousCartItem; index: number } | null =
       null;
     if (needsSignIn) {
@@ -1572,12 +1571,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       "(prefers-reduced-motion: reduce)",
     ).matches;
     if (reduceMotion) {
-      void setQuantity(cartItemId, 0).then(offerUndo);
+      void setQuantity(cartItemId, 0, removed.quantity).then(offerUndo);
       return;
     }
     setRemovingIds((current) => new Set(current).add(cartItemId));
     window.setTimeout(() => {
-      void setQuantity(cartItemId, 0)
+      void setQuantity(cartItemId, 0, removed.quantity)
         .then(offerUndo)
         .finally(() => {
           setRemovingIds((current) => {
@@ -1874,6 +1873,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                                 void stepQuantity(
                                   i.id,
                                   madeToOrder ? 1 : shownQuantity - 1,
+                                  i.quantity,
                                 );
                             }}
                           >
@@ -1892,7 +1892,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                               value={shownQuantity}
                               disabled={controlsWait}
                               className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                              onChange={(event) => void stepQuantity(i.id, Number(event.target.value))}
+                              onChange={(event) => void stepQuantity(i.id, Number(event.target.value), i.quantity)}
                             >
                               {shownQuantity > pickerLimit && (
                                 <option value={shownQuantity} disabled>{shownQuantity} (in cart)</option>
@@ -1911,7 +1911,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                             className={QUANTITY_STEP_CLASS}
                             onClick={() => {
                               if (!atMost)
-                                void stepQuantity(i.id, shownQuantity + 1);
+                                void stepQuantity(i.id, shownQuantity + 1, i.quantity);
                             }}
                           >
                             <span aria-hidden="true">+</span>
