@@ -24,16 +24,27 @@ export function analyticsChoice(): Choice {
   }
 }
 
+function clearPermission() {
+  // Keep counting paused in this tab until removal is confirmed.
+  failedWithdrawal = true;
+  try {
+    window.localStorage.removeItem(KEY);
+    failedWithdrawal = window.localStorage.getItem(KEY) !== null;
+  } catch {
+    return false;
+  }
+  return !failedWithdrawal;
+}
+
 export function setAnalyticsChoice(allow: boolean): boolean {
   if (allow && analyticsChoice() !== "off") return false;
   try {
-    if (allow) window.localStorage.setItem(KEY, "allow");
-    else window.localStorage.removeItem(KEY);
-    failedWithdrawal = false;
-    return true;
+    if (!allow) return clearPermission();
+    window.localStorage.setItem(KEY, "allow");
+    return window.localStorage.getItem(KEY) === "allow";
   } catch {
-    // Never keep counting in this tab if a previous grant cannot be removed.
-    if (!allow) failedWithdrawal = true;
+    // The grant might have been stored before the verification read failed.
+    clearPermission();
     return false;
   } finally {
     window.dispatchEvent(new Event(CHANGE));

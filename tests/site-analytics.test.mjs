@@ -239,3 +239,35 @@ test("returning from checkout reuses one script and queues only exact eligible p
     [{ path: "/browse", route: "/browse" }, { path: "/about", route: "/about" }]);
   assert.equal(send({ type: "pageview", url }), null);
 });
+
+test("a no-op browser storage write cannot confirm a grant or keep counting after withdrawal", t => {
+  const { browser, pref, render, values, control } = fixture(t);
+  browser.localStorage.setItem = () => {};
+  assert.equal(pref.setAnalyticsChoice(true), false);
+  assert.equal(render(), null);
+  values.set(key, "allow");
+  const send = render();
+  browser.localStorage.removeItem = () => {};
+  assert.equal(pref.setAnalyticsChoice(false), false);
+  assert.equal(pref.analyticsChoice(), "unavailable");
+  assert.equal(send({ type: "pageview", url }), null);
+  assert.match(control(), /Clear saved permission/);
+  browser.localStorage.removeItem = k => values.delete(k);
+  assert.equal(pref.setAnalyticsChoice(false), true);
+  assert.equal(pref.analyticsChoice(), "off");
+});
+
+test("a grant that cannot be verified is withdrawn before a later read", t => {
+  const { browser, pref, render, values } = fixture(t);
+  const read = browser.localStorage.getItem;
+  browser.localStorage.setItem = (k, v) => {
+    values.set(k, v);
+    browser.localStorage.getItem = () => {
+      browser.localStorage.getItem = read;
+      throw new Error("read unavailable");
+    };
+  };
+  assert.equal(pref.setAnalyticsChoice(true), false);
+  assert.equal(values.has(key), false);
+  assert.equal(render(), null);
+});

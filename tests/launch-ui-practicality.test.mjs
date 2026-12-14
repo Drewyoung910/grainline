@@ -45,8 +45,10 @@ test("message threads reserve a viewport-height composer and omit timestamp seco
     source("src/components/ThreadMessages.tsx"),
     source("src/components/ConversationRail.tsx"),
   ]);
-  assert.match(page, /100svh-var\(--site-header-offset\)/);
-  assert.match(loading, /100svh-var\(--site-header-offset\)/);
+  for (const frame of [page, loading]) {
+    assert.match(frame, /100svh-var\(--site-header-offset\)/);
+    assert.doesNotMatch(frame, /\[[^\]]*100dvh[^\]]*\]/u);
+  }
   assert.match(messages, /hour: "numeric", minute: "2-digit"/);
   assert.doesNotMatch(messages, /toLocaleString\("en-US"\)/);
   assert.doesNotMatch(rail, />Open inbox</);

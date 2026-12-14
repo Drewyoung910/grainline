@@ -83,7 +83,7 @@ jobs:
               github.rest.repos.getBranch({...context.repo, branch: 'main'}),
               github.rest.actions.getWorkflowRun({...context.repo, run_id: Number(value)}),
             ]);
-            if (main.commit.sha !== sha || run.path !== '.github/workflows/ci.yml' ||
+            if (main.commit.sha !== sha || run.id !== Number(value) || run.path !== '.github/workflows/ci.yml' ||
                 run.event !== 'push' || run.head_branch !== 'main' || run.head_sha !== sha ||
                 run.status !== 'completed' || run.conclusion !== 'success') {
               throw new Error('Release main/CI binding drifted');
@@ -119,6 +119,7 @@ jobs:
             if ([...latest.values()].some(item => item.status !== 'completed' || item.conclusion !== 'success')) {
               throw new Error('Exact-main workflows are not all green');
             }
+            if (latest.get(run.path).id !== run.id) throw new Error('Superseded CI run');
       - name: Verify sealed migration and release tests
         run: |
           set -euo pipefail

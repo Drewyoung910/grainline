@@ -54,6 +54,8 @@ test("binding executes successfully only for reviewed exact-main push CI and all
     await assert.rejects(binding(...fixture(options)));
   }
   const all = paths.map((path, i) => ({ ...run, id: 12 + i, path }));
+  // All checks can be green while the reviewed run ID is wrong.
+  await assert.rejects(binding(...fixture({ value: "11" })), /binding drifted/);
   for (const missing of paths) await assert.rejects(binding(...fixture({ runs: all.filter(item => item.path !== missing) })));
   for (const conclusion of ["failure", "cancelled", "skipped", "neutral"]) {
     await assert.rejects(binding(...fixture({ runs: [...all, { ...all[1], id: 99, conclusion }] })));
