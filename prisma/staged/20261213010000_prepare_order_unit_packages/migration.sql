@@ -246,6 +246,10 @@ CREATE TABLE public."OrderPackage" (
   tracking varchar(100),
   "completedAt" timestamptz,
   "voidedAt" timestamptz CHECK ("voidedAt" IS NULL OR "transactionId" IS NOT NULL),
+  "replacementCarrier" varchar(100),
+  "replacementTracking" varchar(100),
+  CHECK (("replacementTracking" IS NULL) = ("replacementCarrier" IS NULL)),
+  CHECK ("replacementTracking" IS NULL OR "voidedAt" IS NOT NULL),
   "reversalId" text UNIQUE,
   UNIQUE ("orderId","itemId",unit),
   CHECK (num_nonnulls("claimId","transactionId","rateId",cents) IN (0,4)),
@@ -301,7 +305,8 @@ CREATE TRIGGER grainline_package_sync AFTER UPDATE OF "shippoRateObjectId","labe
 CREATE FUNCTION public.grainline_order_packages(actor text, target text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   SELECT jsonb_agg(jsonb_build_object(
-      'id',p.id,'itemId',p."itemId",'unit',p.unit,'carrier',p.carrier,'tracking',p.tracking,
+      'id',p.id,'itemId',p."itemId",'unit',p.unit,'carrier',coalesce(p."replacementCarrier",p.carrier),
+      'tracking',coalesce(p."replacementTracking",p.tracking),'replacement',p."replacementTracking" IS NOT NULL,
       'voided',p."voidedAt" IS NOT NULL,'cents',CASE WHEN s."userId"=actor THEN p.cents END,
       'held',CASE WHEN s."userId"=actor THEN COALESCE(
         o."labelClaimStatus" IN ('PROVIDER_PENDING','PROVIDER_AMBIGUOUS','PROVIDER_RECORDED')
@@ -331,7 +336,8 @@ GRANT EXECUTE ON FUNCTION public.grainline_order_packages(text,text),
 CREATE FUNCTION public.grainline_order_staff_packages(actor text, target text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   SELECT jsonb_agg(jsonb_build_object('itemId',p."itemId",'unit',p.unit,
-      'carrier',p.carrier,'tracking',p.tracking,'voided',p."voidedAt" IS NOT NULL,
+      'carrier',coalesce(p."replacementCarrier",p.carrier),
+      'tracking',coalesce(p."replacementTracking",p.tracking),'replacement',p."replacementTracking" IS NOT NULL,'voided',p."voidedAt" IS NOT NULL,
       'labelPackageId',CASE WHEN p."transactionId" IS NOT NULL AND p."voidedAt" IS NULL THEN p.id END) ORDER BY p."itemId",p.unit)
     FROM public.grainline_order_staff_detail_v2(actor,target) d
     JOIN public."OrderPackage" p ON p."orderId"=d.order_id
@@ -372,6 +378,7 @@ BEGIN
     result := public.grainline_order_staff_append_note(actor,target,
       'Package label void/reconciliation '||parcel::text||': '||btrim(evidence));
     IF result<>'updated' THEN RETURN result; END IF;
+    DELETE FROM public."OrderShippingRateQuote" WHERE "orderId"=target;
     UPDATE public."OrderPackage" SET "voidedAt"=clock_timestamp() WHERE id=parcel AND "orderId"=target;
     IF EXISTS (SELECT FROM public."OrderPackage" WHERE "orderId"=target
       AND "transactionId" IS NOT NULL AND "voidedAt" IS NULL) THEN
@@ -441,7 +448,7 @@ BEGIN
       def := replace(def, 'IF source_order."labelStatus"::text = ''PURCHASED'' THEN',
         $src$parcel := public.grainline_next_package(source_order.id);
   IF parcel IS NOT NULL AND EXISTS (SELECT FROM public."OrderPackage"
-      WHERE "orderId"=source_order.id AND "voidedAt" IS NOT NULL) THEN
+      WHERE "orderId"=source_order.id AND "voidedAt" IS NOT NULL AND "replacementTracking" IS NULL) THEN
     RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
   END IF;
   IF source_order."labelStatus"::text = 'PURCHASED' AND
@@ -466,11 +473,11 @@ BEGIN
        COALESCE(locked_order."labelClawbackStatus",'') NOT IN ('NOT_REQUIRED','REVERSED')))$src$);
     END IF;
 
-    IF spec.suffix IN ('label_quote_replace','label_claim','fulfillment_transition') THEN
+    IF spec.suffix IN ('label_quote_replace','label_claim') THEN
       def := replace(def, 'parcel := public.grainline_next_package(locked_order.id);',
         $src$parcel := public.grainline_next_package(locked_order.id);
   IF parcel IS NOT NULL AND EXISTS (SELECT FROM public."OrderPackage"
-      WHERE "orderId"=locked_order.id AND "voidedAt" IS NOT NULL) THEN
+      WHERE "orderId"=locked_order.id AND "voidedAt" IS NOT NULL AND "replacementTracking" IS NULL) THEN
     RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
   END IF;$src$);
     END IF;
@@ -529,9 +536,30 @@ BEGIN
     next_status := 'SHIPPED';$src$);
       updated := replace(original,'grainline_order_seller_fulfillment_transition(',
         'grainline_order_package_ship(p_package_id uuid, ');
-      updated := replace(updated, 'next_status := ''SHIPPED'';', $src$IF parcel IS NULL OR p_package_id IS DISTINCT FROM parcel
-       OR EXISTS (SELECT FROM public."OrderPackage" WHERE "orderId"=locked_order.id
-         AND upper(replace(tracking,' ',''))=upper(replace(normalized_tracking,' ',''))) THEN
+      updated := replace(updated, 'next_status := ''SHIPPED'';', $src$IF parcel IS NULL OR EXISTS (
+      SELECT FROM public."OrderPackage" WHERE "orderId"=locked_order.id
+        AND upper(replace(normalized_tracking,' ','')) IN (
+          upper(replace(tracking,' ','')), upper(replace("replacementTracking",' ','')))) THEN
+      RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
+    END IF;
+    -- A voided purchase is immutable. Bind new outside tracking to that
+    -- exact box before advancing, retaining the original transaction.
+    IF EXISTS (SELECT FROM public."OrderPackage" WHERE "orderId"=locked_order.id
+        AND "voidedAt" IS NOT NULL AND "replacementTracking" IS NULL) THEN
+      UPDATE public."OrderPackage"
+        SET "replacementCarrier"=normalized_carrier,"replacementTracking"=normalized_tracking
+        WHERE replacing AND id=p_package_id AND "orderId"=locked_order.id
+          AND "voidedAt" IS NOT NULL AND "replacementTracking" IS NULL;
+      IF NOT FOUND THEN
+        RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
+      END IF;
+      INSERT INTO public."SystemAuditLog" (id,"actorType","actorId",action,"targetType","targetId",metadata,"createdAt")
+      VALUES ('order-fulfillment-audit:'||gen_random_uuid()::text,'user',locked_actor.id,
+        'ORDER_PACKAGE_TRACKING_REPLACED','ORDER',locked_order.id,jsonb_build_object('packageId',p_package_id),
+        clock_timestamp() AT TIME ZONE 'UTC');
+      RETURN jsonb_build_object('outcome','package_recorded','orderId',locked_order.id,'packageId',p_package_id);
+    END IF;
+    IF replacing OR p_package_id IS DISTINCT FROM parcel THEN
       RETURN jsonb_build_object('outcome','conflict','reason','state_changed');
     END IF;
     UPDATE public."OrderPackage" SET carrier=normalized_carrier,tracking=normalized_tracking,
@@ -545,6 +573,10 @@ BEGIN
       RETURN jsonb_build_object('outcome','package_recorded','orderId',locked_order.id,'packageId',parcel);
     END IF;
     next_status := 'SHIPPED';$src$);
+      -- Normalize only after capturing the explicit replacement intent so both
+      -- paths inherit every original tracking and order eligibility check.
+      updated := replace(updated, E'DECLARE\n', E'DECLARE\n  replacing boolean := p_action = ''replace_tracking'';\n');
+      updated := replace(updated, E'BEGIN\n', E'BEGIN\n  IF replacing THEN p_action := ''shipped''; END IF;\n');
       updated := replace(updated, 'OR p_action IS NULL', 'OR p_action IS DISTINCT FROM ''shipped''');
       -- Keep the last carrier in the audit without attributing every package to it.
       updated := replace(updated, '''trackingCarrier'', CASE WHEN p_action', '''lastPackageCarrier'', CASE WHEN p_action');
@@ -636,7 +668,7 @@ BEGIN
      'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
      'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
      'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship');
-  IF definitions IS DISTINCT FROM '22b4989caab37b8b37664fde2bb9b7105db26dc9cb74d9a67d4463c9eb5b495c' THEN
+  IF definitions IS DISTINCT FROM 'bcc663b107d8ca3361f94eb8db84286dea20c1e8bd6c974f7baab36c08b6a6d7' THEN
     RAISE EXCEPTION 'Package routine definitions changed %', definitions;
   END IF;
   IF NOT EXISTS (

@@ -9,10 +9,12 @@ import { readApiErrorMessage } from "@/lib/apiError";
 export default function FulfillmentActionForm({
   orderId,
   packageId,
+  replacement = false,
   action,
 }: {
   orderId: string;
   packageId?: string;
+  replacement?: boolean;
   action: "shipped" | "ready_for_pickup";
 }) {
   const router = useRouter();
@@ -31,7 +33,7 @@ export default function FulfillmentActionForm({
         // Success answers 303 back to this page; don't follow it.
         redirect: "manual",
         body: JSON.stringify({
-          action,
+          action: replacement ? "replace_tracking" : action,
           packageId,
           trackingCarrier: form.get("trackingCarrier") ?? undefined,
           trackingNumber: form.get("trackingNumber") ?? undefined,
@@ -73,7 +75,7 @@ export default function FulfillmentActionForm({
             className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm"
           />
           <button className="btn btn-secondary btn-sm" disabled={pending}>
-            {pending ? "Saving…" : packageId ? "Save package tracking" : "Mark shipped"}
+            {pending ? "Saving…" : replacement ? "Save replacement tracking" : packageId ? "Save package tracking" : "Mark shipped"}
           </button>
         </div>
       ) : (

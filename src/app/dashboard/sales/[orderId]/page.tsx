@@ -121,7 +121,10 @@ export default async function SellerOrderDetailPage({
 
   if (!order) notFound();
   const packages = PACKAGE_FULFILLMENT === true ? await orderPackages(me.id, order.id) : [];
-  const nextBox = packages.find(parcel => !parcel.carrier);
+  const replacementBox = packages.find(parcel => parcel.voided && !parcel.replacement);
+  const nextBox = packages.some(parcel => !parcel.carrier)
+    ? replacementBox ?? packages.find(parcel => !parcel.carrier)
+    : undefined;
   const previousCostCents = packages.reduce((sum, parcel) => sum + (parcel.cents ?? 0), 0);
   const externalRefund = (
     await sellerRefundOutcomes(me.id, [order.id])
@@ -776,8 +779,12 @@ export default async function SellerOrderDetailPage({
                   <p className="text-sm [overflow-wrap:anywhere]">
                     {packageName(myItems.find(item => item.id === nextBox.itemId), nextBox.unit)}
                   </p>
-                  {packages.some(parcel => parcel.voided) ? (
-                    <p role="status">A package label was voided or reconciled. Contact support before shipping the remaining boxes.</p>
+                  {replacementBox ? (
+                    <>
+                      <p className="text-sm">The original label was voided or reconciled. If you shipped this box with a replacement label bought elsewhere, enter its new tracking number. This won’t buy postage or issue a credit.</p>
+                      <FulfillmentActionForm orderId={order.id} packageId={replacementBox.id} replacement action="shipped" />
+                      <p className="text-xs text-neutral-600">Contact support if you need to cancel or check a postage credit.</p>
+                    </>
                   ) : nextBox.held ? (
                     <p role="status">A label is being processed or needs review. Refresh before continuing. If it stays pending, contact support.</p>
                   ) : (

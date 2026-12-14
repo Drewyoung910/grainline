@@ -578,7 +578,7 @@ async function packages(a, b, afterPause) {
       const staffView = await staffRead();
       assert.deepEqual(staffView.packages, await tracking("agent"));
       assert.deepEqual(staffView.packages.map(p => p.tracking), ["TRACK1",index ? "TRACK2" : null]);
-      assert.deepEqual(Object.keys(staffView.packages[0]).sort(), ["carrier","itemId","labelPackageId","tracking","unit","voided"]);
+      assert.deepEqual(Object.keys(staffView.packages[0]).sort(), ["carrier","itemId","labelPackageId","replacement","tracking","unit","voided"]);
       await owner.query(`UPDATE public."User" SET banned=true WHERE id='agent'`);
       assert.equal(await staffRead(), null);
       await owner.query(`UPDATE public."User" SET banned=false WHERE id='agent'`);
@@ -661,6 +661,19 @@ async function packages(a, b, afterPause) {
       assert.equal(download.headers.get("location"), "https://example.test/label-" + (index + 1));
     }
     const first = planned[0].id, second = planned[1].id;
+    const refund = async expected => {
+      await a.db.query("BEGIN");
+      try {
+        const check = await a.db.query("SELECT public.grainline_seller_refund_preflight('maker',$1) AS decision", [orderId]);
+        assert.equal(check.rows[0].decision, expected);
+        const row = await a.db.query("SELECT public.grainline_seller_refund_claim('maker',$1) AS claim", [orderId]);
+        if (expected === "LABEL_BLOCKED") assert.equal(row.rows[0].claim, null);
+        else assert.equal(row.rows[0].claim.refundAmountCents, 32250);
+      } finally {
+        await a.db.query("ROLLBACK");
+      }
+    };
+    await refund("LABEL_BLOCKED");
     await assert.rejects(a.db.query(voidQuery, voidArgs(first)), { code: "42501" });
     await assert.rejects(staffDb.query(voidQuery, ["buyer", ...voidArgs(first).slice(1)]), { code: "42501" });
     await assert.rejects(oldVoid(), { code: "23514" });
@@ -670,6 +683,7 @@ async function packages(a, b, afterPause) {
     assert.equal(await reconcile(first), "updated");
     assert.equal(await reconcile(first), "not_purchased");
     assert.equal(await status(), "PURCHASED");
+    await refund("LABEL_BLOCKED");
     assert.equal((await pdf(first)).status, 403);
     assert.equal((await pdf(second)).headers.get("location"), "https://example.test/label-2");
     assert.deepEqual((await staffRead()).packages.map(p => p.labelPackageId), [null, second]);
@@ -677,6 +691,7 @@ async function packages(a, b, afterPause) {
     await assert.rejects(oldVoid(), { code: "23514" });
     assert.equal(await reconcile(second), "updated");
     assert.equal(await status(), "VOIDED");
+    await refund("READY");
     assert.equal((await pdf(second)).status, 403);
     assert.equal(await reconcile(second), "not_purchased");
     console.log("PG17 package void preserved sibling download and refund hold until final confirmation");
@@ -805,7 +820,26 @@ async function interruptPackages(a,b,staffDb) {
       assert.equal((await manual.transitionSellerOrderFulfillment({ ...input, packageId: two.id,
         action: "shipped", trackingNumber: "MANUAL2", trackingCarrier: "UPS" }, b)).outcome, "conflict");
       assert.equal((await parcels())[1].carrier, null);
-      console.log("PG17 void before completion held fresh quotes, prior rates and manual shipping");
+      const replace = (packageId, trackingNumber, client = b) => manual.transitionSellerOrderFulfillment({
+        ...input, packageId, replacement: packageId === one.id, action: "shipped", trackingNumber, trackingCarrier: "USPS",
+      }, client);
+      assert.equal((await manual.transitionSellerOrderFulfillment({ ...input, packageId: one.id,
+        action: "shipped", trackingNumber: "STALE1", trackingCarrier: "USPS" }, a)).outcome, "conflict");
+      assert.equal((await replace(one.id,"kn own1")).outcome, "conflict");
+      const attempts = await Promise.all([replace(one.id,"NEW123",a), replace(one.id,"NEW123",b)]);
+      assert.deepEqual(attempts.map(result => result.outcome).sort(), ["conflict","package_recorded"]);
+      const [replacement] = await labels.orderPackages("buyer", orderId, b);
+      assert.equal(replacement.replacement, true);
+      assert.equal(replacement.tracking, "NEW123");
+      assert.equal(replacement.cents, null);
+      const saved = (await owner.query('SELECT tracking, "transactionId","reversalId", cents FROM public."OrderPackage" WHERE id=$1', [one.id])).rows[0];
+      assert.deepEqual(saved, { tracking: "KNOWN1", transactionId: "tx-void", reversalId: "trr_void", cents: 725 });
+      assert.equal((await labels.sellerLabelDownload({ ...input, packageId: one.id }, b)).outcome,"unauthorized");
+      assert.equal((await labels.claimSellerLabelPurchase({ ...input, rateObjectId: "second-void" }, a)).outcome, "conflict");
+      assert.equal((await quote(two.id)).outcome, "changed");
+      assert.equal((await replace(two.id,"NEW123")).outcome, "conflict");
+      assert.equal((await replace(two.id,"MANUAL2")).newStatus, "SHIPPED");
+      console.log("PG17 outside replacement kept original charge, rejected stale rates and finished remaining shipment");
       continue;
     }
     if (scenario === "deduction") {

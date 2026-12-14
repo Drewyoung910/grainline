@@ -145,6 +145,7 @@ export async function transitionSellerOrderFulfillment(
     orderId: string;
     action: SellerFulfillmentAction;
     packageId?: string;
+    replacement?: boolean;
     trackingCarrier?: string | null;
     trackingNumber?: string | null;
   },
@@ -155,9 +156,12 @@ export async function transitionSellerOrderFulfillment(
   if (input.action !== "shipped" && input.action !== "ready_for_pickup") {
     throw new TypeError("Order seller-fulfillment action is invalid");
   }
+  if (input.replacement && (!input.packageId || input.action !== "shipped")) {
+    throw new TypeError("Replacement tracking requires a shipment package");
+  }
   const rows = await client.$queryRaw<Array<{ result: unknown }>>(input.packageId ? Prisma.sql`
     SELECT public.grainline_order_package_ship(
-      ${input.packageId}::uuid, ${actorUserId}::text, ${orderId}::text, ${input.action}::text,
+      ${input.packageId}::uuid, ${actorUserId}::text, ${orderId}::text, ${input.replacement ? "replace_tracking" : input.action}::text,
       ${input.trackingCarrier ?? null}::text, ${input.trackingNumber ?? null}::text
     ) AS result
   ` : Prisma.sql`

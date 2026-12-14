@@ -17,6 +17,7 @@ function route(result = { outcome: "ok" }) {
   });
   const dependencies = {
     zod: require("zod"),
+    "@/lib/shipping-token": { PACKAGE_FULFILLMENT: true },
     "next/server": { NextResponse: { redirect: () => new Response(null, { status: 303 }) } },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "maker" }), isAccountAccessError: () => false },
@@ -106,4 +107,17 @@ test("an ordinary pickup step still goes through", async () => {
   const response = await subject.postJson({ action: "ready_for_pickup" });
   assert.equal(response.status, 303);
   assert.equal(subject.state.finalized.length, 1);
+});
+
+test("outside replacement tracking must explicitly target a shipment package", async () => {
+  const subject = route({ outcome: "package_recorded" });
+  const packageId = "2bb37910-32f7-468a-b85a-c578517feaba";
+  const input = { action: "replace_tracking", trackingNumber: "NEW123", trackingCarrier: "UPS" };
+  assert.equal((await subject.postJson(input)).status, 400);
+  assert.equal((await subject.postJson({ ...input, packageId, trackingNumber: "" })).status, 400);
+  assert.equal((await subject.postJson({ action: "ready_for_pickup", packageId })).status, 400);
+  assert.equal(subject.state.finalized.length, 0);
+  assert.equal((await subject.postJson({ ...input, packageId })).status, 303);
+  assert.equal(subject.state.finalized[0].replacement, true);
+  assert.equal(subject.state.finalized[0].packageId, packageId);
 });

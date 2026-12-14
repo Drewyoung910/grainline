@@ -255,12 +255,13 @@ function staffPackages(value: unknown, items: StaffOrderDetailItem[]) {
     const key = `${itemId}/${unit}`;
     if (seen.has(key)) throw new TypeError("Duplicate staff package");
     seen.add(key);
-    if (typeof parcel.voided !== "boolean" ||
+    if (typeof parcel.voided !== "boolean" || typeof parcel.replacement !== "boolean" ||
+        (parcel.replacement && (!parcel.voided || !parcel.tracking || !parcel.carrier)) ||
         (parcel.labelPackageId !== null && (parcel.voided || typeof parcel.labelPackageId !== "string" ||
           !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(parcel.labelPackageId)))) {
       throw new TypeError("Invalid staff package label");
     }
-    return { itemId, unit, labelPackageId: parcel.labelPackageId, voided: parcel.voided, carrier: optionalText(parcel.carrier, "package carrier", 100),
+    return { itemId, unit, labelPackageId: parcel.labelPackageId, voided: parcel.voided, replacement: parcel.replacement, carrier: optionalText(parcel.carrier, "package carrier", 100),
       tracking: optionalText(parcel.tracking, "package tracking", 100) };
   });
 }

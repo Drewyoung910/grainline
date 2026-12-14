@@ -202,7 +202,7 @@ export async function verifyPackageReadiness(client, owner, stage = packageStage
              has_function_privilege(oid,'EXECUTE')=(allowed=current_user::text))
            AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n'
                ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') =
-             '22b4989caab37b8b37664fde2bb9b7105db26dc9cb74d9a67d4463c9eb5b495c'
+             'bcc663b107d8ca3361f94eb8db84286dea20c1e8bd6c974f7baab36c08b6a6d7'
            FROM routines)
       AND (SELECT count(*)=2 FROM pg_catalog.pg_trigger t
            JOIN routines r ON t.tgfoid=r.oid AND t.tgname=r.proname

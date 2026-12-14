@@ -15,15 +15,15 @@ export default function PackageTracking({ packages, items, orderId, trackingUrl,
   const complete = packages.filter(parcel => parcel.carrier);
   return (
     <section className="mt-4 space-y-2 border-t border-neutral-200 pt-3">
-      <h3 className="font-medium">Tracking · {complete.filter(p => !p.voided).length} of {packages.length} packages prepared</h3>
+      <h3 className="font-medium">Tracking · {complete.filter(p => !p.voided || p.replacement).length} of {packages.length} packages prepared</h3>
       <p className="text-xs text-neutral-600">Packages may arrive on different days.</p>
       <ol className="divide-y divide-neutral-200">
         {complete.map((parcel, index) => {
-          const url = !parcel.voided && parcel.tracking && trackingUrl(parcel.carrier, parcel.tracking);
+          const url = (!parcel.voided || parcel.replacement) && parcel.tracking && trackingUrl(parcel.carrier, parcel.tracking);
           return (
             <li key={parcel.id} className="space-y-1 py-2 [overflow-wrap:anywhere]">
               <p>Package {index + 1} · {packageName(byId.get(parcel.itemId), parcel.unit)}</p>
-              {parcel.voided ? <p>Label voided or reconciled</p> : <p>{parcel.carrier} · {url ? (
+              {parcel.voided && !parcel.replacement ? <p>Label voided or reconciled</p> : <p>{parcel.replacement && "Replacement · "}{parcel.carrier} · {url ? (
                 <a className="underline" href={url} target="_blank" rel="noopener noreferrer">{parcel.tracking}</a>
               ) : parcel.tracking || "Tracking unavailable"}</p>}
               {seller && !parcel.voided && parcel.cents !== null && (

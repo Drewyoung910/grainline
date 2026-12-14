@@ -26,7 +26,7 @@ import { DEAUTHORIZED_SELLER_FULFILLMENT_HOLD_MESSAGE } from "@/lib/orderReviewH
 
 const FulfillmentSchema = z.object({
   packageId: z.uuid().optional(),
-  action: z.enum(["ready_for_pickup", "shipped", "update_notes"]),
+  action: z.enum(["ready_for_pickup", "shipped", "replace_tracking", "update_notes"]),
   trackingCarrier: z.string().max(100).optional().nullable(),
   trackingNumber: z.string().max(100).optional().nullable(),
   sellerNotes: z.string().max(2000).optional().nullable(),
@@ -169,6 +169,11 @@ export async function POST(
       return privateJson({ error: "Invalid input" }, { status: 400 });
     }
 
+    const replacement = payload.action === "replace_tracking";
+    if ((replacement && !payload.packageId) ||
+        (payload.packageId && !replacement && payload.action !== "shipped")) {
+      return privateJson({ error: "Invalid package action." }, { status: 400 });
+    }
     if (payload.action === "update_notes") {
       const sellerNotes = payload.sellerNotes
         ? truncateText(sanitizeText(payload.sellerNotes), 2000) || null
@@ -185,7 +190,7 @@ export async function POST(
     } else {
       const trackingCarrier = payload.trackingCarrier?.trim() || null;
       const trackingNumber = payload.trackingNumber?.trim() || null;
-      if (payload.action === "shipped") {
+      if (payload.action === "shipped" || replacement) {
         if (!trackingCarrier) {
           return privateJson({ error: "Tracking carrier is required." }, { status: 400 });
         }
@@ -205,7 +210,8 @@ export async function POST(
       const result = await finalizeSellerOrderFulfillment({
         actorUserId: me.id,
         orderId: id,
-        action: payload.action,
+        action: payload.action === "replace_tracking" ? "shipped" : payload.action,
+        ...(replacement ? { replacement: true } : {}),
         trackingCarrier,
         trackingNumber,
         ...(payload.packageId ? { packageId: payload.packageId } : {}),

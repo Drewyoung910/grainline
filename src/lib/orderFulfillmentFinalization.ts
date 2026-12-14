@@ -35,6 +35,7 @@ export async function finalizeSellerOrderFulfillment(input: {
   orderId: string;
   action: "shipped" | "ready_for_pickup";
   packageId?: string;
+  replacement?: boolean;
   trackingCarrier?: string | null;
   trackingNumber?: string | null;
 }): Promise<SellerFulfillmentAuthorityResult> {

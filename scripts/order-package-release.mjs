@@ -9,7 +9,7 @@ import { auditLiveDatabase, deriveGrantInventory } from "./audit-runtime-db-gran
 
 export const CASE_MIGRATION = "20261130010000_correct_pending_order_case_eligibility";
 export const PACKAGE_MIGRATION = "20261213010000_prepare_order_unit_packages";
-export const PACKAGE_SHA = "5e15805646770f8322a42d3b4acc93b35e204fa68a5e533975f872b1afd6ee70";
+export const PACKAGE_SHA = "aef3cf52293b378679d5c21f60917d75cc7c451ecab4722f42a6f38a652cd8f9";
 const held = [
   "20261201010000_correct_seller_featured_listing_eligibility",
   "20261202010000_prepare_order_seller_payout_ledger",
@@ -121,7 +121,7 @@ export async function inspectPackageRelease(client, root, destination, requested
     assert.equal(catalog.installed, installed, "Package table and ledger disagree");
     assert.equal(catalog.owned, true);
     assert.equal(catalog.digest, state === "case-required" ? "a5e6557889b5d7cbd432540fa6279c12355c1a8ab975f677968e1200fc4e28de" : installed
-      ? "22b4989caab37b8b37664fde2bb9b7105db26dc9cb74d9a67d4463c9eb5b495c"
+      ? "bcc663b107d8ca3361f94eb8db84286dea20c1e8bd6c974f7baab36c08b6a6d7"
       : "258327b82ad6aac5fb1f49449e18eb669e6cc745cc28db4772bbf92794b38730",
     "Package routine definitions changed");
     stagePackageCatalog(root, destination, sources, state);

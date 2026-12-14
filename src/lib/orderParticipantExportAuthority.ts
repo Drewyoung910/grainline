@@ -62,7 +62,7 @@ async function exportPages<T>(input: {
       ids.add(valueId);
       const parcels = packages.get(valueId);
       exported.push(parcels?.length ? { ...value, packages: parcels.map((parcel, index) => ({
-        packageNumber: index + 1, labelVoided: parcel.voided, trackingCarrier: parcel.carrier, trackingNumber: parcel.tracking,
+        packageNumber: index + 1, labelVoided: parcel.voided, replacementTracking: parcel.replacement, trackingCarrier: parcel.carrier, trackingNumber: parcel.tracking,
         ...(input.participant === "seller" ? { postageCents: parcel.cents } : {}),
       })) } : value);
     }
