@@ -1000,7 +1000,7 @@ function cartScreen(t, items, lookup, edits) {
     "@/components/RollingAmount": { default: "rolling-amount" },
     "@/lib/anonymousCart": { readAnonymousCartItems: () => [] },
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String },
-    "@/lib/cartSessionStorage": { clearCartSessionStorage() {}, CART_GIFTS_KEY: "gifts", clearCartGiftNotes() { if (edits) edits.gifts = {}; }, readCartSessionJson: () => edits?.gifts ?? {}, writeCartSessionJson(key, value) { if (edits && key === "gifts") edits.gifts = value; } },
+    "@/lib/cartSessionStorage": { clearCartSessionStorage() {}, CART_GIFTS_KEY: "gifts", clearCartGiftNotes() { if (edits) edits.gifts = {}; }, readCartSessionJson: () => edits?.gifts ?? {}, writeCartSessionJson(key, value) { if (edits && key === "gifts") edits.gifts = value; return true; } },
   }).default;
   const renderWrapper = () => wrapper.render(Wrapper).props.children;
   const child = renderWrapper();
@@ -1816,7 +1816,8 @@ for (const [scenario, reply] of Object.entries({
 
 test("a repeated cancel sends only unresolved shops and preserves a paid shop", async t => {
   const sent = [];
-  const f = cartScreen(t, [line], null, {
+  const edits = {
+    gifts: { paid: { giftNote: "paid" }, done: { giftNote: "restored" }, unknown: { giftNote: "retry" } },
     query: "", banner: { clientSecrets: ["paid", "done", "unknown"].map(id => ({ sellerId: id, sessionId: "cs_" + id })) },
     read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
     rollback: ({ sessionIds }) => {
@@ -1827,12 +1828,14 @@ test("a repeated cancel sends only unresolved shops and preserves a paid shop", 
         { sessionId: "cs_paid", status: "failed", reason: "already_paid" },
       ] }) : response({ ok: true, results: sessionIds.map(sessionId => ({ sessionId, status: "restored" })) });
     },
-  });
+  };
+  const f = cartScreen(t, [line], null, edits);
   f.view();
   await flush();
   const cancel = () => f.view().find(n => n.props.children === "Cancel checkout").props.onClick();
   cancel();
   await flush();
+  assert.deepEqual(edits.gifts, { done: { giftNote: "restored" }, unknown: { giftNote: "retry" } });
   cancel();
   await flush();
   assert.deepEqual(sent, [["cs_paid", "cs_done", "cs_unknown"], ["cs_unknown"]]);
@@ -1856,6 +1859,69 @@ test("a second cancellation click before the screen updates cannot submit the sa
   await flush();
   assert.deepEqual(requests, [{ sessionIds: ["cs_open"] }]);
   assert.deepEqual(f.navigation, ["/cart", "/checkout/success?session_id=cs_open"]);
+});
+
+test("a paid maker loses its gift draft before the next form, even if checkout stops there", async t => {
+  const keep = { giftNote: "second", giftWrapping: true };
+  const edits = {
+    query: "step=payment", read: () => response({ items: [line] }),
+    gifts: { shop: { giftNote: "first", giftWrapping: true }, other: keep },
+  };
+  const other = { sellerId: "other", sellerName: "Other", sessionId: "cs_next", secret: "cs_next_secret_ok" };
+  const f = cartScreen(t, [line], () => response({
+    ...openCart, clientSecrets: [...openCart.clientSecrets, other],
+  }), edits);
+  f.view();
+  await flush();
+  const first = f.view().find(n => n.type === "panel").props;
+  first.onComplete();
+  assert.deepEqual(edits.gifts, { other: keep });
+  assert.equal(f.view().find(n => n.type === "panel").props.clientSecret, other.secret);
+  assert.deepEqual(edits.gifts, { other: keep });
+});
+
+for (const processing of [true, false]) {
+  test(`a status check retires only confirmed gift drafts while another payment is ${processing ? "processing" : "open"}`, async t => {
+    const keep = { giftNote: "next" };
+    const edits = {
+      query: "step=payment", read: () => response({ items: [line] }),
+      gifts: { earlier: { giftNote: "done" }, shop: keep },
+    };
+    const f = cartScreen(t, [line], () => response({
+      ...openCart, completedSessionIds: ["cs_paid"], completedSellerIds: ["earlier"],
+      ...(processing ? { shippingAddress: null, clientSecrets: [],
+        processingSessions: [{ sellerId: "shop", sessionId: "cs_open" }] } : {}),
+    }), edits);
+    f.view();
+    await flush();
+    f.view();
+    assert.deepEqual(edits.gifts, { shop: keep });
+  });
+}
+
+test("a conflicting draft hint cannot clear another maker or change the payable form", async t => {
+  const drafts = { shop: { giftNote: "open" }, other: { giftNote: "keep" } };
+  const edits = { query: "step=payment", read: () => response({ items: [line] }), gifts: drafts };
+  const f = cartScreen(t, [line], () => response({
+    ...openCart, completedSessionIds: ["cs_paid"], completedSellerIds: ["shop"],
+  }), edits);
+  f.view();
+  await flush();
+  const panel = f.view().find(n => n.type === "panel");
+  assert.equal(panel.props.clientSecret, openCart.clientSecrets[0].secret);
+  assert.deepEqual(edits.gifts, drafts);
+});
+
+test("an unrelated paid-only lookup never clears a draft even with a seller hint", async t => {
+  const edits = {
+    query: "step=payment", read: () => response({ items: [line] }),
+    gifts: { earlier: { giftNote: "different order" } },
+  };
+  const f = cartScreen(t, [line], () => response({ ...paidCart, completedSellerIds: ["earlier"] }), edits);
+  f.view();
+  await flush();
+  assert.ok(recentReceipt(f));
+  assert.deepEqual(edits.gifts, { earlier: { giftNote: "different order" } });
 });
 
 test("resuming after one payment keeps shop numbering through the remaining forms", async t => {
@@ -2003,7 +2069,11 @@ test("large cart checks out only explicitly selected makers and keeps the other 
   assert.deepEqual(f.opened.map(b => b.reviewedAmounts.itemsCents), [101, 110]);
   assert.ok(f.opened.every(b => b.checkoutGroupId === f.opened[0].checkoutGroupId));
   assert.equal(f.opened[0].giftNote, "send");
-  for (let i = 0; i < 2; i++) f.view().find(n => n.type === "panel").props.onComplete();
+  const first = f.view().find(n => n.type === "panel").props;
+  first.onComplete();
+  assert.deepEqual(f.edits.gifts, { m0: { giftNote: "keep" } });
+  first.onComplete();
+  f.view().find(n => n.type === "panel").props.onComplete();
   assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_m10&session_ids=cs_m1");
   assert.deepEqual(f.edits.gifts, { m0: { giftNote: "keep" } });
 });

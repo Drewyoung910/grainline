@@ -1340,11 +1340,13 @@ for (const paid of [false, true]) {
         ok: false, completedSessionIds: paid ? ["cs_fixture"] : [],
         processingSessionIds: paid ? [] : ["cs_fixture"], retrySessionIds: [],
       }),
+      retireRollbackGifts: (entries, result) => f.calls.push(["retire", entries.map(entry => entry.sellerId), result.completedSessionIds]),
       setCompletedSessionIds: ids => f.calls.push(["paid", [...ids]]),
       setHeldCheckout: held => f.calls.push(["processing", held.processingSessionIds, held.sellerIds]),
     });
     await f.proceed();
     assert.deepEqual(f.calls.filter(([key]) => key === "resumeIssue"), [["resumeIssue", "retry"]]);
+    assert.deepEqual(f.calls.filter(([key]) => key === "retire"), paid ? [["retire", ["one"], ["cs_fixture"]]] : []);
     assert.deepEqual(f.calls.filter(([key]) => key === "processing" || key === "paid"),
       paid ? [["paid", ["cs_fixture"]]] : [["processing", ["cs_fixture"], ["one"]]]);
     assert.equal(f.calls.some(([key]) => key === "navigate" || key === "secrets"), false);

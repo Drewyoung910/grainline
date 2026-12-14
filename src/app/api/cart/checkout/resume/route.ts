@@ -121,7 +121,8 @@ export async function GET(req: Request) {
     }[] = [];
     // A finished payment can outlive its cart line. Use its group only
     // when there is no payment left to resume or wait for.
-    const paid = new Map<string, string>();
+    const paid = new Map<string, { groupId: string; sellerId: string }>();
+    const completedSellerIds: string[] = [];
     const completedSessionIds: string[] = [];
     const processingSessions: { sellerId: string; sessionId: string }[] = [];
     let shippingAddress: ResumedShippingAddress | null = null;
@@ -218,7 +219,7 @@ export async function GET(req: Request) {
       }
       if (session.payment_status === "paid") {
         if (!openOnly) {
-          paid.set(session.id, metadata.checkoutGroupId);
+          paid.set(session.id, { groupId: metadata.checkoutGroupId, sellerId });
           rememberSize(metadata.checkoutGroupId, metadata.cartSellerCount);
         }
         continue;
@@ -281,13 +282,14 @@ export async function GET(req: Request) {
 
     // A full reload has no client-side record of which attempt was last.
     // Cart ordering cannot choose a receipt across independent purchases.
-    if (!activeCheckoutGroupId && new Set(paid.values()).size > 1) {
+    if (!activeCheckoutGroupId && new Set([...paid.values()].map(entry => entry.groupId)).size > 1) {
       return privateJson({ code: "SEPARATE_PAID_CHECKOUTS" }, { status: HTTP_STATUS.CONFLICT });
     }
-    for (const [sessionId, groupId] of paid) {
+    for (const [sessionId, { groupId, sellerId }] of paid) {
       activeCheckoutGroupId ??= groupId;
       if (groupId !== activeCheckoutGroupId) continue;
       completedSessionIds.push(sessionId);
+      completedSellerIds.push(sellerId);
     }
     if (!remaining()) return unverifiedCheckout();
     const recentCompletedReservationRows =
@@ -363,6 +365,7 @@ export async function GET(req: Request) {
       if (completedCheckoutGroupId) rememberSize(completedCheckoutGroupId, metadata.cartSellerCount);
       if (session.payment_status === "paid") {
         completedSessionIds.push(session.id);
+        if (metadata.sellerId?.trim()) completedSellerIds.push(metadata.sellerId);
       } else if (
         session.payment_status === "unpaid" &&
         typeof metadata.sellerId === "string" &&
@@ -389,6 +392,9 @@ export async function GET(req: Request) {
     return privateJson({
       clientSecrets,
       completedSessionIds,
+      // Only a checkout still in progress needs to retire individual gift drafts.
+      ...(completedSellerIds.length && (clientSecrets.length || processingSessions.length)
+        ? { completedSellerIds } : {}),
       processingSessions,
       shippingAddress,
       ...(originalShops > knownShops || unresolvedOrder || recentCompletedReservations.length >= RESUME_HISTORY_LIMIT

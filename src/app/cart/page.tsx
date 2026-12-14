@@ -487,19 +487,35 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const [giftBySeller, setGiftBySeller] = React.useState<
     Record<string, CartGiftSelection>
   >({});
-  const [giftStorageLoaded, setGiftStorageLoaded] = React.useState(false);
+  const giftDrafts = React.useRef<Record<string, CartGiftSelection>>({});
   React.useEffect(() => {
-    setGiftBySeller(
-      readCartSessionJson<Record<string, CartGiftSelection>>(
-        CART_GIFTS_KEY,
-        {},
-      ),
-    );
-    setGiftStorageLoaded(true);
+    giftDrafts.current = readCartSessionJson<Record<string, CartGiftSelection>>(CART_GIFTS_KEY, {}) ?? {};
+    setGiftBySeller(giftDrafts.current);
   }, []);
-  React.useEffect(() => {
-    if (giftStorageLoaded && !accountSignal.aborted) writeCartSessionJson(CART_GIFTS_KEY, giftBySeller);
-  }, [giftBySeller, giftStorageLoaded, accountSignal]);
+
+  // A buyer can leave between makers. Persist the change before exposing
+  // the next form, even if React never gets another render in this tab.
+  function saveGiftDrafts(next: Record<string, CartGiftSelection>) {
+    if (accountSignal.aborted || !routeActiveRef.current) return;
+    giftDrafts.current = next;
+    setGiftBySeller(next);
+    if (!Object.keys(next).length || !writeCartSessionJson(CART_GIFTS_KEY, next)) clearCartGiftNotes();
+  }
+
+  function retirePaidGifts(sellerIds: string[]) {
+    const next = { ...giftDrafts.current };
+    if (!sellerIds.some(id => Object.hasOwn(next, id))) return;
+    for (const id of sellerIds) delete next[id];
+    saveGiftDrafts(next);
+  }
+
+  function retireRollbackGifts(held: HeldCheckout | ClientSecretEntry[], rollback: CheckoutRollbackResult) {
+    const paid = new Set(rollback.completedSessionIds);
+    if (!paid.size) return;
+    retirePaidGifts(Array.isArray(held)
+      ? held.filter(entry => paid.has(entry.sessionId)).map(entry => entry.sellerId)
+      : held.sellerIds.filter((_, i) => paid.has(held.sessionIds[i])));
+  }
 
   // Checkout step state
   const [step, setStep] = React.useState<CheckoutStep>("review");
@@ -619,10 +635,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   function replaceWithCompletedCheckout(sessionIds: string[], remainingGifts?: Record<string, CartGiftSelection>) {
     setResumeIssue("receipt");
     clearCartSessionStorage({ includeAddress: true });
-    clearCartGiftNotes();
-    if (remainingGifts && Object.keys(remainingGifts).length) {
-      writeCartSessionJson(CART_GIFTS_KEY, remainingGifts);
-    }
+    saveGiftDrafts(remainingGifts ?? {});
     setHeldCheckout(null);
     router.replace(checkoutReceiptPath(
       sessionIds[sessionIds.length - 1], sessionIds, receiptMayBePartialRef.current,
@@ -635,6 +648,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   ): "processing" | "retry" | "completed" | "cleared" {
     if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
       if (rollback.completedSessionIds.length) {
+        retireRollbackGifts(attemptedSecrets, rollback);
         setCompletedSessionIds(current => new Set([...current, ...rollback.completedSessionIds]));
       }
       setClientSecrets([]);
@@ -765,6 +779,15 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
       receiptMayBePartialRef.current ||= data.receiptMayBePartial === true;
       setResumeIssue(null);
+      // Older servers may omit this hint. Never infer payment from a
+      // seller ID or discard a note for a still-open or processing shop.
+      const paidSellers: unknown = data.completedSellerIds;
+      const pendingShops = [...resumedSecrets, ...resumedProcessingSessions];
+      if (pendingShops.length && Array.isArray(paidSellers) && paidSellers.length > 0 &&
+          paidSellers.length <= resumedCompletedIds.length &&
+          paidSellers.every(id => typeof id === "string" && id.trim() && !pendingShops.some(shop => shop.sellerId === id))) {
+        retirePaidGifts(paidSellers);
+      }
       if (resumedProcessingSessions.length > 0) {
         const heldEntries = [
           ...resumedSecrets.map((entry) => ({
@@ -920,6 +943,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       ];
       if (!rollback.ok) {
         if (rollback.completedSessionIds.length > 0) {
+          retireRollbackGifts(heldCheckout, rollback);
           setCompletedSessionIds(new Set(finishedSessionIds));
         }
         if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
@@ -1250,6 +1274,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         const rollback = await rollbackCheckoutSessions([...heldCheckout.sessionIds], accountSignal);
         if (!routeActiveRef.current) return false;
         if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
+          retireRollbackGifts(heldCheckout, rollback);
           for (const id of rollback.completedSessionIds) markCheckoutSessionCompleted(id);
           setHeldCheckout(remainingCheckoutHold(heldCheckout, rollback));
         }
@@ -1414,6 +1439,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         const rollback = await rollbackCheckoutSessions([...heldCheckout.sessionIds], accountSignal);
         if (!routeActiveRef.current) return;
         if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
+          retireRollbackGifts(heldCheckout, rollback);
           for (const id of rollback.completedSessionIds) markCheckoutSessionCompleted(id);
           setHeldCheckout(remainingCheckoutHold(heldCheckout, rollback));
         }
@@ -1995,10 +2021,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           currency={g.currency}
           disabled={heldCheckout !== null}
           onChange={(note, wrapping) =>
-            setGiftBySeller((prev) => ({
-              ...prev,
+            saveGiftDrafts({
+              ...giftDrafts.current,
               [g.sellerId]: { giftNote: note, giftWrapping: wrapping },
-            }))
+            })
           }
         />
         {heldCheckout && (
@@ -2154,6 +2180,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           // A missing response at one shop cannot undo another shop's
           // confirmed payment or make its processing session payable.
           if (rollback.completedSessionIds.length) {
+            retireRollbackGifts(secrets, rollback);
             setCompletedSessionIds(new Set(rollback.completedSessionIds));
           }
           if (rollback.processingSessionIds.length) {
@@ -2786,6 +2813,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                     );
                   });
                   if (currentPaymentIndex < clientSecrets.length - 1) {
+                    retirePaidGifts([clientSecrets[currentPaymentIndex].sellerId]);
                     setCurrentPaymentIndex((prev) => prev + 1);
                   } else {
                     // All payments complete — clean up and redirect

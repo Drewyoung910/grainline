@@ -18,6 +18,8 @@ function withCheckoutRefs(scope) {
   scope.step ??= "review";
   scope.heldCheckout ??= null;
   scope.completedSessionIds ??= new Set();
+  scope.retireRollbackGifts ??= () => {};
+  scope.retirePaidGifts ??= () => {};
   scope.setResumeIssue ??= () => {};
   scope.accountSignal ??= new AbortController().signal;
   scope.receiptMayBePartialRef ??= { current: false };
@@ -585,6 +587,7 @@ test("mixed cart resume preserves open, processing, and paid sessions without ex
       },
     ],
     completedSessionIds: ["cs_paid"],
+    completedSellerIds: ["seller-paid"],
     processingSessions: [
       { sellerId: "seller-processing", sessionId: "cs_processing" },
     ],
@@ -2218,6 +2221,22 @@ test("a resumed form with a missing maker cannot be presented as the entire chec
   }
 });
 
+test("draft cleanup includes verified history only for an active group, never a banner or unrelated cart", async () => {
+  const checkoutGroupId = "6f1d6a5e-6d7b-4c58-9d55-2f1e7f6f0a11";
+  for (const cartId of ["cart", "other"]) {
+    const subject = resumeRoute({
+      sessionConfigs: checkoutSellers(1),
+      completedRows: [{ stripeSessionId: "cs_prior", checkoutGroupId }],
+      pastSession: { id: "cs_prior", mode: "payment", ui_mode: "embedded", livemode: false,
+        status: "complete", payment_status: "paid",
+        metadata: { buyerId: "buyer", cartId, checkoutGroupId, sellerId: "prior" } },
+    });
+    assert.equal((await (await subject.get("?open=1")).json()).completedSellerIds, undefined);
+    const body = await (await subject.get()).json();
+    assert.deepEqual(body.completedSellerIds, cartId === "cart" ? ["prior"] : undefined);
+  }
+});
+
 test("verified paid shops count toward the resumed group while unrelated paid attempts do not", async () => {
   for (const otherGroup of [true, false]) {
     const sessionConfigs = checkoutSellers(2);
@@ -2228,6 +2247,7 @@ test("verified paid shops count toward the resumed group while unrelated paid at
     const body = await (await subject.get()).json();
     assert.equal(body.receiptMayBePartial, otherGroup ? true : undefined);
     assert.deepEqual(body.completedSessionIds, otherGroup ? [] : ["cs_1"]);
+    assert.deepEqual(body.completedSellerIds, otherGroup ? undefined : ["seller1"]);
   }
 });
 
