@@ -155,13 +155,26 @@ export async function reconcilePostagePair(
   return "unavailable";
 }
 
-// Isolated read-only review. Require a trusted inventory for the whole order.
-// Fetch the original once and bound concurrent requests to one package.
-export async function readPostageCorrections(
-  input: Parameters<typeof comparePostageCorrections>[0], transfers: Readers["transfers"],
-) {
+// The order readers allow up to 50 lines of 99 units. Cart writes currently
+// cap the combined quantity at 200. Keep network work bounded independently.
+const maxReceipts = 4950;
+const maxLabelsForIndividualReads = 100;
+type Comparison = Parameters<typeof comparePostageCorrections>;
+type CorrectionSource = Readers["transfers"] | {
+  // Test harness only. Supply independently retrieved records for the whole
+  // order, never client input, individual staff pages or a partial export.
+  records: {
+    original: Comparison[1];
+    deductions: Comparison[2];
+    repayments: Comparison[3];
+    reversals: Comparison[4];
+    fixes: Comparison[5];
+  };
+};
+
+export async function readPostageCorrections(input: Comparison[0], source: CorrectionSource) {
   const conflict = { state: "conflict" } as const;
-  if (!input.labels.length || input.labels.length > 100 || !input.corrections.length
+  if (!input.labels.length || input.labels.length > maxReceipts || !input.corrections.length
     || input.corrections.length > input.labels.length) return conflict;
   const { transferId, destination, orderId, chargeId, live } = input;
   const labels = input.labels.map(label => ({...label}));
@@ -188,6 +201,25 @@ export async function readPostageCorrections(
   }
   if (ids.size !== 1 + 2 * (labels.length + corrections.length)) return conflict;
 
+  // A provider client always uses the retrieval path, even if an SDK
+  // version happens to expose a property called records.
+  if (!("retrieve" in source)) {
+    if (!Object.hasOwn(source, "records")) return conflict;
+    try {
+      const { original, deductions, repayments, reversals, fixes } = source.records;
+      if (!Array.isArray(deductions) || deductions.length !== labels.length
+        || !Array.isArray(repayments) || repayments.length !== labels.length
+        || !Array.isArray(reversals) || reversals.length !== corrections.length
+        || !Array.isArray(fixes) || fixes.length !== corrections.length) return conflict;
+      return comparePostageCorrections(expected, original, deductions, repayments, reversals, fixes);
+    } catch {
+      return conflict;
+    }
+  }
+  // Larger reviews require complete records. Do not start hundreds of
+  // requests, split verification by page or treat missing data as a mismatch.
+  if (labels.length > maxLabelsForIndividualReads) return { state: "unavailable" } as const;
+  const transfers = source;
   // Share a ten-second budget across reads. Never accept a partial snapshot.
   const deadline = performance.now() + 10_000;
   const options = () => {
@@ -228,13 +260,13 @@ type CorrectionRow = Pick<RepaymentBox["label"], "reversalId" | "repaymentId" | 
 // Test harness only. The recorder receives an immutable-by-value snapshot
 // of the verified inputs, never the caller's mutable request or provider bodies.
 export async function recordPostageCorrections(
-  input: CorrectionInput, transfers: Readers["transfers"],
+  input: CorrectionInput, source: CorrectionSource,
   record: (order: string, transfer: string, charge: string, rows: Record<string, CorrectionRow>) => Promise<unknown>,
 ) {
-  if (input.labels.length > 100 || input.corrections.length > 100) return "conflict";
+  if (input.labels.length > maxReceipts || input.corrections.length > maxReceipts) return "conflict";
   const snapshot = { ...input, labels: input.labels.map(label => ({...label})),
     corrections: input.corrections.map(link => ({...link})) };
-  const comparison = await readPostageCorrections(snapshot, transfers);
+  const comparison = await readPostageCorrections(snapshot, source);
   if (comparison.state !== "compared") return comparison.state;
   const links = new Map(snapshot.corrections.map(link => [link.packageId,link]));
   const rows = Object.fromEntries(snapshot.labels.map(({packageId, reversalId, repaymentId, cents}) => {

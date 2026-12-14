@@ -9,7 +9,10 @@ type Deduction = Pick<Stripe.TransferReversal, "id" | "object" | "transfer" | "c
 type Evidence = Parameters<typeof comparePostageEvidence>[0];
 
 function ref(value: string | { id: string } | null) {
-  return typeof value === "string" ? value : value?.id;
+  // RegExp.test coerces arrays to strings while Set compares them by
+  // identity. Require the same primitive for validation and deduplication.
+  const id = typeof value === "string" ? value : value?.id;
+  return typeof id === "string" ? id : undefined;
 }
 
 function validTransfer(t: Transfer, mode: boolean) {

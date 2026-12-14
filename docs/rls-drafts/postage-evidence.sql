@@ -206,19 +206,23 @@ DECLARE
   receipt public."PostageEvidence"%ROWTYPE;
   item jsonb;
   observed integer := 0;
+  supplied integer;
   changed boolean := false;
   found_correction boolean := false;
   replacement bytea;
   reversal bytea;
 BEGIN
   IF jsonb_typeof(snapshot) IS DISTINCT FROM 'object' THEN RETURN 'conflict'; END IF;
+  -- The decision covers the entire order, independent of staff page size.
+  SELECT count(*) INTO supplied FROM jsonb_object_keys(snapshot);
+  IF supplied NOT BETWEEN 1 AND 4950 THEN RETURN 'conflict'; END IF;
   PERFORM FROM public."Order" WHERE id=target AND "reviewNeeded"
     AND "stripeTransferId"=original_transfer AND "stripeChargeId"=original_charge FOR UPDATE;
   IF NOT FOUND THEN RETURN 'conflict'; END IF;
   FOR receipt IN SELECT * FROM public."PostageEvidence" WHERE "orderId"=target ORDER BY parcel FOR UPDATE LOOP
     observed := observed+1;
     item := snapshot->(receipt.parcel::text);
-    IF observed>100 OR jsonb_typeof(item) IS DISTINCT FROM 'object' OR receipt."matchedAt" IS NULL
+    IF observed>supplied OR jsonb_typeof(item) IS DISTINCT FROM 'object' OR receipt."matchedAt" IS NULL
       OR receipt.transfer IS DISTINCT FROM sha256(convert_to(original_transfer,'UTF8'))
       OR receipt.charge IS DISTINCT FROM sha256(convert_to(original_charge,'UTF8'))
       OR receipt.deduction IS DISTINCT FROM sha256(convert_to(item->>'reversalId','UTF8'))
@@ -245,7 +249,7 @@ BEGIN
       OR receipt."correctedCents"<>receipt."reversedCents" THEN RAISE EXCEPTION USING ERRCODE='P7101';
     END IF;
   END LOOP;
-  IF NOT found_correction OR observed<>(SELECT count(*) FROM jsonb_object_keys(snapshot)) THEN
+  IF NOT found_correction OR observed<>supplied THEN
     RAISE EXCEPTION USING ERRCODE='P7101';
   END IF;
   RETURN CASE WHEN changed THEN 'recorded' ELSE 'replay' END;
@@ -407,8 +411,8 @@ BEGIN
   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
   PERFORM FROM public."Order" WHERE id=target AND "reviewNeeded" FOR UPDATE;
   IF NOT FOUND THEN RETURN NULL; END IF;
-  -- Keep count and page selection under the existing order lock. One
-  -- cart has at most 50 lines of 99 units, each with at most one void.
+  -- Keep count and page selection under the existing order lock.
+  -- Order readers allow up to 4,950 packages. The cart write cap is 200.
   SELECT count(*) INTO total FROM public."PostageEvidence" WHERE "orderId"=target;
   IF total=0 THEN RETURN NULL; END IF;
   IF total>4950 OR requested_page IS NULL OR requested_page NOT BETWEEN 1 AND 50 THEN

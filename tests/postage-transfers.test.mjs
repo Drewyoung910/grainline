@@ -1,3 +1,4 @@
+import { correctionInventory } from "./helpers/postage-corrections.mjs";
 import { recordPostageCorrections, readPostageCorrections, readPostagePair, reconcilePostagePair, recheckPostageRepayment } from "../src/lib/postageProvider.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -379,4 +380,82 @@ test("a lost correction response retries only on request with the same verified 
   transfers.retrieve = async()=>{throw new Error("private");};
   assert.equal(await recordPostageCorrections(input,transfers,save),"unavailable");
   assert.equal(writes.length,2);
+});
+
+test("complete records support large corrections without multiplying provider requests", async () => {
+  for (const size of [101,200,4950]) {
+    const {input,records} = correctionInventory(size, size === 200 ? Array.from({length:size},(_,i)=>i+1) : [1,size]);
+    records.deductions.reverse();
+    records.fixes.reverse();
+    let writes = 0, reads = 0;
+    const transfers = {retrieve:async()=>{reads++;},retrieveReversal:async()=>{reads++;}};
+    const save = async (order,transfer,charge,rows) => {
+      writes++;
+      assert.deepEqual([order,transfer,charge],[input.orderId,input.transferId,input.chargeId]);
+      assert.equal(Object.keys(rows).length,size);
+      assert.equal(rows[input.labels.at(-1).packageId].correctionId,"tr_corrected"+size);
+      assert.equal(Object.values(rows).filter(r=>r.correctionId).length,input.corrections.length);
+      return "recorded";
+    };
+    assert.equal(await recordPostageCorrections(input,{records},save),"recorded");
+    assert.equal(writes,1);
+    assert.equal(await recordPostageCorrections(input,transfers,save),"unavailable");
+    assert.equal(reads,0);
+    assert.equal(writes,1);
+  }
+});
+
+test("late or cross-package mismatches cannot write a partial correction set", async () => {
+  let calls=0;
+  const save = async () => { calls++; return "recorded"; };
+  for (const change of [
+    f=>f.records.deductions.pop(),
+    f=>f.records.repayments.at(-1).amount_reversed++,
+    f=>f.records.fixes.at(-1).balance_transaction=f.records.deductions[0].balance_transaction,
+    f=>f.records.fixes.at(-1).balance_transaction={id:[f.records.original.balance_transaction]},
+    f=>f.records.fixes.at(-1).metadata.packageId=f.input.labels[0].packageId,
+    f=>f.records.fixes.at(-1).livemode=true,
+    f=>f.records.reversals.push(f.records.reversals[0]),
+    f=>f.records.repayments[101].id=f.records.repayments[0].id,
+    f=>f.input.labels[102].packageId=f.input.labels[1].packageId,
+    f=>f.input.corrections[1].correctionId=f.input.corrections[0].correctionId,
+    f=>f.records.original.source_transaction="ch_other",
+    f=>f.records.repayments[100].destination="acct_other",
+    f=>f.records.reversals[1].transfer=f.records.repayments[0].id,
+  ]) {
+    const f=correctionInventory(200);
+    change(f);
+    assert.equal(await recordPostageCorrections(f.input,{records:f.records},save),"conflict",String(change));
+  }
+  const oversized=correctionInventory(4951);
+  assert.equal(await recordPostageCorrections(oversized.input,{records:oversized.records},save),"conflict");
+  assert.equal(calls,0);
+});
+
+test("balance references must be strings even inside expanded records",async()=>{
+  const {input,records}=correctionInventory(2);
+  const refs=[records.original,...records.deductions,...records.repayments,...records.reversals,...records.fixes];
+  const transfers={
+    retrieve:async id=>refs.find(t=>t.id===id),
+    retrieveReversal:async (_,id)=>refs.find(t=>t.id===id),
+  };
+  for (const record of refs) {
+    const originalId=record.balance_transaction;
+    record.balance_transaction={id:[refs[0].balance_transaction]};
+    for (const source of [transfers,{records}]) {
+      assert.deepEqual(await readPostageCorrections(input,source),{state:"conflict"});
+    }
+    record.balance_transaction={id:originalId};
+    assert.equal((await readPostageCorrections(input,{records})).state,"compared");
+    record.balance_transaction=originalId;
+  }
+});
+
+test("an unexpected records property cannot replace an independent provider read",async()=>{
+  const {input,records}=correctionInventory(2);
+  const source={records};
+  let reads=0;
+  source.retrieve=async()=>{reads++; throw new Error("unavailable");};
+  assert.deepEqual(await readPostageCorrections(input,source),{state:"unavailable"});
+  assert.equal(reads,1);
 });

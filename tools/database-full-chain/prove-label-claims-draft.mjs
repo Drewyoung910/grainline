@@ -24,6 +24,7 @@ import pg from "pg";
 import { packageSwitches } from "../../src/lib/packageStage.mjs";
 import { verifyRefundReadiness } from "../../scripts/refund-runtime-readiness.mjs";
 import { verifyPackageReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
+import { correctionInventory } from "../../tests/helpers/postage-corrections.mjs";
 import { provePaidCartRemainder } from "./prove-paid-cart-remainder.mjs";
 import { CART_MIGRATION, REFUND_MIGRATION as refundMigration, inspectPackageRelease, CASE_MIGRATION, PACKAGE_MIGRATION, PACKAGE_SHA } from "../../scripts/order-package-release.mjs";
 import { deployReviewedTarget } from "../../scripts/order-package-deploy.mjs";
@@ -105,6 +106,53 @@ const receiptDigest = id => createHash("sha256").update(id).digest("hex");
 async function saveCorrections(client, order, transfer, charge, rows) {
   return (await client.query("SELECT public.grainline_postage_record_corrections($1,$2,$3,$4) AS result",
     [order,transfer,charge,rows])).rows[0].result;
+}
+
+async function proveLargeCorrectionInventory() {
+  const { recordPostageCorrections } = await import("../../src/lib/postageProvider.ts");
+  for (const size of [101,200,4950]) {
+    const all = size === 200;
+    const {input, records} = correctionInventory(size, all ? Array.from({length:size},(_,i)=>i+1) : [1,size]);
+    const {orderId,transferId,chargeId} = input;
+    await owner.query("BEGIN");
+    try {
+      // At the cart limit reverse every repayment. At other sizes test a
+      // sparse correction across the first and last archived receipt.
+      await owner.query(`UPDATE public."Order" SET "reviewNeeded"=true,"stripeTransferId"=$2
+        WHERE id=$1 AND "stripeChargeId"=$3`, [orderId,transferId,chargeId]);
+      await owner.query(`INSERT INTO public."PostageEvidence"
+        (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer,charge,refund,credit,repayment,
+         "matchedAt","challengedAt",challenge,"reversedCents")
+        SELECT ('00000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,$1,now(),100,'usd',
+          sha256(('inventoryPurchase'||i)::bytea),sha256(('trr_deduct'||i)::bytea),sha256(convert_to($2,'UTF8')),
+          sha256(convert_to($3,'UTF8')),sha256(('inventoryRefund'||i)::bytea),sha256(('inventoryCredit'||i)::bytea),
+          sha256(('tr_repay'||i)::bytea),now(),CASE WHEN $5::boolean OR i IN (1,$4) THEN now() END,
+          CASE WHEN $5::boolean OR i IN (1,$4) THEN 'repayment_changed' END,CASE WHEN $5::boolean OR i IN (1,$4) THEN 25 ELSE 0 END
+        FROM generate_series(1,$4::integer) i`,[orderId,transferId,chargeId,size,all]);
+      const save = rows => saveCorrections(owner,orderId,transferId,chargeId,rows);
+      const readBack = async () => (await owner.query(`SELECT count(*)::int AS changed FROM public."PostageEvidence"
+        WHERE "orderId"=$1 AND correction IS NOT NULL`,[orderId])).rows[0].changed;
+      const write = () => recordPostageCorrections(input,{records},saveCorrections.bind(null,owner));
+      const rows = Object.fromEntries(input.labels.map(({packageId,cents,reversalId,repaymentId}) =>
+        [packageId,{cents,reversalId,repaymentId,reversedCents:0}]));
+      for (const {packageId,...correction} of input.corrections) Object.assign(rows[packageId],correction);
+      const last = input.labels.at(-1).packageId;
+      const incomplete = {...rows};
+      delete incomplete[last];
+      assert.equal(await save(incomplete),"conflict");
+      assert.equal(await save({...rows,[last]:{...rows[last],reversedCents:24}}),"conflict");
+      assert.equal(await save({...rows,[last]:{...rows[last],correctionId:input.corrections[0].correctionId}}),"conflict");
+      assert.equal(await save({...rows,extra:{}}),"conflict");
+      assert.equal(await readBack(),0);
+      assert.equal(await write(),"recorded");
+      assert.equal(await write(),"replay");
+      assert.equal(await readBack(),input.corrections.length);
+      assert.equal((await owner.query('SELECT "reviewNeeded" FROM public."Order" WHERE id=$1',[orderId])).rows[0].reviewNeeded,true);
+    } finally {
+      await owner.query("ROLLBACK");
+    }
+  }
+  console.log("PG17 complete 101, 200 and 4950 receipt comparisons, late conflicts, holds and replay passed");
 }
 
 async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
@@ -459,7 +507,7 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
     assert.equal((await panel()).closeVersion,null);
     assert.equal((await secondPage()).closeVersion,allReady.version);
     assert.deepEqual(await close(ready.version),{state:"stale"});
-    // At maximum cart size an outstanding receipt can be on any page.
+    // At the defensive order-reader limit an outstanding receipt can be on any page.
     await addArchived(101,4949);
     const finalPage = () => readPostagePanel(staffClient,"checker","retiredparcel",50);
     const max = await finalPage();
@@ -1444,6 +1492,7 @@ async function packages(a, b, afterPause, installRefunds) {
       assert.equal(comparePostageEvidence(snapshot).state, "matched");
       assert.deepEqual(await postageReview(), { reason: "postage", dismissible: false });
       await provePostageRecords(a.db, staffDb, staffUrl, orderId, snapshot);
+      await proveLargeCorrectionInventory();
       // A $2.50 correction covers the first box's reversal only. It must
       // never replace the original receipt or clear the separate credit issue.
       const correction = { packageId:labels[0].packageId, reversedCents:250,
