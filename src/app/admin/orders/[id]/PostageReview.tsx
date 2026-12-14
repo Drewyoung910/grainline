@@ -78,6 +78,16 @@ export default function PostageReview({ orderId, panel }: { orderId: string; pan
               <span className="tabular-nums">{row.cents === null ? "Cost unavailable" : formatCurrencyCents(row.cents)}</span>
             </div>
             <p className="mt-1">{status[row.state]}</p>
+            {row.issues && (
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                {row.issues.reversedCents > 0 && (
+                  <li>Maker repayment reversed by {formatCurrencyCents(row.issues.reversedCents)}.
+                    Check the original transfer and any corrections before sending money.</li>
+                )}
+                {row.issues.creditChanged && <li>Carrier credit changed. Check the current billing statement.</li>}
+                {row.issues.pairChanged && <li>Conflicting receipt references. Verify which records belong to this package.</li>}
+              </ul>
+            )}
             {row.state === "matched" && row.version && (
               <Confirmation key={row.version} orderId={orderId} parcel={row.parcel} version={row.version} />
             )}

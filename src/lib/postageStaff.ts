@@ -8,12 +8,18 @@ const entry = z.strictObject({
   parcel, ordinal:z.number().int().positive().nullable(),
   cents:z.number().int().min(0).max(500000).nullable(), currency:z.literal("usd"),
   state:z.enum(["pending","matched","acknowledged","challenged"]),
+  issues:z.strictObject({
+    creditChanged:z.boolean(), pairChanged:z.boolean(), reversedCents:z.number().int().nonnegative(),
+  }).optional(),
   version:version.nullable(),
 });
 const panel = z.strictObject({ entries:z.array(entry).min(1).max(100), closeVersion:version.nullable() })
   .refine(({entries,closeVersion}) =>
     new Set(entries.map(row => row.parcel)).size === entries.length
     && entries.every(row => (row.state === "matched") === !!row.version
+      && (row.state === "challenged" ? !!row.issues
+        && (row.issues.creditChanged || row.issues.pairChanged || row.issues.reversedCents > 0)
+        && row.issues.reversedCents <= (row.cents ?? 0) : row.issues === undefined)
       && (row.state === "pending" || !!row.cents)
       && (!closeVersion || row.state === "acknowledged")));
 export type PostagePanel = z.infer<typeof panel>;

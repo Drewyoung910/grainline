@@ -125,9 +125,9 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
       [item.order,item.packageId,item.transactionId,item.reversalId,item.transferId,item.chargeId,item.cents,item.currency,
         item.credit,item.repayment,item.refund])).rows[0].result;
   };
-  const challenge = async (reason, reference, client = owner) =>
-    (await client.query("SELECT public.grainline_postage_challenge($1,$2,$3,$4) AS result",
-      [order, labels[0].packageId, reason, reference])).rows[0].result;
+  const challenge = async (reason, reference, client = owner, amount = null) =>
+    (await client.query("SELECT public.grainline_postage_challenge($1,$2,$3,$4,$5) AS result",
+      [order, labels[0].packageId, reason, reference, amount])).rows[0].result;
   for (const client of [app,staff]) {
     await assert.rejects(challenge("credit_changed", credits[0].id, client), {code:"42501"});
     const rights = await client.query(`SELECT privilege FROM unnest(ARRAY[
@@ -192,7 +192,12 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   assert.equal((await audits()).length,2);
   assert.deepEqual((await staff.query("SELECT public.grainline_postage_close('checker',$1) AS state",
     [order])).rows[0].state,{state:"held"});
-  assert.equal(await challenge("repayment_changed",repayments[0].id), "challenged");
+  for (const invalid of [null,0,-1,6101]) {
+    assert.equal(await challenge("repayment_changed",repayments[0].id,owner,invalid),"conflict");
+  }
+  assert.equal(await challenge("credit_changed",credits[0].id,owner,1),"conflict");
+  assert.equal(await challenge("repayment_changed",repayments[0].id,owner,250),"challenged");
+  assert.equal(await record(0,{refund:"changed"}),"challenged");
   assert.equal(await challenge("credit_changed",credits[0].id), "challenged");
   assert.equal(await record(0), "challenged");
   assert.equal(await record(1,{refund:"revised"}), "challenged");
@@ -202,9 +207,10 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   assert.deepEqual(await review(0), {state:"challenged"});
   assert.deepEqual(await review(1,second.version), {state:"challenged"});
   assert.equal((await audits()).length,2);
-  assert.deepEqual((await owner.query(`SELECT challenge FROM public."PostageEvidence"
-    WHERE "orderId"=$1 ORDER BY challenge`, [order])).rows,
-    [{challenge:"different_pair"},{challenge:"repayment_changed"}]);
+  assert.deepEqual((await owner.query(`SELECT challenge,"reversedCents","pairChanged","creditChanged" FROM public."PostageEvidence"
+    WHERE "orderId"=$1 ORDER BY "reversedCents"`, [order])).rows,
+    [{challenge:"different_pair",reversedCents:0,pairChanged:true,creditChanged:false},
+      {challenge:"repayment_changed",reversedCents:250,pairChanged:true,creditChanged:true}]);
   console.log("PG17 postage receipts bound to separate boxes, stale and duplicate acknowledgments and audit rollback passed");
 }
 
@@ -479,17 +485,27 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
       metadata:{orderId,reason:"label_cost_deduction"} }),
   };
   const challenge = async (...params) => (await owner.query(
-    "SELECT public.grainline_postage_challenge($1,$2,$3,$4) AS result",params)).rows[0].result;
+    "SELECT public.grainline_postage_challenge($1,$2,$3,$4,$5) AS result",params)).rows[0].result;
   assert.equal(await recheckPostageRepayment({...box,label:{...box.label,packageId:randomUUID()}},
     transfers,challenge),"conflict");
   assert.equal(await panel(),null);
   assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
   const reopened = await panel();
-  assert.deepEqual(reopened,{entries:[{parcel,ordinal:null,cents:725,currency:"usd",state:"challenged",version:null}],
+  assert.deepEqual(reopened,{entries:[{parcel,ordinal:null,cents:725,currency:"usd",state:"challenged",version:null,
+    issues:{creditChanged:false,pairChanged:false,reversedCents:1}}],
     closeVersion:null});
   assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
   assert.deepEqual(await close(ready.version),{state:"held"});
   assert.deepEqual(await panel(),reopened);
+  const firstSeen = async () => (await owner.query(`SELECT "challengedAt"::text AS stamp
+    FROM public."PostageEvidence" WHERE parcel=$1`,[parcel])).rows[0].stamp;
+  const stamp = await firstSeen();
+  assert.equal(await challenge(orderId,parcel,"repayment_changed","tr_repaidPast",725),"challenged");
+  assert.equal(await challenge(orderId,parcel,"credit_changed","billPast",null),"challenged");
+  assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
+  assert.deepEqual((await panel()).entries[0].issues,{creditChanged:true,pairChanged:false,reversedCents:725});
+  assert.equal(await firstSeen(),stamp);
+  assert.deepEqual(await close(),{state:"held"});
   assert.deepEqual(await lookup(),[]);
   assert.deepEqual((await owner.query(`SELECT o."reviewNeeded",o."buyerDataPurgedAt" IS NOT NULL AS purged,
     (SELECT count(*)::int FROM public."OrderPackage" WHERE "orderId"=o.id) AS boxes,

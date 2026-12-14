@@ -33,7 +33,12 @@ CREATE TABLE public."PostageEvidence" (
   "challengedAt" timestamptz,
   challenge text CHECK (challenge IN ('different_pair','credit_changed','repayment_changed')),
   CHECK (("challengedAt" IS NULL) = (challenge IS NULL)),
-  CHECK (challenge IS NULL OR "matchedAt" IS NOT NULL),
+  "creditChanged" boolean NOT NULL DEFAULT false,
+  "pairChanged" boolean NOT NULL DEFAULT false,
+  "reversedCents" integer NOT NULL DEFAULT 0,
+  CHECK ("reversedCents" BETWEEN 0 AND coalesce(cents,0)),
+  CHECK (("challengedAt" IS NOT NULL) = ("creditChanged" OR "pairChanged" OR "reversedCents">0)),
+  CHECK ("challengedAt" IS NULL OR "matchedAt" IS NOT NULL),
   CHECK (num_nonnulls(refund,credit,repayment,"matchedAt") IN (0,4)),
   CHECK ("matchedAt" IS NULL OR (deduction IS NOT NULL AND transfer IS NOT NULL AND charge IS NOT NULL
     AND currency='usd' AND cents IS NOT NULL AND cents>0)),
@@ -80,7 +85,7 @@ LANGUAGE sql STABLE STRICT SET search_path=pg_catalog AS $resolve$
       AND e.deduction=sha256(convert_to(reversal_id,'UTF8'))
       AND e.transfer=sha256(convert_to(o."stripeTransferId",'UTF8'))
       AND e.charge=sha256(convert_to(o."stripeChargeId",'UTF8'))
-      AND e.challenge IS NULL AND e.cents>0 AND e.currency='usd';
+      AND e."challengedAt" IS NULL AND e.cents>0 AND e.currency='usd';
 $resolve$;
 REVOKE ALL ON FUNCTION public.grainline_postage_resolve(text,text)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
@@ -108,13 +113,15 @@ BEGIN
     OR receipt.deduction IS DISTINCT FROM sha256(convert_to(reversal_id,'UTF8'))
     OR receipt.charge IS DISTINCT FROM sha256(convert_to(original_charge,'UTF8'))
     OR receipt.transfer IS DISTINCT FROM sha256(convert_to(original_transfer,'UTF8')) THEN RETURN 'conflict'; END IF;
-  IF receipt.challenge IS NOT NULL THEN RETURN 'challenged'; END IF;
-  IF NOT EXISTS (SELECT FROM public.grainline_postage_resolve(purchase_id,reversal_id) x
-    WHERE x."packageId"=box AND x."orderId"=target) THEN RETURN 'conflict'; END IF;
+  IF NOT EXISTS (SELECT FROM public."Order" o WHERE o.id=target
+    AND o."stripeTransferId"=original_transfer AND o."stripeChargeId"=original_charge) THEN RETURN 'conflict'; END IF;
   IF receipt."matchedAt" IS NOT NULL THEN
-    IF receipt.refund=f AND receipt.credit=c AND receipt.repayment=r THEN RETURN 'replay'; END IF;
-    UPDATE public."PostageEvidence" SET "challengedAt"=clock_timestamp(),challenge='different_pair'
-      WHERE parcel=box;
+    IF receipt.refund=f AND receipt.credit=c AND receipt.repayment=r THEN
+      RETURN CASE WHEN receipt."challengedAt" IS NULL THEN 'replay' ELSE 'challenged' END;
+    END IF;
+    UPDATE public."PostageEvidence" SET "challengedAt"=coalesce("challengedAt",clock_timestamp()),
+      challenge=coalesce(challenge,'different_pair'),"pairChanged"=true
+      WHERE parcel=box AND NOT "pairChanged";
     UPDATE public."Order" SET "reviewNeeded"=true WHERE id=target AND NOT "reviewNeeded";
     RETURN 'challenged';
   END IF;
@@ -129,8 +136,8 @@ REVOKE ALL ON FUNCTION public.grainline_postage_record_pair(text,uuid,text,text,
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
 -- A verified adverse change to an existing receipt is sticky, even after
--- acknowledgment. Keep the first reason, both unique IDs and the old audit.
-CREATE FUNCTION public.grainline_postage_challenge(target text, box uuid, reason text, reference_id text)
+-- acknowledgment. Keep the first timestamp, every discrepancy and the old audit.
+CREATE FUNCTION public.grainline_postage_challenge(target text, box uuid, reason text, reference_id text, reversed_cents integer DEFAULT NULL)
 RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $challenge$
 DECLARE
   receipt public."PostageEvidence"%ROWTYPE;
@@ -142,14 +149,21 @@ BEGIN
   IF NOT FOUND OR receipt."matchedAt" IS NULL OR sha256(convert_to(reference_id,'UTF8')) IS DISTINCT FROM
     (CASE WHEN reason='credit_changed' THEN receipt.credit ELSE receipt.repayment END)
     THEN RETURN 'conflict'; END IF;
-  IF receipt.challenge IS NULL THEN
-    UPDATE public."PostageEvidence" SET "challengedAt"=clock_timestamp(),challenge=reason WHERE parcel=box;
-    UPDATE public."Order" SET "reviewNeeded"=true WHERE id=target AND NOT "reviewNeeded";
+  IF reason='repayment_changed' THEN
+    IF reversed_cents IS NULL OR reversed_cents NOT BETWEEN 1 AND receipt.cents THEN RETURN 'conflict'; END IF;
+    -- Provider snapshots are cumulative. Replaying an older snapshot cannot shrink the discrepancy.
+    UPDATE public."PostageEvidence" SET "challengedAt"=coalesce("challengedAt",clock_timestamp()),
+      challenge=coalesce(challenge,reason),"reversedCents"=reversed_cents WHERE parcel=box AND "reversedCents"<reversed_cents;
+  ELSE
+    IF reversed_cents IS NOT NULL THEN RETURN 'conflict'; END IF;
+    UPDATE public."PostageEvidence" SET "challengedAt"=coalesce("challengedAt",clock_timestamp()),
+      challenge=coalesce(challenge,reason),"creditChanged"=true WHERE parcel=box AND NOT "creditChanged";
   END IF;
+  UPDATE public."Order" SET "reviewNeeded"=true WHERE id=target AND NOT "reviewNeeded";
   RETURN 'challenged';
 END
 $challenge$;
-REVOKE ALL ON FUNCTION public.grainline_postage_challenge(text,uuid,text,text)
+REVOKE ALL ON FUNCTION public.grainline_postage_challenge(text,uuid,text,text,integer)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
 -- This acknowledges a single evidence pair. It cannot dismiss the order,
@@ -170,7 +184,7 @@ BEGIN
   SELECT * INTO receipt FROM public."PostageEvidence" WHERE "orderId"=target AND parcel=box FOR UPDATE;
   IF NOT FOUND THEN RETURN '{"state":"unavailable"}'; END IF;
   IF receipt."matchedAt" IS NULL THEN RETURN '{"state":"pending"}'; END IF;
-  IF receipt.challenge IS NOT NULL THEN RETURN '{"state":"challenged"}'; END IF;
+  IF receipt."challengedAt" IS NOT NULL THEN RETURN '{"state":"challenged"}'; END IF;
   IF receipt."acknowledgedAt" IS NOT NULL THEN RETURN '{"state":"acknowledged"}'; END IF;
   token := encode(sha256(convert_to(jsonb_build_array(actor,target,box,stamp,receipt.cents,
     receipt.purchase,receipt.deduction,receipt.transfer,receipt.charge,receipt.refund,receipt.credit,receipt.repayment)::text,'UTF8')),'hex');
@@ -273,7 +287,7 @@ BEGIN
   SELECT count(*),encode(sha256(convert_to(jsonb_build_array(actor,target,stamp,
     jsonb_agg(jsonb_build_array(parcel,refund,credit,repayment) ORDER BY parcel))::text,'UTF8')),'hex')
     INTO boxes,token FROM public."PostageEvidence" WHERE "orderId"=target
-    HAVING bool_and("acknowledgedAt" IS NOT NULL AND challenge IS NULL);
+    HAVING bool_and("acknowledgedAt" IS NOT NULL AND "challengedAt" IS NULL);
   IF NOT FOUND THEN RETURN '{"state":"held"}'; END IF;
   IF seen IS NULL THEN RETURN jsonb_build_object('state','ready','version',token,'boxes',boxes); END IF;
   IF seen<>token THEN RETURN '{"state":"stale"}'; END IF;
@@ -302,7 +316,7 @@ BEGIN
   PERFORM FROM public."Order" WHERE id=target AND "reviewNeeded" FOR UPDATE;
   IF NOT FOUND THEN RETURN NULL; END IF;
   FOR item IN
-    SELECT e.parcel,p.ordinal,e.cents,e.currency
+    SELECT e.parcel,p.ordinal,e.cents,e.currency,e."creditChanged",e."pairChanged",e."reversedCents"
       FROM public."PostageEvidence" e LEFT JOIN (
         SELECT id,row_number() OVER (ORDER BY "itemId",unit) AS ordinal
           FROM public."OrderPackage" WHERE "orderId"=target
@@ -311,8 +325,11 @@ BEGIN
   LOOP
     IF jsonb_array_length(entries)>=100 THEN RETURN '{"state":"overflow"}'; END IF;
     preview := public.grainline_postage_review(actor,target,item.parcel);
-    entries := entries || jsonb_build_object('parcel',item.parcel,'ordinal',item.ordinal,
-      'cents',item.cents,'currency',item.currency,'state',preview->>'state','version',preview->>'version');
+    entries := entries || (jsonb_build_object('parcel',item.parcel,'ordinal',item.ordinal,
+      'cents',item.cents,'currency',item.currency,'state',preview->>'state','version',preview->>'version')
+      || CASE WHEN preview->>'state'='challenged' THEN jsonb_build_object('issues', jsonb_build_object(
+        'creditChanged',item."creditChanged",'pairChanged',item."pairChanged",'reversedCents',item."reversedCents"))
+        ELSE '{}'::jsonb END);
   END LOOP;
   IF entries='[]'::jsonb THEN RETURN NULL; END IF;
   closing := public.grainline_postage_close(actor,target);

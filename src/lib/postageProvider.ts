@@ -52,7 +52,7 @@ function fetchTransfers(transfers: Readers["transfers"], transfer: string, rever
 // Only the receipt writer can bind the reference to a previously recorded pair.
 export async function recheckPostageRepayment(
   box: RepaymentBox, transfers: Readers["transfers"],
-  challenge: (orderId: string, packageId: string, reason: "repayment_changed", reference: string) => Promise<unknown>,
+  challenge: (orderId: string, packageId: string, reason: "repayment_changed", reference: string, reversedCents: number) => Promise<unknown>,
 ) {
   if (!validRepayment(box)) return "conflict";
   const { live, transferId, orderId, chargeId, destination } = box;
@@ -62,7 +62,7 @@ export async function recheckPostageRepayment(
     const state = inspectSingleRepayment({ live, transferId, orderId, chargeId, destination, labels: [label] }, ...records);
     if (state === "conflict") return "conflict";
     if (state === "verified") return "unchanged";
-    const outcome = await challenge(orderId, label.packageId, "repayment_changed", label.repaymentId);
+    const outcome = await challenge(orderId, label.packageId, "repayment_changed", label.repaymentId, records[2].amount_reversed);
     if (outcome === "challenged" || outcome === "conflict") return outcome;
   } catch {
     // An inconclusive read or write must not release a hold.

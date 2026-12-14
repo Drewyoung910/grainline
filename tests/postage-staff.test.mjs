@@ -24,6 +24,27 @@ test("reject inconsistent panel responses and provider data before rendering", a
   }
 });
 
+test("show all confirmed discrepancies together without offering a release action", async () => {
+  const issues = { creditChanged:true, pairChanged:true, reversedCents:1 };
+  const row = {...item, state:"challenged", version:null, issues};
+  const read = entry => authority.readPostagePanel({$queryRaw:async()=>[{result:{
+    entries:[entry],closeVersion:null,
+  }}]},"checker","order");
+  for (const value of [null,undefined,{...issues,reversedCents:726},{...issues,reversedCents:-1},
+    {...issues,reversedCents:0.5},{...issues,transferId:"private"},
+    {creditChanged:false,pairChanged:false,reversedCents:0}]) {
+    await assert.rejects(read({...row,issues:value}));
+  }
+  await assert.rejects(read({...item,issues}));
+  const View = loadWithStubs(dir+"PostageReview.tsx",{"@/lib/money":money,
+    "./postageActions":{confirmPostage:async()=>""}}).default;
+  const html = renderToStaticMarkup(React.createElement(View,{orderId:"order",panel:await read(row)}));
+  assert.match(html,/Maker repayment reversed by .*0[.]01/);
+  assert.match(html,/Carrier credit changed/);
+  assert.match(html,/Conflicting receipt references/);
+  assert.doesNotMatch(html,/<form|<button/);
+});
+
 test("render the next permitted action only, with no payment references", () => {
   const View = loadWithStubs(dir+"PostageReview.tsx",{"@/lib/money":money,
     "./postageActions":{confirmPostage:async()=>""}}).default;

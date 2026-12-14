@@ -223,7 +223,7 @@ test("only a fully identified partial or full repayment reversal can challenge a
   assert.equal(await checkRepayment({amount_reversed:1}),"challenged");
   assert.equal(await checkRepayment({amount_reversed:6100,reversed:true}),"challenged");
   const args = [orderId,box.label.packageId,"repayment_changed",box.label.repaymentId];
-  assert.deepEqual(calls,[args,args]);
+  assert.deepEqual(calls,[[...args,1],[...args,6100]]);
 });
 
 test("late checks fail closed on missing records, unknown writes and lost responses", async () => {
