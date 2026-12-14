@@ -103,6 +103,11 @@ async function verifyStaffReviewUpgrade(staff) {
 
 const receiptDigest = id => createHash("sha256").update(id).digest("hex");
 
+async function challengePostage(client, {orderId,packageId,reason,cents,refs,reversedCents,creditedCents}) {
+  return (await client.query("SELECT public.grainline_postage_challenge($1,$2,$3,$4,$5,$6,$7) AS result",
+    [orderId,packageId,reason,cents,refs,reversedCents ?? null,creditedCents ?? null])).rows[0].result;
+}
+
 async function saveCorrections(client, order, transfer, charge, rows) {
   return (await client.query("SELECT public.grainline_postage_record_corrections($1,$2,$3,$4) AS result",
     [order,transfer,charge,rows])).rows[0].result;
@@ -187,9 +192,11 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
       [item.order,item.packageId,item.transactionId,item.reversalId,item.transferId,item.chargeId,item.cents,item.currency,
         item.credit,item.repayment,item.refund])).rows[0].result;
   };
-  const challenge = async (reason, reference, client = owner, amount = null) =>
-    (await client.query("SELECT public.grainline_postage_challenge($1,$2,$3,$4,$5) AS result",
-      [order, labels[0].packageId, reason, reference, amount])).rows[0].result;
+  const challenge = (reason, reference, client = owner, amount = null) =>
+    challengePostage(client,{orderId:order,packageId:labels[0].packageId,cents:labels[0].cents,
+      reason,reversedCents:amount,creditedCents:reason==="credit_changed"?0:null,refs:reason==="credit_changed"
+        ? {creditId:reference,transactionId:labels[0].transactionId,refundId:"refund0"}
+        : {repaymentId:reference,transferId,chargeId:"ch_proof",reversalId:labels[0].reversalId}});
   for (const client of [app,staff]) {
     await assert.rejects(challenge("credit_changed", credits[0].id, client), {code:"42501"});
     const rights = await client.query(`SELECT privilege FROM unnest(ARRAY[
@@ -364,6 +371,76 @@ async function rehearsalActions(prisma, staffClient) {
   };
 }
 
+async function assertPostageHold(staff, orderId, staleVersion) {
+  for (const actor of ["agent","checker"]) {
+    const flags = await staff.query(`SELECT public.grainline_order_staff_review_reason($1,$2) AS reason,
+      public.grainline_order_staff_review_version($1,$2) AS version`,[actor,orderId]);
+    assert.deepEqual(flags.rows,[{reason:"postage",version:null}]);
+    const dismissal = await staff.query(`SELECT public.grainline_order_staff_mark_reviewed_v2($1,$2,$3) AS result`,
+      [actor,orderId,staleVersion]);
+    assert.equal(dismissal.rows[0].result,"unchanged");
+  }
+}
+
+// A late billing correction must survive either ordering against a staff
+// confirmation, including when the original tracking rows are gone.
+async function provePostageRace(staff) {
+  const { recheckPostageCredit } = await import("../../src/lib/postageProvider.ts");
+  const writer = new pg.Client({connectionString:target.href,statement_timeout:10000});
+  await writer.connect();
+  try {
+    for (const reportFirst of [true,false]) {
+      const orderId = reportFirst ? "creditfirst" : "closefirst";
+      await seedOrder(orderId);
+      const packageId = randomUUID();
+      const transactionId = (reportFirst?"a":"b").repeat(32);
+      const refundId = (reportFirst?"d":"e").repeat(31)+"3";
+      const creditId = "credit"+orderId;
+      const repayment = "tr_repay"+orderId;
+      await owner.query(`UPDATE public."Order" SET "stripeTransferId"='tr_'||id,"reviewNeeded"=true,
+        "labelClawbackStatus"='REVERSED',"labelClawbackGeneration"=1,"shippoRateObjectId"=NULL WHERE id=$1`,[orderId]);
+      await owner.query(`INSERT INTO public."PostageEvidence"
+        (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer,charge,refund,credit,repayment,"matchedAt","openedVersion")
+        SELECT $1,id,now(),725,'usd',sha256(convert_to($3,'UTF8')),sha256(convert_to('trr_'||id,'UTF8')),
+          sha256(convert_to("stripeTransferId",'UTF8')),sha256(convert_to("stripeChargeId",'UTF8')),
+          sha256(convert_to($4,'UTF8')),sha256(convert_to($5,'UTF8')),sha256(convert_to($6,'UTF8')),now(),gen_random_uuid()
+        FROM public."Order" WHERE id=$2`,[packageId,orderId,transactionId,refundId,creditId,repayment]);
+      const review = async (seen=null) => (await staff.query(`SELECT public.grainline_postage_review(
+        'checker',$1,$2,$3,$4,$5) AS result`,[orderId,packageId,seen,receiptDigest(creditId),receiptDigest(repayment)])).rows[0].result;
+      const preview = await review();
+      assert.equal(preview.state,"matched");
+      assert.deepEqual(await review(preview.version),{state:"recorded"});
+      const close = async (seen=null) => (await staff.query(
+        "SELECT public.grainline_postage_close('checker',$1,$2) AS result",[orderId,seen])).rows[0].result;
+      const ready = await close();
+      assert.equal(ready.state,"ready");
+      const report = () => recheckPostageCredit({orderId,packageId,creditId,transactionId,refundId,cents:725,live:false},
+        async id => ({id,transactionId,refundId,cents:725,currency:"usd",status:"reversed",live:false}),
+        challengePostage.bind(null,writer));
+      const confirm = async () => (await close(ready.version)).state;
+      const [first,second] = reportFirst ? [writer,staff] : [staff,writer];
+      await first.query("BEGIN");
+      try {
+        assert.equal(await (reportFirst ? report : confirm)(),reportFirst ? "challenged" : "closed");
+      } catch (error) {
+        await first.query("ROLLBACK");
+        throw error;
+      }
+      const waiting = (reportFirst ? confirm : report)().catch(error=>({error}));
+      assert.equal(await commitAfterWait(first,second,waiting),reportFirst ? "held" : "challenged");
+      assert.equal(await report(),"challenged");
+      assert.equal(await confirm(),"held");
+      assert.deepEqual(await review(),{state:"challenged"});
+      await assertPostageHold(staff,orderId,ready.version);
+      assert.equal((await owner.query(`SELECT FROM public."AdminAuditLog"
+        WHERE "targetId"=$1 AND action='CLOSE_POSTAGE_REVIEW'`,[orderId])).rowCount,reportFirst?0:1);
+    }
+  } finally {
+    await writer.end();
+  }
+  console.log("PG17 late credit held both staff closure lock orders and replay");
+}
+
 async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   const url = new URL(target);
   url.username = "grainline_account_deletion_runtime";
@@ -429,7 +506,7 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
     state:"pending", version:null}], closeVersion:null });
   const recordPair = () => owner.query(`SELECT public.grainline_postage_record_pair(
     'retiredparcel',$1,repeat('c',31)||'1','trr_past1','tr_retiredparcel','ch_retiredparcel',725,'usd',
-    'billPast','tr_repaidPast','pastRefund') AS result`,[parcel]);
+    'billPast','tr_repaidPast',repeat('d',32)) AS result`,[parcel]);
   assert.equal((await recordPair()).rows[0].result,"recorded");
   assert.deepEqual(await close(),{state:"held"});
   const matched = await panel();
@@ -628,11 +705,16 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
     WHERE "targetId"='retiredparcel' AND action='CLOSE_POSTAGE_REVIEW'`)).rowCount,1);
   assert.equal((await appDb.query(`SELECT public.grainline_seller_refund_preflight(
     'retiringmaker','retiredparcel') AS decision`)).rows[0].decision,"LABEL_BLOCKED");
-  // Simulate a later adverse report in a branch of this fixture.
+  const { recheckPostageRepayment, recheckPostageCredit } = await import("../../src/lib/postageProvider.ts");
+  const challenge = challengePostage.bind(null,owner);
+  const priorCredit = {orderId:"retiredparcel",packageId:parcel,live:false,cents:725,
+    creditId:"billPast",transactionId:"c".repeat(31)+"1",refundId:"d".repeat(32)};
+  const creditNow = async id => ({id,transactionId:priorCredit.transactionId,refundId:priorCredit.refundId,
+    currency:"usd",live:false,cents:724,status:"posted"});
+  // A changed posting can independently reopen a closed review.
   await owner.query("BEGIN");
   try {
-    assert.equal((await owner.query(`SELECT public.grainline_postage_challenge(
-      'retiredparcel',$1,'credit_changed','billPast') AS outcome`,[parcel])).rows[0].outcome,"challenged");
+    assert.equal(await recheckPostageCredit(priorCredit,creditNow,challenge),"challenged");
     assert.equal((await owner.query(`SELECT "reviewNeeded" FROM public."Order"
       WHERE id='retiredparcel'`)).rows[0].reviewNeeded,true);
   } finally {
@@ -669,7 +751,6 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   assert.deepEqual(result.rows,[{deleted:true,purged:true,remaining:0,boxes:0,status:"DONE"}]);
   assert.deepEqual(await lookup(),before);
   // A verified repayment reversal can arrive after closure and anonymization.
-  const { recheckPostageRepayment } = await import("../../src/lib/postageProvider.ts");
   const box = { ...before[0], live:false, destination:"acct_past", label:{
     packageId:parcel, cents:725, currency:"usd",
     reversalId:"trr_past1", repaymentId:"tr_repaidPast",
@@ -686,12 +767,45 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
       amount:725, currency:"usd", created:2, balance_transaction:"txn_past", source_refund:null,
       metadata:{orderId,reason:"label_cost_deduction"} }),
   };
-  const challenge = async (...params) => (await owner.query(
-    "SELECT public.grainline_postage_challenge($1,$2,$3,$4,$5) AS result",params)).rows[0].result;
+  const change = {orderId,packageId:parcel,reason:"repayment_changed",cents:725,
+    refs:{transferId,chargeId,reversalId:"trr_past1",repaymentId:"tr_repaidPast"},reversedCents:1};
+  const creditChange = {orderId,packageId:parcel,reason:"credit_changed",cents:725,creditedCents:724,
+    refs:{creditId:"billPast",transactionId:priorCredit.transactionId,refundId:priorCredit.refundId}};
+  for (const report of [change,creditChange]) {
+    for (const key of Object.keys(report.refs)) {
+      for (const replacement of [undefined,null,["id"],report.refs[key]+"Other"]) {
+        assert.equal(await challenge({...report,refs:{...report.refs,[key]:replacement}}),"conflict");
+      }
+    }
+    for (const patch of [{cents:726},{cents:null},{refs:null},{refs:{...report.refs,unrelated:"extra"}}]) {
+      assert.equal(await challenge({...report,...patch}),"conflict");
+    }
+  }
+  for (const creditedCents of [null,-1,725,500001]) {
+    assert.equal(await challenge({...creditChange,creditedCents}),"conflict");
+  }
+  assert.equal(await challenge({...change,creditedCents:724}),"conflict");
+  const otherRefund = "e".repeat(32);
+  assert.equal(await recheckPostageCredit({...priorCredit,refundId:otherRefund},
+    async id=>({...await creditNow(id),refundId:otherRefund}),challenge),"conflict");
   assert.equal(await recheckPostageRepayment({...box,label:{...box.label,packageId:randomUUID()}},
     transfers,challenge),"conflict");
   assert.equal(await panel(),null);
+  // Even an internally consistent response must belong to this archived sale.
+  // Change only the independently supplied charge and the provider's copy.
+  const otherCharge = {...box,chargeId:"ch_other"};
+  const otherSource = {...transfers,retrieve:async id => id === transferId
+    ? {...original,source_transaction:otherCharge.chargeId} : transfers.retrieve(id)};
+  await owner.query("BEGIN");
+  try {
+    const outcome = await recheckPostageRepayment(otherCharge,otherSource,challenge);
+    const {reviewNeeded} = (await owner.query('SELECT "reviewNeeded" FROM public."Order" WHERE id=$1',[orderId])).rows[0];
+    assert.deepEqual({outcome,reviewNeeded},{outcome:"conflict",reviewNeeded:false});
+  } finally {
+    await owner.query("ROLLBACK");
+  }
   assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
+  await assertPostageHold(staff,orderId,ready.version);
   const reopened = await panel();
   assert.deepEqual(reopened,{page:1,total:1,entries:[{parcel,ordinal:null,cents:725,currency:"usd",state:"challenged",version:null,
     issues:{creditChanged:false,pairChanged:false,reversedCents:1,comparedCents:null}}],
@@ -709,12 +823,13 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   const firstSeen = async () => (await owner.query(`SELECT "challengedAt"::text AS stamp
     FROM public."PostageEvidence" WHERE parcel=$1`,[parcel])).rows[0].stamp;
   const stamp = await firstSeen();
-  assert.equal(await challenge(orderId,parcel,"repayment_changed","tr_repaidPast",725),"challenged");
-  assert.equal(await challenge(orderId,parcel,"credit_changed","billPast",null),"challenged");
+  assert.equal(await challenge({...change,reversedCents:725}),"challenged");
+  assert.equal(await recheckPostageCredit(priorCredit,creditNow,challenge),"challenged");
   assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
   assert.deepEqual((await panel()).entries[0].issues,{creditChanged:true,pairChanged:false,reversedCents:725,comparedCents:1});
   assert.equal(await firstSeen(),stamp);
   assert.equal(await compareArchived("tr_archive","trr_archive"),"conflict");
+  await assertPostageHold(staff,orderId,ready.version);
   assert.deepEqual(await close(),{state:"held"});
   assert.deepEqual(await lookup(),[]);
   assert.deepEqual((await owner.query(`SELECT o."reviewNeeded",o."buyerDataPurgedAt" IS NOT NULL AS purged,
@@ -802,6 +917,27 @@ async function checkPrice(other, orderId) {
   }
 }
 
+// Require a real conflicting lock, not just two overlapping promises.
+async function commitAfterWait(first, second, waiting) {
+  try {
+    let blocked = false;
+    for (let i = 0; i < 100 && !blocked; i++) {
+      blocked = (await owner.query("SELECT $1::int = ANY(pg_blocking_pids($2::int)) AS blocked",
+        [first.processID, second.processID])).rows[0].blocked;
+      if (!blocked) await delay(20);
+    }
+    assert.ok(blocked, "second operation must actually wait on first");
+    await first.query("COMMIT");
+  } catch (error) {
+    await first.query("ROLLBACK");
+    await waiting;
+    throw error;
+  }
+  const result = await waiting;
+  if (result.error) throw result.error;
+  return result;
+}
+
 async function race(first, second, labelFirst) {
   const orderId = labelFirst ? "label-first" : "manual-first";
   const input = { actorUserId: "maker", orderId };
@@ -820,22 +956,7 @@ async function race(first, second, labelFirst) {
   assert.equal(winner.outcome, labelFirst ? "claimed" : "changed");
   if (labelFirst) assert.equal(winner.amountCents, 725);
   const waiting = (labelFirst ? ship : buy)(second).catch(error => ({ error }));
-  try {
-    let blocked = false;
-    for (let i = 0; i < 100 && !blocked; i++) {
-      blocked = (await owner.query("SELECT $1::int = ANY(pg_blocking_pids($2::int)) AS blocked",
-        [first.db.processID, second.db.processID])).rows[0].blocked;
-      if (!blocked) await delay(20);
-    }
-    assert.ok(blocked, "second operation must actually wait on first");
-    await first.db.query("COMMIT");
-  } catch (error) {
-    await first.db.query("ROLLBACK");
-    await waiting;
-    throw error;
-  }
-  const result = await waiting;
-  if (result.error) throw result.error;
+  const result = await commitAfterWait(first.db,second.db,waiting);
   assert.deepEqual(result, { outcome: "conflict", reason: labelFirst ? "label_claim_active" : "state_changed" });
   const row = (await owner.query(`SELECT "labelClaimStatus","trackingNumber","fulfillmentStatus","shippingAmountCents"
     FROM public."Order" WHERE id=$1`, [orderId])).rows[0];
@@ -1657,6 +1778,7 @@ async function packages(a, b, afterPause, installRefunds) {
         process.env.NODE_ENV="test";
         process.env.POSTAGE_REHEARSAL="1";
         await provePackageDeletion(prisma, staffDb, a.db, staffClient);
+        await provePostageRace(staffDb);
       } finally {
         for (const [key,value] of saved) {
           if (value === undefined) delete process.env[key]; else process.env[key]=value;
@@ -1759,8 +1881,16 @@ async function packages(a, b, afterPause, installRefunds) {
         [captured[0].parcel,version])).rows[0].result;
       const pendingConfirmation = await lateReview(null);
       assert.equal(pendingConfirmation.state, "matched");
-      await owner.query("SELECT public.grainline_postage_challenge('partialvoid',$1,'credit_changed','newcredit')",
-        [captured[0].parcel]);
+      const { recheckPostageCredit } = await import("../../src/lib/postageProvider.ts");
+      const prior = { orderId:resolved.orderId,packageId:resolved.packageId,live:false,transactionId,refundId,
+        creditId:billing.id,cents:resolved.cents };
+      const reversal = async () => ({...billing,status:"reversed"});
+      const report = challengePostage.bind(null,owner);
+      assert.equal(await recheckPostageCredit(prior,reversal,async change=>{
+        assert.equal(await report(change),"challenged");
+        throw new Error("Lost challenge response");
+      }),"unavailable");
+      assert.equal(await recheckPostageCredit(prior,reversal,report),"challenged");
       assert.deepEqual(await lateReview(pendingConfirmation.version), {state:"challenged"});
       assert.equal((await owner.query(`SELECT FROM public."AdminAuditLog"
         WHERE action='ACKNOWLEDGE_POSTAGE_PAIR' AND "targetId"='partialvoid'`)).rowCount,0);

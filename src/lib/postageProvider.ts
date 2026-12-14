@@ -24,15 +24,19 @@ const timeout = 4000;
 
 type RepaymentBox = Omit<Box, "label"> & { label: Omit<Box["label"], "refundId" | "transactionId"> };
 
+function validPackage(orderId: string, packageId: string, cents: number, live: boolean) {
+  return typeof live === "boolean" && Number.isSafeInteger(cents) && cents > 0 && cents <= 500000
+    && [orderId,packageId].every(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,255}$/.test(id));
+}
+
 function validRepayment({ label, live, transferId, orderId, chargeId, destination }: RepaymentBox) {
   const { reversalId, repaymentId } = label;
   if (![reversalId, repaymentId, transferId].every(id => typeof id === "string")
-    || typeof live !== "boolean" || !/^tr_[A-Za-z0-9]{1,252}$/.test(transferId)
+    || !/^tr_[A-Za-z0-9]{1,252}$/.test(transferId)
     || !/^trr_[A-Za-z0-9]{1,251}$/.test(reversalId)
     || !/^tr_[A-Za-z0-9]{1,252}$/.test(repaymentId) || repaymentId === transferId) return false;
 
-  if (label.currency !== "usd" || !Number.isSafeInteger(label.cents) || label.cents <= 0 || label.cents > 500000
-    || ![label.packageId, orderId].every(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,255}$/.test(id))
+  if (label.currency !== "usd" || !validPackage(orderId,label.packageId,label.cents,live)
     || typeof chargeId !== "string" || !/^ch_[A-Za-z0-9]+$/.test(chargeId)
     || typeof destination !== "string" || !/^acct_[A-Za-z0-9]+$/.test(destination)) return false;
 
@@ -48,26 +52,83 @@ function fetchTransfers(transfers: Readers["transfers"], transfer: string, rever
   ]);
 }
 
+// Carry the verified source identity through the order lock. A bare
+// repayment or credit ID cannot establish which original sale was read.
+type Challenge = {
+  orderId: string; packageId: string; cents: number;
+} & (
+  | { reason: "repayment_changed"; reversedCents: number;
+      refs: { transferId: string; chargeId: string; reversalId: string; repaymentId: string } }
+  | { reason: "credit_changed"; creditedCents: number;
+      refs: { transactionId: string; refundId: string; creditId: string } }
+);
+type ChallengeWriter = (change: Challenge) => Promise<unknown>;
+
+async function reportChange(challenge: ChallengeWriter, change: Challenge) {
+  try {
+    const outcome = await challenge(change);
+    if (outcome === "challenged" || outcome === "conflict") return outcome;
+  } catch {
+    // A lost response requires replay of the same verified change.
+  }
+  return "unavailable" as const;
+}
+
 // Recheck a previously matched repayment independently of carrier availability.
-// Only the receipt writer can bind the reference to a previously recorded pair.
 export async function recheckPostageRepayment(
-  box: RepaymentBox, transfers: Readers["transfers"],
-  challenge: (orderId: string, packageId: string, reason: "repayment_changed", reference: string, reversedCents: number) => Promise<unknown>,
+  box: RepaymentBox, transfers: Readers["transfers"], challenge: ChallengeWriter,
 ) {
   if (!validRepayment(box)) return "conflict";
   const { live, transferId, orderId, chargeId, destination } = box;
-  const label = { ...box.label };
+  const { packageId, cents, currency, reversalId, repaymentId } = box.label;
   try {
-    const records = await fetchTransfers(transfers, transferId, label.reversalId, label.repaymentId);
-    const state = inspectSingleRepayment({ live, transferId, orderId, chargeId, destination, labels: [label] }, ...records);
+    const records = await fetchTransfers(transfers, transferId, reversalId, repaymentId);
+    const labels = [{ packageId, cents, currency, reversalId, repaymentId }];
+    const state = inspectSingleRepayment({ live, transferId, orderId, chargeId, destination, labels }, ...records);
     if (state === "conflict") return "conflict";
     if (state === "verified") return "unchanged";
-    const outcome = await challenge(orderId, label.packageId, "repayment_changed", label.repaymentId, records[2].amount_reversed);
-    if (outcome === "challenged" || outcome === "conflict") return outcome;
+    return reportChange(challenge, {orderId, packageId, cents, reason:"repayment_changed",
+      reversedCents:records[2].amount_reversed, refs:{ transferId, chargeId, reversalId, repaymentId }});
   } catch {
-    // An inconclusive read or write must not release a hold.
+    return "unavailable";
   }
-  return "unavailable";
+}
+
+function validCarrierIds(transaction: string, refund: string) {
+  return typeof transaction === "string" && typeof refund === "string"
+    && shippoId.test(transaction) && shippoId.test(refund) && transaction !== refund;
+}
+
+function validCreditId(id: string, transaction: string, refund: string) {
+  return typeof id === "string" && id !== transaction && id !== refund && /^[A-Za-z0-9._:-]{1,255}$/.test(id);
+}
+
+// Proposed billing adapter for the isolated rehearsal. Never infer a credit
+// reversal from a missing row, carrier refund status or a transient read failure.
+type CreditCheck = Pick<Box,"orderId" | "live"> & Pick<BillingCredit,"transactionId" | "refundId" | "cents">
+  & { packageId:string; creditId:string };
+type CreditObservation = Omit<BillingCredit,"status"> & { status:"posted" | "reversed" };
+
+export async function recheckPostageCredit(
+  expected: CreditCheck, read: (creditId:string) => Promise<CreditObservation | null>, challenge: ChallengeWriter,
+) {
+  const { orderId, packageId, live, transactionId, refundId, creditId, cents } = expected;
+  if (!validCarrierIds(transactionId,refundId) || !validCreditId(creditId,transactionId,refundId)
+    || !validPackage(orderId,packageId,cents,live)) return "conflict";
+  try {
+    const row = await read(creditId);
+    if (!row) return "unavailable";
+    if (row.id !== creditId || row.transactionId !== transactionId || row.refundId !== refundId
+      || row.live !== live || row.currency !== "usd" || !Number.isSafeInteger(row.cents)
+      || row.cents < 0 || row.cents > 500000) return "conflict";
+    if (row.status === "posted" && row.cents === cents) return "unchanged";
+    if (row.status !== "posted" && row.status !== "reversed") return "conflict";
+    // A reversed entry contributes zero even if its face value is still shown.
+    return reportChange(challenge, { orderId, packageId, cents, reason:"credit_changed",
+      creditedCents:row.status === "reversed" ? 0 : row.cents, refs:{ transactionId, refundId, creditId } });
+  } catch {
+    return "unavailable";
+  }
 }
 
 // One box per background check, never during checkout. All IDs must come
@@ -79,13 +140,11 @@ export async function readPostagePair(box: Box, billing: BillingCredit | null, r
   const label = { ...box.label };
   billing = billing && { ...billing };
   const { transactionId, refundId, reversalId, repaymentId } = label;
-  if (!validRepayment(box) || typeof transactionId !== "string" || typeof refundId !== "string"
-    || !shippoId.test(transactionId) || !shippoId.test(refundId) || transactionId === refundId) return conflict;
+  if (!validRepayment(box) || !validCarrierIds(transactionId,refundId)) return conflict;
 
   if (billing && (billing.status !== "posted" || billing.refundId !== refundId || billing.transactionId !== transactionId
     || billing.live !== live || billing.currency !== "usd" || billing.cents !== label.cents
-    || typeof billing.id !== "string" || billing.id === transactionId || billing.id === refundId
-    || !/^[A-Za-z0-9._:-]{1,255}$/.test(billing.id))) return conflict;
+    || !validCreditId(billing.id,transactionId,refundId))) return conflict;
 
   try {
     if (!readers.shippoKey?.startsWith(live ? "shippo_live_" : "shippo_test_")) return conflict;

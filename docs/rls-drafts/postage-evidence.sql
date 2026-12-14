@@ -191,25 +191,41 @@ REVOKE ALL ON FUNCTION public.grainline_postage_record_pair(text,uuid,text,text,
 
 -- A verified adverse change to an existing receipt is sticky, even after
 -- acknowledgment. Keep the first timestamp, every discrepancy and the old audit.
-CREATE FUNCTION public.grainline_postage_challenge(target text, box uuid, reason text, reference_id text, reversed_cents integer DEFAULT NULL)
-RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $challenge$
+-- Match the original receipt even if the current order or package changed.
+-- A later mismatch must never prevent a genuine adverse report from raising a hold.
+CREATE FUNCTION public.grainline_postage_challenge(
+  target text, box uuid, reason text, amount integer, refs jsonb, reversed_cents integer, credited_cents integer
+) RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $challenge$
 DECLARE
   receipt public."PostageEvidence"%ROWTYPE;
 BEGIN
   IF reason IS NULL OR reason NOT IN ('credit_changed','repayment_changed')
-     OR reference_id IS NULL THEN RETURN 'conflict'; END IF;
+    OR jsonb_typeof(refs) IS DISTINCT FROM 'object' THEN RETURN 'conflict'; END IF;
+  IF EXISTS (SELECT FROM jsonb_each(refs) x WHERE jsonb_typeof(x.value)<>'string'
+    OR x.value#>>'{}' !~ '^[A-Za-z0-9._:-]{1,255}$') THEN RETURN 'conflict'; END IF;
   PERFORM FROM public."Order" WHERE id=target FOR UPDATE;
   SELECT * INTO receipt FROM public."PostageEvidence" WHERE "orderId"=target AND parcel=box FOR UPDATE;
-  IF NOT FOUND OR receipt."matchedAt" IS NULL OR sha256(convert_to(reference_id,'UTF8')) IS DISTINCT FROM
-    (CASE WHEN reason='credit_changed' THEN receipt.credit ELSE receipt.repayment END)
+  IF NOT FOUND OR receipt."matchedAt" IS NULL OR receipt.cents IS DISTINCT FROM amount
     THEN RETURN 'conflict'; END IF;
   IF reason='repayment_changed' THEN
-    IF reversed_cents IS NULL OR reversed_cents NOT BETWEEN 1 AND receipt.cents THEN RETURN 'conflict'; END IF;
+    IF credited_cents IS NOT NULL OR reversed_cents IS NULL OR reversed_cents NOT BETWEEN 1 AND receipt.cents
+      OR refs - ARRAY['transferId','chargeId','reversalId','repaymentId'] <> '{}'::jsonb
+      OR receipt.transfer IS DISTINCT FROM sha256(convert_to(refs->>'transferId','UTF8'))
+      OR receipt.charge IS DISTINCT FROM sha256(convert_to(refs->>'chargeId','UTF8'))
+      OR receipt.deduction IS DISTINCT FROM sha256(convert_to(refs->>'reversalId','UTF8'))
+      OR receipt.repayment IS DISTINCT FROM sha256(convert_to(refs->>'repaymentId','UTF8'))
+      THEN RETURN 'conflict'; END IF;
     -- Provider snapshots are cumulative. Replaying an older snapshot cannot shrink the discrepancy.
     UPDATE public."PostageEvidence" SET "challengedAt"=coalesce("challengedAt",clock_timestamp()),
       challenge=coalesce(challenge,reason),"reversedCents"=reversed_cents WHERE parcel=box AND "reversedCents"<reversed_cents;
   ELSE
-    IF reversed_cents IS NOT NULL THEN RETURN 'conflict'; END IF;
+    IF reversed_cents IS NOT NULL OR credited_cents IS NULL
+      OR credited_cents NOT BETWEEN 0 AND 500000 OR credited_cents=receipt.cents
+      OR refs - ARRAY['transactionId','refundId','creditId'] <> '{}'::jsonb
+      OR receipt.purchase IS DISTINCT FROM sha256(convert_to(refs->>'transactionId','UTF8'))
+      OR receipt.refund IS DISTINCT FROM sha256(convert_to(refs->>'refundId','UTF8'))
+      OR receipt.credit IS DISTINCT FROM sha256(convert_to(refs->>'creditId','UTF8'))
+      THEN RETURN 'conflict'; END IF;
     UPDATE public."PostageEvidence" SET "challengedAt"=coalesce("challengedAt",clock_timestamp()),
       challenge=coalesce(challenge,reason),"creditChanged"=true WHERE parcel=box AND NOT "creditChanged";
   END IF;
@@ -217,7 +233,7 @@ BEGIN
   RETURN 'challenged';
 END
 $challenge$;
-REVOKE ALL ON FUNCTION public.grainline_postage_challenge(text,uuid,text,text,integer)
+REVOKE ALL ON FUNCTION public.grainline_postage_challenge(text,uuid,text,integer,jsonb,integer,integer)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
 -- Owner-only rehearsal. Recheck the entire void inventory after network

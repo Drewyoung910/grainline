@@ -1,5 +1,5 @@
 import { correctionClient, correctionInventory } from "./helpers/postage-corrections.mjs";
-import { recordPostageCorrections, readPostageCorrections, readPostagePair, reconcilePostagePair, recheckPostageRepayment } from "../src/lib/postageProvider.ts";
+import { recordPostageCorrections, readPostageCorrections, readPostagePair, reconcilePostagePair, recheckPostageCredit, recheckPostageRepayment } from "../src/lib/postageProvider.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkPostageTransfers as check, comparePostageCorrections } from "../src/lib/postageTransfers.ts";
@@ -223,8 +223,60 @@ test("only a fully identified partial or full repayment reversal can challenge a
   assert.deepEqual(calls,[]);
   assert.equal(await checkRepayment({amount_reversed:1}),"challenged");
   assert.equal(await checkRepayment({amount_reversed:6100,reversed:true}),"challenged");
-  const args = [orderId,box.label.packageId,"repayment_changed",box.label.repaymentId];
-  assert.deepEqual(calls,[[...args,1],[...args,6100]]);
+  assert.deepEqual(calls,[1,6100].map(reversedCents=>[{
+    orderId, packageId:box.label.packageId, reason:"repayment_changed", cents:6100,reversedCents,
+    refs:{transferId,chargeId,reversalId:box.label.reversalId,repaymentId:box.label.repaymentId},
+  }]));
+});
+
+const priorCredit = { orderId,packageId:box.label.packageId,live:false,cents:6100,
+  transactionId,refundId,creditId:bill.id };
+
+test("late billing changes send only the original receipt identity, independently of repayment", async () => {
+  const reports = [];
+  const challenge = async change => { reports.push(change);return "challenged"; };
+  const lookups = [];
+  for (const patch of [{},{cents:6099},{cents:6101},{cents:0},{status:"reversed"}]) {
+    const expected = structuredClone(priorCredit);
+    const pending = recheckPostageCredit(expected,async id => {
+      lookups.push(id);
+      return {...bill,...patch,privateData:"discard"};
+    },challenge);
+    expected.creditId="another";
+    expected.packageId="another";
+    expected.cents=99;
+    assert.equal(await pending,Object.keys(patch).length ? "challenged" : "unchanged");
+  }
+  assert.deepEqual(lookups,Array(5).fill(bill.id));
+  assert.deepEqual(reports,[6099,6101,0,0].map(creditedCents=>({orderId,packageId:box.label.packageId,cents:6100,
+    reason:"credit_changed",creditedCents,refs:{transactionId,refundId,creditId:bill.id}})));
+});
+
+test("invalid or missing billing data never becomes evidence of a reversal",async()=>{
+  let reads=0, writes=0;
+  const report = async () => { writes++; return "challenged"; };
+  for (const patch of [{transactionId:refundId},{refundId:"bad"},{creditId:refundId},{creditId:""},
+    {orderId:""},{packageId:[]},{live:null},{cents:0},{cents:1.1},{cents:500001}]) {
+    assert.equal(await recheckPostageCredit({...priorCredit,...patch},async()=>{reads++;return bill;},report),"conflict");
+  }
+  assert.equal(reads,0);
+  for (const patch of [{status:"pending"},{status:"unknown"},{id:"other"},{refundId:transactionId},
+    {transactionId:refundId},{live:true},{currency:"eur"},{cents:-1},{cents:null},{cents:500001},{cents:1.2}]) {
+    assert.equal(await recheckPostageCredit(priorCredit,async()=>({...bill,status:"reversed",...patch}),report),"conflict");
+  }
+  for (const read of [async()=>null,async()=>{throw new Error("private");}]) {
+    assert.equal(await recheckPostageCredit(priorCredit,read,report),"unavailable");
+  }
+  assert.equal(writes,0);
+  const reversed = async()=>({...bill,status:"reversed"});
+  for (const value of ["conflict","recorded",null,undefined,new Error("private")]) {
+    assert.equal(await recheckPostageCredit(priorCredit,reversed,async()=>{
+      writes++;
+      if(value instanceof Error) throw value;
+      return value;
+    }),value==="conflict"?"conflict":"unavailable");
+  }
+  assert.equal(writes,5);
 });
 
 test("late checks fail closed on missing records, unknown writes and lost responses", async () => {
