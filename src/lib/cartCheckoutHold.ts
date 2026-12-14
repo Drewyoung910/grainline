@@ -82,3 +82,25 @@ export function remainingCheckoutHold(
     ...(processingSessionIds.length ? { processingSessionIds } : {}),
   };
 }
+
+// A cancellation spanning separate attempts can finish one purchase while
+// another remains unsettled. A subsequent lookup may describe just one
+// group. Only reconcile the exact outstanding sessions, never adopt a new
+// payment or make a processing session cancellable again.
+export function reconcileSeparateCancellation(
+  held: HeldCheckout,
+  entries: readonly { sellerId: string; sessionId: string }[],
+  processing: readonly string[],
+  completed: readonly string[],
+) {
+  const sellers = new Map(held.sessionIds.map((id, i) => [id, held.sellerIds[i]]));
+  const ids = new Set([...entries.map(entry => entry.sessionId), ...completed]);
+  if (!held.multipleCheckouts || ids.size !== entries.length + completed.length ||
+      ids.size !== sellers.size || entries.some(entry => sellers.get(entry.sessionId) !== entry.sellerId) ||
+      completed.some(id => !sellers.has(id)) ||
+      held.processingSessionIds?.some(id => !processing.includes(id) && !completed.includes(id))) return null;
+  return remainingCheckoutHold(held, {
+    processingSessionIds: processing,
+    retrySessionIds: entries.map(entry => entry.sessionId).filter(id => !processing.includes(id)),
+  });
+}

@@ -1757,3 +1757,11 @@ A buyer can return directly to the cart before the webhook records an order. The
 The notice only covers verified live locks. Release normally follows order creation or replay, and locks expire after 32 minutes. Missing locks or failed provider reads cannot establish a payment outcome. Existing server checks remain authoritative. No duplicate charge was demonstrated.
 
 360 focused and 1,422 selected tests passed without skips, plus TypeScript, scoped lint and whitespace checks. Synthetic headless Chrome verified the notice and a fresh cart and lock read after release. A first fixture incorrectly kept verificationRequired after release and correctly stayed on the verification screen. No live payment or webhook was exercised.
+
+### December 14 — Cancellation across independent checkouts
+
+Reproduced two cases where cancelling separate checkouts confirmed one payment but another session was processing or could not be expired. The status check required the prior payment to reappear in the remaining checkout group, leaving the buyer unable to resolve it.
+
+The cart now reconciles the exact remaining sessions against their original shops, retaining the cancellation intent and the separate receipts. A processing session must remain processing or be confirmed paid. A retry can cancel only the unresolved sessions. Confirmed shops lose their gift drafts while unrelated drafts survive. Missing, unrelated or contradictory results leave order history, support and another check available. An ID-free conflict cannot resolve an observed pending payment. No changes to charge creation, cancellation APIs, role grants or schema.
+
+Two new page tests failed before the change. A third exercises reordered replies and a retry with three shops. All 363 focused and 1,425 selected checks passed, plus TypeScript, scoped lint and whitespace checks. Headless Chrome with synthetic responses went from mixed paid and processing results to order-history guidance without reopening payment. The first browser harness clicked during a rerender and passed after waiting for the enabled control. No live Stripe or Production actions.

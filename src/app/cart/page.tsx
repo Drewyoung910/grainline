@@ -46,6 +46,7 @@ import {
   cartQuantityLimit,
   heldCheckoutFromResume,
   remainingCheckoutHold,
+  reconcileSeparateCancellation,
   type HeldCheckout,
 } from "@/lib/cartCheckoutHold";
 import {
@@ -706,7 +707,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       const data = await res.json();
       if (generation !== resumeGenerationRef.current) return "aborted";
       if (res.status === 409 && data?.code === "SEPARATE_PAID_CHECKOUTS") {
-        setResumeIssue("separate-paid");
+        // This conflict has no IDs and cannot resolve an observed pending payment.
+        setResumeIssue(heldCheckout?.processingSessionIds?.length || (heldCheckout?.multipleCheckouts && completedSessionIds.size)
+          ? "retry" : "separate-paid");
         return "failed";
       }
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
@@ -726,8 +729,30 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         setResumeIssue(canReview ? "changed-hold" : "retry");
         return false;
       };
+      const cancellingSeparate = heldCheckout?.multipleCheckouts && completedSessionIds.size > 0;
+      function reconcilePending(
+        held: HeldCheckout,
+        entries: { sellerId: string; sessionId: string }[],
+        processing: readonly string[],
+        completed: string[],
+      ): ResumeCheckoutResult {
+        const next = reconcileSeparateCancellation(held, entries, processing, completed);
+        if (!next) throw new Error("Could not verify remaining checkouts.");
+        if (completed.length) {
+          retirePaidGifts(held.sellerIds.filter((_, i) => completed.includes(held.sessionIds[i])));
+          setCompletedSessionIds(new Set([...completedSessionIds, ...completed]));
+        }
+        setHeldCheckout(next.sessionIds.length ? next : null);
+        setResumeIssue(next.sessionIds.length ? null : "separate-paid");
+        return processing.length ? "processing" : "cleanup";
+      }
       if (data.separateCheckouts !== undefined) {
         const held = heldCheckoutFromResume(data);
+        if (held?.multipleCheckouts && cancellingSeparate) {
+          return reconcilePending(heldCheckout, held.sessionIds.map((sessionId, i) => ({
+            sessionId, sellerId: held.sellerIds[i],
+          })), held.processingSessionIds ?? [], []);
+        }
         if (!held?.multipleCheckouts || completedSessionIds.size ||
             (expectedId && !held.sessionIds.includes(expectedId)) ||
             heldCheckout?.processingSessionIds?.some(id => !held.processingSessionIds?.includes(id))) throw new Error("Could not verify separate checkouts.");
@@ -770,6 +795,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           ![address.line2, address.phone].every(field => field == null || typeof field === "string")
         ))
       ) throw new Error("Could not verify checkout status.");
+      if (cancellingSeparate) {
+        return reconcilePending(heldCheckout, [...resumedSecrets, ...resumedProcessingSessions],
+          resumedProcessingSessions.map(entry => entry.sessionId), resumedCompletedIds);
+      }
       // A sibling shop can still be open after a processing payment disappears
       // from the lookup. Only a paid or still-processing result accounts for it.
       // An empty lookup can clear a stale cart link, but it cannot tell us
@@ -2431,8 +2460,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
               <span>
                 {heldCheckout.multipleCheckouts
                   ? heldCheckout.processingSessionIds
-                    ? "You have separate checkouts and a payment is processing. Check its status before changing your cart."
-                    : "You have separate checkouts. Check their status, or cancel all open checkouts in this cart to start again."
+                    ? completedSessionIds.size
+                      ? "An order was paid and a payment is processing. Check its status before changing your cart."
+                      : "You have separate checkouts and a payment is processing. Check its status before changing your cart."
+                    : completedSessionIds.size
+                      ? "An order was paid. Cancelling the remaining open checkouts won’t cancel paid orders."
+                      : "You have separate checkouts. Check their status, or cancel all open checkouts in this cart to start again."
                   : heldCheckout.processingSessionIds
                     ? "Check your payment status before trying again or making changes to your cart."
                     : heldCheckout.cleanupOnly
@@ -2440,6 +2473,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                       : "Your pieces are held for checkout. Editing the cart ends this checkout. Cancel checkout to check available stock before adding more."}
               </span>
               <div className="flex shrink-0 flex-wrap gap-2">
+                {heldCheckout.multipleCheckouts && completedSessionIds.size > 0 && (
+                  <Link href="/account/orders" prefetch={false} className="btn btn-secondary btn-sm">View orders</Link>
+                )}
                 {heldCheckout.processingSessionIds || heldCheckout.multipleCheckouts ? (
                   <button
                     type="button"

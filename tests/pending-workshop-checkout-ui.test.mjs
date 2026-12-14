@@ -2365,3 +2365,88 @@ for (const mode of ["complete", "partial", "legacy", "overlap", "missing paid id
     assert.deepEqual(edits.gifts, ["complete", "status check"].includes(mode) ? { skipped: keep } : {});
   });
 }
+
+for (const initial of ["already_completed", "expire_failed"]) {
+  test("separate cancellation keeps a paid order independent of the remaining " + initial + " session", async t => {
+    const sent = [];
+    const edits = {
+      query: "", banner: separateHolds,
+      gifts: { maker: { giftNote: "paid" }, second: { giftNote: "pending" }, other: { giftNote: "keep" } },
+      read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+      rollback: ({ sessionIds }) => {
+        sent.push(sessionIds);
+        return response({ ok: false, results: [
+          { sessionId: "cs_one", status: "failed", reason: "already_paid" },
+          { sessionId: "cs_two", status: "failed", reason: initial },
+        ] });
+      },
+    };
+    let lookup = paidCart;
+    const f = cartScreen(t, [line], () => response(lookup), edits);
+    f.view();
+    await flush();
+    f.view().find(n => n.props.children === "Cancel open checkouts").props.onClick();
+    await flush();
+    async function check(next) {
+      lookup = next;
+      f.view().find(n => n.props.children === "Check payment status").props.onClick();
+      await flush();
+      assert.ok(!f.view().some(n => n.type === "panel" || continueButton(n)));
+      assert.ok(!f.navigation.some(url => url.includes("session_id")));
+    }
+    await check(paidCart);
+    assert.ok(f.view().some(n => n.props.children === "View orders"));
+    const remaining = { sellerId: "second", sessionId: "cs_two" };
+    await check({ ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], ...remaining, secret: "cs_two_secret_x" }] });
+    assert.equal(f.view().some(n => n.props.children === "Cancel open checkouts"), initial === "expire_failed");
+    await check({ ...paidCart, completedSessionIds: [], processingSessions: [remaining] });
+    assert.ok(f.view().some(n => String(n.props.children).includes("a payment is processing")));
+    assert.ok(!f.view().some(n => n.props.children === "Cancel open checkouts"));
+    assert.deepEqual(edits.gifts, { second: { giftNote: "pending" }, other: { giftNote: "keep" } });
+    await check({ ...paidCart, completedSessionIds: ["cs_two"] });
+    assert.ok(f.view().some(n => n.props.title === "You paid for separate checkouts"));
+    assert.deepEqual(edits.gifts, { other: { giftNote: "keep" } });
+    assert.deepEqual(sent, [["cs_one", "cs_two"]]);
+  });
+}
+
+test("retrying partial cancellation sends only original unresolved holds, even after reordered results", async t => {
+  const sent = [];
+  const third = { sessionId: "cs_three", sellerId: "third", processing: false };
+  const [first, second] = separateHolds.separateCheckouts;
+  let lookup;
+  const f = cartScreen(t, [line], () => lookup, {
+    query: "", banner: { ...separateHolds, separateCheckouts: [first, second, third] },
+    read: () => response({ items: [line] }),
+    rollback: ({ sessionIds }) => {
+      sent.push(sessionIds);
+      return response({ ok: sent.length > 1, results: sessionIds.map(sessionId => sent.length > 1
+        ? { sessionId, status: "restored" }
+        : { sessionId, status: "failed", reason: sessionId === first.sessionId ? "already_paid" : "expire_failed" }) });
+    },
+  });
+  const click = async label => {
+    f.view().find(n => n.props.children === label).props.onClick();
+    await flush();
+  };
+  f.view();
+  await flush();
+  await click("Cancel open checkouts");
+  for (const result of [
+    response({ code: "SEPARATE_PAID_CHECKOUTS" }, 409),
+    response({ ...separateHolds, separateCheckouts: [second, first] }),
+    response({ ...separateHolds, separateCheckouts: [second, { ...third, sellerId: "different" }] }),
+    response({ ...paidCart, completedSessionIds: [second.sessionId] }),
+  ]) {
+    lookup = result;
+    await click("Check payment status");
+    assert.ok(f.view().some(n => n.props.children === "View orders"));
+    assert.ok(!f.view().some(n => n.props.children === "Cancel open checkouts" || n.type === "panel"));
+  }
+  lookup = response({ ...separateHolds, separateCheckouts: [third, second] });
+  await click("Check payment status");
+  assert.ok(f.view().some(n => n.props.children === "View orders"));
+  await click("Cancel open checkouts");
+  assert.deepEqual(sent, [["cs_one", "cs_two", "cs_three"], ["cs_two", "cs_three"]]);
+  assert.equal(f.navigation.at(-1), "/account/orders");
+});
