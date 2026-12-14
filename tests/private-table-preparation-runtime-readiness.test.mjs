@@ -214,7 +214,7 @@ test("production readiness accepts sealed activated runtime bodies read-only", a
     async query(sql, values) {
       calls.push(`${this.staff ? "staff" : "runtime"}:${sql}`);
       if (sql.includes("grainline_refund_inspection_begin")) {
-        assert.deepEqual(values, ["neondb_owner"]);
+        assert.deepEqual(values, ["neondb_owner", null]);
         return { rows: [{ ready: true }] };
       }
       if (/WITH expected/u.test(sql)) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import yaml from "js-yaml";
-import { CASE_MIGRATION, PACKAGE_MIGRATION } from "../scripts/order-package-release.mjs";
+import { CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION } from "../scripts/order-package-release.mjs";
 
 const source = readFileSync(".github/workflows/order-package-production.yml", "utf8");
 const workflow = yaml.load(source, { schema: yaml.JSON_SCHEMA });
@@ -10,7 +10,7 @@ const job = workflow.jobs.apply;
 const steps = job.steps;
 const named = name => steps.find(step => step.name === name);
 const parity = yaml.load(readFileSync(".github/workflows/ci.yml", "utf8")).jobs["production-postgres17"];
-const proof = parity.steps.find(step => step.run?.includes("prove-label-claims-draft.mjs --held"));
+const proof = parity.steps.find(step => step.run?.includes("prove-label-claims-draft.mjs --held --with-refunds"));
 const green = { name: parity.name, conclusion: "success", steps: [{ name: proof.name, conclusion: "success" }] };
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const binding = new AsyncFunction("github", "context", "process", named("Bind release to exact main and completed push workflows").with.script);
@@ -74,7 +74,7 @@ test("latest CI must have actually executed the shipping proof", async () => {
 });
 
 test("only the scoped deployment receives the owner connection", () => {
-  assert.deepEqual(workflow.on.workflow_dispatch.inputs.target.options, [CASE_MIGRATION, PACKAGE_MIGRATION]);
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.target.options, [CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION]);
   const secretSteps = steps.filter(step => JSON.stringify(step).includes("secrets."));
   assert.equal(secretSteps.length, 1);
   assert.equal(secretSteps[0].run, "node scripts/order-package-deploy.mjs");

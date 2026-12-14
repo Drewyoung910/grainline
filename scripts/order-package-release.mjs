@@ -1,5 +1,6 @@
 // No provider credentials, dispatch or migration execution. The caller supplies
 // a checked connection and a new temporary directory outside the source tree.
+import { verifyRefundReadiness } from "./refund-runtime-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +11,8 @@ import { auditLiveDatabase, deriveGrantInventory } from "./audit-runtime-db-gran
 export const CASE_MIGRATION = "20261130010000_correct_pending_order_case_eligibility";
 export const PACKAGE_MIGRATION = "20261213010000_prepare_order_unit_packages";
 export const PACKAGE_SHA = "9a5fac35c5ce25c83a407011b7db6e0a3c151adb552f0647377dd9a290baf6cc";
+export const REFUND_MIGRATION = "20261213020000_prepare_refund_lifecycle";
+export const RELEASE_TARGETS = Object.freeze([CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION]);
 const held = [
   "20261201010000_correct_seller_featured_listing_eligibility",
   "20261202010000_prepare_order_seller_payout_ledger",
@@ -24,13 +27,18 @@ export function packageSources(root, migrationRoot) {
     "Shipping predecessor source set changed");
   const sql = readFileSync(join(root, "prisma/staged", PACKAGE_MIGRATION, "migration.sql"), "utf8");
   assert.equal(sha256(sql), PACKAGE_SHA, "Staged shipping migration changed");
-  return new Map([...base, { name: PACKAGE_MIGRATION, sql, checksum: PACKAGE_SHA }].map(a => [a.name, a]));
+  const refund = readFileSync(join(root, "prisma/staged", REFUND_MIGRATION, "migration.sql"), "utf8");
+  const checksum = sha256(refund);
+  assert.equal(checksum, "cda1fb63599aa915d677ebd2108bba63047748c3acfa5f5d3cafcb90092dd21f", "Staged refund migration changed");
+  return new Map([...base, { name: PACKAGE_MIGRATION, sql, checksum: PACKAGE_SHA },
+    { name: REFUND_MIGRATION, sql: refund, checksum }].map(a => [a.name, a]));
 }
 
 export function packageReleaseState(rows, sources, options) {
   const peers = new Map(sources);
   peers.delete(PACKAGE_MIGRATION);
-  const base = rows.filter(row => ![CASE_MIGRATION, PACKAGE_MIGRATION].includes(row.migration_name));
+  peers.delete(REFUND_MIGRATION);
+  const base = rows.filter(row => !RELEASE_TARGETS.includes(row.migration_name));
   assert.equal(assertUsabilityLedger(base, peers, options).state, "applied", "Refund queue correction required");
   const installed = name => {
     const attempts = rows.filter(row => row.migration_name === name);
@@ -45,13 +53,17 @@ export function packageReleaseState(rows, sources, options) {
   const hasCase = installed(CASE_MIGRATION);
   const hasPackages = installed(PACKAGE_MIGRATION);
   assert.ok(hasCase || !hasPackages, "Packages recorded before Case correction");
+  if (installed(REFUND_MIGRATION)) {
+    assert.ok(hasPackages, "Refund lifecycle recorded before packages");
+    return "refunds-installed";
+  }
   return !hasCase ? "case-required" : hasPackages ? "installed" : "ready";
 }
 
 // Materialize only the reviewed bytes. Never move the checked-out migrations.
 // An installed release can be inspected again but has no executable target.
 function stagePackageCatalog(root, destination, sources, state) {
-  assert.ok(["case-required", "ready", "installed"].includes(state));
+  assert.ok(["case-required", "ready", "installed", "refunds-installed"].includes(state));
   const migrations = join(destination, "prisma/migrations");
   mkdirSync(join(destination, "prisma"));
   mkdirSync(migrations);
@@ -62,7 +74,8 @@ function stagePackageCatalog(root, destination, sources, state) {
   }
   for (const [name, artifact] of sources) {
     if (held.includes(name) || (state === "case-required" && name === CASE_MIGRATION)
-      || (name === PACKAGE_MIGRATION && state !== "installed")) continue;
+      || (name === PACKAGE_MIGRATION && !["installed", "refunds-installed"].includes(state))
+      || (name === REFUND_MIGRATION && state !== "refunds-installed")) continue;
     assert.equal(sha256(artifact.sql), artifact.checksum);
     mkdirSync(join(migrations, name));
     writeFileSync(join(migrations, name, "migration.sql"), artifact.sql, { flag: "wx" });
@@ -70,7 +83,7 @@ function stagePackageCatalog(root, destination, sources, state) {
 }
 
 export async function inspectPackageRelease(client, root, destination, requested = PACKAGE_MIGRATION) {
-  assert.ok([CASE_MIGRATION, PACKAGE_MIGRATION].includes(requested), "Unknown release target");
+  assert.ok(RELEASE_TARGETS.includes(requested), "Unknown release target");
   const sources = packageSources(root);
   await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
@@ -92,12 +105,24 @@ export async function inspectPackageRelease(client, root, destination, requested
     const rows = (await client.query(`SELECT migration_name, checksum, finished_at, rolled_back_at,
       applied_steps_count FROM public._prisma_migrations`)).rows;
     const state = packageReleaseState(rows, sources, { historicalNumericGuard: !lab });
-    if (requested === PACKAGE_MIGRATION) {
+    const refunds = state === "refunds-installed";
+    const installed = state === "installed" || refunds;
+    if (requested === REFUND_MIGRATION) {
+      assert.ok(installed, "Apply the package preparation separately first");
+    } else if (requested === PACKAGE_MIGRATION) {
+      assert.ok(!refunds, "Package preparation superseded by refund release");
       assert.notEqual(state, "case-required", "Apply the Case correction separately first");
     } else {
-      assert.notEqual(state, "installed", "Case correction superseded by package release");
+      assert.ok(!installed, "Case correction superseded by package release");
     }
-    const installed = state === "installed";
+    const [tables] = (await client.query(`SELECT count(*)::int AS n FROM pg_class
+      WHERE relnamespace='public'::regnamespace AND relname IN ('RefundInspection','RefundObservation')`)).rows;
+    assert.equal(tables.n, refunds ? 2 : 0, "Refund tables and ledger disagree");
+    if (refunds) {
+      for (const role of ["grainline_app_runtime", "grainline_staff_read_runtime"]) {
+        await verifyRefundReadiness(client, identity.actor, role);
+      }
+    }
     const [recovery] = (await client.query(`SELECT
       proowner=current_user::regrole AND prosecdef AND proconfig=ARRAY['search_path=pg_catalog']
       AND NOT EXISTS (SELECT FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) WHERE grantee<>proowner)
@@ -128,7 +153,8 @@ export async function inspectPackageRelease(client, root, destination, requested
     const issues = await auditLiveDatabase({ client, inventory: deriveGrantInventory(destination),
       runtimeRole: "grainline_app_runtime", migrationRole: identity.actor, staffReadStage: "order-user-combined" });
     assert.deepEqual(issues, [], "Package grant audit failed");
-    const pending = state === "case-required" || (state === "ready" && requested === PACKAGE_MIGRATION);
+    const pending = state === "case-required" || (state === "ready" && requested === PACKAGE_MIGRATION)
+      || (state === "installed" && requested === REFUND_MIGRATION);
     if (pending) {
       const dir = join(destination, "prisma/migrations", requested);
       mkdirSync(dir);

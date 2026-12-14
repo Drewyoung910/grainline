@@ -18,6 +18,7 @@ on:
         options:
           - 20261130010000_correct_pending_order_case_eligibility
           - 20261213010000_prepare_order_unit_packages
+          - 20261213020000_prepare_refund_lifecycle
       confirmation:
         description: Type apply- followed by the exact selected migration name
         required: true
@@ -108,7 +109,7 @@ jobs:
               {...context.repo, run_id: run.id, filter: 'latest', per_page: 100});
             const parity = jobs.filter(job => job.name === 'Full-chain PostgreSQL 17 production parity');
             if (parity.length !== 1 || parity[0].conclusion !== 'success' ||
-                !parity[0].steps?.some(step => step.name === 'Rehearse staged per-unit shipping with unrelated migrations held' &&
+                !parity[0].steps?.some(step => step.name === 'Rehearse staged per-unit shipping and refunds with unrelated migrations held' &&
                   step.conclusion === 'success')) throw new Error('Missing shipping proof');
       - name: Check release boundaries
         run: node --test tests/order-package-release.test.mjs tests/order-package-workflow.test.mjs tests/production-migration-runner.test.mjs

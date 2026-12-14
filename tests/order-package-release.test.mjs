@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CASE_MIGRATION, PACKAGE_MIGRATION, packageSources, packageReleaseState } from "../scripts/order-package-release.mjs";
+import { CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION, packageSources, packageReleaseState } from "../scripts/order-package-release.mjs";
 import { HELD_MIGRATIONS, MIGRATION } from "../scripts/usability-read-projections-production-inspect.mjs";
 import {
   SCHEMA_NUMERIC_GUARDS_MIGRATION,
@@ -19,7 +19,7 @@ function row(name) {
     applied_steps_count: REVIEWED_MANUALLY_APPLIED_MIGRATIONS.get(name) === checksum ? 0 : 1,
   };
 }
-const base = [...sources.keys()].filter(name => !HELD_MIGRATIONS.includes(name) && name !== PACKAGE_MIGRATION).map(row);
+const base = [...sources.keys()].filter(name => !HELD_MIGRATIONS.includes(name) && name !== PACKAGE_MIGRATION && name !== REFUND_MIGRATION).map(row);
 const ready = [...base, row(CASE_MIGRATION)];
 const state = rows => packageReleaseState(rows, sources);
 
@@ -29,6 +29,8 @@ test("shipping requires the refund and Case corrections and accepts reviewed his
   assert.equal(state(base), "case-required");
   assert.equal(state(ready), "ready");
   assert.equal(state([...ready, row(PACKAGE_MIGRATION)]), "installed");
+  assert.equal(state([...ready, row(PACKAGE_MIGRATION), row(REFUND_MIGRATION)]), "refunds-installed");
+  assert.throws(() => state([...ready, row(REFUND_MIGRATION)]), /before packages/);
   assert.throws(() => state(ready.filter(r => r.migration_name !== MIGRATION)), /Refund queue correction/);
   assert.throws(() => state([...base, row(PACKAGE_MIGRATION)]), /before Case/);
   assert.throws(() => state(ready.map(r => r.migration_name === SCHEMA_NUMERIC_GUARDS_MIGRATION
@@ -42,9 +44,9 @@ test("unreviewed changes to the shipping predecessor stop the release", () => {
   assert.throws(() => state([...ready, { ...row(CASE_MIGRATION), migration_name: "unknown" }]), /ledger-only/);
 });
 
-for (const name of [CASE_MIGRATION, PACKAGE_MIGRATION]) {
+for (const name of [CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION]) {
   test(`${name} must have exactly one successful Prisma record if present`, () => {
-    const prior = name === CASE_MIGRATION ? base : ready;
+    const prior = name === CASE_MIGRATION ? base : name === PACKAGE_MIGRATION ? ready : [...ready, row(PACKAGE_MIGRATION)];
     assert.throws(() => state([...prior, row(name), row(name)]), /Multiple attempts/);
     for (const patch of [{ checksum: "changed" }, { finished_at: null }, { rolled_back_at: new Date() },
       { applied_steps_count: 0 }]) {

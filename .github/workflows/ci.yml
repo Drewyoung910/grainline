@@ -7877,7 +7877,7 @@ jobs:
         env:
           ADMIN_AUDIT_LOG_CONCURRENCY_PROOF_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/grainline_ci
         run: npm run audit:admin-audit-log-concurrency
-      - name: Rehearse staged per-unit shipping with unrelated migrations held
+      - name: Rehearse staged per-unit shipping and refunds with unrelated migrations held
         env:
           DATABASE_FULL_CHAIN_PROOF_DATABASE_URL: postgresql://ci:ci@127.0.0.1:55191/grainline_ci?sslmode=disable
         run: |
@@ -7891,7 +7891,7 @@ jobs:
             sleep 1
           done
           docker exec "$lab" pg_isready -h 127.0.0.1 -U ci -d grainline_ci -q
-          node --experimental-strip-types tools/database-full-chain/prove-label-claims-draft.mjs --held
+          node --experimental-strip-types tools/database-full-chain/prove-label-claims-draft.mjs --held --with-refunds
 
   fast_check:
     name: Fast presentation checks

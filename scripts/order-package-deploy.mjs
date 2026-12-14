@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import pg from "pg";
 import { parseProductionMigrationEnvironment, runProductionMigrationPreflight } from "./guard-production-migration-runner.mjs";
 import { postgresChannelBindingClientOptions } from "./postgres-url-safety.mjs";
-import { CASE_MIGRATION, PACKAGE_MIGRATION, inspectPackageRelease } from "./order-package-release.mjs";
+import { RELEASE_TARGETS, inspectPackageRelease } from "./order-package-release.mjs";
 
 // The disposable PG17 rehearsal uses this same deploy path with its own local connection.
 export async function deployReviewedTarget(client, directUrl, root, temp, requested, record) {
@@ -36,7 +36,7 @@ async function main() {
     GITHUB_WORKFLOW_REF: workflow, GITHUB_RUN_ATTEMPT: attempt } = process.env;
   assert.equal(workflow, "Drewyoung910/grainline/.github/workflows/order-package-production.yml@refs/heads/main");
   assert.equal(attempt, "1");
-  assert.ok([CASE_MIGRATION, PACKAGE_MIGRATION].includes(requested));
+  assert.ok(RELEASE_TARGETS.includes(requested));
   assert.equal(confirmation, `apply-${requested}`);
   await runProductionMigrationPreflight(config);
   const client = new pg.Client({ connectionString: config.directUrl,
