@@ -617,9 +617,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     const reduceMotion = window.matchMedia?.(
       "(prefers-reduced-motion: reduce)",
     ).matches;
-    document
-      .querySelector("main[data-cart-steps]")
-      ?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
+    const cart = document.querySelector("main[data-cart-steps]");
+    // The previous step's submit button has unmounted. Announce the new
+    // step without opening the mobile keyboard or jumping past the form.
+    cart?.querySelector<HTMLElement>('[aria-current="step"]')?.focus({ preventScroll: true });
+    cart?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
   }, [stepChanged, step]);
 
   // Only the displayed payment may advance the sequence. Retire its ID
@@ -1719,10 +1721,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           return (
             <li
               key={i.id}
-              className={`cart-row${removingIds.has(i.id) ? " cart-row-leaving" : ""}`}
+              className={`cart-row @container${removingIds.has(i.id) ? " cart-row-leaving" : ""}`}
               aria-busy={removingIds.has(i.id) || undefined}
             >
-              <div className="cart-row-content flex gap-4 py-4">
+              <div className="cart-row-content flex gap-4 py-4 @max-[15rem]:flex-col">
                 {img ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img

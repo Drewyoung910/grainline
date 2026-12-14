@@ -387,7 +387,7 @@ describe("post-launch UI follow-ups", () => {
     assert.doesNotMatch(header, /max-w-6xl/);
     // Search grows to the reviewed 820px cap, the text nav follows it, and
     // the tools sit at the far right without an oversized avatar gap.
-    assert.match(header, /data-header-search-slot className="flex min-w-\[240px\] max-w-\[820px\] flex-1"/);
+    assert.match(header, /data-header-search-slot className="flex min-w-\[168px\] max-w-\[820px\] flex-1 xl:min-w-\[240px\]"/);
     assert.match(header, /data-header-actions className="ml-auto flex shrink-0 items-center gap-2"/);
   });
 

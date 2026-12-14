@@ -557,7 +557,7 @@ export default function NotificationBell({
       <button
         ref={triggerRef}
         onClick={handleOpen}
-        className={`group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press ${open && !closing ? "bg-current/10" : ""}`}
+        className={`group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press max-lg:max-h-[40px] max-lg:max-w-[40px] ${open && !closing ? "bg-current/10" : ""}`}
         aria-label="Notifications"
         aria-expanded={open}
         aria-haspopup="dialog"

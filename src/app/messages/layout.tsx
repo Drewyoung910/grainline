@@ -7,7 +7,7 @@ import WorkspaceSidebarData from "@/components/WorkspaceSidebarData";
 export default function MessagesLayout({ children }: { children: React.ReactNode }) {
   return (
     // Keep loading feedback independent of the inbox or conversation layout.
-    <Suspense fallback={<div role="status" className="grid min-h-[calc(100dvh-var(--site-header-offset))] place-items-center text-sm text-neutral-600">
+    <Suspense fallback={<div role="status" className="grid min-h-[calc(100svh-var(--site-header-offset))] place-items-center text-sm text-neutral-600">
       Loading messages…
     </div>}>
       <MessageWorkspaceShell

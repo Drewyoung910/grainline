@@ -35,11 +35,24 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   const [state, setState] = useState(initialAddress?.state ?? "");
   const [postalCode, setPostalCode] = useState(initialAddress?.postalCode ?? "");
   const [phone, setPhone] = useState(formatUsPhoneForInput(initialAddress?.phone ?? ""));
-  const [saveAddress, setSaveAddress] = useState(true);
+  // This may be a gift or a resumed checkout. Reusing an address for
+  // delivery does not imply saving it to the buyer’s account.
+  const [saveAddress, setSaveAddress] = useState(false);
   // A failed read is not the same as "no saved address". Say so, offer a
   // retry, and don't default to overwriting an address we couldn't see.
   const [loadFailed, setLoadFailed] = useState(false);
-  const [errors, setErrors] = useState<FieldErrors>({});
+  const [retry, setRetry] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [invalidAttempts, setInvalidAttempts] = useState(0);
+  // After the first submission keep the descriptions current as fields
+  // change, but move focus only when the buyer explicitly submits again.
+  const errors: FieldErrors = invalidAttempts ? validate() : {};
+  useEffect(() => {
+    if (!invalidAttempts) return;
+    const first = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    first?.focus({ preventScroll: true });
+    first?.scrollIntoView({ block: "center", behavior: "instant" });
+  }, [invalidAttempts]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(isSignedIn && !initialAddress);
   const [saving, setSaving] = useState(false);
@@ -102,11 +115,11 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
       return;
     }
     const controller = new AbortController();
-    void loadSavedAddress(controller.signal);
+    void loadSavedAddress(controller.signal, retry > 0);
     return () => controller.abort();
-    // Only the first mount reads the saved address; a supplied address wins.
+    // Read on mount or explicit retry. A supplied address wins.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSignedIn, loadSavedAddress]);
+  }, [isSignedIn, loadSavedAddress, retry]);
 
   function validate(): FieldErrors {
     const e: FieldErrors = {};
@@ -122,9 +135,11 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
     e.preventDefault();
     if (savingRef.current) return;
     const fieldErrors = validate();
-    setErrors(fieldErrors);
     setSaveError(null);
-    if (Object.keys(fieldErrors).length > 0) return;
+    if (Object.keys(fieldErrors).length > 0) {
+      setInvalidAttempts(previous => previous + 1);
+      return;
+    }
 
     const address: ShippingAddress = {
       name: name.trim(),
@@ -174,20 +189,21 @@ export default function ShippingAddressForm({ onConfirm, onBack, isSignedIn, ini
   }
 
   return (
-    <form noValidate onSubmit={handleSubmit} className="space-y-4">
+    <form ref={formRef} noValidate onSubmit={handleSubmit} className="space-y-4">
       {loadFailed && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          <span>We couldn&apos;t load your saved address. Enter one below or try again.</span>
+          <span>We couldn&apos;t load your saved address. Enter one below or try again. A saved address will replace what you enter.</span>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
+            disabled={saving}
             onClick={() => {
+              if (savingRef.current) return;
               setLoadFailed(false);
               setLoading(true);
-              void loadSavedAddress(new AbortController().signal, true).then((loaded) => {
-                // A successful retry restores the usual default.
-                if (loaded && mountedRef.current) setSaveAddress(true);
-              });
+              // Cancel on unmount just like the initial read. Loading an
+              // address does not grant permission to save future edits.
+              setRetry(previous => previous + 1);
             }}
           >
             Try again

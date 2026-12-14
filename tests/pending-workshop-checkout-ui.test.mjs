@@ -215,11 +215,11 @@ test("the shop-update message has its visible label associated with the field", 
 });
 
 const address = { name: "Fixture person", line1: "Fixture address", line2: "", city: "Austin", state: "TX", postalCode: "78701", phone: "" };
-function shipping(t, put) {
+function shipping(t, put, initialAddress = address) {
   const confirmations = [];
   let back = 0;
   const f = fixture(t, "src/components/ShippingAddressForm.tsx", {
-    isSignedIn: true, initialAddress: address,
+    isSignedIn: true, initialAddress,
     onConfirm: (value) => confirmations.push(value), onBack: () => { back += 1; },
   }, put, { "@/lib/usStates": states });
   f.render();
@@ -227,9 +227,22 @@ function shipping(t, put) {
     submit: () => nodes(f.render()).find((node) => node.type === "form").props.onSubmit({ preventDefault() {} }) };
 }
 
+function chooseSave(f) {
+  nodes(f.render()).find(n => n.props.type === "checkbox").props.onChange({ target: { checked: true } });
+}
+
+test("revisiting a delivery address does not silently overwrite the account address", async t => {
+  const f = shipping(t, async () => { throw new Error("Unexpected save"); });
+  assert.equal(nodes(f.render()).find(n => n.props.type === "checkbox").props.checked, false);
+  await f.submit();
+  assert.deepEqual(f.confirmations, [address]);
+  assert.deepEqual(f.requests, []);
+});
+
 test("address saving dispatches once for two immediate submits", async (t) => {
   const pending = deferred();
   const f = shipping(t, () => pending.promise);
+  chooseSave(f);
   const submit = nodes(f.render()).find((node) => node.type === "form").props.onSubmit;
   const first = submit({ preventDefault() {} });
   const second = submit({ preventDefault() {} });
@@ -243,6 +256,7 @@ test("address saving dispatches once for two immediate submits", async (t) => {
 test("pending address fields are locked but Back remains available", async (t) => {
   const pending = deferred();
   const f = shipping(t, () => pending.promise);
+  chooseSave(f);
   const saving = f.submit();
   const tree = f.render();
   const activeFields = enabledFields(tree).length;
@@ -260,6 +274,7 @@ test("pending address fields are locked but Back remains available", async (t) =
 test("a refused address save keeps the address and permits a deliberate retry", async (t) => {
   let requests = 0;
   const f = shipping(t, async () => response({}, ++requests === 1 ? 500 : 200));
+  chooseSave(f);
   await f.submit();
   assert.deepEqual(f.confirmations, []);
   assert.equal(nodes(f.render()).find((node) => node.props?.id === "sa-line1").props.value, address.line1);
@@ -270,6 +285,7 @@ test("a refused address save keeps the address and permits a deliberate retry", 
 
 test("invalid address input still refuses the save before any request", async (t) => {
   const f = shipping(t, async () => { throw new Error("Unexpected save"); });
+  chooseSave(f);
   nodes(f.render()).find((node) => node.props?.id === "sa-name").props.onChange({ target: { value: "" } });
   await f.submit();
   assert.deepEqual(f.requests, []);
@@ -1439,3 +1455,72 @@ for (const sameMaker of [true, false]) {
     assert.equal(f.view().some(n => n.props.onConfirm), false);
   });
 }
+
+test("invalid shipping details focus the first error only on submission and recover field by field", async t => {
+  const f = shipping(t, async () => response({ ok: true }));
+  chooseSave(f);
+  const form = nodes(f.render()).find(n => n.type === "form");
+  const events = [];
+  const input = id => nodes(f.render()).find(n => n.props.id === id).props;
+  const type = (id, value) => input(id).onChange({ target: { value } });
+  form.props.ref.current = {
+    querySelector(selector) {
+      assert.equal(selector, '[aria-invalid="true"]');
+      return {
+        focus: () => events.push("focus"),
+        scrollIntoView: ({ block }) => events.push(block),
+      };
+    },
+  };
+  type("sa-name", "  ");
+  type("sa-zip", "12");
+  await f.submit();
+  assert.equal(input("sa-name")["aria-invalid"], true);
+  assert.equal(input("sa-zip")["aria-invalid"], true);
+  type("sa-name", "Alex");
+  assert.equal(input("sa-name")["aria-invalid"], false);
+  assert.equal(input("sa-zip")["aria-invalid"], true);
+  assert.deepEqual(events, ["focus", "center"]);
+  await f.submit();
+  f.render();
+  assert.deepEqual(events, ["focus", "center", "focus", "center"]);
+  assert.equal(f.requests.length, 0);
+  type("sa-zip", "78701");
+  assert.equal(input("sa-zip")["aria-invalid"], false);
+  await f.submit();
+  assert.equal(f.confirmations.length, 1);
+  assert.equal(events.length, 4);
+});
+
+test("retrying a saved address never silently opts back into saving edits", async t => {
+  let reads = 0;
+  const f = shipping(t, async () => ++reads === 1 ? response({}, 503) : response(address), null);
+  await flush();
+  const checkbox = () => nodes(f.render()).find(n => n.props.type === "checkbox").props;
+  assert.equal(checkbox().checked, false);
+  checkbox().onChange({ target: { checked: true } });
+  checkbox().onChange({ target: { checked: false } });
+  nodes(f.render()).find(n => n.props.children === "Try again").props.onClick();
+  f.render();
+  await flush();
+  assert.equal(checkbox().checked, false);
+  nodes(f.render()).find(n => n.props.id === "sa-name").props.onChange({ target: { value: "Gift recipient" } });
+  await f.submit();
+  assert.equal(f.confirmations[0].name, "Gift recipient");
+  assert.deepEqual(f.requests.map(r => r.method ?? "GET"), ["GET", "GET"]);
+});
+
+test("leaving the address step cancels an outstanding retry", async t => {
+  const late = deferred();
+  let reads = 0;
+  const f = shipping(t, () => ++reads === 1 ? response({}, 503) : late.promise, null);
+  await flush();
+  nodes(f.render()).find(n => n.props.children === "Try again").props.onClick();
+  f.render();
+  f.unmount();
+  assert.equal(f.requests[1].signal.aborted, true);
+  const before = f.writes.length;
+  late.resolve(response(address));
+  await flush();
+  assert.equal(f.writes.length, before);
+});

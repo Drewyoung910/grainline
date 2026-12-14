@@ -52,11 +52,11 @@ describe("motion stability guardrails", () => {
     const css = source("src/app/globals.css");
     assert.match(
       cart,
-      /className=\{`cart-row\$\{removingIds\.has\(i\.id\) \? " cart-row-leaving" : ""\}`\}/,
+      /className=\{`cart-row @container\$\{removingIds\.has\(i\.id\) \? " cart-row-leaving" : ""\}`\}/,
     );
     assert.match(
       cart,
-      /className="cart-row-content flex gap-4 py-4"/,
+      /className="cart-row-content flex gap-4 py-4 @max-\[15rem\]:flex-col"/,
     );
     assert.match(css, /\.cart-row\s*\{[\s\S]*grid-template-rows: 1fr/);
     assert.match(css, /\.cart-row-leaving\s*\{[\s\S]*grid-template-rows: 0fr/);
@@ -76,7 +76,7 @@ describe("motion stability guardrails", () => {
     const mapSection = source("src/components/MakersMapSection.tsx");
     // The slot holds Sign in's width for signed-out visitors, and only the
     // avatar's width otherwise, so the nav doesn't sit off to the left.
-    assert.match(header, /inline-flex shrink-0 justify-end \$\{isLoaded && !isSignedIn \? "w-\[84px\] pl-1" : "w-10"\}/);
+    assert.match(header, /inline-flex shrink-0 justify-end \$\{isLoaded && !isSignedIn \? "min-w-\[84px\] pl-1" : "w-10"\}/);
     assert.match(header, /fallback=\{[\s\S]*isLoaded \? \(/);
     assert.match(map, /cooperativeGestures: embedded && window\.matchMedia/);
     assert.match(mapSection, /<AllSellersMap embedded/);

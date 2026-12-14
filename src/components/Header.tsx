@@ -528,7 +528,7 @@ export default function Header() {
   const iconButtonClass =
     "group relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 ease-out [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press [&>svg]:block [&>svg]:shrink-0";
   const mobileIconButtonClass =
-    "relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press [&>svg]:block [&>svg]:shrink-0";
+    "relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-[8px] text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:hover:bg-current/10 focus:outline-none focus-visible:bg-current/10 press [&>svg]:block [&>svg]:shrink-0";
   const navLinkClass = (href: string) => {
     const current = pathname === href || pathname.startsWith(`${href}/`);
     return `relative inline-flex py-1 text-[15px] font-medium text-current transition-[scale,opacity] duration-150 ease-out after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[1.5px] after:origin-left after:bg-current after:transition-transform after:duration-300 after:ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:after:scale-x-100 active:opacity-70 press ${
@@ -564,7 +564,7 @@ export default function Header() {
       />
       <nav
         aria-label="Main navigation"
-        className="mx-auto flex max-w-[1600px] items-center gap-2 px-3 py-2.5 sm:px-6 lg:gap-5 lg:px-8 lg:py-3 xl:gap-6"
+        className="mx-auto flex max-w-[1600px] items-center gap-[6px] px-[12px] py-2.5 sm:px-6 lg:gap-[16px] lg:px-[24px] lg:py-3 xl:gap-6"
       >
         {/* Logo: one mask so its color can follow the header from cream over
             the photo to espresso on frosted paper. */}
@@ -583,12 +583,12 @@ export default function Header() {
         </Link>
 
         {/* ── Desktop (lg+): search, nav, tools ─────────────────────────── */}
-        <div className="hidden min-w-0 flex-1 items-center gap-5 lg:flex xl:gap-7">
-          <span data-header-search-slot className="flex min-w-[240px] max-w-[820px] flex-1">
+        <div className="hidden min-w-0 flex-1 items-center gap-[16px] lg:flex xl:gap-7">
+          <span data-header-search-slot className="flex min-w-[168px] max-w-[820px] flex-1 xl:min-w-[240px]">
             <SearchBar tone={clear ? "glass" : "solid"} />
           </span>
 
-          <div data-header-nav className="flex shrink-0 items-center gap-6">
+          <div data-header-nav className="flex shrink-0 items-center gap-[18px] xl:gap-6">
             <Link href="/browse" aria-current={navLinkCurrent("/browse")} className={navLinkClass("/browse")}>
               Browse
             </Link>
@@ -635,7 +635,7 @@ export default function Header() {
                 search after first paint on every signed-out desktop load. */}
             {/* Signed in, the avatar sits one even step after the cart. The
                 wider slot is only held for the signed-out Sign in pill. */}
-            <span className={`inline-flex shrink-0 justify-end ${isLoaded && !isSignedIn ? "w-[84px] pl-1" : "w-10"}`}>
+            <span className={`inline-flex shrink-0 justify-end ${isLoaded && !isSignedIn ? "min-w-[84px] pl-1" : "w-10"}`}>
               <Show
                 when="signed-in"
                 fallback={
@@ -663,7 +663,7 @@ export default function Header() {
         </div>
 
         {/* ── Mobile/tablet right: bell | search | cart | menu (< lg) ───── */}
-        <div className="ml-auto flex items-center gap-0.5 lg:hidden">
+        <div className="ml-auto flex items-center gap-[2px] lg:hidden">
           {/* Clerk resolves after first paint. Keeping this conditional item at
               the row's left edge prevents it from shifting search/cart/menu. */}
           <Show when="signed-in">
@@ -704,7 +704,7 @@ export default function Header() {
             data-cart-target=""
             onPointerUp={(event) => event.currentTarget.blur()}
           >
-            <span className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:group-hover/cart:bg-current/10 group-focus-visible/cart:bg-current/10 motion-safe:group-active/cart:scale-[var(--press,0.92)] [&>svg]:block [&>svg]:shrink-0">
+            <span className="relative inline-flex h-[40px] w-[40px] items-center justify-center rounded-full text-current transition-[background-color,scale] duration-200 [@media(hover:hover)]:group-hover/cart:bg-current/10 group-focus-visible/cart:bg-current/10 motion-safe:group-active/cart:scale-[var(--press,0.92)] [&>svg]:block [&>svg]:shrink-0">
               <ShoppingBag size={20} />
               {visibleCartCount != null && visibleCartCount > 0 && (
                 <span key={cartBumpCount} className={`absolute -top-1 -right-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-medium leading-none text-white${cartBumpCount > 0 ? " badge-bump" : ""}`}>
