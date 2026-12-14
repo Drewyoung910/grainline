@@ -29,6 +29,7 @@ import {
   readCartSessionJson,
   writeCartSessionJson,
 } from "@/lib/cartSessionStorage";
+import { checkoutReceiptPath } from "@/lib/checkoutSuccessState";
 import { clientSecretMatchesSession } from "@/lib/checkoutStockReservationRepairState";
 import { localAccountSignal } from "@/lib/localAccountState";
 import {
@@ -634,7 +635,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return () => ids.splice(0).forEach(dismiss);
   }, [step, dismiss]);
 
+  const receiptMayBePartialRef = React.useRef(false);
   const clearCompletedCheckoutSessions = React.useCallback(() => {
+    receiptMayBePartialRef.current = false;
     setCompletedSessionIds(new Set());
   }, []);
 
@@ -655,11 +658,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     clearCartSessionStorage({ includeAddress: true });
     clearCartGiftNotes();
     setHeldCheckout(null);
-    const params = new URLSearchParams({
-      session_id: sessionIds[sessionIds.length - 1],
-      session_ids: sessionIds.join(","),
-    });
-    router.replace(`/checkout/success?${params.toString()}`);
+    router.replace(checkoutReceiptPath(
+      sessionIds[sessionIds.length - 1], sessionIds, receiptMayBePartialRef.current,
+    ));
   }
 
   function applyFailedRollbackRecovery(
@@ -816,6 +817,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           ![address.line2, address.phone].every(field => field == null || typeof field === "string")
         ))
       ) throw new Error("Could not verify checkout status.");
+      receiptMayBePartialRef.current = data.receiptMayBePartial === true;
       setResumeIssue(null);
       if (resumedProcessingSessions.length > 0) {
         const heldEntries = [
@@ -2702,17 +2704,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   setCurrentPaymentIndex((prev) => prev + 1);
                 } else {
                   // All payments complete — clean up and redirect
-                  clearCartSessionStorage({ includeAddress: true });
-                  clearCartGiftNotes();
                   const sessionIds = [...new Set([
                     ...Array.from(completedSessionIds),
                     ...clientSecrets.map((entry) => entry.sessionId),
                   ])];
-                  const params = new URLSearchParams({
-                    session_id: sessionIds[sessionIds.length - 1],
-                    session_ids: sessionIds.join(","),
-                  });
-                  router.replace(`/checkout/success?${params.toString()}`);
+                  replaceWithCompletedCheckout(sessionIds);
                 }
               }}
             />

@@ -23,8 +23,10 @@ function load(path, ports = {}, globals = {}) {
   return compiledModule.exports;
 }
 const concurrency = await import("../src/lib/concurrency.ts");
+const repair = await import("../src/lib/checkoutStockReservationRepairState.ts");
 const checkoutState = load("src/lib/checkoutSuccessState.ts", {
   "./concurrency.ts": concurrency,
+  "./checkoutStockReservationRepairState.ts": repair,
 });
 const draftState = load("src/lib/formDraftChange.ts");
 const tagState = await import("../src/lib/tags.ts");
@@ -39,9 +41,10 @@ function text(tree) { return nodes(tree).filter((node) => typeof node !== "objec
 
 // Execute the actual page, not a duplicate receipt algorithm. All ports are
 // no-network fixtures: receipt authority deliberately knows buyer, not group.
-async function receiptFixture(status, { primary = "cs_primary", extras = "cs_other" } = {}) {
+async function receiptFixture(status, { primary = "cs_primary", extras = "cs_other", partial, override, now = Date.now } = {}) {
   const reads = [];
   const retrieves = [];
+  const options = [];
   let returnUrl;
   const orders = {
     cs_primary: { id: "primary", currency: "usd", itemsSubtotalCents: 10000, items: [] },
@@ -51,18 +54,21 @@ async function receiptFixture(status, { primary = "cs_primary", extras = "cs_oth
     "next/link": { __esModule: true, default: "a" },
     "next/navigation": { redirect: (url) => { throw new Error(`redirect:${url}`); } },
     "node:timers/promises": { setTimeout: async () => {} },
-    "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: async (id) => {
+    "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: async (id, _params, config) => {
+      options.push(config);
       retrieves.push(id);
       if (id !== "cs_primary" && status === "unknown") throw new Error("controlled lookup failure");
       if (id === "cs_primary" && status === "offline") throw new Error("private lookup message");
       const first = id === "cs_primary";
       const unpaid = first ? ["pending", "foreign-pending", "expired"].includes(status) : status === "unpaid-extra";
       return {
+        mode: "payment", livemode: false,
         id: status === "wrong-id" ? "cs_wrong" : id, payment_status: unpaid ? "unpaid" : "paid", status: status === "expired" ? "expired" : "complete",
         metadata: {
           buyerId: (first ? status === "foreign-pending" : status === "other-buyer") ? "another-buyer" : "buyer",
           checkoutGroupId: first || ["same", "unpaid-extra"].includes(status) ? "current" : "older",
         },
+        ...override?.(id),
       };
     } } } } },
     "@/components/LocalDate": { __esModule: true, default: "date" },
@@ -70,9 +76,10 @@ async function receiptFixture(status, { primary = "cs_primary", extras = "cs_oth
     "./ProcessingRefresh": { __esModule: true, default: "processing-refresh" },
     "@/lib/pageAuth": { ensureUserForPage: async (url) => { returnUrl = url; return { id: "buyer" }; } },
     "@/lib/checkoutSuccessState": checkoutState,
+    "@/lib/checkoutStockReservationRepairState": repair,
     "@/lib/publicPaths": { publicListingPath: () => "/listing/fixture" },
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: (cents) => `CENTS:${cents}` },
-    "@/lib/orderTotals": { orderTotalCents: (order) => order.itemsSubtotalCents },
+    "@/lib/orderTotals": load("src/lib/orderTotals.ts"),
     "@/lib/orderCheckoutReceiptAuthority": { readBuyerCheckoutReceipts: async (buyer, ids) => {
       assert.equal(buyer, "buyer");
       reads.push([...ids]);
@@ -82,10 +89,10 @@ async function receiptFixture(status, { primary = "cs_primary", extras = "cs_oth
       checkoutReceiptRatelimit: {},
       safeRateLimitOpen: async () => ({ success: status !== "limited", reset: Date.now() + 60_000 }),
     },
-  }).default;
-  const result = await Page({ searchParams: Promise.resolve({ session_id: primary, session_ids: extras }) });
+  }, { Date: { now } }).default;
+  const result = await Page({ searchParams: Promise.resolve({ session_id: primary, session_ids: extras, partial }) });
   const tree = typeof result.type === "function" ? result.type(result.props) : result;
-  return { reads, retrieves, returnUrl, text: text(tree), tree };
+  return { reads, retrieves, options, returnUrl, text: text(tree), tree };
 }
 for (const status of ["pending", "offline"]) {
   test(`receipt refresh keeps ${status} payment out of the cart without exposing order data`, async () => {
@@ -94,7 +101,7 @@ for (const status of ["pending", "offline"]) {
     assert.deepEqual(result.retrieves, ["cs_primary"]);
     assert.match(result.text, /before paying again|do not pay again/i);
     assert.doesNotMatch(result.text, /CENTS|successful|has been paid|private lookup|cs_primary/);
-    assert.ok(nodes(result.tree).some((n) => n.props?.href === "/dashboard/orders"));
+    assert.ok(nodes(result.tree).some((n) => n.props?.href === "/account/orders"));
     assert.ok(nodes(result.tree).some((n) => n.props?.href === "/support"));
     assert.equal(nodes(result.tree).some((n) => n.type === "processing-refresh"), status === "pending");
   });
@@ -126,6 +133,70 @@ test("receipt limit always includes the primary even when it comes last", async 
   assert.equal(result.reads[0].length, 20);
   assert.equal(result.reads[0][0], "cs_primary");
   assert.match(result.text, /2\s+additional checkout/);
+});
+
+test("receipt truncation remains visible after sign-in and cannot add payments to a total", async () => {
+  const extras = Array.from({ length: 49 }, (_, i) => "cs_extra_" + i).join(",");
+  const result = await receiptFixture("foreign", { extras });
+  assert.match(result.text, /partial receipt/i);
+  const params = new URL(result.returnUrl, "https://example.test").searchParams;
+  assert.equal(params.get("partial"), "1");
+  assert.equal(params.get("session_ids").split(",").length, 19);
+  const restored = await receiptFixture("foreign", { extras: params.get("session_ids"), partial: params.get("partial") });
+  assert.deepEqual(restored.reads, [["cs_primary"]]);
+  assert.match(restored.text, /partial receipt/i);
+  assert.ok(nodes(restored.tree).some(n => n.props?.href === "/account/orders" && n.props.children === "See all orders"));
+  assert.doesNotMatch(restored.text, /CENTS:60000/);
+  for (const status of ["missing", "offline", "pending"]) {
+    const waiting = await receiptFixture(status, { partial: "1" });
+    assert.match(waiting.text, /partial receipt/i);
+  }
+});
+
+test("a receipt only credits completed payment sessions from the same environment", async () => {
+  for (const change of [{ status: "open" }, { status: "expired" }, { mode: "setup" }, { livemode: undefined }]) {
+    const primary = await receiptFixture("same", { override: () => change });
+    assert.deepEqual(primary.reads, []);
+    assert.doesNotMatch(primary.text, /CENTS|successful|been paid/);
+    const extra = await receiptFixture("same", { override: id => id === "cs_other" ? change : {} });
+    assert.deepEqual(extra.reads, [["cs_primary"]]);
+    assert.match(extra.text, /couldn’t confirm/);
+  }
+  const mixed = await receiptFixture("same", { override: id => ({ livemode: id === "cs_other" }) });
+  assert.deepEqual(mixed.reads, [["cs_primary"]]);
+});
+
+test("paid count includes delayed orders while the displayed subtotal only covers recorded orders", async () => {
+  const result = await receiptFixture("same", { extras: "cs_waiting" });
+  assert.deepEqual(result.reads, [["cs_primary", "cs_waiting"]]);
+  assert.match(result.text, /2\s+payments\s+confirmed/i);
+  assert.match(result.text, /1\s+order is\s+still being recorded/i);
+  assert.match(result.text, /recorded orders only/i);
+  assert.match(result.text, /CENTS:10000/);
+  assert.ok(nodes(result.tree).some(n => n.type === "processing-refresh"));
+});
+
+test("a missing checkout group cannot silently discard other requested payments", async () => {
+  const result = await receiptFixture("same", { override: () => ({ metadata: { buyerId: "buyer" } }) });
+  assert.deepEqual(result.retrieves, ["cs_primary"]);
+  assert.deepEqual(result.reads, [["cs_primary"]]);
+  assert.match(result.text, /couldn’t confirm/);
+  assert.doesNotMatch(result.text, /CENTS:60000/);
+});
+
+test("slow receipt verification stays within a shared provider budget", async () => {
+  let clock = 0;
+  const result = await receiptFixture("same", {
+    extras: Array.from({ length: 19 }, (_, i) => "cs_extra_" + i).join(","),
+    now: () => clock,
+    override: id => { if (id !== "cs_primary") clock += 60000; },
+  });
+  assert.ok(result.retrieves.length > 1 && result.retrieves.length <= 4);
+  for (const opt of result.options) {
+    assert.equal(opt.maxNetworkRetries, 0);
+    assert.ok(opt.timeout > 0 && opt.timeout <= 5000);
+  }
+  assert.match(result.text, /couldn’t confirm/);
 });
 
 test("a paid session awaiting its order never describes unconfirmed links as paid orders", async () => {

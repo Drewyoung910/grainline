@@ -7,7 +7,8 @@ import LocalDate from "@/components/LocalDate";
 import CartCountRefresh from "./CartCountRefresh";
 import ProcessingRefresh from "./ProcessingRefresh";
 import { ensureUserForPage } from "@/lib/pageAuth";
-import { checkCheckoutSessionGroup, checkoutReceiptSessionGroups, checkoutSuccessParams, checkoutSuccessSessionIds, isCheckoutSessionId } from "@/lib/checkoutSuccessState";
+import { matchesPaymentSession } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutReceiptPath, checkCheckoutSessionGroup, checkoutReceiptSessionGroups, checkoutSuccessParams, checkoutSuccessSessionIds, isCheckoutSessionId } from "@/lib/checkoutSuccessState";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents as calculateOrderTotalCents } from "@/lib/orderTotals";
@@ -120,9 +121,10 @@ function ReceiptLines({
 export default async function CheckoutSuccessPage({
   searchParams,
 }: {
-  searchParams: Promise<{ session_id?: string | string[]; session_ids?: string | string[] }>;
+  searchParams: Promise<{ session_id?: string | string[]; session_ids?: string | string[]; partial?: string | string[] }>;
 }) {
-  const { sessionId, sessionIds: rawSessionIds } = checkoutSuccessParams(await searchParams);
+  const params = await searchParams;
+  const { sessionId, sessionIds: rawSessionIds } = checkoutSuccessParams(params);
   if (!isCheckoutSessionId(sessionId)) redirect("/cart");
   const { sessionIds: requestedSessionIds, truncatedCount } = checkoutSuccessSessionIds({
     sessionId,
@@ -131,25 +133,42 @@ export default async function CheckoutSuccessPage({
 
   // Signing in comes back to the whole group, not just the primary session.
   const others = requestedSessionIds.filter((id) => id !== sessionId);
-  const me = await ensureUserForPage(
-    `/checkout/success?session_id=${encodeURIComponent(sessionId)}${
-      others.length > 0 ? `&session_ids=${encodeURIComponent(others.join(","))}` : ""
-    }`,
-  );
+  const partial = truncatedCount > 0 || params.partial === "1";
+  const me = await ensureUserForPage(checkoutReceiptPath(sessionId, requestedSessionIds, partial));
+  const notice = partial ? (
+    <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+      This may be a partial receipt. {truncatedCount > 0 && (
+        <>{truncatedCount} additional checkout {truncatedCount === 1 ? "session was" : "sessions were"} omitted. </>
+      )}
+      Amounts shown cover only the orders listed here.{" "}
+      <Link href="/account/orders" className="underline underline-offset-4">See all orders</Link>
+    </p>
+  ) : null;
+
+  // Share a deadline across the primary read and the bounded extra reads.
+  const deadline = Date.now() + 10_000;
+  function retrieveSession(id: string) {
+    const timeout = Math.min(5_000, deadline - Date.now());
+    if (timeout <= 0) throw new Error("Receipt verification timed out");
+    return stripe.checkout.sessions.retrieve(id, {}, { timeout, maxNetworkRetries: 0 });
+  }
 
   let s: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>;
   try {
-    s = await stripe.checkout.sessions.retrieve(sessionId);
+    s = await retrieveSession(sessionId);
   } catch {
     // A provider timeout is not evidence that the buyer should pay again.
     // Don't expose a receipt or poll unverified session IDs.
-    return <PaymentUnconfirmed processing={false} />;
+    return <PaymentUnconfirmed notice={notice} processing={false} />;
   }
 
   const sessionMetadata = (s.metadata ?? {}) as Record<string, string | undefined>;
   if (s.id !== sessionId || !sessionMetadata.buyerId || sessionMetadata.buyerId !== me.id) redirect("/cart");
+  if (!matchesPaymentSession(s, sessionId) || (s.payment_status === "paid" && s.status !== "complete")) {
+    return <PaymentUnconfirmed notice={notice} processing={false} />;
+  }
   if (s.payment_status !== "paid") {
-    if (s.status === "complete") return <PaymentUnconfirmed processing />;
+    if (s.status === "complete") return <PaymentUnconfirmed notice={notice} processing />;
     redirect("/cart");
   }
 
@@ -157,28 +176,27 @@ export default async function CheckoutSuccessPage({
   // Stripe says belong to this same checkout: one buyer, one checkout group.
   // Without this, a hand-built link could group unrelated past orders into
   // one "N orders paid" total.
-  const primaryGroupId = sessionMetadata.checkoutGroupId ?? null;
+  const primaryGroupId = sessionMetadata.checkoutGroupId;
   // Three outcomes per extra session: confirmed same checkout (its order
   // counts in this receipt), confirmed elsewhere (dropped), or unconfirmed
   // because payment or lookup is pending. Unknown sessions never add an order to
   // the paid total (the receipt read only knows the buyer, not the group);
   // they show as still confirming, and the page keeps checking.
-  const groupCheckAllowed = others.length === 0 || (
-    await safeRateLimitOpen(
+  const groupCheckAllowed = others.length > 0 && typeof primaryGroupId === "string" &&
+    primaryGroupId.trim().length > 0 && primaryGroupId.length <= 100 &&
+    (await safeRateLimitOpen(
       checkoutReceiptRatelimit,
       `checkout-success-group:${me.id}`,
-    )
-  ).success;
-  const checked = others.length > 0 && primaryGroupId && groupCheckAllowed
+    )).success;
+  const checked = groupCheckAllowed
     ? await checkCheckoutSessionGroup({
         sessionIds: others,
         buyerId: me.id,
         checkoutGroupId: primaryGroupId,
-        retrieveSession: (id) => stripe.checkout.sessions.retrieve(id),
+        livemode: s.livemode,
+        retrieveSession,
       })
-    : groupCheckAllowed
-      ? []
-      : others.map((id) => ({ id, status: "unknown" as const }));
+    : others.map((id) => ({ id, status: "unknown" as const }));
   const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(sessionId, checked);
 
   // A cart checkout with several makers reads the whole group; a single
@@ -217,7 +235,7 @@ export default async function CheckoutSuccessPage({
           <header className="space-y-1">
             <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
             <p className="text-neutral-600 text-sm">
-              {orders.length} {orders.length === 1 ? "order has" : "orders have"} been paid.
+              {sessionIds.length} {sessionIds.length === 1 ? "payment" : "payments"} confirmed.
             </p>
           </header>
 
@@ -227,14 +245,10 @@ export default async function CheckoutSuccessPage({
               <ProcessingRefresh />
               {pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being recorded. Please don’t pay again.</p>}
               {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet. We’ll check again. The total includes only confirmed receipts.</p>}
-              <Link href="/dashboard/orders" className="underline underline-offset-4">See your orders</Link>
+              <Link href="/account/orders" className="underline underline-offset-4">See your orders</Link>
             </div>
           )}
-          {truncatedCount > 0 && (
-            <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              {truncatedCount} additional checkout {truncatedCount === 1 ? "session was" : "sessions were"} omitted from this receipt view. Check your orders for the full list.
-            </div>
-          )}
+          {notice}
 
           <section className="card-section">
             <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
@@ -244,7 +258,10 @@ export default async function CheckoutSuccessPage({
                   Buyer: {orders[0]?.buyerLabel ?? "Guest"}
                 </div>
               </div>
-              <div className="text-sm font-semibold">
+              <div className="text-right text-sm font-semibold">
+                {!hasMixedCurrencies && (pendingCount > 0 || unconfirmedCount > 0 || partial) && (
+                  <div className="text-xs font-normal text-neutral-600">Recorded orders only</div>
+                )}
                 {hasMixedCurrencies ? `${orders.length} receipts` : fmtMoney(totalChargedCents, currency)}
               </div>
             </div>
@@ -271,20 +288,20 @@ export default async function CheckoutSuccessPage({
           </section>
 
           <div className="flex flex-wrap gap-3">
-            <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+            <Link href="/account/orders" className="btn btn-primary">View my orders</Link>
             <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
           </div>
         </main>
       );
     }
 
-    return <PaymentProcessing />;
+    return <PaymentProcessing notice={notice} />;
   }
 
   const order = requestedOrders[0] ?? null;
 
   if (!order) {
-    return <PaymentProcessing />;
+    return <PaymentProcessing notice={notice} />;
   }
 
   const currency = order.currency || DEFAULT_CURRENCY;
@@ -301,6 +318,7 @@ export default async function CheckoutSuccessPage({
         </p>
       </header>
 
+      {notice}
       <section className="card-section">
         <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
           <div className="text-sm">
@@ -314,14 +332,14 @@ export default async function CheckoutSuccessPage({
       </section>
 
       <div className="flex flex-wrap gap-3">
-        <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+        <Link href="/account/orders" className="btn btn-primary">View my orders</Link>
         <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
       </div>
     </main>
   );
 }
 
-function PaymentUnconfirmed({ processing }: { processing: boolean }) {
+function PaymentUnconfirmed({ processing, notice }: { processing: boolean; notice: React.ReactNode }) {
   return (
     <main className="mx-auto max-w-3xl space-y-6 p-4 pb-10 sm:p-8">
       {processing && <ProcessingRefresh recountCart={false} />}
@@ -332,8 +350,9 @@ function PaymentUnconfirmed({ processing }: { processing: boolean }) {
         {processing ? "We’ll check again for about a minute." : "Refresh this page to check again."}{" "}
         Check your orders before paying again. If you see a charge but no order, contact support.
       </p>
+      {notice}
       <div className="flex flex-wrap gap-3">
-        <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+        <Link href="/account/orders" className="btn btn-primary">View my orders</Link>
         <Link href="/support" className="btn btn-secondary">Contact support</Link>
       </div>
     </main>
@@ -341,7 +360,7 @@ function PaymentUnconfirmed({ processing }: { processing: boolean }) {
 }
 
 // Only the primary payment is guaranteed here. Extra links may be unverified.
-function PaymentProcessing() {
+function PaymentProcessing({ notice }: { notice: React.ReactNode }) {
   return (
     <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
       <ProcessingRefresh />
@@ -352,8 +371,9 @@ function PaymentProcessing() {
           Please don’t pay again. If the order is still missing, contact support.
         </p>
       </header>
+      {notice}
       <div className="flex flex-wrap gap-3">
-        <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+        <Link href="/account/orders" className="btn btn-primary">View my orders</Link>
         <Link href="/support" className="btn btn-secondary">Contact support</Link>
         <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
       </div>

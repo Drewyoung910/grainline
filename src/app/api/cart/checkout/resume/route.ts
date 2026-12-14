@@ -29,6 +29,9 @@ export const maxDuration = 30;
 // Bound external reads per request and leave time to send a retry response.
 // The optional cart banner gets one provider timeout across the whole cart.
 const READ_CONCURRENCY = 4;
+// grainline_checkout_reservation_resume returns at most 20 completed rows,
+// without a has-more flag. A full page is not proof of a complete receipt.
+const RESUME_HISTORY_LIMIT = 20;
 const LOOKUP_MS = 5_000;
 const RECOVERY_MS = 24_000;
 
@@ -359,6 +362,8 @@ export async function GET(req: Request) {
       completedSessionIds,
       processingSessions,
       shippingAddress,
+      ...(unresolvedOrder || recentCompletedReservations.length >= RESUME_HISTORY_LIMIT
+        ? { receiptMayBePartial: true } : {}),
     });
   } catch (err) {
     if (isAccountAccessError(err)) {

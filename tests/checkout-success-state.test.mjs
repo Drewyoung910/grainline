@@ -84,6 +84,7 @@ describe("checkout success session parsing", () => {
       sessionIds,
       buyerId: "buyer",
       checkoutGroupId: "group",
+      livemode: false,
       retrieveSession: async (id) => {
         active += 1;
         peak = Math.max(peak, active);
@@ -91,6 +92,7 @@ describe("checkout success session parsing", () => {
         active -= 1;
         if (id === "cs_6") throw new Error("controlled provider failure");
         return {
+          mode: "payment", status: "complete", livemode: false,
           id: id === "cs_5" ? "cs_different" : id,
           payment_status: id === "cs_4" ? "unpaid" : "paid",
           metadata: { buyerId: id === "cs_7" ? "other" : "buyer", checkoutGroupId: "group" },

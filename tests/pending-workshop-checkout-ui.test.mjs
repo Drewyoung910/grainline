@@ -3,6 +3,7 @@ import path from "node:path";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as repairPolicy from "../src/lib/checkoutStockReservationRepairState.ts";
+import * as checkoutSuccess from "../src/lib/checkoutSuccessState.ts";
 import * as cartHold from "../src/lib/cartCheckoutHold.ts";
 import * as cartGiftSelection from "../src/lib/cartGiftSelection.ts";
 import * as accountState from "../src/lib/localAccountState.ts";
@@ -906,6 +907,7 @@ function cartScreen(t, items, lookup, edits) {
     "@/lib/checkoutStockReservationRepairState": repairPolicy,
     "@/lib/useQuantitySteps": loadWithStubs(source("src/lib/useQuantitySteps.ts"), { react: page.react }),
     "@/lib/cartCheckoutHold": cartHold,
+    "@/lib/checkoutSuccessState": checkoutSuccess,
     "@/components/Toast": { useToast: () => ({ dismiss() {}, toast() {} }) },
     "@/components/RollingAmount": { default: "rolling-amount" },
     "@/lib/anonymousCart": { readAnonymousCartItems: () => [] },
@@ -1108,7 +1110,7 @@ for (const items of [[], [line]]) {
     assert.ok(retry, "the empty or populated cart must give a way to retry the failed order lookup");
     retry.props.onClick();
     await flush();
-    assert.deepEqual(f.navigation, ["/checkout/success?session_id=cs_paid&session_ids=cs_paid"]);
+    assert.deepEqual(f.navigation, ["/checkout/success?session_id=cs_paid"]);
     assert.equal(f.requests.some(url => url.includes("checkout-seller")), false);
   });
 }
@@ -1303,6 +1305,32 @@ test("cart payment recovery counts each maker once even when the previous form c
   next.onComplete();
   assert.deepEqual(f.navigation, [
     "/cart?step=payment",
-    "/checkout/success?session_id=cs_second&session_ids=cs_open%2Ccs_second",
+    "/checkout/success?session_id=cs_second&session_ids=cs_open",
   ]);
 });
+
+test("a large resumed checkout bounds the receipt link and retains its last payment", async t => {
+  const ids = Array.from({ length: 50 }, (_, i) => "cs_" + i + "_".repeat(249));
+  const f = cartScreen(t, [], () => response({ ...paidCart, completedSessionIds: ids }));
+  f.view();
+  await flush();
+  const params = new URL(f.navigation.at(-1), "https://example.test").searchParams;
+  assert.equal(params.get("session_id"), ids.at(-1));
+  assert.equal(params.get("partial"), "1");
+  assert.ok(f.navigation.at(-1).length < 5500);
+  assert.ok(params.get("session_ids").split(",").length <= 19);
+});
+
+for (const open of [false, true]) {
+  test(`a possible gap in earlier payments survives recovery with ${open ? "one" : "no"} remaining form`, async t => {
+    const f = cartScreen(t, [line], () => response({
+      ...(open ? openCart : paidCart), completedSessionIds: ["cs_previous"], receiptMayBePartial: true,
+    }));
+    f.view();
+    await flush();
+    if (open) f.view().find(n => n.type === "panel").props.onComplete();
+    const params = new URL(f.navigation.at(-1), "https://example.test").searchParams;
+    assert.equal(params.get("partial"), "1");
+    assert.equal(params.get("session_id"), open ? "cs_open" : "cs_previous");
+  });
+}

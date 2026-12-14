@@ -1,3 +1,4 @@
+import { matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 
 // The reservation resume authority and rollback endpoint both cap a checkout
@@ -36,6 +37,17 @@ export function checkoutSuccessSessionIds(input: {
   };
 }
 
+// Keep the primary even on very large carts. The partial flag is only a
+// display hint. It never changes which orders can be read or counted.
+export function checkoutReceiptPath(sessionId: string, sessionIds: readonly string[], partial = false) {
+  const bounded = checkoutSuccessSessionIds({ sessionId, sessionIds: sessionIds.join(",") });
+  const params = new URLSearchParams({ session_id: sessionId });
+  const others = bounded.sessionIds.filter(id => id !== sessionId);
+  if (others.length) params.set("session_ids", others.join(","));
+  if (partial || bounded.truncatedCount > 0) params.set("partial", "1");
+  return `/checkout/success?${params}`;
+}
+
 // A repeated query parameter reaches the page as an array.
 export function checkoutSuccessParams(params: {
   session_id?: string | string[];
@@ -55,8 +67,12 @@ export async function checkCheckoutSessionGroup(input: {
   sessionIds: readonly string[];
   buyerId: string;
   checkoutGroupId: string;
+  livemode: boolean;
   retrieveSession: (sessionId: string) => Promise<{
     id: string;
+    mode: string;
+    livemode: boolean;
+    status: string | null;
     payment_status: string;
     metadata: Record<string, string | undefined> | null;
   }>;
@@ -66,7 +82,8 @@ export async function checkCheckoutSessionGroup(input: {
     CHECKOUT_SUCCESS_STRIPE_CONCURRENCY,
     async (id) => {
       const session = await input.retrieveSession(id);
-      if (session.id !== id) return { id, status: "unknown" } as const;
+      if (!matchesPaymentSession(session, id) || session.livemode !== input.livemode ||
+          session.status !== "complete") return { id, status: "unknown" } as const;
       if (session.metadata?.buyerId !== input.buyerId ||
           session.metadata?.checkoutGroupId !== input.checkoutGroupId) {
         return { id, status: "foreign" } as const;

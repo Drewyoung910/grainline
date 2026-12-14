@@ -14,6 +14,7 @@ function withCheckoutRefs(scope) {
   scope.clientSecretMatchesSession ??= repairPolicy.clientSecretMatchesSession;
   scope.setResumeIssue ??= () => {};
   scope.accountSignal ??= new AbortController().signal;
+  scope.receiptMayBePartialRef ??= { current: false };
   scope.resumeGenerationRef ??= { current: 0 };
   scope.routeActiveRef ??= { current: true };
   scope.acceptingPricesRef ??= { current: false };
@@ -2006,6 +2007,22 @@ test("bounded recovery keeps all 50 sellers in cart order with a shared delivery
   slow.check();
 });
 
+test("a verified receipt with an unreadable sibling retains a partial warning", async () => {
+  const subject = resumeRoute({
+    sessionConfigs: [],
+    completedRows: ["cs_prior", "cs_missing"].map(stripeSessionId => ({ stripeSessionId, checkoutGroupId: "prior" })),
+    pastSession: id => {
+      if (id === "cs_missing") throw new Error("offline");
+      return { id, mode: "payment", ui_mode: "embedded", livemode: false, status: "complete", payment_status: "paid",
+        metadata: { cartId: "cart", buyerId: "buyer", checkoutGroupId: "prior" } };
+    },
+  });
+  const result = await (await subject.get()).json();
+  assert.deepEqual(result.completedSessionIds, ["cs_prior"]);
+  assert.equal(result.receiptMayBePartial, true);
+  assert.doesNotMatch(JSON.stringify(result), /cs_missing|offline/);
+});
+
 test("bounded recovery of 20 historical payments preserves receipt order and filters unrelated groups", async () => {
   const slow = slowReads();
   const rows = checkoutSellers(20).map(({ sessionId }) => ({ stripeSessionId: sessionId, checkoutGroupId: "prior" }));
@@ -2018,7 +2035,9 @@ test("bounded recovery of 20 historical payments preserves receipt order and fil
   });
   const res = await subject.get();
   assert.equal(res.status, 200);
-  assert.deepEqual((await res.json()).completedSessionIds, rows.map(row => row.stripeSessionId));
+  const body = await res.json();
+  assert.equal(body.receiptMayBePartial, true);
+  assert.deepEqual(body.completedSessionIds, rows.map(row => row.stripeSessionId));
   assert.equal(subject.state.retrieved.length, 20);
   slow.check();
 });
