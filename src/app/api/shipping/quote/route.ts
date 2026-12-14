@@ -15,7 +15,6 @@ import {
 } from "@/lib/shipping-token";
 import {
   filterShippoRatesForCheckout,
-  PICKUP_RATE_OBJECT_ID,
   resolveSellerCheckoutShippingPolicy,
   safeFallbackShippingCents,
   type NormalizedCheckoutShippoRate,
@@ -790,28 +789,18 @@ export async function POST(req: Request) {
         : "We couldn’t get a shipping price for every package. Try again or contact the maker." });
     }
 
-    let rates: unknown;
-    try {
-      rates = await lookup({ lengthCm, widthCm, heightCm, weightGrams: totalWeightGrams });
-    } catch (err) {
-      logServerError(err, {
-        source: "shipping_quote_shippo_fallback",
-        extra: { mode, sellerId, contextId },
-      });
-      outcome = sellerShippingPolicy.configuredRate ? "seller" : sellerAllowsPickup ? "pickup" : "fallback";
-      const configuredRates = configuredAndPickupRates();
-      if (configuredRates.length > 0) {
-        if (sellerShippingPolicy.configuredRate === null && sellerAllowsPickup) {
-          return pickupOnlyResponse({
-            currency,
-            contextId,
-            buyerId: me.id,
-            subjectHash,
-            ...signedDestination,
-          });
-        }
-        return privateJson({ rates: configuredRates });
+    // Only the single-parcel path can use the site fallback. Keep the
+    // same seller and pickup precedence on empty results and outages.
+    const singleParcelFallback = async (source: "shipping_quote_fallback_config" | "shipping_quote_empty_rates_fallback_config") => {
+      if (sellerShippingPolicy.configuredRate) {
+        outcome = "seller";
+        return privateJson({ rates: configuredAndPickupRates() });
       }
+      if (sellerAllowsPickup) {
+        outcome = "pickup";
+        return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
+      }
+      outcome = "fallback";
       let fallbackShippingCents: number | null | undefined;
       try {
         const siteConfig = await prisma.siteConfig.findUnique({
@@ -820,22 +809,29 @@ export async function POST(req: Request) {
         });
         fallbackShippingCents = siteConfig?.fallbackShippingCents;
       } catch (siteConfigError) {
-        logServerError(siteConfigError, {
-          source: "shipping_quote_fallback_config",
-          extra: { mode, sellerId, contextId },
-        });
+        logServerError(siteConfigError, { source, extra: { mode, sellerId, contextId } });
       }
-      const fallbackRates = [
-        fallbackRate({
+      return privateJson({
+        rates: [fallbackRate({
           amountCents: safeFallbackShippingCents(fallbackShippingCents),
           currency,
           contextId,
           buyerId: me.id,
           subjectHash,
           ...signedDestination,
-        }),
-      ];
-      return privateJson({ rates: fallbackRates });
+        })],
+      });
+    };
+
+    let rates: unknown;
+    try {
+      rates = await lookup({ lengthCm, widthCm, heightCm, weightGrams: totalWeightGrams });
+    } catch (err) {
+      logServerError(err, {
+        source: "shipping_quote_shippo_fallback",
+        extra: { mode, sellerId, contextId },
+      });
+      return await singleParcelFallback("shipping_quote_fallback_config");
     }
 
     // A malformed response must not authorize a new platform charge.
@@ -873,57 +869,14 @@ export async function POST(req: Request) {
       return unusableQuote();
     }
 
+    if (!validRates.length) return await singleParcelFallback("shipping_quote_empty_rates_fallback_config");
+
     const out = signCarrierRates(validRates);
-
-    if (out.length === 0) {
-      if (sellerShippingPolicy.configuredRate) {
-        out.push(...configuredAndPickupRates());
-      } else if (!sellerAllowsPickup) {
-        let fallbackShippingCents: number | null | undefined;
-        try {
-          const siteConfig = await prisma.siteConfig.findUnique({
-            where: { id: 1 },
-            select: { fallbackShippingCents: true },
-          });
-          fallbackShippingCents = siteConfig?.fallbackShippingCents;
-        } catch (siteConfigError) {
-          logServerError(siteConfigError, {
-            source: "shipping_quote_empty_rates_fallback_config",
-            extra: { mode, sellerId, contextId },
-          });
-        }
-        out.push(
-          fallbackRate({
-            amountCents: safeFallbackShippingCents(fallbackShippingCents),
-            currency,
-            contextId,
-            buyerId: me.id,
-            subjectHash,
-            ...signedDestination,
-          }),
-        );
-      }
-    }
-
-    const pickupOnly = out.length === 0 && sellerAllowsPickup;
-
-    // Local pickup option — injected as a synthetic rate if seller allows it.
-    // configuredAndPickupRates() already appends it on the seller-fallback path.
-    if (sellerAllowsPickup && !out.some((rate) => rate.objectId === PICKUP_RATE_OBJECT_ID)) {
+    if (sellerAllowsPickup) {
       out.unshift(pickupRate({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination }));
     }
-
-    outcome = pickupOnly ? "pickup" : validRates.length > 0 ? "carrier"
-      : sellerShippingPolicy.configuredRate ? "seller" : "fallback";
-    return privateJson({
-      rates: out,
-      ...(pickupOnly
-        ? {
-            pickupOnly: true,
-            warning: "This maker only has local pickup available for this address. Choose it only if you can pick up the order in person; no shipping label will be created.",
-          }
-        : {}),
-    });
+    outcome = "carrier";
+    return privateJson({ rates: out });
   } catch (err) {
     if (outcome !== null) outcome = "error";
     const accountResponse = accountAccessErrorResponse(err);

@@ -80,8 +80,11 @@ export async function quoteUnitShipping(
     if (result.error === "unavailable") unavailable = result;
     if (result.byService) offers.push(result);
   }
-  if (unavailable) return unavailable;
-  if (offers.length !== groups.size) return { error: "empty" } as const;
+  // With no offers there is nothing to reconcile. Otherwise apply the
+  // same service, unique ID and price rules to every responding box
+  // before permitting a maker backup. Never sign a partial carrier total.
+  const incomplete = unavailable ?? { error: "empty" } as const;
+  if (!offers.length) return incomplete;
   const rates: NormalizedCheckoutShippoRate[] = [];
   for (const [key, first] of offers[0].byService) {
     if (!first) continue;
@@ -99,6 +102,7 @@ export async function quoteUnitShipping(
         amountCents > MAX_PROVIDER_SHIPPING_CENTS) continue;
     const label = `${first.carrier} ${first.service}${estDays === null ? "" : ` (${estDays}d)`}`;
     if (label.length > 100) continue;
+    if (offers.length !== groups.size) return incomplete;
     rates.push({ ...first, label, estDays, amountCents,
       objectId: `quote-only:unit-v1:${shippingRateSubjectHash(components)}` });
   }

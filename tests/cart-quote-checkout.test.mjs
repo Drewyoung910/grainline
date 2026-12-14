@@ -537,3 +537,35 @@ for (const mode of ["single", "cart"]) {
     assert.deepEqual((await run([{ ...groundRate, amount: "0.00" }])).rates.map(rate => rate.amountCents), [0]);
   });
 }
+
+test("an outage cannot hide incompatible prices or services on the other boxes", async () => {
+  const boxes = [50, 51, 52].map(width =>
+    line("oak", 1, { id: "chair" + width, packagedWidthCm: width }));
+  const second = { ...groundRate, object_id: "second" };
+  const seller = { shippingFlatRateCents: 795 };
+  for (const missing of [() => ({ rates: [] }), () => { throw new Error("timeout"); }]) {
+    for (const items of [boxes, [...boxes].reverse()]) {
+      const run = (other, allowLocalPickup = false) => quote(items, {}, {
+        token: separateToken, seller: { ...seller, allowLocalPickup },
+        lookup: ({ width }) => width === 52 ? missing() : { rates: width === 50 ? [groundRate] : other },
+      });
+      for (const conflict of [
+        groundRate,
+        { ...second, servicelevel: { token: "ups_air", name: "Air" } },
+        { ...second, amount: "4950.00" },
+      ]) {
+        const denied = await run([conflict]);
+        assert.equal(denied.calls.length, 4);
+        assert.deepEqual(denied.rates, []);
+        assert.ok(denied.error);
+        const pickup = await run([conflict], true);
+        assert.equal(pickup.pickupOnly, true);
+        assert.deepEqual(pickup.rates.map(r => r.objectId), ["pickup"]);
+      }
+      // A compatible subset permits the maker's backup, never a partial carrier charge.
+      const backup = await run([second]);
+      assert.deepEqual(backup.rates.map(r => [r.objectId, r.amountCents]),
+        [["quote-only:unit-v1:seller-flat", 795]]);
+    }
+  }
+});

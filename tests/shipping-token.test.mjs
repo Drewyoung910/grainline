@@ -314,17 +314,6 @@ describe("shipping rate tokens", () => {
     }
   });
 
-  it("returns the explicit pickup-only warning when Shippo fails", () => {
-    const quoteRoute = readFileSync("src/app/api/shipping/quote/route.ts", "utf8");
-    const catchBranch = quoteRoute.slice(
-      quoteRoute.indexOf('source: "shipping_quote_shippo_fallback"'),
-      quoteRoute.indexOf("let fallbackShippingCents", quoteRoute.indexOf('source: "shipping_quote_shippo_fallback"')),
-    );
-
-    assert.match(catchBranch, /sellerShippingPolicy\.configuredRate === null && sellerAllowsPickup/);
-    assert.match(catchBranch, /return pickupOnlyResponse/);
-  });
-
   it("refreshes visible shipping rates before their signed tokens expire", () => {
     const selector = readFileSync("src/components/ShippingRateSelector.tsx", "utf8");
 

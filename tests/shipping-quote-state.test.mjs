@@ -342,8 +342,6 @@ describe("shipping quote state helpers", () => {
     assert.match(route, /resolveSellerCheckoutShippingPolicy\(\{/);
     assert.match(route, /if \(!sellerShippingPolicy\.useCalculatedShipping\) \{/);
     assert.match(route, /sellerConfiguredRate\(\{/);
-    assert.match(route, /if \(out\.length === 0\) \{\s*if \(sellerShippingPolicy\.configuredRate\) \{\s*out\.push\(\.\.\.configuredAndPickupRates\(\)\)/s);
-    assert.match(route, /!out\.some\(\(rate\) => rate\.objectId === PICKUP_RATE_OBJECT_ID\)/);
     assert.equal(route.split("sellerShippingQuoteState({").length - 1, 2);
     assert.match(route, /buyerUserId: me\.id,[\s\S]*cartId: cart\.id,[\s\S]*listingId: null/);
     assert.match(route, /buyerUserId: me\.id,[\s\S]*cartId: null,[\s\S]*listingId: listing\.id/);
@@ -355,7 +353,6 @@ describe("shipping quote state helpers", () => {
     assert.match(route, /if \(filtered\.blockedByCarrierPreference\) \{/);
     assert.match(route, /if \(sellerAllowsPickup\) \{\s*return pickupOnlyResponse/s);
     assert.match(route, /No shipping rates matched this maker's carrier preferences\./);
-    assert.match(route, /if \(out\.length === 0\) \{/);
     assert.match(route, /out\.unshift\(pickupRate\(\{ currency, contextId, buyerId: me\.id, subjectHash, \.\.\.signedDestination \}\)\)/);
   });
 
@@ -364,8 +361,8 @@ describe("shipping quote state helpers", () => {
 
     assert.match(route, /import \{ logServerError \} from "@\/lib\/serverErrorLogger"/);
     assert.match(route, /source: "shipping_quote_shippo_fallback"/);
-    assert.match(route, /source: "shipping_quote_fallback_config"/);
-    assert.match(route, /source: "shipping_quote_empty_rates_fallback_config"/);
+    assert.match(route, /singleParcelFallback\("shipping_quote_fallback_config"\)/);
+    assert.match(route, /singleParcelFallback\("shipping_quote_empty_rates_fallback_config"\)/);
     assert.match(route, /source: "shipping_quote_route"/);
     assert.match(route, /extra: \{ mode, sellerId, contextId \}/);
     assert.doesNotMatch(route, /console\.error\("Shippo quote failed; returning signed fallback rate:", err\)/);
