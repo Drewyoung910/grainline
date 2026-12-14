@@ -36,6 +36,12 @@ CREATE TABLE public."PostageEvidence" (
   "creditChanged" boolean NOT NULL DEFAULT false,
   "pairChanged" boolean NOT NULL DEFAULT false,
   "reversedCents" integer NOT NULL DEFAULT 0,
+  "correctionReversal" bytea,
+  correction bytea,
+  "correctedCents" integer,
+  "comparedAt" timestamptz,
+  CHECK (num_nonnulls("correctionReversal",correction,"correctedCents","comparedAt") IN (0,4)),
+  CHECK ("correctedCents" IS NULL OR "correctedCents" BETWEEN 1 AND "reversedCents"),
   CHECK ("reversedCents" BETWEEN 0 AND coalesce(cents,0)),
   CHECK (("challengedAt" IS NOT NULL) = ("creditChanged" OR "pairChanged" OR "reversedCents">0)),
   CHECK ("challengedAt" IS NULL OR "matchedAt" IS NOT NULL),
@@ -49,6 +55,32 @@ CREATE INDEX ON public."PostageEvidence" ("orderId");
 ALTER TABLE public."PostageEvidence" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."PostageEvidence" FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON public."PostageEvidence" FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
+-- One namespace for evidence references across packages and roles. An
+-- ordinary repayment cannot also serve as a corrective transfer or vice versa.
+CREATE TABLE public."PostageReference" (
+  digest bytea PRIMARY KEY,
+  parcel uuid NOT NULL REFERENCES public."PostageEvidence"(parcel) ON DELETE RESTRICT
+);
+ALTER TABLE public."PostageReference" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."PostageReference" FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public."PostageReference" FROM PUBLIC,grainline_app_runtime,grainline_staff_read_runtime;
+CREATE FUNCTION public.grainline_postage_claim_refs() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $refs$
+BEGIN
+  INSERT INTO public."PostageReference"(digest,parcel)
+    SELECT digest,NEW.parcel FROM unnest(ARRAY[
+      CASE WHEN TG_OP='INSERT' THEN NEW.deduction END,
+      CASE WHEN NEW.repayment IS DISTINCT FROM OLD.repayment THEN NEW.repayment END,
+      CASE WHEN NEW.correction IS DISTINCT FROM OLD.correction THEN NEW.correction END,
+      CASE WHEN NEW."correctionReversal" IS DISTINCT FROM OLD."correctionReversal" THEN NEW."correctionReversal" END
+    ]) AS r(digest) WHERE digest IS NOT NULL ORDER BY digest;
+  RETURN NEW;
+END
+$refs$;
+REVOKE ALL ON FUNCTION public.grainline_postage_claim_refs() FROM PUBLIC,grainline_app_runtime,grainline_staff_read_runtime;
+CREATE TRIGGER grainline_postage_claim_refs AFTER INSERT OR UPDATE OF repayment,correction,"correctionReversal"
+  ON public."PostageEvidence" FOR EACH ROW EXECUTE FUNCTION public.grainline_postage_claim_refs();
 
 -- Capture the original identifiers as digests only, before tracking cleanup.
 CREATE FUNCTION public.grainline_capture_postage_void() RETURNS trigger
@@ -165,6 +197,63 @@ END
 $challenge$;
 REVOKE ALL ON FUNCTION public.grainline_postage_challenge(text,uuid,text,text,integer)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
+-- Owner-only rehearsal. Recheck the entire void inventory after network
+-- reads. No transfer, staff acknowledgment or release of any order hold.
+CREATE FUNCTION public.grainline_postage_record_corrections(target text, original_transfer text,
+  original_charge text, snapshot jsonb) RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $corrections$
+DECLARE
+  receipt public."PostageEvidence"%ROWTYPE;
+  item jsonb;
+  observed integer := 0;
+  changed boolean := false;
+  found_correction boolean := false;
+  replacement bytea;
+  reversal bytea;
+BEGIN
+  IF jsonb_typeof(snapshot) IS DISTINCT FROM 'object' THEN RETURN 'conflict'; END IF;
+  PERFORM FROM public."Order" WHERE id=target AND "reviewNeeded"
+    AND "stripeTransferId"=original_transfer AND "stripeChargeId"=original_charge FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'conflict'; END IF;
+  FOR receipt IN SELECT * FROM public."PostageEvidence" WHERE "orderId"=target ORDER BY parcel FOR UPDATE LOOP
+    observed := observed+1;
+    item := snapshot->(receipt.parcel::text);
+    IF observed>100 OR jsonb_typeof(item) IS DISTINCT FROM 'object' OR receipt."matchedAt" IS NULL
+      OR receipt.transfer IS DISTINCT FROM sha256(convert_to(original_transfer,'UTF8'))
+      OR receipt.charge IS DISTINCT FROM sha256(convert_to(original_charge,'UTF8'))
+      OR receipt.deduction IS DISTINCT FROM sha256(convert_to(item->>'reversalId','UTF8'))
+      OR receipt.repayment IS DISTINCT FROM sha256(convert_to(item->>'repaymentId','UTF8'))
+      OR item->'cents' IS DISTINCT FROM to_jsonb(receipt.cents)
+      OR item->'reversedCents' IS DISTINCT FROM to_jsonb(receipt."reversedCents") THEN
+      RAISE EXCEPTION USING ERRCODE='P7101';
+    END IF;
+    IF receipt."reversedCents"=0 THEN
+      IF item ?| ARRAY['correctionId','repaymentReversalId'] THEN RAISE EXCEPTION USING ERRCODE='P7101'; END IF;
+      CONTINUE;
+    END IF;
+    found_correction := true;
+    IF coalesce(item->>'correctionId','') !~ '^tr_[A-Za-z0-9]{1,252}$'
+      OR coalesce(item->>'repaymentReversalId','') !~ '^trr_[A-Za-z0-9]{1,251}$'
+      OR item->>'correctionId'=original_transfer THEN RAISE EXCEPTION USING ERRCODE='P7101'; END IF;
+    replacement := sha256(convert_to(item->>'correctionId','UTF8'));
+    reversal := sha256(convert_to(item->>'repaymentReversalId','UTF8'));
+    IF receipt.correction IS NULL THEN
+      UPDATE public."PostageEvidence" SET correction=replacement,"correctionReversal"=reversal,
+        "correctedCents"=receipt."reversedCents","comparedAt"=clock_timestamp() WHERE parcel=receipt.parcel;
+      changed := true;
+    ELSIF receipt.correction<>replacement OR receipt."correctionReversal"<>reversal
+      OR receipt."correctedCents"<>receipt."reversedCents" THEN RAISE EXCEPTION USING ERRCODE='P7101';
+    END IF;
+  END LOOP;
+  IF NOT found_correction OR observed<>(SELECT count(*) FROM jsonb_object_keys(snapshot)) THEN
+    RAISE EXCEPTION USING ERRCODE='P7101';
+  END IF;
+  RETURN CASE WHEN changed THEN 'recorded' ELSE 'replay' END;
+EXCEPTION WHEN unique_violation OR SQLSTATE 'P7101' THEN RETURN 'conflict';
+END
+$corrections$;
+REVOKE ALL ON FUNCTION public.grainline_postage_record_corrections(text,text,text,jsonb)
+  FROM PUBLIC,grainline_app_runtime,grainline_staff_read_runtime;
 
 -- This acknowledges a single evidence pair. It cannot dismiss the order,
 -- change a balance, or authorize a refund. No raw references in the audit.
@@ -316,7 +405,7 @@ BEGIN
   PERFORM FROM public."Order" WHERE id=target AND "reviewNeeded" FOR UPDATE;
   IF NOT FOUND THEN RETURN NULL; END IF;
   FOR item IN
-    SELECT e.parcel,p.ordinal,e.cents,e.currency,e."creditChanged",e."pairChanged",e."reversedCents"
+    SELECT e.parcel,p.ordinal,e.cents,e.currency,e."creditChanged",e."pairChanged",e."reversedCents",e."correctedCents"
       FROM public."PostageEvidence" e LEFT JOIN (
         SELECT id,row_number() OVER (ORDER BY "itemId",unit) AS ordinal
           FROM public."OrderPackage" WHERE "orderId"=target
@@ -328,7 +417,8 @@ BEGIN
     entries := entries || (jsonb_build_object('parcel',item.parcel,'ordinal',item.ordinal,
       'cents',item.cents,'currency',item.currency,'state',preview->>'state','version',preview->>'version')
       || CASE WHEN preview->>'state'='challenged' THEN jsonb_build_object('issues', jsonb_build_object(
-        'creditChanged',item."creditChanged",'pairChanged',item."pairChanged",'reversedCents',item."reversedCents"))
+        'creditChanged',item."creditChanged",'pairChanged',item."pairChanged",'reversedCents',item."reversedCents",
+        'comparedCents',item."correctedCents"))
         ELSE '{}'::jsonb END);
   END LOOP;
   IF entries='[]'::jsonb THEN RETURN NULL; END IF;

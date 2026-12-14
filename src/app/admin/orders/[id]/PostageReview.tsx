@@ -84,6 +84,12 @@ export default function PostageReview({ orderId, panel }: { orderId: string; pan
                   <li>Maker repayment reversed by {formatCurrencyCents(row.issues.reversedCents)}.
                     Check the original transfer and any corrections before sending money.</li>
                 )}
+                {row.issues.comparedCents != null && (
+                  <li>Previously compared correction of {formatCurrencyCents(row.issues.comparedCents)}.{" "}
+                    {row.issues.comparedCents < row.issues.reversedCents
+                      ? "The reversal has since increased. Check the latest payment records."
+                      : "Verify current settlement before taking any action."}</li>
+                )}
                 {row.issues.creditChanged && <li>Carrier credit changed. Check the current billing statement.</li>}
                 {row.issues.pairChanged && <li>Conflicting receipt references. Verify which records belong to this package.</li>}
               </ul>

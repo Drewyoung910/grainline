@@ -220,3 +220,33 @@ export async function readPostageCorrections(
     return { state: "unavailable" } as const;
   }
 }
+
+type CorrectionInput = Parameters<typeof readPostageCorrections>[0];
+type CorrectionRow = Pick<RepaymentBox["label"], "reversalId" | "repaymentId" | "cents"> &
+  { reversedCents: number; correctionId?: string; repaymentReversalId?: string };
+
+// Test harness only. The recorder receives an immutable-by-value snapshot
+// of the verified inputs, never the caller's mutable request or provider bodies.
+export async function recordPostageCorrections(
+  input: CorrectionInput, transfers: Readers["transfers"],
+  record: (order: string, transfer: string, charge: string, rows: Record<string, CorrectionRow>) => Promise<unknown>,
+) {
+  if (input.labels.length > 100 || input.corrections.length > 100) return "conflict";
+  const snapshot = { ...input, labels: input.labels.map(label => ({...label})),
+    corrections: input.corrections.map(link => ({...link})) };
+  const comparison = await readPostageCorrections(snapshot, transfers);
+  if (comparison.state !== "compared") return comparison.state;
+  const links = new Map(snapshot.corrections.map(link => [link.packageId,link]));
+  const rows = Object.fromEntries(snapshot.labels.map(({packageId, reversalId, repaymentId, cents}) => {
+    const link = links.get(packageId);
+    return [packageId, { reversalId, repaymentId, cents, reversedCents:link?.reversedCents ?? 0,
+      ...(link && { correctionId:link.correctionId, repaymentReversalId:link.repaymentReversalId }) }];
+  }));
+  try {
+    const result = await record(snapshot.orderId,snapshot.transferId,snapshot.chargeId,rows);
+    if (result === "recorded" || result === "replay" || result === "conflict") return result;
+  } catch {
+    // An ambiguous write must be retried with the original references.
+  }
+  return "unavailable";
+}

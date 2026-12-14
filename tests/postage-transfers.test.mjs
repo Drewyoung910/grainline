@@ -1,4 +1,4 @@
-import { readPostageCorrections, readPostagePair, reconcilePostagePair, recheckPostageRepayment } from "../src/lib/postageProvider.ts";
+import { recordPostageCorrections, readPostageCorrections, readPostagePair, reconcilePostagePair, recheckPostageRepayment } from "../src/lib/postageProvider.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkPostageTransfers as check, comparePostageCorrections } from "../src/lib/postageTransfers.ts";
@@ -347,4 +347,36 @@ test("a slow transfer read exhausts the shared budget before checking more packa
   };
   assert.deepEqual(await readPostageCorrections({...expected,corrections:links},transfers),{state:"unavailable"});
   assert.equal(reads,1);
+});
+
+test("a lost correction response retries only on request with the same verified snapshot", async () => {
+  const {links,changed,reversals,fixes} = correctionFixture();
+  const input = {...expected,corrections:links};
+  const transfers = {
+    retrieve:async id=>[original,...changed,...fixes].find(t=>t.id===id),
+    retrieveReversal:async (_,id)=>[...deductions,...reversals].find(t=>t.id===id),
+  };
+  const writes = [];
+  const save = async (...args) => {
+    writes.push(args);
+    if (writes.length === 1) throw new Error("private");
+    return "replay";
+  };
+  const copy = structuredClone(input);
+  const first = recordPostageCorrections(copy,transfers,save);
+  copy.labels[0].repaymentId = "tr_wrong";
+  copy.corrections[0].correctionId = "tr_wrong";
+  copy.orderId = "wrong";
+  assert.equal(await first,"unavailable");
+  assert.equal(writes.length,1);
+  assert.equal(await recordPostageCorrections(input,transfers,save),"replay");
+  assert.deepEqual(writes[0],writes[1]);
+  assert.deepEqual(writes[0].slice(0,3),[orderId,transferId,chargeId]);
+  assert.deepEqual(writes[0][3].parcel1,{cents:6100,reversedCents:250,repaymentId:"tr_paid1",
+    reversalId:"trr_box1",correctionId:"tr_fixed0",repaymentReversalId:"trr_return0"});
+  fixes[0].amount++;
+  assert.equal(await recordPostageCorrections(input,transfers,save),"conflict");
+  transfers.retrieve = async()=>{throw new Error("private");};
+  assert.equal(await recordPostageCorrections(input,transfers,save),"unavailable");
+  assert.equal(writes.length,2);
 });

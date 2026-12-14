@@ -101,6 +101,11 @@ async function verifyStaffReviewUpgrade(staff) {
 
 const receiptDigest = id => createHash("sha256").update(id).digest("hex");
 
+async function saveCorrections(client, order, transfer, charge, rows) {
+  return (await client.query("SELECT public.grainline_postage_record_corrections($1,$2,$3,$4) AS result",
+    [order,transfer,charge,rows])).rows[0].result;
+}
+
 async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   const { labels, credits, repayments, transferId } = snapshot;
   await owner.query(readFileSync(join(findRepositoryRoot(), "docs/rls-drafts/postage-evidence.sql"), "utf8"));
@@ -492,19 +497,27 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
   const reopened = await panel();
   assert.deepEqual(reopened,{entries:[{parcel,ordinal:null,cents:725,currency:"usd",state:"challenged",version:null,
-    issues:{creditChanged:false,pairChanged:false,reversedCents:1}}],
+    issues:{creditChanged:false,pairChanged:false,reversedCents:1,comparedCents:null}}],
     closeVersion:null});
   assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
   assert.deepEqual(await close(ready.version),{state:"held"});
   assert.deepEqual(await panel(),reopened);
+  const compareArchived = (correctionId,repaymentReversalId) => saveCorrections(owner,orderId,transferId,chargeId,{
+    [parcel]:{repaymentId:"tr_repaidPast",reversalId:"trr_past1",cents:725,reversedCents:1,correctionId,repaymentReversalId},
+  });
+  for (const [payment, reversal] of [["tr_correction","trr_archive"],["tr_archive","trr_return"],
+    ["tr_maker0","trr_archive"]]) assert.equal(await compareArchived(payment,reversal),"conflict");
+  assert.equal(await compareArchived("tr_archive","trr_archive"),"recorded");
+  assert.equal(await compareArchived("tr_archive","trr_archive"),"replay");
   const firstSeen = async () => (await owner.query(`SELECT "challengedAt"::text AS stamp
     FROM public."PostageEvidence" WHERE parcel=$1`,[parcel])).rows[0].stamp;
   const stamp = await firstSeen();
   assert.equal(await challenge(orderId,parcel,"repayment_changed","tr_repaidPast",725),"challenged");
   assert.equal(await challenge(orderId,parcel,"credit_changed","billPast",null),"challenged");
   assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
-  assert.deepEqual((await panel()).entries[0].issues,{creditChanged:true,pairChanged:false,reversedCents:725});
+  assert.deepEqual((await panel()).entries[0].issues,{creditChanged:true,pairChanged:false,reversedCents:725,comparedCents:1});
   assert.equal(await firstSeen(),stamp);
+  assert.equal(await compareArchived("tr_archive","trr_archive"),"conflict");
   assert.deepEqual(await close(),{state:"held"});
   assert.deepEqual(await lookup(),[]);
   assert.deepEqual((await owner.query(`SELECT o."reviewNeeded",o."buyerDataPurgedAt" IS NOT NULL AS purged,
@@ -1349,11 +1362,53 @@ async function packages(a, b, afterPause, installRefunds) {
         reversalReceipts,changed,[returned],[fixed]);
       assert.deepEqual(compare({...correction,packageId:labels[1].packageId}),{state:"conflict"});
       assert.deepEqual(compare(correction),{state:"compared",packages:[{packageId:labels[0].packageId,correctedCents:250}]});
+      const {recordPostageCorrections} = await import("../../src/lib/postageProvider.ts");
+      const source = {
+        retrieve:async id=>[transfer,...changed,fixed].find(t=>t.id===id),
+        retrieveReversal:async (_,id)=>[...reversalReceipts,returned].find(t=>t.id===id),
+      };
+      const write = fn => recordPostageCorrections({...expected,corrections:[correction]},source,fn);
+      const peer = new pg.Client({connectionString:target.href});
+      await peer.connect();
+      try {
+        for (const client of [a.db,staffDb]) {
+          await assert.rejects(saveCorrections(client,orderId,transfer.id,expected.chargeId,{}),{code:"42501"});
+          await assert.rejects(client.query('SELECT * FROM public."PostageReference"'),{code:"42501"});
+        }
+        for (const patch of [{reversedCents:249},{repaymentId:changed[1].id},{correctionId:changed[1].id},
+          {repaymentReversalId:labels[1].reversalId}]) {
+          assert.equal(await write((o,t,c,rows)=>{
+            Object.assign(rows[correction.packageId],patch);
+            return saveCorrections(owner,o,t,c,rows);
+          }),"conflict");
+        }
+        assert.equal(await write((o,t,c,rows)=>saveCorrections(owner,o,t,c,{...rows,extra:{}})),"conflict");
+        assert.equal(await write((o,t,c,rows)=>{
+          delete rows[labels[1].packageId];
+          return saveCorrections(owner,o,t,c,rows);
+        }),"conflict");
+        assert.equal((await owner.query('SELECT FROM public."PostageEvidence" WHERE correction IS NOT NULL')).rowCount,0);
+        const outcomes = await Promise.all([owner,peer].map(db=>write(saveCorrections.bind(null,db))));
+        assert.deepEqual(outcomes.sort(),["recorded","replay"]);
+        const recorded = () => owner.query(`SELECT "comparedAt"::text, "correctedCents",
+          octet_length(correction) AS bytes FROM public."PostageEvidence" WHERE parcel=$1`,[correction.packageId]);
+        const firstWrite = (await recorded()).rows;
+        assert.equal(firstWrite[0].bytes,32);
+        assert.equal(firstWrite[0].correctedCents,250);
+        assert.equal(await write(saveCorrections.bind(null,owner)),"replay");
+        assert.equal(await write((o,t,c,rows)=>{
+          rows[correction.packageId].correctionId="tr_different";
+          return saveCorrections(owner,o,t,c,rows);
+        }),"conflict");
+        assert.deepEqual((await recorded()).rows,firstWrite);
+      } finally {
+        await peer.end();
+      }
       const afterComparison = (await staffDb.query(
         "SELECT public.grainline_postage_panel('checker',$1) AS panel",[orderId])).rows[0].panel;
       assert.equal(afterComparison.closeVersion,null);
       assert.deepEqual(afterComparison.entries.find(e=>e.parcel===correction.packageId).issues,
-        {reversedCents:250,creditChanged:true,pairChanged:true});
+        {reversedCents:250,creditChanged:true,pairChanged:true,comparedCents:250});
       assert.deepEqual(await postageReview(), { reason:"postage", dismissible:false });
       const saved = new Map(["NODE_ENV","POSTAGE_REHEARSAL","ADMIN_PIN_COOKIE_SECRET"]
         .map(key => [key,process.env[key]]));
@@ -1409,6 +1464,7 @@ async function packages(a, b, afterPause, installRefunds) {
         "SELECT public.grainline_postage_record_pair($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS result",
         [resolved.orderId,resolved.packageId,transactionId,reversalId,resolved.transferId,resolved.chargeId,
           resolved.cents,resolved.currency,credit,repayment,refund])).rows[0].result;
+      assert.equal(await latePair("newcredit","tr_correction"),"conflict");
       assert.equal(await latePair("newcredit","tr_new","refund0"), "conflict");
       assert.equal(await latePair(credits[0].id, "tr_new"), "conflict");
       assert.equal(await latePair("newcredit", repayments[0].id), "conflict");

@@ -25,14 +25,14 @@ test("reject inconsistent panel responses and provider data before rendering", a
 });
 
 test("show all confirmed discrepancies together without offering a release action", async () => {
-  const issues = { creditChanged:true, pairChanged:true, reversedCents:1 };
+  const issues = { creditChanged:true, pairChanged:true, reversedCents:1, comparedCents:null };
   const row = {...item, state:"challenged", version:null, issues};
   const read = entry => authority.readPostagePanel({$queryRaw:async()=>[{result:{
     entries:[entry],closeVersion:null,
   }}]},"checker","order");
   for (const value of [null,undefined,{...issues,reversedCents:726},{...issues,reversedCents:-1},
-    {...issues,reversedCents:0.5},{...issues,transferId:"private"},
-    {creditChanged:false,pairChanged:false,reversedCents:0}]) {
+    {...issues,comparedCents:2},{...issues,comparedCents:0},{...issues,reversedCents:0.5},{...issues,transferId:"private"},
+    {creditChanged:false,pairChanged:false,reversedCents:0,comparedCents:null}]) {
     await assert.rejects(read({...row,issues:value}));
   }
   await assert.rejects(read({...item,issues}));
@@ -42,6 +42,13 @@ test("show all confirmed discrepancies together without offering a release actio
   assert.match(html,/Maker repayment reversed by .*0[.]01/);
   assert.match(html,/Carrier credit changed/);
   assert.match(html,/Conflicting receipt references/);
+  for (const reversedCents of [1,725]) {
+    const updated = await read({...row,issues:{...issues,comparedCents:1,reversedCents}});
+    const rendered = renderToStaticMarkup(React.createElement(View,{orderId:"order",panel:updated}));
+    assert.match(rendered,/Previously compared correction of .*0[.]01/);
+    assert.match(rendered,reversedCents===1 ? /Verify current settlement/ : /reversal has since increased/);
+    assert.doesNotMatch(rendered,/<form|<button/);
+  }
   assert.doesNotMatch(html,/<form|<button/);
 });
 
