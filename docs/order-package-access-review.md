@@ -77,4 +77,12 @@ The disposable rehearsal accepts incoming label transaction and deduction refere
 
 The partial-void fixture clears the shipping rate, verifies both tracking rows disappeared, then uses the lookup and simulated provider reader for a $7.25 credit. Without the billing entry it stays pending. With posted evidence it records once. A later credit challenge prevents the earlier staff preview from being confirmed. Ordinary refunds remain held.
 
-This handles supplied references only. There is no automated discovery from stored digests. The fixture supplies trusted incoming IDs, original destination and test mode. No production ingestion, new runtime grant, tracking retention or release change. Verify the source and association of these inputs and run the complete deletion workflow before considering rollout.
+This handles supplied references only. There is no automated discovery from stored digests. The fixture supplies trusted incoming IDs, original destination and test mode. No production ingestion, new runtime grant, tracking retention or release change. Verify the source and association of these inputs before considering rollout.
+
+## Account deletion with package evidence
+
+The PostgreSQL 17 rehearsal calls the real account deletion blocker and local anonymization services with separate application and account-deletion Prisma clients. A delivered order older than 180 days still blocks both participants while its shipping review is open. The transaction rechecks the blocker even when invoked directly. The refused attempt leaves both packages in place and the local job in a retryable failed state.
+
+Only the disposable fixture switches the order to a previously resolved state and advances the retry schedule. Maker deletion removes tracking and package rows while keeping the buyer's address and the buyer's packages at another shop. The buyer retry clears the address and those other packages. Both identities are anonymized, unrelated users remain intact, the local job completes, and repeat deletion returns already deleted. The original void can still be matched using both incoming financial references.
+
+This does not prove a staff path to resolve an open review. Open postage reviews can prevent account deletion indefinitely until reconciliation is available. Keep per-unit issuance blocked. The fixture uses an in-memory lock, no linked Stripe account, no external media and no Clerk call. External deletion, distributed lock behavior, provider failures and retention policy remain separate checks.

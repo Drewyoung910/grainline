@@ -3,6 +3,8 @@
 // With --held start on a fresh marked lab instead. Rebuild the release baseline there.
 // No Shippo or Stripe calls. Two independent app sessions use the real
 // wrappers and Prisma SQL parameters on the same contested order.
+import ts from "typescript";
+import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -194,20 +196,139 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   console.log("PG17 postage receipts bound to separate boxes, stale and duplicate acknowledgments and audit rollback passed");
 }
 
-async function seedOrder(orderId, separate = false) {
+// Load the actual local anonymization path. Fail on unrecognized dependencies
+// instead of silently replacing a database operation with a no-op.
+function deletionService(prisma, effects, failures) {
+  const locks = new Map();
+  const modules = new Map(Object.entries({
+    "@/lib/db": { prisma },
+    "@/lib/accountDeletionSideEffectDb": { getAccountDeletionSideEffectClient: () => effects },
+    "@/lib/ratelimit": { redis: {
+      set: async (key, token) => {
+        if (locks.has(key)) return null;
+        locks.set(key,token);
+        return "OK";
+      },
+      createScript: () => ({ eval: async ([key],[token]) =>
+        locks.get(key) === token && locks.delete(key) ? 1 : 0 }),
+    } },
+    "@/lib/searchCache": { revalidatePublicSellerVisibilityCaches() {} },
+    "@/lib/accountStateCache": { invalidateAccountStateCache: async () => {} },
+    "@/lib/stripe": {}, "@/lib/r2": {}, "@aws-sdk/client-s3": {}, "server-only": {},
+    "@sentry/nextjs": { captureException: e => failures.push(e), captureMessage: m => failures.push(m) },
+  }));
+  function load(name) {
+    if (modules.has(name)) return modules.get(name);
+    if (!name.startsWith("@/lib/")) {
+      assert.match(name,/^(?:@prisma\/client|(?:node:)?crypto|sanitize-html)$/);
+      return createRequire(import.meta.url)(name);
+    }
+    const file = "src/" + name.slice(2).replace(/\.ts$/, "") + ".ts";
+    const { outputText } = ts.transpileModule(readFileSync(file,"utf8"), {
+      compilerOptions: { module:ts.ModuleKind.CommonJS, esModuleInterop:true, target:ts.ScriptTarget.ES2022 },
+    });
+    const exports = {};
+    modules.set(name,exports);
+    new Function("exports","require",outputText)(exports, dependency =>
+      load(dependency.startsWith("./") ? "@/lib/"+dependency.slice(2) : dependency));
+    return exports;
+  }
+  return load("@/lib/accountDeletion");
+}
+
+async function provePackageDeletion(prisma) {
+  const url = new URL(target);
+  url.username = "grainline_account_deletion_runtime";
+  url.password = randomUUID();
+  await owner.query(`ALTER ROLE grainline_account_deletion_runtime LOGIN PASSWORD '${url.password}'`);
+  const effects = new PrismaClient({ adapter: new PrismaPg({ connectionString:url.href }) });
+  connections.push({end:()=>effects.$disconnect()});
+  const failures = [];
+  const deletion = deletionService(prisma,effects,failures);
+  const user = "departing";
+  await owner.query(`INSERT INTO public."User"(id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+    VALUES ('departing','departing','departing@example.test','Departing Buyer','USER',false,now(),now())`);
+  await seedOrder("buyeronly",true,user);
+  await owner.query(`UPDATE public."Order" SET "createdAt"=now()-interval '210 days',
+    "paidAt"=now()-interval '210 days',"fulfillmentStatus"='DELIVERED',"deliveredAt"=now()-interval '200 days'
+    WHERE id='buyeronly'`);
+  const maker = "retiringmaker";
+  await owner.query(`INSERT INTO public."User"(id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+    VALUES ('retiringmaker','retiringmaker','retiringmaker@example.test','Old Maker','USER',false,now(),now());
+    INSERT INTO public."SellerProfile"(id,"userId","displayName","displayNameNormalized","createdAt","updatedAt")
+      VALUES ('oldshop','retiringmaker','Old Shop','old shop',now(),now());
+    INSERT INTO public."Listing"(id,"sellerId",title,description,"priceCents",currency,status,
+      "listingType","stockQuantity","isPrivate","createdAt","updatedAt")
+      VALUES ('oldpiece','oldshop','Test','Fixture',5000,'usd','ACTIVE','IN_STOCK',1,false,now(),now())`);
+  await seedOrder("retiredparcel",true,user,"oldshop","oldpiece");
+  await owner.query(`UPDATE public."Order" SET "reviewNeeded"=true,
+    "createdAt"=now()-interval '210 days',"paidAt"=now()-interval '210 days',
+    "fulfillmentStatus"='DELIVERED',"deliveredAt"=now()-interval '200 days',
+    "trackingNumber"='OLDTRACK',"trackingCarrier"='UPS' WHERE id='retiredparcel';
+    UPDATE public."OrderPackage" SET "claimId"='pastclaim'||unit,"transactionId"=repeat('c',31)||unit,
+    "rateId"='pastrate'||unit, cents=725,carrier='UPS',tracking='OLDTRACK'||unit,
+    "reversalId"='trr_past'||unit,"completedAt"=now()-interval '205 days',
+    "voidedAt"=CASE WHEN unit=1 THEN now()-interval '204 days' END
+    WHERE "orderId"='retiredparcel'`);
+  const lookup = async () => (await owner.query(`SELECT * FROM public.grainline_postage_resolve(
+    repeat('c',31)||'1','trr_past1')`)).rows;
+  const before = await lookup();
+  assert.equal(before.length,1);
+  const blockers = await deletion.getAccountDeletionBlockers(user);
+  assert.deepEqual(blockers.map(b=>[b.code,b.count]),[["buyer_orders",1]]);
+  assert.deepEqual((await deletion.getAccountDeletionBlockers(maker)).map(b=>[b.code,b.count]),[["seller_orders",1]]);
+  await assert.rejects(deletion.anonymizeUserAccount(user), /obligations changed after lock: buyer_orders:1/);
+  assert.equal((await owner.query(`SELECT FROM public."OrderPackage" WHERE "orderId"='retiredparcel'`)).rowCount,2);
+  // A separate, previously resolved historical order state. No application
+  // authority to clear this hold is being tested or granted here.
+  await owner.query(`UPDATE public."Order" SET "reviewNeeded"=false WHERE id='retiredparcel'`);
+  assert.deepEqual(await deletion.getAccountDeletionBlockers(maker),[]);
+  assert.deepEqual(await deletion.anonymizeUserAccount(maker),{ok:true,alreadyDeleted:false});
+  assert.deepEqual((await owner.query(`SELECT "buyerName","shipToLine1","trackingNumber","shippoRateObjectId",
+    (SELECT count(*)::int FROM public."OrderPackage" WHERE "orderId"='retiredparcel') AS boxes
+    FROM public."Order" WHERE id='retiredparcel'`)).rows,
+    [{buyerName:"Fixture",shipToLine1:"1 Example",trackingNumber:null,shippoRateObjectId:null,boxes:0}]);
+  assert.deepEqual(await lookup(),before);
+  assert.equal((await owner.query(`SELECT FROM public."OrderPackage" WHERE "orderId"='buyeronly'`)).rowCount,2);
+  assert.deepEqual(await deletion.getAccountDeletionBlockers(user),[]);
+  // Advance only the retry schedule for the earlier failed, fenced claim.
+  const retry = await owner.query(`UPDATE public."AccountDeletionSideEffect" SET "nextAttemptAt"=now()-interval '1 minute'
+    WHERE "userId"='departing' AND kind='LOCAL_ANONYMIZE' AND status='FAILED'`);
+  assert.equal(retry.rowCount,1);
+  assert.deepEqual(await deletion.anonymizeUserAccount(user),{ok:true,alreadyDeleted:false});
+  assert.deepEqual(await deletion.anonymizeUserAccount(user),{ok:true,alreadyDeleted:true});
+  assert.deepEqual(failures,[]);
+  assert.equal((await owner.query(`SELECT FROM public."OrderPackage" WHERE "orderId"='buyeronly'`)).rowCount,0);
+  assert.equal((await owner.query(`SELECT FROM public."User" WHERE id IN ('departing','retiringmaker')
+    AND "deletedAt" IS NOT NULL AND email LIKE 'deleted+%'`)).rowCount,2);
+  assert.equal((await owner.query(`SELECT FROM public."User" WHERE id IN ('buyer','maker')
+    AND "deletedAt" IS NULL AND email=id||'@example.test'`)).rowCount,2);
+  const result = await owner.query(`SELECT u."deletedAt" IS NOT NULL AS deleted,
+    o."buyerDataPurgedAt" IS NOT NULL AS purged,
+    num_nonnulls(o."buyerName",o."shipToLine1",o."shipToCity",o."shipToState",o."shipToPostalCode",
+      o."trackingNumber",o."trackingCarrier",o."shippoRateObjectId") AS remaining,
+    (SELECT count(*)::int FROM public."OrderPackage" p WHERE p."orderId"=o.id) AS boxes,
+    (SELECT status FROM public."AccountDeletionSideEffect" WHERE "userId"=u.id AND kind='LOCAL_ANONYMIZE') AS status
+    FROM public."Order" o JOIN public."User" u ON o."buyerId"=u.id WHERE o.id='retiredparcel'`);
+  assert.deepEqual(result.rows,[{deleted:true,purged:true,remaining:0,boxes:0,status:"DONE"}]);
+  assert.deepEqual(await lookup(),before);
+  console.log("PG17 deletion blocked open review, scrubbed maker and buyer, retried once and retained late evidence");
+}
+
+async function seedOrder(orderId, separate = false, buyer = "buyer", shop = "shop", piece = "piece") {
   await owner.query("BEGIN");
   await owner.query(`INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt",
     "stripeSessionId","stripeChargeId",currency,"chargedTotalCents","itemsSubtotalCents",
     "shippingAmountCents","quotedShippingAmountCents","shippoRateObjectId","taxAmountCents",
     "fulfillmentMethod","fulfillmentStatus") VALUES
-    ($1,'buyer','shop',now(),now(),'cs_'||$1,'ch_'||$1,'usd',10900,10000,900,900,'rate-old',0,'SHIPPING','PENDING')`, [orderId]);
+    ($1,$2,$3,now(),now(),'cs_'||$1,'ch_'||$1,'usd',10900,10000,900,900,'rate-old',0,'SHIPPING','PENDING')`, [orderId,buyer,shop]);
   if (separate) await owner.query(`UPDATE public."Order" SET
     "shippoRateObjectId"='quote-only:unit-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',"stripeTransferId"='tr_'||$1,
     "buyerName"='Fixture', "shipToLine1"='1 Example',"shipToCity"='Dallas',"shipToState"='TX',
     "shipToPostalCode"='75001',"shipToCountry"='US' WHERE id=$1`, [orderId]);
   await owner.query(`INSERT INTO public."OrderItem"
     (id,"orderId","listingId","sellerProfileId",quantity,"priceCents","createdAt")
-    VALUES ($1,$1,'piece','shop',$2,$3,now())`, [orderId, separate ? 2 : 1, separate ? 5000 : 10000]);
+    VALUES ($1,$1,$4,$5,$2,$3,now())`, [orderId, separate ? 2 : 1, separate ? 5000 : 10000, piece, shop]);
   if (separate) await owner.query(`UPDATE public."OrderItem" SET "listingSnapshot"=
     '{"shippingPackageComplete":true,"shippingWeightGrams":45360,"shippingLengthCm":70,"shippingWidthCm":50,"shippingHeightCm":30}'
     WHERE "orderId"=$1`, [orderId]);
@@ -1014,6 +1135,7 @@ async function packages(a, b, afterPause, installRefunds) {
       assert.equal(comparePostageEvidence(snapshot).state, "matched");
       assert.deepEqual(await postageReview(), { reason: "postage", dismissible: false });
       await provePostageRecords(a.db, staffDb, staffUrl, orderId, snapshot);
+      await provePackageDeletion(prisma);
       const staffOrder = await staffRead();
       assert.equal(staffOrder.reviewVersion, null);
       assert.match(staffOrder.reviewReason, /carrier credit/);
