@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const jsx = {
   Fragment: Symbol("Fragment"),
-  jsx: (type, props) => ({ type, props }),
+  jsx: (type, props, key) => ({ type, props, key }),
   jsxs: (type, props) => ({ type, props }),
 };
 function load(path, ports = {}, globals = {}) {
@@ -208,24 +208,115 @@ test("a paid session awaiting its order never describes unconfirmed links as pai
   assert.ok(nodes(result.tree).some((n) => n.props?.href === "/support"));
 });
 
-test("payment status refresh is bounded, cancels on leave and never broadcasts an unpaid cart update", () => {
+function receiptClock() {
+  const runtime = hooks();
   const timers = new Map();
-  let refreshes = 0, updates = 0, cleanup;
+  const document = new EventTarget();
+  const calls = [];
+  let now = 0, pending = false, latest;
+  runtime.react.useTransition = () => [pending, run => { pending = true; run(); }];
+  runtime.react.useEffectEvent = fn => { latest = fn; return () => latest(); };
   const Refresh = load("src/app/checkout/success/ProcessingRefresh.tsx", {
-    react: { useEffect: (run) => { cleanup = run(); } },
-    "next/navigation": { useRouter: () => ({ refresh: () => { refreshes++; } }) },
-    "@/lib/cartEvents": { notifyCartUpdated: () => { updates++; } },
-  }, { window: {
-    setTimeout: (fn, ms) => { timers.set(ms, fn); return ms; },
-    clearTimeout: (ms) => timers.delete(ms),
+    react: runtime.react,
+    "next/navigation": { useRouter: () => ({ refresh: () => calls.push(now) }) },
+  }, { document, performance: { now: () => now }, window: {
+    setTimeout(fn, ms) { timers.set(fn, now + ms); return fn; },
+    clearTimeout: fn => timers.delete(fn),
   } }).default;
-  Refresh();
-  assert.deepEqual([...timers.keys()], [2000, 4000, 8000, 15000, 30000, 60000]);
-  for (const check of timers.values()) check();
-  assert.equal(refreshes, 6);
-  assert.equal(updates, 0);
-  cleanup();
-  assert.equal(timers.size, 0);
+  function render() {
+    runtime.begin();
+    const tree = Refresh();
+    runtime.commit();
+    return tree;
+  }
+  render();
+  return {
+    timers, calls, unmount: runtime.unmount,
+    settle() { pending = false; return render(); },
+    visible(value) {
+      document.hidden = !value;
+      document.dispatchEvent(new Event("visibilitychange"));
+      return render();
+    },
+    advance(ms) {
+      now = ms;
+      for (const [fn, at] of [...timers]) {
+        if (at <= now) { timers.delete(fn); fn(); }
+      }
+      return render();
+    },
+  };
+}
+
+test("receipt checks end after one minute and manual retry never restarts the clock", () => {
+  const clock = receiptClock();
+  const button = tree => nodes(tree).find(n => n.type === "button");
+  const deadlines = [2000, 4000, 8000, 15000, 30000, 60000];
+  for (const at of deadlines) {
+    assert.deepEqual([...clock.timers.values()], [at]);
+    const tree = clock.advance(at);
+    if (at < 60000) assert.equal(button(tree), undefined);
+    else assert.equal(button(tree).props.disabled, true);
+    clock.settle();
+  }
+  assert.deepEqual(clock.calls, deadlines);
+  const done = clock.advance(90000);
+  assert.match(text(done), /Automatic checks have finished.*Check again/);
+  button(done).props.onClick();
+  assert.equal(button(clock.advance(91000)).props.disabled, true);
+  clock.settle();
+  clock.advance(160000);
+  assert.deepEqual(clock.calls, [...deadlines, 90000]);
+  assert.equal(clock.timers.size, 0);
+});
+
+test("slow receipt requests skip overlapping deadlines and leaving cancels future checks", () => {
+  const clock = receiptClock();
+  for (const at of [2000, 4000, 8000]) clock.advance(at);
+  clock.settle();
+  clock.advance(15000);
+  assert.deepEqual(clock.calls, [2000, 15000]);
+  clock.unmount();
+  assert.equal(clock.timers.size, 0);
+  clock.visible(true);
+  assert.equal(clock.timers.size, 0);
+});
+
+test("a hidden or stalled receipt page collapses missed checks into a single read", () => {
+  const clock = receiptClock();
+  clock.visible(false);
+  clock.advance(29000);
+  assert.deepEqual(clock.calls, []);
+  clock.visible(true);
+  clock.settle();
+  clock.advance(78000);
+  clock.settle();
+  clock.visible(false);
+  assert.match(text(clock.visible(true)), /Check again/);
+  assert.deepEqual(clock.calls, [29000, 78000]);
+  assert.equal(clock.timers.size, 0);
+});
+
+test("returning to an old hidden receipt leaves retries to the buyer", () => {
+  const clock = receiptClock();
+  clock.visible(false);
+  clock.advance(3600000);
+  const done = clock.visible(true);
+  assert.match(text(done), /Check again/);
+  assert.deepEqual(clock.calls, []);
+  assert.equal(clock.timers.size, 0);
+});
+
+test("the same receipt clock stays directly under main through payment and partial recording", async () => {
+  for (const result of [
+    await receiptFixture("pending"),
+    await receiptFixture("missing"),
+    await receiptFixture("same", { readOrders: (_, ids, orders) => [orders[ids[0]]] }),
+  ]) {
+    assert.equal(result.tree.type, "main");
+    const clocks = result.tree.props.children.filter(child => child?.type === "processing-refresh");
+    assert.deepEqual(clocks.map(child => child.key), ["cs_primary"]);
+  }
 });
 
 test("unknown checkout sessions never count older buyer-owned orders as this purchase", async () => {
@@ -277,7 +368,7 @@ function hooks() {
       }
     },
   };
-  return { react, begin() { cursor = 0; effects = []; }, commit() { effects.forEach((effect) => effect()); } };
+  return { react, unmount() { slots.forEach(slot => slot?.cleanup?.()); }, begin() { cursor = 0; effects = []; }, commit() { effects.forEach((effect) => effect()); } };
 }
 class Input {
   constructor(name, value, type = "text") { Object.assign(this, { name, value, type, checked: false }); }

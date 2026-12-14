@@ -127,6 +127,8 @@ export default async function CheckoutSuccessPage({
   const params = await searchParams;
   const { sessionId, sessionIds: rawSessionIds, partial: partialLink } = checkoutSuccessParams(params);
   if (!isCheckoutSessionId(sessionId)) redirect("/cart");
+  // A single clock survives payment confirmation and the first recorded order.
+  const refresh = <ProcessingRefresh key={sessionId} />;
   const { sessionIds: requestedSessionIds, truncatedCount } = checkoutSuccessSessionIds({
     sessionId,
     sessionIds: rawSessionIds,
@@ -164,16 +166,16 @@ export default async function CheckoutSuccessPage({
   } catch {
     // A provider timeout is not evidence that the buyer should pay again.
     // Don't expose a receipt or poll unverified session IDs.
-    return <PaymentUnconfirmed notice={receiptNotice()} processing={false} />;
+    return <PaymentUnconfirmed notice={receiptNotice()} />;
   }
 
   const sessionMetadata = (s.metadata ?? {}) as Record<string, string | undefined>;
   if (s.id !== sessionId || !sessionMetadata.buyerId || sessionMetadata.buyerId !== me.id) redirect("/cart");
   if (!matchesPaymentSession(s, sessionId) || (s.payment_status === "paid" && s.status !== "complete")) {
-    return <PaymentUnconfirmed notice={receiptNotice()} processing={false} />;
+    return <PaymentUnconfirmed notice={receiptNotice()} />;
   }
   if (s.payment_status !== "paid") {
-    if (s.status === "complete") return <PaymentUnconfirmed notice={receiptNotice()} processing />;
+    if (s.status === "complete") return <PaymentUnconfirmed notice={receiptNotice()} refresh={refresh} />;
     redirect("/cart");
   }
 
@@ -248,13 +250,10 @@ export default async function CheckoutSuccessPage({
       {readFailed ? (
         <p>We couldn’t load your receipts. Refresh this page to try again.</p>
       ) : (
-        <>
-          <ProcessingRefresh />
-          {pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being recorded.</p>}
-        </>
+        pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being recorded.</p>
       )}
       {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet.</p>}
-      <p>{!readFailed && "We’ll check for about a minute. "}Please don’t pay again. If an order is missing,{" "}
+      <p>Please don’t pay again. If an order is missing,{" "}
         <Link href="/support" className="underline underline-offset-4">contact support</Link>.
       </p>
     </div>
@@ -285,6 +284,7 @@ export default async function CheckoutSuccessPage({
           {confirmation}
         </header>
         {status}
+        {waiting && !readFailed && refresh}
         {notice}
         {actions}
       </main>
@@ -308,6 +308,7 @@ export default async function CheckoutSuccessPage({
           {confirmation}
         </header>
         {status}
+        {waiting && !readFailed && refresh}
         {notice}
 
         <section className="card-section">
@@ -389,17 +390,17 @@ export default async function CheckoutSuccessPage({
   );
 }
 
-function PaymentUnconfirmed({ processing, notice }: { processing: boolean; notice: React.ReactNode }) {
+function PaymentUnconfirmed({ refresh, notice }: { refresh?: React.ReactElement; notice: React.ReactNode }) {
   return (
     <main className="mx-auto max-w-3xl space-y-6 p-4 pb-10 sm:p-8">
-      {processing && <ProcessingRefresh />}
       <h1 className="font-display text-2xl font-semibold">
-        {processing ? "Waiting for payment confirmation" : "We couldn’t check your payment"}
+        {refresh ? "Waiting for payment confirmation" : "We couldn’t check your payment"}
       </h1>
       <p className="text-neutral-700">
-        {processing ? "We’ll check again for about a minute." : "Refresh this page to check again."}{" "}
+        {!refresh && "Refresh this page to check again. "}
         Check your orders before paying again. If you see a charge but no order, contact support.
       </p>
+      {refresh}
       {notice}
       <div className="flex flex-wrap gap-3">
         <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>

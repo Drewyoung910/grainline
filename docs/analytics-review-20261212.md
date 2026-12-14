@@ -1807,3 +1807,13 @@ The banner now carries a boolean payment reminder alongside open or processing h
 Nine initial route and component checks failed on the missing reminder or orders link. Added coverage for separate attempts in either order, processing, repeated cancellation, a remaining maker, and rechecking or leaving a different payment group. A temporary headless Chrome run using synthetic replies verified that only the open shop was sent to cancellation and the cart did not automatically restart. The first wider run failed a source assertion for the resumed fields. Updated it to include the reminder while retaining the no-persisted-secrets checks. No real payment, account or production requests.
 
 Final verification passed 452 focused and 1,473 selected tests without skips, TypeScript, scoped lint and whitespace checks.
+
+### Delayed checkout receipts and cart recounts
+
+A pending receipt previously scheduled six independent refreshes. They could pile up during slow reads or run together when a tab resumed. The page still promised checks after the last timer. The receipt control now stays keyed under the same main element as payment confirmation becomes a partial receipt. One timer tracks the original deadlines, skips overlapping transitions and pauses in hidden tabs. After the window, Check again requests a single refresh. A buyer returning from a hidden tab after expiry sees the manual action immediately.
+
+The webhook still owns order creation and cart removal. The client still recounts only when recorded orders appear or the count changes. No new payment, storage, analytics, database or permission paths. Existing support, orders and partial-receipt warnings remain.
+
+The first new fixture run loaded the module object instead of its default export. Correcting the fixture allowed the timing tests to run. Local Chrome with production React, simulated router transitions and a controlled clock skipped the 4 and 8 second checks while the 2 second read remained pending. It observed two recounts across zero, one and two orders, a single manual retry despite a second click during the transition, no remaining timer and no automatic read on returning an hour later. This exercises components with simulated responses, not a provider or live Next deployment.
+
+Final local checks passed 520 focused tests and 1,477 selected tests without skips, TypeScript, scoped ESLint and whitespace checks.
