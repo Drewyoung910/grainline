@@ -396,10 +396,11 @@ FROM (
 ) AS admin_audit_candidate(function_signature)
 WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL;
 \gexec
--- UserReport staff operations are additive and may be absent from historical
+-- Package and UserReport staff operations are additive and may be absent from historical
 -- replay stages. Converge them when their compatible preparation is present.
 WITH optional_user_report_staff(function_signature) AS (
   VALUES
+    ('public."grainline_order_staff_packages"(text, text)'),
     ('public."grainline_user_report_staff_open_count"(text)'),
     ('public."grainline_user_report_staff_open_page"(text, timestamp without time zone, text, integer)'),
     ('public."grainline_user_report_staff_top_reporters"(text, timestamp without time zone, integer)'),
@@ -540,6 +541,7 @@ WITH table_authority AS (
   SELECT function_signature
   FROM (
     VALUES
+      ('public."grainline_order_staff_packages"(text, text)'),
       ('public."grainline_user_report_staff_open_count"(text)'),
       ('public."grainline_user_report_staff_open_page"(text, timestamp without time zone, text, integer)'),
       ('public."grainline_user_report_staff_top_reporters"(text, timestamp without time zone, integer)'),

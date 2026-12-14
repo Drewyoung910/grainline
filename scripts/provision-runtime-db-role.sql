@@ -4157,6 +4157,7 @@ FROM (
     ('DirectUploadReference'),
     ('OrderDisputeRecovery'),
     ('OrderRefundReconciliation'),
+    ('OrderPackage'),
     ('OrderSellerPayout'),
     ('OrderSellerPayoutAttempt'),
     ('UserClerkLifecycleSync'),
@@ -5534,6 +5535,13 @@ SELECT format(
 -- generation are database-derived; ordinary runtime receives EXECUTE only.
 WITH order_label_authority(function_signature) AS (
   VALUES
+    ('public."grainline_order_staff_packages"(text, text)'),
+    ('public."grainline_next_package"(text)'),
+    ('public."grainline_package_seed"()'),
+    ('public."grainline_package_sync"()'),
+    ('public."grainline_order_packages"(text, text)'),
+    ('public."grainline_order_package_ship"(uuid, text, text, text, text, text)'),
+    ('public."grainline_order_package_download"(text, text, uuid)'),
     ('public."grainline_order_seller_label_preflight"(text, text)'),
     ('public."grainline_order_seller_label_quote_replace"(text, text, text, jsonb)'),
     ('public."grainline_order_seller_label_claim"(text, text, text)'),
@@ -5555,6 +5563,9 @@ SELECT format(
 
 WITH order_label_runtime(function_signature) AS (
   VALUES
+    ('public."grainline_order_packages"(text, text)'),
+    ('public."grainline_order_package_ship"(uuid, text, text, text, text, text)'),
+    ('public."grainline_order_package_download"(text, text, uuid)'),
     ('public."grainline_order_seller_label_preflight"(text, text)'),
     ('public."grainline_order_seller_label_quote_replace"(text, text, text, jsonb)'),
     ('public."grainline_order_seller_label_claim"(text, text, text)'),

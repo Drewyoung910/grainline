@@ -1294,6 +1294,7 @@ describe("database grant inventory guardrails", () => {
       "DirectUploadReference",
       "OrderDisputeRecovery",
       "OrderRefundReconciliation",
+      "OrderPackage",
       ...(orderSellerPayoutAudited
         ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
         : []),
@@ -1314,6 +1315,7 @@ describe("database grant inventory guardrails", () => {
       "DirectUploadReference",
       "OrderDisputeRecovery",
       "OrderRefundReconciliation",
+      "OrderPackage",
       ...(orderSellerPayoutAudited
         ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
         : []),
@@ -1870,6 +1872,7 @@ describe("database grant inventory guardrails", () => {
         "DirectUploadReference",
         "OrderDisputeRecovery",
         "OrderRefundReconciliation",
+        "OrderPackage",
         ...(orderSellerPayoutAudited
           ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
           : []),
@@ -1890,6 +1893,7 @@ describe("database grant inventory guardrails", () => {
         "DirectUploadReference",
         "OrderDisputeRecovery",
         "OrderRefundReconciliation",
+        "OrderPackage",
         ...(orderSellerPayoutAudited
           ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
           : []),

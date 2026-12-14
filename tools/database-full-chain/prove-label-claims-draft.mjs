@@ -13,6 +13,10 @@ import * as http from "../../src/lib/httpStatus.ts";
 import * as body from "../../src/lib/requestBody.ts";
 import * as shipping from "../../src/lib/shippingQuoteState.ts";
 import pg from "pg";
+import { auditLiveDatabase, deriveGrantInventory } from "../../scripts/audit-runtime-db-grants.mjs";
+import { createPostgresAdapter } from "./postgres/adapter.mjs";
+import { createCiRoleScriptCallbacks } from "./scenarios/ci-role-scripts.mjs";
+import { findRepositoryRoot } from "./scenarios/migration-chain.mjs";
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
 import * as context from "../../src/lib/dbUserContextState.ts";
@@ -188,12 +192,16 @@ try {
   await owner.query(`UPDATE public."SellerProfilePrivate" SET "shipFromLine1"='1 Origin',
     "shipFromCity"='Austin',"shipFromState"='TX',"shipFromPostal"='78701',
     "shipFromCountry"='US',"shipFromPhone"='+15125550123' WHERE "sellerProfileId"='shop'`);
+  const manualDraft = readFileSync("docs/rls-drafts/order-manual-tracking-label-claims.sql", "utf8");
+  const packagesDraft = readFileSync("docs/rls-drafts/order-unit-packages.sql", "utf8");
+  assert.deepEqual(await auditGrants(deriveGrantInventory()), []);
   await checkPrice(b, "price-current");
-  await owner.query(readFileSync("docs/rls-drafts/order-manual-tracking-label-claims.sql", "utf8"));
+  await owner.query(manualDraft);
   await checkPrice(b, "price-draft");
   const pending = await race(a, b, true);
   await race(b, a, false);
-  await owner.query(readFileSync("docs/rls-drafts/order-unit-packages.sql", "utf8"));
+  await owner.query(packagesDraft);
+  await provePackageGrants(deriveGrantInventory(findRepositoryRoot(), { draftSql: manualDraft + "\n" + packagesDraft }));
   // Settle the original provider reply after upgrading, without buying again.
   const legacy = { actorUserId: "maker", orderId: "label-first" };
   const completed = await labels.recordSellerLabelProviderResult({
@@ -571,4 +579,44 @@ async function mixedPackages(a, b) {
     assert.equal((await labels.sellerLabelDownload({ ...input, packageId: boxes[paidIndex].id }, b)).outcome, "ready");
   }
   console.log("PG17 mixed purchased and outside labels passed in both orders");
+}
+
+function auditGrants(inventory) {
+  return auditLiveDatabase({ client: owner, inventory, runtimeRole: "grainline_app_runtime",
+    migrationRole: "ci", staffReadStage: "order-user-combined" });
+}
+
+async function provePackageGrants(inventory) {
+  assert.ok(inventory.tables.includes("OrderPackage"));
+  assert.deepEqual(await auditGrants(inventory), []);
+  await owner.query("BEGIN");
+  try {
+    await owner.query('ALTER TABLE public."OrderPackage" NO FORCE ROW LEVEL SECURITY');
+    assert.match((await auditGrants(inventory)).join("\n"), /OrderPackage must have FORCE ROW LEVEL SECURITY/);
+    await owner.query(`ALTER TABLE public."OrderPackage" DISABLE ROW LEVEL SECURITY;
+      ALTER TABLE public."OrderItem" DISABLE TRIGGER grainline_package_seed;
+      ALTER TABLE public."Order" DISABLE TRIGGER grainline_package_sync;
+      GRANT SELECT ON public."OrderPackage" TO grainline_app_runtime;
+      GRANT EXECUTE ON FUNCTION public.grainline_next_package(text) TO grainline_app_runtime;
+      GRANT EXECUTE ON FUNCTION public.grainline_order_staff_packages(text,text) TO grainline_app_runtime;
+      REVOKE EXECUTE ON FUNCTION public.grainline_order_staff_packages(text,text) FROM grainline_staff_read_runtime;
+      REVOKE EXECUTE ON FUNCTION public.grainline_order_package_ship(uuid,text,text,text,text,text) FROM grainline_app_runtime`);
+    const drift = (await auditGrants(inventory)).join("\n");
+    for (const expected of [/OrderPackage must have ENABLE and FORCE ROW LEVEL SECURITY/,
+      /trigger drift: grainline_package_seed/, /trigger drift: grainline_package_sync/,
+      /OrderPackage.*SELECT/, /grainline_next_package.*ungranted/, /grainline_order_staff_packages.*ungranted/,
+      /grainline_order_package_ship.*lacks EXECUTE/, /grainline_staff_read_runtime effective function authority drifted/]) {
+      assert.match(drift, expected);
+    }
+  } finally {
+    await owner.query("ROLLBACK");
+  }
+  // Force recovery of actual missing grants, not just a no-op replay.
+  await owner.query(`GRANT SELECT ON public."OrderPackage" TO grainline_app_runtime;
+    GRANT EXECUTE ON FUNCTION public.grainline_next_package(text) TO grainline_app_runtime;
+    REVOKE EXECUTE ON FUNCTION public.grainline_order_staff_packages(text,text) FROM grainline_staff_read_runtime;
+    REVOKE EXECUTE ON FUNCTION public.grainline_order_package_ship(uuid,text,text,text,text,text) FROM grainline_app_runtime`);
+  await createCiRoleScriptCallbacks().convergeRoles(createPostgresAdapter(owner), findRepositoryRoot(), { migration: null });
+  assert.deepEqual(await auditGrants(inventory), []);
+  console.log("PG17 package grants, intentional drift and role provisioning replay passed");
 }

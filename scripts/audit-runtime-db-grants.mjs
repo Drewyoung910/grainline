@@ -495,6 +495,7 @@ export const RUNTIME_PRIVATE_TABLES = Object.freeze([
   "DirectUploadReference",
   "OrderDisputeRecovery",
   "OrderRefundReconciliation",
+  "OrderPackage",
   "OrderSellerPayout",
   "OrderSellerPayoutAttempt",
   "OrderStaffCapability",
@@ -512,6 +513,7 @@ export const POLICYLESS_SERVICE_RLS_TABLES = Object.freeze([
   "DirectUploadReference",
   "OrderDisputeRecovery",
   "OrderRefundReconciliation",
+  "OrderPackage",
   "OrderSellerPayout",
   "OrderSellerPayoutAttempt",
   "OrderStaffCapability",
@@ -566,6 +568,7 @@ export const STAFF_READ_FUNCTION_IDENTITIES = Object.freeze([
   "grainline_seller_staff_report_targets(text,text[])",
   "grainline_seller_staff_verification_target(text,text)",
   "grainline_seller_staff_orderability_state(text,text)",
+  "grainline_order_staff_packages(text,text)",
   "grainline_user_report_staff_open_count(text)",
   "grainline_user_report_staff_open_page(text,timestamp without time zone,text,integer)",
   "grainline_user_report_staff_top_reporters(text,timestamp without time zone,integer)",
@@ -609,6 +612,7 @@ export const MIGRATION_STAFF_READ_FUNCTION_IDENTITIES = Object.freeze(
     "grainline_seller_staff_report_targets(text,text[])",
     "grainline_seller_staff_verification_target(text,text)",
     "grainline_seller_staff_orderability_state(text,text)",
+    "grainline_order_staff_packages(text,text)",
     "grainline_user_report_staff_open_count(text)",
     "grainline_user_report_staff_open_page(text,timestamp without time zone,text,integer)",
     "grainline_user_report_staff_top_reporters(text,timestamp without time zone,integer)",
@@ -831,6 +835,10 @@ const NOTIFICATION_PRIVATE_RPC_FUNCTIONS = new Set([
 // these exceptions explicit instead of treating every grainline_* function as
 // a runtime RPC.
 export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
+  "grainline_package_seed",
+  "grainline_package_sync",
+  "grainline_next_package",
+  "grainline_order_staff_packages",
   "grainline_seller_profile_deauthorize_compat",
   ...SELLER_PROFILE_PRIVATE_RETIREMENT_FUNCTION_NAMES,
   ...SELLER_PROFILE_PRIVATE_INVARIANT_FUNCTION_NAMES,
@@ -933,9 +941,6 @@ export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
 const RUNTIME_PRIVATE_TABLE_NAME_SET = new Set(RUNTIME_PRIVATE_TABLES);
 const ORDER_ITEM_QUOTE_RUNTIME_LOCKED_TABLE_NAME_SET = new Set(
   ORDER_ITEM_QUOTE_RUNTIME_LOCKED_TABLES,
-);
-const POLICYLESS_SERVICE_RLS_TABLE_NAME_SET = new Set(
-  POLICYLESS_SERVICE_RLS_TABLES,
 );
 const CASE_ACTIVATION_TABLE_NAME_SET = new Set(CASE_ACTIVATION_TABLES);
 
@@ -3545,9 +3550,9 @@ export function collectRuntimeFunctionGrantOptionIssues(rows) {
     ));
 }
 
-export function deriveGrantInventory(rootDir = ROOT_DIR) {
+export function deriveGrantInventory(rootDir = ROOT_DIR, { draftSql = "" } = {}) {
   const schema = readFileSync(path.join(rootDir, "prisma", "schema.prisma"), "utf8");
-  const migrationSql = readMigrationSql(rootDir);
+  const migrationSql = readMigrationSql(rootDir) + "\n" + draftSql;
   const runtimeProvisioningPath = path.join(rootDir, "scripts", "provision-runtime-db-role.sql");
   const runtimeProvisioningSql = existsSync(runtimeProvisioningPath)
     ? readFileSync(runtimeProvisioningPath, "utf8")
@@ -3565,6 +3570,10 @@ export function deriveGrantInventory(rootDir = ROOT_DIR) {
 
   const modelBlocks = [...schema.matchAll(/^model\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{([\s\S]*?)^}/gm)];
   const schemaTables = modelBlocks.map((match) => mappedDbName(match[2], match[1]));
+  // SQL-only package ledger. Its manual writer is generated from the
+  // reviewed seller transition, so it has no literal CREATE FUNCTION.
+  const unitPackages = migrationSql.includes('CREATE TABLE public."OrderPackage"');
+  if (unitPackages && !schemaTables.includes("OrderPackage")) schemaTables.push("OrderPackage");
   // CI intentionally removes sealed successor migrations while replaying each
   // historical release prefix. Prisma schema remains at the branch tip during
   // those intermediate audits, so a successor-only model is expected only
@@ -3727,6 +3736,7 @@ export function deriveGrantInventory(rootDir = ROOT_DIR) {
     if (!name.startsWith("grainline_")) continue;
     functionLifecycle.set(name, /^CREATE\b/i.test(operation));
   }
+  if (unitPackages) functionLifecycle.set("grainline_order_package_ship", true);
   const functions = sortedUnique(
     [...functionLifecycle]
       .filter(([, exists]) => exists)
@@ -4915,6 +4925,35 @@ export async function auditLiveDatabase({
       ORDER BY c.relname`,
     [inventory.tables],
   );
+  // Without these triggers a paid item can silently lose its packages,
+  // or a deduction/retention change may never reach the correct box.
+  if (inventory.tables.includes("OrderPackage")) {
+    const triggers = await client.query(`
+      SELECT t.tgname, c.relname, t.tgtype, ARRAY(
+        SELECT a.attname::text FROM pg_catalog.pg_attribute a
+        WHERE a.attrelid=c.oid AND a.attnum=ANY(t.tgattr)
+        ORDER BY a.attname
+      ) AS columns
+      FROM pg_catalog.pg_trigger t
+      JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
+      JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid
+      WHERE c.relnamespace='public'::regnamespace AND p.pronamespace=c.relnamespace
+        AND p.proname=t.tgname AND p.prosecdef AND p.proowner=$1::regrole
+        AND p.proconfig=ARRAY['search_path=pg_catalog']
+        AND t.tgenabled='O' AND t.tgqual IS NULL AND t.tgnargs=0
+        AND t.tgname IN ('grainline_package_seed','grainline_package_sync')
+    `, [migrationRole]);
+    for (const [name, table, type, columns] of [
+      ["grainline_package_seed", "OrderItem", 5, []],
+      ["grainline_package_sync", "Order", 17, ["labelClawbackReversalId", "shippoRateObjectId"]],
+    ]) {
+      const matches = triggers.rows.filter(row => row.tgname === name);
+      if (matches.length !== 1 || matches[0].relname !== table || matches[0].tgtype !== type
+          || JSON.stringify(matches[0].columns) !== JSON.stringify(columns)) {
+        issues.push(`OrderPackage trigger drift: ${name}`);
+      }
+    }
+  }
   const policylessServiceRlsTables = new Set(
     policylessServiceRlsTableNames(liveAuthorityInventory),
   );
