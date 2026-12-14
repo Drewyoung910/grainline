@@ -243,7 +243,10 @@ describe("shipping rate tokens", () => {
     assert.match(quoteRoute, /subjectHash = shippingRateSubjectHash\(\{/);
     assert.match(quoteRoute, /subjectHash,/);
     assert.match(quoteRoute, /token,\s*expiresAt,\s*subjectHash,/s);
-    assert.match(selector, /quoteBodyExtra\?: Record<string, string \| number \| string\[\]>/);
+    const cart = readFileSync("src/app/cart/page.tsx", "utf8");
+    assert.match(cart, /quoteBodyExtra=\{\{\s*reviewedCart: g\.items\.map/);
+    assert.match(selector, /mode: "single"; listingId: string; quantity: number; selectedVariantOptionIds: string\[\]/);
+    assert.match(selector, /reviewedCart: \{ id: string; quantity: number; priceVersion: number \}\[\]/);
     assert.match(
       buyNowModal,
       /quoteBodyExtra=\{\{\s*mode: "single",\s*listingId,\s*quantity,\s*selectedVariantOptionIds,\s*\}\}/s,

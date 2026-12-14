@@ -68,10 +68,10 @@ test("the checkout route does not accept a changed price on the buyer's behalf",
 
 // Run the route with a mutable, locked cart line. The seller has changed the
 // price since this buyer added it. The cart and listing are separate records.
-function cartFixture() {
+function cartFixture({ stockQuantity = 4, otherQuantity = 0 } = {}) {
   const line = { id: "line", cartId: "cart", listingId: "piece", priceCents: 1000, priceVersion: 1, quantity: 2 };
   const listing = {
-    id: "piece", listingType: "IN_STOCK", stockQuantity: 4, status: "ACTIVE",
+    id: "piece", listingType: "IN_STOCK", stockQuantity, status: "ACTIVE",
     priceCents: 1200, priceVersion: 2, variantGroups: [],
     seller: { id: "maker", userId: "seller", chargesEnabled: true, stripeAccountSupported: true, ownerAccountActive: true },
   };
@@ -89,8 +89,8 @@ function cartFixture() {
       findOwnerCartItemById: () => ({ ...line }),
       lockOwnerCart: () => {},
       lockOwnerCartItem: () => ({ ...line }),
-      ownerCartItemListingQuantityStats: () => ({ _sum: { quantity: line.quantity } }),
-      ownerCartItemQuantityStats: () => ({ _sum: { quantity: line.quantity } }),
+      ownerCartItemListingQuantityStats: () => ({ _sum: { quantity: line.quantity + otherQuantity } }),
+      ownerCartItemQuantityStats: () => ({ _sum: { quantity: line.quantity + otherQuantity } }),
       updateOwnerCartItemQuantity(actor, cart, id, data) {
         assert.deepEqual([actor, cart, id], ["buyer", "cart", "line"]);
         Object.assign(line, data);
@@ -117,6 +117,18 @@ test("quantity presses preserve the price warning until the exact displayed pric
   }
   assert.equal((await update(4, { cents: 1200, version: 2 })).status, 200);
   assert.deepEqual([line.quantity, line.priceCents, line.priceVersion], [4, 1200, 2]);
+});
+
+test("a buyer can reduce a shared overstock line without acknowledging a price or increasing it again", async () => {
+  for (const [stockQuantity, otherQuantity] of [[3, 3], [0, 0]]) {
+    const { line, update } = cartFixture({ stockQuantity, otherQuantity });
+    const reduced = await update(1);
+    assert.equal(reduced.status, 200, JSON.stringify(await reduced.json()));
+    assert.deepEqual([line.quantity, line.priceCents, line.priceVersion], [1, 1000, 1]);
+    assert.equal((await update(2)).status, 400);
+    assert.equal((await update(1, { cents: 1200, version: 2 })).status, 400);
+    assert.deepEqual([line.quantity, line.priceCents, line.priceVersion], [1, 1000, 1]);
+  }
 });
 
 // Exercise the actual add route and owner accessors against a serialized cart.

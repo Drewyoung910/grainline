@@ -166,7 +166,7 @@ type CartItem = {
   id: string;
   quantity: number;
   priceCents: number;
-  priceVersion?: number;
+  priceVersion: number;
   livePriceCents?: number;
   livePriceVersion?: number;
   priceChanged?: boolean;
@@ -1777,9 +1777,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                       const controlsWait = heldCheckout?.processing === true ||
                         (cartBusy && !stepDrafts.has(i.id));
                       const atLeast = controlsWait || shownQuantity <= 1;
-                      // A line can be over stock after someone else buys. One
-                      // press brings it down to what's available, because the
-                      // server would refuse every quantity in between.
+                      // Let buyers reduce an overstock line one unit at a time.
+                      // A piece changed to made-to-order can only be reset to one.
+                      const madeToOrder = i.listing.listingType === "MADE_TO_ORDER";
+                      const pickerLimit = madeToOrder ? 1 : Math.max(shownQuantity, stockLimit);
                       const atMost =
                         controlsWait || shownQuantity >= stockLimit;
                       return (
@@ -1799,7 +1800,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                               if (!atLeast)
                                 void stepQuantity(
                                   i.id,
-                                  Math.min(shownQuantity - 1, stockLimit),
+                                  madeToOrder ? 1 : shownQuantity - 1,
                                 );
                             }}
                           >
@@ -1820,11 +1821,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                               className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                               onChange={(event) => void stepQuantity(i.id, Number(event.target.value))}
                             >
-                              {shownQuantity > stockLimit && (
+                              {shownQuantity > pickerLimit && (
                                 <option value={shownQuantity} disabled>{shownQuantity} (in cart)</option>
                               )}
-                              {Array.from({ length: stockLimit }, (_, index) => (
-                                <option key={index + 1} value={index + 1}>{index + 1}</option>
+                              {Array.from({ length: pickerLimit }, (_, index) => (
+                                <option key={index + 1} value={index + 1}>
+                                  {index + 1}{index + 1 > stockLimit ? " (over stock)" : ""}
+                                </option>
                               ))}
                             </select>
                           </label>
@@ -2143,6 +2146,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       clearCartSessionStorage();
     }
     if (target === "review") {
+      // The cart may have changed in another tab or while fetching a quote.
+      // Refresh stock, choices and price confirmations before the next edit.
+      void load();
       setStep("review");
       router.push("/cart", { scroll: false });
     } else {
@@ -2359,10 +2365,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           <ShippingAddressForm
             isSignedIn={!needsSignIn}
             initialAddress={shippingAddress}
-            onBack={() => {
-              setStep("review");
-              router.push("/cart", { scroll: false });
-            }}
+            onBack={() => revisitStep("review")}
             onConfirm={(address) => {
               if (!routeActiveRef.current) return;
               setShippingAddress(address);
@@ -2422,6 +2425,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   address={shippingAddress}
                   selectedRate={selectedRates[g.sellerId] ?? null}
                   previousChoice={previousChoices[g.sellerId]}
+                  quoteBodyExtra={{
+                    reviewedCart: g.items.map(({ id, quantity, priceVersion }) => ({ id, quantity, priceVersion })),
+                  }}
                   unitCount={g.items.reduce((total, item) => total + item.quantity, 0)}
                   disabled={creatingSession}
                   onSelect={(rate) => {

@@ -58,6 +58,7 @@ import { hashIdentifierForTelemetry } from "@/lib/privacyTelemetry";
 import { checkoutShippingPackageMetadata } from "@/lib/orderItemSnapshot";
 import { normalizeUsState } from "@/lib/usStates";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
+import { cartQuantitiesByListing } from "@/lib/stockMutationState";
 import { sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
 import {
   MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
@@ -263,6 +264,7 @@ export async function POST(req: Request) {
       );
     }
 
+    const quantities = cartQuantitiesByListing(sellerItems);
     for (const item of sellerItems) {
       if (item.listing.listingType === "MADE_TO_ORDER" && item.quantity !== 1) {
         return privateJson(
@@ -278,9 +280,12 @@ export async function POST(req: Request) {
             { status: HTTP_STATUS.BAD_REQUEST },
           );
         }
-        if (item.quantity > available) {
+        const total = quantities.get(item.listing.id) ?? item.quantity;
+        if (total > available) {
           return privateJson(
-            { error: `Only ${available} available for "${item.listing.title}".` },
+            { error: total > item.quantity
+              ? `Only ${available} available across all options of "${item.listing.title}".`
+              : `Only ${available} available for "${item.listing.title}".` },
             { status: HTTP_STATUS.BAD_REQUEST },
           );
         }

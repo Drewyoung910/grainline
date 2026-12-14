@@ -38,6 +38,8 @@ import { checkoutShippingPackageSnapshot } from "@/lib/orderItemSnapshot";
 import { buildShippoCheckoutQuoteShipment } from "@/lib/shippingQuoteProvider";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
 import { normalizeUsState } from "@/lib/usStates";
+import { cartQuantitiesByListing } from "@/lib/stockMutationState";
+import { cartPriceReviewState } from "@/lib/cartPriceReviewState";
 import { sellerShippingQuoteState } from "@/lib/sellerShippingPrivateAccess";
 
 type SignedRateDestination = Pick<
@@ -48,6 +50,12 @@ type SignedRateDestination = Pick<
 const ShippingQuoteSchema = z.object({
   mode: z.enum(["cart", "single"]).optional(),
   cartId: z.string().min(1).optional().nullable(),
+  // Older clients omit this. Authoritative lines always come from the owner cart.
+  reviewedCart: z.array(z.object({
+    id: z.string().min(1).max(191),
+    quantity: z.number().int().min(1).max(99),
+    priceVersion: z.number().int().positive(),
+  })).min(1).max(50).optional(),
   sellerId: z.string().min(1).optional().nullable(),
   listingId: z.string().min(1).optional().nullable(),
   quantity: z.number().int().min(1).max(99).optional().nullable(),
@@ -328,10 +336,27 @@ export async function POST(req: Request) {
       } else {
         cart = await ownerCartForShippingQuote(me.id, body.sellerId);
       }
+      // A different tab can replace an option without changing the subtotal.
+      // Bind the displayed lines to this read. The signed quote then binds them to checkout.
+      if (body.reviewedCart) {
+        const reviewed = new Map(body.reviewedCart.map(line => [line.id, line]));
+        if (!cart || reviewed.size !== body.reviewedCart.length || reviewed.size !== cart.items.length
+          || cart.items.some(item => {
+            const line = reviewed.get(item.id);
+            return !line || line.quantity !== item.quantity || line.priceVersion !== item.priceVersion;
+          })) {
+          return quoteBlockedResponse("Your cart changed. Review your cart before choosing shipping.");
+        }
+      }
       if (!cart || cart.items.length === 0) {
         return privateJson({ rates: [] });
       }
       sellerId = cart.items[0].listing.sellerId;
+      // Legacy requests may omit sellerId only for a single-shop cart.
+      if ((body.sellerId && body.sellerId !== sellerId)
+        || cart.items.some(item => item.listing.sellerId !== sellerId)) {
+        return quoteBlockedResponse("Choose shipping separately for each maker.");
+      }
       currency = (cart.items[0].listing.currency || DEFAULT_CURRENCY).toLowerCase();
 
       const mixedCurrencyItem = cart.items.find(
@@ -381,18 +406,33 @@ export async function POST(req: Request) {
         return quoteBlockedResponse(`"${invalidMadeToOrderItem.listing.title}" can only be ordered one at a time.`);
       }
 
-      const unavailableStockItem = cart.items.find((it) => {
-        if (it.listing.listingType !== "IN_STOCK") return false;
-        const available = it.listing.stockQuantity ?? 0;
-        return available <= 0 || it.quantity > available;
-      });
-      if (unavailableStockItem) {
-        const available = unavailableStockItem.listing.stockQuantity ?? 0;
-        return quoteBlockedResponse(
-          available <= 0
-            ? `"${unavailableStockItem.listing.title}" is currently out of stock.`
-            : `Only ${available} available for "${unavailableStockItem.listing.title}".`,
-        );
+      const quantities = cartQuantitiesByListing(cart.items);
+      for (const item of cart.items) {
+        const { listing } = item;
+        if (listing.listingType === "IN_STOCK") {
+          const available = listing.stockQuantity ?? 0;
+          const total = quantities.get(listing.id) ?? item.quantity;
+          if (available <= 0) return quoteBlockedResponse(`"${listing.title}" is currently out of stock.`);
+          if (total > available) {
+            return quoteBlockedResponse(total > item.quantity
+              ? `Only ${available} available across all options of "${listing.title}".`
+              : `Only ${available} available for "${listing.title}".`);
+          }
+        }
+
+        // A stored selection or price can change between review and shipping.
+        // Do not sign a stale subtotal or apply a free-shipping threshold to it.
+        const choice = resolveListingVariantSelection(listing.variantGroups, item.selectedVariantOptionIds ?? []);
+        if (!choice.ok || choice.variantKey !== item.variantKey) {
+          return quoteBlockedResponse("An option changed. Review your cart before choosing shipping.");
+        }
+        const unitPrice = listing.priceCents + choice.variantAdjustCents;
+        if (validateVariantUnitPriceCents(unitPrice) || cartPriceReviewState({
+          oldPriceCents: item.priceCents, newPriceCents: unitPrice,
+          oldPriceVersion: item.priceVersion, newPriceVersion: listing.priceVersion,
+        })) {
+          return quoteBlockedResponse("A price changed. Review your cart before choosing shipping.");
+        }
       }
 
       // Load seller defaults + ship-from

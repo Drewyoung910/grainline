@@ -2,7 +2,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { ensureUserByClerkId, isAccountAccessError } from "@/lib/ensureUser";
 import { resolveListingVariantSelection, validateVariantUnitPriceCents } from "@/lib/listingVariants";
-import { cartItemExceedsLiveStock } from "@/lib/stockMutationState";
+import { cartItemExceedsLiveStock, cartQuantitiesByListing } from "@/lib/stockMutationState";
 import { cartReadRatelimit, rateLimitResponse, safeRateLimit } from "@/lib/ratelimit";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 import { privateJson, privateResponse } from "@/lib/privateResponse";
@@ -28,12 +28,7 @@ export async function GET() {
 
     const cart = await ownerCartForDisplay(me.id);
 
-    // Stock is per piece, but each choice of options is its own cart line, so
-    // check the combined quantity of a piece's lines against its stock.
-    const cartQuantityByListing = new Map<string, number>();
-    for (const ci of cart?.items ?? []) {
-      cartQuantityByListing.set(ci.listing.id, (cartQuantityByListing.get(ci.listing.id) ?? 0) + ci.quantity);
-    }
+    const cartQuantityByListing = cartQuantitiesByListing(cart?.items ?? []);
     const items = (cart?.items ?? []).map((ci) => {
       const seller = ci.listing.seller;
       const freeOverCents = seller?.freeShippingOverCents ?? null;
@@ -55,7 +50,9 @@ export async function GET() {
       const livePriceCents = variantResolution.ok
         ? ci.listing.priceCents + variantResolution.variantAdjustCents
         : ci.listing.priceCents;
-      const variantUnavailable = !variantResolution.ok || validateVariantUnitPriceCents(livePriceCents) !== null;
+      const variantUnavailable = !variantResolution.ok
+        || variantResolution.variantKey !== ci.variantKey
+        || validateVariantUnitPriceCents(livePriceCents) !== null;
       const listingCartQuantity = cartQuantityByListing.get(ci.listing.id) ?? ci.quantity;
       const otherLinesQuantity = listingCartQuantity - ci.quantity;
       // This line can go up to what the piece's other lines leave.

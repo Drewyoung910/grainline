@@ -34,10 +34,9 @@ type Props = {
   address: ShippingAddress;
   onSelect: (rate: SelectedShippingRate | null) => void;
   selectedRate: SelectedShippingRate | null;
-  // Optional: extra fields merged into quote body.
-  // For Buy Now: { mode: "single", listingId: "xxx", quantity: 2 }
-  // Omit for cart (default cart behavior preserved).
-  quoteBodyExtra?: Record<string, string | number | string[]>;
+  quoteBodyExtra?:
+    | { mode: "single"; listingId: string; quantity: number; selectedVariantOptionIds: string[] }
+    | { reviewedCart: { id: string; quantity: number; priceVersion: number }[] };
   /** Locks the choice while checkout is being prepared with it. A scheduled
    * re-quote waits until then, so it can't swap the rate under the session. */
   disabled?: boolean;

@@ -652,7 +652,9 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
     cursor = 0;
     effects = [];
     const tree = Selector({ disabled, previousChoice, unitCount, sellerId: "fixture-maker", sellerDisplayName: "Fixture maker", address: { postalCode, city: "Austin", state: "TX" }, onSelect: (rate) => selections.push(rate), selectedRate,
-      quoteBodyExtra: mode === "single" ? { mode, listingId: "fixture", quantity: unitCount ?? 1 } : undefined });
+      quoteBodyExtra: mode === "single"
+        ? { mode, listingId: "fixture", quantity: unitCount ?? 1, selectedVariantOptionIds: ["oak"] }
+        : { reviewedCart: [{ id: "line", quantity: unitCount ?? 1, priceVersion: 9 }] } });
     for (const effect of effects) effect();
     return tree;
   };
@@ -692,7 +694,17 @@ for (const mode of ["cart", "single"]) {
     assert.match(JSON.stringify(tree), /270[.]00/);
     assert.match(JSON.stringify(tree), /2 items/);
     assert.match(JSON.stringify(tree), /combined weight/);
-    if (mode === "single") assert.equal(JSON.parse(f.requests[0].body).quantity, 2);
+    assert.equal(f.requests.length, 1, "rendering the same lines should not request another quote");
+    const body = JSON.parse(f.requests[0].body);
+    assert.equal(body.mode, mode);
+    if (mode === "single") {
+      assert.equal(body.quantity, 2);
+      assert.deepEqual(body.selectedVariantOptionIds, ["oak"]);
+      assert.equal(body.reviewedCart, undefined);
+    } else {
+      assert.deepEqual(body.reviewedCart, [{ id: "line", quantity: 2, priceVersion: 9 }]);
+      assert.equal(body.selectedVariantOptionIds, undefined);
+    }
     assert.doesNotMatch(f.requests[0].body, /Ground|6100|previousChoice/);
     findRadio(tree).props.onChange();
     assert.equal(f.selections.at(-1).token, replacement.token);

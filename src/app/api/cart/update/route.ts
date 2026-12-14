@@ -199,7 +199,9 @@ export async function POST(req: Request) {
         return { ok: true as const };
       }
 
-      if (availableListingStock !== null) {
+      // Reducing an existing line reserves nothing. Other options may still
+      // need reducing before the cart can be quoted or checked out.
+      if (availableListingStock !== null && quantity >= lockedItem.quantity) {
         const listingQuantityStats = await ownerCartItemListingQuantityStats(
           me.id,
           cart.id,

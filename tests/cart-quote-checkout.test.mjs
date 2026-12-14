@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { z } from "zod";
+import * as shippingToken from "../src/lib/shipping-token.ts";
+import { checkoutRouteFixture } from "./helpers/checkout-route-fixture.mjs";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+
+process.env.SHIPPING_RATE_SECRET = "local-cart-quote-fixture";
+delete process.env.SHIPPING_RATE_SECRET_PREVIOUS;
+
+const modules = { zod: { z } };
+for (const name of [
+  "usStates", "shippingQuoteState", "sellerOrderState", "addressFields", "requestBody",
+  "privateResponse", "httpStatus", "shippingQuoteProvider", "listingVariants", "orderItemSnapshot",
+  "stockMutationState", "cartPriceReviewState",
+]) modules["@/lib/" + name] = await import("../src/lib/" + name + ".ts");
+
+function line(option, quantity, overrides = {}) {
+  const listing = {
+    id: "chair", sellerId: "seller", title: "Chair", listingType: "IN_STOCK", stockQuantity: 3,
+    seller: { userId: "maker", chargesEnabled: true, stripeAccountSupported: true, ownerAccountActive: true },
+    priceCents: 5000, priceVersion: 1, currency: "usd", status: "ACTIVE", photos: [],
+    packagedWeightGrams: 9000, packagedLengthCm: 70, packagedWidthCm: 50, packagedHeightCm: 30,
+    variantGroups: [{ id: "wood", name: "Wood", options: ["oak", "maple"].map(id => ({
+      id, label: id, priceAdjustCents: 0, inStock: true,
+    })) }],
+    ...overrides,
+  };
+  return {
+    id: "line-" + option, listingId: listing.id, quantity, listing, priceCents: 5000,
+    priceVersion: 1, variantKey: option, selectedVariantOptionIds: [option],
+  };
+}
+
+async function quote(items, request = {}) {
+  const calls = [];
+  const cart = async () => ({ id: "cart", items });
+  const { POST } = loadWithStubs("src/app/api/shipping/quote/route.ts", {
+    ...modules,
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
+    "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+    "@/lib/cartOwnerAccess": { ownerCartForShippingQuote: cart, ownerCartForShippingQuoteById: cart },
+    "@/lib/checkoutBlockState": { checkoutPairIsBlocked: async () => false },
+    "@/lib/sellerShippingPrivateAccess": { sellerShippingQuoteState: async () => {
+      calls.push("private");
+      return { shipFromLine1: "1 Example", shipFromCity: "Sample", shipFromState: "TX",
+        shipFromPostal: "77777", shipFromCountry: "US", useCalculatedShipping: true };
+    } },
+    "@/lib/money": { DEFAULT_CURRENCY: "usd" },
+    "@/lib/shipping-token": shippingToken,
+    "@/lib/shippo": { shippoRequest: async (_path, options) => {
+      const payload = JSON.parse(options.body);
+      calls.push(payload.parcels);
+      const ground = { object_id: "ground", amount: "61.00", currency: "USD", provider: "UPS", service: "Ground" };
+      const air = { ...ground, object_id: "air", amount: "270.00", service: "Air" };
+      // Synthetic service cutoff, not a claim about any carrier's tariff.
+      return { rates: payload.parcels[0].weight > 9000 ? [air] : [air, ground] };
+    } },
+  });
+  const response = await POST(new Request("https://example.test/api/shipping/quote", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ mode: "cart", sellerId: "seller", toCity: "Austin", toState: "TX",
+      toPostal: "78701", toCountry: "US", ...request }),
+  }));
+  return { status: response.status, calls, ...await response.json() };
+}
+
+function checkout(items) {
+  return checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", { cartItems: items, shippingToken });
+}
+
+test("same item, one or two units: the signed service price is charged once for the whole parcel", async () => {
+  for (const items of [[line("oak", 1)], [line("oak", 2)], [line("oak", 1), line("maple", 1)]]) {
+    const units = items.reduce((total, item) => total + item.quantity, 0);
+    const result = await quote(items);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.calls, ["private", [{
+      length: 70, width: 50, height: 30, weight: units * 9000, distance_unit: "cm", mass_unit: "g",
+    }]]);
+    const selected = modules["@/lib/shippingQuoteState"].preferredAutomaticShippingRate(result.rates);
+    const amount = units === 1 ? 6100 : 27000;
+    assert.equal(selected.amountCents, amount);
+    const f = checkout(items);
+    const response = await f.post({ selectedRate: { ...selected, displayName: selected.label },
+      reviewedAmounts: { itemsCents: units * 5000, wrapCents: 0 } });
+    assert.equal(response.status, 200, JSON.stringify(await response.json()));
+    assert.equal(f.state.createCalls, 1);
+    assert.equal(f.state.shippingOptions.length, 1);
+    const charge = f.state.shippingOptions[0].shipping_rate_data;
+    assert.equal(charge.fixed_amount.amount, amount);
+    assert.equal(charge.display_name, units === 1 ? "UPS Ground" : "UPS Air");
+    assert.equal(f.state.lines.reduce((n, item) => n + item.quantity, 0), units);
+  }
+});
+
+test("a quote for one unit cannot start checkout after changing quantities or options", async () => {
+  const [rate] = (await quote([line("oak", 1)])).rates;
+  for (const items of [[line("oak", 2)], [line("maple", 1)], [line("oak", 1), line("maple", 1)]]) {
+    const f = checkout(items);
+    const response = await f.post({ selectedRate: { ...rate, displayName: rate.label } });
+    assert.equal(response.status, 400);
+    assert.equal(f.state.createCalls, 0);
+    assert.equal(f.state.reservations, 0);
+  }
+});
+
+test("shipping checks all options against the same stock before the private read or any quote", async () => {
+  for (const request of [{}, { cartId: "cart" }]) {
+    const result = await quote([line("oak", 2), line("maple", 2)], request);
+    assert.equal(result.status, 400);
+    assert.deepEqual(result.calls, []);
+    assert.deepEqual(result.rates, []);
+    assert.match(result.error, /3 available across/i);
+  }
+});
+
+test("seller checkout refuses shared overstock before the private read or payment preparation", async () => {
+  const f = checkout([line("oak", 2), line("maple", 2)]);
+  const [rate] = (await quote(["oak", "maple"].map(option => line(option, 2, { stockQuantity: 4 })))).rates;
+  const response = await f.post({ selectedRate: { ...rate, displayName: rate.label } });
+  assert.match((await response.json()).error, /3 available across/i);
+  assert.equal(response.status, 400);
+  assert.equal(f.state.sellerReads ?? 0, 0);
+  assert.equal(f.state.lockReads + f.state.reservations + f.state.createCalls, 0);
+});
+
+test("the legacy cart quote without seller ID never prices another maker’s items in the same box", async () => {
+  const second = line("maple", 1, { id: "desk", sellerId: "second" });
+  const result = await quote([line("oak", 1), second], { sellerId: null });
+  assert.equal(result.status, 400);
+  assert.deepEqual(result.calls, []);
+  assert.deepEqual(result.rates, []);
+  assert.equal((await quote([line("oak", 1)], { sellerId: null })).status, 200);
+});
+
+test("unavailable choices and stale prices cannot produce a signed shipping option", async () => {
+  for (const item of [
+    line("oak", 1, { variantGroups: [] }),
+    { ...line("oak", 1), variantKey: "maple" },
+    line("oak", 1, { priceVersion: 2 }),
+    line("oak", 1, { priceCents: 5100 }),
+  ]) {
+    const result = await quote([item]);
+    assert.ok([400, 409].includes(result.status), String(result.status));
+    assert.deepEqual(result.calls, []);
+    assert.deepEqual(result.rates, []);
+  }
+});
+
+function reviewedCart(items) {
+  return items.map(({ id, quantity, priceVersion }) => ({ id, quantity, priceVersion }));
+}
+
+test("shipping rejects same-price replacements and shifted quantities before quoting a different cart", async () => {
+  const original = [line("oak", 2), line("maple", 1)];
+  for (const [seen, current] of [
+    [[line("oak", 1)], [line("maple", 1)]],
+    [original, [line("oak", 1), line("maple", 2)]],
+    [original, [line("oak", 2)]],
+    [original, []],
+    [[original[0], original[0]], original],
+    [[{ ...original[0], priceVersion: 2 }], [original[0]]],
+  ]) {
+    const result = await quote(current, { reviewedCart: reviewedCart(seen) });
+    assert.equal(result.status, 400);
+    assert.deepEqual(result.calls, []);
+    assert.match(result.error, /cart changed/i);
+  }
+});
+
+test("reordering cart lines, independent stock and one made-to-order piece per option remain valid", async () => {
+  for (const items of [
+    [line("oak", 1), line("maple", 2)],
+    [line("oak", 1, { stockQuantity: 1 }), line("maple", 1, { id: "table", stockQuantity: 1 })],
+    ["oak", "maple"].map(option => line(option, 1, { listingType: "MADE_TO_ORDER", stockQuantity: 0 })),
+  ]) {
+    const result = await quote(items, { reviewedCart: reviewedCart(items).reverse() });
+    assert.equal(result.status, 200, result.error);
+    assert.equal(result.rates.length, 1);
+    const [rate] = result.rates;
+    const f = checkout(items);
+    const response = await f.post({ selectedRate: { ...rate, displayName: rate.label } });
+    assert.equal(response.status, 200, JSON.stringify(await response.json()));
+    assert.equal(f.state.createCalls, 1);
+  }
+});

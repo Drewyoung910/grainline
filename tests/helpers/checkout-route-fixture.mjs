@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 import * as listingVariants from "../../src/lib/listingVariants.ts";
+import * as stockMutationState from "../../src/lib/stockMutationState.ts";
 import * as cartPriceReview from "../../src/lib/cartPriceReviewState.ts";
 import * as checkoutAmounts from "../../src/lib/checkoutAmounts.ts";
 import { HTTP_STATUS } from "../../src/lib/httpStatus.ts";
@@ -30,6 +31,7 @@ export function checkoutRouteFixture(path, {
   transactionsEnabled = true,
   listingOverrides = {},
   itemOverrides = {},
+  cartItems,
   shippingToken,
   payloadHash = () => "hash",
 } = {}) {
@@ -111,17 +113,21 @@ export function checkoutRouteFixture(path, {
     "@/lib/cartOwnerAccess": {
       ownerCartForCheckoutSeller: async () => ({
         id: "cart",
-        items: [{
+        items: cartItems ?? [{
           id: "line", listingId: listing.id, quantity: 1, priceCents: 5000, priceVersion: 1,
           selectedVariantOptionIds: [], ...itemOverrides, listing,
         }],
       }),
     },
+    "@/lib/stockMutationState": stockMutationState,
     "@/lib/cartPriceReviewState": cartPriceReview,
     "@/lib/sellerOrderState": { sellerOrderBlockReason: () => null, sellerOrderBlockMessage: () => "" },
     "@/lib/checkoutBlockState": { checkoutPairIsBlocked: async () => false, CHECKOUT_PAIR_UNAVAILABLE_MESSAGE: "" },
     "@/lib/sellerCheckoutPrivateAccess": {
-      sellerCheckoutPrivateState: async () => ({ stripeAccountId: "acct" }),
+      sellerCheckoutPrivateState: async () => {
+        state.sellerReads = (state.sellerReads ?? 0) + 1;
+        return { stripeAccountId: "acct" };
+      },
     },
     "@/lib/listingVariants": listingVariants,
     "@/lib/checkoutAmounts": checkoutAmounts,
@@ -160,6 +166,7 @@ export function checkoutRouteFixture(path, {
           sessions: {
             create: async (params, options) => {
               state.lines = params.line_items;
+              state.shippingOptions = params.shipping_options;
               state.createCalls += 1;
               state.createOptions = options;
               const created = {

@@ -421,6 +421,8 @@ For [manual tracking and label claims](analytics-review-20261212.md#december-13-
 
 Check [guest variant quantities](analytics-review-20261212.md#december-13-guest-variant-quantities) in two tabs. Fill remaining stock in another option, try a stale increase, then remove and undo. Exercise the 100-line limit. Sign in with changed live stock and verify which quantities remain and what the buyer is told.
 
+Check [cart shipping and checkout](analytics-review-20261212.md#december-13-cart-shipping-and-checkout) with two signed-in tabs. Swap equal-price options before and after a quote. Verify a return to review refreshes lines and retains the address. Reduce a shared overstock line without accepting a price change. Test the current UI with the matching API and a cached client. Keep the one-parcel limitation visible when testing large pieces.
+
 Before shipping [cart quantity changes](analytics-review-20261212.md#december-13-cart-quantities-and-shipping-choices), test the cart client and update route together, including old tabs, both stock and made-to-order lines, a held checkout and stale price confirmations. Confirm single and double quantities for the same service and packing assumptions through seller label preview. Never promise the price of two separate labels with the one-parcel fulfillment flow.
 
 ## December 13 reservation repair

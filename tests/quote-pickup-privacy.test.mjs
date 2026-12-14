@@ -9,7 +9,7 @@ delete process.env.SHIPPING_RATE_SECRET_PREVIOUS;
 
 const helpers = { zod: { z } };
 for (const name of [
-  "usStates", "locationDisplay", "shippingQuoteState", "sellerOrderState", "addressFields",
+  "stockMutationState", "cartPriceReviewState", "usStates", "locationDisplay", "shippingQuoteState", "sellerOrderState", "addressFields",
   "requestBody", "privateResponse", "httpStatus", "shippingQuoteProvider", "listingVariants", "orderItemSnapshot",
 ]) helpers["@/lib/" + name] = await import("../src/lib/" + name + ".ts");
 
@@ -77,8 +77,9 @@ for (const mode of ["cart", "single"]) {
       const quantity = scenario === "two units" ? 2 : scenario === "weight boundary" ? 4
         : scenario.startsWith("oversize") ? 3 : 1;
       const cart = async () => ({ id: "cart", items: [
-        { id: "i", priceCents: 24000, quantity, listing: primary },
-        ...(mixed ? [{ id: "j", priceCents: 24000, quantity: 1, listing: { ...listing, id: "second" } }] : []),
+        { id: "i", listingId: listing.id, variantKey: "", priceVersion: 1, priceCents: 24000, quantity, listing: primary },
+        ...(mixed ? [{ id: "j", listingId: "second", variantKey: "", priceVersion: 1, priceCents: 24000,
+          quantity: 1, listing: { ...listing, id: "second" } }] : []),
       ] });
       const parcels = [];
       const outcomes = [];
