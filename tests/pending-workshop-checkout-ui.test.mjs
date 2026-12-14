@@ -1198,6 +1198,32 @@ test("a stock refusal keeps the server explanation and discards extra presses", 
 });
 
 const paidCart = { completedSessionIds: ["cs_paid"], clientSecrets: [], processingSessions: [], shippingAddress: null };
+function recentReceipt(f) {
+  const link = f.view().find(n => n.props.children === "View recent receipt");
+  assert.deepEqual(f.navigation, []);
+  assert.equal(link.props.prefetch, false);
+  return link.props.href;
+}
+
+test("a fresh payment link cannot attribute an older purchase to the current cart or erase gift drafts", async t => {
+  const edits = {
+    query: "step=payment",
+    read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+    gifts: { shop: { giftNote: "keep" } },
+  };
+  const f = cartScreen(t, [line], () => response(paidCart), edits);
+  f.view();
+  await flush();
+  assert.equal(recentReceipt(f), "/checkout/success?session_id=cs_paid");
+  assert.deepEqual(edits.gifts, { shop: { giftNote: "keep" } });
+  const view = f.view();
+  assert.ok(view.some(n => n.props.href === "/account/orders"));
+  assert.equal(view.some(n => n.type === "panel" || continueButton(n)), false);
+  view.find(n => n.props.children === "Review current cart").props.onClick();
+  assert.equal(f.renderWrapper().props.afterClear, true);
+  assert.deepEqual(f.navigation, []);
+});
+
 for (const items of [[], [line]]) {
   test(`cart payment recovery fails closed and retries the receipt with ${items.length} remaining lines`, async t => {
     const pending = deferred();
@@ -1215,7 +1241,7 @@ for (const items of [[], [line]]) {
     assert.ok(retry, "the empty or populated cart must give a way to retry the failed order lookup");
     retry.props.onClick();
     await flush();
-    assert.deepEqual(f.navigation, ["/checkout/success?session_id=cs_paid"]);
+    assert.equal(recentReceipt(f), "/checkout/success?session_id=cs_paid");
     assert.equal(f.requests.some(url => url.includes("checkout-seller")), false);
   });
 }
@@ -1419,10 +1445,10 @@ test("a large resumed checkout bounds the receipt link and retains its last paym
   const f = cartScreen(t, [], () => response({ ...paidCart, completedSessionIds: ids }));
   f.view();
   await flush();
-  const params = new URL(f.navigation.at(-1), "https://example.test").searchParams;
+  const params = new URL(recentReceipt(f), "https://example.test").searchParams;
   assert.equal(params.get("session_id"), ids.at(-1));
   assert.equal(params.get("partial"), "1");
-  assert.ok(f.navigation.at(-1).length < 5500);
+  assert.ok(recentReceipt(f).length < 5500);
   assert.ok(params.get("session_ids").split(",").length <= 19);
 });
 
@@ -1434,7 +1460,7 @@ for (const open of [false, true]) {
     f.view();
     await flush();
     if (open) f.view().find(n => n.type === "panel").props.onComplete();
-    const params = new URL(f.navigation.at(-1), "https://example.test").searchParams;
+    const params = new URL(open ? f.navigation.at(-1) : recentReceipt(f), "https://example.test").searchParams;
     assert.equal(params.get("partial"), "1");
     assert.equal(params.get("session_id"), open ? "cs_open" : "cs_previous");
   });

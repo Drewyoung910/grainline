@@ -1600,6 +1600,7 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
 test("a finished checkout replaces the payment step, so Back can leave the receipt", async () => {
   const navigation = [];
   const scope = {
+    heldCheckout: { sessionIds: ["cs_done"] },
     setResumingCheckout() {},
     setError() {},
     setNeedsSignIn() {},

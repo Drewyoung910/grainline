@@ -554,7 +554,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // Loading rows and looking up a previous payment are independent. A
   // successful cart read cannot clear an unresolved payment lookup.
   const [resumeIssue, setResumeIssue] = React.useState<
-    "retry" | "sign-in" | "receipt" | "separate-paid" | "changed-hold" | null
+    "retry" | "sign-in" | "receipt" | "separate-paid" | "changed-hold" | { recentReceipt: string } | null
   >(null);
   const activePaymentIdRef = React.useRef<string | null>(null);
   const [paymentView, setPaymentView] = React.useState(0);
@@ -787,6 +787,16 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return "processing";
       }
       if (resumedSecrets.length === 0 && resumedCompletedIds.length > 0) {
+        // A fresh URL has no checkout identity. The account lookup can fall
+        // back to a previous purchase after an unrelated hold expires.
+        if (!expectedId && !heldCheckout && !completedSessionIds.size) {
+          setResumeIssue({
+            recentReceipt: checkoutReceiptPath(
+              resumedCompletedIds[resumedCompletedIds.length - 1], resumedCompletedIds, receiptMayBePartialRef.current,
+            ),
+          });
+          return "resumed";
+        }
         // Replace, or Back from the receipt lands here and bounces straight back.
         replaceWithCompletedCheckout(resumedCompletedIds);
         return "resumed";
@@ -1482,6 +1492,20 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         description="Check your orders for each purchase. Recently paid orders may take a moment to appear."
       >
         <Link href="/account/orders" className="btn btn-primary">View orders</Link>
+      </CartEmptyState>
+    );
+  }
+
+  if (resumeIssue && typeof resumeIssue === "object") {
+    return (
+      <CartEmptyState
+        title="We found a recent payment"
+        description="It may be for a different checkout. Check your orders before paying again. If you see a charge without an order, contact support."
+      >
+        <Link href={resumeIssue.recentReceipt} prefetch={false} className="btn btn-primary">View recent receipt</Link>
+        <Link href="/account/orders" prefetch={false} className="btn btn-secondary">View orders</Link>
+        <button type="button" className="btn btn-secondary" onClick={resetCart}>Review current cart</button>
+        <Link href="/support" className="btn btn-secondary">Contact support</Link>
       </CartEmptyState>
     );
   }
