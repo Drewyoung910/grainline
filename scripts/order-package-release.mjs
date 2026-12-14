@@ -25,7 +25,7 @@ export function packageSources(root, migrationRoot) {
   const base = listMigrationArtifacts(root, { migrationRoot });
   assert.deepEqual(HELD_MIGRATIONS, [CASE_MIGRATION, ...held]);
   assert.equal(sha256(JSON.stringify(base.map(a => [a.name, a.checksum]).sort())),
-    "e4448912672c4b41c4d7a588586098bbbdc0ed124daad146d63bd5df1db2a332",
+    "b4df872948c18c59054e8fe940a3829494762aa7b7f0c64523ba12be050f4a9b",
     "Shipping predecessor source set changed");
   const sql = readFileSync(join(root, "prisma/staged", PACKAGE_MIGRATION, "migration.sql"), "utf8");
   assert.equal(sha256(sql), PACKAGE_SHA, "Staged shipping migration changed");
@@ -45,7 +45,7 @@ export function packageReleaseState(rows, sources, options) {
   peers.delete(REFUND_MIGRATION);
   peers.delete(CART_MIGRATION);
   const base = rows.filter(row => !RELEASE_TARGETS.includes(row.migration_name));
-  assert.equal(assertUsabilityLedger(base, peers, options).state, "applied", "Refund queue correction required");
+  assert.equal(assertUsabilityLedger(base, peers, options).state, "applied", "Seller delivery correction required");
   const installed = name => {
     const attempts = rows.filter(row => row.migration_name === name);
     if (!attempts.length) return false;

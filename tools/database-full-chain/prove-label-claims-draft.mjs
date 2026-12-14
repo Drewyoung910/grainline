@@ -1024,7 +1024,7 @@ try {
       adapter: createPostgresAdapter(owner), repositoryRoot: root, migrationRoot: migrations,
       engine: "postgresql", ...createCiRoleScriptCallbacks(),
     });
-    assert.equal(result.migrationCount, 466);
+    assert.equal(result.migrationCount, 467);
   }
   assert.equal((await owner.query('SELECT EXISTS (SELECT FROM public."User") AS populated')).rows[0].populated, false);
   await owner.query(`ALTER ROLE grainline_app_runtime LOGIN PASSWORD '${app.password}';

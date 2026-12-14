@@ -161,7 +161,14 @@ export function assertUsabilityCatalog(catalog, sources, state, owner = "neondb_
     assert.equal(actual.owner_name, owner, `routine owner drift: ${wanted.name}`);
     if (wanted.name.startsWith("grainline_seller_owner_")) {
       assert.equal(actual.staff_execute, false, "unexpected staff access to seller setup");
-      if (wanted.name === "grainline_seller_owner_delivery_state") {
+      assert.equal(actual.unexpected_execute, false, "unexpected seller setup execute grant");
+      if (wanted.name === "grainline_seller_owner_onboarding_state") {
+        assert.equal(actual.result_type,
+          'TABLE("sellerProfileId" text, "userId" text, "displayName" text, bio text, tagline text, ' +
+          '"avatarImageUrl" text, "yearsInBusiness" integer, city text, state text, "returnPolicy" text, ' +
+          '"shippingPolicy" text, "acceptsCustomOrders" boolean, "chargesEnabled" boolean, ' +
+          '"totalListingCount" bigint, "latestListingId" text, "latestListingTitle" text, "latestListingStatus" text)');
+      } else if (wanted.name === "grainline_seller_owner_delivery_state") {
         assert.equal(actual.result_type, 'TABLE("deliveryReady" boolean, "hasListing" boolean, "hasPublicStock" boolean)');
       } else if (wanted.name === "grainline_seller_owner_onboarding_complete") {
         assert.equal(actual.result_type, "boolean");
@@ -208,6 +215,9 @@ export async function inspectUsabilityRelease(client, { root = process.cwd(), st
       pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc,'UTF8')),'hex') AS source_sha256,
       pg_catalog.pg_get_userbyid(p.proowner)::text AS owner_name,
       pg_catalog.has_function_privilege('grainline_staff_read_runtime',p.oid,'EXECUTE') AS staff_execute,
+      EXISTS (SELECT 1 FROM pg_catalog.aclexplode(COALESCE(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+        WHERE a.privilege_type = 'EXECUTE' AND a.grantee <> p.proowner
+          AND (a.grantee <> 'grainline_app_runtime'::regrole OR a.is_grantable)) AS unexpected_execute,
       pg_catalog.pg_get_function_result(p.oid) AS result_type,
       l.lanname::text AS language_name, p.prokind::text AS function_kind,
       p.prosecdef AS security_definer, p.provolatile::text AS volatility,

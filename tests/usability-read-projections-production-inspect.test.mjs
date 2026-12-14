@@ -55,8 +55,10 @@ const applied = rows("applied");
 function catalog(state, owner = "neondb_owner") {
   return expectedUsabilityRoutines(sources, state).map((row) => ({
     ...row, owner_name: owner, function_kind: "f", leakproof: false,
-    config: ["search_path=pg_catalog"], public_execute: false, staff_execute: false,
-    result_type: row.name === "grainline_seller_owner_delivery_state"
+    config: ["search_path=pg_catalog"], public_execute: false, staff_execute: false, unexpected_execute: false,
+    result_type: row.name === "grainline_seller_owner_onboarding_state"
+      ? 'TABLE("sellerProfileId" text, "userId" text, "displayName" text, bio text, tagline text, "avatarImageUrl" text, "yearsInBusiness" integer, city text, state text, "returnPolicy" text, "shippingPolicy" text, "acceptsCustomOrders" boolean, "chargesEnabled" boolean, "totalListingCount" bigint, "latestListingId" text, "latestListingTitle" text, "latestListingStatus" text)'
+      : row.name === "grainline_seller_owner_delivery_state"
       ? 'TABLE("deliveryReady" boolean, "hasListing" boolean, "hasPublicStock" boolean)' : "boolean",
   }));
 }
@@ -112,6 +114,8 @@ test("catalog pins the five reads and both generations of seller setup", () => {
   assert.throws(() => assertUsabilityCatalog(catalog("applied"), sources, "pending"));
   for (const [name, patch] of [
     ["grainline_seller_owner_onboarding_state", { source_sha256: catalog("pending")[1].source_sha256 }],
+    ["grainline_seller_owner_onboarding_state", { result_type: "boolean" }],
+    ["grainline_seller_owner_delivery_state", { unexpected_execute: true }],
     ["grainline_seller_owner_delivery_state", { staff_execute: true }],
     ["grainline_seller_owner_delivery_state", { result_type: "text" }],
     ["grainline_seller_owner_onboarding_complete", { source_sha256: catalog("pending")[0].source_sha256 }],

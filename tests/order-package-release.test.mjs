@@ -23,8 +23,8 @@ const base = [...sources.keys()].filter(name => !HELD_MIGRATIONS.includes(name) 
 const ready = [...base, row(CASE_MIGRATION)];
 const state = rows => packageReleaseState(rows, sources);
 
-test("shipping requires the refund and Case corrections and accepts reviewed historical entries", () => {
-  assert.equal(base.length, 466);
+test("shipping requires the refund, delivery and Case corrections and accepts reviewed historical entries", () => {
+  assert.equal(base.length, 467);
   assert.ok(base.some(r => r.applied_steps_count === 0));
   assert.equal(state(base), "case-required");
   assert.equal(state(ready), "ready");
@@ -33,7 +33,9 @@ test("shipping requires the refund and Case corrections and accepts reviewed his
   assert.equal(state([...ready, row(PACKAGE_MIGRATION), row(REFUND_MIGRATION), row(CART_MIGRATION)]), "cart-installed");
   assert.throws(() => state([...ready, row(PACKAGE_MIGRATION), row(CART_MIGRATION)]), /before refund/);
   assert.throws(() => state([...ready, row(REFUND_MIGRATION)]), /before packages/);
-  assert.throws(() => state(ready.filter(r => r.migration_name !== MIGRATION)), /Refund queue correction/);
+  assert.throws(() => state(ready.filter(r => r.migration_name !== MIGRATION)), /Seller delivery correction/);
+  assert.throws(() => state(ready.filter(r => r.migration_name !== "20261212020000_correct_seller_refund_queue")),
+    /peer migration is not applied exactly once: 20261212020000_correct_seller_refund_queue/);
   assert.throws(() => state([...base, row(PACKAGE_MIGRATION)]), /before Case/);
   assert.throws(() => state(ready.map(r => r.migration_name === SCHEMA_NUMERIC_GUARDS_MIGRATION
     ? { ...r, checksum: sources.get(r.migration_name).checksum } : r)), /checksum drift/);
