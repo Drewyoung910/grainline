@@ -4,6 +4,7 @@ import { ListingStatus } from "@prisma/client";
 import * as formJson from "../src/lib/formJson.ts";
 import * as fulfillmentDays from "../src/lib/listingFulfillmentDays.ts";
 import * as editState from "../src/lib/listingEditState.ts";
+import * as listingEditorInput from "../src/lib/listingEditorInput.ts";
 import * as listingPrice from "../src/lib/listingPrice.ts";
 import * as listingMaterials from "../src/lib/listingMaterials.ts";
 import * as listingPackageInput from "../src/lib/listingPackageInput.ts";
@@ -127,7 +128,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     "@/lib/money": money,
     "@/lib/sanitize": sanitize,
     "@/lib/categories": { CATEGORY_VALUES: [] },
-    "@/lib/stockMutationState": { MAX_MANUAL_STOCK_QUANTITY: 9999 },
+    "@/lib/listingEditorInput": listingEditorInput,
     "@/lib/photoAltTextBackfill": { backfillEmptyAltTexts: async () => {} },
     "@/lib/publicPaths": { publicListingPath: (id) => `/listing/${id}` },
     "@/lib/ai-review": {
@@ -160,7 +161,7 @@ const baseListing = {
   variantGroups: [],
 };
 
-const validForm = { title: "Walnut desk", description: "A desk", price: "100", listingType: "MADE_TO_ORDER" };
+const validForm = { variantGroupsJson: "[]", title: "Walnut desk", description: "A desk", price: "100", listingType: "MADE_TO_ORDER" };
 
 test("a private custom listing with no photos can be saved, because photos are optional for it", async () => {
   const { action } = await loadEditAction({ listing: { ...baseListing, isPrivate: true } });
@@ -274,4 +275,19 @@ test("invalid listing package values return an inline action error before mutati
     assert.match(result.error, /Package|finite|between/);
     assert.equal(contentUpdates.length, 0);
   }
+});
+
+test("invalid variant submissions never reach the listing content write", async () => {
+  const { action, contentUpdates, statusWrites } = await loadEditAction({ listing: { ...baseListing, isPrivate: true } });
+  for (const raw of [null, "{", '[{"name":"Wood","options":[]}]',
+    '[{"name":"Wood","options":[{"label":"Oak","priceAdjustCents":-10000,"inStock":true}]}]']) {
+    const form = formWith(validForm);
+    if (raw === null) form.delete("variantGroupsJson");
+    else form.set("variantGroupsJson", raw);
+    const result = await action(null, form);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /variant/i);
+  }
+  assert.deepEqual(contentUpdates, []);
+  assert.deepEqual(statusWrites, []);
 });

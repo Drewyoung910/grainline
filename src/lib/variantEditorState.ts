@@ -45,17 +45,23 @@ export function optionPriceCents(option: VariantOptionData): number {
   return parseVariantPrice(option.priceDraft) ?? 0;
 }
 
+// Format only on blur. Changing the string on focus collapses Chrome's
+// keyboard selection and makes the next edit append to the previous price.
+export function variantPriceOnBlur(option: VariantOptionData): string {
+  if (isVariantPriceDraftInvalid(option)) return option.priceDraft ?? "";
+  const cents = optionPriceCents(option);
+  return cents === 0 ? "" : (cents / 100).toFixed(2);
+}
+
 export function serializeVariantGroups(groups: VariantGroupData[], isMadeToOrder: boolean) {
-  return groups
-    .filter((group) => group.name.trim() && group.options.some((option) => option.label.trim()))
-    .map((group) => ({
-      name: group.name.trim(),
-      options: group.options
-        .map((option) => ({
-          label: option.label.trim(),
-          priceAdjustCents: optionPriceCents(option),
-          inStock: isMadeToOrder ? true : option.inStock,
-        }))
-        .filter((option) => option.label),
-    }));
+  // Never turn a partial edit into a request to delete a group or zero a price.
+  // The server rejects incomplete entries even when native validation is skipped.
+  return groups.map((group) => ({
+    name: group.name.trim(),
+    options: group.options.map((option) => ({
+      label: option.label.trim(),
+      priceAdjustCents: isVariantPriceDraftInvalid(option) ? null : optionPriceCents(option),
+      inStock: isMadeToOrder ? true : option.inStock,
+    })),
+  }));
 }

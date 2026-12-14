@@ -25,17 +25,14 @@ import {
   MAX_LISTING_MATERIALS,
   parseListingMaterials,
 } from "@/lib/listingMaterials";
-import {
-  normalizeVariantPriceAdjustCents,
-  validateVariantGroupsForBasePrice,
-} from "@/lib/listingVariants";
+import { validateVariantGroupsForBasePrice } from "@/lib/listingVariants";
+import { parseListingEditorInput } from "@/lib/listingEditorInput";
 import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
 import { isFirstPartyMediaUrlForUser } from "@/lib/urlValidation";
 import { filterVerifiedFirstPartyMediaUrlsForUser } from "@/lib/uploadPersistenceVerification";
 import { syncListingDirectUploadReferences } from "@/lib/directUploadLifecycle";
 import { expireOpenCheckoutSessionsForListing } from "@/lib/checkoutSessionExpiry";
 import { listingMutationRatelimit, safeRateLimit } from "@/lib/ratelimit";
-import { MAX_MANUAL_STOCK_QUANTITY } from "@/lib/stockMutationState";
 import { logServerError } from "@/lib/serverErrorLogger";
 import type { Metadata } from "next";
 import { randomUUID } from "node:crypto";
@@ -79,13 +76,6 @@ const toFloat = (v: unknown) => {
   const n = parseFloat(String(s));
   return Number.isFinite(n) ? n : null;
 };
-const toInt = (v: unknown) => {
-  const s = typeof v === "string" ? v.trim() : v;
-  if (s === "" || s === undefined) return null;
-  const n = parseInt(String(s), 10);
-  return Number.isFinite(n) ? n : null;
-};
-
 function normalizeVariantGroupsForCompare(
   groups: ReadonlyArray<{
     name: string;
@@ -246,11 +236,9 @@ async function updateListing(
   const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
 
   // Listing type & inventory
-  const listingTypeRaw = String(formData.get("listingType") ?? "MADE_TO_ORDER");
-  const listingType: ListingType = listingTypeRaw === "IN_STOCK" ? "IN_STOCK" : "MADE_TO_ORDER";
-  const stockQuantityRaw = toInt(formData.get("stockQuantity"));
-  const stockQuantity = listingType === "IN_STOCK" && stockQuantityRaw != null && stockQuantityRaw > 0
-    ? stockQuantityRaw : null;
+  const editor = parseListingEditorInput(formData, stockContext.listingType);
+  if (!editor.ok) return editor;
+  const { listingType, stockQuantity, variantGroups } = editor;
   const shipsWithinDaysResult = listingType === "IN_STOCK"
     ? parseListingFulfillmentDays(formData.get("shipsWithinDays"), "Ships-within time")
     : { ok: true as const, value: null };
@@ -282,28 +270,6 @@ async function updateListing(
   const productWidthIn = toFloat(formData.get("productWidthIn"));
   const productHeightIn = toFloat(formData.get("productHeightIn"));
 
-  // Variants
-  let variantGroups: Array<{
-    name: string;
-    options: Array<{ label: string; priceAdjustCents: number; inStock: boolean }>;
-  }> = [];
-  const variantsJson = formData.get("variantGroupsJson");
-  if (typeof variantsJson === "string" && variantsJson.length > 2) {
-    try {
-      const parsed = JSON.parse(variantsJson);
-      if (Array.isArray(parsed)) {
-        variantGroups = parsed.slice(0, 3).map((g: Record<string, unknown>) => ({
-          name: truncateText(sanitizeText(String(g.name ?? "")), 50),
-          options: (Array.isArray(g.options) ? g.options : []).slice(0, 10).map((o: Record<string, unknown>) => ({
-            label: truncateText(sanitizeText(String(o.label ?? "")), 50),
-            priceAdjustCents: normalizeVariantPriceAdjustCents(o.priceAdjustCents),
-            inStock: Boolean(o.inStock ?? true),
-          })),
-        })).filter((g) => g.name && g.options.some((o) => o.label));
-      }
-    } catch { /* skip */ }
-  }
-
   if (!title || priceCents === null || priceCents <= 0) {
     return { ok: false, error: "Please provide a valid title and price." };
   }
@@ -311,13 +277,6 @@ async function updateListing(
   if (priceMaxError) return { ok: false, error: priceMaxError };
   const variantPriceError = validateVariantGroupsForBasePrice(variantGroups, priceCents);
   if (variantPriceError) return { ok: false, error: variantPriceError };
-  if (listingType === "IN_STOCK" && stockContext.listingType !== listingType && stockQuantity === null) {
-    return { ok: false, error: "In-stock listings need a stock quantity greater than zero." };
-  }
-  if (stockQuantity !== null && stockQuantity < 0) return { ok: false, error: "Stock quantity cannot be negative." };
-  if (stockQuantity !== null && stockQuantity > MAX_MANUAL_STOCK_QUANTITY) {
-    return { ok: false, error: `Stock quantity cannot exceed ${MAX_MANUAL_STOCK_QUANTITY}.` };
-  }
   const processingWindowError = listingProcessingWindowError(processingTimeMinDays, processingTimeMaxDays);
   if (processingWindowError) return { ok: false, error: processingWindowError };
 

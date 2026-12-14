@@ -26,6 +26,12 @@ export default function ListingTypeFields({
   onListingTypeChange?: (type: "MADE_TO_ORDER" | "IN_STOCK") => void;
 }) {
   const [type, setType] = React.useState<"MADE_TO_ORDER" | "IN_STOCK">(listingType);
+  // Keep both drafts through type switches and failed form actions. Only
+  // the active fieldset participates in validation and submission.
+  const [minimum, setMinimum] = React.useState(String(minDays ?? ""));
+  const [maximum, setMaximum] = React.useState(String(maxDays ?? ""));
+  const [quantity, setQuantity] = React.useState(String(stockQuantity ?? 1));
+  const [dispatchDays, setDispatchDays] = React.useState(String(shipsWithinDays ?? ""));
   const listingTypeLabelId = React.useId();
   const categoryId = React.useId();
   const madeToOrderRef = React.useRef<HTMLButtonElement>(null);
@@ -123,86 +129,86 @@ export default function ListingTypeFields({
         <input type="hidden" name="listingType" value={type} />
       </div>
 
-      {type === "MADE_TO_ORDER" && (
-        <div className="space-y-2">
-          <div className="text-xs font-medium text-neutral-500">Processing time (days)</div>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm">
-              <div className="mb-1 text-neutral-700">Min days</div>
-              <input
-                name="processingTimeMinDays"
-                type="number"
-                inputMode="numeric"
-                step="1"
-                min="1"
-                max={MAX_LISTING_FULFILLMENT_DAYS}
-                placeholder="1"
-                defaultValue={minDays ?? ""}
-                className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
-              />
-            </label>
-            <label className="text-sm">
-              <div className="mb-1 text-neutral-700">Max days</div>
-              <input
-                name="processingTimeMaxDays"
-                type="number"
-                inputMode="numeric"
-                step="1"
-                min="1"
-                max={MAX_LISTING_FULFILLMENT_DAYS}
-                placeholder="7"
-                defaultValue={maxDays ?? ""}
-                className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
-              />
-            </label>
-          </div>
-          <p className="text-xs text-neutral-500">
-            How long you need to prepare the item before shipping.
-          </p>
+      <fieldset hidden={type !== "MADE_TO_ORDER"} disabled={type !== "MADE_TO_ORDER"} className="min-w-0 space-y-2">
+        <div className="text-xs font-medium text-neutral-500">Processing time (days)</div>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="text-sm">
+            <div className="mb-1 text-neutral-700">Min days</div>
+            <input
+              name="processingTimeMinDays"
+              type="number"
+              inputMode="numeric"
+              step="1"
+              min="1"
+              max={MAX_LISTING_FULFILLMENT_DAYS}
+              placeholder="1"
+              value={minimum}
+              onChange={(event) => setMinimum(event.target.value)}
+              className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="text-sm">
+            <div className="mb-1 text-neutral-700">Max days</div>
+            <input
+              name="processingTimeMaxDays"
+              type="number"
+              inputMode="numeric"
+              step="1"
+              min="1"
+              max={MAX_LISTING_FULFILLMENT_DAYS}
+              placeholder="7"
+              value={maximum}
+              onChange={(event) => setMaximum(event.target.value)}
+              className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
+            />
+          </label>
         </div>
-      )}
+        <p className="text-xs text-neutral-500">
+          How long you need to prepare the item before shipping.
+        </p>
+      </fieldset>
 
-      {type === "IN_STOCK" && (
-        <div className="space-y-3">
-          <div className={stockQuantityEditor ? "grid gap-3 sm:grid-cols-2" : "grid grid-cols-2 gap-3"}>
-            {stockQuantityEditor ? <div className="text-sm">
-              <div className="mb-1 text-neutral-700">Quantity in stock</div>
-              {stockQuantityEditor}
-              <p className="mt-1 text-xs text-neutral-500">Save stock separately. Saving listing details does not change inventory.</p>
-            </div> : <label className="text-sm">
-              <div className="mb-1 text-neutral-700">Quantity in stock</div>
-              <input
-                name="stockQuantity"
-                type="number"
-                inputMode="numeric"
-                step="1"
-                min="1"
-                max={MAX_MANUAL_STOCK_QUANTITY}
-                placeholder="1"
-                defaultValue={stockQuantity ?? 1}
-                className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
-              />
-            </label>}
-            <label className="text-sm">
-              <div className="mb-1 text-neutral-700">Ships within (days)</div>
-              <input
-                name="shipsWithinDays"
-                type="number"
-                inputMode="numeric"
-                step="1"
-                min="1"
-                max={MAX_LISTING_FULFILLMENT_DAYS}
-                placeholder="3"
-                defaultValue={shipsWithinDays ?? ""}
-                className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
-              />
-            </label>
-          </div>
-          <p className="text-xs text-neutral-500">
-            Quantity available and how quickly you ship in-stock items.
-          </p>
+      <fieldset hidden={type !== "IN_STOCK"} disabled={type !== "IN_STOCK"} className="min-w-0 space-y-3">
+        <div className={stockQuantityEditor ? "grid gap-3 sm:grid-cols-2" : "grid grid-cols-2 gap-3"}>
+          {stockQuantityEditor ? <div className="text-sm">
+            <div className="mb-1 text-neutral-700">Quantity in stock</div>
+            {stockQuantityEditor}
+            <p className="mt-1 text-xs text-neutral-500">Save stock separately. Saving listing details does not change inventory.</p>
+          </div> : <label className="text-sm">
+            <div className="mb-1 text-neutral-700">Quantity in stock</div>
+            <input
+              name="stockQuantity"
+              type="number"
+              inputMode="numeric"
+              step="1"
+              min="1"
+              max={MAX_MANUAL_STOCK_QUANTITY}
+              placeholder="1"
+              value={quantity}
+              onChange={(event) => setQuantity(event.target.value)}
+              className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
+            />
+          </label>}
+          <label className="text-sm">
+            <div className="mb-1 text-neutral-700">Ships within (days)</div>
+            <input
+              name="shipsWithinDays"
+              type="number"
+              inputMode="numeric"
+              step="1"
+              min="1"
+              max={MAX_LISTING_FULFILLMENT_DAYS}
+              placeholder="3"
+              value={dispatchDays}
+              onChange={(event) => setDispatchDays(event.target.value)}
+              className="w-full border border-neutral-200 bg-white rounded-md px-3 py-2 text-sm"
+            />
+          </label>
         </div>
-      )}
+        <p className="text-xs text-neutral-500">
+          Quantity available and how quickly you ship in-stock items.
+        </p>
+      </fieldset>
     </div>
   );
 }

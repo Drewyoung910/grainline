@@ -67,9 +67,9 @@ describe("stock mutation state", () => {
     assert.match(stockRoute, /quantity: z\.number\(\)\.int\(\)\.min\(0\)\.max\(MAX_MANUAL_STOCK_QUANTITY\)/);
     assert.match(stockRoute, /expectedQuantity: z\.number\(\)\.int\(\)\.min\(0\)\.max\(MAX_MANUAL_STOCK_QUANTITY\)/);
     assert.match(listingTypeFields, /name="stockQuantity"[\s\S]*?max=\{MAX_MANUAL_STOCK_QUANTITY\}/);
-    for (const text of [createListing, editListing, customListing]) {
-      assert.match(text, /stockQuantity !== null && stockQuantity > MAX_MANUAL_STOCK_QUANTITY/);
-    }
+    assert.match(customListing, /stockQuantity !== null && stockQuantity > MAX_MANUAL_STOCK_QUANTITY/);
+    assert.match(createListing, /parseListingEditorInput\(formData\)/);
+    assert.match(editListing, /parseListingEditorInput\(formData, stockContext.listingType\)/);
   });
 
   it("derives listing status from actual post-update stock and prior visibility", () => {
