@@ -1,5 +1,10 @@
 # Grainline Open Audit Findings
 
+## 2026-12-13 — Shipping and fulfillment
+
+- **Open until reviewed and released.** [Buyer quotes and seller retries](docs/analytics-review-20261212.md#december-13-paid-shipping-and-label-retries) have local fixes for paid-order projection failures and wrong expected label amounts after a rejection (#698). Seller label rates now show the order option and current prices. The historical buyer price difference remains unverified.
+- **Database draft only.** Reproduced [manual tracking overwritten during a label purchase](docs/analytics-review-20261212.md#december-13-manual-tracking-and-label-claims) (#21). Both lock orders passed locally. The shipping app changes alone leave the race open.
+
 ## 2026-11-01 — Favorite failure feedback
 
 - **[CLAUDE B-01/B-05 VERIFIED; FIX PREPARED IN PR #715; NOT YET MERGED OR DEPLOYED]**

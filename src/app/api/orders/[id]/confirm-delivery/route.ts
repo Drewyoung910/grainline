@@ -37,6 +37,7 @@ function conflictResponse(reason: OrderFulfillmentConflictReason) {
         { status: HTTP_STATUS.CONFLICT },
       );
     case "seller_deauthorized":
+    case "label_claim_active":
     case "label_purchased":
     case "buyer_data_purged":
       throw new TypeError("Buyer receipt returned a seller-only conflict reason");

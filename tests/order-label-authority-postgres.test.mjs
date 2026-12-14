@@ -525,7 +525,7 @@ describe(`Order label fixed authority in PostgreSQL (${corrected ? "corrected dr
       'seller-user-1', 'order-1', 'rate-1') AS result`)).rows[0].result;
   }
 
-  it("uses a fresh selected label amount after provider rejection and keeps the buyer charge", async () => {
+  if (corrected) it("uses a fresh selected label amount after provider rejection and keeps the buyer charge", async () => {
     const database = await createPartialRefundLabelDatabase();
     try {
       const first = await prepareClaim(database);
@@ -572,6 +572,77 @@ describe(`Order label fixed authority in PostgreSQL (${corrected ? "corrected dr
       (SELECT jsonb_agg(a ORDER BY id) FROM public."SystemAuditLog" a) AS audits,
       (SELECT jsonb_agg(n ORDER BY id) FROM public."Notification" n) AS notifications`)).rows;
   }
+
+  if (corrected) it("excludes manual tracking and label purchases in either order under the draft", async () => {
+    const database = await createPartialRefundLabelDatabase();
+    const draft = readFileSync("docs/rls-drafts/order-manual-tracking-label-claims.sql", "utf8");
+    const manual = async (actor = "seller-user-1") => (await asRuntime(database, `
+      SELECT public.grainline_order_seller_fulfillment_transition(
+        $1, 'order-1', 'shipped', 'USPS', 'MANUAL123') AS result`, [actor])).rows[0].result;
+    const noSelection = async () => (await asRuntime(database, `
+      SELECT public.grainline_order_seller_label_claim(
+        'seller-user-1', 'order-1', NULL) AS result`)).rows[0].result;
+    const attempt = async (claim, outcome) => asRuntime(database, `
+      SELECT public.grainline_order_seller_label_provider_record(
+        'seller-user-1', 'order-1', $1, $2, $3, NULL,NULL,NULL,NULL,NULL,NULL,NULL,'test') AS result`,
+    [claim.claimId, claim.claimGeneration, outcome]);
+    try {
+      // Establish the regression on the predecessor, then discard its writes.
+      await database.exec("BEGIN");
+      const first = await prepareClaim(database);
+      assert.equal((await manual()).outcome, "changed");
+      await recordOutcome(database, first, "SUCCESS");
+      assert.equal((await snapshot(database))[0].order_state.trackingNumber, "1Z999AA10123456784");
+      await database.exec("ROLLBACK");
+
+      await assert.rejects(database.exec(draft), /isolated label claim/);
+      await database.exec("ROLLBACK");
+      await database.exec("SET grainline.disposable_lab = 'label_claims'");
+      // Failure on the second routine must also roll back the first change.
+      await database.exec("REVOKE EXECUTE ON FUNCTION public.grainline_order_seller_label_claim(text,text,text) FROM grainline_app_runtime");
+      await assert.rejects(database.exec(draft), /predecessor or permissions/);
+      await database.exec("ROLLBACK");
+      await database.exec("GRANT EXECUTE ON FUNCTION public.grainline_order_seller_label_claim(text,text,text) TO grainline_app_runtime");
+      await database.exec(draft);
+      await assert.rejects(database.exec(draft), /predecessor or permissions/);
+      await database.exec("ROLLBACK");
+
+      await database.exec("BEGIN");
+      const pending = await prepareClaim(database);
+      const conflict = { outcome: "conflict", reason: "label_claim_active" };
+      const before = await snapshot(database);
+      assert.equal(await manual("seller-user-2"), null);
+      assert.deepEqual(await manual(), conflict);
+      assert.deepEqual(await snapshot(database), before);
+      await attempt(pending, "AMBIGUOUS");
+      const ambiguous = await snapshot(database);
+      assert.equal(ambiguous[0].order_state.labelClaimStatus, "PROVIDER_AMBIGUOUS");
+      assert.deepEqual(await manual(), conflict);
+      assert.deepEqual(await snapshot(database), ambiguous);
+      await recordOutcome(database, pending, "SUCCESS");
+      const shipped = await snapshot(database);
+      assert.equal(shipped[0].order_state.trackingNumber, "1Z999AA10123456784");
+      assert.equal(shipped[0].notifications.length, 1);
+      assert.equal((await manual()).outcome, "conflict");
+      assert.deepEqual(await snapshot(database), shipped);
+      await database.exec("ROLLBACK");
+
+      const declined = await prepareClaim(database);
+      await attempt(declined, "REJECTED");
+      const released = await snapshot(database);
+      assert.deepEqual(await noSelection(), { outcome: "conflict", reason: "rate_required" });
+      assert.deepEqual(await snapshot(database), released);
+      assert.equal((await manual()).outcome, "changed");
+      const afterManual = await snapshot(database);
+      assert.equal(afterManual[0].order_state.trackingNumber, "MANUAL123");
+      const late = await asRuntime(database, `SELECT public.grainline_order_seller_label_claim(
+        'seller-user-1', 'order-1', 'rate-1') AS result`);
+      assert.equal(late.rows[0].result.reason, "state_changed");
+      assert.deepEqual(await snapshot(database), afterManual);
+    } finally {
+      await database.close();
+    }
+  });
 
   it("adds only an immutable zone-explicit replay clock and preserves claim fencing", async () => {
     const database = await createDatabase();

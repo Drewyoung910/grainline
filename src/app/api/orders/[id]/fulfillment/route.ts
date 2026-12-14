@@ -57,6 +57,11 @@ function conflictResponse(reason: OrderFulfillmentConflictReason) {
         { error: DEAUTHORIZED_SELLER_FULFILLMENT_HOLD_MESSAGE },
         { status: HTTP_STATUS.CONFLICT },
       );
+    case "label_claim_active":
+      return privateJson(
+        { error: "A label purchase is in progress or needs review. Refresh the order before entering tracking. If it stays pending, contact support." },
+        { status: HTTP_STATUS.CONFLICT },
+      );
     case "label_purchased":
       return privateJson(
         { error: "A Grainline shipping label has already been purchased for this order." },
