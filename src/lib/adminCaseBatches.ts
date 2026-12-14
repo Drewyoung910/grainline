@@ -17,7 +17,7 @@ export async function readCaseBatches() {
   try {
     const runs = await readScheduledRuns("case-auto-close", ids, fields, now);
     if (runs.length > ids.length) return null;
-    let completed = 0, failed = 0, unfinished = 0, limited = 0;
+    let completed = 0, failed = 0, unfinished = 0, unusable = 0, limited = 0;
     const totals = { resolved: 0, responseDue: 0, inactive: 0 };
     for (const { state, counts } of runs) {
       if (state === "FAILED") { failed++; continue; }
@@ -26,7 +26,8 @@ export async function readCaseBatches() {
       // warrants checking the queue but does not prove a backlog remains.
       if (state !== "COMPLETED" || !counts ||
           fields.some(key => !Number.isSafeInteger(counts[key]) || counts[key] < 0 || counts[key] > 500)) {
-        return null;
+        unusable++;
+        continue;
       }
       if (fields.some(key => counts[key] === 500)) limited++;
       completed++;
@@ -34,7 +35,7 @@ export async function readCaseBatches() {
       totals.responseDue += counts.abandonedEscalated;
       totals.inactive += counts.staleDiscussionEscalated;
     }
-    return { start, latest, completed, failed, unfinished, limited, missing: ids.length - runs.length,
+    return { start, latest, completed, failed, unfinished, unusable, limited, missing: ids.length - runs.length,
       totals: completed ? totals : null };
   } catch {
     return null;

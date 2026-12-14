@@ -108,6 +108,14 @@ try {
       assert.ok(weeks.every(w => w.week_start === end || w.shop_sales === null));
       return weeks.find(w => w.week_start === end).shop_sales;
     };
+    const latestBuyers = async () => {
+      const weeks = (await staff.query(sql, ["period_0"])).rows;
+      assert.ok(weeks.every(w => w.week_start === end || w.buyer_purchases === null));
+      return weeks.find(w => w.week_start === end).buyer_purchases;
+    };
+    const buyers = { bought: 10, quiet: 10 };
+    const both = { continued: buyers, returned: buyers };
+    assert.deepEqual(await latestBuyers(), both);
     const pair = { sold: 10, quiet: 10 };
     const complete = { continued: pair, returned: pair };
     assert.deepEqual(await latestSales(), complete);
@@ -115,27 +123,42 @@ try {
     assert.equal(observedSales.state, "available");
     assert.deepEqual(observedSales.rows.filter(w => w.shop_sales).map(w => w.shop_sales), [complete]);
     assert.ok(!JSON.stringify(observedSales).includes("period_"));
-    const periodChange = async (change, undo, expected) => {
+    assert.deepEqual(observedSales.rows.filter(w => w.buyer_purchases).map(w => w.buyer_purchases), [both]);
+    // Move one of the two latest orders to a quiet buyer. That gives eleven continuing
+    // buyers but only nine quiet ones. The shop counts do not change.
+    await owner.query(`UPDATE public."Order" SET "buyerId"='period_52' WHERE id='period_1_2'`);
+    assert.deepEqual(await latestBuyers(), { returned: buyers });
+    assert.deepEqual(await latestSales(), complete);
+    await owner.query(`UPDATE public."Order" SET "buyerId"='period_42' WHERE id='period_1_2'`);
+    // A later refund does not erase an observed payment.
+    await owner.query(`UPDATE public."Order" SET "sellerRefundId"='re_periodfirst' WHERE id='period_1_0'`);
+    assert.deepEqual(await latestBuyers(), both);
+    const periodChange = async (change, undo, expected, expectedBuyers) => {
       await owner.query(change);
       assert.deepEqual(await latestSales(), expected);
+      assert.deepEqual(await latestBuyers(), expectedBuyers);
       await owner.query(undo);
+      assert.deepEqual(await latestBuyers(), both);
       assert.deepEqual(await latestSales(), complete);
     };
     await periodChange(`UPDATE public."Order" SET "buyerId"='period_43' WHERE id IN ('period_1_1','period_1_2')`,
-      `UPDATE public."Order" SET "buyerId"='period_42' WHERE id IN ('period_1_1','period_1_2')`, { returned: pair });
+      `UPDATE public."Order" SET "buyerId"='period_42' WHERE id IN ('period_1_1','period_1_2')`, { returned: pair }, { returned: buyers });
+    // Buyer 43 still paid in the oldest and latest periods, so now returns after a gap.
     await periodChange(`UPDATE public."Order" SET "buyerId"='period_42' WHERE id='period_2_0'`,
-      `UPDATE public."Order" SET "buyerId"='period_43' WHERE id='period_2_0'`, { returned: pair });
+      `UPDATE public."Order" SET "buyerId"='period_43' WHERE id='period_2_0'`, { returned: pair },
+      { returned: { bought: 11, quiet: 10 } });
     await periodChange(`UPDATE public."Order" SET "buyerDataPurgedAt"=now() WHERE id='period_40_0'`,
-      `UPDATE public."Order" SET "buyerDataPurgedAt"=NULL WHERE id='period_40_0'`, { continued: pair });
+      `UPDATE public."Order" SET "buyerDataPurgedAt"=NULL WHERE id='period_40_0'`, { continued: pair }, { continued: buyers });
     await periodChange(`UPDATE public."User" SET "deletedAt"=now() WHERE id IN ('period_1','period_62')`,
-      `UPDATE public."User" SET "deletedAt"=NULL WHERE id IN ('period_1','period_62')`, null);
+      `UPDATE public."User" SET "deletedAt"=NULL WHERE id IN ('period_1','period_62')`, null, null);
     await periodChange(`UPDATE public."Order" SET "chargedTotalCents"=NULL WHERE id IN ('period_21_1','period_21_2')`,
-      `UPDATE public."Order" SET "chargedTotalCents"=1200 WHERE id IN ('period_21_1','period_21_2')`, { continued: pair });
+      `UPDATE public."Order" SET "chargedTotalCents"=1200 WHERE id IN ('period_21_1','period_21_2')`, { continued: pair }, { continued: buyers });
     // Two sales at shop 10: losing just one order still counts the shop once.
     await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now() WHERE id='period_10_1'`);
     assert.deepEqual(await latestSales(), complete);
     await owner.query(`UPDATE public."Order" SET "buyerDataPurgedAt"=now() WHERE id LIKE 'period!_%' ESCAPE '!'`);
     assert.equal(await latestSales(), null);
+    assert.equal(await latestBuyers(), null);
     console.log("Shop sale periods, repeated orders, independent buyers and withheld outcomes passed");
   }
   await owner.query(`

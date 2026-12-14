@@ -95,7 +95,7 @@ test("scheduled UTC week reads only disjoint outcomes, including historical summ
   assert.equal((await readCaseBatches()).totals.resolved, 51);
   t.mock.timers.setTime(boundary);
   assert.deepEqual(await readCaseBatches(), {
-    start: latest - 6 * day, latest, completed: 3, failed: 1, unfinished: 1, missing: 2, limited: 1,
+    start: latest - 6 * day, latest, completed: 3, failed: 1, unfinished: 1, unusable: 0, missing: 2, limited: 1,
     totals: { resolved: 2, responseDue: 504, inactive: 506 },
   });
   assert.doesNotMatch(JSON.stringify(projected), /closed|error|private|buyerId|123456789|case-auto-close/);
@@ -113,13 +113,20 @@ test("no runs, a completed idle run and unreliable results are distinct", async 
     { ...zero, stalePendingClosed: 1.5 }]) {
     await db.exec('TRUNCATE "CronRun"');
     await add(1, bad);
-    assert.equal(await readCaseBatches(), null);
+    await add(0, { ...zero, abandonedEscalated: 500 });
+    const partial = await readCaseBatches();
+    assert.equal(partial.completed, 1);
+    assert.equal(partial.limited, 1);
+    assert.deepEqual(partial.totals, { resolved: 0, responseDue: 500, inactive: 0 });
+    assert.equal(partial.unusable, 1);
   }
   for (const [state, elapsed] of [["COMPLETED", -1], ["COMPLETED", null], ["COMPLETED", day],
     ["RUNNING", 500], ["UNKNOWN", 500]]) {
     await db.exec('TRUNCATE "CronRun"');
     await add(0, zero, state, 8, elapsed);
-    assert.equal(await readCaseBatches(), null);
+    const invalid = await readCaseBatches();
+    assert.equal(invalid.unusable, 1);
+    assert.equal(invalid.totals, null);
   }
   await db.exec('DROP TABLE "CronRun"');
   assert.equal(await readCaseBatches(), null);

@@ -71,7 +71,7 @@ test("the real scheduled batch and UTC key round-trip without disclosing errors 
   assert.equal((await readEmailBatches()).totals.sent, 3);
   t.mock.timers.setTime(end + minute);
   assert.deepEqual(await readEmailBatches(), {
-    start, end, completed: 2, failed: 1, unfinished: 1, missing: 8, runsWithDeferrals: 1,
+    start, end, completed: 2, failed: 1, unfinished: 1, unusable: 0, missing: 8, runsWithDeferrals: 1,
     totals: { picked: 56, sent: 52, failed: 1, skipped: 1, capped: 1, deferred: 1 },
   });
   assert.doesNotMatch(JSON.stringify(projected), /private|subject|customerId|98765432|email-outbox|error/);
@@ -92,18 +92,26 @@ test("only a reconciled completed result can mean zero work", async t => {
   const idle = await readEmailBatches();
   assert.equal(idle.completed, 12);
   assert.equal(idle.totals.picked, 0);
+  await db.query('UPDATE "CronRun" SET result=$1 WHERE bucket IN ($2, $3)',
+    [JSON.stringify({ ...zero, picked: 2, deferred: 2 }), "2026-12-12T23:35", "2026-12-12T23:40"]);
   for (const result of [null, [], { ...zero, sent: "0" }, { ...zero, rejected: 1 },
     { ...zero, picked: 1 }, { ...zero, skipped: -1, capped: 1 },
     { ...zero, sent: 1.5, picked: 1.5 }, { ...zero, picked: 51, deferred: 51 },
     { ...zero, failed: null }, { ...zero, capped: undefined }]) {
     await db.query('UPDATE "CronRun" SET result=$1 WHERE bucket=$2', [JSON.stringify(result), "2026-12-12T23:30"]);
-    assert.equal(await readEmailBatches(), null);
+    const partial = await readEmailBatches();
+    assert.equal(partial.completed, 11);
+    assert.equal(partial.unusable, 1);
+    assert.equal(partial.runsWithDeferrals, 2);
+    assert.deepEqual(partial.totals, { ...idle.totals, picked: 4, deferred: 4 });
   }
   await db.exec('TRUNCATE "CronRun"');
   for (const [state, elapsed] of [["COMPLETED", -1], ["COMPLETED", null],
     ["COMPLETED", 90 * minute], ["RUNNING", 1], ["UNKNOWN", 1]]) {
     await add(1, zero, state, "email-outbox", elapsed);
-    assert.equal(await readEmailBatches(), null);
+    const invalid = await readEmailBatches();
+    assert.equal(invalid.unusable, 1);
+    assert.equal(invalid.totals, null);
     await db.exec('TRUNCATE "CronRun"');
   }
   await db.exec('DROP TABLE "CronRun"');

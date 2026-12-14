@@ -16,7 +16,7 @@ export async function readEmailBatches() {
     const runs = await readScheduledRuns("email-outbox", ids, fields, now);
     if (runs.length > ids.length) return null;
     const totals = { picked: 0, sent: 0, failed: 0, capped: 0, deferred: 0, skipped: 0 };
-    let completed = 0, failed = 0, unfinished = 0, runsWithDeferrals = 0;
+    let completed = 0, failed = 0, unfinished = 0, unusable = 0, runsWithDeferrals = 0;
     for (const { state, counts } of runs) {
       if (state === "FAILED") { failed++; continue; }
       if (state === "RUNNING") { unfinished++; continue; }
@@ -24,7 +24,8 @@ export async function readEmailBatches() {
       if (state !== "COMPLETED" || !counts || counts.rejected !== 0 ||
           fields.some(key => !Number.isSafeInteger(counts[key]) || counts[key] < 0 || counts[key] > 50) ||
           counts.picked !== counts.sent + counts.failed + counts.capped + counts.deferred + counts.skipped) {
-        return null;
+        unusable++;
+        continue;
       }
       // Deferrals move the retry date forward, so overdue checks can stay
       // clear. Count distinct affected runs without tracking individual jobs.
@@ -34,7 +35,7 @@ export async function readEmailBatches() {
         if (key !== "rejected") totals[key] += counts[key];
       }
     }
-    return { start, end, completed, failed, unfinished, runsWithDeferrals, missing: ids.length - runs.length,
+    return { start, end, completed, failed, unfinished, unusable, runsWithDeferrals, missing: ids.length - runs.length,
       totals: completed ? totals : null };
   } catch {
     return null;

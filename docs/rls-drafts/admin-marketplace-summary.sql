@@ -9,7 +9,7 @@ RETURNS TABLE (week_start text, shops_started integer, paid_in_30_days integer, 
                setup_now jsonb, reservation_outcomes jsonb, shipping_bands jsonb, early_buyers jsonb,
                paid_in_7_days integer, first_paid_days_30_to_60 integer, accounts_created integer,
                deadline_results jsonb, commission_interest jsonb, delivery_cases jsonb, shop_opens jsonb,
-               shop_sales jsonb)
+               shop_sales jsonb, buyer_purchases jsonb)
 LANGUAGE plpgsql STABLE PARALLEL UNSAFE SECURITY DEFINER
 SET search_path = pg_catalog
 -- The cost of compilation can dominate the fixed, occasional staff read.
@@ -226,28 +226,36 @@ BEGIN
       AND p.buyer ~ '[^[:space:]]' AND p.shop ~ '[^[:space:]]'
       AND b."deletedAt" IS NULL AND m."deletedAt" IS NULL
       AND b.role = 'USER' AND m.role = 'USER' AND b.id <> m.id
-  ), selling_shops AS (
-    -- Only shops with a baseline sale qualify. A first sale in the latest
-    -- period is neither a continued sale nor a return after a gap.
-    SELECT shop, CASE WHEN pg_catalog.bool_or(started >= sales_end - interval '56 days'
-                    AND started < sales_end - interval '28 days') THEN 'continued' ELSE 'returned' END AS segment,
-           pg_catalog.bool_or(started >= sales_end - interval '28 days') AS sold
-    FROM sale_weeks GROUP BY shop
-    HAVING pg_catalog.min(started) < sales_end - interval '28 days'
-  ), shop_outcomes AS (
-    SELECT s.segment, s.sold, pg_catalog.count(DISTINCT s.shop) AS n
-    FROM selling_shops s JOIN sale_weeks p ON p.shop = s.shop
-    GROUP BY s.segment, s.sold
-    HAVING pg_catalog.count(DISTINCT s.shop) >= 10
-       AND pg_catalog.count(DISTINCT p.buyer) FILTER (WHERE
-             CASE WHEN s.segment = 'continued' THEN p.started >= sales_end - interval '56 days'
-                  AND p.started < sales_end - interval '28 days'
-                ELSE p.started < sales_end - interval '56 days' END) >= 10
-       AND (NOT s.sold OR pg_catalog.count(DISTINCT p.buyer)
-            FILTER (WHERE p.started >= sales_end - interval '28 days') >= 10)
-  ), shop_pairs AS (
-    SELECT segment, pg_catalog.jsonb_object_agg(CASE WHEN sold THEN 'sold' ELSE 'quiet' END, n) AS counts
-    FROM shop_outcomes GROUP BY segment HAVING pg_catalog.count(*) = 2
+  ), participation AS (
+    -- Mirror each qualifying sale for the two questions. Keep the roles
+    -- separate even when a buyer ID and a shop ID happen to be identical.
+    SELECT side, participant, counterpart, started,
+           CASE WHEN pg_catalog.bool_or(started >= sales_end - interval '56 days'
+                    AND started < sales_end - interval '28 days') OVER person
+                THEN 'continued' ELSE 'returned' END AS segment,
+           pg_catalog.bool_or(started >= sales_end - interval '28 days') OVER person AS active,
+           pg_catalog.min(started) OVER person AS first_week
+    FROM sale_weeks
+    CROSS JOIN LATERAL (VALUES ('shop', shop, buyer), ('buyer', buyer, shop))
+      AS roles(side, participant, counterpart)
+    WINDOW person AS (PARTITION BY side, participant)
+  ), outcomes AS (
+    SELECT side, segment, active, pg_catalog.count(DISTINCT participant) AS n
+    FROM participation
+    -- A latest-only participant cannot satisfy the baseline condition.
+    WHERE first_week < sales_end - interval '28 days'
+      AND (started >= sales_end - interval '28 days'
+       OR (segment = 'continued' AND started >= sales_end - interval '56 days')
+       OR (segment = 'returned' AND started < sales_end - interval '56 days'))
+    GROUP BY side, segment, active
+    HAVING pg_catalog.count(DISTINCT participant) >= 10
+       AND pg_catalog.count(DISTINCT counterpart) FILTER (WHERE started < sales_end - interval '28 days') >= 10
+       AND (NOT active OR pg_catalog.count(DISTINCT counterpart)
+            FILTER (WHERE started >= sales_end - interval '28 days') >= 10)
+  ), pairs AS (
+    SELECT side, segment, pg_catalog.jsonb_object_agg(
+      CASE WHEN NOT active THEN 'quiet' WHEN side = 'shop' THEN 'sold' ELSE 'bought' END, n) AS counts
+    FROM outcomes GROUP BY side, segment HAVING pg_catalog.count(*) = 2
   ), deadlines AS (
     -- Group by deadline, not when a maker acted. A missed deadline with
     -- no action yet belongs in the denominator. A terminal status without
@@ -445,7 +453,9 @@ BEGIN
            pg_catalog.jsonb_build_object('days7', visible.days7, 'days30', visible.days30) END,
          -- Attach the snapshot to the last completed week in the sales period.
          CASE WHEN w.start_at = sales_end - interval '7 days'
-              THEN (SELECT pg_catalog.jsonb_object_agg(segment, counts) FROM shop_pairs) END
+              THEN (SELECT pg_catalog.jsonb_object_agg(segment, counts) FROM pairs WHERE side = 'shop') END,
+         CASE WHEN w.start_at = sales_end - interval '7 days'
+              THEN (SELECT pg_catalog.jsonb_object_agg(segment, counts) FROM pairs WHERE side = 'buyer') END
     FROM weeks AS w
     LEFT JOIN paired_outcomes dc ON dc.started = w.start_at AND dc.series = 'cases'
     LEFT JOIN readiness ready ON ready.started = w.start_at

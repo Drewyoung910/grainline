@@ -156,7 +156,7 @@ function ScheduledCases({ report }: { report: Awaited<ReturnType<typeof readCase
         <>
           {report.completed !== 7 && (
             <p className="mt-1 font-medium text-amber-900">
-              {report.completed} of 7 runs completed. {report.failed} failed, {report.unfinished} unfinished, {report.missing} missing.
+              {report.completed} of 7 runs completed with usable counts. {report.failed} failed, {report.unfinished} unfinished, {report.missing} missing, {report.unusable} unusable.
             </p>
           )}
           {totals && (
@@ -170,7 +170,7 @@ function ScheduledCases({ report }: { report: Awaited<ReturnType<typeof readCase
             <p className="mt-1 text-amber-900">A daily processing limit was reached. Check for remaining cases.</p>
           )}
           <p className="mt-2 text-xs text-neutral-600">
-            Counts cover completed scheduled runs only. Escalations go to staff for review.
+            Only validated runs contribute to totals. Escalations go to staff for review.
           </p>
         </>
       )}
@@ -197,14 +197,14 @@ function ScheduledEmail({ report }: { report: Awaited<ReturnType<typeof readEmai
         <span className="text-xs text-neutral-600">{times.formatRange(start, end)} UTC</span>
       </div>
       <p className={completed === 12 ? "mt-1" : "mt-1 font-medium text-amber-900"}>
-        {completed} of 12 scheduled runs completed.
-        {completed < 12 && <> {failed} failed, {unfinished} unfinished, {missing} missing. Check the worker alerts.</>}
+        {completed} of 12 scheduled runs completed with usable counts.
+        {completed < 12 && <> {failed} failed, {unfinished} unfinished, {missing} missing, {report.unusable} unusable. Check the worker alerts.</>}
       </p>
       {totals && (
         <>
           <p className="mt-1 text-neutral-600">
-            {totals.picked === 0 ? "No jobs claimed in completed runs." :
-              <>Completed runs claimed {number.format(totals.picked)} jobs. Retries count again.</>}
+            {totals.picked === 0 ? "No jobs claimed in validated runs." :
+              <>Validated runs claimed {number.format(totals.picked)} jobs. Retries count again.</>}
           </p>
           {report.runsWithDeferrals > 1 && (
             <p className="mt-2 text-sm font-medium text-amber-900">
@@ -880,38 +880,47 @@ function CommissionInterest({ rows }: { rows: Week[] }) {
   );
 }
 
-function ShopSales({ rows }: { rows: Week[] }) {
-  const snapshot = rows.find(row => row.shop_sales);
+function RepeatActivity({ rows, buyers = false }: { rows: Week[]; buyers?: boolean }) {
+  const id = buyers ? "buyer-purchases" : "shop-sales";
+  const snapshot = rows.find(row => buyers ? row.buyer_purchases : row.shop_sales);
   const end = snapshot ? Date.parse(snapshot.week_start) + 7 * 86400000 : 0;
   const period = (n: number) => date.formatRange(end - n * 28 * 86400000, end - ((n - 1) * 28 + 1) * 86400000);
-  const result = (pair: { sold: number; quiet: number } | undefined) =>
-    pair ? portion(pair.sold, pair.sold + pair.quiet) : "Withheld";
+  const result = (segment: "continued" | "returned") => {
+    const pair = buyers ? snapshot?.buyer_purchases?.[segment] : snapshot?.shop_sales?.[segment];
+    if (!pair) return "Withheld";
+    const active = "bought" in pair ? pair.bought : pair.sold;
+    return portion(active, active + pair.quiet);
+  };
+  const baseline = buyers ? "Of buyers who purchased" : "Of shops that sold";
   return (
-    <section aria-labelledby="shop-sales">
-      <h2 id="shop-sales" data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">Shops selling again</h2>
+    <section aria-labelledby={id}>
+      <h2 id={id} data-scroll-anchor="" tabIndex={-1} className="font-display text-2xl">
+        {buyers ? "Buyers purchasing again" : "Shops selling again"}
+      </h2>
       <p className="mt-1 max-w-3xl text-sm text-neutral-600">
-        Compare paid orders across three complete four-week periods in UTC. Count each shop once.
-        A shop without a qualifying sale may still be open and taking orders.
+        Compare paid orders across three complete four-week periods in UTC.{" "}
+        {buyers
+          ? "Count each buyer account once across all shops. Purchases on opposite sides of a period boundary can be minutes apart."
+          : "Count each shop once. A shop without a qualifying sale may still be open and taking orders."}
       </p>
-      {snapshot?.shop_sales ? (
+      {snapshot ? (
         <>
-          <h3 className="mt-4 text-base font-semibold">Sold during {period(1)}</h3>
+          <h3 className="mt-4 text-base font-semibold">{buyers ? "Purchased" : "Sold"} during {period(1)}</h3>
           <dl className="mt-2 divide-y divide-neutral-200 rounded-2xl bg-white px-4 text-sm tabular-nums">
             <div className="flex flex-wrap items-baseline justify-between gap-2 py-4">
-              <dt>Of shops that sold in the preceding period ({period(2)})</dt>
-              <dd className="font-semibold">{result(snapshot.shop_sales.continued)}</dd>
+              <dt>{baseline} in the preceding period ({period(2)})</dt>
+              <dd className="font-semibold">{result("continued")}</dd>
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-2 py-4">
-              <dt>Of shops that sold {period(3)} but had no qualifying sale in the following four weeks</dt>
-              <dd className="font-semibold">{result(snapshot.shop_sales.returned)}</dd>
+              <dt>{baseline} during {period(3)} but had no qualifying order in the following four weeks</dt>
+              <dd className="font-semibold">{result("returned")}</dd>
             </div>
           </dl>
         </>
       ) : <p className="mt-3 text-sm">No groups meet the reporting requirements yet.</p>}
       <p className="mt-2 max-w-3xl text-sm text-neutral-600">
-        Each comparison needs at least 10 shops with a sale and 10 without, plus at least
-        10 distinct buyers in each qualifying group and period. Refunded orders count.
-        Missing or anonymized records can change the results.
+        Each outcome needs at least 10 distinct buyers and 10 shops in the qualifying periods.
+        Refunded orders count. Missing or anonymized records can change the results.
       </p>
     </section>
   );
@@ -1116,6 +1125,7 @@ function ReportIndex({ trends, quotes, searches }: {
     ["deadlines", "Order preparation"],
     ["delivery-cases", "Buyer cases"],
     ["commission-interest", "Commission interest"],
+    ["buyer-purchases", "Buyers purchasing again"],
     ["early-buyers", "First and repeat payments"],
   );
   return (
@@ -1181,7 +1191,7 @@ export default async function AdminMetricsPage({ searchParams }: {
       <SearchResults week={searches} />
       {cohorts.state === "available" && <NewAccounts rows={cohorts.rows} />}
       <NewShops data={cohorts} />
-      {cohorts.state === "available" && <ShopSales rows={cohorts.rows} />}
+      {cohorts.state === "available" && <RepeatActivity rows={cohorts.rows} />}
       <DeliveryOptions week={quotes} />
       {cohorts.state === "available" && (
         <>
@@ -1189,6 +1199,7 @@ export default async function AdminMetricsPage({ searchParams }: {
           <Deadlines rows={cohorts.rows} />
           <DeliveryCases rows={cohorts.rows} />
           <CommissionInterest rows={cohorts.rows} />
+          <RepeatActivity rows={cohorts.rows} buyers />
           <EarlyBuyers rows={cohorts.rows} />
         </>
       )}

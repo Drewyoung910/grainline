@@ -32,6 +32,7 @@ function fixture(t) {
       delivery_cases: null,
       shop_opens: null,
       shop_sales: null,
+      buyer_purchases: null,
       mature: start + 37 * day <= now,
       paid_in_30_days: i === 4 ? 10 : null,
       paid_in_7_days: null,
@@ -179,6 +180,7 @@ test("report navigation reaches exactly the rendered sections without loading ca
       assert.equal(links.includes("quote-health"), quote !== "disabled");
       assert.equal(links.includes("shops"), state !== "disabled");
       assert.equal(links.includes("early-buyers"), state === "available");
+      assert.equal(links.includes("buyer-purchases"), state === "available");
       assert.equal(links.includes("shop-sales"), state === "available");
       assert.ok(links.includes("coverage-title"));
       for (const id of links) {
@@ -218,14 +220,14 @@ test("daily follow-up separates current review work from automatic transitions a
   const show = async report => (await render({ read, caseBatches: async () => report })).html
     .split("Daily case follow-up")[1].split("Scheduled email batches")[0];
   const empty = { start: Date.UTC(2026, 11, 1), latest: Date.UTC(2026, 11, 7),
-    completed: 0, failed: 1, unfinished: 1, missing: 5, limited: 0, totals: null };
+    completed: 0, failed: 1, unfinished: 1, missing: 5, unusable: 0, limited: 0, totals: null };
   assert.match(await show(null), /Case job counts unavailable/);
   const missing = await show(empty);
   assert.match(missing, /0 of 7 runs completed/);
   assert.doesNotMatch(missing, /Automatically resolved|Escalated after/);
-  const partial = await show({ ...empty, completed: 1, missing: 4, limited: 1,
+  const partial = await show({ ...empty, completed: 1, missing: 3, unusable: 1, limited: 1,
     totals: { resolved: 0, responseDue: 500, inactive: 4 } });
-  assert.match(partial, /1 failed, 1 unfinished, 4 missing/);
+  assert.match(partial, /1 failed, 1 unfinished, 3 missing, 1 unusable/);
   assert.match(partial, /Automatically resolved<[^>]+><[^>]+>0</);
   assert.match(partial, /missed reply deadline<[^>]+><[^>]+>500</);
   assert.match(partial, /30 days of inactivity<[^>]+><[^>]+>4</);
@@ -403,6 +405,32 @@ test("shop sales advance once per four completed UTC weeks", async t => {
     rows[(offset + 1) % 4].shop_sales = snapshot;
     assert.deepEqual(await read("admin"), { state: "unavailable" });
   }
+});
+
+test("buyer returns count only disclosed outcomes in the latest completed period", async t => {
+  const { read, rows } = fixture(t);
+  const section = async () => (await render({ read })).html.split('<section aria-labelledby="buyer-purchases">')[1]?.split("</section>")[0];
+  const pair = { bought: 12, quiet: 18 };
+  const report = { continued: pair, returned: { bought: 10, quiet: 30 } };
+  assert.match(await section(), /No groups meet/);
+  rows[2].buyer_purchases = report;
+  const visible = await section();
+  assert.match(visible, /12 of 30 \(40%\)/);
+  assert.match(visible, /10 of 40 \(25%\)/);
+  assert.match(visible, /Nov 22/);
+  assert.doesNotMatch(visible, /shop_sales|buyer_purchases|buyerId/);
+  rows[2].buyer_purchases = { continued: pair };
+  assert.match(await section(), /Withheld/);
+  for (const bad of [undefined, {}, [], { continued: { bought: 9, quiet: 10 } },
+    { returned: { bought: 10, quiet: 9 } }, { returned: { sold: 10, quiet: 30 } },
+    { continued: { ...pair, buyerId: "private" } }, { unknown: pair },
+    { continued: { bought: Number.MAX_SAFE_INTEGER, quiet: 10 } }]) {
+    rows[2].buyer_purchases = bad;
+    assert.deepEqual(await read("admin"), { state: "unavailable" });
+  }
+  rows[2].buyer_purchases = null;
+  rows[1].buyer_purchases = report;
+  assert.deepEqual(await read("admin"), { state: "unavailable" });
 });
 
 test("shop sales use three fixed four-week periods with independent disclosure checks", async t => {
@@ -955,17 +983,18 @@ test("scheduled email distinguishes missing batches, idle workers and partial ou
     read: async () => ({ state: "disabled" }), batches: async () => result,
   })).html;
   assert.match(await show(null), /Batch counts unavailable/);
-  const absent = { start, end: start + 3600000, completed: 0, failed: 1, unfinished: 1, missing: 10, runsWithDeferrals: 0, totals: null };
+  const absent = { start, end: start + 3600000, completed: 0, failed: 1, unfinished: 1, missing: 10, unusable: 0, runsWithDeferrals: 0, totals: null };
   const noData = await show(absent);
   assert.match(noData, /0 of 12 scheduled runs completed/);
   assert.match(noData, /1 failed, 1 unfinished, 10 missing/);
   assert.doesNotMatch(noData, /No jobs claimed|Provider acceptance recorded/);
   const complete = { ...absent, completed: 12, failed: 0, unfinished: 0, missing: 0 };
-  assert.match(await show({ ...complete, totals: { picked: 0 } }), /No jobs claimed in completed runs/);
-  const html = await show({ ...absent, completed: 9, missing: 1, runsWithDeferrals: 3,
+  assert.match(await show({ ...complete, totals: { picked: 0 } }), /No jobs claimed in validated runs/);
+  const html = await show({ ...absent, completed: 9, missing: 0, unusable: 1, runsWithDeferrals: 3,
     totals: { picked: 24, sent: 13, capped: 3, deferred: 4, failed: 2, skipped: 2 } });
   assert.match(html, /Dec 12.*23:30.*Dec 13.*00:30.*UTC/);
-  assert.match(html, /9 of 12 scheduled runs completed/);
+  assert.match(html, /9 of 12 scheduled runs completed with usable counts/);
+  assert.match(html, /0 missing, 1 unusable/);
   assert.match(html, /claimed 24 jobs. Retries count again/);
   assert.match(html, /Provider acceptance recorded<\/dt><dd[^>]*>13</);
   assert.match(html, /Failed attempts<\/dt><dd[^>]*>2</);

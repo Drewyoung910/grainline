@@ -39,6 +39,7 @@ Open `Admin → Metrics` as an active administrator with a current session PIN. 
 | [Refund work in progress](#refund-work-in-progress) | Which paid orders still have an active refund step, including orders outside staff review? | Disabled staff-only snapshot. A closed claim does not establish settlement. |
 | [Hourly operations](#hourly-operations-check) and [scheduled emails](#scheduled-email-batches) | Spot a missed check or recurring delays. | Job summaries describe attempts. They cannot confirm inbox delivery. |
 | [Shops selling again](#shops-selling-again) | Do shops keep selling or return after a quiet four weeks? | Disabled staff draft. No login or visitor history. |
+| [Buyers purchasing again](#buyers-purchasing-again) | How many prior buyers bought again, including after a quiet four weeks? | Disabled staff draft. Uses existing paid orders across shops. |
 | First and repeat payments | What share of new accounts pay within 30 days? Of those, how many pay again? | First payments can qualify 30 days after the signup week ends. Repeat payments need 60 days and separate group checks. |
 
 The [draft function](rls-drafts/admin-marketplace-summary.sql) counts shop profiles still present, including incomplete setups and any internal or demo shops. One profile per owner is enforced by the existing unique key. It uses the previous 12 complete UTC weeks, starting Monday. The initial 30-day result requires a recorded paid order with a provider reference from profile creation until just before 30 days later. Count the shop once even after multiple sales. Later refunds still count toward first payment. Profiles removed after the fact and late or corrected orders may change past weeks. This cannot establish payment sessions with missing orders, verified new customers, or when a profile became purchasable.
@@ -178,6 +179,17 @@ Count each shop once per comparison using retained USD orders that meet the paid
 
 Compare with first sales, supply, delivery coverage and seasonality before changing how buyers find makers. No qualifying sale does not mean a maker left. This report cannot identify shops to contact or measure logins, payout or net revenue.
 
+#### Buyers purchasing again
+
+Use the same three periods and qualifying orders as [shops selling again](#shops-selling-again). Count each buyer account once across all shops, regardless of how many purchases or sellers were involved.
+
+- **Continued purchases.** Of accounts buying in the middle period, how many bought in the latest period?
+- **Purchases after a gap.** Of accounts buying in the oldest period and skipping the middle one, how many bought in the latest period?
+
+Accounts seen only in the latest period join neither group. Within each comparison, the buyers who returned and those who did not must each include at least ten buyers purchasing from at least ten distinct shops in their baseline period. The returning group must also buy from at least ten distinct shops in the latest period. Otherwise withhold both outcomes for that comparison. Apply these checks independently of the shop report.
+
+Purchases can be minutes apart across a boundary. Refunds count and removed records can change results. This measures activity among prior paying accounts across the marketplace. It cannot establish recurring visits, loyalty to a specific shop or profitability. For the first weeks after registration, use the separate early payment report.
+
 #### Early repeat payments
 
 For marketplace planning, compare early repeat payments across weeks of account creation. A drop can justify investigating order quality or stock availability. No customer list, score or individual follow-up is produced.
@@ -261,7 +273,7 @@ Read the seven most recent daily 08 UTC job records after 09:01 UTC, allowing th
 
 - `stalePendingClosed` counts automatic resolutions after more than seven days in pending close without updates. Only these count toward `closed`. Older job summaries added escalations to that field, so the dashboard ignores it.
 - `abandonedEscalated` counts open cases past the maker response deadline. `staleDiscussionEscalated` counts discussions without updates for more than 30 days. Both move to staff review. The link shows all cases currently under review, including cases that reached staff by other routes.
-- A processing limit of 500 for any one outcome merits checking the queue. Locked rows and active refund work can also delay processing. Missing, failed and unfinished runs have unknown outcomes. A failed attempt may have committed changes before a retry. These totals describe completed job summaries only. They cannot prove that all due cases were processed, emails arrived or any refunds settled.
+- A processing limit of 500 for any one outcome merits checking the queue. Locked rows and active refund work can also delay processing. Missing, failed, unfinished and unusable runs have unknown outcomes. A malformed summary is excluded individually so a processing limit in another run stays visible. Hide totals when no usable runs remain. A failed attempt may have committed changes before a retry. These totals describe completed job summaries only. They cannot prove that all due cases were processed, emails arrived or any refunds settled.
 - Use **Oldest cases** within an active status to reach its last page. Age is elapsed time from original opening, even for a reopened case. Never infer time to first useful reply, age in staff review or the oldest case across all statuses from one queue page. The fixed query supports 1,000 pages of 25 rows. At larger volumes the page warns instead of offering unreachable links.
 
 ### Buyer cases on delivered orders
@@ -325,7 +337,7 @@ Operations owns the hourly review. The restricted Metrics page reads one existin
 
 ### Scheduled email batches
 
-**Start with coverage.** The admin page checks twelve consecutive five-minute UTC slots, starting at the first displayed time and excluding the end time. A slot enters the report one minute after it ends, allowing the worker to start late and use its one-minute execution budget. Missing means no matching stored run. Failed and unfinished runs can have partial side effects. Only completed runs have usable outcome counts. A gap calls for checking the scheduler and worker alerts before interpreting volume.
+**Start with coverage.** The admin page checks twelve consecutive five-minute UTC slots, starting at the first displayed time and excluding the end time. A slot enters the report one minute after it ends, allowing the worker to start late and use its one-minute execution budget. Missing means no matching stored run. Failed and unfinished runs can have partial side effects. Count only completed runs with validated results. Exclude each unusable summary separately so deferrals from other runs stay visible. Hide totals if no usable runs remain. A gap calls for checking the scheduler and worker alerts before interpreting volume.
 
 **Read the counts as scheduled work.** A claim is one job picked up by a completed batch. It can be a retry. These figures omit immediate sends, provider retries inside one attempt and work that the database filtered out before claiming. They cannot measure the whole queue, unique recipients, actual inbox placement or customer engagement.
 
