@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import * as crypto from "node:crypto";
 import * as context from "../src/lib/dbUserContextState.ts";
 import { PGlite } from "@electric-sql/pglite";
+import * as prisma from "@prisma/client";
+import * as lengths from "../src/lib/textLength.ts";
 import { ListingStatus } from "@prisma/client";
 import * as listingEditorInput from "../src/lib/listingEditorInput.ts";
 import * as listingPackageInput from "../src/lib/listingPackageInput.ts";
@@ -12,6 +14,7 @@ import * as listingPrice from "../src/lib/listingPrice.ts";
 import * as money from "../src/lib/money.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import * as prismaError from "../src/lib/prismaRawSqlError.ts";
+import { listingDomainPreparationMigrationPath } from "./helpers/listing-domain-preparation-migration-path.mjs";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 function find(node, prop) {
@@ -20,14 +23,25 @@ function find(node, prop) {
   return node.props?.[prop] || find(node.props?.children, prop);
 }
 
-const saved = { savedListing: "piece" };
+function ownerAccess(client) {
+  return loadWithStubs("src/lib/listingOwnerAccess.ts", {
+    "node:crypto": crypto, "@prisma/client": prisma, "@/lib/textLength": lengths,
+    "@/lib/money": money,
+    "@/lib/dbUserContext": { withDbUserContext: async (_, run) => run(client) },
+    "@/lib/directUploadLifecycle": { syncListingDirectUploadReferences: async () => {} },
+  });
+}
+const { customListingAttemptId } = ownerAccess();
+const nonce = crypto.randomUUID();
+const piece = customListingAttemptId("maker", nonce);
+const saved = { savedListing: piece };
 const source = { conversationId: "thread", buyerId: "buyer" };
-const recovery = /redirect:\/dashboard\/listings\/custom\?savedListing=piece$/;
+const recovery = new RegExp("redirect:/dashboard/listings/custom[?]savedListing=" + piece + "$");
 const thread = /redirect:\/messages\/thread$/;
 function fields() {
   const form = new FormData();
   for (const [key, value] of Object.entries({
-    conversationId: "thread", reservedForUserId: "buyer", title: "Maple desk", description: "Desk",
+    customAttempt: nonce, conversationId: "thread", reservedForUserId: "buyer", title: "Maple desk", description: "Desk",
     price: "250", listingType: "MADE_TO_ORDER", category: "FURNITURE",
     processingTimeMinDays: "2", processingTimeMaxDays: "7",
     pkgLengthIn: "", pkgHeightIn: "", pkgWidthIn: "", pkgWeightLb: "",
@@ -68,6 +82,7 @@ function fixture() {
     "@/lib/email": { sendCustomOrderReady: async () => { state.emails++; } },
   });
   const page = loadWithStubs("src/app/dashboard/listings/custom/page.tsx", {
+    "node:crypto": crypto,
     "@prisma/client": { ListingStatus },
     "next/navigation": { redirect: path => { throw Error("redirect:" + path); } },
     "@clerk/nextjs/server": { auth: async () => ({ userId: state.authorized ? "signed-in" : null }) },
@@ -92,12 +107,16 @@ function fixture() {
     "@/lib/serverErrorLogger": { logServerError: (_, context) => state.errors.push(context.source) },
     "@/lib/uploadPersistenceVerification": { verifyFirstPartyMediaUrlPairsForUser: async () => ({ ok: true, pairs: [] }) },
     "@/lib/listingOwnerAccess": {
-      createListingOwner: async (_, input) => {
+      customListingAttemptId,
+      createListingOwner: async (actor, input) => {
+        const id = customListingAttemptId(actor, input.customAttempt);
+        if (state.listing || state.failBefore) throw Error("insert failed");
         state.created++;
-        state.listing = { ...input, id: "piece", sellerId: "shop", updatedAt: new Date(1), currency: "usd" };
+        state.listing = { ...input, id, sellerId: "shop", updatedAt: new Date(1), currency: "usd" };
+        if (state.lostInsert) throw Error("lost commit response");
         return { ...state.listing };
       },
-      listingOwnerActionState: async (actor, id) => actor === "maker" && id === "piece" ? state.listing : null,
+      listingOwnerActionState: async (actor, id) => actor === "maker" && id === state.listing?.id ? state.listing : null,
       listingOwnerAiReviewContext: async () => ({ sellerProfileId: "shop",
         listingUpdatedAt: new Date(state.stale ? 2 : 1), recentTitles: [], photoUrls: [] }),
       listingOwnerTransition: async (_, input) => {
@@ -135,7 +154,7 @@ test("lost message acknowledgement recovers the same card without creating anoth
   assert.equal(f.created, 1);
   assert.equal(f.cards, 1);
   assert.equal(f.emails, 0);
-  assert.deepEqual(f.sends, Array(2).fill(["maker", "piece", "ACTIVE"]));
+  assert.deepEqual(f.sends, Array(2).fill(["maker", piece, "ACTIVE"]));
   assert.equal(f.notifications[0].sourceId, "card");
   assert.equal(f.notifications[0].userId, "buyer");
 });
@@ -165,7 +184,7 @@ test("confirmed refusal only returns the activated version to draft", async () =
     f.race = race;
     f.delivery = "blocked";
     await assert.rejects(f.create(), recovery);
-    assert.deepEqual(f.reversals, [{ listingId: "piece", operation: "RETURN_TO_DRAFT", expectedUpdatedAt: new Date(2) }]);
+    assert.deepEqual(f.reversals, [{ listingId: piece, operation: "RETURN_TO_DRAFT", expectedUpdatedAt: new Date(2) }]);
     assert.equal(f.listing.status, race ? "ACTIVE" : "DRAFT");
     assert.equal(Boolean(await f.action(saved)), race);
     assert.equal(f.cards, 0);
@@ -177,7 +196,7 @@ test("held or changed reviews never send a link or offer creation again", async 
     const f = fixture();
     f.hold = true;
     f.stale = stale;
-    await assert.rejects(f.create(), stale ? recovery : /redirect:\/listing\/piece\?preview=1/);
+    await assert.rejects(f.create(), stale ? recovery : new RegExp("redirect:/listing/" + piece + "[?]preview=1"));
     assert.equal(f.listing.status, "PENDING_REVIEW");
     assert.equal(await f.action(saved), undefined);
     assert.deepEqual(f.sends, []);
@@ -216,28 +235,111 @@ test("malformed or duplicate buyer and thread identifiers cannot create a listin
   assert.equal(f.created, 0);
 });
 
+test("a mounted draft keeps its attempt on refresh and a new draft starts separately", async () => {
+  const f = fixture();
+  const initial = find(await f.render(source), "initial");
+  const refreshed = find(await f.render(source), "initial");
+  assert.ok(customListingAttemptId("maker", initial));
+  assert.ok(customListingAttemptId("maker", refreshed));
+  assert.notEqual(initial, refreshed);
+  let mounted;
+  const Attempt = loadWithStubs("src/app/dashboard/listings/custom/CustomListingAttempt.tsx", {
+    react: { useState: value => [mounted ??= value] },
+  }).default;
+  const first = Attempt({ initial });
+  assert.equal(first.props.name, "customAttempt");
+  assert.equal(first.props.value, initial);
+  assert.equal(Attempt({ initial: refreshed }).props.value, initial);
+  mounted = undefined;
+  assert.equal(Attempt({ initial: refreshed }).props.value, refreshed);
+});
+
+test("a lost creation response opens the actual saved reservation without publishing it", async () => {
+  const f = fixture();
+  f.lostInsert = true;
+  const recovered = "redirect:/dashboard/listings/custom?savedListing=" + piece + "&recovered=1";
+  await assert.rejects(f.create(), { message: recovered });
+  assert.equal(f.listing.status, "PENDING_REVIEW");
+  const changed = fields();
+  changed.set("price", "500");
+  await assert.rejects(f.create(changed), { message: recovered });
+  assert.equal(f.created, 1);
+  assert.equal(f.listing.priceCents, 25000);
+  assert.equal(f.sends.length, 0);
+  for (const patch of [{ sellerId: "elsewhere" }, { reservedForUserId: "other" },
+    { customOrderConversationId: "another" }, { isPrivate: false }, { archivedAt: new Date() }]) {
+    const original = f.listing;
+    f.listing = { ...original, ...patch };
+    await assert.rejects(f.create(), /insert failed/);
+    f.listing = original;
+  }
+});
+
+test("two submissions of one form produce one activation and one message", async () => {
+  const f = fixture();
+  const submit = await f.action(source);
+  const results = await Promise.allSettled([submit(null, fields()), submit(null, fields())]);
+  assert.deepEqual(results.map(r => r.reason?.message).sort(), [
+    "redirect:/dashboard/listings/custom?savedListing=" + piece + "&recovered=1",
+    "redirect:/messages/thread",
+  ]);
+  assert.equal(f.created, 1);
+  assert.equal(f.cards, 1);
+  assert.equal(f.emails, 1);
+  assert.equal(f.sends.length, 1);
+});
+
+test("a failed insert can be retried, malformed attempts cannot create anything", async () => {
+  const f = fixture();
+  assert.notEqual(piece, customListingAttemptId("other", nonce));
+  assert.notEqual(piece, customListingAttemptId("maker", crypto.randomUUID()));
+  assert.notEqual(piece, nonce);
+  for (const value of [null, "invalid", nonce]) {
+    const form = fields();
+    if (value === null) form.delete("customAttempt");
+    else if (value === nonce) form.append("customAttempt", value);
+    else form.set("customAttempt", value);
+    assert.equal((await f.create(form)).ok, false);
+  }
+  f.failBefore = true;
+  await assert.rejects(f.create(), /insert failed/);
+  assert.equal(f.created, 0);
+  f.failBefore = false;
+  await assert.rejects(f.create(), thread);
+  assert.equal(f.created, 1);
+});
+
 function sqlFunction(migration, name) {
-  const sql = readFileSync("prisma/migrations/" + migration + "/migration.sql", "utf8");
-  const start = sql.indexOf("CREATE OR REPLACE FUNCTION public." + name + "(");
+  const sql = readFileSync(migration ? "prisma/migrations/" + migration + "/migration.sql"
+    : listingDomainPreparationMigrationPath(), "utf8");
+  const start = sql.indexOf((migration ? "CREATE OR REPLACE" : "CREATE") + " FUNCTION public." + name + "(");
   const delimiter = "$" + name + "$;";
   const end = sql.indexOf(delimiter, start);
   assert.ok(start >= 0 && end > start);
   return sql.slice(start, end + delimiter.length);
 }
 
-test("the real ready-card writer rechecks eligibility before reusing a committed message", async t => {
+test("real owner insert rejects a second submission and ready-card reuse rechecks eligibility", async t => {
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec(`
-    CREATE TYPE "ListingStatus" AS ENUM ('ACTIVE', 'DRAFT');
+    CREATE TYPE "ListingStatus" AS ENUM ('ACTIVE', 'DRAFT', 'PENDING_REVIEW');
+    CREATE TYPE "Category" AS ENUM ('FURNITURE');
+    CREATE TYPE "ListingType" AS ENUM ('MADE_TO_ORDER');
+    CREATE TABLE "Photo" (id text, "listingId" text);
+    CREATE TABLE "ListingVariantGroup" ("listingId" text);
     CREATE TABLE "User" (id text PRIMARY KEY, banned boolean DEFAULT false, "deletedAt" timestamp);
     CREATE TABLE "Block" ("blockerId" text, "blockedId" text);
     CREATE TABLE "SellerProfile" (id text, "userId" text, "chargesEnabled" boolean,
       "stripeAccountSupported" boolean, "vacationMode" boolean, "displayName" text);
     CREATE TABLE "SellerProfilePrivate" ("sellerProfileId" text, "stripeAccountId" text);
-    CREATE TABLE "Listing" (id text, "sellerId" text, "reservedForUserId" text,
+    CREATE TABLE "Listing" ("archivedAt" timestamp, "rejectionReason" text, id text PRIMARY KEY, "sellerId" text, "reservedForUserId" text,
       "customOrderConversationId" text, "isPrivate" boolean, status "ListingStatus",
-      title text, "priceCents" int, currency text);
+      title text, "priceCents" int, currency text, description text, "createdAt" timestamp, "updatedAt" timestamp,
+      tags text[], "metaDescription" text, materials text[], "productLengthIn" float, "productWidthIn" float,
+      "productHeightIn" float, "packagedLengthCm" float, "packagedWidthCm" float, "packagedHeightCm" float,
+      "packagedWeightGrams" int, category "Category", "listingType" "ListingType", "stockQuantity" int,
+      "shipsWithinDays" int, "processingTimeMinDays" int, "processingTimeMaxDays" int);
     CREATE TABLE "Conversation" (id text, "userAId" text, "userBId" text);
     CREATE TABLE "Message" (id text PRIMARY KEY, "conversationId" text, "senderId" text,
       "recipientId" text, "contextListingId" text, body text, kind text, "isSystemMessage" boolean,
@@ -245,7 +347,8 @@ test("the real ready-card writer rechecks eligibility before reusing a committed
     INSERT INTO "User" (id) VALUES ('maker'), ('buyer');
     INSERT INTO "SellerProfile" VALUES ('shop','maker',true,true,false,'Shop');
     INSERT INTO "SellerProfilePrivate" VALUES ('shop','fixture');
-    INSERT INTO "Listing" VALUES ('piece','shop','buyer','thread',true,'ACTIVE','Desk',25000,'usd');
+    ALTER TABLE "SellerProfile" ADD COLUMN "ownerAccountActive" boolean DEFAULT true;
+    SET app.user_id = 'maker';
     INSERT INTO "Conversation" VALUES ('thread','buyer','maker');
   `);
   await db.exec(sqlFunction("20260726022500_prepare_conversation_message_authority", "grainline_conversation_lock_pair_core"));
@@ -259,7 +362,31 @@ test("the real ready-card writer rechecks eligibility before reusing a committed
       return (await db.query(sql, args)).rows;
     },
   };
-  const send = (actor = "maker") => sendActorCustomOrderReady(actor, "piece", port);
+  await db.exec(sqlFunction(null, "grainline_listing_children_replace_core"));
+  await db.exec(sqlFunction(null, "grainline_listing_owner_create"));
+  await db.exec(sqlFunction(null, "grainline_listing_owner_action_state"));
+  const { createListingOwner, listingOwnerActionState } = ownerAccess(port);
+  const input = { customAttempt: nonce, status: "PENDING_REVIEW", isPrivate: true,
+    reservedForUserId: "buyer", customOrderConversationId: "thread", title: "Desk", description: "Desk",
+    priceCents: 25000, tags: [], metaDescription: null, materials: [], productLengthIn: null,
+    productWidthIn: null, productHeightIn: null, packagedLengthCm: null, packagedWidthCm: null,
+    packagedHeightCm: null, packagedWeightGrams: null, category: "FURNITURE", listingType: "MADE_TO_ORDER",
+    stockQuantity: null, shipsWithinDays: null, processingTimeMinDays: 2, processingTimeMaxDays: 7,
+    photos: [], variantGroups: [] };
+  const created = await createListingOwner("maker", input);
+  assert.equal(created.id, piece);
+  await assert.rejects(createListingOwner("maker", { ...input, priceCents: 40000 }), { code: "23505" });
+  assert.deepEqual((await db.query('SELECT id, "priceCents" FROM "Listing"')).rows, [{ id: piece, priceCents: 25000 }]);
+  const savedRow = await listingOwnerActionState("maker", piece);
+  assert.equal(savedRow.customOrderConversationId, "thread");
+  assert.equal(savedRow.reservedForUserId, "buyer");
+  assert.equal(savedRow.status, "PENDING_REVIEW");
+  await db.exec("SET app.user_id = 'buyer'");
+  assert.equal(await listingOwnerActionState("buyer", piece), null);
+  await db.exec("SET app.user_id = 'maker'");
+  const send = (actor = "maker") => sendActorCustomOrderReady(actor, piece, port);
+  await assert.rejects(send(), { code: "42501" });
+  await db.exec(`UPDATE "Listing" SET status='ACTIVE'`);
   const first = await send();
   assert.equal(first.created, true);
   assert.deepEqual(await send(), { ...first, created: false });

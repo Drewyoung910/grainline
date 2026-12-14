@@ -1,5 +1,5 @@
 import { Category, ListingStatus, ListingType, Prisma } from "@prisma/client";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   withDbUserContext,
   type DbUserContextTransactionClient,
@@ -911,9 +911,21 @@ export function assignListingOwnerMetros(
   });
 }
 
+// A form nonce is untrusted. Derive the key in the authenticated seller's
+// namespace, never use a submitted value as a database primary key directly.
+export function customListingAttemptId(userId: string, nonce: string) {
+  if (!validId(userId) || typeof nonce !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(nonce)) {
+    return null;
+  }
+  return createHash("sha256").update(JSON.stringify(["private-listing", userId, nonce]))
+    .digest("hex").slice(0, 36);
+}
+
 export function createListingOwner(
   userId: string,
   input: Readonly<{
+    customAttempt?: string;
     status: ListingStatus;
     isPrivate: boolean;
     reservedForUserId: string | null;
@@ -1008,7 +1020,10 @@ export function createListingOwner(
     throw new RangeError("Listing owner-create input is invalid");
   }
 
-  const listingId = randomUUID();
+  const listingId = input.isPrivate
+    ? customListingAttemptId(userId, input.customAttempt ?? "")
+    : randomUUID();
+  if (!listingId) throw new RangeError("Missing custom listing attempt");
   const manifests = buildListingChildManifests(
     input.photos,
     input.variantGroups,

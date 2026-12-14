@@ -1,4 +1,6 @@
 // src/app/dashboard/listings/custom/page.tsx
+import CustomListingAttempt from "./CustomListingAttempt";
+import { randomUUID } from "node:crypto";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -44,6 +46,7 @@ import { userConversationParticipants } from "@/lib/userRelationshipAccess";
 import { sellerOwnerListingReview } from "@/lib/sellerProfileOwnerAccess";
 import {
   createListingOwner,
+  customListingAttemptId,
   listingOwnerActionState,
   listingOwnerAiReviewContext,
   listingOwnerTransition,
@@ -69,6 +72,15 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
   if (formData.getAll("conversationId").length !== 1 || formData.getAll("reservedForUserId").length !== 1 ||
       !validReference(conversationId) || !validReference(reservedForUserId)) {
     return { ok: false, error: "Missing conversation or buyer context." };
+  }
+
+  const customAttempt = formData.get("customAttempt");
+  if (formData.getAll("customAttempt").length !== 1 || typeof customAttempt !== "string") {
+    return { ok: false, error: "Reload the form before creating a custom listing." };
+  }
+  const attemptId = customListingAttemptId(me.id, customAttempt);
+  if (!attemptId || seller.userId !== me.id) {
+    return { ok: false, error: "Reload the form before creating a custom listing." };
   }
 
   // Guard: seller must have Stripe connected and not be on vacation/banned
@@ -176,6 +188,7 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
   let created: Awaited<ReturnType<typeof createListingOwner>>;
   try {
     created = await createListingOwner(seller.userId, {
+      customAttempt,
       status: ListingStatus.PENDING_REVIEW,
       isPrivate: true,
       reservedForUserId,
@@ -214,7 +227,14 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
         error: "This buyer is no longer available for custom orders. Check the conversation and block settings before trying again.",
       };
     }
-    throw error;
+    // A unique conflict or a lost commit response can mean the first
+    // submission already saved. Read outside the failed transaction. Never
+    // repeat review, publish, or send a card based on a replayed payload.
+    const saved = await savedCustomListing(me.id, seller.id, attemptId);
+    if (!saved || saved.reservedForUserId !== reservedForUserId ||
+        saved.customOrderConversationId !== conversationId) throw error;
+    revalidatePath("/dashboard/listings");
+    redirect(`/dashboard/listings/custom?savedListing=${attemptId}&recovered=1`);
   }
   if (!created) {
     return { ok: false, error: "The conversation or shop changed. Return to Messages and try again." };
@@ -371,13 +391,14 @@ export default async function CustomListingPage({
     buyerId?: string;
     requestId?: string;
     savedListing?: string;
+    recovered?: string;
   }>;
 }) {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard");
 
   const { me, seller } = await ensureSeller();
-  const { conversationId, buyerId, requestId, savedListing } = await searchParams;
+  const { conversationId, buyerId, requestId, savedListing, recovered } = await searchParams;
 
   if (savedListing !== undefined) {
     const listing = await savedCustomListing(me.id, seller.id, savedListing);
@@ -386,6 +407,9 @@ export default async function CustomListingPage({
       <main className="mx-auto max-w-2xl space-y-4 p-6">
         <h1 className="font-display page-title">Custom listing saved</h1>
         <p className="break-words font-medium">{listing.title} · {formatCurrencyCents(listing.priceCents, listing.currency)}</p>
+        {recovered === "1" && (
+          <p>This form already saved a listing. Check the original details in your Workshop. Any changes made on retry weren’t applied.</p>
+        )}
         {listing.status === ListingStatus.ACTIVE ? (
           <>
             <p>Check Messages for the purchase link. If it’s missing, send it from this listing. An existing matching card won’t be duplicated.</p>
@@ -551,7 +575,15 @@ export default async function CustomListingPage({
         </div>
       )}
 
-      <ActionForm action={createCustomListing} className="space-y-4" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
+      <ActionForm
+        key={JSON.stringify([me.id, conversationId, buyerId, requestId])}
+        action={createCustomListing} className="space-y-4" preventEnterSubmit preserveOnError warnOnUnsavedChanges
+        connectionErrorMessage={{
+          offline: "You’re offline. When you reconnect, check Workshop listings or retry this same form.",
+          unconfirmed: "We couldn’t confirm the save. Check Workshop listings or retry this same form before starting another.",
+        }}
+      >
+        <CustomListingAttempt initial={randomUUID()} />
         {/* Hidden fields */}
         <input type="hidden" name="conversationId" value={conversationId} />
         <input type="hidden" name="reservedForUserId" value={buyerId} />

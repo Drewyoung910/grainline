@@ -610,7 +610,7 @@ URL: `/dashboard/listings/custom?conversationId=[id]&buyerId=[id]`
 - Shows buyer's `custom_order_request` details at top (amber reference card)
 - Form mirrors new listing form; hidden fields: `conversationId`, `reservedForUserId`
 - `createCustomListing` saves a private reservation pending review. Only version-checked activation allows a purchase card. Successful delivery opens the conversation.
-- After creation returns an ID, recover uncertain outcomes via `/dashboard/listings/custom?savedListing=[id]`. Active reserved listings also offer “Check buyer link” in the editor. Retry checks seller ownership and revision, then uses the existing message authority to derive the recipient and reuse a matching card. Only a newly created card triggers optional email. Never retry by creating a second listing.
+- Each mounted custom draft retains a random attempt ID. The server derives a seller-scoped listing key and the existing primary key prevents duplicate inserts. After a lost insert response, confirm the owner, buyer and thread before redirecting. A fresh form starts another attempt. Recover uncertain outcomes via `/dashboard/listings/custom?savedListing=[id]`. Active reserved listings also offer “Check buyer link” in the editor. Retry checks seller ownership and revision, then uses the existing message authority to derive the recipient and reuse a matching card. Only a newly created card triggers optional email. Never retry by creating a second listing.
 
 ### ThreadMessages rendering (`src/components/ThreadMessages.tsx`)
 - `Msg` type gains `kind?: string | null`
