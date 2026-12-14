@@ -844,7 +844,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         setStep("review");
         router.replace("/cart", { scroll: false });
         setError(
-          "That checkout is missing its delivery details. Cancel it before starting checkout again.",
+          "We couldn’t confirm the delivery details for every shop in this checkout. Cancel it before starting again.",
         );
         return "cleanup";
       }
@@ -1024,8 +1024,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         ? urlStep
         : "review";
     if (stepFromUrl === step) return;
-    // History can bypass the review button while quantities are unconfirmed.
-    if (step === "review" && (holdActionBusy || cartLoadFailed)) {
+    // History must respect pending edits and existing checkout holds.
+    if (step === "review" && (holdActionBusy || cartLoadFailed || checkingHeldCheckout || heldCheckout || resumeIssue)) {
       router.replace("/cart", { scroll: false });
       return;
     }

@@ -885,7 +885,7 @@ function cartScreen(t, items, lookup, edits) {
     if (edits && url === "/api/cart") return edits.read();
     requests.push(url);
     if (url === "/api/cart") return response({ items, checkoutAvailability: { newCheckoutEnabled: true } });
-    if (url.endsWith("?open=1")) return response({ clientSecrets: [] });
+    if (url.endsWith("?open=1")) return response(edits?.banner ?? { clientSecrets: [] });
     assert.equal(url, "/api/cart/checkout/resume");
     return lookup();
   };
@@ -1147,6 +1147,37 @@ for (const [scenario, payload] of Object.entries({
     assert.deepEqual(f.navigation, []);
   });
 }
+
+for (const processing of [false, true]) {
+  test(`browser Forward cannot leave a ${processing ? "processing" : "held"} cart for a new address`, async t => {
+    const entry = { sellerId: "maker", sessionId: "cs_1" };
+    const edits = {
+      query: "",
+      read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+      banner: processing ? { clientSecrets: [], processingSessions: [entry] } : { clientSecrets: [entry] },
+    };
+    const f = cartScreen(t, [line], null, edits);
+    f.view();
+    await flush();
+    const action = processing ? "Check payment status" : "Continue to payment";
+    assert.ok(f.view().some(n => n.props.children === action));
+    const count = f.navigation.length;
+    edits.query = "step=address";
+    f.view();
+    assert.deepEqual(f.navigation.slice(count), ["/cart"]);
+    assert.ok(f.view().some(n => n.props.children === action));
+  });
+}
+
+test("unverified shared delivery details allow cleanup without offering a payment form", async t => {
+  const f = cartScreen(t, [line], () => response({ ...openCart, shippingAddress: null }));
+  f.view();
+  await flush();
+  const view = f.view();
+  assert.equal(view.some(n => n.type === "panel" || n.props.children === "Continue to payment"), false);
+  assert.ok(view.some(n => n.props.children === "Cancel checkout"));
+  assert.ok(view.some(n => String(n.props.children).includes("confirm the delivery details")));
+});
 
 test("cart payment recovery retains the verified form, then ignores completion after account clear", async t => {
   const f = cartScreen(t, [line], () => response(openCart));

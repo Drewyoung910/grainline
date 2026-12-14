@@ -50,7 +50,10 @@ function shippingAddressFromMetadata(
   const city = metadata.quotedToCity;
   const state = metadata.quotedToState;
   const postalCode = metadata.quotedToPostalCode;
-  if (!name || !line1 || !city || !state || !postalCode) return null;
+  if (
+    ![name, line1, city, state, postalCode].every(value => typeof value === "string" && value.trim()) ||
+    (metadata.quotedToCountry !== undefined && metadata.quotedToCountry !== "US")
+  ) return null;
   return {
     name,
     line1,
@@ -211,7 +214,16 @@ export async function GET(req: Request) {
         processingSessions.push({ sellerId, sessionId: session.id });
         continue;
       }
-      if (!openOnly) shippingAddress ??= shippingAddressFromMetadata(metadata);
+      if (!openOnly) {
+        // One summary covers every open payment. Once any shop disagrees
+        // or lacks an address, keep this group cancellation-only.
+        const address = shippingAddressFromMetadata(metadata);
+        if (!clientSecrets.length) shippingAddress = address;
+        else if (shippingAddress) {
+          const fields = Object.keys(shippingAddress) as (keyof ResumedShippingAddress)[];
+          if (fields.some(key => shippingAddress?.[key] !== address?.[key])) shippingAddress = null;
+        }
+      }
       clientSecrets.push({
         sellerId,
         sellerName: seller.name,

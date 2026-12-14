@@ -1899,15 +1899,42 @@ function slowReads() {
   };
 }
 
-test("bounded recovery keeps all 50 sellers and picks the first address in cart order", async () => {
+for (const [label, changes] of Object.entries({
+  "different street": { quotedToLine1: "2 Sample" },
+  "different unit": { quotedToLine2: "Unit 4" },
+  "missing recipient": { quotedToName: "" },
+  "blank city": { quotedToCity: "  " },
+  "different postal code": { quotedToPostalCode: "78702" },
+  "unexpected country": { quotedToCountry: "CA" },
+  "different phone": { quotedToPhone: "5550101" },
+})) {
+  test(`cart recovery cannot borrow another shop's address — ${label}`, async () => {
+    for (const index of [0, 1, 2]) {
+      const sessionConfigs = checkoutSellers(3);
+      for (const shop of sessionConfigs) shop.metadata = { ...delivery };
+      Object.assign(sessionConfigs[index].metadata, changes);
+      const subject = resumeRoute({ sessionConfigs });
+      const data = await (await subject.get()).json();
+      assert.equal(data.shippingAddress, null);
+      assert.deepEqual(data.clientSecrets.map(shop => shop.sessionId), ["cs_0", "cs_1", "cs_2"]);
+      const banner = await (await subject.get("?open=1")).json();
+      assert.deepEqual(heldCheckoutFromResume(banner).sessionIds, ["cs_0", "cs_1", "cs_2"]);
+      assert.doesNotMatch(JSON.stringify(banner), /secret_|Sample|555010/);
+    }
+  });
+}
+
+test("bounded recovery keeps all 50 sellers in cart order with a shared delivery address", async () => {
   const sessionConfigs = checkoutSellers(50);
+  for (const shop of sessionConfigs) shop.metadata = { ...delivery };
+  sessionConfigs[0].metadata.quotedToCountry = "US";
   const slow = slowReads();
   const subject = resumeRoute({ sessionConfigs, beforeRetrieve: slow.read });
   const res = await subject.get();
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.deepEqual(data.clientSecrets.map(entry => entry.sessionId), sessionConfigs.map(entry => entry.sessionId));
-  assert.equal(data.shippingAddress.line1, "Address 0");
+  assert.equal(data.shippingAddress.line1, delivery.quotedToLine1);
   slow.check();
 });
 
