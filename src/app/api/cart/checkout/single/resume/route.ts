@@ -55,10 +55,10 @@ export async function GET(req: Request) {
         { status: HTTP_STATUS.UNAUTHORIZED },
       );
 
-    const { success, reset } = await safeRateLimit(checkoutRatelimit, userId);
+    const { success, reset } = await safeRateLimit(checkoutRatelimit, `resume:${userId}`);
     if (!success)
       return privateResponse(
-        rateLimitResponse(reset, "Too many checkout attempts."),
+        rateLimitResponse(reset, "Too many payment status checks."),
       );
 
     const listingIds = new URL(req.url).searchParams.getAll("listingId");

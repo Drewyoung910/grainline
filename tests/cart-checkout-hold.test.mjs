@@ -138,6 +138,7 @@ function compile(source) {
 }
 
 function resumeRoute({
+  allow = () => true,
   retrieveFails = false,
   sessionOverrides = {},
   metadataOverrides = {},
@@ -240,9 +241,9 @@ function resumeRoute({
     "@/lib/ratelimit": {
       checkoutRatelimit: checkoutLimiter,
       cartReadRatelimit: readLimiter,
-      safeRateLimit: async (limiter) => {
+      safeRateLimit: async (limiter, key) => {
         state.limiters.push(limiter.name);
-        return { success: true, reset: 0 };
+        return { success: allow(key), reset: 0 };
       },
       rateLimitResponse: () => Response.json({}, { status: 429 }),
     },
@@ -2190,4 +2191,40 @@ test("a payment completed between reading its lock and order history cannot rema
   const next = await (await subject.get()).json();
   assert.deepEqual(next.completedSessionIds, ["cs_0"]);
   assert.deepEqual(next.clientSecrets.map(row => row.sessionId), ["cs_1"]);
+});
+
+test("cart recovery has a buyer-specific read budget even after exhausting creation attempts", async () => {
+  const subject = resumeRoute({ allow: key => key === "resume:clerk" });
+  assert.equal((await subject.get()).status, 200);
+  const denied = resumeRoute({ allow: () => false });
+  assert.equal((await denied.get()).status, 429);
+  assert.deepEqual(denied.state.retrieved, []);
+  assert.equal(denied.state.completedLookups, 0);
+  const banner = resumeRoute({ allow: key => key === "clerk" });
+  assert.equal((await banner.get("?open=1")).status, 200);
+  assert.deepEqual(banner.state.limiters, ["read"]);
+});
+
+test("a resumed form with a missing maker cannot be presented as the entire checkout", async () => {
+  for (const count of ["1", "2", "invalid"]) {
+    const subject = resumeRoute({ metadataOverrides: { ...delivery, cartSellerCount: count } });
+    const body = await (await subject.get()).json();
+    assert.equal(body.receiptMayBePartial, count === "2" ? true : undefined);
+    assert.deepEqual(body.completedSessionIds, []);
+    assert.deepEqual(body.clientSecrets.map(entry => entry.sessionId), ["cs_1"]);
+    assert.deepEqual(subject.state.retrieved, ["cs_1"]);
+  }
+});
+
+test("verified paid shops count toward the resumed group while unrelated paid attempts do not", async () => {
+  for (const otherGroup of [true, false]) {
+    const sessionConfigs = checkoutSellers(2);
+    sessionConfigs[0].metadata.cartSellerCount = "2";
+    Object.assign(sessionConfigs[1], { status: "complete", paymentStatus: "paid" });
+    if (otherGroup) sessionConfigs[1].metadata.checkoutGroupId = "elsewhere";
+    const subject = resumeRoute({ sessionConfigs });
+    const body = await (await subject.get()).json();
+    assert.equal(body.receiptMayBePartial, otherGroup ? true : undefined);
+    assert.deepEqual(body.completedSessionIds, otherGroup ? [] : ["cs_1"]);
+  }
 });

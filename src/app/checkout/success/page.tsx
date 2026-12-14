@@ -136,12 +136,19 @@ export default async function CheckoutSuccessPage({
   const others = requestedSessionIds.filter((id) => id !== sessionId);
   const partial = truncatedCount > 0 || params.partial === "1";
   const me = await ensureUserForPage(checkoutReceiptPath(sessionId, requestedSessionIds, partial));
-  const notice = partial ? (
+  const receiptNotice = (missingShops = false) => partial || missingShops ? (
     <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
       This may be a partial receipt. {truncatedCount > 0 && (
         <>{truncatedCount} additional checkout {truncatedCount === 1 ? "session was" : "sessions were"} omitted. </>
       )}
       Amounts shown cover only the orders listed here.{" "}
+      {missingShops && (
+        <>
+          Each maker is paid separately.{" "}
+          <Link href="/cart" prefetch={false} className="underline underline-offset-4">Check your cart</Link>{" "}
+          for any remaining shops.{" "}
+        </>
+      )}
       <Link href="/account/orders" prefetch={false} className="underline underline-offset-4">See all orders</Link>
     </p>
   ) : null;
@@ -160,16 +167,16 @@ export default async function CheckoutSuccessPage({
   } catch {
     // A provider timeout is not evidence that the buyer should pay again.
     // Don't expose a receipt or poll unverified session IDs.
-    return <PaymentUnconfirmed notice={notice} processing={false} />;
+    return <PaymentUnconfirmed notice={receiptNotice()} processing={false} />;
   }
 
   const sessionMetadata = (s.metadata ?? {}) as Record<string, string | undefined>;
   if (s.id !== sessionId || !sessionMetadata.buyerId || sessionMetadata.buyerId !== me.id) redirect("/cart");
   if (!matchesPaymentSession(s, sessionId) || (s.payment_status === "paid" && s.status !== "complete")) {
-    return <PaymentUnconfirmed notice={notice} processing={false} />;
+    return <PaymentUnconfirmed notice={receiptNotice()} processing={false} />;
   }
   if (s.payment_status !== "paid") {
-    if (s.status === "complete") return <PaymentUnconfirmed notice={notice} processing />;
+    if (s.status === "complete") return <PaymentUnconfirmed notice={receiptNotice()} processing />;
     redirect("/cart");
   }
 
@@ -199,6 +206,12 @@ export default async function CheckoutSuccessPage({
       })
     : others.map((id) => ({ id, status: "unknown" as const }));
   const { sessionIds, unconfirmedCount } = checkoutReceiptSessionGroups(sessionId, checked);
+
+  // A provider return can carry just one session. The original cart size
+  // is a display hint only. It cannot establish another charge or authorize a read.
+  const originalShops = Number(sessionMetadata.cartSellerCount);
+  const missingShops = Number.isSafeInteger(originalShops) && originalShops > sessionIds.length;
+  const notice = receiptNotice(missingShops);
 
   // A cart checkout with several makers reads the whole group; a single
   // checkout reads its one session.
@@ -295,7 +308,7 @@ export default async function CheckoutSuccessPage({
               </div>
             </div>
             <div className="text-right text-sm font-semibold">
-              {!hasMixedCurrencies && (waiting || partial) && (
+              {!hasMixedCurrencies && (waiting || partial || missingShops) && (
                 <div className="text-xs font-normal text-neutral-600">Recorded orders only</div>
               )}
               {hasMixedCurrencies ? `${orders.length} receipts` : fmtMoney(totalChargedCents, currency)}

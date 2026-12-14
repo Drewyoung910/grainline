@@ -14,6 +14,7 @@ function source(path) {
 }
 
 function singleResumeRouteFixture({
+  allow = () => true,
   session: routeSession,
   retrieve = async () => routeSession,
   routeLock = lock,
@@ -31,7 +32,7 @@ function singleResumeRouteFixture({
     },
     "@/lib/ratelimit": {
       checkoutRatelimit: {},
-      safeRateLimit: async () => ({ success: true, reset: 0 }),
+      safeRateLimit: async (_, key) => ({ success: allow(key), reset: 0 }),
       rateLimitResponse: () => new Response(null, { status: 429 }),
     },
     "@/lib/checkoutSessionLock": {
@@ -693,4 +694,14 @@ describe("single-checkout last-stock recovery", () => {
       /signedPickupRate/,
     );
   });
+});
+
+it("Buy Now shares the cart recovery budget and refuses reads when exhausted", async () => {
+  const subject = singleResumeRouteFixture({ session, allow: key => key === "resume:clerk-buyer" });
+  assert.equal((await subject.get()).status, 200);
+  let reads = 0;
+  const denied = singleResumeRouteFixture({ allow: () => false, retrieve: async () => { reads++; return session; } });
+  assert.equal((await denied.get()).status, 429);
+  assert.equal(reads, 0);
+  assert.equal(denied.state.listingReads, 0);
 });

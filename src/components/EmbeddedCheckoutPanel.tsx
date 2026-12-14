@@ -37,7 +37,7 @@ type Props = {
   onComplete: () => void;
   sellerName: string;
   currentIndex: number;
-  totalCount: number;
+  totalCount: number | null;
 };
 
 export default function EmbeddedCheckoutPanel({ clientSecret, onComplete, sellerName, currentIndex, totalCount }: Props) {
@@ -97,7 +97,7 @@ export default function EmbeddedCheckoutPanel({ clientSecret, onComplete, seller
     <div className="space-y-4">
       <div className="pb-3 border-b border-neutral-100">
         <p className="text-sm font-medium text-neutral-900">{sellerName}</p>
-        {totalCount > 1 && (
+        {totalCount !== null && totalCount > 1 && (
           <p className="text-xs text-neutral-500 mt-0.5">Payment {currentIndex} of {totalCount}</p>
         )}
       </div>

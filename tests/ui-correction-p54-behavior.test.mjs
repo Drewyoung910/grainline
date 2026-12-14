@@ -622,3 +622,24 @@ test("a known different buyer with missing group metadata does not start receipt
   assert.ok(!nodes(result.tree).some(n => n.type === "processing-refresh"));
   assert.doesNotMatch(result.text, /couldn’t confirm|CENTS:60000/);
 });
+
+test("a direct return from one maker flags the other shops without inventing a payment", async () => {
+  const result = await receiptFixture("same", { extras: "", override: () => ({
+    metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "2", multiSellerCheckout: "true" },
+  }) });
+  assert.deepEqual(result.reads, [["cs_primary"]]);
+  assert.match(result.text, /partial receipt/i);
+  assert.ok(nodes(result.tree).some(n => n.props?.href === "/cart"));
+  assert.doesNotMatch(result.text, /still being recorded|2 payments|CENTS:60000/);
+  assert.ok(!nodes(result.tree).some(n => n.type === "processing-refresh"));
+});
+
+test("the expected maker count is compared against verified sessions only", async () => {
+  for (const status of ["same", "foreign"]) {
+    const result = await receiptFixture(status, { override: id => id === "cs_primary" ? {
+      metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "2", multiSellerCheckout: "true" },
+    } : {} });
+    assert.equal(/partial receipt/i.test(result.text), status === "foreign");
+    assert.equal(nodes(result.tree).some(n => n.props?.href === "/cart"), status === "foreign");
+  }
+});

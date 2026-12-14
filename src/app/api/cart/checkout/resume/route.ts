@@ -90,11 +90,12 @@ export async function GET(req: Request) {
     const openOnly = new URL(req.url).searchParams.get("open") === "1";
     const { success, reset } = await safeRateLimit(
       openOnly ? cartReadRatelimit : checkoutRatelimit,
-      userId,
+      // Share the recovery budget with Buy Now, separate from creating payments.
+      openOnly ? userId : `resume:${userId}`,
     );
     if (!success)
       return privateResponse(
-        rateLimitResponse(reset, "Too many checkout attempts."),
+        rateLimitResponse(reset, "Too many payment status checks."),
       );
 
     const me = await ensureUserByClerkId(userId);
@@ -125,6 +126,7 @@ export async function GET(req: Request) {
     const processingSessions: { sellerId: string; sessionId: string }[] = [];
     let shippingAddress: ResumedShippingAddress | null = null;
     let multipleCheckouts = false;
+    let originalShops = 0;
     let activeCheckoutGroupId: string | null = null;
 
     const deadline = started + (openOnly ? LOOKUP_MS : RECOVERY_MS);
@@ -218,6 +220,10 @@ export async function GET(req: Request) {
         continue;
       }
       if (!openOnly) {
+        // A missing lock is not evidence of a charge. Use the original size
+        // only to avoid presenting a partial group as complete.
+        const count = Number(metadata.cartSellerCount);
+        if (Number.isSafeInteger(count)) originalShops = Math.max(originalShops, count);
         // One summary covers every open payment. Once any shop disagrees
         // or lacks an address, keep this group cancellation-only.
         const address = shippingAddressFromMetadata(metadata);
@@ -369,12 +375,13 @@ export async function GET(req: Request) {
       !processingSessions.length
     ) return unverifiedCheckout();
 
+    const knownShops = clientSecrets.length + completedSessionIds.length + processingSessions.length;
     return privateJson({
       clientSecrets,
       completedSessionIds,
       processingSessions,
       shippingAddress,
-      ...(unresolvedOrder || recentCompletedReservations.length >= RESUME_HISTORY_LIMIT
+      ...(originalShops > knownShops || unresolvedOrder || recentCompletedReservations.length >= RESUME_HISTORY_LIMIT
         ? { receiptMayBePartial: true } : {}),
     });
   } catch (err) {

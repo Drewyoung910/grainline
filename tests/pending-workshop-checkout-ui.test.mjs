@@ -1826,3 +1826,104 @@ test("a second cancellation click before the screen updates cannot submit the sa
   assert.deepEqual(requests, [{ sessionIds: ["cs_open"] }]);
   assert.deepEqual(f.navigation, ["/cart", "/checkout/success?session_id=cs_open"]);
 });
+
+test("resuming after one payment keeps shop numbering through the remaining forms", async t => {
+  const f = cartScreen(t, [line], () => response({
+    ...openCart, completedSessionIds: ["cs_paid"],
+    clientSecrets: [...openCart.clientSecrets,
+      { sellerId: "third", sellerName: "Other", sessionId: "cs_last", secret: "cs_last_secret_ok" }],
+  }));
+  f.view();
+  await flush();
+  const panel = () => f.view().find(n => n.type === "panel").props;
+  const second = panel();
+  assert.deepEqual([second.currentIndex, second.totalCount], [2, 3]);
+  second.onComplete();
+  const third = panel();
+  assert.deepEqual([third.currentIndex, third.totalCount], [3, 3]);
+  third.onComplete();
+  assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_last&session_ids=cs_paid%2Ccs_open");
+});
+
+test("resuming with incomplete payment history avoids claiming an exact checkout total", async t => {
+  const f = cartScreen(t, [line], () => response({
+    ...openCart, completedSessionIds: ["cs_paid"], receiptMayBePartial: true,
+  }));
+  f.view();
+  await flush();
+  const view = f.view();
+  assert.ok(view.some(n => n.props.href === "/account/orders"));
+  assert.equal(view.find(n => n.type === "panel").props.totalCount, null);
+});
+
+test("multi-shop carts explain separate payments before the address step", async t => {
+  const items = [line, { ...line, id: "second", listing: { ...line.listing, sellerId: "second" } }];
+  const f = cartScreen(t, items, null, { query: "", read: () => response({ items }) });
+  f.view();
+  await flush();
+  assert.ok(f.view().some(n => n.type === "p" && /pay each maker separately/i.test(String(n.props.children))));
+});
+
+test("an empty lookup after restoring an active payment cannot invite a second checkout", async t => {
+  let lookup = openCart;
+  const f = cartScreen(t, [line], () => response(lookup));
+  f.view();
+  await flush();
+  const old = f.view().find(n => n.type === "panel").props;
+  lookup = { ...paidCart, completedSessionIds: [] };
+  window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+  await flush();
+  old.onComplete();
+  const view = f.view();
+  assert.ok(!view.some(n => n.type === "panel" || continueButton(n)));
+  assert.ok(view.some(n => n.props.href === "/account/orders"));
+  assert.deepEqual(f.navigation, ["/cart?step=payment"]);
+  lookup = { ...paidCart, completedSessionIds: ["cs_open"] };
+  view.find(n => n.props.children === "Check payment status").props.onClick();
+  await flush();
+  assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_open");
+});
+
+test("the first shop can recheck payment without cancelling or trusting an old callback", async t => {
+  let lookup = openCart;
+  const f = cartScreen(t, [line], () => response(lookup));
+  f.view();
+  await flush();
+  const view = f.view();
+  const old = view.find(n => n.type === "panel").props;
+  assert.ok(view.some(n => n.props.children === "← Back to shipping"));
+  lookup = { ...paidCart, processingSessions: [{ sellerId: "shop", sessionId: "cs_open" }], completedSessionIds: [] };
+  const check = view.find(n => n.props.children === "Check payment status");
+  assert.ok(check);
+  check.props.onClick();
+  old.onComplete();
+  await flush();
+  const pending = f.view();
+  assert.ok(!pending.some(n => n.type === "panel" || continueButton(n)));
+  assert.ok(pending.some(n => n.props.children === "Check payment status"));
+  assert.deepEqual(f.navigation, ["/cart?step=payment", "/cart"]);
+});
+
+test("checking the first payment twice and going back cannot race cancellation", async t => {
+  const pending = deferred();
+  let checks = 0, cancellations = 0;
+  const f = cartScreen(t, [line], () => ++checks === 1 ? response(openCart) : pending.promise, {
+    query: "step=payment",
+    read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+    rollback: () => { cancellations++; return response({}); },
+  });
+  f.view();
+  await flush();
+  const view = f.view();
+  const check = view.find(n => n.props.children === "Check payment status").props.onClick;
+  check();
+  check();
+  await view.find(n => n.props.children === "← Back to shipping").props.onClick();
+  assert.equal(checks, 2);
+  assert.equal(cancellations, 0);
+  pending.resolve(response(openCart));
+  await flush();
+  assert.ok(f.view().some(n => n.type === "panel"));
+  check();
+  assert.equal(checks, 2);
+});

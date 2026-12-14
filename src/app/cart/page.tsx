@@ -223,6 +223,7 @@ type ClientSecretEntry = {
   secret: string;
   sessionId: string;
   resumed?: boolean;
+  partialHistory?: boolean;
 };
 
 function sessionIdFromClientSecret(secret: string) {
@@ -731,7 +732,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       ) throw new Error("Could not verify checkout status.");
       // A sibling shop can still be open after a processing payment disappears
       // from the lookup. Only a paid or still-processing result accounts for it.
-      if ((expectedId && ids.size && !ids.has(expectedId)) ||
+      // An empty lookup can clear a stale cart link, but it cannot tell us
+      // what happened to a form the buyer could already have submitted.
+      if ((expectedId && !ids.has(expectedId)) ||
           [...completedSessionIds].some(id => !resumedCompletedIds.includes(id)) ||
           heldCheckout?.processingSessionIds?.some(id =>
             !resumedCompletedIds.includes(id) && !resumedProcessingSessions.some(entry => entry.sessionId === id)
@@ -796,7 +799,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return "absent";
       }
       setShippingAddress({ ...address, line2: address.line2 ?? "", phone: address.phone ?? "" });
-      setClientSecrets(resumedSecrets.map(entry => ({ ...entry, resumed: true })));
+      setClientSecrets(resumedSecrets.map(entry => ({
+        ...entry, resumed: true, partialHistory: receiptMayBePartialRef.current,
+      })));
       setCurrentPaymentIndex(0);
       setCompletedSessionIds(new Set(resumedCompletedIds));
       setStep("payment");
@@ -1462,7 +1467,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return (
       <CartEmptyState
         title={signIn ? "Sign in to check your payment" : "We couldn’t confirm your payment status"}
-        description="Check your previous checkout before starting another payment."
+        description="Check your orders before paying again. If you see a charge but no order, contact support."
       >
         {signIn ? (
           <Link href={signInPathForRedirect("/cart?step=payment")} className="btn btn-primary">
@@ -1474,7 +1479,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             Check payment status
           </button>
         )}
-        <Link href="/account/orders" className="btn btn-secondary">View orders</Link>
+        <Link href="/account/orders" prefetch={false} className="btn btn-secondary">View orders</Link>
+        <Link href="/support" className="btn btn-secondary">Contact support</Link>
       </CartEmptyState>
     );
   }
@@ -2191,6 +2197,16 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   }
 
   const itemCount = items.reduce((sum, item) => sum + reviewQuantity(item), 0);
+  // A restored list starts at the first open form, whereas an uninterrupted
+  // list still includes forms already completed in this tab.
+  const paymentNumber = completedSessionIds.size + 1;
+  const paymentCount = completedSessionIds.size + clientSecrets.length - currentPaymentIndex;
+  const partialHistory = clientSecrets[currentPaymentIndex]?.partialHistory;
+  const separatePayments = groups.length > 1 && !hasMixedCurrencies && !heldCheckout ? (
+    <p className="text-sm text-neutral-700">
+      You’ll pay each maker separately. Each payment places an order with that maker.
+    </p>
+  ) : null;
   const checkoutSteps = [
     { key: "review", label: "Cart" },
     { key: "address", label: "Address" },
@@ -2383,6 +2399,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   {totalGiftWrappingCents > 0 ? "Gift wrapping, shipping and tax come next." : "Shipping and tax come next."}
                 </p>
               )}
+              {separatePayments}
               {needsSignIn ? (
                 <Link
                   href={signInPathForRedirect("/cart")}
@@ -2591,6 +2608,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                 </div>
               </div>
 
+              {separatePayments}
               <button
                 onClick={handleProceedToPayment}
                 disabled={
@@ -2641,14 +2659,21 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
               You’re continuing an earlier checkout. Check the items, delivery details and total before paying.
             </p>
           )}
+          {partialHistory && (
+            <p role="status" className="text-sm text-neutral-700">
+              We couldn’t verify every earlier payment. Check{" "}
+              <Link href="/account/orders" prefetch={false} className="underline underline-offset-4">your orders</Link>{" "}
+              before paying again.
+            </p>
+          )}
           {currentPaymentIndex < clientSecrets.length ? (
             <div inert={rollingBackCheckout} aria-busy={rollingBackCheckout}>
               <EmbeddedCheckoutPanel
                 key={paymentView + ":" + clientSecrets[currentPaymentIndex].sessionId}
                 clientSecret={clientSecrets[currentPaymentIndex].secret}
                 sellerName={clientSecrets[currentPaymentIndex].sellerName}
-                currentIndex={currentPaymentIndex + 1}
-                totalCount={clientSecrets.length}
+                currentIndex={paymentNumber}
+                totalCount={partialHistory ? null : paymentCount}
                 onComplete={() => {
                   if (accountSignal.aborted || !routeActiveRef.current || !activePaymentId || paymentView !== paymentViewRef.current) return;
                   const pending = paymentRollbackRef.current;
@@ -2684,32 +2709,31 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             </div>
           )}
 
-          {completedSessionIds.size === 0 ? (
-            <button
-              onClick={handleReturnToShippingFromPayment}
-              disabled={rollingBackCheckout}
-              className="text-sm text-neutral-500 hover:text-neutral-700"
-            >
-              {rollingBackCheckout ? "Returning..." : "← Back to shipping"}
-            </button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-neutral-500">
-              <p>Finish the remaining payments to complete checkout.</p>
-              {/* Each maker's payment expires about 31 minutes after checkout
-                  opened, so a later one can lapse while earlier ones are paid.
-                  This re-reads them: paid ones stay paid, expired ones drop out,
-                  and if nothing is left it goes to the receipt. */}
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-neutral-600">
+            {completedSessionIds.size === 0 ? (
               <button
-                type="button"
-                onClick={() => void resumeOpenCartCheckout(routeSignal())}
-                aria-busy={resumingCheckout || undefined}
-                disabled={resumingCheckout}
-                className="btn btn-secondary btn-sm"
+                onClick={handleReturnToShippingFromPayment}
+                disabled={rollingBackCheckout}
+                className="hover:text-neutral-900"
               >
-                {resumingCheckout ? "Checking…" : "Check payment status"}
+                {rollingBackCheckout ? "Returning..." : "← Back to shipping"}
               </button>
-            </div>
-          )}
+            ) : (
+              <p>Each maker receives a separate order.</p>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (paymentRollbackRef.current || !activePaymentId ||
+                    activePaymentIdRef.current !== activePaymentId || paymentView !== paymentViewRef.current) return;
+                void resumeOpenCartCheckout(routeSignal());
+              }}
+              disabled={resumingCheckout || rollingBackCheckout}
+              className="btn btn-secondary btn-sm"
+            >
+              Check payment status
+            </button>
+          </div>
         </div>
       )}
       </div>
