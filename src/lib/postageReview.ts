@@ -42,7 +42,7 @@ export function comparePostageEvidence({ transferId, destination, labels, credit
     const credit = byTransaction.get(label.transactionId);
     const repayment = byReversal.get(label.reversalId);
     if (label.currency !== "usd" || !Number.isSafeInteger(label.cents) || label.cents < 1 || label.cents > 500000
-      || (credit && (!sameAmount(label, credit) || !["pending", "credited", "denied"].includes(credit.status)))
+      || (credit && (credit.id === label.transactionId || !sameAmount(label, credit) || !["pending", "credited", "denied"].includes(credit.status)))
       || (repayment && (!sameAmount(label, repayment) || repayment.transferId !== transferId
         || repayment.destination !== destination || repayment.id === transferId
         || !["pending", "paid", "failed"].includes(repayment.status)))) return conflict;

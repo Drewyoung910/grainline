@@ -1,0 +1,131 @@
+-- Disposable PG17 only. No provider credentials or release catalog entry.
+BEGIN;
+SET LOCAL lock_timeout='2s';
+SET LOCAL statement_timeout='5s';
+SET LOCAL search_path=pg_catalog;
+DO $check$
+BEGIN
+  IF current_database()<>'grainline_ci' OR session_user<>'ci' OR current_user<>'ci'
+     OR coalesce(current_setting('grainline.disposable_lab',true),'') NOT IN ('label_claims','refund_ordering')
+     OR current_setting('server_version_num')::int / 10000 <> 17 THEN
+    RAISE EXCEPTION 'Disposable postage rehearsal required';
+  END IF;
+END
+$check$;
+
+-- No FK to the tracking row. Account cleanup must be free to delete it.
+CREATE TABLE public."PostageEvidence" (
+  parcel uuid PRIMARY KEY,
+  "orderId" text NOT NULL REFERENCES public."Order"(id) ON DELETE RESTRICT,
+  "voidedAt" timestamptz NOT NULL,
+  cents integer CHECK (cents BETWEEN 0 AND 500000),
+  currency text NOT NULL,
+  purchase bytea NOT NULL UNIQUE,
+  deduction bytea UNIQUE,
+  transfer bytea,
+  credit bytea UNIQUE,
+  repayment bytea UNIQUE,
+  "matchedAt" timestamptz,
+  "acknowledgedAt" timestamptz,
+  CHECK (num_nonnulls(credit,repayment,"matchedAt") IN (0,3)),
+  CHECK ("matchedAt" IS NULL OR (deduction IS NOT NULL AND transfer IS NOT NULL
+    AND currency='usd' AND cents IS NOT NULL AND cents>0)),
+  CHECK ("acknowledgedAt" IS NULL OR "matchedAt" IS NOT NULL)
+);
+CREATE INDEX ON public."PostageEvidence" ("orderId");
+ALTER TABLE public."PostageEvidence" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."PostageEvidence" FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public."PostageEvidence" FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
+-- Capture the original identifiers as digests only, before tracking cleanup.
+CREATE FUNCTION public.grainline_capture_postage_void() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $capture$
+BEGIN
+  INSERT INTO public."PostageEvidence" (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer)
+    SELECT NEW.id,NEW."orderId",NEW."voidedAt",NEW.cents,o.currency,
+      sha256(convert_to(NEW."transactionId",'UTF8')),sha256(convert_to(NEW."reversalId",'UTF8')),
+      sha256(convert_to(o."stripeTransferId",'UTF8'))
+    FROM public."Order" o WHERE o.id=NEW."orderId";
+  RETURN NEW;
+END
+$capture$;
+REVOKE ALL ON FUNCTION public.grainline_capture_postage_void() FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+CREATE TRIGGER grainline_capture_postage_void AFTER UPDATE OF "voidedAt" ON public."OrderPackage"
+  FOR EACH ROW WHEN (OLD."voidedAt" IS NULL AND NEW."voidedAt" IS NOT NULL)
+  EXECUTE FUNCTION public.grainline_capture_postage_void();
+
+INSERT INTO public."PostageEvidence" (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer)
+  SELECT p.id,p."orderId",p."voidedAt",p.cents,o.currency,
+    sha256(convert_to(p."transactionId",'UTF8')),sha256(convert_to(p."reversalId",'UTF8')),
+    sha256(convert_to(o."stripeTransferId",'UTF8'))
+  FROM public."OrderPackage" p JOIN public."Order" o ON o.id=p."orderId"
+  WHERE p."voidedAt" IS NOT NULL;
+
+-- Synthetic stand-in for a verified provider receipt writer. No app or staff
+-- authority to attest a payment. Only a complete pair is eligible for review.
+CREATE FUNCTION public.grainline_postage_record_pair(
+  target text, box uuid, purchase_id text, reversal_id text, original_transfer text,
+  amount integer, denomination text, credit_id text, repayment_id text
+) RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $pair$
+DECLARE
+  receipt public."PostageEvidence"%ROWTYPE;
+  c bytea := sha256(convert_to(credit_id,'UTF8'));
+  r bytea := sha256(convert_to(repayment_id,'UTF8'));
+BEGIN
+  IF EXISTS (SELECT FROM unnest(ARRAY[purchase_id,reversal_id,original_transfer,credit_id,repayment_id]) x
+             WHERE x IS NULL OR x !~ '^[A-Za-z0-9._:-]{1,255}$')
+    OR repayment_id=original_transfer OR credit_id=purchase_id
+    OR amount IS NULL OR amount<=0 OR denomination IS DISTINCT FROM 'usd' THEN RETURN 'conflict'; END IF;
+  PERFORM FROM public."Order" WHERE id=target FOR UPDATE;
+  SELECT * INTO receipt FROM public."PostageEvidence" WHERE "orderId"=target AND parcel=box FOR UPDATE;
+  IF NOT FOUND OR receipt.cents IS DISTINCT FROM amount OR receipt.currency<>denomination
+    OR receipt.purchase IS DISTINCT FROM sha256(convert_to(purchase_id,'UTF8'))
+    OR receipt.deduction IS DISTINCT FROM sha256(convert_to(reversal_id,'UTF8'))
+    OR receipt.transfer IS DISTINCT FROM sha256(convert_to(original_transfer,'UTF8')) THEN RETURN 'conflict'; END IF;
+  IF receipt."matchedAt" IS NOT NULL THEN
+    RETURN CASE WHEN receipt.credit=c AND receipt.repayment=r THEN 'replay' ELSE 'conflict' END;
+  END IF;
+  BEGIN
+    UPDATE public."PostageEvidence" SET credit=c,repayment=r,"matchedAt"=clock_timestamp() WHERE parcel=box;
+  EXCEPTION WHEN unique_violation THEN RETURN 'conflict';
+  END;
+  RETURN 'recorded';
+END
+$pair$;
+REVOKE ALL ON FUNCTION public.grainline_postage_record_pair(text,uuid,text,text,text,integer,text,text,text)
+  FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
+-- This acknowledges a single evidence pair. It cannot dismiss the order,
+-- change a balance, or authorize a refund. No raw references in the audit.
+CREATE FUNCTION public.grainline_postage_review(actor text,target text,box uuid,seen text DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $review$
+DECLARE
+  receipt public."PostageEvidence"%ROWTYPE;
+  token text;
+  stamp text;
+BEGIN
+  IF session_user<>'grainline_staff_read_runtime' THEN RAISE insufficient_privilege; END IF;
+  PERFORM FROM public."User" WHERE id=actor AND role='ADMIN' AND NOT banned AND "deletedAt" IS NULL FOR SHARE;
+  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+  SELECT xmin::text INTO stamp FROM public."Order" WHERE id=target FOR UPDATE;
+  IF NOT FOUND THEN RETURN '{"state":"unavailable"}'; END IF;
+  SELECT * INTO receipt FROM public."PostageEvidence" WHERE "orderId"=target AND parcel=box FOR UPDATE;
+  IF NOT FOUND THEN RETURN '{"state":"unavailable"}'; END IF;
+  IF receipt."matchedAt" IS NULL THEN RETURN '{"state":"pending"}'; END IF;
+  IF receipt."acknowledgedAt" IS NOT NULL THEN RETURN '{"state":"acknowledged"}'; END IF;
+  token := encode(sha256(convert_to(jsonb_build_array(actor,target,box,stamp,receipt.cents,
+    receipt.purchase,receipt.deduction,receipt.transfer,receipt.credit,receipt.repayment)::text,'UTF8')),'hex');
+  IF seen IS NULL THEN
+    RETURN jsonb_build_object('state','matched','version',token,'cents',receipt.cents,'currency',receipt.currency);
+  END IF;
+  IF seen<>token THEN RETURN '{"state":"stale"}'; END IF;
+  UPDATE public."PostageEvidence" SET "acknowledgedAt"=clock_timestamp() WHERE parcel=box;
+  INSERT INTO public."AdminAuditLog" (id,"adminId",action,"targetType","targetId",metadata,undone,"createdAt")
+    VALUES ('postage:'||box::text,actor,'ACKNOWLEDGE_POSTAGE_PAIR','ORDER',target,
+      jsonb_build_object('packageId',box,'version',token,'cents',receipt.cents),false,clock_timestamp() AT TIME ZONE 'UTC');
+  RETURN '{"state":"recorded"}';
+END
+$review$;
+REVOKE ALL ON FUNCTION public.grainline_postage_review(text,text,uuid,text) FROM PUBLIC, grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_postage_review(text,text,uuid,text) TO grainline_staff_read_runtime;
+COMMIT;

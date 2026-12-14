@@ -97,6 +97,77 @@ async function verifyStaffReviewUpgrade(staff) {
   console.log("PG17 legacy staff review held, stale review refused and current evidence acknowledged once");
 }
 
+async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
+  const { labels, credits, repayments, transferId } = snapshot;
+  await owner.query(readFileSync(join(findRepositoryRoot(), "docs/rls-drafts/postage-evidence.sql"), "utf8"));
+  await owner.query(`INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+    SELECT id,id,id||'@example.test','Fixture','ADMIN',false,now(),now() FROM (VALUES ('checker'),('otherchecker')) x(id)`);
+  const peer = new pg.Client({ connectionString: staffUrl.href });
+  await peer.connect();
+  connections.push(peer);
+  const review = async (index, seen = null, actor = "checker", client = staff, targetOrder = order) =>
+    (await client.query("SELECT public.grainline_postage_review($1,$2,$3,$4) AS view",
+      [actor,targetOrder,labels[index].packageId,seen])).rows[0].view;
+  const record = async (index, patch = {}, client = owner) => {
+    const item = { ...labels[index], transferId, credit: credits[index].id, repayment: repayments[index].id, order, ...patch };
+    return (await client.query("SELECT public.grainline_postage_record_pair($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",
+      [item.order,item.packageId,item.transactionId,item.reversalId,item.transferId,item.cents,item.currency,
+        item.credit,item.repayment])).rows[0].result;
+  };
+  for (const client of [app,staff]) {
+    const rights = await client.query(`SELECT privilege FROM unnest(ARRAY[
+      'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN'
+    ]) privilege WHERE has_table_privilege(current_user,'public."PostageEvidence"',privilege)`);
+    assert.deepEqual(rights.rows, []);
+    await assert.rejects(client.query('SELECT * FROM public."PostageEvidence"'), {code:"42501"});
+    await assert.rejects(client.query('DELETE FROM public."PostageEvidence"'), {code:"42501"});
+    await assert.rejects(record(0,{},client), {code:"42501"});
+  }
+  await assert.rejects(review(0,null,"checker",app), {code:"42501"});
+  await assert.rejects(review(0,null,"agent"), {code:"42501"});
+  assert.deepEqual(await review(0,null,"checker",staff,"oldreview"), {state:"unavailable"});
+  assert.deepEqual(await review(0), {state:"pending"});
+  for (const patch of [{cents:6099},{currency:"eur"},{credit:null},{credit:labels[0].transactionId},{transferId:"other"},
+    {transactionId:labels[1].transactionId},{reversalId:labels[1].reversalId},{repayment:transferId}]) {
+    assert.equal(await record(0,patch), "conflict");
+  }
+  assert.equal(await record(0), "recorded");
+  assert.equal(await record(0), "replay");
+  assert.equal(await record(0,{credit:"different"}), "conflict");
+  assert.equal(await record(1,{credit:credits[0].id}), "conflict");
+  assert.equal(await record(1,{repayment:repayments[0].id}), "conflict");
+  assert.deepEqual(await review(1), {state:"pending"});
+  assert.equal(await record(1), "recorded");
+  const preview = await review(0);
+  assert.match(preview.version,/^[a-f0-9]{64}$/);
+  assert.deepEqual(preview, {state:"matched", cents:6100, currency:"usd", version:preview.version});
+  assert.equal((await review(0,preview.version,"otherchecker")).state,"stale");
+  assert.equal((await review(1,preview.version)).state,"stale");
+  await owner.query(`UPDATE public."User" SET banned=true WHERE id='checker'`);
+  await assert.rejects(review(0,preview.version), {code:"42501"});
+  await owner.query(`UPDATE public."User" SET banned=false WHERE id='checker'`);
+  await owner.query('UPDATE public."Order" SET "reviewNeeded"=true WHERE id=$1',[order]);
+  assert.equal((await review(0,preview.version)).state,"stale");
+  const fresh = await review(0);
+  const results = await Promise.all([staff,peer].map(client => review(0,fresh.version,"checker",client)));
+  assert.deepEqual(results.map(r=>r.state).sort(),["acknowledged","recorded"]);
+  const audits = async () => (await owner.query(`SELECT metadata FROM public."AdminAuditLog"
+    WHERE action='ACKNOWLEDGE_POSTAGE_PAIR' AND "targetId"=$1`,[order])).rows;
+  assert.deepEqual(await audits(), [{metadata:{packageId:labels[0].packageId,version:fresh.version,cents:6100}}]);
+  const second = await review(1);
+  await owner.query(`ALTER TABLE public."AdminAuditLog" ADD CONSTRAINT lab_refuse_audit
+    CHECK (action<>'ACKNOWLEDGE_POSTAGE_PAIR') NOT VALID`);
+  try {
+    await assert.rejects(review(1,second.version),{code:"23514"});
+    assert.deepEqual(await review(1),second);
+  } finally {
+    await owner.query('ALTER TABLE public."AdminAuditLog" DROP CONSTRAINT lab_refuse_audit');
+  }
+  assert.equal((await review(1,second.version)).state,"recorded");
+  assert.equal((await audits()).length,2);
+  console.log("PG17 postage receipts bound to separate boxes, stale and duplicate acknowledgments and audit rollback passed");
+}
+
 async function seedOrder(orderId, separate = false) {
   await owner.query("BEGIN");
   await owner.query(`INSERT INTO public."Order" (id,"buyerId","sellerProfileId","createdAt","paidAt",
@@ -901,6 +972,7 @@ async function packages(a, b, afterPause, installRefunds) {
       assert.equal(comparePostageEvidence({ ...snapshot, repayments: [repayments[0], repayments[0]] }).state, "conflict");
       assert.equal(comparePostageEvidence(snapshot).state, "matched");
       assert.deepEqual(await postageReview(), { reason: "postage", dismissible: false });
+      await provePostageRecords(a.db, staffDb, staffUrl, orderId, snapshot);
       const staffOrder = await staffRead();
       assert.equal(staffOrder.reviewVersion, null);
       assert.match(staffOrder.reviewReason, /carrier credit/);
@@ -914,6 +986,12 @@ async function packages(a, b, afterPause, installRefunds) {
         "reversalId"='trr_partial'||unit,"completedAt"=now(),
         "voidedAt"=CASE WHEN unit=1 THEN now() END
         WHERE "orderId"='partialvoid'`);
+      const evidence = async () => (await owner.query(`SELECT parcel,cents,
+        purchase=sha256(convert_to('partialtransaction1','UTF8')) AS correct,credit IS NULL AS pending
+        FROM public."PostageEvidence" WHERE "orderId"='partialvoid'`)).rows;
+      const captured = await evidence();
+      assert.equal(captured.length, 1);
+      assert.deepEqual(captured[0], { parcel: captured[0].parcel, cents: 725, correct: true, pending: true });
       const partial = await staff.readStaffOrderDetail("agent","partialvoid",staffClient);
       assert.deepEqual(partial.packages.map(p => p.voided), [true,false]);
       assert.match(partial.reviewReason, /carrier credit/);
@@ -924,6 +1002,15 @@ async function packages(a, b, afterPause, installRefunds) {
         "trackingNumber"=NULL, "trackingCarrier"=NULL WHERE id='partialvoid'`);
       assert.equal((await owner.query(`SELECT count(*)::int n FROM public."OrderPackage"
         WHERE "orderId"='partialvoid'`)).rows[0].n, 0);
+      assert.deepEqual(await evidence(), captured);
+      const latePair = async (credit, repayment) => (await owner.query(`SELECT public.grainline_postage_record_pair(
+        'partialvoid',$1,'partialtransaction1','trr_partial1','tr_partialvoid',725,'usd',$2,$3) AS result`,
+        [captured[0].parcel,credit,repayment])).rows[0].result;
+      assert.equal(await latePair(credits[0].id, "tr_new"), "conflict");
+      assert.equal(await latePair("newcredit", repayments[0].id), "conflict");
+      assert.deepEqual(await evidence(), captured);
+      assert.equal(await latePair("newcredit", "tr_new"), "recorded");
+      assert.equal(await latePair("newcredit", "tr_new"), "replay");
       const scrubbed = await staff.readStaffOrderDetail("agent","partialvoid",staffClient);
       assert.match(scrubbed.reviewReason, /carrier credit/);
       assert.equal(scrubbed.reviewVersion, null);
@@ -997,6 +1084,11 @@ async function packages(a, b, afterPause, installRefunds) {
     assert.equal((await send(two.id,"EXTERNAL2")).newStatus, "SHIPPED");
     await owner.query(`UPDATE public."Order" SET "shippoRateObjectId"=NULL WHERE id=$1`, [orderId]);
     assert.deepEqual(await read(), []);
+    if (withRefunds) {
+      const retained = await owner.query(`SELECT count(*)::int AS boxes,sum(cents)::int AS cents
+        FROM public."PostageEvidence" WHERE "orderId"=$1 AND "acknowledgedAt" IS NOT NULL`, [orderId]);
+      assert.deepEqual(retained.rows, [{ boxes: 2, cents: 12200 }]);
+    }
     assert.equal(await tracking("agent"), null);
     console.log("PG17 staff-only tracking, partial and complete packages, ban and retention passed");
     console.log("Two separate purchases, payout deductions, downloads, tracking, replay, manual and cleanup passed");

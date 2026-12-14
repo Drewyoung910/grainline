@@ -32,6 +32,7 @@ test("reused receipts, duplicate targets, unrelated refunds and amount errors ne
     for (const patch of [{ cents: 6101 }, { cents: 0 }, { cents: 6100.1 }, { currency: "eur" },
       ...(key === "labels" ? [{ packageId: two.packageId }, { reversalId: two.reversalId }] :
         [{ id: two.id }, { status: "unknown" }, { id: "" }]),
+      ...(key === "credits" ? [{ id: one.transactionId }] : []),
       ...(key === "repayments" ? [{ transferId: "other" }, { destination: "acct_new" },
         { id: original.transferId }, { reversalId: "other" }] : [{ transactionId: "other" }])]) {
       assert.deepEqual(compare({ ...full, [key]: [{ ...one, ...patch }, two] }), { state: "conflict" });
