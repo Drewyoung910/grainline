@@ -209,25 +209,23 @@ test("a paid session awaiting its order never describes unconfirmed links as pai
 });
 
 test("payment status refresh is bounded, cancels on leave and never broadcasts an unpaid cart update", () => {
-  for (const recountCart of [false, true]) {
-    const timers = new Map();
-    let refreshes = 0, updates = 0, cleanup;
-    const Refresh = load("src/app/checkout/success/ProcessingRefresh.tsx", {
-      react: { useEffect: (run) => { cleanup = run(); } },
-      "next/navigation": { useRouter: () => ({ refresh: () => { refreshes++; } }) },
-      "@/lib/cartEvents": { notifyCartUpdated: () => { updates++; } },
-    }, { window: {
-      setTimeout: (fn, ms) => { timers.set(ms, fn); return ms; },
-      clearTimeout: (ms) => timers.delete(ms),
-    } }).default;
-    Refresh({ recountCart });
-    assert.deepEqual([...timers.keys()], [2000, 4000, 8000, 15000, 30000, 60000]);
-    for (const check of timers.values()) check();
-    assert.equal(refreshes, 6);
-    assert.equal(updates, recountCart ? 7 : 0);
-    cleanup();
-    assert.equal(timers.size, 0);
-  }
+  const timers = new Map();
+  let refreshes = 0, updates = 0, cleanup;
+  const Refresh = load("src/app/checkout/success/ProcessingRefresh.tsx", {
+    react: { useEffect: (run) => { cleanup = run(); } },
+    "next/navigation": { useRouter: () => ({ refresh: () => { refreshes++; } }) },
+    "@/lib/cartEvents": { notifyCartUpdated: () => { updates++; } },
+  }, { window: {
+    setTimeout: (fn, ms) => { timers.set(ms, fn); return ms; },
+    clearTimeout: (ms) => timers.delete(ms),
+  } }).default;
+  Refresh();
+  assert.deepEqual([...timers.keys()], [2000, 4000, 8000, 15000, 30000, 60000]);
+  for (const check of timers.values()) check();
+  assert.equal(refreshes, 6);
+  assert.equal(updates, 0);
+  cleanup();
+  assert.equal(timers.size, 0);
 });
 
 test("unknown checkout sessions never count older buyer-owned orders as this purchase", async () => {
@@ -577,8 +575,7 @@ test("receipt recovery keeps a partial order visible with one cart recount and a
   assert.match(r.text, /CENTS:50000/);
   assert.doesNotMatch(r.text, /CENTS:60000/);
   const components = nodes(r.tree);
-  assert.equal(components.filter(n => n.type === "cart-refresh" ||
-    (n.type === "processing-refresh" && n.props.recountCart !== false)).length, 1);
+  assert.equal(components.filter(n => n.type === "cart-refresh").length, 1);
   assert.ok(components.some(n => n.props?.href === "/support"));
 });
 
@@ -659,4 +656,107 @@ test("the cart hint cannot prompt a return to checkout while a paid order is sti
   }) });
   assert.ok(!nodes(result.tree).some(n => n.props?.href === "/cart"));
   assert.match(result.text, /don’t pay again/);
+});
+
+test("one cart change reaches each tab once, including multiple subscribers and teardown", () => {
+  const channels = new Set();
+  const messages = [];
+  class Channel {
+    constructor(name) { this.name = name; channels.add(this); }
+    postMessage(data) {
+      messages.push(data);
+      for (const other of channels) {
+        if (other !== this && other.name === this.name) other.onmessage?.({ data });
+      }
+    }
+    close() { channels.delete(this); }
+  }
+  const tab = () => load("src/lib/cartEvents.ts", {}, {
+    window: Object.assign(new EventTarget(), { BroadcastChannel: Channel }), BroadcastChannel: Channel,
+  });
+  const a = tab(), b = tab();
+  const counts = [0, 0, 0];
+  const first = a.subscribeCartUpdated(() => counts[0]++);
+  const second = a.subscribeCartUpdated(() => counts[1]++);
+  const third = b.subscribeCartUpdated(() => counts[2]++);
+  a.notifyCartUpdated();
+  assert.deepEqual(counts, [1, 1, 1]);
+  first();
+  b.notifyCartUpdated();
+  assert.deepEqual(counts, [1, 2, 2]);
+  second();
+  a.notifyCartUpdated();
+  assert.deepEqual(counts, [1, 2, 3]);
+  third();
+  assert.equal(channels.size, 0);
+  assert.deepEqual(messages, Array(3).fill({ type: "cart:updated" }));
+});
+
+for (const failure of ["open", "post"]) {
+  test("cart updates stay local when cross-tab messaging fails at " + failure, () => {
+    class Channel {
+      constructor() { if (failure === "open") throw new Error("blocked"); }
+      postMessage() { throw new Error("unavailable"); }
+      close() {}
+    }
+    const cart = load("src/lib/cartEvents.ts", {}, {
+      window: Object.assign(new EventTarget(), { BroadcastChannel: Channel }), BroadcastChannel: Channel,
+    });
+    let count = 0;
+    const stop = cart.subscribeCartUpdated(() => count++);
+    cart.notifyCartUpdated();
+    stop();
+    cart.notifyCartUpdated();
+    assert.equal(count, 1);
+  });
+}
+
+test("delayed orders trigger a cart recount only when recorded orders appear", async () => {
+  for (const count of [0, 1, 2]) {
+    const result = await receiptFixture("same", {
+      readOrders: (_, ids, orders) => ids.slice(0, count).map(id => orders[id]),
+    });
+    const components = nodes(result.tree);
+    const counters = components.filter(n => n.type === "cart-refresh");
+    assert.deepEqual(counters.map(n => n.props.recordedOrders), count ? [count] : []);
+    assert.equal(components.some(n => n.type === "processing-refresh"), count < 2);
+  }
+});
+
+test("a real asynchronous cart broadcast reaches the other context without echoing", async t => {
+  const channelName = "cart-test-" + crypto.randomUUID();
+  class Channel extends BroadcastChannel {
+    constructor(name) { super(channelName + name); }
+  }
+  const tab = () => load("src/lib/cartEvents.ts", {}, {
+    window: Object.assign(new EventTarget(), { BroadcastChannel: Channel }), BroadcastChannel: Channel,
+  });
+  const a = tab(), b = tab();
+  const counts = [0, 0];
+  const timeout = AbortSignal.timeout(3000);
+  const arrived = new Promise((resolve, reject) => {
+    timeout.addEventListener("abort", () => reject(timeout.reason), { once: true });
+    t.after(a.subscribeCartUpdated(() => {
+      if (++counts[0] === 2) resolve();
+    }));
+    t.after(b.subscribeCartUpdated(() => {
+      if (++counts[1] === 1) b.notifyCartUpdated();
+    }));
+  });
+  a.notifyCartUpdated();
+  await arrived;
+  assert.deepEqual(counts, [2, 2]);
+});
+
+test("the receipt effect recounts once per change in recorded orders", () => {
+  let last, updates = 0;
+  const Recount = load("src/app/checkout/success/CartCountRefresh.tsx", {
+    react: { useEffect(run, deps) {
+      if (!last || deps.some((value, index) => last[index] !== value)) run();
+      last = deps;
+    } },
+    "@/lib/cartEvents": { notifyCartUpdated: () => { updates++; } },
+  }).default;
+  for (const recordedOrders of [1, 1, 1, 2, 2, 3]) Recount({ recordedOrders });
+  assert.equal(updates, 3);
 });

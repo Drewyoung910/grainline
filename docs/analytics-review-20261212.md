@@ -1679,3 +1679,11 @@ Selected lines drive price acceptance, shipping, review and payment. The route v
 The reload regression retained a paid gift note before the fix. All 1,229 selected tests passed without skips, including 10, 11 and 50 makers, removal, price review, session reuse and receipt actions. TypeScript, scoped ESLint and diff checks passed. These used simulated browser interactions and provider responses. No SQL, RLS, payment routing, rate limit or Production changes.
 
 Stage a reload, multi-tab checkout, delayed webhook and second batch. Earlier attempts including Buy Now can still exhaust creation limits. Quote limits are unchanged. Older tabs lack selection until refreshed.
+
+## December 14 — Receipt polling and cart updates across tabs
+
+A cart mutation dispatched a local event and posted through a second channel. The originating tab received both and could cancel its own first count read. A channel failure could also surface as an add failure after the server had saved the item. The paid receipt polling schedule issued up to seven cart broadcasts while awaiting a webhook, even when no order appeared. Each signed-in header fetches the full cart on an update.
+
+Share one channel among active listeners in a tab. Keep synchronous local updates if messaging is unavailable. Only the event type crosses tabs. A sender without listeners still notifies other tabs and closes its temporary channel. Keep the six receipt checks independent of badge reads. Request a recount when a receipt with orders mounts and when its recorded order count changes. The webhook remains the sole order writer. No payment, database, RLS or rate-limit changes.
+
+Four regressions failed before implementation. The broader run passed 1,307 tests without skips, plus TypeScript, scoped ESLint and diff checks. Coverage includes real asynchronous Node BroadcastChannel delivery between simulated windows, blocked channel creation and posting, subscriber cleanup, delayed and partial receipts, and interrupted checkout recovery. This does not prove real browser storage policies, Stripe redirects or staging webhook delivery. Cross-tab badges can remain stale if messaging is unavailable. A failed recount no longer has a fixed four-second retry.

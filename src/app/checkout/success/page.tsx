@@ -299,7 +299,7 @@ export default async function CheckoutSuccessPage({
 
     return (
       <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
-        {!waiting && <CartCountRefresh />}
+        <CartCountRefresh recordedOrders={orders.length} />
         <header className="space-y-1">
           <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
           {confirmation}
@@ -357,7 +357,7 @@ export default async function CheckoutSuccessPage({
 
   return (
     <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
-      <CartCountRefresh />
+      <CartCountRefresh recordedOrders={orders.length} />
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
         <p className="text-neutral-600 text-sm">
@@ -389,7 +389,7 @@ export default async function CheckoutSuccessPage({
 function PaymentUnconfirmed({ processing, notice }: { processing: boolean; notice: React.ReactNode }) {
   return (
     <main className="mx-auto max-w-3xl space-y-6 p-4 pb-10 sm:p-8">
-      {processing && <ProcessingRefresh recountCart={false} />}
+      {processing && <ProcessingRefresh />}
       <h1 className="font-display text-2xl font-semibold">
         {processing ? "Waiting for payment confirmation" : "We couldn’t check your payment"}
       </h1>
