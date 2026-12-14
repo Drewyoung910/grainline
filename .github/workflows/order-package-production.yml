@@ -1,0 +1,129 @@
+name: Order Shipping Preparation
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+      main_ci_run_id:
+        description: Successful full push CI run for this exact main commit
+        required: true
+        type: string
+      target:
+        description: One reviewed release
+        required: true
+        type: choice
+        options:
+          - 20261130010000_correct_pending_order_case_eligibility
+          - 20261213010000_prepare_order_unit_packages
+      confirmation:
+        description: Type apply- followed by the exact selected migration name
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: >-
+      github.repository == 'Drewyoung910/grainline' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == 1 &&
+      inputs.confirmation == format('apply-{0}', inputs.target)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: Production
+    env:
+      MIGRATION_DB_ROLE: neondb_owner
+      RUNTIME_DB_ROLE: grainline_app_runtime
+      PRODUCTION_MIGRATION_CONFIRM: run-reviewed-production-migrations-from-main
+      PRODUCTION_MIGRATION_RELEASE_COMMIT: ${{ inputs.release_commit }}
+      PRODUCTION_MIGRATION_DIRECT_URL_SHA256: ${{ vars.PRODUCTION_MIGRATION_DIRECT_URL_SHA256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.23.2"
+          architecture: x64
+          check-latest: false
+          package-manager-cache: false
+          token: ""
+      - run: npm ci --ignore-scripts
+      - name: Bind release to exact main and completed push workflows
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          REVIEWED_RELEASE_COMMIT: ${{ inputs.release_commit }}
+          REVIEWED_MAIN_CI_RUN_ID: ${{ inputs.main_ci_run_id }}
+        with:
+          script: |
+            const sha = process.env.REVIEWED_RELEASE_COMMIT;
+            const value = process.env.REVIEWED_MAIN_CI_RUN_ID;
+            if (!/^[0-9a-f]{40}$/.test(sha ?? '') || sha !== context.sha ||
+                !/^[1-9][0-9]{0,19}$/.test(value ?? '') ||
+                !Number.isSafeInteger(Number(value))) throw new Error('Invalid release binding');
+            const [{data: main}, {data: run}] = await Promise.all([
+              github.rest.repos.getBranch({...context.repo, branch: 'main'}),
+              github.rest.actions.getWorkflowRun({...context.repo, run_id: Number(value)}),
+            ]);
+            if (main.commit.sha !== sha || run.path !== '.github/workflows/ci.yml' ||
+                run.event !== 'push' || run.head_branch !== 'main' || run.head_sha !== sha ||
+                run.status !== 'completed' || run.conclusion !== 'success') {
+              throw new Error('Release main/CI binding drifted');
+            }
+            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo,
+              {...context.repo, branch: 'main', event: 'push', head_sha: sha, per_page: 100});
+            const latest = new Map();
+            for (const item of runs) {
+              if (item.head_sha !== sha || item.head_branch !== 'main' || item.event !== 'push') continue;
+              if (!latest.has(item.path) || item.id > latest.get(item.path).id) latest.set(item.path, item);
+            }
+            for (const path of [
+              '.github/workflows/ci.yml',
+              '.github/workflows/account-deletion-worker-bootstrap-proof.yml',
+              '.github/workflows/conversation-message-force-proof.yml',
+              '.github/workflows/notification-rls-ephemeral-proof.yml',
+              '.github/workflows/order-staff-bootstrap-proof.yml',
+              '.github/workflows/order-paid-repair-lock-proof.yml',
+              '.github/workflows/order-account-deletion-concurrency-proof.yml',
+            ]) {
+              if (!latest.has(path)) throw new Error(`Missing exact-main workflow: ${path}`);
+            }
+            if ([...latest.values()].some(item => item.status !== 'completed' || item.conclusion !== 'success')) {
+              throw new Error('Exact-main workflows are not all green');
+            }
+            if (latest.get(run.path).id !== run.id) throw new Error('Superseded CI run');
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
+              {...context.repo, run_id: run.id, filter: 'latest', per_page: 100});
+            const parity = jobs.filter(job => job.name === 'Full-chain PostgreSQL 17 production parity');
+            if (parity.length !== 1 || parity[0].conclusion !== 'success' ||
+                !parity[0].steps?.some(step => step.name === 'Rehearse staged per-unit shipping with unrelated migrations held' &&
+                  step.conclusion === 'success')) throw new Error('Missing shipping proof');
+      - name: Check release boundaries
+        run: node --test tests/order-package-release.test.mjs tests/order-package-workflow.test.mjs tests/production-migration-runner.test.mjs
+      - name: Inspect and apply only the selected migration
+        run: node scripts/order-package-deploy.mjs
+        env:
+          SHIPPING_TARGET: ${{ inputs.target }}
+          SHIPPING_CONFIRMATION: ${{ inputs.confirmation }}
+          DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
+      - name: Retain sanitized release evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shipping-${{ github.run_id }}
+          path: ${{ runner.temp }}/shipping-*.json
+          if-no-files-found: warn
+          retention-days: 30
+          include-hidden-files: false

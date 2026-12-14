@@ -51,7 +51,7 @@ export function packageReleaseState(rows, sources, options) {
 // Materialize only the reviewed bytes. Never move the checked-out migrations.
 // An installed release can be inspected again but has no executable target.
 function stagePackageCatalog(root, destination, sources, state) {
-  assert.ok(["ready", "installed"].includes(state));
+  assert.ok(["case-required", "ready", "installed"].includes(state));
   const migrations = join(destination, "prisma/migrations");
   mkdirSync(join(destination, "prisma"));
   mkdirSync(migrations);
@@ -61,7 +61,7 @@ function stagePackageCatalog(root, destination, sources, state) {
     writeFileSync(join(destination, file), readFileSync(join(root, file)), { flag: "wx" });
   }
   for (const [name, artifact] of sources) {
-    if (held.includes(name)
+    if (held.includes(name) || (state === "case-required" && name === CASE_MIGRATION)
       || (name === PACKAGE_MIGRATION && state !== "installed")) continue;
     assert.equal(sha256(artifact.sql), artifact.checksum);
     mkdirSync(join(migrations, name));
@@ -69,7 +69,8 @@ function stagePackageCatalog(root, destination, sources, state) {
   }
 }
 
-export async function inspectPackageRelease(client, root, destination) {
+export async function inspectPackageRelease(client, root, destination, requested = PACKAGE_MIGRATION) {
+  assert.ok([CASE_MIGRATION, PACKAGE_MIGRATION].includes(requested), "Unknown release target");
   const sources = packageSources(root);
   await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
@@ -91,7 +92,11 @@ export async function inspectPackageRelease(client, root, destination) {
     const rows = (await client.query(`SELECT migration_name, checksum, finished_at, rolled_back_at,
       applied_steps_count FROM public._prisma_migrations`)).rows;
     const state = packageReleaseState(rows, sources, { historicalNumericGuard: !lab });
-    assert.notEqual(state, "case-required", "Apply the Case correction separately first");
+    if (requested === PACKAGE_MIGRATION) {
+      assert.notEqual(state, "case-required", "Apply the Case correction separately first");
+    } else {
+      assert.notEqual(state, "installed", "Case correction superseded by package release");
+    }
     const installed = state === "installed";
     const [catalog] = (await client.query(String.raw`
       SELECT to_regclass('public."OrderPackage"') IS NOT NULL AS installed,
@@ -107,7 +112,7 @@ export async function inspectPackageRelease(client, root, destination) {
          'grainline_order_package_download','grainline_order_staff_packages','grainline_order_package_ship')`)).rows;
     assert.equal(catalog.installed, installed, "Package table and ledger disagree");
     assert.equal(catalog.owned, true);
-    assert.equal(catalog.digest, installed
+    assert.equal(catalog.digest, state === "case-required" ? "a5e6557889b5d7cbd432540fa6279c12355c1a8ab975f677968e1200fc4e28de" : installed
       ? "b4b130bfd187dfbaed75dc10d58eb3fc7be087fc42eb6f3017d359612e91393b"
       : "258327b82ad6aac5fb1f49449e18eb669e6cc745cc28db4772bbf92794b38730",
     "Package routine definitions changed");
@@ -115,12 +120,13 @@ export async function inspectPackageRelease(client, root, destination) {
     const issues = await auditLiveDatabase({ client, inventory: deriveGrantInventory(destination),
       runtimeRole: "grainline_app_runtime", migrationRole: identity.actor, staffReadStage: "order-user-combined" });
     assert.deepEqual(issues, [], "Package grant audit failed");
-    if (!installed) {
-      const dir = join(destination, "prisma/migrations", PACKAGE_MIGRATION);
+    const pending = state === "case-required" || (state === "ready" && requested === PACKAGE_MIGRATION);
+    if (pending) {
+      const dir = join(destination, "prisma/migrations", requested);
       mkdirSync(dir);
-      writeFileSync(join(dir, "migration.sql"), sources.get(PACKAGE_MIGRATION).sql, { flag: "wx" });
+      writeFileSync(join(dir, "migration.sql"), sources.get(requested).sql, { flag: "wx" });
     }
-    return Object.freeze({ state, target: installed ? null : PACKAGE_MIGRATION, checksum: PACKAGE_SHA });
+    return Object.freeze({ state, target: pending ? requested : null, checksum: sources.get(requested).checksum });
   } finally {
     await client.query("ROLLBACK");
   }

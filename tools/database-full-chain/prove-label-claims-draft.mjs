@@ -21,6 +21,7 @@ import pg from "pg";
 import { packageSwitches } from "../../src/lib/packageStage.mjs";
 import { verifyPackageReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
 import { inspectPackageRelease, CASE_MIGRATION, PACKAGE_MIGRATION, PACKAGE_SHA } from "../../scripts/order-package-release.mjs";
+import { deployReviewedTarget } from "../../scripts/order-package-deploy.mjs";
 import { HELD_MIGRATIONS } from "../../scripts/usability-read-projections-production-inspect.mjs";
 import { auditLiveDatabase, deriveGrantInventory } from "../../scripts/audit-runtime-db-grants.mjs";
 import { createPostgresAdapter } from "./postgres/adapter.mjs";
@@ -240,9 +241,9 @@ try {
   const manifest = new URL(import.meta.resolve("prisma/package.json"));
   const cli = fileURLToPath(new URL(JSON.parse(readFileSync(manifest, "utf8")).bin.prisma, manifest));
   let prismaRoot = lab;
-  const inspect = async () => {
+  const inspect = async (requested) => {
     const destination = mkdtempSync(join(lab, "inspection-"));
-    const report = await inspectPackageRelease(owner, root, destination);
+    const report = await inspectPackageRelease(owner, root, destination, requested);
     return { destination, report };
   };
   const prisma = (...args) => execFileSync(process.execPath,
@@ -256,8 +257,11 @@ try {
     assert.deepEqual(await auditGrants(deriveGrantInventory(lab)), []);
     await assert.rejects(owner.query(migration), /Pending-order Case eligibility required/);
     await owner.query("ROLLBACK");
+    const recorded = [];
+    await deployReviewedTarget(owner, target.href, root, lab, caseName, (step, report) => recorded.push([step, report.target]));
+    assert.deepEqual(recorded, [["before", caseName], ["after", null]]);
     cpSync(join(root, "prisma/migrations", caseName), join(migrations, caseName), { recursive: true });
-    prisma("deploy");
+    prismaRoot = lab;
     console.log("PG17 held release rejected premature package install and applied only Case prerequisite");
   }
   const predecessorInventory = deriveGrantInventory(lab);
@@ -322,11 +326,13 @@ try {
   assert.equal((await owner.query(`SELECT to_regclass('public."OrderPackage"') AS ledger`)).rows[0].ledger, null);
   assert.deepEqual(await auditGrants(predecessorInventory), []);
   if (held) {
-    const before = await inspect();
-    assert.deepEqual(before.report, { state: "ready", target: name, checksum: PACKAGE_SHA });
-    prismaRoot = before.destination;
-    prisma("deploy");
+    const reports = [];
+    const release = () => deployReviewedTarget(owner, target.href, root, lab, name, (step, report) => reports.push([step, report.target]));
+    prismaRoot = await release();
+    await release();
+    assert.deepEqual(reports, [["before", name], ["after", null], ["before", null], ["after", null]]);
     await ledger(true);
+    await assert.rejects(inspect(caseName), /superseded by package release/);
     const after = await inspect();
     assert.deepEqual(after.report, { state: "installed", target: null, checksum: PACKAGE_SHA });
     await owner.query('ALTER TABLE public."OrderPackage" RENAME TO "OrderPackageMissing"');

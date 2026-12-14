@@ -985,4 +985,13 @@ The [read-only inspector](../scripts/order-package-release.mjs) checks all 470 m
 
 The local PostgreSQL 17 CI step rejected a missing Case prerequisite, a package table missing despite a completed ledger entry, and disabled FORCE. Synthetic ledger tests cover the historical numeric guard checksum, reviewed manual applications, partial or duplicate attempts and unexpected releases. These fixtures do not establish the live ledger state.
 
-The protected caller still needs to verify the database endpoint, commit and CI, serialize releases, and use a new private directory per inspection. Never deploy from a failed inspection. Stop on a ledger mismatch for separate reconciliation. The generic production job remains disabled and checkout remains in legacy mode.
+The [protected caller](../.github/workflows/order-package-production.yml) uses the owner guard, checks exact main and CI, serializes database releases and uses a new private directory per inspection. Never deploy from a failed inspection. Stop on a ledger mismatch for separate reconciliation. The generic production job remains disabled and checkout remains in legacy mode.
+
+## December 13 separate shipping release targets
+
+The [runner](../scripts/order-package-deploy.mjs) accepts one exact migration per manual dispatch. Use the reviewed commit and latest successful main push CI run. The PostgreSQL 17 job and shipping step must both have succeeded. The confirmation is `apply-` followed by the complete selected migration name. Each change needs separate explicit authorization. Do not run both automatically.
+
+1. If required, select `20261130010000_correct_pending_order_case_eligibility`. The runner checks the 466-entry predecessor and the Case function before and after. Confirm the final state is `ready` with no remaining target for this selection. This step cannot install packages.
+2. Once the prerequisite is confirmed, separately select `20261213010000_prepare_order_unit_packages`. Require final state `installed` with no remaining target. Do not change checkout mode here.
+
+The marked PG17 lab ran the same deployment function for both steps and repeated the second without another write. Trying the first after the second was refused. A missing final inspection after a failure leaves the outcome unknown. Review the ledger and grants before any new dispatch. Never resolve a failed attempt automatically. The GitHub binding was tested with simulated API responses. The environment, live DB, production credentials and real test-provider transactions remain unverified.
