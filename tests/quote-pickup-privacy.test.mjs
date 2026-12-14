@@ -39,6 +39,8 @@ const unusableText = {
 
 for (const mode of ["cart", "single"]) {
   for (const scenario of [
+    "duplicate price", "duplicate reversed", "duplicate flat", "duplicate pickup", "duplicate neighbor",
+    "duplicate currency", "duplicate excluded", "duplicate identical",
     "oversize", "oversize pickup", "oversize flat", "oversize edge", "weight boundary",
     "filtered with invalid match", "filtered with flat", "filtered with pickup", "filtered with usable match",
     ...Object.keys(unusableText), "amount fallback", "malformed container", "empty rates", "malformed sibling", "malformed filtered", "malformed only", "malformed pickup",
@@ -49,7 +51,7 @@ for (const mode of ["cart", "single"]) {
       const mixed = scenario.startsWith("mixed");
       const incomplete = scenario === "missing height" || scenario === "free fallback" || mixed;
       const badText = Object.hasOwn(unusableText, scenario);
-      const carrierResponds = badText || scenario.startsWith("filtered with") || scenario === "amount fallback" || scenario.startsWith("malformed")
+      const carrierResponds = badText || scenario.startsWith("duplicate") || scenario.startsWith("filtered with") || scenario === "amount fallback" || scenario.startsWith("malformed")
         || ["weight boundary", "empty rates", "filter only", "carrier rates", "two units", "carrier filtered", "missing amount"].includes(scenario);
       const calculated = scenario.startsWith("oversize") || ["carrier down", "carrier fallback", "carrier outage flat"].includes(scenario) || carrierResponds || scenario === "blank origin" || incomplete;
       const selected = incomplete ? { ...listing, packagedHeightCm: null }
@@ -60,14 +62,14 @@ for (const mode of ["cart", "single"]) {
       const seller = {
         shipFromCity: scenario === "blank origin" ? "   " : "Originville", shipFromName: "PrivateDemoName",
         preferredCarriers: scenario.startsWith("filtered with") || ["filter only", "carrier filtered", "malformed filtered"].includes(scenario)
-          ? ["FedEx"] : scenario === "malformed sibling" ? ["UPS"] : [],
+          ? ["FedEx"] : ["malformed sibling", "duplicate excluded"].includes(scenario) ? ["UPS"] : [],
         shipFromLine1: "100 ExampleOrigin Street", shipFromState: "Texas",
         shipFromCountry: "US", shipFromPostal: "77777", city: "Publicville",
-        allowLocalPickup: scenario.startsWith("oversize") ? scenario === "oversize pickup" : incomplete ? scenario === "mixed pickup" : !badText && ![
+        allowLocalPickup: scenario.startsWith("duplicate") ? scenario === "duplicate pickup" : scenario.startsWith("oversize") ? scenario === "oversize pickup" : incomplete ? scenario === "mixed pickup" : !badText && ![
           "filtered with invalid match", "filtered with flat", "filtered with usable match", "amount fallback", "disabled", "signing error", "filter only", "carrier fallback",
           "malformed only", "malformed container", "empty rates",
         ].includes(scenario),
-        shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated && !["oversize flat", "carrier outage flat", "filtered with flat"].includes(scenario) ? null : 750,
+        shippingFlatRateCents: scenario === "free fallback" ? 0 : calculated && !["oversize flat", "carrier outage flat", "filtered with flat", "duplicate flat"].includes(scenario) ? null : 750,
         defaultPkgHeightCm: scenario === "mixed defaults" ? 9 : null,
         freeShippingOverCents: null, useCalculatedShipping: calculated,
       };
@@ -113,6 +115,17 @@ for (const mode of ["cart", "single"]) {
             amount: scenario === "missing amount" ? null : "8.75", currency: "USD", provider: "UPS", servicelevel: { name: "Ground" },
             object_id: "synthetic", messages: ["Originville"], address_from: seller,
           };
+          if (scenario.startsWith("duplicate")) {
+            const other = {
+              "duplicate currency": { ...rate, currency: "CAD" },
+              "duplicate excluded": { ...rate, provider: "FedEx" },
+              "duplicate identical": { ...rate, currency: "usd", amount: "8.750" },
+            }[scenario] ?? { ...rate, amount: "27.00" };
+            const rates = [rate, other];
+            if (scenario === "duplicate reversed") rates.reverse();
+            if (scenario === "duplicate neighbor") rates.push(rate, { ...rate, object_id: "independent" });
+            return { rates };
+          }
           if (scenario === "two units") {
             return { rates: [
               ...Array.from({ length: 12 }, (_, n) => ({ ...rate, object_id: `premium${n}`, amount: "270.00" })),
@@ -151,6 +164,9 @@ for (const mode of ["cart", "single"]) {
       assert.match(response.headers.get("cache-control"), /private, no-store/);
       const data = await response.json();
       const expected = {
+        "duplicate price": "invalid", "duplicate reversed": "invalid", "duplicate flat": "invalid",
+        "duplicate currency": "invalid", "duplicate excluded": "invalid", "duplicate pickup": "pickup",
+        "duplicate neighbor": "carrier", "duplicate identical": "carrier",
         oversize: "setup", "oversize edge": "setup", "oversize flat": "seller", "weight boundary": "carrier",
         "carrier rates": "carrier", "two units": "carrier", "malformed sibling": "carrier", "mixed defaults": "fallback",
         "counter down": "seller", "free fallback": "seller", "carrier outage flat": "seller", flat: "seller", disabled: "seller",
@@ -160,6 +176,17 @@ for (const mode of ["cart", "single"]) {
         "filtered with invalid match": "filtered", "filtered with flat": "filtered", "filtered with pickup": "pickup", "filtered with usable match": "carrier",
         "filter only": "filtered", "signing error": "error",
       }[scenario] ?? (badText ? "invalid" : "pickup");
+      if (scenario.startsWith("duplicate")) {
+        const ids = {
+          "duplicate pickup": ["pickup"],
+          "duplicate neighbor": ["quote-only:independent"],
+          "duplicate identical": ["quote-only:synthetic"],
+        }[scenario] ?? [];
+        assert.deepEqual(data.rates.map(rate => rate.objectId), ids);
+        assert.deepEqual(signed.map(rate => rate.objectId), ids);
+        if (!ids.length) assert.match(data.error, /try again/i);
+        else assert.ok(verifyRate(signed[0], data.rates[0].token, data.rates[0].expiresAt).ok);
+      }
       if (scenario === "filtered with invalid match" || scenario === "filtered with flat") {
         assert.deepEqual(signed.map(rate => [rate.objectId, rate.amountCents]), []);
         assert.deepEqual(data.rates, []);

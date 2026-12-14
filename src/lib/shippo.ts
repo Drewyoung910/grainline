@@ -75,10 +75,11 @@ export function normalizeShippoShipmentRates(rates: unknown): NormalizedShippoRa
     const objectId = typeof rate.object_id === "string" ? rate.object_id.trim() : "";
     const amount = safeProviderShippingCents(rate.amount);
     const currency = normalizeShippoRateCurrency(rate.currency);
-    const provider = rate.provider ?? null;
-    const service = rate.servicelevel?.name ?? null;
+    const provider = rate.provider || rate.carrier || null;
+    const service = rate.servicelevel?.name || rate.service || null;
+    const estDays = safeShippingEstimatedDays(rate.estimated_days);
     const label = `${provider ?? "Carrier"} ${service ?? "service"}`.trim();
-    if (!SHIPPO_OBJECT_ID.test(objectId) || amount === null || !currency
+    if (!SHIPPO_OBJECT_ID.test(objectId) || objectId === "." || objectId === ".." || amount === null || !currency
       || !isTextWithinCodePointRange(provider ?? "", 0, 100)
       || !isTextWithinCodePointRange(service ?? "", 0, 100)
       || !isTextWithinCodePointRange(label, 1, 200)
@@ -88,12 +89,12 @@ export function normalizeShippoShipmentRates(rates: unknown): NormalizedShippoRa
     if (previous !== undefined) {
       // Never choose between conflicting prices or services for the same ID.
       if (previous && (previous.amount !== amount || previous.currency !== currency
-        || previous.provider !== provider || previous.servicelevel_name !== service)) byId.set(objectId, null);
+        || previous.provider !== provider || previous.servicelevel_name !== service || previous.est_days !== estDays)) byId.set(objectId, null);
       continue;
     }
     byId.set(objectId, {
       objectId, provider, servicelevel_name: service, amount, currency,
-      est_days: safeShippingEstimatedDays(rate.estimated_days),
+      est_days: estDays,
     });
   }
   return [...byId.values()].filter(rate => rate !== null);

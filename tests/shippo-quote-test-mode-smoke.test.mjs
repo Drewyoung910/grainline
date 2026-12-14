@@ -100,6 +100,9 @@ describe("Shippo buyer quote test-mode smoke", () => {
     assert.throws(() => summarizeShippoCheckoutQuoteResponse({ ...valid, test: false }));
     assert.throws(() => summarizeShippoCheckoutQuoteResponse({ ...valid, rates: [] }));
     assert.throws(() => summarizeShippoCheckoutQuoteResponse({
+      ...valid, rates: [valid.rates[0], { ...valid.rates[0], amount: "270.00" }],
+    }));
+    assert.throws(() => summarizeShippoCheckoutQuoteResponse({
       ...valid,
       rates: [{ ...valid.rates[0], test: false }],
     }));

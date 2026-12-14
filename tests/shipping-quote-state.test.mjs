@@ -12,7 +12,6 @@ const {
   carrierMatchesPreference,
   filterShippoRatesForCheckout,
   isQuoteOnlyRateObjectId,
-  normalizeShippoRatesForCheckout,
   preferredAutomaticShippingRate,
   quoteOnlyRateObjectId,
   resolveSellerCheckoutShippingPolicy,
@@ -21,6 +20,8 @@ const {
   safeShippingEstimatedDays,
 } = await import("../src/lib/shippingQuoteState.ts");
 const { SHIPPING_ESTIMATED_DAYS_MAX } = await import("../src/lib/shippingRateBounds.ts");
+
+const normalizeShippoRatesForCheckout = rates => filterShippoRatesForCheckout({ rates, currency: "usd" }).rates;
 
 describe("shipping quote state helpers", () => {
   it("clamps configured fallback shipping to the minimum buyer-visible amount", () => {
@@ -156,11 +157,11 @@ describe("shipping quote state helpers", () => {
       },
       {
         object_id: "rate_1",
-        amount: "13.00",
-        currency: "USD",
-        provider: "UPS",
-        servicelevel: { name: "Duplicate" },
-        estimated_days: 3,
+        amount: "12.340",
+        currency: "usd",
+        carrier: "UPS",
+        service: "Ground",
+        estimated_days: 4,
       },
       { object_id: null, amount: "8.00", currency: "USD", provider: "USPS", service: "Ground" },
       { object_id: "rate_2", amount: "8.00", currency: "USD", provider: "", service: "Ground" },
@@ -176,6 +177,21 @@ describe("shipping quote state helpers", () => {
     }]);
   });
 
+  it("never chooses between contradictory terms for a reused carrier ID", () => {
+    const offer = { object_id: "same", amount: "61.00", provider: "UPS", service: "Ground", currency: "USD", estimated_days: 4 };
+    const other = { ...offer, object_id: "other", amount: "0" };
+    for (const change of [
+      { amount: "270.00" }, { amount: "0" }, { currency: "CAD" }, { provider: "FedEx" },
+      { service: "Air" }, { estimated_days: 3 }, { estimated_days: null },
+    ]) {
+      const conflict = { ...offer, ...change, object_id: " same " };
+      for (const rates of [[offer, conflict, offer], [conflict, offer], [offer, conflict]]) {
+        assert.deepEqual(normalizeShippoRatesForCheckout(rates), []);
+        assert.deepEqual(normalizeShippoRatesForCheckout([...rates, other]), normalizeShippoRatesForCheckout([other]));
+      }
+    }
+  });
+
   it("keeps the cheapest eligible service even when it arrives after twelve expensive quotes", () => {
     const rate = { currency: "USD", provider: "UPS", service: "Express", amount: "270.00" };
     const response = [
@@ -184,7 +200,7 @@ describe("shipping quote state helpers", () => {
       { ...rate, object_id: "ground", service: "Ground", amount: "122.00" },
     ];
     const filtered = filterShippoRatesForCheckout({ currency: "usd", preferredCarriers: ["UPS"], rates: response });
-    const shown = normalizeShippoRatesForCheckout(filtered.rates).slice(0, 12);
+    const shown = filtered.rates.slice(0, 12);
     assert.equal(shown.length, 12);
     assert.deepEqual(shown.slice(0, 3).map(r => r.objectId), ["quote-only:ground", "quote-only:0", "quote-only:1"]);
     assert.equal(preferredAutomaticShippingRate(shown).amountCents, 12200);
@@ -205,7 +221,7 @@ describe("shipping quote state helpers", () => {
         currency: "usd", preferredCarriers,
         rates: [null, { ...good, provider: {} }, { ...good, currency: ["USD"], object_id: "bad" }, good],
       });
-      assert.deepEqual(normalizeShippoRatesForCheckout(result.rates).map(r => r.objectId), ["quote-only:ok"]);
+      assert.deepEqual(result.rates.map(r => r.objectId), ["quote-only:ok"]);
       assert.equal(result.blockedByCarrierPreference, false);
     }
   });
@@ -252,18 +268,31 @@ describe("shipping quote state helpers", () => {
     assert.equal(preferredAutomaticShippingRate([]), null);
   });
 
+  it("keeps display cleanup from relaxing the maker's carrier preference", () => {
+    const rate = { provider: "UPS\tGround", object_id: "a", currency: "USD", service: "Express", amount: "10" };
+    const filter = rates => filterShippoRatesForCheckout({ currency: "usd", preferredCarriers: ["UPS"], rates });
+    assert.equal(filter([rate]).blockedByCarrierPreference, true);
+    const clean = { ...rate, provider: "UPS Ground" };
+    assert.equal(filter([clean]).rates.length, 1);
+    for (const pair of [[clean, rate], [rate, clean]]) {
+      assert.deepEqual(filter(pair).rates, []);
+      assert.equal(filter(pair).invalidResponse, true);
+    }
+  });
+
   it("reports when carrier preferences filtered out otherwise valid rates", () => {
     const result = filterShippoRatesForCheckout({
       currency: "usd",
       preferredCarriers: ["UPS"],
       rates: [
-        { currency: "USD", provider: "USPS", amount: "8.50" },
-        { currency: "CAD", provider: "UPS", amount: "10.00" },
+        { currency: "USD", provider: "USPS", amount: "8.50", object_id: "us", service: "Ground" },
+        { currency: "CAD", provider: "UPS", amount: "10.00", object_id: "ca", service: "Ground" },
       ],
     });
 
     assert.deepEqual(result, {
       rates: [],
+      invalidResponse: false,
       blockedByCarrierPreference: true,
     });
   });
@@ -290,11 +319,12 @@ describe("shipping quote state helpers", () => {
     const result = filterShippoRatesForCheckout({
       currency: "usd",
       preferredCarriers: ["UPS"],
-      rates: [{ currency: "CAD", provider: "UPS", amount: "10.00" }],
+      rates: [{ currency: "CAD", provider: "UPS", amount: "10.00", object_id: "ca", service: "Ground" }],
     });
 
     assert.deepEqual(result, {
       rates: [],
+      invalidResponse: false,
       blockedByCarrierPreference: false,
     });
   });
@@ -308,7 +338,7 @@ describe("shipping quote state helpers", () => {
 
     assert.match(route, /fallbackRate\(\{\s*amountCents: safeFallbackShippingCents\(fallbackShippingCents\)/s);
     assert.match(route, /const filtered = filterShippoRatesForCheckout\(\{/);
-    assert.match(route, /normalizeShippoRatesForCheckout\(filtered\.rates\)/);
+    assert.match(route, /filtered\.rates\.slice\(0, 12\)/);
     assert.match(route, /resolveSellerCheckoutShippingPolicy\(\{/);
     assert.match(route, /if \(!sellerShippingPolicy\.useCalculatedShipping\) \{/);
     assert.match(route, /sellerConfiguredRate\(\{/);
@@ -348,7 +378,6 @@ describe("shipping quote state helpers", () => {
     const provider = readFileSync("src/lib/shippingQuoteProvider.ts", "utf8");
     const selector = readFileSync("src/components/ShippingRateSelector.tsx", "utf8");
 
-    assert.match(route, /normalizeShippoRatesForCheckout/);
     assert.doesNotMatch(route, /toName|toLine1|toLine2/);
     assert.match(route, /buildShippoCheckoutQuoteShipment/);
     assert.match(provider, /street1: "Rate quote only"/);
@@ -359,7 +388,7 @@ describe("shipping quote state helpers", () => {
     assert.match(addressToBlock, /country: input\.to\.country/);
     assert.doesNotMatch(addressToBlock, /\bname:/);
     assert.doesNotMatch(addressToBlock, /\bstreet2:/);
-    assert.match(route, /normalizeShippoRatesForCheckout/);
+    assert.match(route, /filterShippoRatesForCheckout/);
     assert.doesNotMatch(route, /objectId: objectId \|\| null/);
 
     assert.doesNotMatch(selector, /toName|toLine1|toLine2/);

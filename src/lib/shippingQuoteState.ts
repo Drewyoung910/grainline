@@ -164,14 +164,14 @@ function safeProviderLabelPart(value: string | null | undefined) {
 
 // A missing rate ID or an empty label is just as unusable as a wrong
 // field type. Keep this separate from amount validation and label purchase.
-export function checkoutRateText(value: unknown) {
-  if (!hasShippoRateShape(value) || !value.currency || !/^[a-z]{3}$/i.test(value.currency)) return null;
+function checkoutRateText(value: ShippoQuoteRate) {
+  if (!value.currency || !/^[a-z]{3}$/i.test(value.currency)) return null;
   const objectId = quoteOnlyRateObjectId(value.object_id);
   const carrier = safeProviderLabelPart(value.provider || value.carrier);
   const service = safeProviderLabelPart(value.servicelevel?.name || value.service);
   if (!objectId || !carrier || !service) return null;
   if (titleImpliesLocalPickup(carrier) || titleImpliesLocalPickup(service)) return null;
-  return { objectId, carrier, service, amount: value.amount, estimatedDays: value.estimated_days };
+  return { objectId, carrier, service, currency: value.currency.toLowerCase(), amount: value.amount, estimatedDays: value.estimated_days };
 }
 
 export type NormalizedCheckoutShippoRate = {
@@ -182,35 +182,6 @@ export type NormalizedCheckoutShippoRate = {
   estDays: number | null;
   label: string;
 };
-
-/**
- * Converts provider rates into the exact bounded shape accepted by checkout.
- * Invalid or duplicate provider identities are dropped before they can be
- * displayed or signed, so a rate that appears selectable cannot fail later
- * merely because its provider payload was incomplete.
- */
-export function normalizeShippoRatesForCheckout(rates: readonly unknown[]) {
-  const seen = new Set<string>();
-  const normalized: NormalizedCheckoutShippoRate[] = [];
-
-  for (const value of rates) {
-    const text = checkoutRateText(value);
-    if (!text || seen.has(text.objectId)) continue;
-    const { objectId, carrier, service } = text;
-    const amountCents = safeProviderShippingCents(text.amount);
-    if (amountCents === null) continue;
-
-    const estDays = safeShippingEstimatedDays(text.estimatedDays);
-    const estimate = estDays === null ? "" : ` (${estDays}d)`;
-    const label = checkoutTextLimit(`${carrier} ${service}${estimate}`);
-    seen.add(objectId);
-    normalized.push({ objectId, amountCents, carrier, service, estDays, label });
-  }
-
-  // The route signs at most 12 options. Provider order is not a price
-  // guarantee. Rank eligible services before that cut, keeping ties stable.
-  return normalized.sort((a, b) => a.amountCents - b.amountCents);
-}
 
 export function preferredAutomaticShippingRate<
   T extends { objectId: string; amountCents: number },
@@ -235,34 +206,71 @@ export function carrierMatchesPreference(rate: ShippoQuoteRate, preferredCarrier
   return carrier === preferred || carrier.startsWith(`${preferred} `);
 }
 
-function usableCheckoutRate(rate: ShippoQuoteRate) {
-  const text = checkoutRateText(rate);
-  return text !== null && safeProviderShippingCents(text.amount) !== null;
-}
-
+// Check identity before filtering. An excluded carrier or currency can
+// otherwise hide a conflicting price behind the same provider rate ID.
 export function filterShippoRatesForCheckout(input: {
   rates: readonly unknown[];
   currency: string;
   preferredCarriers?: string[] | null;
 }) {
   const currency = input.currency.toLowerCase();
-  const preferredCarriers = (input.preferredCarriers ?? []).filter((carrier) => carrier.trim().length > 0);
-  const currencyRates = input.rates.filter((rate): rate is ShippoQuoteRate =>
-    hasShippoRateShape(rate) && rate.currency?.toLowerCase() === currency,
-  );
-  const filteredRates =
-    preferredCarriers.length === 0
-      ? currencyRates
-      : currencyRates.filter((rate) =>
-          preferredCarriers.some((carrier) => carrierMatchesPreference(rate, carrier)),
-        );
+  const preferred = (input.preferredCarriers ?? []).filter(carrier => carrier.trim().length > 0);
+  const byId = new Map<string, { currency: string; allowed: boolean; rate: NormalizedCheckoutShippoRate } | null>();
+  let invalidResponse = false;
+  let excluded = false;
+  let matched = false;
 
-  // An unusable response from a preferred carrier must not turn an
-  // otherwise filtered quote into a signed platform or seller fallback.
-  const excludedCarrier = filteredRates.length < currencyRates.length;
-  const blockedByCarrierPreference = excludedCarrier && (
-    filteredRates.length === 0 ||
-    (!filteredRates.some(usableCheckoutRate) && currencyRates.some(usableCheckoutRate))
-  );
-  return { rates: filteredRates, blockedByCarrierPreference };
+  for (const value of input.rates) {
+    if (!hasShippoRateShape(value)) {
+      invalidResponse = true;
+      continue;
+    }
+    // Preserve the preference refusal even if an excluded row lacks a price.
+    const allowed = !preferred.length || preferred.some(c => carrierMatchesPreference(value, c));
+    if (value.currency?.toLowerCase() === currency) {
+      if (allowed) matched = true;
+      else excluded = true;
+    }
+    const text = checkoutRateText(value);
+    if (!text) {
+      invalidResponse = true;
+      continue;
+    }
+    const amountCents = safeProviderShippingCents(text.amount);
+    if (amountCents === null) continue;
+    const { objectId, carrier, service } = text;
+    const estDays = safeShippingEstimatedDays(text.estimatedDays);
+    const previous = byId.get(objectId);
+    if (previous !== undefined) {
+      // A third copy cannot restore an already disputed rate.
+      if (previous && (previous.allowed !== allowed || previous.currency !== text.currency
+        || previous.rate.amountCents !== amountCents || previous.rate.carrier !== carrier
+        || previous.rate.service !== service || previous.rate.estDays !== estDays)) {
+        byId.set(objectId, null);
+        invalidResponse = true;
+      }
+      continue;
+    }
+    const estimate = estDays === null ? "" : ` (${estDays}d)`;
+    const label = checkoutTextLimit(`${carrier} ${service}${estimate}`);
+    byId.set(objectId, {
+      currency: text.currency, allowed,
+      rate: { objectId, amountCents, carrier, service, estDays, label },
+    });
+  }
+
+  const rates: NormalizedCheckoutShippoRate[] = [];
+  let usableExcluded = false;
+  for (const item of byId.values()) {
+    if (!item || item.currency !== currency) continue;
+    if (!item.allowed) {
+      usableExcluded = true;
+      continue;
+    }
+    rates.push(item.rate);
+  }
+  // Rank eligible services before the route's 12-option cap, keeping ties stable.
+  rates.sort((a, b) => a.amountCents - b.amountCents);
+  const blockedByCarrierPreference = !rates.length && (usableExcluded || (excluded && !matched));
+  return { rates, blockedByCarrierPreference, invalidResponse };
 }

@@ -12,8 +12,6 @@ import {
 } from "@/lib/shipping-token";
 import {
   filterShippoRatesForCheckout,
-  checkoutRateText,
-  normalizeShippoRatesForCheckout,
   PICKUP_RATE_OBJECT_ID,
   resolveSellerCheckoutShippingPolicy,
   safeFallbackShippingCents,
@@ -762,9 +760,9 @@ export async function POST(req: Request) {
       });
     }
 
-    const validRates = normalizeShippoRatesForCheckout(filtered.rates).slice(0, 12);
+    const validRates = filtered.rates.slice(0, 12);
 
-    if (validRates.length === 0 && rates.some(rate => !checkoutRateText(rate))) {
+    if (validRates.length === 0 && filtered.invalidResponse) {
       return unusableQuote();
     }
 

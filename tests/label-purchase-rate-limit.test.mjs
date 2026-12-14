@@ -4,6 +4,10 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as shippoRateEvidence from "../src/lib/shippoRateEvidence.ts";
+import * as shippingQuoteState from "../src/lib/shippingQuoteState.ts";
+import { normalizeShippoRateCurrency, classifyShippoTransactionStatus } from "../src/lib/shippo.ts";
+import { sanitizeShippoProviderErrorBody } from "../src/lib/shippoErrorSanitize.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
 const require = createRequire(import.meta.url);
@@ -13,7 +17,7 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, rates } = {}) {
+function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, rates, transaction, evidence } = {}) {
   const spent = [];
   const state = { quotes: 0, claims: 0, preflights: 0 };
   const purchaseLimiter = { name: "purchase" };
@@ -58,11 +62,32 @@ function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, 
       },
       claimSellerLabelPurchase: async () => {
         state.claims += 1;
+        if (transaction !== undefined) return {
+          outcome: "claimed", orderId: "order", claimId: "claim", claimGeneration: 1,
+          rateObjectId: "rate", amountCents: 900, currency: "usd",
+        };
         return { outcome: "conflict", reason: "rate_expired" };
       },
       isValidProviderLabelUrl: () => true,
     },
+    "@/lib/labelClawbackState": { labelClawbackErrorMessage: error => error.message },
+    "@/lib/shippoErrorSanitize": { sanitizeShippoProviderErrorBody },
+    "@/lib/orderLabelFinalization": {
+      finalizeSellerLabelProviderResult: async (result) => {
+        (state.recorded ??= []).push(result);
+        return { outcome: "recorded", orderId: "order", carrier: result.carrier };
+      },
+    },
     "@/lib/shippo": {
+      shippoCredentialTestMode: () => true,
+      classifyShippoTransactionStatus,
+      shippoRequest: async (path, options) => {
+        (state.calls ??= []).push(path);
+        if (path === "/rates/rate") return evidence;
+        assert.equal(path, "/transactions/");
+        assert.equal(JSON.parse(options.body).metadata, "claim");
+        return transaction;
+      },
       shippoRatesMultiPiece: async () => {
         state.quotes += 1;
         return {
@@ -70,13 +95,10 @@ function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, 
           rates: rates ?? [{ objectId: "rate", amount: 900, currency: "USD", provider: "USPS", servicelevel_name: "Ground" }],
         };
       },
-      normalizeShippoRateCurrency: (value) => value.toLowerCase(),
+      normalizeShippoRateCurrency,
     },
-    "@/lib/shippingQuoteState": {
-      isPickupRateObjectId: () => false,
-      isQuoteOnlyRateObjectId: () => false,
-      MAX_PROVIDER_SHIPPING_CENTS: 500_000,
-    },
+    "@/lib/shippoRateEvidence": shippoRateEvidence,
+    "@/lib/shippingQuoteState": shippingQuoteState,
   };
   const javascript = ts.transpileModule(readFileSync(path, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -164,4 +186,56 @@ test("a maker over the request limit makes no Shippo rate call", async () => {
   const response = await subject.post({});
   assert.equal(response.status, 429);
   assert.equal(subject.state.quotes, 0);
+});
+
+const fullRate = { object_id: "rate", amount: "9.00", currency: "USD", provider: "UPS", test: true };
+const success = {
+  object_id: "tx", test: true, metadata: "claim", status: "SUCCESS",
+  rate: fullRate, label_url: "https://labels.example/label.pdf",
+};
+
+test("purchase holds contradictory transactions for reconciliation without recording a label", async () => {
+  for (const transaction of [
+    { ...success, rate: { ...fullRate, object_id: "different" } },
+    { ...success, rate: null }, { ...success, rate: "/unrelated/rate" },
+    { ...success, rate: { object_id: "rate", amount: "61" } },
+    { ...success, rate: { ...fullRate, test: false } },
+    { ...success, rate: { ...fullRate, provider: "UPS\0" } },
+    { ...success, rate: { ...fullRate, provider: "🪵".repeat(101) } },
+    { ...success, status: "ERROR", rate: { ...fullRate, test: false } },
+    { ...success, metadata: "other-claim" }, null,
+  ]) {
+    const subject = fixture({ transaction, evidence: fullRate });
+    const response = await subject.post({ rateObjectId: "rate" });
+    assert.equal(response.status, 502, JSON.stringify(transaction));
+    assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["AMBIGUOUS"]);
+    assert.deepEqual(subject.state.calls, ["/transactions/"]);
+  }
+});
+
+test("purchase accepts a matching rate and verifies missing fields through the fixed ID", async () => {
+  const unicode = { ...fullRate, provider: "🪵".repeat(100) };
+  for (const rate of [fullRate, unicode, "rate", { object_id: "rate", amount: "9.00", currency: "USD" }]) {
+    const subject = fixture({ transaction: { ...success, rate }, evidence: fullRate });
+    const response = await subject.post({ rateObjectId: "rate" });
+    assert.equal(response.status, 200, JSON.stringify(rate));
+    assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["SUCCESS"]);
+    assert.equal(subject.state.recorded[0].amountCents, 900);
+    assert.equal(subject.state.calls.length, rate.provider ? 1 : 2);
+  }
+});
+
+test("purchase rejects contradictory fetched rates and scrubs provider errors before recording", async () => {
+  for (const evidence of [{ ...fullRate, test: false }, { ...fullRate, provider: "USPS" }]) {
+    const rate = { object_id: "rate", provider: "UPS" };
+    const subject = fixture({ transaction: { ...success, rate }, evidence });
+    assert.equal((await subject.post({ rateObjectId: "rate" })).status, 502);
+    assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["AMBIGUOUS"]);
+  }
+  const messages = [null, { text: "Contact buyer@example.test" }];
+  const subject = fixture({ transaction: { ...success, status: "ERROR", messages } });
+  const response = await subject.post({ rateObjectId: "rate" });
+  assert.equal(response.status, 502);
+  assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["REJECTED"]);
+  assert.doesNotMatch(JSON.stringify(subject.state.recorded) + await response.text(), /buyer@example/);
 });

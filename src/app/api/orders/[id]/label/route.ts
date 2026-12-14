@@ -33,6 +33,7 @@ import {
 } from "@/lib/requestBody";
 import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { logServerError } from "@/lib/serverErrorLogger";
+import { consistentShippoRate, matchesShippoRateId, type ShippoRateEvidence } from "@/lib/shippoRateEvidence";
 import { sanitizeShippoProviderErrorBody } from "@/lib/shippoErrorSanitize";
 import {
   classifyShippoTransactionStatus,
@@ -56,14 +57,8 @@ const LabelSchema = z.object({
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-type ShippoRateEvidence = {
-  object_id?: string | null;
-  amount?: number | string | null;
-  currency?: string | null;
-  provider?: string | null;
-};
-
 type ShippoTransaction = {
+  metadata?: string | null;
   test?: boolean | null;
   status?: string | null;
   messages?: { text?: string | null }[];
@@ -126,25 +121,22 @@ function conflictResponse(reason: OrderLabelConflictReason) {
   }
 }
 
-async function currentShippoRate(rateObjectId: string, transactionRate: ShippoTransaction["rate"]) {
-  if (transactionRate && typeof transactionRate === "object"
-    && transactionRate.object_id === rateObjectId
-    && transactionRate.amount != null && transactionRate.currency) {
-    return transactionRate;
-  }
-  if (typeof transactionRate === "string") {
-    const normalized = transactionRate.replace(/\/+$/, "");
-    if (normalized !== rateObjectId && !normalized.endsWith(`/${rateObjectId}`)) {
-      throw new TypeError("Shippo transaction changed the fixed rate identity");
-    }
+async function currentShippoRate(
+  expected: { rateObjectId: string; amountCents: number; currency: string },
+  transactionRate: ShippoTransaction["rate"],
+  requireCarrier: boolean,
+) {
+  const testMode = shippoCredentialTestMode();
+  if (!matchesShippoRateId(transactionRate, expected.rateObjectId)) return null;
+  const embedded = typeof transactionRate === "object" ? transactionRate : null;
+  if (embedded) {
+    if (!consistentShippoRate(embedded, expected, testMode)) return null;
+    if (embedded.amount != null && embedded.currency && (!requireCarrier || embedded.provider)) return embedded;
   }
   const evidence = await shippoRequest<ShippoRateEvidence>(
-    `/rates/${encodeURIComponent(rateObjectId)}`,
+    `/rates/${encodeURIComponent(expected.rateObjectId)}`,
   );
-  if (evidence.object_id !== rateObjectId) {
-    throw new TypeError("Shippo rate evidence changed the fixed rate identity");
-  }
-  return evidence;
+  return consistentShippoRate(evidence, expected, testMode, embedded?.provider) ? evidence : null;
 }
 
 async function loadActorByClerkId(clerkId: string) {
@@ -283,9 +275,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return privateJson({ error: "Shippo label status is unclear. Support must reconcile it before retrying." }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
 
-    if (transaction.test !== shippoCredentialTestMode()) {
+    // A contradictory rejection cannot safely release the claim for a retry.
+    if (!transaction || transaction.test !== shippoCredentialTestMode()
+      || (transaction.metadata != null && transaction.metadata !== claim.claimId)
+      || (typeof transaction.rate === "string" && !matchesShippoRateId(transaction.rate, claim.rateObjectId))
+      || (transaction.rate != null && typeof transaction.rate !== "string"
+        && !consistentShippoRate(transaction.rate, claim, transaction.test))) {
       const modeError = new TypeError(
-        "Shippo label result mode did not match the configured credential",
+        "Shippo label result did not match the configured mode or claim",
       );
       await finalizeSellerLabelProviderResult({
         actorUserId: actor.id, orderId, claimId: claim.claimId,
@@ -301,12 +298,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
     const providerOutcome = classifyShippoTransactionStatus(transaction.status);
     if (providerOutcome !== "SUCCESS") {
-      const providerMessage = (transaction.messages ?? [])
-        .map((message) => message.text).filter(Boolean).join("; ");
+      const providerMessage = Array.isArray(transaction.messages)
+        ? transaction.messages.flatMap(message => typeof message?.text === "string" ? [message.text] : []).join("; ")
+        : "";
       await finalizeSellerLabelProviderResult({
         actorUserId: actor.id, orderId, claimId: claim.claimId,
         claimGeneration: claim.claimGeneration, outcome: providerOutcome,
-        errorSummary: providerMessage.slice(0, 500),
+        errorSummary: providerOutcome === "AMBIGUOUS"
+          ? "Shippo transaction status unclear" : "Shippo rejected label purchase",
       });
       if (providerOutcome === "AMBIGUOUS") {
         const statusError = new TypeError(
@@ -315,7 +314,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         Sentry.captureException(statusError, {
           level: "warning",
           tags: { source: "shippo_label_nonterminal_status" },
-          extra: { orderId, claimId: claim.claimId, status: transaction.status ?? null },
+          extra: { orderId, claimId: claim.claimId },
         });
         return privateJson(
           { error: "Shippo label status is unclear. Support must reconcile it before retrying." },
@@ -323,13 +322,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         );
       }
       const detail = sanitizeShippoProviderErrorBody(
-        providerMessage || transaction.status || "provider rejected the transaction",
+        providerMessage || "provider rejected the transaction",
       );
       return privateJson({ error: `Shippo label purchase failed: ${detail}` }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
 
     try {
-      const rate = await currentShippoRate(claim.rateObjectId, transaction.rate);
+      const rate = await currentShippoRate(claim, transaction.rate, true);
+      if (!rate) throw new TypeError("Shippo transaction did not verify the fixed rate");
       const amountCents = safeProviderShippingCents(rate.amount);
       const normalizedCurrency = rate.currency == null
         ? null
@@ -412,18 +412,20 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     const transaction = await shippoRequest<ShippoTransaction>(
       `/transactions/${encodeURIComponent(proof.transactionId)}`,
     );
-    const rate = await currentShippoRate(proof.rateObjectId, transaction.rate);
+    const unavailable = () => privateJson(
+      { error: "The label could not be verified with Shippo." }, { status: HTTP_STATUS.BAD_GATEWAY },
+    );
+    if (transaction?.status !== "SUCCESS"
+      || transaction.test !== shippoCredentialTestMode()
+      || transaction.object_id !== proof.transactionId
+      || !isValidProviderLabelUrl(transaction.label_url)) return unavailable();
+    const rate = await currentShippoRate(proof, transaction.rate, false);
+    if (!rate) return unavailable();
     const normalizedCurrency = rate.currency == null
       ? null
       : normalizeShippoRateCurrency(rate.currency);
-    if (transaction.status !== "SUCCESS"
-      || transaction.test !== shippoCredentialTestMode()
-      || transaction.object_id !== proof.transactionId
-      || !isValidProviderLabelUrl(transaction.label_url)
-      || safeProviderShippingCents(rate.amount) !== proof.amountCents
-      || normalizedCurrency !== proof.currency) {
-      return privateJson({ error: "The label could not be verified with Shippo." }, { status: HTTP_STATUS.BAD_GATEWAY });
-    }
+    if (safeProviderShippingCents(rate.amount) !== proof.amountCents
+      || normalizedCurrency !== proof.currency) return unavailable();
     return new Response(null, {
       status: 302,
       headers: {

@@ -51,6 +51,7 @@ describe("Shippo label money guardrails", () => {
     const long = "a".repeat(100);
     const nearLimit = { ...good, object_id: "near", provider: "🪵".repeat(100), servicelevel: { name: long.slice(1) } };
     const rows = normalizeShippoShipmentRates([
+      { ...good, object_id: "." }, { ...good, object_id: ".." },
       { ...good, object_id: "bad id" }, { ...good, object_id: "x".repeat(256) },
       { ...good, object_id: "null", currency: null }, { ...good, object_id: "spaces", currency: " " },
       { ...good, object_id: "dup" }, { ...good, object_id: "dup", provider: "FedEx", amount: "1.00" },
@@ -61,6 +62,20 @@ describe("Shippo label money guardrails", () => {
     ]);
     assert.deepEqual(rows.map(r => r.objectId), ["near", "good"]);
     assert.deepEqual(normalizeShippoShipmentRates({}), []);
+  });
+
+  it("keeps carrier and service aliases on labels and refuses contradictory ETA or service for one ID", () => {
+    const alias = { object_id: "rate", carrier: "UPS", service: "Ground", amount: "8.50", currency: "usd", estimated_days: 3 };
+    const canonical = { ...alias, provider: "UPS", servicelevel: { name: "Ground" } };
+    const [rate] = normalizeShippoShipmentRates([alias]);
+    assert.equal(rate.provider, "UPS");
+    assert.equal(rate.servicelevel_name, "Ground");
+    assert.deepEqual(normalizeShippoShipmentRates([alias, canonical]), [rate]);
+    for (const change of [{ service: "Air" }, { estimated_days: 2 }, { carrier: "USPS" }]) {
+      const different = { ...alias, ...change };
+      assert.deepEqual(normalizeShippoShipmentRates([alias, different, alias]), []);
+      assert.deepEqual(normalizeShippoShipmentRates([different, alias]), []);
+    }
   });
 
   it("does not offer seller rates without a usable shipment ID", async () => {

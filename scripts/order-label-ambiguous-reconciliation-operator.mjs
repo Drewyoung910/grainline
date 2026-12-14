@@ -29,6 +29,8 @@ import {
 } from "./postgres-url-safety.mjs";
 
 const { Client } = pg;
+const { consistentShippoRate, matchesShippoRateId } = await createJiti(import.meta.url)
+  .import("../src/lib/shippoRateEvidence.ts");
 
 export const ORDER_LABEL_AMBIGUOUS_RECONCILIATION_CONFIRMATION =
   "reconcile-one-reviewed-ambiguous-order-label-claim";
@@ -237,18 +239,9 @@ function exactMoney(value, label) {
   return Number(numeric);
 }
 
-function rateIdFromTransaction(transaction) {
-  const rate = transaction?.rate;
-  if (typeof rate === "string") {
-    const normalized = rate.replace(/\/+$/, "");
-    return normalized.slice(normalized.lastIndexOf("/") + 1);
-  }
-  return rate?.object_id ?? null;
-}
-
 function carrierFromRate(rate) {
   const value = rate?.provider;
-  if (typeof value !== "string" || value.trim().length < 1 || value.length > 100) {
+  if (typeof value !== "string" || !value.trim()) {
     throw new TypeError("Shippo transaction carrier is invalid");
   }
   return value.trim();
@@ -272,8 +265,12 @@ export function validateOrderLabelProviderTransaction(
   if (transaction.test !== shippoTestMode) {
     throw new Error("Shippo transaction mode does not match the reviewed credential");
   }
-  if (rateIdFromTransaction(transaction) !== claim.rateObjectId) {
+  if (!matchesShippoRateId(transaction.rate, claim.rateObjectId)) {
     throw new Error("Shippo transaction rate does not match the exact claim");
+  }
+  const embedded = typeof transaction.rate === "object" ? transaction.rate : null;
+  if (embedded && !consistentShippoRate(embedded, claim, shippoTestMode)) {
+    throw new Error("Shippo transaction rate conflicts with the exact claim");
   }
   if (transaction.status === "ERROR") {
     return Object.freeze({
@@ -285,8 +282,8 @@ export function validateOrderLabelProviderTransaction(
     throw new Error("Shippo transaction is not in a terminal SUCCESS or ERROR state");
   }
   const rate = object(rateValue, "Shippo rate");
-  if (rate.object_id !== claim.rateObjectId) {
-    throw new Error("Shippo rate evidence does not match the exact claim");
+  if (!consistentShippoRate(rate, claim, shippoTestMode, embedded?.provider)) {
+    throw new Error("Shippo success evidence conflicts with the exact rate claim");
   }
   const amountCents = exactMoney(rate.amount, "Shippo rate amount");
   const currency = typeof rate.currency === "string" ? rate.currency.toLowerCase() : null;
@@ -383,7 +380,7 @@ function transactionScanFact(transaction, expectedRateObjectId, expectedTestMode
     throw new Error("Shippo scanned transaction metadata is invalid");
   }
   if (
-    rateIdFromTransaction(transaction) !== expectedRateObjectId
+    !matchesShippoRateId(transaction.rate, expectedRateObjectId)
     || transaction?.test !== expectedTestMode
     || typeof transaction?.status !== "string"
     || transaction.status.length < 1

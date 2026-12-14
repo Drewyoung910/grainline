@@ -155,6 +155,21 @@ describe("Order label ambiguous reconciliation operator", () => {
     );
   });
 
+  it("refuses to reconcile partial evidence against a conflicting rate", () => {
+    for (const rate of [
+      "/unrelated/" + RATE_ID, "https://unrelated.example/rates/" + RATE_ID,
+      { object_id: RATE_ID, amount: "61" }, { object_id: RATE_ID, currency: "CAD" },
+      { object_id: RATE_ID, test: true }, { object_id: RATE_ID, provider: "USPS" },
+    ]) {
+      assert.throws(() => validateOrderLabelProviderTransaction(
+        transaction({ rate }), transaction().rate, claim(), false,
+      ), /rate/);
+    }
+    assert.throws(() => validateOrderLabelProviderTransaction(
+      transaction({ rate: RATE_ID }), { ...transaction().rate, test: true }, claim(), false,
+    ), /rate/);
+  });
+
   it("validates source-derived provider identity, mode, money and artifacts", () => {
     const accepted = validateOrderLabelProviderTransaction(
       transaction(),
@@ -162,6 +177,13 @@ describe("Order label ambiguous reconciliation operator", () => {
       claim(),
       false,
     );
+    const unicode = { ...transaction().rate, provider: "🪵".repeat(100) };
+    assert.equal(validateOrderLabelProviderTransaction(
+      transaction({ rate: unicode }), unicode, claim(), false,
+    ).carrier, unicode.provider);
+    assert.throws(() => validateOrderLabelProviderTransaction(
+      transaction({ status: "ERROR", rate: { ...unicode, test: true } }), null, claim(), false,
+    ), /rate/);
     assert.equal(accepted.amountCents, 475);
     assert.equal(accepted.kind, "provider_success");
     assert.equal(

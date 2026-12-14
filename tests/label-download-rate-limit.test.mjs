@@ -4,12 +4,17 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as shippoRateEvidence from "../src/lib/shippoRateEvidence.ts";
+import * as shippingQuoteState from "../src/lib/shippingQuoteState.ts";
+import { normalizeShippoRateCurrency } from "../src/lib/shippo.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
 const require = createRequire(import.meta.url);
 const path = "src/app/api/orders/[id]/label/route.ts";
 
-function fixture({ limited }) {
+const fullRate = { object_id: "rate", amount: "5.00", currency: "USD" };
+
+function fixture({ limited, rate = fullRate, evidence = fullRate }) {
   const state = { shippoCalls: 0, proofs: 0 };
   const downloadLimiter = { name: "download" };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
@@ -41,17 +46,20 @@ function fixture({ limited }) {
       isValidProviderLabelUrl: () => true,
     },
     "@/lib/shippo": {
-      shippoRequest: async () => {
+      shippoRequest: async (path) => {
         state.shippoCalls += 1;
+        if (path === "/rates/rate") return evidence;
+        assert.equal(path, "/transactions/tx");
         return {
           status: "SUCCESS", test: true, object_id: "tx", label_url: "https://labels.example/label.pdf",
-          rate: { object_id: "rate", amount: "5.00", currency: "USD" },
+          rate,
         };
       },
-      normalizeShippoRateCurrency: (value) => value.toLowerCase(),
+      normalizeShippoRateCurrency,
       shippoCredentialTestMode: () => true,
     },
-    "@/lib/shippingQuoteState": { safeProviderShippingCents: () => 500 },
+    "@/lib/shippoRateEvidence": shippoRateEvidence,
+    "@/lib/shippingQuoteState": shippingQuoteState,
   };
   const javascript = ts.transpileModule(readFileSync(path, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -83,4 +91,30 @@ test("an ordinary download still redirects to the label", async () => {
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("location"), "https://labels.example/label.pdf");
   assert.equal(subject.state.shippoCalls, 1);
+});
+
+test("download refuses unlinked or contradictory evidence even if the expected rate still exists", async () => {
+  for (const rate of [
+    { ...fullRate, object_id: "different" }, null, {}, "/transactions/rate",
+    "https://unrelated.example/rates/rate/", { ...fullRate, test: false },
+    { object_id: "rate", amount: "270.00" }, { object_id: "rate", currency: "CAD" },
+  ]) {
+    const subject = fixture({ rate });
+    const response = await subject.download();
+    assert.equal(response.status, 502, JSON.stringify(rate));
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(subject.state.shippoCalls, 1);
+  }
+});
+
+test("download accepts a matching reference only with verified rate details", async () => {
+  for (const rate of ["rate", "/rates/rate/", "https://api.goshippo.com/rates/rate/", { object_id: "rate" }]) {
+    const subject = fixture({ rate });
+    assert.equal((await subject.download()).status, 302);
+    assert.equal(subject.state.shippoCalls, 2);
+  }
+  for (const patch of [{ test: false }, { currency: "CAD" }, { amount: "61" }, { object_id: "other" }]) {
+    const subject = fixture({ rate: "rate", evidence: { ...fullRate, ...patch } });
+    assert.equal((await subject.download()).status, 502, JSON.stringify(patch));
+  }
 });

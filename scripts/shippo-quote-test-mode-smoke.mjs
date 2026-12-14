@@ -13,10 +13,7 @@ import {
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildShippoCheckoutQuoteShipment } from "../src/lib/shippingQuoteProvider.ts";
-import {
-  filterShippoRatesForCheckout,
-  normalizeShippoRatesForCheckout,
-} from "../src/lib/shippingQuoteState.ts";
+import { filterShippoRatesForCheckout } from "../src/lib/shippingQuoteState.ts";
 import { shippoCredentialTestMode, shippoRequest } from "../src/lib/shippo.ts";
 
 export const SHIPPO_QUOTE_SMOKE_CONFIRMATION = "reviewed-test-mode-quote-only";
@@ -141,12 +138,11 @@ export function summarizeShippoCheckoutQuoteResponse(shipment) {
     throw new Error("Shippo quote response contained a rate not explicitly marked test-mode");
   }
 
-  const filtered = filterShippoRatesForCheckout({
+  const { rates } = filterShippoRatesForCheckout({
     currency: "usd",
     preferredCarriers: [],
     rates: shipment.rates,
   });
-  const rates = normalizeShippoRatesForCheckout(filtered.rates);
   if (rates.length === 0) {
     throw new Error("Shippo quote response contained no checkout-usable USD rates");
   }
