@@ -13,7 +13,7 @@ import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } fro
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { ChevronRight } from "@/components/icons";
-import { clientSecretMatchesSession } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutRollbackOutcomes, clientSecretMatchesSession, type RollbackOutcome } from "@/lib/checkoutStockReservationRepairState";
 import { localAccountSignal } from "@/lib/localAccountState";
 import { emitToast } from "@/components/Toast";
 
@@ -56,8 +56,6 @@ function sessionIdFromClientSecret(secret: string) {
   return secret.includes("_secret_") ? secret.split("_secret_")[0] : "";
 }
 
-type RollbackOutcome = "restored" | "paid" | "processing" | "unknown";
-
 // The order writer can clear the ready lock before the next resume lookup.
 // Keep the exact Session's result, even when the request itself returned 200.
 async function rollbackCheckoutSessions(sessionIds: [string]): Promise<RollbackOutcome> {
@@ -69,14 +67,7 @@ async function rollbackCheckoutSessions(sessionIds: [string]): Promise<RollbackO
       body: JSON.stringify({ sessionIds }),
     });
     if (!response.ok) return "unknown";
-    const data = await response.json();
-    if (!Array.isArray(data?.results) || data.results.length !== 1) return "unknown";
-    const [entry] = data.results;
-    if (entry?.sessionId !== sessionIds[0]) return "unknown";
-    if (data.ok === true && entry.status === "restored" && entry.reason == null) return "restored";
-    if (data.ok !== false || entry.status !== "failed") return "unknown";
-    if (entry.reason === "already_paid") return "paid";
-    if (entry.reason === "already_completed") return "processing";
+    return checkoutRollbackOutcomes(sessionIds, await response.json()).get(sessionIds[0]) ?? "unknown";
   } catch {
     // A lost cancellation response does not prove that the payment stopped.
   }

@@ -9,8 +9,8 @@ import * as rateBounds from "../src/lib/shippingRateBounds.ts";
 import { preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
 import { addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount } from "../src/lib/anonymousCartMerge.ts";
 import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
-import { clientSecretMatchesSession } from "../src/lib/checkoutStockReservationRepairState.ts";
-import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
+import { checkoutRollbackOutcomes, clientSecretMatchesSession } from "../src/lib/checkoutStockReservationRepairState.ts";
+import { remainingCheckoutHold, heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_CHECKOUT_UI_BASELINE_ROOT || process.cwd(), file);
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -83,7 +83,7 @@ function creationFixture(kind, response, ports = {}) {
     }, setClientSecret: record("secret"),
     setSessionId: record("session"), setStep: record("step"),
     fetch: async (...args) => { calls.push(["fetch", ...args]); return response(); },
-    rollbackCheckoutSessions: async (ids) => { calls.push(["rollback", ids]); return { ok: true }; },
+    rollbackCheckoutSessions: async (ids) => { calls.push(["rollback", ids]); return { ok: true, completedSessionIds: [], processingSessionIds: [] }; },
     rollbackEstablishedSession: async (id) => { calls.push(["rollback", [id]]); return "restored"; },
     sessionIdFromClientSecret: (secret) => secret.split("_secret_")[0],
     accountSignal: new AbortController().signal, routeActiveRef: { current: true },
@@ -96,7 +96,7 @@ function creationFixture(kind, response, ports = {}) {
     setClientSecrets: record("secrets"), setCurrentPaymentIndex: record("index"),
     load: async () => { calls.push(["load"]); }, clearCartSessionStorage: record("clearStorage"), setSelectedRates: record("rates"),
     applyFailedRollbackRecovery: () => { throw new Error("Unexpected rollback recovery"); },
-    clientSecretMatchesSession, setResumeIssue: record("resumeIssue"),
+    remainingCheckoutHold, clientSecretMatchesSession, setResumeIssue: record("resumeIssue"),
     setResumingSession: record("checking"), setResumeAttempt: record("recheck"),
     findHeldCheckout: async () => {}, routeSignal: () => new AbortController().signal,
     ...ports,
@@ -409,7 +409,7 @@ test("a missing second response and incomplete first rollback require a full sta
   const f = creationFixture("cart", () => ++calls === 1 ? readySession() : Promise.reject(new Error("lost")), {
     groups: ["first", "second"].map(sellerId => ({ sellerId, items: [{ listing: {} }] })),
     selectedRates: { first: { token: "one" }, second: { token: "two" } },
-    rollbackCheckoutSessions: async () => ({ ok: false, retrySessionIds: ["cs_fixture"] }),
+    rollbackCheckoutSessions: async () => ({ ok: false, retrySessionIds: ["cs_fixture"], completedSessionIds: [], processingSessionIds: [] }),
   });
   await f.proceed();
   assert.deepEqual(f.calls.filter(([key]) => key === "resumeIssue"), [["resumeIssue", "retry"]]);
@@ -512,7 +512,7 @@ for (const code of ["PRICE_CHANGED", "CART_CHANGED", "SHIPPING_CHANGED"]) {
         selectedRates: { one: { objectId: "a" }, two: { objectId: "b" } },
         setQuoteRevisions: update => f.calls.push(["refresh", update({ one: 2 })]),
         rollbackCheckoutSessions: async ids => { f.calls.push(["rollback", ids]); return rollback.promise; },
-        applyFailedRollbackRecovery: (_, secrets) => { f.calls.push(["recover", secrets[0].sessionId]); return "payment"; },
+        applyFailedRollbackRecovery: (_, secrets) => { f.calls.push(["recover", secrets[0].sessionId]); return "retry"; },
       });
       const pending = f.proceed();
       await flush();
@@ -563,7 +563,7 @@ for (const ok of [true, false]) {
       groups: ["first", "second"].map((sellerId) => ({ sellerId, sellerName: sellerId, items: [{ listing: {} }] })),
       selectedRates: { first: { token: "first" }, second: { token: "second" } },
       rollbackCheckoutSessions: async (ids) => { f.calls.push(["rollback", ids]); return pending.promise; },
-      applyFailedRollbackRecovery: () => { f.calls.push(["recovery"]); return "payment"; },
+      applyFailedRollbackRecovery: () => { f.calls.push(["recovery"]); return "retry"; },
     });
     const first = f.proceed();
     await flush();
@@ -1165,6 +1165,7 @@ test("account clear stops later batches of an in-flight cancellation", async () 
   const account = new AbortController();
   const batches = [];
   const rollback = bindSourceFunction(cartFile, "rollbackCheckoutSessions", {
+    checkoutRollbackOutcomes,
     fetch: async (_url, options) => {
       batches.push(JSON.parse(options.body).sessionIds);
       account.abort();
@@ -1328,3 +1329,24 @@ test("guest removal across tabs cannot offer Undo for a missing item and ordinar
   assert.deepEqual(ports.readAnonymousCartItems(), [first, second]);
   assert.deepEqual(shown.map(row => row.listing.maxQuantity), [1, 1]);
 });
+
+for (const paid of [false, true]) {
+  test("losing the next shop's reply preserves a " + (paid ? "paid" : "processing") + " first shop", async () => {
+    let attempts = 0;
+    const f = creationFixture("cart", () => ++attempts === 1 ? readySession() : Promise.reject(new Error("lost")), {
+      groups: ["one", "two"].map(sellerId => ({ sellerId, items: [{ listing: {} }] })),
+      selectedRates: { one: { token: "a" }, two: { token: "b" } },
+      rollbackCheckoutSessions: async () => ({
+        ok: false, completedSessionIds: paid ? ["cs_fixture"] : [],
+        processingSessionIds: paid ? [] : ["cs_fixture"], retrySessionIds: [],
+      }),
+      setCompletedSessionIds: ids => f.calls.push(["paid", [...ids]]),
+      setHeldCheckout: held => f.calls.push(["processing", held.processingSessionIds, held.sellerIds]),
+    });
+    await f.proceed();
+    assert.deepEqual(f.calls.filter(([key]) => key === "resumeIssue"), [["resumeIssue", "retry"]]);
+    assert.deepEqual(f.calls.filter(([key]) => key === "processing" || key === "paid"),
+      paid ? [["paid", ["cs_fixture"]]] : [["processing", ["cs_fixture"], ["one"]]]);
+    assert.equal(f.calls.some(([key]) => key === "navigate" || key === "secrets"), false);
+  });
+}

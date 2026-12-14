@@ -62,3 +62,20 @@ export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
 export function cartQuantityLimit(quantity: number, available: number | undefined, held: boolean) {
   return Math.min(99, Math.max(1, available ?? 99, held ? quantity : 0));
 }
+
+// Preserve the shop/session pairing while retiring released and paid shops.
+// Only a fresh lookup may make a session payable again.
+export function remainingCheckoutHold(
+  held: HeldCheckout,
+  rollback: { processingSessionIds: readonly string[]; retrySessionIds: readonly string[] },
+): HeldCheckout {
+  const { processingSessionIds, retrySessionIds } = rollback;
+  const remaining = new Set([...processingSessionIds, ...retrySessionIds]);
+  return {
+    sellerIds: held.sellerIds.filter((_, index) => remaining.has(held.sessionIds[index])),
+    sessionIds: held.sessionIds.filter(id => remaining.has(id)),
+    cleanupOnly: true,
+    ...(held.multipleCheckouts ? { multipleCheckouts: true } : {}),
+    ...(processingSessionIds.length ? { processingSessionIds } : {}),
+  };
+}

@@ -1302,7 +1302,7 @@ test("cart banner cancels separate holds only on an explicit click and sends bot
     read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
     rollback: body => {
       sent.push(body.sessionIds);
-      return response({ results: body.sessionIds.map(sessionId => ({ sessionId, status: "restored" })) });
+      return response({ ok: true, results: body.sessionIds.map(sessionId => ({ sessionId, status: "restored" })) });
     },
   });
   f.view();
@@ -1321,7 +1321,7 @@ for (const reason of ["already_paid", "already_completed", "expire_failed"]) {
     const f = cartScreen(t, [line], null, {
       query: "", banner: separateHolds,
       read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
-      rollback: () => response({ results: [
+      rollback: () => response({ ok: false, results: [
         { sessionId: "cs_one", status: "failed", reason: "already_paid" },
         { sessionId: "cs_two", status: "failed", reason },
       ] }),
@@ -1455,8 +1455,8 @@ for (const outcome of ["already_paid", "already_completed", "restored", "lost"])
     panel.onComplete();
     assert.equal(f.view().some(n => n.type === "panel" && n.props.clientSecret === second.secret), false);
     assert.deepEqual(requests, [{ sessionIds: ["cs_open", "cs_second"] }]);
-    result.resolve(outcome === "lost" ? response({}, 503) : response({ results: [
-      { sessionId: "cs_open", status: outcome === "restored" ? "restored" : "failed", reason: outcome },
+    result.resolve(outcome === "lost" ? response({}, 503) : response({ ok: outcome === "restored", results: [
+      { sessionId: "cs_open", ...(outcome === "restored" ? { status: "restored" } : { status: "failed", reason: outcome }) },
       { sessionId: "cs_second", status: "restored" },
     ] }));
     await Promise.all([pending, again]);
@@ -1751,4 +1751,78 @@ test("separate paid checkouts offer order history instead of guessing a receipt"
   assert.ok(view.some(n => n.props.href === "/account/orders"));
   assert.equal(view.some(n => n.type === "panel" || n.props.children === "Check payment status"), false);
   assert.deepEqual(f.navigation, []);
+});
+
+for (const [scenario, reply] of Object.entries({
+  "unrecognized owner": { ok: false, results: [{ sessionId: "cs_open", status: "failed", reason: "not_found" }] },
+  "contradictory restoration": { ok: true, results: [{ sessionId: "cs_open", status: "restored", reason: "already_paid" }] },
+  "negative batch result": { ok: false, results: [{ sessionId: "cs_open", status: "restored" }] },
+  "unrequested session": { ok: true, results: ["cs_open", "cs_other"].map(sessionId => ({ sessionId, status: "restored" })) },
+  "contradictory payment": { ok: true, results: [{ sessionId: "cs_open", status: "failed", reason: "already_paid" }] },
+})) {
+  test("cart cancellation needs confirmed release before editing — " + scenario, async t => {
+    let result = reply;
+    const f = cartScreen(t, [line], null, {
+      query: "", banner: openCart,
+      read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+      rollback: () => response(result),
+    });
+    f.view();
+    await flush();
+    const cancel = () => f.view().find(n => n.props.children === "Cancel checkout").props.onClick();
+    cancel();
+    await flush();
+    const view = f.view();
+    assert.ok(view.some(n => n.props.children === "Cancel checkout"));
+    assert.equal(view.some(n => n.type === "panel" || n.props.children === "Continue to payment" || continueButton(n)), false);
+    assert.deepEqual(f.navigation, ["/cart"]);
+    result = { ok: true, results: [{ sessionId: "cs_open", status: "restored" }] };
+    cancel();
+    await flush();
+    assert.ok(f.view().some(continueButton));
+  });
+}
+
+test("a repeated cancel sends only unresolved shops and preserves a paid shop", async t => {
+  const sent = [];
+  const f = cartScreen(t, [line], null, {
+    query: "", banner: { clientSecrets: ["paid", "done", "unknown"].map(id => ({ sellerId: id, sessionId: "cs_" + id })) },
+    read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+    rollback: ({ sessionIds }) => {
+      sent.push(sessionIds);
+      return sent.length === 1 ? response({ ok: false, results: [
+        { sessionId: "cs_done", status: "restored" },
+        { sessionId: "cs_unknown", status: "failed", reason: "expire_failed" },
+        { sessionId: "cs_paid", status: "failed", reason: "already_paid" },
+      ] }) : response({ ok: true, results: sessionIds.map(sessionId => ({ sessionId, status: "restored" })) });
+    },
+  });
+  f.view();
+  await flush();
+  const cancel = () => f.view().find(n => n.props.children === "Cancel checkout").props.onClick();
+  cancel();
+  await flush();
+  cancel();
+  await flush();
+  assert.deepEqual(sent, [["cs_paid", "cs_done", "cs_unknown"], ["cs_unknown"]]);
+  assert.match(f.navigation.at(-1), /^\/checkout\/success\?session_id=cs_paid/);
+});
+
+test("a second cancellation click before the screen updates cannot submit the same hold twice", async t => {
+  const pending = deferred();
+  const requests = [];
+  const f = cartScreen(t, [line], null, {
+    query: "", banner: openCart,
+    read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+    rollback: body => { requests.push(body); return pending.promise; },
+  });
+  f.view();
+  await flush();
+  const click = f.view().find(n => n.props.children === "Cancel checkout").props.onClick;
+  click();
+  click();
+  pending.resolve(response({ ok: false, results: [{ sessionId: "cs_open", status: "failed", reason: "already_paid" }] }));
+  await flush();
+  assert.deepEqual(requests, [{ sessionIds: ["cs_open"] }]);
+  assert.deepEqual(f.navigation, ["/cart", "/checkout/success?session_id=cs_open"]);
 });

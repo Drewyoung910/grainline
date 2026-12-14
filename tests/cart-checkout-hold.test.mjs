@@ -6,12 +6,15 @@ import ts from "typescript";
 import { mapWithConcurrency } from "../src/lib/concurrency.ts";
 import * as repairPolicy from "../src/lib/checkoutStockReservationRepairState.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
-import { cartQuantityLimit, heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
+import { cartQuantityLimit, heldCheckoutFromResume, remainingCheckoutHold } from "../src/lib/cartCheckoutHold.ts";
 
 // The cart page's checkout functions also read the route-lifetime and
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
   scope.clientSecretMatchesSession ??= repairPolicy.clientSecretMatchesSession;
+  scope.checkoutRollbackOutcomes ??= repairPolicy.checkoutRollbackOutcomes;
+  scope.remainingCheckoutHold ??= remainingCheckoutHold;
+  scope.cancellingHeldRef ??= { current: false };
   scope.step ??= "review";
   scope.heldCheckout ??= null;
   scope.completedSessionIds ??= new Set();
@@ -966,12 +969,12 @@ test("rollback keeps unconfirmed expiry retryable, including responses from olde
     ], scope.accountSignal),
     {
       ok: false,
-      openSessionIds: [],
       retrySessionIds: [
         "cs_live",
         "cs_retrieve",
         "cs_restore",
         "cs_terminal",
+        "cs_hidden",
         "cs_unknown",
         "cs_missing",
       ],
@@ -990,6 +993,7 @@ test("rollback chunks carts with more sessions than the bounded server request",
       return {
         ok: true,
         json: async () => ({
+          ok: true,
           results: sessionIds.map((sessionId) => ({
             sessionId,
             status: "restored",
@@ -1006,7 +1010,6 @@ test("rollback chunks carts with more sessions than the bounded server request",
   const sessionIds = Array.from({ length: 45 }, (_, index) => `cs_${index}`);
   assert.deepEqual(await rollback(sessionIds, scope.accountSignal), {
     ok: true,
-    openSessionIds: [],
     retrySessionIds: [],
     completedSessionIds: [],
     processingSessionIds: [],
@@ -1030,6 +1033,7 @@ test("rollback chunk aggregation preserves mixed outcomes when another batch is 
       return {
         ok: true,
         json: async () => ({
+          ok: false,
           results: [
             { sessionId: "cs_20", status: "restored" },
             { sessionId: "cs_21", status: "failed", reason: "already_paid" },
@@ -1055,7 +1059,6 @@ test("rollback chunk aggregation preserves mixed outcomes when another batch is 
   )(...names.map((name) => scope[name]));
   assert.deepEqual(await rollback(sessionIds, scope.accountSignal), {
     ok: false,
-    openSessionIds: [],
     retrySessionIds: [...sessionIds.slice(0, 20), "cs_23", "cs_24"],
     completedSessionIds: ["cs_21"],
     processingSessionIds: ["cs_22"],
@@ -1103,7 +1106,6 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
   const mixed = runFailedRollbackRecovery(
     {
       ok: false,
-      openSessionIds: ["cs_open"],
       retrySessionIds: ["cs_open", "cs_retry"],
       completedSessionIds: ["cs_paid"],
       processingSessionIds: [],
@@ -1138,8 +1140,7 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
   const processing = runFailedRollbackRecovery(
     {
       ok: false,
-      openSessionIds: ["cs_open"],
-      retrySessionIds: ["cs_retry"],
+      retrySessionIds: ["cs_open", "cs_retry"],
       completedSessionIds: ["cs_paid"],
       processingSessionIds: ["cs_processing"],
     },
@@ -1178,27 +1179,25 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
   const open = runFailedRollbackRecovery(
     {
       ok: false,
-      openSessionIds: ["cs_open"],
       retrySessionIds: ["cs_open"],
       completedSessionIds: [],
       processingSessionIds: [],
     },
     secrets.slice(0, 1),
   );
-  assert.equal(open.result, "payment");
+  assert.equal(open.result, "retry");
   assert.deepEqual(
     open.calls.find(([kind]) => kind === "secrets"),
-    ["secrets", secrets.slice(0, 1)],
+    ["secrets", []],
   );
   assert.deepEqual(
     open.calls.find(([kind]) => kind === "step"),
-    ["step", "payment"],
+    ["step", "review"],
   );
 
   const completed = runFailedRollbackRecovery(
     {
       ok: false,
-      openSessionIds: [],
       retrySessionIds: [],
       completedSessionIds: ["cs_paid"],
       processingSessionIds: [],
@@ -1214,7 +1213,6 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
   const terminal = runFailedRollbackRecovery(
     {
       ok: false,
-      openSessionIds: [],
       retrySessionIds: [],
       completedSessionIds: [],
       processingSessionIds: [],
@@ -1232,7 +1230,7 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
   );
 });
 
-test("a mixed rollback after partial checkout creation preserves only live payment recovery", async () => {
+test("a mixed rollback after partial checkout creation requires cancellation before another payment", async () => {
   const calls = [];
   const responses = [
     {
@@ -1300,7 +1298,6 @@ test("a mixed rollback after partial checkout creation preserves only live payme
       calls.push(["rollback", ids]);
       return {
         ok: false,
-        openSessionIds: ["cs_second"],
         retrySessionIds: ["cs_second"],
         completedSessionIds: [],
         processingSessionIds: [],
@@ -1308,7 +1305,7 @@ test("a mixed rollback after partial checkout creation preserves only live payme
     },
     applyFailedRollbackRecovery: (rollback, attemptedSecrets) => {
       calls.push(["recovery", rollback, attemptedSecrets]);
-      return "payment";
+      return "retry";
     },
   };
   const names = Object.keys(withCheckoutRefs(scope));
@@ -1333,11 +1330,11 @@ test("a mixed rollback after partial checkout creation preserves only live payme
   );
   assert.match(
     calls.filter(([kind]) => kind === "error").at(-1)[1],
-    /still open/i,
+    /cleanup needs another try/i,
   );
 });
 
-test("Back from payment removes released sessions and keeps the failed live checkout visible", async () => {
+test("Back from payment removes released sessions and keeps failed cancellation visible", async () => {
   const calls = [];
   const originalSecrets = [
     { sessionId: "cs_expired" },
@@ -1354,7 +1351,6 @@ test("Back from payment removes released sessions and keeps the failed live chec
       calls.push(["rollback", ids]);
       return {
         ok: false,
-        openSessionIds: ["cs_open"],
         retrySessionIds: ["cs_open"],
         completedSessionIds: [],
         processingSessionIds: [],
@@ -1362,7 +1358,7 @@ test("Back from payment removes released sessions and keeps the failed live chec
     },
     applyFailedRollbackRecovery: (rollback, attemptedSecrets) => {
       calls.push(["recovery", rollback, attemptedSecrets]);
-      return "payment";
+      return "retry";
     },
     clearCartSessionStorage: () => calls.push(["clearStorage"]),
     setClientSecrets: (update) =>
@@ -1395,7 +1391,7 @@ test("Back from payment removes released sessions and keeps the failed live chec
   );
   assert.match(
     calls.filter(([kind]) => kind === "error").at(-1)[1],
-    /still open/i,
+    /cleanup needs another try/i,
   );
   assert.equal(
     calls.some(([kind]) => kind === "clearStorage"),
@@ -1425,7 +1421,6 @@ test("cleanup completion preserves every previously completed session on the rec
     setError() {},
     rollbackCheckoutSessions: async () => ({
       ok: false,
-      openSessionIds: [],
       retrySessionIds: [],
       completedSessionIds: ["cs_new"],
       processingSessionIds: [],
@@ -1473,7 +1468,6 @@ test("a Cancel race keeps complete-but-unpaid checkout processing and non-cancel
     setError: (value) => calls.push(["error", value]),
     rollbackCheckoutSessions: async () => ({
       ok: false,
-      openSessionIds: [],
       retrySessionIds: [],
       completedSessionIds: [],
       processingSessionIds: ["cs_processing"],
@@ -1492,7 +1486,7 @@ test("a Cancel race keeps complete-but-unpaid checkout processing and non-cancel
   await cancel();
   assert.deepEqual(
     calls.find(([kind]) => kind === "held"),
-    ["held", { ...heldCheckout, cleanupOnly: true, processingSessionIds: ["cs_processing"] }],
+    ["held", { sellerIds: ["seller"], sessionIds: ["cs_processing"], cleanupOnly: true, processingSessionIds: ["cs_processing"] }],
   );
   assert.match(
     calls.filter(([kind]) => kind === "error").at(-1)[1],
@@ -1518,7 +1512,6 @@ test("changing a held line releases the hold before the server judges the change
       calls.push(["rollback", ids]);
       return {
         ok: true,
-        openSessionIds: [],
         retrySessionIds: [],
         completedSessionIds: [],
         processingSessionIds: [],
@@ -1564,7 +1557,6 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
     setHeldCheckout: (value) => calls.push(["held", value]),
     rollbackCheckoutSessions: async () => ({
       ok: false,
-      openSessionIds: [],
       retrySessionIds: [],
       completedSessionIds: ["cs_paid"],
       processingSessionIds: ["cs_processing"],
@@ -1590,7 +1582,7 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
   assert.equal(await setQuantity("line", 2), false);
   assert.deepEqual(
     calls.find(([kind]) => kind === "held"),
-    ["held", { ...heldCheckout, cleanupOnly: true, processingSessionIds: ["cs_processing"] }],
+    ["held", { sellerIds: ["seller"], sessionIds: ["cs_processing"], cleanupOnly: true, processingSessionIds: ["cs_processing"] }],
   );
   assert.equal(
     calls.some(([kind]) => kind === "update"),
@@ -1664,7 +1656,6 @@ test("accepting new prices ends a checkout built on the old ones, before the upd
       calls.push(["rollback", ids]);
       return {
         ok: true,
-        openSessionIds: [],
         retrySessionIds: [],
         completedSessionIds: [],
         processingSessionIds: [],
@@ -1718,7 +1709,6 @@ test("a price-refresh race cannot mutate a cart while payment is processing", as
     setHeldCheckout: (value) => calls.push(["held", value]),
     rollbackCheckoutSessions: async () => ({
       ok: false,
-      openSessionIds: [],
       retrySessionIds: [],
       completedSessionIds: ["cs_paid"],
       processingSessionIds: ["cs_processing"],
@@ -1744,7 +1734,7 @@ test("a price-refresh race cannot mutate a cart while payment is processing", as
   await refresh();
   assert.deepEqual(
     calls.find(([kind]) => kind === "held"),
-    ["held", { ...heldCheckout, cleanupOnly: true, processingSessionIds: ["cs_processing"] }],
+    ["held", { sellerIds: ["seller"], sessionIds: ["cs_processing"], cleanupOnly: true, processingSessionIds: ["cs_processing"] }],
   );
   assert.equal(
     calls.some(([kind]) => kind === "update"),
@@ -1769,7 +1759,6 @@ test("a failed hold release keeps the hold visible and does not mutate the cart"
       calls.push(["rollback", ids]);
       return {
         ok: false,
-        openSessionIds: ids,
         retrySessionIds: ids,
         completedSessionIds: [],
         processingSessionIds: [],
@@ -1794,14 +1783,14 @@ test("a failed hold release keeps the hold visible and does not mutate the cart"
   )(...names.map((name) => scope[name]));
   assert.equal(await setQuantity("line", 2), false);
   assert.deepEqual(calls[1], ["rollback", ["cs_1"]]);
-  assert.match(calls[2][1], /checkout may still be open/i);
+  assert.match(calls.findLast(([kind]) => kind === "error")[1], /checkout may still be open/i);
   assert.equal(
     calls.some(([kind]) => kind === "update"),
     false,
   );
   assert.equal(
-    calls.some(([kind]) => kind === "setHeld"),
-    false,
+    calls.some(([kind, held]) => kind === "setHeld" && held?.cleanupOnly && held.sessionIds[0] === "cs_1"),
+    true,
   );
 });
 
@@ -1862,7 +1851,6 @@ test("accepting updated prices runs once at a time and reloads after a partial f
     completedSessionIds: new Set(),
     setError: (value) => calls.push(["error", value]),
     setHeldCheckout() {},
-    rollbackCheckoutSessions: async () => ({ ok: true, openSessionIds: [], retrySessionIds: [], completedSessionIds: [], processingSessionIds: [] }),
     replaceWithCompletedCheckout() {},
     fetch: async () => {
       updates += 1;

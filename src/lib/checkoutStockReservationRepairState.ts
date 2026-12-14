@@ -103,3 +103,29 @@ export function assertSweepResolution(result: CheckoutReservationTransition["res
     throw new Error("Checkout reservation is unresolved");
   }
 }
+
+export type RollbackOutcome = "restored" | "paid" | "processing" | "unknown";
+
+// Both checkout surfaces use the same endpoint. An omitted or ambiguous
+// result stays unknown, even when another shop has a definitive outcome.
+export function checkoutRollbackOutcomes(ids: readonly string[], reply: unknown) {
+  const outcomes = new Map<string, RollbackOutcome>(ids.map(id => [id, "unknown"]));
+  const data = reply as { ok?: unknown; results?: unknown } | null;
+  if (typeof data?.ok !== "boolean" || !Array.isArray(data.results)) return outcomes;
+  const rows = data.results;
+  if (rows.some(row => !outcomes.has(row?.sessionId)) ||
+      data.ok !== rows.every(row => row.status === "restored")) return outcomes;
+
+  const seen = new Set<string>();
+  for (const { sessionId, status, reason } of rows) {
+    if (seen.has(sessionId)) {
+      outcomes.set(sessionId, "unknown");
+      continue;
+    }
+    seen.add(sessionId);
+    if (status === "restored" && reason == null) outcomes.set(sessionId, "restored");
+    if (status === "failed" && reason === "already_paid") outcomes.set(sessionId, "paid");
+    if (status === "failed" && reason === "already_completed") outcomes.set(sessionId, "processing");
+  }
+  return outcomes;
+}

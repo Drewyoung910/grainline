@@ -31,7 +31,7 @@ import {
   writeCartSessionJson,
 } from "@/lib/cartSessionStorage";
 import { checkoutReceiptPath } from "@/lib/checkoutSuccessState";
-import { clientSecretMatchesSession } from "@/lib/checkoutStockReservationRepairState";
+import { checkoutRollbackOutcomes, clientSecretMatchesSession } from "@/lib/checkoutStockReservationRepairState";
 import { localAccountSignal } from "@/lib/localAccountState";
 import {
   addAnonymousCartItemWithStockFallback,
@@ -44,6 +44,7 @@ import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import {
   cartQuantityLimit,
   heldCheckoutFromResume,
+  remainingCheckoutHold,
   type HeldCheckout,
 } from "@/lib/cartCheckoutHold";
 import {
@@ -356,7 +357,6 @@ async function mergeAnonymousCartIntoAccount(
 
 type CheckoutRollbackResult = {
   ok: boolean;
-  openSessionIds: string[];
   retrySessionIds: string[];
   completedSessionIds: string[];
   processingSessionIds: string[];
@@ -378,13 +378,11 @@ async function rollbackCheckoutSessions(
   if (uniqueSessionIds.length === 0) {
     return {
       ok: true,
-      openSessionIds: [],
       retrySessionIds: [],
       completedSessionIds: [],
       processingSessionIds: [],
     };
   }
-  const openSessionIds = new Set<string>();
   const retrySessionIds = new Set<string>();
   const completedSessionIds = new Set<string>();
   const processingSessionIds = new Set<string>();
@@ -400,7 +398,7 @@ async function rollbackCheckoutSessions(
       break;
     }
     const batchSessionIds = uniqueSessionIds.slice(offset, offset + 20);
-    let result: { results?: unknown } | null = null;
+    let result: unknown;
     try {
       const response = await fetch("/api/cart/checkout/rollback", {
         method: "POST",
@@ -412,69 +410,16 @@ async function rollbackCheckoutSessions(
     } catch {
       // Best effort; the Stripe expiration webhook is still a fallback.
     }
-    if (!Array.isArray(result?.results)) {
+    for (const [id, outcome] of checkoutRollbackOutcomes(batchSessionIds, result)) {
+      if (outcome === "restored") continue;
       allRestored = false;
-      for (const sessionId of batchSessionIds) retrySessionIds.add(sessionId);
-      continue;
-    }
-
-    const requestedIds = new Set(batchSessionIds);
-    const resultsBySessionId = new Map<
-      string,
-      Array<{ status?: unknown; reason?: unknown }>
-    >();
-    for (const entry of result.results as unknown[]) {
-      if (!entry || typeof entry !== "object") continue;
-      const candidate = entry as {
-        sessionId?: unknown;
-        status?: unknown;
-        reason?: unknown;
-      };
-      if (
-        typeof candidate.sessionId !== "string" ||
-        !requestedIds.has(candidate.sessionId)
-      )
-        continue;
-      const entries = resultsBySessionId.get(candidate.sessionId) ?? [];
-      entries.push({ status: candidate.status, reason: candidate.reason });
-      resultsBySessionId.set(candidate.sessionId, entries);
-    }
-
-    for (const sessionId of batchSessionIds) {
-      const entries = resultsBySessionId.get(sessionId) ?? [];
-      if (entries.length !== 1) {
-        allRestored = false;
-        retrySessionIds.add(sessionId);
-        continue;
-      }
-      const [candidate] = entries;
-      if (candidate.status === "restored") continue;
-      allRestored = false;
-      if (candidate.status !== "failed") {
-        retrySessionIds.add(sessionId);
-        continue;
-      }
-      if (candidate.reason === "expire_failed") {
-        // The expire request can time out after succeeding or race payment.
-        // Without a fresh server-side read, the old secret is not proved payable.
-        retrySessionIds.add(sessionId);
-      } else if (candidate.reason === "already_paid") {
-        completedSessionIds.add(sessionId);
-      } else if (candidate.reason === "already_completed") {
-        // A complete-but-unpaid Session can still settle asynchronously. It
-        // is no longer payable, but it is not a receipt until Stripe says paid.
-        processingSessionIds.add(sessionId);
-      } else if (candidate.reason !== "not_found") {
-        // Older servers also return not_restorable for an unknown status.
-        // Retrieval, stock restoration, and unknown failures need another
-        // server-side attempt, but are not known-payable checkout sessions.
-        retrySessionIds.add(sessionId);
-      }
+      if (outcome === "paid") completedSessionIds.add(id);
+      else if (outcome === "processing") processingSessionIds.add(id);
+      else retrySessionIds.add(id);
     }
   }
   return {
     ok: allRestored,
-    openSessionIds: [...openSessionIds],
     retrySessionIds: [...retrySessionIds],
     completedSessionIds: [...completedSessionIds],
     processingSessionIds: [...processingSessionIds],
@@ -528,6 +473,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const [checkingHeldCheckout, setCheckingHeldCheckout] = React.useState(
     () => afterClear || searchParams.get("step") !== "payment",
   );
+  const cancellingHeldRef = React.useRef(false);
   const [cancellingHeldCheckout, setCancellingHeldCheckout] =
     React.useState(false);
 
@@ -677,67 +623,21 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   function applyFailedRollbackRecovery(
     rollback: CheckoutRollbackResult,
     attemptedSecrets: ClientSecretEntry[],
-  ): "payment" | "processing" | "retry" | "completed" | "cleared" {
-    const openSessionIds = new Set(rollback.openSessionIds);
-    const retrySessionIds = new Set(rollback.retrySessionIds);
-    const processingSessionIds = new Set(rollback.processingSessionIds);
-    const openSecrets = attemptedSecrets.filter((entry) =>
-      openSessionIds.has(entry.sessionId),
-    );
-    const retryOnlySecrets = attemptedSecrets.filter(
-      (entry) =>
-        retrySessionIds.has(entry.sessionId) &&
-        !openSessionIds.has(entry.sessionId),
-    );
-
-    if (rollback.completedSessionIds.length > 0) {
-      setCompletedSessionIds(
-        (current) => new Set([...current, ...rollback.completedSessionIds]),
-      );
-    }
-    if (processingSessionIds.size > 0) {
-      const unresolvedSecrets = attemptedSecrets.filter(
-        (entry) =>
-          processingSessionIds.has(entry.sessionId) ||
-          retrySessionIds.has(entry.sessionId) ||
-          openSessionIds.has(entry.sessionId),
-      );
+  ): "processing" | "retry" | "completed" | "cleared" {
+    if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
+      if (rollback.completedSessionIds.length) {
+        setCompletedSessionIds(current => new Set([...current, ...rollback.completedSessionIds]));
+      }
       setClientSecrets([]);
       setCurrentPaymentIndex(0);
-      setHeldCheckout({
-        sellerIds: unresolvedSecrets.map((entry) => entry.sellerId),
-        sessionIds: unresolvedSecrets.map((entry) => entry.sessionId),
-        cleanupOnly: true,
-        processingSessionIds: [...processingSessionIds],
-      });
+      setHeldCheckout(remainingCheckoutHold({
+        sellerIds: attemptedSecrets.map(entry => entry.sellerId),
+        sessionIds: attemptedSecrets.map(entry => entry.sessionId),
+      }, rollback));
       setStep("review");
       router.replace("/cart", { scroll: false });
-      return "processing";
+      return rollback.processingSessionIds.length ? "processing" : "retry";
     }
-    if (retryOnlySecrets.length > 0) {
-      const retrySecrets = attemptedSecrets.filter((entry) =>
-        retrySessionIds.has(entry.sessionId),
-      );
-      setClientSecrets([]);
-      setCurrentPaymentIndex(0);
-      setHeldCheckout({
-        sellerIds: retrySecrets.map((entry) => entry.sellerId),
-        sessionIds: retrySecrets.map((entry) => entry.sessionId),
-        cleanupOnly: true,
-      });
-      setStep("review");
-      router.replace("/cart", { scroll: false });
-      return "retry";
-    }
-    if (openSecrets.length > 0) {
-      setHeldCheckout(null);
-      setClientSecrets(openSecrets);
-      setCurrentPaymentIndex(0);
-      setStep("payment");
-      router.replace("/cart?step=payment", { scroll: false });
-      return "payment";
-    }
-
     if (rollback.completedSessionIds.length > 0) {
       replaceWithCompletedCheckout(rollback.completedSessionIds);
       return "completed";
@@ -964,7 +864,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   }
 
   async function cancelHeldCheckout() {
-    if (!routeActiveRef.current || !heldCheckout || heldCheckout.processingSessionIds || cancellingHeldCheckout) return;
+    if (!routeActiveRef.current || !heldCheckout || heldCheckout.processingSessionIds || cancellingHeldRef.current) return;
+    cancellingHeldRef.current = true;
     setCancellingHeldCheckout(true);
     setError(null);
     try {
@@ -978,12 +879,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         if (rollback.completedSessionIds.length > 0) {
           setCompletedSessionIds(new Set(finishedSessionIds));
         }
+        if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
+          setHeldCheckout(remainingCheckoutHold(heldCheckout, rollback));
+        }
         if (rollback.processingSessionIds.length > 0) {
-          setHeldCheckout({
-            ...heldCheckout,
-            cleanupOnly: true,
-            processingSessionIds: rollback.processingSessionIds,
-          });
           setError(
             "That payment is still processing. Check its status before changing the cart.",
           );
@@ -1010,6 +909,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (!routeActiveRef.current) return;
       notifyCartUpdated();
     } finally {
+      cancellingHeldRef.current = false;
       setCancellingHeldCheckout(false);
     }
   }
@@ -1312,13 +1212,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         if (!routeActiveRef.current) return false;
         if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
           for (const id of rollback.completedSessionIds) markCheckoutSessionCompleted(id);
+          setHeldCheckout(remainingCheckoutHold(heldCheckout, rollback));
         }
         if (rollback.processingSessionIds.length > 0) {
-          setHeldCheckout({
-            ...heldCheckout,
-            cleanupOnly: true,
-            processingSessionIds: rollback.processingSessionIds,
-          });
           throw new Error(
             "We couldn't update this cart while its payment is still processing. Check its status first.",
           );
@@ -1480,13 +1376,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         if (!routeActiveRef.current) return;
         if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
           for (const id of rollback.completedSessionIds) markCheckoutSessionCompleted(id);
+          setHeldCheckout(remainingCheckoutHold(heldCheckout, rollback));
         }
         if (rollback.processingSessionIds.length > 0) {
-          setHeldCheckout({
-            ...heldCheckout,
-            cleanupOnly: true,
-            processingSessionIds: rollback.processingSessionIds,
-          });
           throw new Error(
             "We couldn't update prices while this payment is still processing. Check its status first.",
           );
@@ -2163,13 +2055,21 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         const rollback = await rollbackCheckoutSessions(openedSessionIds, accountSignal);
         if (attempt !== checkoutAttemptRef.current) return;
         if (!rollback.ok && missedHeldCheckout) needsStatusCheck = true;
-        if (!rollback.ok && !needsStatusCheck && secrets.length === openedSessionIds.length) {
+        if (needsStatusCheck || secrets.length !== openedSessionIds.length) {
+          // A missing response at one shop cannot undo another shop's
+          // confirmed payment or make its processing session payable.
+          if (rollback.completedSessionIds.length) {
+            setCompletedSessionIds(new Set(rollback.completedSessionIds));
+          }
+          if (rollback.processingSessionIds.length) {
+            setHeldCheckout(remainingCheckoutHold({
+              sellerIds: secrets.map(entry => entry.sellerId),
+              sessionIds: secrets.map(entry => entry.sessionId),
+            }, rollback));
+          }
+        } else if (!rollback.ok) {
           const recovery = applyFailedRollbackRecovery(rollback, secrets);
-          if (recovery === "payment") {
-            setError(
-              `${message} One checkout is still open; finish it or try returning to shipping again.`,
-            );
-          } else if (recovery === "processing") {
+          if (recovery === "processing") {
             setError(
               `${message} One payment is still processing. Check its status before changing the cart.`,
             );
@@ -2262,11 +2162,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
       if (!rollback.ok || rollback.processingSessionIds.length) {
         const recovery = applyFailedRollbackRecovery(rollback, clientSecrets);
-        if (recovery === "payment") {
-          setError(
-            "We couldn't cancel one checkout yet. It is still open; try returning to shipping again shortly.",
-          );
-        } else if (recovery === "processing") {
+        if (recovery === "processing") {
           setError(
             "We couldn’t confirm the final payment status. Check your orders before paying again.",
           );
