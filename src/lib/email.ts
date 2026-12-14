@@ -1,4 +1,5 @@
 // src/lib/email.ts
+import { carrierTrackingUrl } from "@/lib/carrierTracking";
 import { Resend } from "resend";
 import * as Sentry from "@sentry/nextjs";
 import { isFirstPartyMediaUrl } from "@/lib/urlValidation";
@@ -133,24 +134,6 @@ function fmtCents(cents: number, currency: string | null | undefined = DEFAULT_C
 function fmtDate(d: Date | string | null | undefined): string {
   if (!d) return "—";
   return new Date(d).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
-}
-
-function normalizeTrackingCarrier(carrier: string | null | undefined) {
-  const normalized = normalizeUserText(carrier ?? "").trim().toUpperCase();
-  if (normalized === "UPS") return "UPS";
-  if (normalized === "USPS") return "USPS";
-  if (normalized === "FEDEX") return "FEDEX";
-  if (normalized === "DHL") return "DHL";
-  return null;
-}
-
-function trackingUrl(carrier: string | null | undefined, trackingNumber: string): string {
-  const normalizedCarrier = normalizeTrackingCarrier(carrier);
-  if (normalizedCarrier === "UPS") return `https://www.ups.com/track?tracknum=${encodeURIComponent(trackingNumber)}`;
-  if (normalizedCarrier === "USPS") return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${encodeURIComponent(trackingNumber)}`;
-  if (normalizedCarrier === "FEDEX") return `https://www.fedex.com/apps/fedextrack/?trknbr=${encodeURIComponent(trackingNumber)}`;
-  if (normalizedCarrier === "DHL") return `https://www.dhl.com/en/express/tracking.html?AWB=${encodeURIComponent(trackingNumber)}`;
-  return `https://www.google.com/search?q=${encodeURIComponent(`tracking ${trackingNumber}`)}`;
 }
 
 function btn(label: string, url: string): string {
@@ -522,20 +505,21 @@ export function renderOrderShippedEmail(opts: {
   const name = buyer.name || "there";
   const orderUrl = `${APP_URL}/dashboard/orders/${order.id}`;
 
+  const trackUrl = opts.multiplePackages ? null : carrierTrackingUrl(carrier, trackingNumber);
   const trackingSection =
-    trackingNumber
+    !opts.multiplePackages && trackingNumber
       ? `<p style="font-size:14px;margin:16px 0 8px;"><strong>Carrier:</strong> ${esc(carrier || "Not listed")}</p>
          <p style="font-size:14px;margin:0 0 8px;"><strong>Tracking number:</strong> ${esc(trackingNumber)}</p>
-         ${btn("Track your package", trackingUrl(carrier, trackingNumber))}`
+         ${trackUrl ? btn("Track your package", trackUrl) : ""}`
       : "";
 
   const body = `
     <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hi ${esc(name)}, your order is on its way.</p>
     ${opts.multiplePackages
-      ? `<p style="font-size:14px;margin:16px 0;">Your items are shipping separately and may arrive on different days. View your order to track each package.</p>`
+      ? `<p style="font-size:14px;margin:16px 0;">View your order for current tracking details. If your order has more than one package, they may arrive on different days.</p>`
       : trackingSection}
     ${order.estimatedDeliveryDate && !deliveryEstimatePassed(order.estimatedDeliveryDate, new Date()) ? `<p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;"><strong>Estimated delivery:</strong> ${fmtDate(order.estimatedDeliveryDate)}</p>` : ""}
-    <p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;">${opts.multiplePackages ? "Please confirm delivery only after all packages have arrived." : "When it arrives, please confirm delivery on your order page."}</p>
+    <p style="font-size:13px;color:#6B6A66;margin:16px 0 8px;">${opts.multiplePackages ? "Please confirm delivery only after you’ve received the entire order." : "When it arrives, please confirm delivery on your order page."}</p>
     ${btn("View order", orderUrl)}
   `;
 

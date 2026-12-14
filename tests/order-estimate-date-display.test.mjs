@@ -4,6 +4,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as tracking from "../src/lib/carrierTracking.ts";
 import * as deliveryEstimate from "../src/lib/deliveryEstimate.ts";
 import * as packageInput from "../src/lib/listingPackageInput.ts";
 import * as money from "../src/lib/money.ts";
@@ -59,6 +60,7 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages) {
   };
   const LocalDate = loadWithStubs(source("src/components/LocalDate.tsx")).default;
   const Timeline = loadWithStubs(source("src/components/OrderTimeline.tsx"), {
+    "@/lib/carrierTracking": tracking,
     "@/lib/money": money, "@/lib/deliveryEstimate": estimateModule,
   }).default;
   const SellerRefundPanel = loadWithStubs(source("src/components/SellerRefundPanel.tsx"), {
@@ -74,7 +76,10 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages) {
       assert.deepEqual([id, orderId], [actor, fixtureOrder.id]);
       return packages;
     } },
-    "@/components/PackageTracking": loadWithStubs(source("src/components/PackageTracking.tsx")),
+    "@/lib/carrierTracking": tracking,
+    "@/components/PackageTracking": loadWithStubs(source("src/components/PackageTracking.tsx"), {
+      "@/lib/carrierTracking": tracking,
+    }),
     "next/link": { default: Link },
     "next/navigation": { redirect: noOperation, notFound: noOperation },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
@@ -210,6 +215,7 @@ function labelHtml(date, client = false, labelStatus = "PURCHASED", fulfillmentS
     react: { ...React, useSyncExternalStore: (_subscribe, getClientSnapshot, getServerSnapshot) => client ? getClientSnapshot() : getServerSnapshot() },
   }).default;
   const Label = loadWithStubs(source("src/components/LabelSection.tsx"), {
+    "@/lib/carrierTracking": tracking,
     "@/lib/money": money, "@/components/LocalDate": { default: LocalDate },
   }).default;
   return renderToStaticMarkup(React.createElement(Label, {
@@ -495,5 +501,18 @@ test("purged shipping details cannot fall back to legacy seller fulfillment afte
       assert.match(html, /Shipped/);
     }
     assert.doesNotMatch(html, /Fulfillment actions|Enter tracking manually|Waiting for buyer delivery confirmation/);
+  }
+});
+
+test("a single box keeps unfamiliar carrier tracking on the order page as text", async () => {
+  const packages = [{ id: "one", itemId: "item", unit: 1, carrier: "Local Pickups", tracking: "LOCAL123", cents: null }];
+  for (const kind of ["buyer", "seller"]) {
+    const { html } = await detail(kind, order(), null, undefined, packages);
+    assert.match(html, /1 of 1 package prepared/);
+    assert.match(html, /LOCAL123/);
+    assert.doesNotMatch(html, /different days|href="[^"]*LOCAL123|tracking-fixture/);
+    const legacy = await detail(kind, order({ trackingCarrier: "Local Pickups", trackingNumber: "LOCAL123" }));
+    assert.match(legacy.timelineHtml, /LOCAL123/);
+    assert.doesNotMatch(legacy.html, /href="[^"]*LOCAL123/);
   }
 });

@@ -6,6 +6,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as progress from "../src/lib/orderProgress.ts";
+import * as tracking from "../src/lib/carrierTracking.ts";
 import * as money from "../src/lib/money.ts";
 import * as paymentPresentation from "../src/lib/orderPaymentPresentation.ts";
 import { orderTotalCents } from "../src/lib/orderTotals.ts";
@@ -441,7 +442,7 @@ describe("order timeline processing window wording (#1257)", () => {
   const timelineModule = { exports: {} };
   new Function("require", "module", "exports", "React", compiled)(
     (specifier) => {
-      const modules = { "@/lib/money": money };
+      const modules = { "@/lib/money": money, "@/lib/carrierTracking": tracking };
       assert.ok(Object.hasOwn(modules, specifier), specifier);
       return modules[specifier];
     },

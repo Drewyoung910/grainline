@@ -1,4 +1,5 @@
 // src/app/dashboard/sales/[orderId]/page.tsx
+import { carrierTrackingUrl } from "@/lib/carrierTracking";
 import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { orderPackages } from "@/lib/orderLabelAuthority";
 import PackageTracking, { packageName } from "@/components/PackageTracking";
@@ -77,17 +78,6 @@ const REASON_LABELS: Record<string, string> = {
   WRONG_ITEM: "Wrong item received",
   OTHER: "Other",
 };
-
-function trackingUrl(carrier: string | null | undefined, number: string | null | undefined): string | null {
-  if (!number) return null;
-  const c = (carrier ?? "").toUpperCase();
-  const trackingParam = encodeURIComponent(number);
-  if (c.includes("UPS")) return `https://www.ups.com/track?tracknum=${trackingParam}`;
-  if (c.includes("USPS")) return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${trackingParam}`;
-  if (c.includes("FEDEX") || c.includes("FED EX")) return `https://www.fedex.com/fedextrack/?trknbr=${trackingParam}`;
-  if (c.includes("DHL")) return `https://www.dhl.com/us-en/home/tracking.html?tracking-id=${trackingParam}`;
-  return null;
-}
 
 function fmtTimeRemaining(deadline: Date, now: Date): string {
   const ms = deadline.getTime() - now.getTime();
@@ -668,10 +658,9 @@ export default async function SellerOrderDetailPage({
             {order.shipToCountry}
           </div>
           {packages.length > 0 ? <PackageTracking packages={packages} items={order.items} orderId={order.id}
-            trackingUrl={trackingUrl}
             allowLabelDownload={!refundHold && !suppressActiveFulfillment && !deauthorizedReviewHold
               && !order.buyerDataPurgedAt && order.labelStatus === "PURCHASED"} /> : order.trackingNumber && (() => {
-            const url = trackingUrl(order.trackingCarrier, order.trackingNumber);
+            const url = carrierTrackingUrl(order.trackingCarrier, order.trackingNumber);
             return (
               <div className="mt-2 text-neutral-700">
                 <span className="font-medium">Tracking:</span>{" "}

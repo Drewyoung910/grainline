@@ -146,9 +146,7 @@ describe("email delivery guardrails", () => {
   it("validates tracking carriers before building email deep links", () => {
     const email = source("src/lib/email.ts");
 
-    assert.match(email, /function normalizeTrackingCarrier/);
-    assert.match(email, /normalized === "UPS"/);
-    assert.match(email, /normalizedCarrier === "USPS"/);
-    assert.match(email, /encodeURIComponent\(`tracking \$\{trackingNumber\}`\)/);
+    assert.match(email, /carrierTrackingUrl\(carrier, trackingNumber\)/);
+    assert.doesNotMatch(email, /google\.com\/search/);
   });
 });

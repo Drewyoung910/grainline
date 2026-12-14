@@ -1,4 +1,5 @@
 // src/app/dashboard/orders/[id]/page.tsx
+import { carrierTrackingUrl } from "@/lib/carrierTracking";
 import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { orderPackages } from "@/lib/orderLabelAuthority";
 import PackageTracking from "@/components/PackageTracking";
@@ -95,17 +96,6 @@ function CaseStatusBadge({ status }: { status: CaseStatus }) {
       {caseStatusLabel(status)}
     </span>
   );
-}
-
-function trackingUrl(carrier: string | null | undefined, number: string | null | undefined): string | null {
-  if (!number) return null;
-  const c = (carrier ?? "").toUpperCase();
-  const trackingParam = encodeURIComponent(number);
-  if (c.includes("UPS")) return `https://www.ups.com/track?tracknum=${trackingParam}`;
-  if (c.includes("USPS")) return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${trackingParam}`;
-  if (c.includes("FEDEX") || c.includes("FED EX")) return `https://www.fedex.com/fedextrack/?trknbr=${trackingParam}`;
-  if (c.includes("DHL")) return `https://www.dhl.com/us-en/home/tracking.html?tracking-id=${trackingParam}`;
-  return null;
 }
 
 const REASON_LABELS: Record<string, string> = {
@@ -556,9 +546,8 @@ export default async function BuyerOrderDetailPage({
             <br />
             {order.shipToCountry}
           </div>
-          {packages.length > 0 ? <PackageTracking packages={packages} items={order.items} orderId={order.id}
-            trackingUrl={trackingUrl} /> : order.trackingNumber && (() => {
-            const url = trackingUrl(order.trackingCarrier, order.trackingNumber);
+          {packages.length > 0 ? <PackageTracking packages={packages} items={order.items} orderId={order.id} /> : order.trackingNumber && (() => {
+            const url = carrierTrackingUrl(order.trackingCarrier, order.trackingNumber);
             return (
               <div className="mt-2 text-neutral-700">
                 <span className="font-medium">Tracking:</span>{" "}

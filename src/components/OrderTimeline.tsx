@@ -1,5 +1,6 @@
 "use client";
 
+import { carrierTrackingUrl } from "@/lib/carrierTracking";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 
 type Step = {
@@ -30,23 +31,6 @@ type Props = {
   processingTimeMinDays?: number | null;
   processingTimeMaxDays?: number | null;
 };
-
-function carrierTrackingUrl(
-  carrier: string | null | undefined,
-  number: string
-): string | null {
-  const c = (carrier ?? "").toUpperCase();
-  const trackingParam = encodeURIComponent(number);
-  if (c.includes("UPS"))
-    return `https://www.ups.com/track?tracknum=${trackingParam}`;
-  if (c.includes("USPS"))
-    return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${trackingParam}`;
-  if (c.includes("FEDEX") || c.includes("FED EX"))
-    return `https://www.fedex.com/fedextrack/?trknbr=${trackingParam}`;
-  if (c.includes("DHL"))
-    return `https://www.dhl.com/us-en/home/tracking.html?tracking-id=${trackingParam}`;
-  return null;
-}
 
 function fmtDate(d: string | Date): string {
   return new Date(d).toLocaleString("en-US", {

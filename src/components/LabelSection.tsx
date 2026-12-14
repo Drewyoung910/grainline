@@ -1,4 +1,5 @@
 "use client";
+import { carrierTrackingUrl } from "@/lib/carrierTracking";
 import * as React from "react";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { storedPackageDimensionCmToIn, storedPackageWeightGramsToLb } from "@/lib/listingPackageInput";
@@ -85,13 +86,7 @@ export default function LabelSection({
         <div className="space-y-0.5 text-xs text-neutral-500">
           {labelCarrier && <div>Carrier: {labelCarrier}</div>}
           {labelTrackingNumber && (() => {
-            const c = (labelCarrier ?? "").toUpperCase();
-            const trackingParam = encodeURIComponent(labelTrackingNumber);
-            let url: string | null = null;
-            if (c.includes("UPS")) url = `https://www.ups.com/track?tracknum=${trackingParam}`;
-            else if (c.includes("USPS")) url = `https://tools.usps.com/go/TrackConfirmAction?tLabels=${trackingParam}`;
-            else if (c.includes("FEDEX") || c.includes("FED EX")) url = `https://www.fedex.com/fedextrack/?trknbr=${trackingParam}`;
-            else if (c.includes("DHL")) url = `https://www.dhl.com/us-en/home/tracking.html?tracking-id=${trackingParam}`;
+            const url = carrierTrackingUrl(labelCarrier, labelTrackingNumber);
             return (
               <div>
                 Tracking:{" "}

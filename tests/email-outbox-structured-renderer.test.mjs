@@ -162,6 +162,17 @@ const payloads = {
 };
 
 describe("structured email outbox renderer", () => {
+  it("only links tracking to a recognized carrier on delayed shipment mail", () => {
+    for (const [carrier, expected] of [["UPS", "www.ups.com"], ["Other", null]]) {
+      const { html } = renderStructuredEmailOutboxClaim(claim("order_shipped", {
+        ...payloads.order_shipped, carrier, trackingNumber: "BOX123",
+      }));
+      assert.match(html, /BOX123/);
+      const links = [...html.matchAll(/href="([^"]*BOX123[^"]*)"/g)].map(match => new URL(match[1]).hostname);
+      assert.deepEqual(links, expected ? [expected] : []);
+    }
+  });
+
   it("renders every reviewed version-one template with no stored recipient in the payload", () => {
     assert.equal(Object.keys(payloads).length, 14);
     for (const [templateName, payload] of Object.entries(payloads)) {

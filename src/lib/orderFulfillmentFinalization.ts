@@ -53,7 +53,7 @@ export async function finalizeSellerOrderFulfillment(input: {
         userId: result.buyerUserId,
         type: "ORDER_SHIPPED",
         title: "Your piece is on its way!",
-        body: result.trackingCarrier
+        body: !input.packageId && result.trackingCarrier
           ? `Shipped via ${result.trackingCarrier}`
           : "Your order has been shipped",
         link: `/dashboard/orders/${result.orderId}`,
@@ -83,7 +83,7 @@ export async function finalizeSellerOrderFulfillment(input: {
               estimatedDeliveryDate: optionalDate(result.estimatedDeliveryDate),
             },
             buyer: { name: result.buyerName, email: result.buyerEmail },
-            carrier: result.trackingCarrier,
+            carrier: input.packageId ? null : result.trackingCarrier,
             trackingNumber: input.packageId ? null : result.trackingNumber,
             ...(input.packageId ? { multiplePackages: true } : {}),
           })

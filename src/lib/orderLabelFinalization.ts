@@ -43,7 +43,7 @@ export async function finalizeSellerLabelProviderResult(
           estimatedDeliveryDate: optionalDate(result.estimatedDeliveryDate),
         },
         buyer: { name: result.buyerName, email: result.buyerEmail },
-        carrier: result.carrier,
+        carrier: result.multiplePackages ? null : result.carrier,
         trackingNumber: result.multiplePackages ? null : result.trackingNumber,
         ...(result.multiplePackages ? { multiplePackages: true } : {}),
       });

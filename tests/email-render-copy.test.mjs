@@ -339,3 +339,23 @@ describe("refund notices follow the evidence at recording time", () => {
     });
   }
 });
+
+describe("buyer shipment tracking", () => {
+  const base = { order: { id: "order-1" }, buyer: { email: "buyer@example.com" } };
+  it("keeps unknown carrier tracking readable without sending it to a search engine", () => {
+    for (const carrier of [null, "Other", "Local UPS partner"]) {
+      const { html } = email.renderOrderShippedEmail({ ...base, carrier, trackingNumber: "LOCAL123" });
+      assert.match(html, /Tracking number:<\/strong> LOCAL123/);
+      assert.match(html, /dashboard\/orders\/order-1/);
+      assert.doesNotMatch(html, /google\.com|Track your package|href="[^"]*LOCAL123/);
+    }
+  });
+
+  it("sends a package-managed order to current tracking without assuming multiple boxes", () => {
+    const { html } = email.renderOrderShippedEmail({ ...base, multiplePackages: true, carrier: "UPS", trackingNumber: "FINAL123" });
+    assert.doesNotMatch(html, /FINAL123|Track your package|Your items are shipping separately/);
+    assert.match(html, /If your order has more than one package/);
+    assert.match(html, /dashboard\/orders\/order-1/);
+    assert.match(html, /confirm delivery only after/);
+  });
+});

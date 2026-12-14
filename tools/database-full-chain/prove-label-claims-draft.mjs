@@ -1096,6 +1096,7 @@ async function packages(a, b, afterPause, installRefunds) {
     "@/lib/labelClawbackState": await import("../../src/lib/labelClawbackState.ts"),
     "@/lib/email": { renderOrderShippedEmail: options => {
       assert.equal(options.multiplePackages, true);
+      assert.equal(options.carrier, null);
       assert.equal(options.trackingNumber, null);
       return {};
     } },
@@ -1801,6 +1802,7 @@ async function mixedPackages(a, b) {
     ...deps, "@/lib/notifications": notifications, "@/lib/orderFulfillmentAuthority": manual,
     "@/lib/email": { renderOrderShippedEmail: options => {
       assert.equal(options.multiplePackages, true);
+      assert.equal(options.carrier, null);
       assert.equal(options.trackingNumber, null);
       return {};
     } },
