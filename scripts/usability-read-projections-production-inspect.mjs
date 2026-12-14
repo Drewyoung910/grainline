@@ -2,7 +2,6 @@
 // Reuse the read-projection release for one forward-only correction.
 // Keep the five installed reads intact and verify the seller setup routines.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,7 +17,7 @@ import {
   SCHEMA_NUMERIC_GUARDS_CURRENT_SHA256,
   SCHEMA_NUMERIC_GUARDS_HISTORICAL_LEDGER_SHA256,
 } from "./order-refund-immutable-event-production-ledger.mjs";
-import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
+import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 
 export const MIGRATION = "20261212030000_correct_seller_delivery_readiness";
 export const MIGRATION_SHA256 = "8b92b90d25a399c3bfdc02e4cb3ff0b34f274a9b6bf1cb9eb7e1874360086469";
@@ -31,27 +30,20 @@ export const HELD_MIGRATIONS = Object.freeze([
   "20261202020000_prepare_user_clerk_lifecycle_sync",
 ]);
 const PREDECESSOR = "20261212010000_prepare_usability_read_projections";
-const PRIVATE_MESSAGE = "20261208010000_prepare_private_message_attachments";
 const REFUND = "20261212020000_correct_seller_refund_queue";
 const ONBOARDING = "20261015010000_retire_seller_profile_private_predecessor";
 const SUMMARY = "20261020180000_prepare_seller_profile_owner_onboarding_state";
-const SOURCE_PINS = new Map([
-  [SUMMARY, "5b331072c75d0aa5905cbb3759164e73274e93f810b8f8286a492e56350a6c42"],
-  [REFUND, "eb1fd63c70378b791de32f1981c3496d6ef2bcc0326ee3c3cc233cf1100a1b20"],
-  [ONBOARDING, "d111e615a40cd0c2936eeb137db23c5fbcc63c7acb81bce27a36d71229963b3a"],
-  [MIGRATION, MIGRATION_SHA256],
-  [PREDECESSOR, "b8483910b1b6dd1cf6ee758b5c8cae3ef54bd78d798b3056b9e4c31d95459347"],
-  [PRIVATE_MESSAGE, "bfdc8e15bf04dee9dc6fcf983926bd761c87977b46451ccf655235960b7c2147"],
-]);
-const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+// Delivery and the staged shipping sequence share this exact reviewed tree.
+// Pin every directory name and SQL checksum, including held migrations.
+const SOURCE_SET_SHA256 = "b4df872948c18c59054e8fe940a3829494762aa7b7f0c64523ba12be050f4a9b";
 
-export function usabilitySources(root = process.cwd()) {
-  const artifacts = listMigrationArtifacts(root);
+export function usabilitySources(root = process.cwd(), migrationRoot) {
+  const artifacts = listMigrationArtifacts(root, { migrationRoot });
   assert.equal(artifacts.length, EXPECTED_SOURCE_COUNT, "reviewed migration source set changed");
-  const sources = new Map(artifacts.map((artifact) => [artifact.name, artifact]));
-  for (const [name, checksum] of SOURCE_PINS) {
-    assert.equal(sources.get(name)?.checksum, checksum, `sealed source drift: ${name}`);
-  }
+  const digest = sha256(JSON.stringify(artifacts.map(a => [a.name, a.checksum]).sort()));
+  assert.equal(digest, SOURCE_SET_SHA256, "reviewed migration checksums changed");
+  const sources = new Map(artifacts.map(a => [a.name, a]));
+  assert.equal(sources.get(MIGRATION)?.checksum, MIGRATION_SHA256, "delivery checksum mismatch");
   for (const name of HELD_MIGRATIONS) assert.ok(sources.has(name), `held source missing: ${name}`);
   return sources;
 }

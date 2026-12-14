@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION, CART_MIGRATION, packageSources, packageReleaseState } from "../scripts/order-package-release.mjs";
-import { HELD_MIGRATIONS, MIGRATION } from "../scripts/usability-read-projections-production-inspect.mjs";
+import { EXPECTED_SOURCE_COUNT, HELD_MIGRATIONS, MIGRATION } from "../scripts/usability-read-projections-production-inspect.mjs";
 import {
   SCHEMA_NUMERIC_GUARDS_MIGRATION,
   SCHEMA_NUMERIC_GUARDS_HISTORICAL_LEDGER_SHA256,
@@ -24,7 +24,7 @@ const ready = [...base, row(CASE_MIGRATION)];
 const state = rows => packageReleaseState(rows, sources);
 
 test("shipping requires the refund, delivery and Case corrections and accepts reviewed historical entries", () => {
-  assert.equal(base.length, 467);
+  assert.equal(base.length, EXPECTED_SOURCE_COUNT - HELD_MIGRATIONS.length);
   assert.ok(base.some(r => r.applied_steps_count === 0));
   assert.equal(state(base), "case-required");
   assert.equal(state(ready), "ready");

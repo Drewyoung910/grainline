@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { packageSources } from "../scripts/order-package-release.mjs";
 import test, { after } from "node:test";
 import {
   MIGRATION, MIGRATION_SHA256, HELD_MIGRATIONS, EXPECTED_SOURCE_COUNT,
@@ -67,6 +68,21 @@ test("sources are the reviewed 471 with this migration sealed", () => {
   assert.equal(sources.size, EXPECTED_SOURCE_COUNT);
   assert.equal(sources.get(MIGRATION).checksum, MIGRATION_SHA256);
   assert.equal(HELD_MIGRATIONS.length, 4);
+});
+
+test("delivery and shipping reject a changed held migration even with the same count", (t) => {
+  const altered = mkdtempSync(path.join(tmpdir(), "held-drift-"));
+  t.after(() => rmSync(altered, { recursive: true, force: true }));
+  for (const { name, file } of sources.values()) {
+    const dir = path.join(altered, name);
+    mkdirSync(dir);
+    const sql = path.join(dir, "migration.sql");
+    if (name === HELD_MIGRATIONS[1]) writeFileSync(sql, "-- different bytes");
+    else symlinkSync(file, sql, "file");
+  }
+  for (const read of [usabilitySources, packageSources]) {
+    assert.throws(() => read(process.cwd(), altered), /reviewed migration checksums changed/);
+  }
 });
 
 test("ledger accepts the exact pending predecessor and applied successor", () => {

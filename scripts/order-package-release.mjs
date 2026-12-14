@@ -5,8 +5,8 @@ import { verifyRefundReadiness } from "./refund-runtime-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HELD_MIGRATIONS, assertUsabilityLedger } from "./usability-read-projections-production-inspect.mjs";
-import { listMigrationArtifacts, sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
+import { HELD_MIGRATIONS, assertUsabilityLedger, usabilitySources } from "./usability-read-projections-production-inspect.mjs";
+import { sha256 } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 import { auditLiveDatabase, deriveGrantInventory } from "./audit-runtime-db-grants.mjs";
 
 export const CASE_MIGRATION = "20261130010000_correct_pending_order_case_eligibility";
@@ -22,21 +22,20 @@ const held = [
 ];
 
 export function packageSources(root, migrationRoot) {
-  const base = listMigrationArtifacts(root, { migrationRoot });
+  const base = usabilitySources(root, migrationRoot);
   assert.deepEqual(HELD_MIGRATIONS, [CASE_MIGRATION, ...held]);
-  assert.equal(sha256(JSON.stringify(base.map(a => [a.name, a.checksum]).sort())),
-    "b4df872948c18c59054e8fe940a3829494762aa7b7f0c64523ba12be050f4a9b",
-    "Shipping predecessor source set changed");
-  const sql = readFileSync(join(root, "prisma/staged", PACKAGE_MIGRATION, "migration.sql"), "utf8");
-  assert.equal(sha256(sql), PACKAGE_SHA, "Staged shipping migration changed");
-  const refund = readFileSync(join(root, "prisma/staged", REFUND_MIGRATION, "migration.sql"), "utf8");
-  const checksum = sha256(refund);
-  assert.equal(checksum, "65a7ae19281ef62dcf9e2ad964b4bfe08bf379a73dea6a347cc1293e7bd450da", "Staged refund migration changed");
-  const cart = readFileSync(join(root, "prisma/staged", CART_MIGRATION, "migration.sql"), "utf8");
-  const cartChecksum = sha256(cart);
-  assert.equal(cartChecksum, "a12df6f0035d7031af2c3cbd228668c81655b206037f4eb036aa983459d578b5", "Staged cart migration changed");
-  return new Map([...base, { name: PACKAGE_MIGRATION, sql, checksum: PACKAGE_SHA },
-    { name: REFUND_MIGRATION, sql: refund, checksum }, { name: CART_MIGRATION, sql: cart, checksum: cartChecksum }].map(a => [a.name, a]));
+  for (const [name, expected] of [
+    [PACKAGE_MIGRATION, PACKAGE_SHA],
+    [REFUND_MIGRATION, "65a7ae19281ef62dcf9e2ad964b4bfe08bf379a73dea6a347cc1293e7bd450da"],
+    [CART_MIGRATION, "a12df6f0035d7031af2c3cbd228668c81655b206037f4eb036aa983459d578b5"],
+  ]) {
+    assert.ok(!base.has(name), `Staged release already in predecessor: ${name}`);
+    const sql = readFileSync(join(root, "prisma/staged", name, "migration.sql"), "utf8");
+    const checksum = sha256(sql);
+    assert.equal(checksum, expected, `Staged migration changed: ${name}`);
+    base.set(name, { name, sql, checksum });
+  }
+  return base;
 }
 
 export function packageReleaseState(rows, sources, options) {

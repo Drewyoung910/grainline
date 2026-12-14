@@ -30,7 +30,7 @@ import { inspectOrderLabelClaim, runOrderLabelAmbiguousReconciliation } from "..
 import { provePaidCartRemainder } from "./prove-paid-cart-remainder.mjs";
 import { CART_MIGRATION, REFUND_MIGRATION as refundMigration, inspectPackageRelease, CASE_MIGRATION, PACKAGE_MIGRATION, PACKAGE_SHA } from "../../scripts/order-package-release.mjs";
 import { deployReviewedTarget } from "../../scripts/order-package-deploy.mjs";
-import { HELD_MIGRATIONS } from "../../scripts/usability-read-projections-production-inspect.mjs";
+import { EXPECTED_SOURCE_COUNT, HELD_MIGRATIONS } from "../../scripts/usability-read-projections-production-inspect.mjs";
 import { auditLiveDatabase, deriveGrantInventory } from "../../scripts/audit-runtime-db-grants.mjs";
 import { createPostgresAdapter } from "./postgres/adapter.mjs";
 import { createCiRoleScriptCallbacks } from "./scenarios/ci-role-scripts.mjs";
@@ -1024,7 +1024,7 @@ try {
       adapter: createPostgresAdapter(owner), repositoryRoot: root, migrationRoot: migrations,
       engine: "postgresql", ...createCiRoleScriptCallbacks(),
     });
-    assert.equal(result.migrationCount, 467);
+    assert.equal(result.migrationCount, EXPECTED_SOURCE_COUNT - HELD_MIGRATIONS.length);
   }
   assert.equal((await owner.query('SELECT EXISTS (SELECT FROM public."User") AS populated')).rows[0].populated, false);
   await owner.query(`ALTER ROLE grainline_app_runtime LOGIN PASSWORD '${app.password}';

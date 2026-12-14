@@ -1599,3 +1599,15 @@ A read-only three-way file comparison with `c1c45dbb1` from `cb6e41ef3` found co
 - `private-table-preparation-runtime-readiness.test.mjs`. Reconcile the exact staged migration sets and test both sides of the cutover. Review cleanly combined provisioning, CI, grant inventory and scenario files too. Recheck seller refund prerequisites and the activation ledger before release.
 
 Local evidence included 1,278 passing tests without skips, scoped lint and project TypeScript. The historical seller analytics release verifier refused the full migration tree. Two initial copies used the wrong successor set. The CI stage through `20260905170000` with `20260901161000` held aside passed separately. No real Stripe, carrier, hosted CI, signed-in browser or production checks in this batch.
+
+## December 14 shared release checks and activity reporting
+
+The delivery inspector now verifies the complete 471-migration digest previously checked only by the package path. Both use the same loader and retain their own ledger stages. The pending Case correction still needs its own release. The three staged migrations retain independent checksums. A same-count fixture changed only a held SQL file and both readers refused it. Disposable PostgreSQL 17 passed the delivery restart and six negative checks, then the separate held shipping sequence including refunds and paid cart. No schema change.
+
+On the complete synthetic chain, 12 sequential staff reads took 223–248 ms through Prisma. Four concurrent results matched. The sample included 50,000 historical users, 3,000 additional makers and 20,000 older commission requests. This is local evidence only. Keep the existing bounded read and disabled flag pending representative data, authorization and privacy review. The 154 focused tests, explicit lint and whitespace checks passed.
+
+### Activity questions to resolve before collecting more
+
+- The staff draft compares repeat buying and selling in fixed periods. It does not identify individual visitors. The optional page count setting covers selected page views only.
+- For support, evaluate using existing order payment, shipment and pickup readiness dates behind the staff role and PIN. Label dates as recorded events. Sales are buyer actions and shipment status can be automated. Neither proves a maker was online. Listing creation can mean a draft. The Listing model has no publication timestamp. UserEmailAddress.lastSeenAt is email history.
+- No new permission, visitor ID, session heartbeat or browsing duration collection was added. If measuring friction, start with setup milestones and checkout outcomes. Separate any future named activity proposal from aggregate reporting and evaluate purpose, access, retention, notice and deletion before implementation.
