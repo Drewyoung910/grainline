@@ -922,10 +922,29 @@ export function customListingAttemptId(userId: string, nonce: string) {
     .digest("hex").slice(0, 36);
 }
 
+function listingReceiptId(userId: string, attempt: string) {
+  return "listing-create:" + createHash("sha256").update(JSON.stringify([userId, attempt])).digest("hex");
+}
+
+// A hard-deleted draft no longer has a Listing row. Its receipt must
+// still consume the attempt, without authorizing access to any listing.
+export function savedListingAttempt(userId: string, attempt: string) {
+  return withDbUserContext(userId, async (client) => {
+    const receipt = await client.systemAuditLog.findUnique({
+      where: { id: listingReceiptId(userId, attempt) },
+    });
+    if (!receipt || receipt.actorType !== "user" || receipt.actorId !== userId ||
+        receipt.action !== "LISTING_CREATED" || receipt.targetType !== "LISTING") return null;
+    const listing = await readListingOwnerActionState(client, receipt.targetId);
+    return { listing: listing && !listing.isPrivate && !listing.archivedAt ? listing : null };
+  });
+}
+
 export function createListingOwner(
   userId: string,
   input: Readonly<{
     customAttempt?: string;
+    listingAttempt?: string;
     status: ListingStatus;
     isPrivate: boolean;
     reservedForUserId: string | null;
@@ -1091,6 +1110,14 @@ export function createListingOwner(
       throw new Error("Listing owner-create authority returned an invalid result");
     }
     if (!row.created) return null;
+    if (!input.isPrivate && input.listingAttempt) {
+      // A duplicate key rolls back this whole transaction including photos.
+      await client.systemAuditLog.create({ data: {
+        id: listingReceiptId(userId, input.listingAttempt), actorType: "user",
+        actorId: userId, action: "LISTING_CREATED", targetType: "LISTING",
+        targetId: listingId, metadata: { version: 1 },
+      } });
+    }
     await syncListingDirectUploadReferences({
       client,
       userId,

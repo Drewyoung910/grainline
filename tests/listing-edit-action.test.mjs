@@ -370,7 +370,9 @@ test("explicit removals still work on a private listing", async () => {
 
 test("new listing submission requires explicit intent and keeps the verified original with its crop", async () => {
   const writes = [];
+  let prior = null;
   const page = loadWithStubs("src/app/dashboard/listings/new/page.tsx", {
+    "node:crypto": crypto,
     "@prisma/client": { ListingStatus },
     "next/navigation": { redirect: path => { throw new Error("redirect:" + path); } },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-1" }) },
@@ -396,7 +398,13 @@ test("new listing submission requires explicit intent and keeps the verified ori
       },
     },
     "@/lib/listingOwnerAccess": {
+      savedListingAttempt: async (actor, attempt) => {
+        assert.equal(actor, "user-1");
+        assert.equal(attempt, writes[0].listingAttempt);
+        return prior;
+      },
       createListingOwner: async (userId, row) => {
+        if (writes.length) throw Error("lost response");
         assert.equal(userId, "user-1");
         writes.push(row);
         return { id: "created", updatedAt: new Date(0) };
@@ -413,7 +421,20 @@ test("new listing submission requires explicit intent and keeps the verified ori
   assert.match((await action(null, data)).error, /Save as Draft/);
   assert.deepEqual(writes, []);
   data.set("saveAsDraft", "true");
+  assert.match((await action(null, data)).error, /reload/);
+  data.set("listingAttempt", crypto.randomUUID());
+  data.append("listingAttempt", crypto.randomUUID());
+  assert.match((await action(null, data)).error, /reload/);
+  data.set("listingAttempt", crypto.randomUUID());
   await assert.rejects(action(null, data), /redirect:.*preview=1/);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].listingAttempt, data.get("listingAttempt"));
+  data.set("saveAsDraft", "false");
+  await assert.rejects(action(null, data), /lost response/);
+  prior = { listing: { sellerId: "seller-1", title: "First desk" } };
+  assert.match((await action(null, data)).error, /First desk.*no changes/);
+  prior = { listing: null };
+  assert.match((await action(null, data)).error, /no longer available/);
   assert.equal(writes.length, 1);
   assert.equal(writes[0].status, ListingStatus.DRAFT);
   assert.equal(writes[0].category, "FURNITURE");

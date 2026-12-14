@@ -23,12 +23,12 @@ function find(node, prop) {
   return node.props?.[prop] || find(node.props?.children, prop);
 }
 
-function ownerAccess(client) {
+function ownerAccess(client, failSync = false) {
   return loadWithStubs("src/lib/listingOwnerAccess.ts", {
     "node:crypto": crypto, "@prisma/client": prisma, "@/lib/textLength": lengths,
     "@/lib/money": money,
     "@/lib/dbUserContext": { withDbUserContext: async (_, run) => run(client) },
-    "@/lib/directUploadLifecycle": { syncListingDirectUploadReferences: async () => {} },
+    "@/lib/directUploadLifecycle": { syncListingDirectUploadReferences: async () => { if (failSync) throw Error("upload sync failed"); } },
   });
 }
 const { customListingAttemptId } = ownerAccess();
@@ -326,7 +326,8 @@ test("real owner insert rejects a second submission and ready-card reuse recheck
     CREATE TYPE "ListingStatus" AS ENUM ('ACTIVE', 'DRAFT', 'PENDING_REVIEW');
     CREATE TYPE "Category" AS ENUM ('FURNITURE');
     CREATE TYPE "ListingType" AS ENUM ('MADE_TO_ORDER');
-    CREATE TABLE "Photo" (id text, "listingId" text);
+    CREATE TABLE "Photo" (id text PRIMARY KEY, "listingId" text, url text, "originalUrl" text,
+      "altText" text, "sortOrder" int, "createdAt" timestamp);
     CREATE TABLE "ListingVariantGroup" ("listingId" text);
     CREATE TABLE "User" (id text PRIMARY KEY, banned boolean DEFAULT false, "deletedAt" timestamp);
     CREATE TABLE "Block" ("blockerId" text, "blockedId" text);
@@ -373,6 +374,46 @@ test("real owner insert rejects a second submission and ready-card reuse recheck
     packagedHeightCm: null, packagedWeightGrams: null, category: "FURNITURE", listingType: "MADE_TO_ORDER",
     stockQuantity: null, shipsWithinDays: null, processingTimeMinDays: 2, processingTimeMaxDays: 7,
     photos: [], variantGroups: [] };
+  await t.test("ordinary saves commit a receipt with photos, blocking changed intent and deleted draft replays", async () => {
+    await db.exec(readFileSync("prisma/migrations/20260529173000_add_system_audit_log/migration.sql", "utf8"));
+    const draft = { ...input, customAttempt: undefined, listingAttempt: nonce, status: "DRAFT",
+      isPrivate: false, reservedForUserId: null, customOrderConversationId: null,
+      photos: [{ url: "crop", originalUrl: "source", altText: "Desk" }] };
+    const run = (operation, failSync = false) => db.transaction(async tx => {
+      const client = {
+        async $queryRaw(parts, ...values) {
+          const sql = parts.reduce((text, part, i) => text + (i ? "$" + i : "") + part, "");
+          return (await tx.query(sql, values)).rows;
+        },
+        systemAuditLog: {
+          findUnique: async ({ where }) => (await tx.query('SELECT * FROM "SystemAuditLog" WHERE id=$1', [where.id])).rows[0],
+          create: async ({ data }) => {
+            await tx.query('INSERT INTO "SystemAuditLog" (id,"actorType","actorId",action,"targetType","targetId",metadata) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+              [data.id, data.actorType, data.actorId, data.action, data.targetType, data.targetId, JSON.stringify(data.metadata)]);
+          },
+        },
+      };
+      return operation(ownerAccess(client, failSync));
+    });
+    const save = api => api.createListingOwner("maker", draft);
+    const replay = api => api.createListingOwner("maker", { ...draft, status: "PENDING_REVIEW", priceCents: 40000 });
+    const lookup = api => api.savedListingAttempt("maker", nonce);
+    const counts = async () => (await db.query('SELECT (SELECT count(*)::int FROM "Listing") AS listings, (SELECT count(*)::int FROM "Photo") AS photos, (SELECT count(*)::int FROM "SystemAuditLog") AS receipts')).rows[0];
+    await assert.rejects(run(save, true), /upload sync failed/);
+    assert.deepEqual(await counts(), { listings: 0, photos: 0, receipts: 0 });
+    const original = await run(save);
+    await assert.rejects(run(replay), { code: "23505" });
+    assert.deepEqual(await counts(), { listings: 1, photos: 1, receipts: 1 });
+    const recovered = await run(lookup);
+    assert.equal(recovered.listing.id, original.id);
+    assert.equal(recovered.listing.status, "DRAFT");
+    assert.equal(recovered.listing.priceCents, 25000);
+    assert.equal(await run(api => api.savedListingAttempt("other", nonce)), null);
+    await db.exec('DELETE FROM "Photo"; DELETE FROM "Listing"');
+    await assert.rejects(run(replay), { code: "23505" });
+    assert.deepEqual(await run(lookup), { listing: null });
+    assert.deepEqual(await counts(), { listings: 0, photos: 0, receipts: 1 });
+  });
   const created = await createListingOwner("maker", input);
   assert.equal(created.id, piece);
   await assert.rejects(createListingOwner("maker", { ...input, priceCents: 40000 }), { code: "23505" });

@@ -111,6 +111,14 @@ These rules exist to survive context compaction and multi-agent handoffs. Read t
   The isolated draft needs compatible release acceptance; do not amend sealed
   migrations or infer that uncommitted objections prevent seven-day auto-close.
 
+- Ordinary listing creation uses a per-draft random attempt field. Keep the
+  seller-scoped LISTING_CREATED receipt in SystemAuditLog in the same transaction
+  as the listing, children and upload references. A duplicate must roll back
+  all inserts, including after a hard delete. Preserve receipts while old
+  submissions can be retried. Recovery reads current state through the listing
+  owner function and must never replay publication or follower notifications.
+  A separate form starts another attempt.
+
 - Manual stock saves use `listingStockMutation.ts`: lock the owned Listing,
   co-commit its exact request receipt in SystemAuditLog, and return saved results
   on retry without repeating the delta. Never replace uncertain requests with

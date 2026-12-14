@@ -1,4 +1,6 @@
 // src/app/dashboard/listings/new/page.tsx
+import { randomUUID } from "node:crypto";
+import ListingAttempt from "./ListingAttempt";
 import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -44,6 +46,7 @@ import { applyVersionBoundListingAiReviewTransition } from "@/lib/listingAiRevie
 import {
   assignListingOwnerMetros,
   createListingOwner,
+  savedListingAttempt,
   listingOwnerActionState,
   listingOwnerAiReviewContext,
 } from "@/lib/listingOwnerAccess";
@@ -70,6 +73,13 @@ async function createListing(_prevState: unknown, formData: FormData) {
   if (!rlOk) return { ok: false, error: "You can create up to 20 listings per day. Try again tomorrow." };
 
   const { seller } = await ensureSeller();
+
+  const attempts = formData.getAll("listingAttempt");
+  const listingAttempt = attempts[0];
+  if (attempts.length !== 1 || typeof listingAttempt !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(listingAttempt)) {
+    return { ok: false, error: "Check Workshop listings, then reload this form before saving." };
+  }
 
   // 2. Check chargesEnabled for publish (not for draft)
   if (!saveAsDraft && !seller.chargesEnabled) {
@@ -163,6 +173,7 @@ async function createListing(_prevState: unknown, formData: FormData) {
 
   // 3. Create listing with status based on saveAsDraft
   const created = await createListingOwner(seller.userId, {
+    listingAttempt,
     status: saveAsDraft ? ListingStatus.DRAFT : ListingStatus.PENDING_REVIEW,
     isPrivate: false,
     reservedForUserId: null,
@@ -199,7 +210,21 @@ async function createListing(_prevState: unknown, formData: FormData) {
         inStock: option.inStock,
       })),
     })),
+  }).catch(async (error) => {
+    // Only a committed receipt can establish a prior save. Never resume
+    // publishing from a retry (even if it chose a different submit button).
+    const prior = await savedListingAttempt(seller.userId, listingAttempt);
+    if (!prior) throw error;
+    return { replayed: true as const, listing: prior.listing };
   });
+  if (created && "replayed" in created) {
+    revalidatePath("/dashboard/listings");
+    const listing = created.listing;
+    if (!listing || listing.sellerId !== seller.id) {
+      return { ok: false, error: "This form was already saved. That listing is no longer available. Start a new form to create another." };
+    }
+    return { ok: false, error: `“${listing.title}” was already saved. This retry made no changes. Open it in Workshop listings to check its status or make edits.` };
+  }
   if (!created) {
     return { ok: false, error: "Your shop changed while the listing was being saved. Refresh and try again." };
   }
@@ -422,7 +447,15 @@ export default async function NewListingPage({
 
       <h1 className="font-display page-title mb-6">Create a listing</h1>
 
-      <ActionForm action={createListing} className="space-y-4" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
+      <ActionForm
+        key={seller.userId}
+        action={createListing} className="space-y-4" preventEnterSubmit preserveOnError warnOnUnsavedChanges
+        connectionErrorMessage={{
+          offline: "You’re offline. When you reconnect, check Workshop listings or retry this same form.",
+          unconfirmed: "We couldn’t confirm the save. Check Workshop listings or retry this same form before starting another.",
+        }}
+      >
+        <ListingAttempt initial={randomUUID()} />
         <div>
           <label htmlFor="listing-title" className="block text-sm font-medium text-neutral-700 mb-1">Title</label>
           <InputCharCounter id="listing-title" name="title" maxLength={100} required />
@@ -542,6 +575,7 @@ export default async function NewListingPage({
           </p>
         )}
       </ActionForm>
+      <Link href="/dashboard/listings" className="mt-4 inline-block text-sm underline">Workshop listings</Link>
     </main>
   );
 }
