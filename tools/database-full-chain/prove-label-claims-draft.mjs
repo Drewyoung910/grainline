@@ -689,12 +689,59 @@ async function packages(a, b, afterPause) {
     assert.deepEqual((await staffRead()).packages.map(p => p.labelPackageId), [null, second]);
     assert.deepEqual((await read("buyer")).map(p => p.voided), [true, false]);
     await assert.rejects(oldVoid(), { code: "23514" });
+    const shipment = async () => (await owner.query(`SELECT "fulfillmentStatus","shippedAt","estimatedDeliveryDate",
+      (SELECT count(*) FROM public."Notification" WHERE link='/dashboard/orders/'||$1) AS alerts
+      FROM public."Order" WHERE id=$1`, [orderId])).rows[0];
+    const before = await shipment();
+    assert.equal(before.fulfillmentStatus, "SHIPPED");
+    assert.ok(before.shippedAt);
+    const updateTracking = (packageId, overrides = {}) => manual.transitionSellerOrderFulfillment({
+      ...input, packageId, replacement: true, action: "shipped", trackingCarrier: "UPS",
+      trackingNumber: "UPDATED1", ...overrides,
+    }, a);
+    assert.equal((await updateTracking(first, { actorUserId: "buyer" })).outcome, "unauthorized");
+    assert.equal((await updateTracking(first, { replacement: false })).outcome, "conflict");
+    assert.equal((await updateTracking(second)).outcome, "conflict");
+    for (const change of [
+      `"fulfillmentStatus"='DELIVERED',"deliveredAt"=now()`,
+      `"sellerRefundId"='pending',"sellerRefundLockedAt"=now()`,
+      `"buyerDataPurgedAt"=now()`,
+    ]) {
+      await a.db.query("BEGIN");
+      try {
+        // Exercise these states using the fixture owner for setup only.
+        await owner.query(`UPDATE public."Order" SET ${change} WHERE id=$1`, [orderId]);
+        assert.equal((await updateTracking(first)).outcome, "conflict");
+      } finally {
+        await a.db.query("ROLLBACK");
+        await owner.query(`UPDATE public."Order" SET "fulfillmentStatus"='SHIPPED',"deliveredAt"=NULL,
+          "sellerRefundId"=NULL,"sellerRefundLockedAt"=NULL,"buyerDataPurgedAt"=NULL WHERE id=$1`, [orderId]);
+      }
+    }
+    assert.equal((await updateTracking(first)).outcome, "package_recorded");
+    assert.equal((await updateTracking(first)).outcome, "conflict");
+    assert.deepEqual(await shipment(), before);
+    assert.equal((await read("buyer"))[0].tracking, "UPDATED1");
+    assert.equal((await staffRead()).packages[0].tracking, "UPDATED1");
+    assert.equal((await pdf(first)).status, 403);
+    assert.equal((await pdf(second)).headers.get("location"), "https://example.test/label-2");
+    await refund("LABEL_BLOCKED");
     assert.equal(await reconcile(second), "updated");
     assert.equal(await status(), "VOIDED");
+    // Package-only predecessor. The separate refund lifecycle draft must hold
+    // this case for seller accounting before any real provider request.
     await refund("READY");
     assert.equal((await pdf(second)).status, 403);
     assert.equal(await reconcile(second), "not_purchased");
-    console.log("PG17 package void preserved sibling download and refund hold until final confirmation");
+    await owner.query(`INSERT INTO public."OrderPaymentEvent" (id,"orderId","stripeEventId","stripeObjectId","stripeObjectType",
+      "eventType","amountCents",currency,status,metadata,"stripeEventCreatedSeconds")
+      SELECT 'pkg_dispute',id,'evt_pkgdispute','du_pkgdispute','dispute','DISPUTE',500,'usd','needs_response',
+        jsonb_build_object('chargeId',"stripeChargeId",'disputeId','du_pkgdispute',
+          'stripeEventType','charge.dispute.created','stripeEventCreated',extract(epoch FROM now())::bigint,
+          'orderingAction','applied'),extract(epoch FROM now())::bigint
+      FROM public."Order" WHERE id=$1`, [orderId]);
+    assert.equal((await updateTracking(second, { trackingNumber: "UPDATED2" })).reason, "open_dispute");
+    console.log("PG17 shipped replacement preserved dates, sibling PDF and refund hold and refused dispute");
     await seedOrder("outside", true);
     const [one, two] = await read("maker", "outside");
     const send = (packageId, trackingNumber) => manual.transitionSellerOrderFulfillment({

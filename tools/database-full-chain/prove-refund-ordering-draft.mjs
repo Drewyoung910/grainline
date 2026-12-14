@@ -1806,6 +1806,20 @@ async function proveCaseAmounts(lifecycle, staffClient) {
   const [finalized] = (await refundInventory()).amountSummary;
   assert.equal(finalized.case_recorded_unfinished, pending.case_recorded_unfinished);
 
+  const postage = await openAmountCase("postagehold", 12999);
+  await owner.query(`UPDATE public."Order" SET "stripeTransferId"='tr_postage',
+    "labelStatus"='VOIDED',"labelClawbackGeneration"=1 WHERE id='postagehold'`);
+  const postageHeld = error => sqlErrors.getPrismaRawSqlState(error) === "G1304";
+  await assert.rejects(prepare(postage), postageHeld);
+  await assert.rejects(prepare({ ...postage, resolution: "REFUND_PARTIAL", partialRefundAmountCents: 500 }), postageHeld);
+  assert.equal((await prepare({ ...postage, resolution: "DISMISSED" })).status, "LOCAL_READY");
+  await order("sellerpostage");
+  await owner.query(`UPDATE public."Order" SET "stripeTransferId"='tr_sellerpostage',
+    "stripePaymentIntentId"='pi_sellerpostage',"labelStatus"='VOIDED',
+    "labelClawbackReversalId"='trr_postage' WHERE id='sellerpostage'`);
+  const [sellerHold] = await app.$queryRaw`SELECT public.grainline_seller_refund_preflight('maker','sellerpostage') AS decision,
+    public.grainline_seller_refund_claim('maker','sellerpostage') AS claim`;
+  assert.deepEqual(sellerHold, { decision: "LABEL_BLOCKED", claim: null });
   const beforeDismissals = await workload();
   for (const [id, charged, subtotal] of [["casehigher", 13999], ["caselower", 11999],
     ["casezero", 0], ["casenosub", null, 0]]) {
@@ -1833,6 +1847,13 @@ async function proveCaseAmounts(lifecycle, staffClient) {
   const part = await prepare({ ...await openAmountCase("caseparttotal", 12999),
     resolution: "REFUND_PARTIAL", partialRefundAmountCents: 500 });
   assert.equal(await allowed(part), true);
+  await owner.query(`UPDATE public."Order" SET "stripeTransferId"='tr_oldclaim',
+    "labelClawbackGeneration"=1 WHERE id='caseparttotal'`);
+  assert.equal(await allowed(part), false);
+  await owner.query(`UPDATE public."Order" SET "stripeTransferId"=NULL,
+    "labelClawbackGeneration"=0 WHERE id='caseparttotal'`);
+  assert.equal(await allowed(part), true);
+  console.log("PG17 prior postage holds seller and Case refunds including pre-existing claim creation");
   assert.equal((await workload()).cases, beforeDismissals.cases + 2, "include full and partial claims");
   await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=13999 WHERE id='caseparttotal'`);
   assert.equal(await allowed(part), false);

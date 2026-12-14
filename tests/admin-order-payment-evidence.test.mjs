@@ -162,6 +162,12 @@ test("Case amount conflicts stop before Stripe and checking an existing claim sk
   assert.match(blocked.headers.get("cache-control"), /no-store/);
   assert.match((await blocked.json()).error, /order amounts/);
   assert.deepEqual(calls.splice(0), ["pin", "legacy", "prepare"]);
+  conflict.meta.code = "G1304";
+  const postage = await send({ resolution: "REFUND_FULL" });
+  assert.equal(postage.status, 409);
+  assert.match((await postage.json()).error, /shipping deductions/);
+  assert.deepEqual(calls.splice(0), ["pin", "legacy", "prepare"]);
+  conflict.meta.code = "G1303";
   for (const [resolution, cents] of [["CHECK_FULL", null], ["CHECK_PARTIAL", 500]]) {
     const result = await send({ resolution, refundAmountCents: cents });
     assert.equal(result.status, 409);

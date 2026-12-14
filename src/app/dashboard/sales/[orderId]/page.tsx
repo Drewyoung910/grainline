@@ -122,9 +122,8 @@ export default async function SellerOrderDetailPage({
   if (!order) notFound();
   const packages = PACKAGE_FULFILLMENT === true ? await orderPackages(me.id, order.id) : [];
   const replacementBox = packages.find(parcel => parcel.voided && !parcel.replacement);
-  const nextBox = packages.some(parcel => !parcel.carrier)
-    ? replacementBox ?? packages.find(parcel => !parcel.carrier)
-    : undefined;
+  const nextBox = replacementBox ?? packages.find(parcel => !parcel.carrier);
+  const postageReview = packages.some(parcel => parcel.voided && (parcel.cents ?? 0) > 0);
   const previousCostCents = packages.reduce((sum, parcel) => sum + (parcel.cents ?? 0), 0);
   const externalRefund = (
     await sellerRefundOutcomes(me.id, [order.id])
@@ -708,7 +707,13 @@ export default async function SellerOrderDetailPage({
         </div>
       )}
       {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
-        && order.labelStatus !== "PURCHASED" && (
+        && order.labelStatus !== "PURCHASED" && postageReview && (
+        <p className="card-section px-4 py-3 text-sm text-neutral-600">
+          Contact support before refunding. We need to check the original label charges and any carrier credits.
+        </p>
+      )}
+      {order.paidAt && sellerRefundState === "NONE" && !externalRefund && !hasCaseRefund
+        && order.labelStatus !== "PURCHASED" && !postageReview && (
         <SellerRefundPanel
           key={refundPanelKey}
           orderId={order.id}
@@ -757,7 +762,7 @@ export default async function SellerOrderDetailPage({
             </div>
           ) : (
             <>
-              {caseUnresolved && status === "PENDING" && (
+              {caseUnresolved && (status === "PENDING" || replacementBox) && (
                 <div className="rounded-md border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-600">
                   Shipping, labels and pickup are paused while the case on this order is open.
                 </div>
@@ -773,7 +778,8 @@ export default async function SellerOrderDetailPage({
                 </div>
               )}
 
-              {nextBox && status === "PENDING" && !caseUnresolved && (
+              {nextBox && !caseUnresolved && !order.buyerDataPurgedAt && !order.deliveredAt &&
+                (status === "PENDING" || (status === "SHIPPED" && replacementBox && order.shippedAt)) && (
                 <section key={nextBox.id} className="space-y-3">
                   <h3 className="font-medium">Package {packages.indexOf(nextBox) + 1} of {packages.length}</h3>
                   <p className="text-sm [overflow-wrap:anywhere]">
@@ -782,6 +788,7 @@ export default async function SellerOrderDetailPage({
                   {replacementBox ? (
                     <>
                       <p className="text-sm">The original label was voided or reconciled. If you shipped this box with a replacement label bought elsewhere, enter its new tracking number. This won’t buy postage or issue a credit.</p>
+                      {status === "SHIPPED" && <p className="text-sm">The buyer will see the new tracking on this order. The original shipment date and delivery estimate stay the same.</p>}
                       <FulfillmentActionForm orderId={order.id} packageId={replacementBox.id} replacement action="shipped" />
                       <p className="text-xs text-neutral-600">Contact support if you need to cancel or check a postage credit.</p>
                     </>

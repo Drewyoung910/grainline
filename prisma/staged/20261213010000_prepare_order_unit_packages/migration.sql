@@ -578,6 +578,16 @@ BEGIN
       updated := replace(updated, E'DECLARE\n', E'DECLARE\n  replacing boolean := p_action = ''replace_tracking'';\n');
       updated := replace(updated, E'BEGIN\n', E'BEGIN\n  IF replacing THEN p_action := ''shipped''; END IF;\n');
       updated := replace(updated, 'OR p_action IS NULL', 'OR p_action IS DISTINCT FROM ''shipped''');
+      -- Replacing a reconciled label never transitions the order a second
+      -- time. Keep the order lock and the original case and payment guards.
+      updated := replace(updated, 'IF locked_order."fulfillmentStatus"::text <> ''PENDING'' THEN',
+        $src$IF (locked_order."fulfillmentStatus"::text IS DISTINCT FROM 'PENDING'
+      AND NOT (replacing AND locked_order."fulfillmentStatus" IS NOT DISTINCT FROM 'SHIPPED'))
+    OR (replacing AND (locked_order."buyerDataPurgedAt" IS NOT NULL
+      OR locked_order."deliveredAt" IS NOT NULL OR locked_order."shippedAt" IS NULL
+        AND locked_order."fulfillmentStatus"::text='SHIPPED')) THEN$src$);
+      updated := replace(updated, 'parcel := public.grainline_next_package(locked_order.id);',
+        'parcel := CASE WHEN replacing THEN p_package_id ELSE public.grainline_next_package(locked_order.id) END;');
       -- Keep the last carrier in the audit without attributing every package to it.
       updated := replace(updated, '''trackingCarrier'', CASE WHEN p_action', '''lastPackageCarrier'', CASE WHEN p_action');
       EXECUTE updated;
@@ -668,7 +678,7 @@ BEGIN
      'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
      'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
      'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship');
-  IF definitions IS DISTINCT FROM 'bcc663b107d8ca3361f94eb8db84286dea20c1e8bd6c974f7baab36c08b6a6d7' THEN
+  IF definitions IS DISTINCT FROM '66ee76dae663e0cecece0bf92cd90c34edaf129d42a51a41d75f61a5fae5b1f9' THEN
     RAISE EXCEPTION 'Package routine definitions changed %', definitions;
   END IF;
   IF NOT EXISTS (

@@ -27,7 +27,9 @@ Use a private SQL table with ENABLE and FORCE and no policies. A row contains pa
 
 ## Gates
 
-- **FIX_BEFORE_ACTIVATION** Exercise the package selector with a signed-in staff account and real sandbox evidence. Verify carrier credit, seller accounting, refund handling and replacement or cancellation after a partial void. A void records external action only. It cannot issue a carrier credit, reverse a deduction, reopen a shipped order or buy a replacement. On pending orders, the maker can explicitly supply outside replacement tracking before preparing the remaining boxes. Check support recovery for already shipped orders and confirm carrier credit and seller settlement separately before enabling issuance.
+- **FIX_BEFORE_ACTIVATION** Exercise the package selector with a signed-in staff account and real sandbox evidence. Verify carrier credit, seller accounting, refund handling and replacement or cancellation after a partial void. A void records external action only. It cannot issue a carrier credit, reverse a deduction, reopen a shipped order or buy a replacement. The maker can explicitly supply outside replacement tracking on pending and shipped orders. Confirm carrier credit and seller settlement separately before enabling issuance.
+
+- **FIX_BEFORE_ACTIVATION** Rehearse the refund lifecycle hold with package issuance and rollback in one database. Require a durable staff reconciliation path for prior postage deductions before allowing refunds against reduced transfers.
 
 - **FIX_BEFORE_ACTIVATION** Require the pending-order Case correction and verify the real predecessor ledger, owner, grants, exact functions and rollback. Test the protected path against both app versions. Keep package readers enabled when issuance pauses.
 - **FIX_BEFORE_ACTIVATION** Verify carrier and payment sandbox retries, manual tracking, mixed and partial refunds, payout, staff recovery, receipts, exports, deletion and mobile fulfillment with the deployed roles. Prove old issuers drained. See [release checklist](deferred-launch-backlog.md#per-unit-shipping).

@@ -318,6 +318,12 @@ BEGIN
         $guard$  IF public.grainline_refund_needs_review(locked_order.id) THEN
     RETURN 'AMBIGUOUS';
   END IF;
+  -- Postage reduces the original transfer even after an external void.
+  -- A later free label clears the latest reversal ID, not the generation.
+  IF locked_order."sellerRefundId" IS NULL AND locked_order."stripeTransferId" IS NOT NULL
+     AND (locked_order."labelClawbackGeneration">0 OR locked_order."labelClawbackReversalId" IS NOT NULL) THEN
+    RETURN 'LABEL_BLOCKED';
+  END IF;
 
   -- This is the exact predecessor cleanup$guard$);
     ELSIF spec.kind='claim' THEN
@@ -327,6 +333,10 @@ BEGIN
     RETURN NULL;
   END IF;
 
+  IF locked_order."sellerRefundId" IS NULL AND locked_order."stripeTransferId" IS NOT NULL
+     AND (locked_order."labelClawbackGeneration">0 OR locked_order."labelClawbackReversalId" IS NOT NULL) THEN
+    RETURN NULL;
+  END IF;
   IF locked_order."sellerRefundId" = 'pending'$guard$);
     ELSIF spec.kind='group' THEN
       definition := replace(definition, 'WHEN total.cents > 0',
@@ -384,6 +394,9 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalo
     CROSS JOIN LATERAL (SELECT o."itemsSubtotalCents"::bigint + coalesce(o."shippingAmountCents",0)
       + coalesce(o."giftWrappingPriceCents",0) + coalesce(o."taxAmountCents",0) AS total) amount
     WHERE (o."refundClaimId"=p_claim OR o."caseResolutionClaimId"=p_claim)
+      -- Stop new provider writes, including retries. Keep discovery available.
+      AND (o."stripeTransferId" IS NULL OR
+        (o."labelClawbackGeneration"=0 AND o."labelClawbackReversalId" IS NULL))
       -- Also protect claims made before the preparation guards.
       AND o."itemsSubtotalCents" > 0
       AND (o."chargedTotalCents" IS NULL OR o."chargedTotalCents" = amount.total)
@@ -606,6 +619,11 @@ BEGIN
        OR (locked_order."chargedTotalCents" IS NOT NULL
            AND locked_order."chargedTotalCents" <> order_total_cents) THEN
       RAISE EXCEPTION 'Case refund total requires review' USING ERRCODE='G1303';
+    END IF;
+    IF EXISTS (SELECT FROM public."Order" o WHERE o.id=locked_order.id
+        AND o."stripeTransferId" IS NOT NULL
+        AND (o."labelClawbackGeneration">0 OR o."labelClawbackReversalId" IS NOT NULL)) THEN
+      RAISE EXCEPTION 'Review prior shipping deductions before refund' USING ERRCODE='G1304';
     END IF;
     IF locked_order."stripePaymentIntentId" IS NULL$guard$);
       IF regexp_count(definition,'G1303') <> 1

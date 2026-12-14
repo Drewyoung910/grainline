@@ -195,8 +195,8 @@ export default function AdminOrderActions({
           <p className="text-sm text-amber-900">
             Only use this after staff has voided or reconciled the carrier label outside Grainline.
             {packageLabels
-              ? " Match the package to the carrier confirmation. Refunds remain blocked while any purchased label is outstanding."
-              : " Recording the label as voided removes the app-level refund block."}
+              ? " Match the package to the carrier confirmation. Review prior postage deductions separately. Recording this does not credit the maker."
+              : " Recording this does not credit postage or guarantee refund eligibility."}
           </p>
           <form
             action={labelAction}
@@ -206,7 +206,7 @@ export default function AdminOrderActions({
               const chosen = packageLabels?.find(option => option.id === id);
               const confirmed = packageLabels
                 ? chosen && window.confirm(`Confirm the carrier void or external reconciliation for ${chosen.description} only.`)
-                : window.confirm("Confirm that the carrier label has already been voided or externally reconciled. Recording this removes the app-level refund block.");
+                : window.confirm("Confirm that the carrier label has already been voided or externally reconciled. Check prior postage deductions before refunding.");
               if (!confirmed) {
                 event.preventDefault();
               }

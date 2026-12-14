@@ -68,6 +68,12 @@ function authorityFailureResponse(
       { status: HTTP_STATUS.CONFLICT },
     );
   }
+  if (stage === "prepare" && sqlState === "G1304") {
+    return privateJson(
+      { error: "Review the shipping deductions and remaining seller transfer before refunding. No new refund was issued." },
+      { status: HTTP_STATUS.CONFLICT },
+    );
+  }
   if (stage === "prepare" && sqlState === "G1303") {
     return privateJson(
       { error: "Check the order amounts against the original charge before issuing a refund." },
