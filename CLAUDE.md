@@ -613,6 +613,8 @@ Self-contained `"use client"` component with trigger button + modal overlay:
 - Returns `{ conversationId }`
 
 ### Custom listing creation (`/dashboard/listings/custom`)
+
+- Reopening a private SOLD piece requires owner evidence of no order items and no open checkout both before review and under the listing lock before ACTIVE or PENDING_REVIEW. Keep manual corrections possible. Never send a reserved piece to followers or retry a committed verdict because a follow-up failed.
 URL: `/dashboard/listings/custom?conversationId=[id]&buyerId=[id]`
 - Seller-only page (uses `ensureSeller()`)
 - Shows buyer's `custom_order_request` details at top (amber reference card)

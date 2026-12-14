@@ -320,10 +320,11 @@ function sqlFunction(migration, name) {
 }
 
 test("real owner insert rejects a second submission and ready-card reuse rechecks eligibility", async t => {
-  const db = new PGlite();
+  // Match adapter-pg's UTC decoding for Prisma timestamp without time zone.
+  const db = new PGlite({ parsers: { 1114: value => new Date(value.replace(" ", "T") + "Z") } });
   t.after(() => db.close());
   await db.exec(`
-    CREATE TYPE "ListingStatus" AS ENUM ('ACTIVE', 'DRAFT', 'PENDING_REVIEW');
+    CREATE TYPE "ListingStatus" AS ENUM ('ACTIVE', 'DRAFT', 'PENDING_REVIEW', 'SOLD', 'SOLD_OUT');
     CREATE TYPE "Category" AS ENUM ('FURNITURE');
     CREATE TYPE "ListingType" AS ENUM ('MADE_TO_ORDER');
     CREATE TABLE "Photo" (id text PRIMARY KEY, "listingId" text, url text, "originalUrl" text,
@@ -418,6 +419,59 @@ test("real owner insert rejects a second submission and ready-card reuse recheck
   assert.equal(created.id, piece);
   await assert.rejects(createListingOwner("maker", { ...input, priceCents: 40000 }), { code: "23505" });
   assert.deepEqual((await db.query('SELECT id, "priceCents" FROM "Listing"')).rows, [{ id: piece, priceCents: 25000 }]);
+  await t.test("seller cannot reopen a custom piece with an order or a pending checkout", async () => {
+    await db.exec(`
+      ALTER TABLE "Conversation" ADD COLUMN "contextListingId" text;
+      CREATE TABLE "OrderItem" ("listingId" text);
+      CREATE TABLE "Review" ("listingId" text);
+      CREATE TABLE "CheckoutStockReservation" (status text, "reservedItems" jsonb, "sourceSnapshot" jsonb);
+    `);
+    const sql = readFileSync("prisma/migrations/20261013040000_add_listing_archived_at/migration.sql", "utf8");
+    const start = sql.indexOf("CREATE FUNCTION public.grainline_listing_delete_reference_state(");
+    const end = sql.indexOf("REVOKE ALL ON FUNCTION", start);
+    assert.ok(start >= 0 && end > start);
+    await db.exec(sql.slice(start, end));
+    const { canReopenCustomSale } = ownerAccess(port);
+    assert.equal(await canReopenCustomSale("maker", piece), true);
+    assert.equal(await canReopenCustomSale("buyer", piece), false);
+    await db.query(`INSERT INTO "CheckoutStockReservation" VALUES ('SESSION_CREATED','[]',$1)`,
+      [JSON.stringify({ items: [{ listing: { id: piece } }] })]);
+    assert.equal(await canReopenCustomSale("maker", piece), false);
+    await db.exec('DELETE FROM "CheckoutStockReservation"');
+    await db.exec(sqlFunction(null, "grainline_listing_owner_delete_lock"));
+    await db.exec(sqlFunction(null, "grainline_listing_owner_review_transition"));
+    await db.exec(`
+      ALTER TABLE "Listing" ADD COLUMN "sellerPubliclyOrderable" boolean DEFAULT true,
+        ADD COLUMN "aiReviewScore" double precision, ADD COLUMN "aiReviewFlags" text[];
+      UPDATE "Listing" SET status='SOLD';
+    `);
+    const { applyVersionBoundListingAiReviewTransition: apply } = loadWithStubs("src/lib/listingAiReviewTransition.ts", {
+      "@prisma/client": prisma, "@/lib/textLength": lengths, "@/lib/listingOwnerAccess": ownerAccess(port),
+      "@/lib/dbUserContext": { withDbUserContext: (_, run) => db.transaction(tx => run({
+        async $queryRaw(parts, ...values) {
+          if (parts.text) return (await tx.query(parts.text, parts.values)).rows;
+          const sql = parts.reduce((text, part, i) => text + (i ? "$" + i : "") + part, "");
+          return (await tx.query(sql, values)).rows;
+        },
+      })) },
+    });
+    const transition = status => apply("maker", {
+      listingId: piece, reviewedAt: created.updatedAt, sourceStatus: "SOLD", status, flags: [], score: 1,
+    });
+    assert.equal(await canReopenCustomSale("maker", piece), true);
+    await db.query(`INSERT INTO "CheckoutStockReservation" VALUES ('SESSION_CREATED','[]',$1)`,
+      [JSON.stringify({ items: [{ listing: { id: piece } }] })]);
+    assert.equal(await transition("ACTIVE"), false);
+    await db.exec('DELETE FROM "CheckoutStockReservation"');
+    await db.query('INSERT INTO "OrderItem" VALUES ($1)', [piece]);
+    assert.equal(await canReopenCustomSale("maker", piece), false);
+    assert.equal(await transition("ACTIVE"), false);
+    assert.equal(await transition("PENDING_REVIEW"), false);
+    assert.equal((await listingOwnerActionState("maker", piece)).status, "SOLD");
+    await db.exec('DELETE FROM "OrderItem"');
+    assert.equal(await transition("ACTIVE"), true);
+    await db.exec(`UPDATE "Listing" SET status='PENDING_REVIEW'`);
+  });
   const savedRow = await listingOwnerActionState("maker", piece);
   assert.equal(savedRow.customOrderConversationId, "thread");
   assert.equal(savedRow.reservedForUserId, "buyer");

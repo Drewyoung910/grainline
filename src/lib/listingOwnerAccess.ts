@@ -865,6 +865,20 @@ export function listingOwnerActionState(userId: string, listingId: string) {
   );
 }
 
+// A manually marked sale can be reversed, but a purchased custom piece
+// must stay sold. Read only the two owner-scoped flags needed here.
+export function canReopenCustomSale(userId: string, listingId: string) {
+  return withDbUserContext(userId, (client) => customSaleHasNoOrders(client, userId, listingId));
+}
+
+export async function customSaleHasNoOrders(client: DbUserContextTransactionClient, userId: string, listingId: string) {
+  const rows = await client.$queryRaw<Array<{ hasOrderItems: boolean; hasCheckoutReservations: boolean }>>`
+    SELECT "hasOrderItems", "hasCheckoutReservations"
+    FROM public.grainline_listing_delete_reference_state(${userId}::text, ${listingId}::text)
+  `;
+  return rows.length === 1 && rows[0].hasOrderItems === false && rows[0].hasCheckoutReservations === false;
+}
+
 export function assignListingOwnerMetros(
   userId: string,
   input: Readonly<{

@@ -31,7 +31,7 @@ export default function ResubmitButton({
                 setMessage("Resubmitted for review.");
               }
             } catch {
-              setMessage("Failed to resubmit.");
+              setMessage("We couldn’t confirm the change. Reload to check the listing status.");
             }
           });
         }}
@@ -39,7 +39,7 @@ export default function ResubmitButton({
       >
         {isPending ? "..." : label}
       </button>
-      {message && <span className="text-[10px] text-neutral-500">{message}</span>}
+      {message && <span role="status" className="text-xs text-neutral-600">{message}</span>}
     </>
   );
 }

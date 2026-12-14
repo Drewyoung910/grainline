@@ -1,4 +1,5 @@
 import { ListingStatus, Prisma } from "@prisma/client";
+import { customSaleHasNoOrders, lockListingOwnerDeleteState } from "@/lib/listingOwnerAccess";
 import { withDbUserContext } from "@/lib/dbUserContext";
 import { isTextWithinCodePointRange } from "@/lib/textLength";
 
@@ -74,6 +75,16 @@ export async function applyVersionBoundListingAiReviewTransitionState(
   }
 
   return withDbUserContext(userId, async (client) => {
+    // Review can take seconds. Lock and recheck before *either* transition:
+    // moving an ordered piece back to pending would also allow a later approval.
+    if (input.sourceStatus === ListingStatus.SOLD) {
+      const locked = await lockListingOwnerDeleteState(client, input.listingId);
+      if (!locked || locked.status !== input.sourceStatus || locked.archivedAt ||
+          locked.updatedAt.getTime() !== input.reviewedAt.getTime() ||
+          (locked.isPrivate && !(await customSaleHasNoOrders(client, userId, input.listingId)))) {
+        return Object.freeze({ applied: false, updatedAt: null });
+      }
+    }
     const flagsSql = input.flags.length > 0
       ? Prisma.sql`ARRAY[${Prisma.join([...input.flags])}]::text[]`
       : Prisma.sql`ARRAY[]::text[]`;

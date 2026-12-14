@@ -562,7 +562,7 @@ async function updateListing(
       )
     ) {
       const { publishListingAction } = await import("@/app/seller/[id]/shop/actions");
-      const publishResult = await publishListingAction(listingId);
+      const publishResult = await publishListingAction(listingId, updatedListing.updatedAt.getTime());
       if ("error" in publishResult) {
         return { ok: false, error: publishResult.error };
       }

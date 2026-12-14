@@ -56,6 +56,14 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 const PUBLISH_REQUIRES_STRIPE_MESSAGE = "Connect Stripe payouts before publishing. Save as Draft is still available.";
 const PUBLISH_REQUIRES_ACTIVE_SHOP_MESSAGE = "Turn off vacation mode before publishing. Save as Draft is still available.";
 
+function refreshAfterSave(refresh: () => void) {
+  try {
+    refresh();
+  } catch (error) {
+    logServerError(error, { source: "listing_create_cache_refresh", level: "warning" });
+  }
+}
+
 async function createListing(_prevState: unknown, formData: FormData) {
   "use server";
 
@@ -218,7 +226,9 @@ async function createListing(_prevState: unknown, formData: FormData) {
     return { replayed: true as const, listing: prior.listing };
   });
   if (created && "replayed" in created) {
-    revalidatePath("/dashboard/listings");
+    refreshAfterSave(() => {
+      revalidatePath("/dashboard/listings");
+    });
     const listing = created.listing;
     if (!listing || listing.sellerId !== seller.id) {
       return { ok: false, error: "This form was already saved. That listing is no longer available. Start a new form to create another." };
@@ -230,8 +240,11 @@ async function createListing(_prevState: unknown, formData: FormData) {
   }
   let reviewedListingVersion = created.updatedAt;
 
-  revalidatePath("/browse");
-  revalidatePath("/dashboard");
+  refreshAfterSave(() => {
+    revalidatePath("/browse");
+    revalidatePath("/dashboard");
+    revalidatePath("/dashboard/listings");
+  });
 
   // Assign metro geography from seller's location — non-fatal (runs for both draft and publish)
   try {
@@ -360,10 +373,18 @@ async function createListing(_prevState: unknown, formData: FormData) {
   // Only notify followers if the listing went live (not held for review)
   const finalListing = await listingOwnerActionState(seller.userId, created.id);
   if (finalListing?.status === "ACTIVE" && activatedByThisReview) {
-    await syncGuildMemberListingThreshold(seller.id);
-    revalidateListingSearchCaches();
-    revalidateFeaturedMakerCaches();
-    revalidateFooterMetrosCache();
+    await syncGuildMemberListingThreshold(seller.id).catch((error) => {
+      logServerError(error, {
+        source: "listing_create_guild_threshold",
+        level: "warning",
+        extra: { listingId: created.id, sellerProfileId: seller.id },
+      });
+    });
+    refreshAfterSave(() => {
+      revalidateListingSearchCaches();
+      revalidateFeaturedMakerCaches();
+      revalidateFooterMetrosCache();
+    });
     // First active listing might earn this seller the Founding Maker badge.
     await maybeGrantFoundingMaker(seller.id);
     await sendFirstListingCongratsIfFirst({

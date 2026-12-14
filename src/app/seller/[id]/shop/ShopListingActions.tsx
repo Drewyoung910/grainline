@@ -48,7 +48,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
   return (
     <div className="mt-1 flex flex-wrap gap-2 px-0.5">
       {toast && (
-        <span className="w-full text-xs text-neutral-500">{toast}</span>
+        <span role="status" className="w-full text-xs text-neutral-600">{toast}</span>
       )}
 
       {/* Publish — DRAFT only */}
@@ -56,20 +56,16 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
-              try {
-                const result = await publishListingAction(listingId);
-                if ("error" in result) {
-                  showToast(result.error);
-                } else if (result.warning) {
-                  showToast(result.warning);
-                } else if (result.status === "ACTIVE") {
-                  showToast("Published.");
-                } else {
-                  showToast("Sent for review. We'll let you know once it's approved.");
-                }
-              } catch (e) {
-                showToast(e instanceof Error ? e.message : "Failed to publish.");
+            runAction(async () => {
+              const result = await publishListingAction(listingId);
+              if ("error" in result) {
+                showToast(result.error);
+              } else if (result.warning) {
+                showToast(result.warning);
+              } else if (result.status === "ACTIVE") {
+                showToast("Published.");
+              } else {
+                showToast("Sent for review. We'll let you know once it's approved.");
               }
             })
           }
@@ -164,20 +160,16 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <button
           disabled={isPending}
           onClick={() =>
-            startTransition(async () => {
-              try {
-                const result = await publishListingAction(listingId);
-                if ("error" in result) {
-                  showToast(result.error);
-                } else if (result.warning) {
-                  showToast(result.warning);
-                } else if (result.status === "ACTIVE") {
-                  showToast("Published.");
-                } else {
-                  showToast("Resubmitted for review.");
-                }
-              } catch (e) {
-                showToast(e instanceof Error ? e.message : "Failed to resubmit.");
+            runAction(async () => {
+              const result = await publishListingAction(listingId);
+              if ("error" in result) {
+                showToast(result.error);
+              } else if (result.warning) {
+                showToast(result.warning);
+              } else if (result.status === "ACTIVE") {
+                showToast("Published.");
+              } else {
+                showToast("Resubmitted for review.");
               }
             })
           }
@@ -204,8 +196,8 @@ export default function ShopListingActions({ listingId, status }: Props) {
         </button>
       )}
 
-      {/* Edit link hidden while review owns the current draft state. */}
-      {status !== "PENDING_REVIEW" && (
+      {/* The editor refuses sold pieces and drafts under review. */}
+      {status !== "PENDING_REVIEW" && status !== "SOLD" && (
         <a
           href={`/dashboard/listings/${listingId}/edit`}
           className={`${SHOP_ACTION_CLASS} group gap-1`}

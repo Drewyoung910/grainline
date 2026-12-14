@@ -371,7 +371,21 @@ test("explicit removals still work on a private listing", async () => {
 test("new listing submission requires explicit intent and keeps the verified original with its crop", async () => {
   const writes = [];
   let prior = null;
+  const effects = [];
   const page = loadWithStubs("src/app/dashboard/listings/new/page.tsx", {
+    "next/server": { after: () => effects.push("scheduled") },
+    "@/lib/sellerProfileOwnerAccess": {
+      sellerOwnerListingMetroSource: async () => null,
+      sellerOwnerListingReview: async () => ({ sellerProfileId: "seller-1" }),
+    },
+    "@/lib/searchCache": { revalidateListingSearchCaches() { throw Error("cache unavailable"); } },
+    "@/lib/ai-review": { reviewListingWithAI: async () => ({ approved: true, flags: [], confidence: 1, altTexts: [] }) },
+    "@/lib/listingAiReviewTransition": {
+      applyVersionBoundListingAiReviewTransition: async (_, input) => { effects.push(input.status); return true; },
+    },
+    "@/lib/guildListingThreshold": { syncGuildMemberListingThreshold: async () => { throw Error("guild"); } },
+    "@/lib/serverErrorLogger": { logServerError: (_, info) => effects.push(info.source) },
+    "@/lib/firstListingEmail": { sendFirstListingCongratsIfFirst: async () => effects.push("first") },
     "node:crypto": crypto,
     "@prisma/client": { ListingStatus },
     "next/navigation": { redirect: path => { throw new Error("redirect:" + path); } },
@@ -398,6 +412,10 @@ test("new listing submission requires explicit intent and keeps the verified ori
       },
     },
     "@/lib/listingOwnerAccess": {
+      listingOwnerAiReviewContext: async () => ({
+        sellerProfileId: "seller-1", listingUpdatedAt: new Date(0), photoUrls: ["cropped"], recentTitles: [],
+      }),
+      listingOwnerActionState: async () => ({ status: "ACTIVE" }),
       savedListingAttempt: async (actor, attempt) => {
         assert.equal(actor, "user-1");
         assert.equal(attempt, writes[0].listingAttempt);
@@ -439,13 +457,19 @@ test("new listing submission requires explicit intent and keeps the verified ori
   assert.equal(writes[0].status, ListingStatus.DRAFT);
   assert.equal(writes[0].category, "FURNITURE");
   assert.deepEqual(writes[0].photos, [{ url: "cropped", originalUrl: "original", altText: "Wood desk" }]);
+  assert.deepEqual(effects, []);
+  writes.length = 0;
+  data.set("listingAttempt", crypto.randomUUID());
+  await assert.rejects(action(null, data), /redirect:\/listing\/created$/);
+  assert.deepEqual(effects, ["ACTIVE", "listing_create_guild_threshold", "listing_create_cache_refresh", "first", "scheduled"]);
 });
 
 test("publishing a reserved draft with uncertain delivery opens recovery for the saved listing", async () => {
   const { action, contentUpdates } = await loadEditAction({
     listing: { ...baseListing, isPrivate: true, customOrderConversationId: "thread", reservedForUserId: "buyer" },
-    publish: async (id) => {
+    publish: async (id, revision) => {
       assert.equal(id, baseListing.id);
+      assert.equal(revision, 1);
       return { status: "ACTIVE", warning: "Delivery unconfirmed" };
     },
   });
