@@ -797,7 +797,7 @@ function DeliveryOptions({ week }: { week: QuoteWeek }) {
               </dl>
               <p className="mt-2 text-sm text-neutral-600">
                 Requests offering both shipping and pickup count once under shipping.
-                {counts.fallback > 0 && " A platform fallback can follow an empty rate list or a carrier error."}
+                {counts.fallback > 0 && " A platform fallback can follow a carrier error or a response without a usable price."}
               </p>
               <div className="mt-5 grid gap-5 lg:grid-cols-2 lg:gap-8">
                 <CountBreakdown title="Where shipping rates came from" total={shipping} rows={[
@@ -809,12 +809,20 @@ function DeliveryOptions({ week }: { week: QuoteWeek }) {
                   ["Incomplete shipping setup", counts.setup],
                   ["No match for preferred carriers", counts.filtered],
                   ["Unusable carrier response", counts.invalid],
+                  ["Package size, weight or lookup limit", counts.packageLimit],
+                  ["No usable combined rate", counts.noCommonRate],
+                  ["Multi-item shipping paused", counts.paused],
+                  ["Empty carrier rate list", counts.empty],
                   ["Other unavailable quotes", counts.error],
                 ]} />
+                {counts.noCommonRate > 0 && (
+                  <p className="text-sm text-neutral-600">
+                    Check whether the same service covers every box and whether the total fits the quote limits.
+                  </p>
+                )}
                 {counts.error > 0 && (
                   <p className="text-sm text-neutral-600">
-                    Other unavailable quotes can include package limits, no shared service across boxes,
-                    paused shipping or technical failures. This count alone cannot confirm an outage.
+                    Other unavailable quotes include technical failures. This count alone cannot confirm an outage.
                   </p>
                 )}
               </div>

@@ -73,10 +73,13 @@ export async function quoteUnitShipping(
 
   // A timeout or empty response can allow the maker's fallback price.
   // Neither may hide a malformed or disallowed rate on another box.
+  // Do not attribute a failed cart to the maker's preferences when a
+  // different box would still fail without them. Cart order is incidental.
+  if (results.some(result => result.error === "invalid")) return { error: "invalid" } as const;
+  if (results.some(result => result.error === "filtered")) return { error: "filtered" } as const;
   const offers = [];
   let unavailable: { error: "unavailable"; cause: unknown } | undefined;
   for (const result of results) {
-    if (result.error === "invalid" || result.error === "filtered") return { error: result.error } as const;
     if (result.error === "unavailable") unavailable = result;
     if (result.byService) offers.push(result);
   }

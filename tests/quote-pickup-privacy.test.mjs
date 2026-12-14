@@ -168,7 +168,7 @@ for (const mode of ["cart", "single"]) {
         "duplicate price": "invalid", "duplicate reversed": "invalid", "duplicate flat": "invalid",
         "duplicate currency": "invalid", "duplicate excluded": "invalid", "duplicate pickup": "pickup",
         "duplicate neighbor": "carrier", "duplicate identical": "carrier",
-        oversize: "setup", "oversize edge": "setup", "oversize flat": "seller", "weight boundary": "carrier",
+        oversize: "packageLimit", "oversize edge": "packageLimit", "oversize flat": "seller", "weight boundary": "carrier",
         "carrier rates": "carrier", "two units": "carrier", "malformed sibling": "carrier", "mixed defaults": "fallback",
         "counter down": "seller", "free fallback": "seller", "empty flat": "seller", "carrier outage flat": "seller", flat: "seller", disabled: "seller",
         "amount fallback": "fallback", "empty rates": "fallback", "carrier fallback": "fallback",

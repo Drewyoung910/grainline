@@ -34,9 +34,11 @@ function line(option, quantity, overrides = {}) {
 
 async function quote(items, request = {}, plan = {}) {
   const calls = [];
+  const outcomes = [];
   const cart = async () => ({ id: "cart", items });
   const { POST } = loadWithStubs("src/app/api/shipping/quote/route.ts", {
     ...modules,
+    "@/lib/quoteReliability": { countQuoteOutcome: (...args) => outcomes.push(args) },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk" }) },
     "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: "buyer" }) },
     "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
@@ -65,7 +67,7 @@ async function quote(items, request = {}, plan = {}) {
     body: JSON.stringify({ mode: "cart", sellerId: "seller", toCity: "Austin", toState: "TX",
       toPostal: "78701", toCountry: "US", ...request }),
   }));
-  return { status: response.status, calls, ...await response.json() };
+  return { status: response.status, calls, outcomes, ...await response.json() };
 }
 
 function checkout(items) {
@@ -557,6 +559,7 @@ for (const mode of ["cart", "single"]) {
     const request = { mode, ...fields };
     const blocked = await quote([item], request, { token, seller: { shippingFlatRateCents: 795 } });
     assert.deepEqual(blocked.calls, ["private"]);
+    assert.deepEqual(blocked.outcomes, [["paused"]]);
     assert.deepEqual(blocked.rates, []);
     const pickup = await quote([item], request, { token, seller: { allowLocalPickup: true } });
     assert.deepEqual(pickup.rates.map(r => r.objectId), ["pickup"]);
@@ -639,6 +642,7 @@ test("an outage cannot hide incompatible prices or services on the other boxes",
       ]) {
         const denied = await run([conflict]);
         assert.equal(denied.calls.length, 4);
+        assert.deepEqual(denied.outcomes, [["noCommonRate"]]);
         assert.deepEqual(denied.rates, []);
         assert.ok(denied.error);
         const pickup = await run([conflict], true);
@@ -649,6 +653,44 @@ test("an outage cannot hide incompatible prices or services on the other boxes",
       const backup = await run([second]);
       assert.deepEqual(backup.rates.map(r => [r.objectId, r.amountCents]),
         [["quote-only:unit-v1:seller-flat", 795]]);
+    }
+  }
+});
+
+test("package reporting counts only the final quote choice, once across all carrier calls", async () => {
+  const items = [line("oak", 1), line("maple", 1, { packagedWidthCm: 51 })];
+  const noMatch = ({ width }) => ({ rates: [{ ...groundRate, object_id: "box" + width,
+    servicelevel: { name: "Ground", token: "token" + width } }] });
+  for (const [lookup, reason] of [[noMatch, "noCommonRate"], [() => ({ rates: [] }), "empty"],
+    [() => { throw new Error("offline"); }, "error"]]) {
+    for (const allowLocalPickup of [true, false]) {
+      const result = await quote(items, {}, { token: separateToken, lookup, seller: { allowLocalPickup } });
+      assert.equal(result.calls.length, 3);
+      assert.deepEqual(result.outcomes, [[allowLocalPickup ? "pickup" : reason]]);
+      assert.equal(result.rates.length, Number(allowLocalPickup));
+    }
+  }
+  const fallback = await quote(items, {}, { token: separateToken, lookup: () => ({ rates: [] }),
+    seller: { shippingFlatRateCents: 795 } });
+  assert.deepEqual(fallback.outcomes, [["seller"]]);
+  const distinct = Array.from({ length: 7 }, (_, i) => {
+    const row = line("oak", 1, { id: "chair" + i, packagedWidthCm: 50 + i });
+    return { ...row, id: "line" + i };
+  });
+  const limited = await quote(distinct, {}, separatePlan);
+  assert.deepEqual(limited.calls, ["private"]);
+  assert.deepEqual(limited.outcomes, [["packageLimit"]]);
+});
+
+test("a malformed box takes precedence over an excluded carrier regardless of cart order", async () => {
+  const boxes = [50, 51].map(width => line("oak", 1, { id: "piece" + width, packagedWidthCm: width }));
+  const lookup = ({ width }) => ({ rates: width === 50 ? [{}] : [{ ...groundRate, provider: "FedEx" }] });
+  for (const items of [boxes, [...boxes].reverse()]) {
+    for (const allowLocalPickup of [false, true]) {
+      const seller = { preferredCarriers: ["UPS"], shippingFlatRateCents: 500, allowLocalPickup };
+      const result = await quote(items, {}, { token: separateToken, seller, lookup });
+      assert.deepEqual(result.rates.map(rate => rate.objectId), allowLocalPickup ? ["pickup"] : []);
+      assert.deepEqual(result.outcomes, [[allowLocalPickup ? "pickup" : "invalid"]]);
     }
   }
 });

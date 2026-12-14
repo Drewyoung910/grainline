@@ -309,7 +309,7 @@ test("quote health is independently gated and separates withheld, missing and un
   assert.match(hidden, /Breakdown withheld/);
   assert.doesNotMatch(hidden, /Platform fallback|Pickup only|Shipping offered|Carrier rate|Other unavailable quotes|cannot confirm an outage/);
   const html = await detail({ ...weekly, counts: {
-    carrier: 60, seller: 10, fallback: 10, pickup: 10, setup: 0, filtered: 0, invalid: 0, error: 10,
+    carrier: 60, seller: 10, fallback: 10, pickup: 10, setup: 0, filtered: 0, invalid: 0, error: 10, packageLimit: 0, noCommonRate: 0, paused: 0, empty: 0,
   } });
   for (const part of ["Nov 30", "Dec 6", "Each retry", "Pickup only", "Carrier rate", "Platform fallback",
     "Other unavailable quotes", "Incomplete shipping setup"]) assert.ok(html.includes(part), part);
@@ -319,7 +319,7 @@ test("quote health is independently gated and separates withheld, missing and un
 
 test("delivery report separates shipping from pickup and uses the correct denominator for each breakdown", async () => {
   let reads = 0;
-  const counts = { carrier: 650, seller: 100, fallback: 50, pickup: 150, setup: 20, filtered: 10, invalid: 10, error: 10 };
+  const counts = { carrier: 650, seller: 100, fallback: 50, pickup: 150, setup: 20, filtered: 10, invalid: 10, error: 10, packageLimit: 0, noCommonRate: 0, paused: 0, empty: 0 };
   const report = async () => {
     const { html } = await render({
       read: async () => ({ state: "disabled" }),
@@ -339,6 +339,13 @@ test("delivery report separates shipping from pickup and uses the correct denomi
     "Other unavailable quotes 10 of 50 (20%)",
   ]) assert.ok(mixed.includes(value), value);
 
+  Object.assign(counts, { setup: 0, filtered: 0, invalid: 0, error: 0, packageLimit: 10, noCommonRate: 20, paused: 10, empty: 10 });
+  const packages = await report();
+  for (const value of ["No usable combined rate 20 of 50 (40%)", "Multi-item shipping paused 10 of 50 (20%)",
+    "Package size, weight or lookup limit 10 of 50 (20%)", "Empty carrier rate list 10 of 50 (20%)"]) {
+    assert.ok(packages.includes(value), value);
+  }
+  assert.doesNotMatch(packages, /cannot confirm an outage/);
   Object.assign(counts, { pickup: 950, carrier: 0, seller: 0, fallback: 0 });
   const local = await report();
   assert.match(local, /Shipping offered 0 of 1,000 \(0%\)/);

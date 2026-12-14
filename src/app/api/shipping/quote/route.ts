@@ -648,6 +648,7 @@ export async function POST(req: Request) {
         outcome = "pickup";
         return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
       }
+      outcome = "paused";
       return privateJson({ rates: [], error: "Shipping multiple items is temporarily unavailable. Try again later or check out one item at a time." });
     }
     const sellerShippingPolicy = resolveSellerCheckoutShippingPolicy({
@@ -714,6 +715,7 @@ export async function POST(req: Request) {
       if (sellerAllowsPickup) {
         return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
       }
+      if (packagesComplete && !fitsLabel) outcome = "packageLimit";
       return privateJson({
         rates: [],
         error: !separate && packagesComplete && !fitsLabel
@@ -783,7 +785,14 @@ export async function POST(req: Request) {
         outcome = "pickup";
         return pickupOnlyResponse({ currency, contextId, buyerId: me.id, subjectHash, ...signedDestination });
       }
-      outcome = result.error === "filtered" ? "filtered" : result.error === "invalid" ? "invalid" : "error";
+      // Count only the final response, after maker pricing and pickup.
+      switch (result.error) {
+        case "limit": outcome = "packageLimit"; break;
+        case "no-common-rate": outcome = "noCommonRate"; break;
+        case "empty": outcome = "empty"; break;
+        case "unavailable": outcome = "error"; break;
+        default: outcome = result.error;
+      }
       return privateJson({ rates: [], error: result.error === "limit"
         ? "This order has too many different package sizes to quote together. Split it into smaller orders or contact the maker."
         : "We couldn’t get a shipping price for every package. Try again or contact the maker." });

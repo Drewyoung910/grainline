@@ -3,7 +3,7 @@ import { Redis } from "@upstash/redis";
 import { after } from "next/server";
 
 const day = 86_400_000;
-export const quoteFailures = ["setup", "filtered", "invalid", "error"] as const;
+export const quoteFailures = ["setup", "filtered", "invalid", "error", "packageLimit", "noCommonRate", "paused", "empty"] as const;
 export const quoteFields = ["carrier", "seller", "fallback", "pickup", ...quoteFailures] as const;
 const seriesFields = {
   "quote-health": quoteFields,
@@ -11,7 +11,10 @@ const seriesFields = {
 } as const;
 type Series = keyof typeof seriesFields;
 type Outcome<S extends Series> = typeof seriesFields[S][number];
-const key = (series: Series, start: number) => series + ":v1:" + new Date(start).toISOString().slice(0, 10);
+// Older quote summaries pooled several reasons under error. Never read
+// missing reason fields on those days as measured zeroes.
+const key = (series: Series, start: number) =>
+  series + (series === "quote-health" ? ":v2:" : ":v1:") + new Date(start).toISOString().slice(0, 10);
 
 function enabled(series: Series) {
   return process.env.VERCEL_ENV === "production" && (

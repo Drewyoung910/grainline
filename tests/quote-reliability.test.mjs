@@ -5,7 +5,7 @@ import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
 const monday = Date.UTC(2026, 0, 5);
 const day = 86400000;
-const fields = ["carrier", "seller", "fallback", "pickup", "setup", "filtered", "invalid", "error"];
+const fields = ["carrier", "seller", "fallback", "pickup", "setup", "filtered", "invalid", "error", "packageLimit", "noCommonRate", "paused", "empty"];
 const flag = "QUOTE_RELIABILITY_ENABLED";
 
 function fixture(t) {
@@ -25,7 +25,7 @@ function fixture(t) {
   const clock = t.mock.method(Date, "now", () => monday);
   const tasks = [];
   const requests = [];
-  const days = Array.from({ length: 7 }, () => [90, null, null, null, null, null, null, 10]);
+  const days = Array.from({ length: 7 }, () => [90, null, null, null, null, null, null, 10, null, null, null, null]);
   // Use the installed transport with only its network replaced. Redis hash
   // values arrive as strings in the encoding requested by the SDK.
   const fetch = t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -117,8 +117,8 @@ test("one deferred atomic increment with an absolute expiry, even across UTC mid
     assert.equal(cache, "no-store");
     assert.ok(signal instanceof AbortSignal);
     assert.deepEqual(commands, [
-      ["hincrby", "quote-health:v1:2026-01-04", fields[i], 1],
-      ["expireat", "quote-health:v1:2026-01-04", (monday + 13 * day) / 1000],
+      ["hincrby", "quote-health:v2:2026-01-04", fields[i], 1],
+      ["expireat", "quote-health:v2:2026-01-04", (monday + 13 * day) / 1000],
     ]);
   }
 });
@@ -141,29 +141,29 @@ test("one bounded read across the year boundary, with no current week or unliste
   clock.mock.mockImplementation(() => monday + 7 * day - 1);
   assert.deepEqual(await readQuoteWeek(), {
     state: "available", start: monday - 7 * day, total: 700, noOption: 70,
-    counts: { carrier: 630, seller: 0, fallback: 0, pickup: 0, setup: 0, filtered: 0, invalid: 0, error: 70 },
+    counts: { carrier: 630, seller: 0, fallback: 0, pickup: 0, setup: 0, filtered: 0, invalid: 0, error: 70, packageLimit: 0, noCommonRate: 0, paused: 0, empty: 0 },
   });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, "https://quote.upstash.io/pipeline");
   assert.equal(requests[0].auth, "Bearer counts-only");
   assert.deepEqual(requests[0].commands, [
     "2025-12-29", "2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04",
-  ].map(date => ["hmget", "quote-health:v1:" + date, ...fields]));
+  ].map(date => ["hmget", "quote-health:v2:" + date, ...fields]));
 });
 
 test("one week of mixed offers counts each response once and hides the whole split for a rare pickup", async t => {
   const { readQuoteWeek, requests, days } = fixture(t);
-  days.fill([90, null, null, 20, null, null, null, null]);
-  days[0] = [110, 100, 50, 30, 20, 10, 10, 10];
+  days.fill([90, null, null, 20, null, null, null, null, null, null, null, null]);
+  days[0] = [110, 100, 50, 30, 20, 10, 10, 10, null, null, null, null];
   const totals = { state: "available", start: monday - 7 * day, total: 1000, noOption: 50 };
   assert.deepEqual(await readQuoteWeek(), {
     ...totals,
-    counts: { carrier: 650, seller: 100, fallback: 50, pickup: 150, setup: 20, filtered: 10, invalid: 10, error: 10 },
+    counts: { carrier: 650, seller: 100, fallback: 50, pickup: 150, setup: 20, filtered: 10, invalid: 10, error: 10, packageLimit: 0, noCommonRate: 0, paused: 0, empty: 0 },
   });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].commands.length, 7);
-  days.fill([110, null, null, null, null, null, null, null]);
-  days[0] = [131, 100, 50, 9, 20, 10, 10, 10];
+  days.fill([110, null, null, null, null, null, null, null, null, null, null, null]);
+  days[0] = [131, 100, 50, 9, 20, 10, 10, 10, null, null, null, null];
   assert.deepEqual(await readQuoteWeek(), { ...totals, counts: null });
 });
 
@@ -280,4 +280,19 @@ test("weekly search reports suppress small differences, incomplete days and malf
   assert.deepEqual(await readSearchWeek(), { state: "incomplete" });
   days[0][0] = -1;
   assert.deepEqual(await readSearchWeek(), { state: "unavailable" });
+});
+
+test("package reasons count once toward no option and never disclose a rare group", async t => {
+  const { readQuoteWeek, days } = fixture(t);
+  days[0].splice(8, 4, 10, 11, 12, 13);
+  const week = await readQuoteWeek();
+  assert.equal(week.total, 746);
+  assert.equal(week.noOption, 116);
+  assert.equal(week.counts.noCommonRate, 11);
+  for (let column = 8; column < 12; column++) {
+    const before = days[0][column];
+    days[0][column] = 9;
+    assert.equal((await readQuoteWeek()).counts, null);
+    days[0][column] = before;
+  }
 });
