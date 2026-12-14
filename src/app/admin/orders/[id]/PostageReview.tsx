@@ -1,15 +1,50 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useRef } from "react";
 import type { PostagePanel } from "@/lib/postageStaff";
 import { formatCurrencyCents } from "@/lib/money";
 import { confirmPostage } from "./postageActions";
 
+async function digest(value: string) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function Confirmation({ orderId, parcel, version }: { orderId: string; parcel?: string; version: string }) {
-  const input = parcel ? { action: "acknowledge", parcel, version } : { action: "close", version };
-  const [message, submit, pending] = useActionState(confirmPostage.bind(null, orderId, input), "");
+  const credit = useRef<HTMLInputElement>(null);
+  const repayment = useRef<HTMLInputElement>(null);
+  const [message, submit, pending] = useActionState(async (previous: string, form: FormData) => {
+    if (!parcel) return confirmPostage(orderId, { action: "close", version }, previous, form);
+
+    // Unnamed inputs keep raw provider references out of serialized form data.
+    const billingId = credit.current?.value.trim();
+    const transferId = repayment.current?.value.trim();
+    const reference = /^[A-Za-z0-9._:-]{1,255}$/;
+    if (!billingId || !transferId || !reference.test(billingId) || !reference.test(transferId)) {
+      return "Check both references and try again.";
+    }
+    if (!globalThis.crypto?.subtle) return "A secure connection is required to verify receipts.";
+    const creditDigest = await digest(billingId);
+    const repaymentDigest = await digest(transferId);
+    return confirmPostage(orderId, { action: "acknowledge", parcel, version, creditDigest, repaymentDigest }, previous, form);
+  }, "");
   return (
     <form action={submit} className="mt-3 flex flex-wrap items-center gap-3">
+      {parcel && (
+        <fieldset disabled={pending} className="w-full min-w-0">
+          <legend>Copy the references from the two posted receipts for this package.</legend>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <label>Carrier billing credit ID
+              <input ref={credit} autoComplete="off" autoCapitalize="none" spellCheck={false} required
+                className="mt-1 block w-full rounded-lg border border-stone-300 p-2" />
+            </label>
+            <label>Maker repayment transfer ID
+              <input ref={repayment} autoComplete="off" autoCapitalize="none" spellCheck={false} required
+                className="mt-1 block w-full rounded-lg border border-stone-300 p-2" />
+            </label>
+          </div>
+        </fieldset>
+      )}
       <label className="flex items-center gap-2">
         <input name="confirmed" type="checkbox" value="yes" required disabled={pending} />
         {parcel ? "I checked the credit and maker repayment." : "I checked all receipts and the order notes."}

@@ -153,7 +153,8 @@ REVOKE ALL ON FUNCTION public.grainline_postage_challenge(text,uuid,text,text)
 
 -- This acknowledges a single evidence pair. It cannot dismiss the order,
 -- change a balance, or authorize a refund. No raw references in the audit.
-CREATE FUNCTION public.grainline_postage_review(actor text,target text,box uuid,seen text DEFAULT NULL)
+CREATE FUNCTION public.grainline_postage_review(actor text,target text,box uuid,seen text DEFAULT NULL,
+  credit_digest text DEFAULT NULL, repayment_digest text DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $review$
 DECLARE
   receipt public."PostageEvidence"%ROWTYPE;
@@ -176,6 +177,11 @@ BEGIN
     RETURN jsonb_build_object('state','matched','version',token,'cents',receipt.cents,'currency',receipt.currency);
   END IF;
   IF seen<>token THEN RETURN '{"state":"stale"}'; END IF;
+  -- Require both independently supplied references, even for equal-priced siblings.
+  IF credit_digest IS DISTINCT FROM encode(receipt.credit,'hex')
+     OR repayment_digest IS DISTINCT FROM encode(receipt.repayment,'hex') THEN
+    RETURN '{"state":"mismatch"}';
+  END IF;
   UPDATE public."PostageEvidence" SET "acknowledgedAt"=clock_timestamp() WHERE parcel=box;
   INSERT INTO public."AdminAuditLog" (id,"adminId",action,"targetType","targetId",metadata,undone,"createdAt")
     VALUES ('postage:'||box::text,actor,'ACKNOWLEDGE_POSTAGE_PAIR','ORDER',target,
@@ -183,8 +189,8 @@ BEGIN
   RETURN '{"state":"recorded"}';
 END
 $review$;
-REVOKE ALL ON FUNCTION public.grainline_postage_review(text,text,uuid,text) FROM PUBLIC, grainline_app_runtime;
-GRANT EXECUTE ON FUNCTION public.grainline_postage_review(text,text,uuid,text) TO grainline_staff_read_runtime;
+REVOKE ALL ON FUNCTION public.grainline_postage_review(text,text,uuid,text,text,text) FROM PUBLIC, grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_postage_review(text,text,uuid,text,text,text) TO grainline_staff_read_runtime;
 -- Invalidate the active marker on any order update. Only the wrapper below
 -- can establish a fresh marker after the void action has completed.
 CREATE FUNCTION public.grainline_postage_invalidate() RETURNS trigger

@@ -18,7 +18,7 @@ const panel = z.strictObject({ entries:z.array(entry).min(1).max(100), closeVers
       && (!closeVersion || row.state === "acknowledged")));
 export type PostagePanel = z.infer<typeof panel>;
 export const postageDecision = z.discriminatedUnion("action", [
-  z.strictObject({action:z.literal("acknowledge"), parcel, version}),
+  z.strictObject({action:z.literal("acknowledge"), parcel, version, creditDigest:version, repaymentDigest:version}),
   z.strictObject({action:z.literal("close"), version}),
 ]);
 
@@ -35,7 +35,8 @@ export async function submitPostageDecision(client: StaffClient, actor: string, 
     ? await client.$queryRaw<{result:unknown}[]>`
         SELECT public.grainline_postage_close(${actor},${order},${decision.version}) AS result`
     : await client.$queryRaw<{result:unknown}[]>`
-        SELECT public.grainline_postage_review(${actor},${order},${decision.parcel}::uuid,${decision.version}) AS result`;
+        SELECT public.grainline_postage_review(${actor},${order},${decision.parcel}::uuid,${decision.version},
+          ${decision.creditDigest},${decision.repaymentDigest}) AS result`;
   const success = decision.action === "close" ? "closed" : "recorded";
   return rows.length === 1 && z.strictObject({ state:z.literal(success) }).safeParse(rows[0].result).success;
 }

@@ -35,6 +35,9 @@ test("render the next permitted action only, with no payment references", () => 
   assert.match(html,/Package 2/);
   assert.match(html,/\$7\.25/);
   assert.match(html,/Acknowledge receipt/);
+  assert.match(html,/Carrier billing credit ID/);
+  assert.match(html,/Maker repayment transfer ID/);
+  assert.doesNotMatch(render("acknowledged",version),/billing credit ID/);
   assert.doesNotMatch(html,/Close postage review/);
   assert.ok(!html.includes(parcel) && !html.includes(version));
   for (const state of ["pending","acknowledged","challenged"]) assert.doesNotMatch(render(state),/<form/);
@@ -47,13 +50,15 @@ test("direct action rechecks test boundary, admin PIN gate, confirmation and rat
     if (env[key]===undefined) delete process.env[key]; else process.env[key]=env[key];
   }});
   let admin=null, allowed=false, calls=0, saved=true;
-  const decision={action:"acknowledge",parcel,version};
+  const decision={action:"acknowledge",parcel,version,creditDigest:"b".repeat(64),repaymentDigest:"c".repeat(64)};
+  const close = {action:"close",version};
+  let expected = decision;
   const {confirmPostage} = loadWithStubs(dir+"postageActions.ts",{
     "@/lib/adminPageAccess":{requireAdminPageAccess:async role=>{assert.equal(role,"ADMIN");return admin;}},
     "@/lib/orderStaffReadDb":{getOrderStaffReadClient:()=>{calls++;return "staff";}},
     "@/lib/ratelimit":{safeRateLimit:async()=>({success:allowed})},
     "@/lib/postageStaff":{...authority,submitPostageDecision:async(...args)=>{
-      assert.deepEqual(args,["staff","checker","order",decision]);return saved;
+      assert.deepEqual(args,["staff","checker","order",expected]);return saved;
     }},
     "next/cache":{revalidatePath:()=>{}},
   });
@@ -70,13 +75,20 @@ test("direct action rechecks test boundary, admin PIN gate, confirmation and rat
   assert.match(await send(),/confirmation/);
   form.set("confirmed","yes");
   assert.match(await send({...decision,actor:"other"}),/Invalid review/);
+  assert.match(await send({action:"acknowledge",parcel,version}),/Invalid review/);
+  assert.match(await send({...decision,creditDigest:"raw-credit"}),/Invalid review/);
+  assert.match(await send({...decision,repaymentDigest:"tr_raw"}),/Invalid review/);
   assert.match(await send(),/Too many/);
   assert.equal(calls,0);
   allowed=true;
   assert.match(await send(),/acknowledged/);
   saved=false;
-  assert.match(await send(),/changed/);
-  assert.equal(calls,2);
+  assert.match(await send(),/references do not match/);
+  expected = close;
+  assert.match(await send(close),/outstanding holds/);
+  saved=true;
+  assert.match(await send(close),/review closed/);
+  assert.equal(calls,4);
 });
 
 test("order page skips the draft read outside the pinned admin rehearsal and handles failures", async t => {

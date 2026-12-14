@@ -24,7 +24,9 @@ export async function confirmPostage(orderId: string, input: unknown, _previous:
     revalidatePath("/admin/orders/" + orderId);
     revalidatePath("/admin/orders");
     revalidatePath("/admin/flagged");
-    if (!saved) return "The review changed. Reload the order and check the latest evidence.";
+    if (!saved) return decision.data.action === "close"
+      ? "The review changed. Reload the order and check for outstanding holds."
+      : "The review changed or the references do not match. Reload the order and check both receipts.";
     return decision.data.action === "close" ? "Postage review closed." : "Receipt acknowledged.";
   } catch {
     return "Could not confirm the result. Reload the order before trying again.";

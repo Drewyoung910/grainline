@@ -6,7 +6,7 @@
 import ts from "typescript";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -99,6 +99,8 @@ async function verifyStaffReviewUpgrade(staff) {
   console.log("PG17 legacy staff review held, stale review refused and current evidence acknowledged once");
 }
 
+const receiptDigest = id => createHash("sha256").update(id).digest("hex");
+
 async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   const { labels, credits, repayments, transferId } = snapshot;
   await owner.query(readFileSync(join(findRepositoryRoot(), "docs/rls-drafts/postage-evidence.sql"), "utf8"));
@@ -107,9 +109,10 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   const peer = new pg.Client({ connectionString: staffUrl.href });
   await peer.connect();
   connections.push(peer);
-  const review = async (index, seen = null, actor = "checker", client = staff, targetOrder = order) =>
-    (await client.query("SELECT public.grainline_postage_review($1,$2,$3,$4) AS view",
-      [actor,targetOrder,labels[index].packageId,seen])).rows[0].view;
+  const review = async (index, seen = null, actor = "checker", client = staff, targetOrder = order,
+    credit = credits[index].id, repayment = repayments[index].id) =>
+    (await client.query("SELECT public.grainline_postage_review($1,$2,$3,$4,$5,$6) AS view",
+      [actor,targetOrder,labels[index].packageId,seen,seen && receiptDigest(credit),seen && receiptDigest(repayment)])).rows[0].view;
   const resolve = async (index, sibling = index, client = owner) =>
     (await client.query("SELECT * FROM public.grainline_postage_resolve($1,$2)",
       [labels[index].transactionId, labels[sibling].reversalId])).rows;
@@ -164,6 +167,13 @@ async function provePostageRecords(app, staff, staffUrl, order, snapshot) {
   await owner.query('UPDATE public."Order" SET "reviewNeeded"=true WHERE id=$1',[order]);
   assert.equal((await review(0,preview.version)).state,"stale");
   const fresh = await review(0);
+  for (const [credit,repayment] of [[0,1],[1,0],[1,1]]) {
+    assert.deepEqual(await review(0,fresh.version,"checker",staff,order,credits[credit].id,repayments[repayment].id),
+      {state:"mismatch"});
+  }
+  assert.deepEqual((await staff.query("SELECT public.grainline_postage_review($1,$2,$3,$4) AS view",
+    ["checker",order,labels[0].packageId,fresh.version])).rows[0].view,{state:"mismatch"});
+  assert.deepEqual(await review(0),fresh);
   const results = await Promise.all([staff,peer].map(client => review(0,fresh.version,"checker",client)));
   assert.deepEqual(results.map(r=>r.state).sort(),["acknowledged","recorded"]);
   const audits = async () => (await owner.query(`SELECT metadata FROM public."AdminAuditLog"
@@ -356,7 +366,10 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   const matched = await panel();
   assert.equal(matched.entries[0].state,"matched");
   assert.equal(matched.closeVersion,null);
-  const acknowledge = {action:"acknowledge",parcel,version:matched.entries[0].version};
+  const acknowledge = {action:"acknowledge",parcel,version:matched.entries[0].version,
+    creditDigest:receiptDigest("billPast"), repaymentDigest:receiptDigest("tr_repaidPast")};
+  assert.match(await actions.confirm({...acknowledge,creditDigest:receiptDigest("other")}),/do not match/);
+  assert.deepEqual(await panel(),matched);
   assert.match(await actions.confirm(acknowledge,true),/PIN/);
   assert.deepEqual(await panel(),matched);
   assert.equal(await actions.confirm(acknowledge),"Receipt acknowledged.");
