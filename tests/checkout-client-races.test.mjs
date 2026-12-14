@@ -5,7 +5,7 @@ import test from "node:test";
 import ts from "typescript";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
-import { SHIPPING_RATE_TOKEN_TTL_SECONDS } from "../src/lib/shippingRateBounds.ts";
+import * as rateBounds from "../src/lib/shippingRateBounds.ts";
 import { preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
 import { addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount } from "../src/lib/anonymousCartMerge.ts";
 import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
@@ -718,7 +718,7 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
   globalThis.clearTimeout = (id) => timers.delete(id);
   const requests = [];
   const selections = [];
-  const fresh = { label: "New address shipping", objectId: "fresh-rate", token: "fresh-token", amountCents: 1234, carrier: "fixture", service: "ground", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
+  const fresh = { currency: "usd", estDays: null, subjectHash: "basket", label: "New address shipping", objectId: "fresh-rate", token: "fresh-token", amountCents: 1234, carrier: "fixture", service: "ground", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
   globalThis.fetch = async (_url, options) => {
     requests.push(options);
     return requests.length === 1 ? oldResponse : refresh ?? { ok: true, json: async () => ({ rates: [fresh] }) };
@@ -750,7 +750,7 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: cents => "$" + (cents / 100).toFixed(2) },
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
-    "@/lib/shippingRateBounds": { SHIPPING_RATE_TOKEN_TTL_SECONDS },
+    "@/lib/shippingRateBounds": rateBounds,
   }).default;
   const render = (postalCode, selectedRate = null, disabled = false) => {
     cursor = 0;
@@ -767,7 +767,7 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
 
 function pickupQuote(token) {
   return { ok: true, json: async () => ({
-    rates: [{ label: "Local Pickup (Free)", objectId: "pickup", carrier: "pickup", amountCents: 0, token, expiresAt: Math.floor(Date.now() / 1000) + 1800 }],
+    rates: [{ currency: "usd", estDays: null, subjectHash: "basket", label: "Local Pickup (Free)", objectId: "pickup", carrier: "pickup", amountCents: 0, token, expiresAt: Math.floor(Date.now() / 1000) + 1800 }],
     pickupOnly: true,
   }) };
 }
@@ -783,6 +783,35 @@ for (const mode of ["cart", "single"]) {
   const original = { label: "Ground", objectId: "rate", carrier: "UPS", currency: "usd",
     estDays: 4, amountCents: 750, subjectHash: "basket", token: "first", expiresAt: 2_000_000_000 };
   const offer = rate => ({ ok: true, json: async () => ({ rates: [rate] }) });
+
+  for (const [name, patch] of Object.entries({
+    "duplicate ID": { amountCents: 1200 },
+    "fractional cents": { objectId: "other", amountCents: 1.5 },
+    "missing price": { objectId: "other", amountCents: null },
+    "missing currency": { objectId: "other", currency: undefined },
+    "another currency": { objectId: "other", currency: "cad" },
+    "another basket": { objectId: "other", subjectHash: "other" },
+    "missing signature": { objectId: "other", token: "" },
+    "missing service name": { objectId: "other", label: "" },
+    "paid pickup": { objectId: "pickup", carrier: "pickup", label: "Local Pickup" },
+  })) {
+    test(`${mode} clears a prior selection on an inconsistent quote refresh: ${name}`, async t => {
+      const refresh = { ok: true, json: async () => ({ rates: [original, { ...original, ...patch }] }) };
+      const f = shippingFixture(t, offer(original), { mode, refresh });
+      f.render("78701");
+      await flush();
+      const selected = f.selections.at(-1);
+      assert.equal(selected.token, "first");
+      f.render("78701", selected);
+      f.timers.values().next().value();
+      f.render("78701", selected);
+      await flush();
+      assert.equal(f.selections.at(-1), null);
+      const tree = f.render("78701");
+      assert.equal(findRadio(tree), undefined);
+      assert.match(JSON.stringify(tree), /Retry/);
+    });
+  }
 
   test(`${mode} retry restores focus only if the buyer hasn't moved elsewhere`, async t => {
     const previous = globalThis.document;
@@ -897,7 +926,7 @@ for (const mode of ["cart", "single"]) {
 
   for (const carrier of ["seller-free", "seller-flat", "fallback", "pickup"]) {
     test(`${mode} ${carrier} does not explain the rate as weight-based`, async t => {
-      const f = shippingFixture(t, offer({ ...original, carrier, objectId: carrier }), { mode, unitCount: 2 });
+      const f = shippingFixture(t, offer({ ...original, carrier, objectId: carrier, ...(carrier === "pickup" ? { label: "Local Pickup (Free)", amountCents: 0, estDays: null } : {}) }), { mode, unitCount: 2 });
       f.render("78701");
       await flush();
       const tree = f.render("78701");
@@ -982,7 +1011,7 @@ for (const mode of ["cart", "single"]) {
   });
 
   test(`${mode} pickup cannot replace shipping when the automatic refresh loses delivery`, async t => {
-    const ground = { label: "Ground", objectId: "ground", carrier: "fixture", amountCents: 750, token: "ship", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
+    const ground = { currency: "usd", estDays: null, subjectHash: "basket", label: "Ground", objectId: "ground", carrier: "fixture", amountCents: 750, token: "ship", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
     const f = shippingFixture(t, { ok: true, json: async () => ({ rates: [ground] }) }, { mode, refresh: pickupQuote("pickup") });
     f.render("78701");
     await flush();
@@ -1016,10 +1045,10 @@ test("a vanished pickup choice needs a new selection before charging shipping", 
 });
 
 test("a refreshed carrier ID preserves the buyer's express choice over cheaper shipping", async t => {
-  const ground = { label: "Ground", objectId: "ground", carrier: "fixture", amountCents: 750, token: "ship", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
+  const ground = { currency: "usd", estDays: null, subjectHash: "basket", label: "Ground", objectId: "ground", carrier: "fixture", amountCents: 750, token: "ship", expiresAt: Math.floor(Date.now() / 1000) + 1800 };
   const express = { ...ground, label: "Express", objectId: "new", amountCents: 1300, token: "new" };
   const f = shippingFixture(t, { ok: true, json: async () => ({ rates: [ground, express] }) });
-  f.render("78701", { ...express, objectId: "old", displayName: "Express", currency: "usd", subjectHash: "", token: "old" });
+  f.render("78701", { ...express, objectId: "old", displayName: "Express", currency: "usd", subjectHash: "basket", token: "old" });
   await flush();
   assert.equal(f.selections.at(-1).token, "new");
 });

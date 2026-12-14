@@ -227,7 +227,7 @@ describe("shipping rate tokens", () => {
     assert.match(quoteRoute, /currency = \(listing\.currency \|\| DEFAULT_CURRENCY\)\.toLowerCase\(\)/);
     assert.match(quoteRoute, /mixedCurrencyItem/);
     assert.doesNotMatch(quoteRoute, /const currency = \(body\.currency/);
-    assert.match(selector, /currency: \(r\.currency \?\? DEFAULT_CURRENCY\)\.toLowerCase\(\)/);
+    assert.match(selector, /currency: r\.currency\.toLowerCase\(\)/);
   });
 
   it("binds checkout shipping rates to server-derived package and quantity state", () => {

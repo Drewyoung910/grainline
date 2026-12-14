@@ -399,6 +399,19 @@ test("separate boxes share a service, use the slowest estimate and price all qua
   assert.equal(response.rates[0].amountCents, 14525);
   assert.equal(response.rates[0].estDays, 6);
   assert.equal(response.rates[0].label, "UPS Ground (6d)");
+  const [rate] = response.rates;
+  const f = checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", {
+    cartItems: items, shippingToken: separateToken,
+  });
+  const res = await f.post({ selectedRate: { ...rate, displayName: rate.label },
+    reviewedAmounts: { itemsCents: 15000, wrapCents: 0 } });
+  assert.equal(res.status, 200, JSON.stringify(await res.json()));
+  assert.equal(f.state.shippingOptions.length, 1);
+  const charge = f.state.shippingOptions[0].shipping_rate_data;
+  assert.equal(charge.fixed_amount.amount, 14525);
+  assert.equal(charge.metadata.objectId, rate.objectId);
+  assert.deepEqual(Array.from(f.state.lines, line => [line.quantity, line.price_data.product_data.metadata.shippingWidthCm]),
+    [[2, "50"], [1, "51"]]);
   for (const other of [null, [], [null], [groundRate], [groundRate, { ...groundRate, object_id: "other" }],
     [{ ...groundRate, servicelevel: { token: "different", name: "Ground" } }],
     [{ ...groundRate, amount: "4900.00" }], [{ ...groundRate, currency: "CAD" }],
@@ -481,5 +494,46 @@ for (const mode of ["cart", "single"]) {
       assert.equal(res.status, allowed ? 200 : 400, JSON.stringify(await res.json()));
       assert.equal(f.state.createCalls, Number(allowed));
     }
+  });
+}
+
+test("a nonempty unusable package quote cannot authorize the maker backup rate", async () => {
+  const items = [line("oak", 1), line("maple", 1, { packagedWidthCm: 51 })];
+  const seller = { shippingFlatRateCents: 795 };
+  const badOffers = [
+    [{ ...groundRate, amount: null }],
+    [{ ...groundRate, amount: "5000.01" }],
+    [{ ...groundRate, currency: "CAD" }],
+    [{ ...groundRate, servicelevel: { name: "Ground" } }],
+    [groundRate, { ...groundRate, object_id: "duplicate" }],
+  ];
+  for (const rates of badOffers) {
+    for (const badWidth of [50, 51]) {
+      const lookup = parcel => {
+        if (parcel.width === badWidth) return { rates };
+        throw new Error("timeout");
+      };
+      const response = await quote(items, {}, { token: separateToken, seller, lookup });
+      assert.deepEqual(response.rates, [], JSON.stringify({ badWidth, rates }));
+      assert.ok(response.error);
+    }
+    const pickup = await quote(items, {}, { token: separateToken, seller: { ...seller, allowLocalPickup: true },
+      lookup: parcel => ({ rates: parcel.width === 50 ? rates : [] }) });
+    assert.equal(pickup.pickupOnly, true);
+    assert.deepEqual(pickup.rates.map(rate => rate.objectId), ["pickup"]);
+  }
+});
+
+for (const mode of ["single", "cart"]) {
+  test(mode + " identical packages reject invalid prices but retain real zero, usable siblings and backup on empty", async () => {
+    const item = line("oak", 2);
+    const request = mode === "cart" ? { mode } : { mode, listingId: item.listingId, quantity: 2, selectedVariantOptionIds: ["oak"] };
+    const run = rates => quote([item], request, { token: separateToken, seller: { shippingFlatRateCents: 795 },
+      lookup: () => ({ rates }) });
+    const invalid = { ...groundRate, amount: "", object_id: "bad" };
+    assert.deepEqual((await run([invalid])).rates, []);
+    assert.deepEqual((await run([])).rates.map(rate => rate.amountCents), [795]);
+    assert.deepEqual((await run([invalid, groundRate])).rates.map(rate => rate.amountCents), [12200]);
+    assert.deepEqual((await run([{ ...groundRate, amount: "0.00" }])).rates.map(rate => rate.amountCents), [0]);
   });
 }

@@ -40,10 +40,12 @@ export async function quoteUnitShipping(
       return { error: "unavailable", cause } as const;
     }
     if (!Array.isArray(raw)) return { error: "invalid" } as const;
-    const { rates, blockedByCarrierPreference, invalidResponse } =
+    const { rates, blockedByCarrierPreference } =
       filterShippoRatesForCheckout({ rates: raw, currency, preferredCarriers });
     if (blockedByCarrierPreference) return { error: "filtered" } as const;
-    if (!rates.length) return { error: invalidResponse ? "invalid" : "empty" } as const;
+    // Only a genuinely empty list permits a shop fallback. A nonempty
+    // response without a usable price must not be treated as an outage.
+    if (!rates.length) return { error: raw.length ? "invalid" : "empty" } as const;
 
     // Two different boxes must offer the same carrier and service. Never
     // join on truncated display text or combine Ground with an air service.
@@ -64,6 +66,8 @@ export async function quoteUnitShipping(
       const key = JSON.stringify([rate.carrier, rate.service, token]);
       byService.set(key, byService.has(key) ? null : rate);
     }
+    // Check each box before another lookup's timeout can select a backup.
+    if (![...byService.values()].some(Boolean)) return { error: "invalid" } as const;
     return { quantity, byService };
   }));
 

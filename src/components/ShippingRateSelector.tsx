@@ -2,23 +2,40 @@
 
 import { useState, useEffect, useRef } from "react";
 import { readApiErrorMessage } from "@/lib/apiError";
-import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
-import { SHIPPING_RATE_TOKEN_TTL_SECONDS } from "@/lib/shippingRateBounds";
+import { formatCurrencyCents } from "@/lib/money";
+import {
+  MAX_ORDER_RATE_ID_LENGTH, SHIPPING_ESTIMATED_DAYS_MAX,
+  SHIPPING_RATE_TOKEN_TTL_SECONDS, titleImpliesLocalPickup,
+} from "@/lib/shippingRateBounds";
 import { preferredAutomaticShippingRate } from "@/lib/shippingQuoteState";
 import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } from "@/types/checkout";
 
-type QuoteRate = {
-  label: string;
-  amountCents: number;
-  currency?: string;
-  carrier: string;
-  service: string;
-  estDays: number | null;
-  objectId?: string | null;
-  subjectHash?: string;
-  token?: string;
-  expiresAt?: number;
-};
+type QuoteRate = Omit<SelectedShippingRate, "displayName"> & { label: string };
+
+// Validate the response as a set before choosing the cheapest rate or renewing
+// a previous choice. Only the checkout server can verify the signature itself.
+function consistentQuote(rates: QuoteRate[]) {
+  const ids = new Set<string>();
+  for (const rate of rates) {
+    if (typeof rate?.objectId !== "string" || !rate.objectId.trim()
+      || rate.objectId.length > MAX_ORDER_RATE_ID_LENGTH || ids.has(rate.objectId)) return false;
+    if (typeof rate.label !== "string" || !rate.label.trim() || rate.label.length > 100
+      || typeof rate.carrier !== "string" || !rate.carrier.trim() || rate.carrier.length > 100) return false;
+    if (!Number.isSafeInteger(rate.amountCents) || rate.amountCents < 0
+      || typeof rate.currency !== "string" || !/^[a-z]{3}$/i.test(rate.currency)
+      || rate.currency !== rates[0].currency) return false;
+    if (typeof rate.subjectHash !== "string" || !rate.subjectHash.trim() || rate.subjectHash.length > 64
+      || rate.subjectHash !== rates[0].subjectHash || typeof rate.token !== "string" || !rate.token.trim()
+      || !Number.isSafeInteger(rate.expiresAt) || rate.expiresAt <= 0) return false;
+    if (rate.estDays !== null && (!Number.isSafeInteger(rate.estDays)
+      || rate.estDays < 1 || rate.estDays > SHIPPING_ESTIMATED_DAYS_MAX)) return false;
+    const pickup = rate.objectId === "pickup";
+    if (titleImpliesLocalPickup(rate.label) !== pickup
+      || (pickup && (rate.amountCents !== 0 || rate.carrier !== "pickup"))) return false;
+    ids.add(rate.objectId);
+  }
+  return true;
+}
 
 // The signed rate name ends with an estimate like " (4d)"; the row shows the
 // estimate separately, so drop it from the name.
@@ -45,16 +62,15 @@ type Props = {
 
 function toSelectedRate(r: QuoteRate): SelectedShippingRate {
   return {
-    objectId: r.objectId ?? "",
+    objectId: r.objectId,
     amountCents: r.amountCents,
-    currency: (r.currency ?? DEFAULT_CURRENCY).toLowerCase(),
+    currency: r.currency.toLowerCase(),
     displayName: r.label,
     carrier: r.carrier,
     estDays: r.estDays,
-    subjectHash: r.subjectHash ?? "",
-    // Unsigned rates get empty token — checkout verification fails closed.
-    token: r.token ?? "",
-    expiresAt: r.expiresAt ?? 0,
+    subjectHash: r.subjectHash,
+    token: r.token,
+    expiresAt: r.expiresAt,
   };
 }
 
@@ -162,19 +178,14 @@ export default function ShippingRateSelector({
         const data = await res.json();
         if (ignoreReply()) return;
         const quoteRates: QuoteRate[] = data.rates ?? [];
-        if (quoteRates.length === 0) {
+        if (!Array.isArray(quoteRates) || quoteRates.length === 0 || !consistentQuote(quoteRates)) {
           if (typeof data.error === "string") setErrorMessage(data.error);
           onSelect(null);
           setError(true);
           return;
         }
         if (typeof data.warning === "string") setWarningMessage(data.warning);
-        const mapped = quoteRates.map(toSelectedRate).filter((rate) => rate.objectId && rate.token);
-        if (mapped.length === 0) {
-          onSelect(null);
-          setError(true);
-          return;
-        }
+        const mapped = quoteRates.map(toSelectedRate);
         setRates(mapped);
         const previousSelection = selectedRateRef.current;
         if (previousSelection) {
