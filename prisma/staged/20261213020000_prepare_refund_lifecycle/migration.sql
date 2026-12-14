@@ -785,6 +785,50 @@ BEGIN
     END IF;
     IF spec.name IN ('grainline_order_refund_reconcile','grainline_case_staff_resolution_provider_recover')
        AND strpos(definition,'G1301')=0 THEN RAISE EXCEPTION 'Missing guard %',spec.name; END IF;
+    -- Current availability alone cannot establish that checkout took stock.
+    -- A missing purchase type is unknown. Finish the refund without adding units.
+    IF spec.name IN ('grainline_seller_refund_record','grainline_blocked_checkout_refund_record_core') THEN
+      definition := replace(definition, 'ON listing.id = item."listingId"',
+        $new$ON listing.id = item."listingId"
+         AND item."listingSnapshot"->>'listingType' = 'IN_STOCK'$new$);
+      IF regexp_count(definition, 'item\."listingSnapshot"->>''listingType''') <> 1 THEN
+        RAISE EXCEPTION 'Unexpected refund inventory aggregate %',spec.name;
+      END IF;
+    ELSIF spec.name='grainline_case_staff_resolution_prepare' THEN
+      -- Full refunds carry no stock input. Replay the immutable saved plan,
+      -- even if the listing or purchase evidence changed since preparation.
+      definition := replace(definition, 'AND item.quantity > 0',
+        $new$AND item.quantity > 0
+          AND ((p_resolution = 'REFUND_PARTIAL' AND locked_order."caseResolutionClaimId" IS NOT NULL)
+               OR item."listingSnapshot"->>'listingType' = 'IN_STOCK')$new$);
+      definition := replace(definition,
+        $old$OR existing_claim."stockRestorePlan"
+            IS DISTINCT FROM stock_restore_plan THEN$old$,
+        $new$OR (p_resolution <> 'REFUND_FULL' AND existing_claim."stockRestorePlan"
+            IS DISTINCT FROM stock_restore_plan) THEN$new$);
+      IF strpos(definition,'IS DISTINCT FROM stock_restore_plan) THEN')=0 THEN
+        RAISE EXCEPTION 'Unexpected Case inventory replay guard';
+      END IF;
+      IF regexp_count(definition, 'item\."listingSnapshot"->>''listingType''') <> 2 THEN
+        RAISE EXCEPTION 'Unexpected Case inventory plan';
+      END IF;
+    ELSIF spec.name IN ('grainline_case_staff_resolution_finalize','grainline_case_staff_resolution_recovery_finalize') THEN
+      definition := replace(definition,
+        $old$    plan_quantity := (plan_entry->>'quantity')::integer;$old$,
+        $new$    plan_quantity := (plan_entry->>'quantity')::integer;
+    IF plan_quantity > (
+      SELECT COALESCE(pg_catalog.sum(item.quantity), 0)
+      FROM public."OrderItem" AS item
+      WHERE item."orderId" = locked_order.id AND item."listingId" = plan_listing_id
+        AND item."listingSnapshot"->>'listingType' = 'IN_STOCK'
+    ) THEN
+      skipped_stock_restore_count := skipped_stock_restore_count + 1;
+      CONTINUE;
+    END IF;$new$);
+      IF regexp_count(definition, 'item\."listingSnapshot"->>''listingType''') <> 1 THEN
+        RAISE EXCEPTION 'Unexpected Case inventory finalization %',spec.name;
+      END IF;
+    END IF;
     -- The checkout review uses target, all remaining assignments use orders.
     n := CASE WHEN spec.name='grainline_stripe_checkout_refund_review' THEN 1 ELSE 0 END;
     FOR expression IN SELECT m[1] FROM regexp_matches(definition,

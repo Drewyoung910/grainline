@@ -788,6 +788,9 @@ async function proveConcurrentReconciliation(fixed) {
     for (const mode of fixed ? ["ambiguous", "stalled", "release", "staff", "disputed"] : ["ambiguous"]) {
       const id = (fixed ? "after" : "before") + source.toLowerCase().replace("_", "") + mode;
       await order(id);
+      const purchasedType = mode === "stalled" ? "IN_STOCK" : "MADE_TO_ORDER";
+      await owner.query(`UPDATE public."OrderItem" SET "listingSnapshot"=jsonb_build_object('listingType',$2::text)
+        WHERE "orderId"=$1`, [id, purchasedType]);
       await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id WHERE id=$1`, [id]);
       let claim;
       if (source === "SELLER") {
@@ -1000,8 +1003,11 @@ async function proveConcurrentReconciliation(fixed) {
       assert.ok(Number(interrupted.confirmed_active_claims) > 0);
       // Reset only this fixture, then exercise a matching receipt and its replay.
       await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999, "taxAmountCents"=2000 WHERE id=$1`, [id]);
+      const stockBefore = (await snapshot()).stock;
       assert.equal((await record()).action, "recorded");
       assert.equal((await record()).action, "replay");
+      assert.equal((await snapshot()).stock, stockBefore + (purchasedType === "IN_STOCK" ? 1 : 0),
+        source + " must only restore inventory deducted at purchase, once");
       const [resumed] = (await refundInventory()).amountSummary;
       assert.equal(Number(resumed.confirmed_active_claims), Number(interrupted.confirmed_active_claims) - 1);
       const { rows: [held] } = await owner.query(`SELECT "reviewNeeded", public.grainline_refund_needs_review(id) AS held
@@ -1744,6 +1750,7 @@ async function proveCaseAmounts(lifecycle, staffClient) {
   const old = await openAmountCase("casedrift", 13999);
   const [beforeClaim] = (await refundInventory()).amountSummary;
   const claim = await prepare(old);
+  assert.deepEqual(claim.stockRestorePlan, [{ listingId: "piece", quantity: 1 }]);
   const [pending] = (await refundInventory()).amountSummary;
   assert.equal(Number(pending.active_case_claims), Number(beforeClaim.active_case_claims) + 1);
   assert.equal(Number(pending.conflict_active_claims), Number(beforeClaim.conflict_active_claims) + 1);
@@ -1801,8 +1808,11 @@ async function proveCaseAmounts(lifecycle, staffClient) {
   assert.equal(detail.sellerRefundAmountCents, 12999);
   // Only the fixture owner can simulate correction after independent reconciliation.
   await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=12999 WHERE id='casedrift'`);
+  const stock = async () => (await owner.query(`SELECT "stockQuantity" FROM public."Listing" WHERE id='piece'`)).rows[0].stockQuantity;
+  const original = await stock();
   assert.equal((await finish()).status, "FINALIZED");
   assert.equal((await finish()).action, "replay");
+  assert.equal(await stock(), original, "pre-upgrade plan cannot add stock with no purchase type");
   const [finalized] = (await refundInventory()).amountSummary;
   assert.equal(finalized.case_recorded_unfinished, pending.case_recorded_unfinished);
 
@@ -1857,6 +1867,19 @@ async function proveCaseAmounts(lifecycle, staffClient) {
   assert.equal((await workload()).cases, beforeDismissals.cases + 2, "include full and partial claims");
   await owner.query(`UPDATE public."Order" SET "chargedTotalCents"=13999 WHERE id='caseparttotal'`);
   assert.equal(await allowed(part), false);
+  for (const kind of ["MADE_TO_ORDER", "IN_STOCK"]) {
+    const id = kind === "IN_STOCK" ? "casestock" : "casemade";
+    const draft = await openAmountCase(id, 12999);
+    await owner.query(`UPDATE public."OrderItem" SET "listingSnapshot"=jsonb_build_object('listingType',$2::text)
+      WHERE "orderId"=$1`, [id, kind]);
+    if (kind === "MADE_TO_ORDER") {
+      await assert.rejects(prepare({ ...draft, resolution: "REFUND_PARTIAL", partialRefundAmountCents: 500,
+        stockRestoreDecision: [{ listingId: "piece", quantity: 1 }] }), e => sqlErrors.getPrismaRawSqlState(e) === "23514");
+    }
+    const expected = kind === "IN_STOCK" ? [{ listingId: "piece", quantity: 1 }] : [];
+    assert.deepEqual((await prepare(draft)).stockRestorePlan, expected);
+    assert.deepEqual((await prepare(draft)).stockRestorePlan, expected);
+  }
   console.log("Case amount checks passed for new claims, replay, discovery, dismissal and pre-create changes");
 }
 

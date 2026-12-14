@@ -41,6 +41,7 @@ describe("Order staff read application conversion", () => {
     assert.match(caseDetail, /order\.sellerUserId !== visibleCase\.sellerId/);
     assert.match(caseDetail, /item\.snapshot\.title/);
     assert.match(caseDetail, /item\.currentListingType !== "IN_STOCK"/);
+    assert.match(caseDetail, /item\.snapshot\.listingType !== "IN_STOCK"/);
     assert.doesNotMatch(caseDetail, /prisma\.(?:order|user)/);
   });
 });

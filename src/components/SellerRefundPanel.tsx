@@ -175,9 +175,10 @@ export default function SellerRefundPanel({
       <div className="font-medium text-neutral-800">Refund order</div>
 
       <p className="text-xs text-neutral-600">
-        This refunds the entire order through Stripe. Eligible in-stock items are
-        returned to inventory automatically before handoff. If you have not shipped it yet,
-        do not ship it after refunding. This action cannot be undone.
+        This refunds the entire order through Stripe. Before handoff, stock returns
+        automatically only for items recorded as in stock at purchase and still listed
+        as in stock. Check inventory after refunding older orders. Do not ship
+        refunded items. This action cannot be undone.
       </p>
 
       <p className="text-xs text-neutral-500">

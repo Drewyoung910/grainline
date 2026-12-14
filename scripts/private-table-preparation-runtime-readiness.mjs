@@ -189,7 +189,7 @@ export async function verifyPackageReadiness(client, owner, stage = packageStage
         AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'
 '
           ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') =
-          '638d4270622bcdcd9bce8b943a438619dd4d7fa4994899b9ee7b78d8959b8242' AS ready
+          '6e602bc90eb06d191a51f2fd1c730cf26d48264e8d2f28aacb13e29680193459' AS ready
       FROM pg_catalog.pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
         ('grainline_seller_refund_preflight','grainline_seller_refund_claim',
          'grainline_case_staff_resolution_prepare','grainline_refund_create_allowed')

@@ -136,7 +136,7 @@ export default async function AdminCaseDetailPage({
     caseRecord.status !== "RESOLVED" && caseRecord.status !== "CLOSED";
   const restorableRefundItems = Array.from(
     caseRecord.order.items.reduce((items, item) => {
-      if (item.currentListingType !== "IN_STOCK" || item.quantity <= 0) return items;
+      if (item.currentListingType !== "IN_STOCK" || item.snapshot.listingType !== "IN_STOCK" || item.quantity <= 0) return items;
       const existing = items.get(item.listingId);
       items.set(item.listingId, {
         listingId: item.listingId,

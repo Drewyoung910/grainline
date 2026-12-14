@@ -980,6 +980,33 @@ try {
     }
     assert.deepEqual(await refundLedger(), committed);
     console.log("PG17 staged refunds applied, grant drift detected and repaired");
+    // Replay must never create stock for an order that consumed none.
+    const paidId = await paidPackageOrder(a, "restock");
+    assert.deepEqual((await owner.query(`SELECT quantity, "listingSnapshot"->>'listingType' AS type
+      FROM public."OrderItem" WHERE "orderId"=$1`, [paidId])).rows, [{ quantity: 2, type: "IN_STOCK" }]);
+    for (const [id, type] of [["refundmade", "MADE_TO_ORDER"], [paidId, "IN_STOCK"], ["refundlegacy", null]]) {
+      if (id !== paidId) {
+        await seedOrder(id);
+        await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_'||id WHERE id=$1`, [id]);
+        if (type) await owner.query(`UPDATE public."OrderItem" SET "listingSnapshot"=jsonb_build_object('listingType',$2::text)
+          WHERE "orderId"=$1`, [id, type]);
+      }
+      const quantity = async () => (await owner.query(`SELECT "stockQuantity" FROM public."Listing" WHERE id='piece'`)).rows[0].stockQuantity;
+      const before = await quantity();
+      const { claim } = (await a.db.query("SELECT public.grainline_seller_refund_claim('maker',$1) AS claim", [id])).rows[0];
+      assert.equal(claim.action, "claimed");
+      for (const action of ["recorded", "replay"]) {
+        const { result } = (await a.db.query(`SELECT public.grainline_seller_refund_record(
+          'maker',$1,$2::bigint,$3,'succeeded',$4,$5) AS result`, [
+          claim.claimId, claim.claimGeneration, id === paidId ? "re_restock" : "re_"+id,
+          // Two $100 units plus two $61 labels, less 5% on goods.
+          id === paidId ? "trr_restock" : null, id === paidId ? 31200 : null,
+        ])).rows[0];
+        assert.equal(result.action, action);
+        assert.equal(await quantity(), before + (type === "IN_STOCK" ? 2 : 0));
+      }
+    }
+    console.log("Refund replay restored only purchased stock");
     // Inspect the exact staged ledger before the separate postage experiment.
     if (held) await provePaidCartRemainder({ owner, direct: target, target: app, root, lab, inspect });
   });
@@ -1615,7 +1642,10 @@ async function packages(a, b, afterPause, installRefunds) {
   }
 }
 
-async function paidPackageOrder(runtime) {
+async function paidPackageOrder(runtime, suffix = "") {
+  const event = "evt_packages" + suffix;
+  const session = "cs_test_packages" + suffix;
+  const reservation = "packageproof" + suffix;
   const { sourceSnapshot, provider } = await import("../../tests/helpers/order-paid-checkout-fixture.mjs");
   const { quoteUnitShipping } = await import("../../src/lib/unitShipping.ts");
   const { normalizeShippoRateObjectId } = await import("../../src/lib/stripeWebhookState.ts");
@@ -1627,14 +1657,14 @@ async function paidPackageOrder(runtime) {
   await owner.query(`UPDATE public."SellerProfile" SET "chargesEnabled"=true,
     "acceptingNewOrders"=true, "vacationMode"=false WHERE id='shop';
     UPDATE public."SellerProfilePrivate" SET "stripeAccountId"='acct_proof',
-    "stripeAccountVersion"='v2' WHERE "sellerProfileId"='shop';
-    INSERT INTO public."StripeWebhookEvent" (id,type,"sourceObjectId","claimGeneration","processingStartedAt","createdAt","updatedAt")
-    VALUES ('evt_packages','checkout.session.completed','cs_test_packages',1,now(),now(),now())`);
+    "stripeAccountVersion"='v2' WHERE "sellerProfileId"='shop'`);
+  await owner.query(`INSERT INTO public."StripeWebhookEvent" (id,type,"sourceObjectId","claimGeneration","processingStartedAt","createdAt","updatedAt")
+    VALUES ($1,'checkout.session.completed',$2,1,now(),now(),now())`, [event, session]);
   await owner.query(`INSERT INTO public."CheckoutStockReservation" (id,"checkoutLockKey","payloadHash",
     "buyerId","sellerId","stripeSessionId",status,"reservedItems","sourceSnapshot","expiresAt","createdAt","updatedAt")
-    VALUES ('packageproof','single:buyer:piece',repeat('7',32),'buyer','shop','cs_test_packages','SESSION_CREATED',
+    VALUES ($2,'single:buyer:piece',repeat('7',32),'buyer','shop',$3,'SESSION_CREATED',
     '[{"listingId":"piece","sellerId":"shop","quantity":2}]',$1::jsonb,now()+interval '30 min',now(),now())`,
-    [JSON.stringify(source)]);
+    [JSON.stringify(source), reservation, session]);
   const quote = await quoteUnitShipping([{ quantity: 2, weightGrams: 45360, lengthCm: 70, widthCm: 50, heightCm: 30 }],
     async () => [{ object_id: "ground", amount: "61", currency: "USD", provider: "UPS", service: "Ground" }], "usd", []);
   const [service] = quote.rates;
@@ -1643,10 +1673,13 @@ async function paidPackageOrder(runtime) {
     quotedShippingAmountCents: service.amountCents, shippoShipmentId: null,
     shippoRateObjectId: normalizeShippoRateObjectId(service.objectId),
     paidItems: [{ sourceKey: "single:piece", listingId: "piece", variantKey: "", quantity: 2, unitAmountCents: 10000 }] });
+  for (const key of ["stripePaymentIntentId", "stripeChargeId", "stripeApplicationFeeId", "stripeTransferId"]) {
+    payment[key] += suffix;
+  }
   const paid = new Date(Date.now() - 10000).toISOString();
   const apply = async () => (await runtime.db.query(`SELECT * FROM public.grainline_stripe_checkout_order_create(
-    'evt_packages',1,'packageproof','cs_test_packages',$2::timestamp,$1::jsonb)`,
-    [JSON.stringify(payment), paid])).rows[0];
+    $3,1,$4,$5,$2::timestamp,$1::jsonb)`,
+    [JSON.stringify(payment), paid, event, reservation, session])).rows[0];
   const created = await apply();
   assert.equal(created.outcome, "created");
   assert.equal(created.invalid_reason, null);
