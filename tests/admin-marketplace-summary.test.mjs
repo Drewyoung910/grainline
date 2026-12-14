@@ -370,6 +370,10 @@ test("show only disclosed setup groups and keep the week and current state disti
   assert.match(html, /Pickup only/);
   assert.match(html, /Delivery setup/);
   assert.match(html, /where shops stand today/);
+  assert.match(html, /package within checkout limits/);
+  assert.match(html, /25 of 70 \(35\.7%\)/);
+  assert.match(html, /15 of 70 \(21\.4%\)/);
+  assert.doesNotMatch(html, /25 of 60|15 of 60/);
   assert.match(html, /one unit at a time/);
   assert.match(html, /missing group doesn’t mean zero/);
   assert.match(html, /Stock, options or price/);
@@ -793,6 +797,8 @@ test("first-week payment counts require mature groups on both sides of each cuto
 
 test("a second-month first payment rate needs both mature non-overlapping outcomes", async (t) => {
   const { rows, read, clock } = fixture(t);
+  // Keep setup fractions distinct so only a disclosed second-month sale can yield 10 of 25.
+  rows[2].setup_now = { payment: 12 };
   const data = { shops_started: 45, paid_in_30_days: 20, paid_in_7_days: 10, first_paid_days_30_to_60: 10 };
   const row = rows[8];
   Object.assign(row, data);

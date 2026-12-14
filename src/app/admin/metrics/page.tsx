@@ -527,13 +527,14 @@ function NewShops({ data }: { data: WeeklyData }) {
             and gift wrap from the minimum payout check.
           </p>
           <p className="mt-2 max-w-3xl text-sm text-neutral-600">
-            Shipping means at least one eligible public piece has a flat rate or enough information
-            to request a quote. A carrier may still decline a destination. We hide small groups and
-            some additional counts to protect privacy. A missing group doesn’t mean zero.
+            Shipping means at least one eligible public piece has a flat rate or a shipping origin
+            and package within checkout limits. A carrier may still decline a destination.
+            Percentages use all shops started that week. We hide small groups and some additional
+            counts to protect privacy. A missing group doesn’t mean zero.
           </p>
           {data.rows.some((row) => row.setup_now) ? (
             <div className="mt-3 divide-y divide-neutral-200 rounded-2xl bg-white px-4">
-              {data.rows.map(({ week_start, setup_now }) => setup_now && (
+              {data.rows.map(({ week_start, setup_now, shops_started }) => setup_now && shops_started !== null && (
                 <details key={week_start} className="py-3 text-sm">
                   <summary className="cursor-pointer font-medium">
                     Week of <time dateTime={week_start}>{date.format(Date.parse(week_start))}</time>
@@ -545,7 +546,7 @@ function NewShops({ data }: { data: WeeklyData }) {
                       return (
                         <div key={key} className="flex items-baseline justify-between gap-2">
                           <dt>{setupLabels[key]}</dt>
-                          <dd className="font-medium tabular-nums">{number.format(size)}</dd>
+                          <dd className="font-medium tabular-nums">{portion(size, shops_started)}</dd>
                         </div>
                       );
                     })}
@@ -553,7 +554,7 @@ function NewShops({ data }: { data: WeeklyData }) {
                 </details>
               ))}
             </div>
-          ) : <p className="mt-3 text-sm">No weeks have enough shops for a setup breakdown.</p>}
+          ) : <p className="mt-3 text-sm">No weeks meet the group requirements for a setup breakdown.</p>}
         </>
       )}
     </section>

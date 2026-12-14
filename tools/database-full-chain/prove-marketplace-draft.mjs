@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
+import { checkoutShippingPackageSnapshot } from "../../src/lib/orderItemSnapshot.ts";
 import { calculateCheckoutAmounts } from "../../src/lib/checkoutAmounts.ts";
 import { resolveListingVariantSelection } from "../../src/lib/listingVariants.ts";
 import { resolveSellerCheckoutShippingPolicy } from "../../src/lib/shippingQuoteState.ts";
@@ -413,6 +414,29 @@ try {
   await verifyShift(`UPDATE public."SellerProfilePrivate" SET "defaultPkgWeightGrams"=500,
     "defaultPkgLengthCm"=20, "defaultPkgWidthCm"=20, "defaultPkgHeightCm"=10
     WHERE "sellerProfileId"='setup_51'`, "shipping", true);
+  // Compare the reporting draft with the actual one-unit checkout boundary.
+  const limit = { shippingWeightGrams: 500000, shippingLengthCm: 1000,
+    shippingWidthCm: 1000, shippingHeightCm: 1000 };
+  for (const parcel of [limit, { ...limit, shippingWeightGrams: 500001 },
+    { ...limit, shippingLengthCm: 1000.01 }, { ...limit, shippingWidthCm: 1000.01 },
+    { ...limit, shippingHeightCm: 1000.01 }]) {
+    const fits = checkoutShippingPackageSnapshot(parcel).shippingPackageComplete;
+    await owner.query(`UPDATE public."Listing" SET "packagedWeightGrams"=$1,
+      "packagedLengthCm"=$2, "packagedWidthCm"=$3, "packagedHeightCm"=$4 WHERE id='setup_51'`,
+      [parcel.shippingWeightGrams, parcel.shippingLengthCm, parcel.shippingWidthCm, parcel.shippingHeightCm]);
+    const counts = await breakdown();
+    assert.equal(counts.shipping, fits ? 20 : 19, JSON.stringify(parcel));
+    assert.equal(counts.delivery, fits ? 10 : 11, JSON.stringify(parcel));
+  }
+  // Oversize calculated shipping cannot erase an explicit delivery option.
+  await verifyShift(`UPDATE public."SellerProfile" SET "allowLocalPickup"=true WHERE id='setup_51'`, "pickup", true);
+  await verifyShift(`UPDATE public."SellerProfile" SET "shippingFlatRateCents"=0 WHERE id='setup_51'`, "shipping", true);
+  await verifyShift(`UPDATE public."SellerProfile" SET "allowLocalPickup"=false, "shippingFlatRateCents"=NULL
+    WHERE id='setup_51'`, "delivery");
+  await verifyShift(`UPDATE public."Listing" SET "packagedWeightGrams"=NULL, "packagedLengthCm"=NULL,
+    "packagedWidthCm"=NULL, "packagedHeightCm"=NULL WHERE id='setup_51';
+    UPDATE public."SellerProfilePrivate" SET "defaultPkgWidthCm"=1001 WHERE "sellerProfileId"='setup_51'`, "delivery");
+  await verifyShift(`UPDATE public."SellerProfilePrivate" SET "defaultPkgWidthCm"=20 WHERE "sellerProfileId"='setup_51'`, "shipping");
   await verifyShift(`UPDATE public."Listing" SET "packagedWeightGrams"=0 WHERE id='setup_51'`, "delivery", false);
   // A different, sold-out piece cannot supply the missing dimensions.
   await verifyShift(`INSERT INTO public."Listing" (id,"sellerId",title,description,"priceCents",currency,status,

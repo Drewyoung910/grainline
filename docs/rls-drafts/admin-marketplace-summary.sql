@@ -63,10 +63,11 @@ BEGIN
                     AND COALESCE(private."shipFromState",'') ~ '[^[:space:]]'
                     AND COALESCE(private."shipFromPostal",'') ~ '[^[:space:]]'
                     AND COALESCE(private."shipFromCountry",'US') ~ '[^[:space:]]'
-                    AND COALESCE(l."packagedWeightGrams",private."defaultPkgWeightGrams",0) > 0
-                    AND dims.len > 0 AND dims.len < 'Infinity'::float8
-                    AND dims.wid > 0 AND dims.wid < 'Infinity'::float8
-                    AND dims.hgt > 0 AND dims.hgt < 'Infinity'::float8 THEN 3
+                    -- Match checkoutShippingPackageSnapshot for one physical unit.
+                    AND COALESCE(l."packagedWeightGrams",private."defaultPkgWeightGrams",0) BETWEEN 1 AND 500000
+                    AND dims.len > 0 AND dims.len <= 1000
+                    AND dims.wid > 0 AND dims.wid <= 1000
+                    AND dims.hgt > 0 AND dims.hgt <= 1000 THEN 3
                    WHEN shop."allowLocalPickup" THEN 2
                    ELSE 1
                  END

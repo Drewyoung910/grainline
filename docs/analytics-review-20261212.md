@@ -87,7 +87,7 @@ The repository advanced during review. [#838](https://github.com/Drewyoung910/gr
 
 ### Separate seller delivery candidate
 
-Use `codex/delivery-main-839-20261212` at `2a1fe9a50` on the same #839 base. It supersedes `cd8f2029d`. The old deployment check referred to a divergent source commit. The corrected compatibility check uses the first main merge with the reviewed changes, `650add489`. The migration adds `grainline_seller_owner_delivery_state` for the signed-in shop and replaces two onboarding functions. It changes no table grants or RLS policies. It does add runtime execution access to the new function.
+Use `codex/delivery-main-839-20261212` at `c1c45dbb1` on the same #839 base. It updates the unmerged `2a1fe9a50` package checks described below. Recheck the ledger and repeat the staged release proof before rollout. It supersedes `cd8f2029d`. The old deployment check referred to a divergent source commit. The corrected compatibility check uses the first main merge with the reviewed changes, `650add489`. The migration adds `grainline_seller_owner_delivery_state` for the signed-in shop and replaces two onboarding functions. It changes no table grants or RLS policies. It does add runtime execution access to the new function.
 
 The 471-migration PostgreSQL 17 replay passed separately. A second local rehearsal went from 466 to 467 applied migrations. Only the delivery correction ran. Rechecking after restart preserved the four held migrations. Read `git show 2a1fe9a50:docs/seller-delivery-review-20261212.md` for the restricted-login checks, substitutions, rollback constraints and release sequence.
 
@@ -1478,3 +1478,11 @@ Both checkout fixtures accepted a previously signed UPS rate after a change to F
 The local route tests cover both checkout paths and package plans. The PGlite fixture ran the actual projection through the runtime role against the shipping migration, including other buyers, changed carriers and disabled calculated shipping. This check cannot lock settings across provider calls, detect an origin change or alter an already created payment. Test pool latency and concurrent checkout on the full candidate before rollout.
 
 The admin delivery report now groups the residual no-option count as Other unavailable quotes. This includes package limits, no common service, pauses and errors. Quote counts end at issuance. A checkout refresh can produce another observation and cannot establish abandonment. No counter, privacy choice or flag changed. The 718-test checkout selection and overlapping 164-test reporting and shipping selection passed. TypeScript, changed-file lint and diff checks passed. No production or external provider action.
+
+## December 14 — Setup reporting and delivery limits
+
+The staff report counted 20 shipping-ready shops instead of 19 when a synthetic shop had one 500,001 g listing with no pickup or flat rate. Compare the report with the checkout snapshot for weight and each dimension at and above the input limits. The owner draft at `c1c45dbb1` now checks the same bounds, including a shop without active listings. The owner check requires all active pieces to have a delivery path. The staff measure needs one qualifying public piece. A flat price or pickup still gives the buyer a choice.
+
+The setup panel shows each disclosed count over all shop starts that week. In a 70-shop fixture with 60 visible across four groups, the 25 shipping-ready shops represent 35.7%. The remaining groups stay suppressed. No new data fields or counters. The setup example initially rendered the same fraction as an unrelated first-sale test. Distinct test data now keeps that test sensitive to disclosure.
+
+Local verification passed on PostgreSQL 17 against the 470-migration base and the 471-migration delivery candidate with owner comparison enabled. The separate full 471-migration behavior suite, 19 delivery checks, 164 reporting and shipping checks, TypeScript and changed-file lint passed. No production inspection or deployment. The summary remains a disabled staff SQL draft. Repeat staged release checks with the updated delivery digest before any rollout.
