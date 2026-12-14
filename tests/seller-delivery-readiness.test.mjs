@@ -1,53 +1,67 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sellerDeliveryReady } from "../src/lib/sellerDeliveryReadiness.ts";
+import React from "react";
+import { checkoutShippingOrigin, safeSellerShippingCents } from "../src/lib/shippingQuoteState.ts";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { workshopAttentionRows, workshopShopStatus } from "../src/lib/workshopQueue.ts";
 
-const none = {
-  shippingFlatRateCents: null,
-  allowLocalPickup: false,
-  shipFromLine1: null,
-  shipFromCity: null,
-  shipFromState: null,
-  shipFromPostal: null,
-  shipFromCountry: null,
-  defaultPkgWeightGrams: null,
-  defaultPkgLengthCm: null,
-  defaultPkgWidthCm: null,
-  defaultPkgHeightCm: null,
-};
-const fullAddress = {
-  shipFromLine1: "1 Mill St", shipFromCity: "Austin", shipFromState: "TX",
-  shipFromPostal: "78701", shipFromCountry: "US",
-};
-const fullPackage = { defaultPkgWeightGrams: 900, defaultPkgLengthCm: 30, defaultPkgWidthCm: 20, defaultPkgHeightCm: 10 };
-
-test("a new shop with nothing set has no delivery option", () => {
-  assert.equal(sellerDeliveryReady(none), false);
+test("delivery reads are owner-bound, bounded and distinguish unavailable from false", async () => {
+  let rows = [];
+  const { sellerOwnerDeliveryState } = loadWithStubs("src/lib/sellerDeliveryReadiness.ts", {
+    "@/lib/dbUserContext": { withDbUserContext: (actor, run) => {
+      assert.equal(actor, "owner");
+      return run({ $queryRaw: (sql, ...values) => {
+        assert.match(sql.join("?"), /grainline_seller_owner_delivery_state/);
+        assert.deepEqual(values, ["seller"]);
+        return rows;
+      } });
+    } },
+  });
+  const read = () => sellerOwnerDeliveryState("seller", "owner");
+  assert.equal(await read(), null);
+  const state = { deliveryReady: false, hasListing: true, hasPublicStock: false };
+  rows = [state];
+  assert.deepEqual(await read(), state);
+  for (rows of [[state, state], [{ ...state, deliveryReady: null }], [{ ...state, hasPublicStock: true, hasListing: false }]]) {
+    await assert.rejects(read(), /Invalid owner delivery/);
+  }
 });
 
-test("a flat rate (including free) or local pickup is enough on its own", () => {
-  assert.equal(sellerDeliveryReady({ ...none, shippingFlatRateCents: 0 }), true);
-  assert.equal(sellerDeliveryReady({ ...none, shippingFlatRateCents: 1200 }), true);
-  assert.equal(sellerDeliveryReady({ ...none, allowLocalPickup: true }), true);
+test("the final wizard keeps the Workshop accessible and never presents a draft as live", () => {
+  const { default: Wizard } = loadWithStubs("src/app/dashboard/onboarding/OnboardingWizard.tsx", {
+    "next/link": { default: "a" },
+    "@/components/icons": { Store: "span", ChevronRight: "span" },
+  });
+  for (const chargesEnabled of [true, false]) {
+    for (const listingCount of [1, 0]) {
+      for (const deliveryReady of [true, false]) {
+        const html = renderToStaticMarkup(React.createElement(Wizard, {
+          initialStep: 5, hasStripeAccount: true, chargesEnabled, listingCount, deliveryReady,
+          latestListing: listingCount ? { id: "piece", title: "Box", status: "DRAFT" } : null,
+        }));
+        const enabled = chargesEnabled && listingCount === 1 && deliveryReady;
+        const button = html.match(/<button[^>]*>Finish setup/);
+        assert.ok(button, "finish control present");
+        assert.equal(button[0].includes("disabled"), !enabled);
+        assert.equal(html.includes('href="/dashboard"'), !enabled);
+        assert.match(html, /href="\/dashboard\/seller\?section=shipping"/);
+        assert.doesNotMatch(html, /Your shop is ready/);
+        if (listingCount) assert.match(html, /href="\/dashboard\/listings\/piece\/edit"/);
+      }
+    }
+  }
 });
 
-test("calculated rates need a full ship-from address; the package can come from each listing", () => {
-  // Checkout quotes use a listing's own packaged size when the shop has no
-  // default, so the default package alone doesn't decide readiness.
-  assert.equal(sellerDeliveryReady({ ...none, ...fullAddress }), true);
-  assert.equal(sellerDeliveryReady({ ...none, ...fullPackage }), false);
-  assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, ...fullPackage, shipFromPostal: null }), false);
-  assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, ...fullPackage }), true);
-});
-
-test("shop setup handles legacy origins and invalid flat rates like checkout", () => {
-  assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, shipFromCountry: null }), true);
-  for (const key of Object.keys(fullAddress)) {
-    assert.equal(sellerDeliveryReady({ ...none, ...fullAddress, [key]: " \t " }), false, key);
+test("checkout preserves the legacy origin default and flat rate limits", () => {
+  const address = { shipFromLine1: "1 Example", shipFromCity: "Austin", shipFromState: "TX",
+    shipFromPostal: "78701", shipFromCountry: null };
+  assert.equal(checkoutShippingOrigin(address).country, "US");
+  for (const key of Object.keys(address)) {
+    assert.equal(checkoutShippingOrigin({ ...address, [key]: " \t " }), null);
   }
   for (const price of [-1, 2.5, 500001, 500000]) {
-    assert.equal(sellerDeliveryReady({ ...none, shippingFlatRateCents: price }), price === 500000);
+    assert.equal(safeSellerShippingCents(price), price === 500000 ? price : null);
   }
 });
 
@@ -60,7 +74,9 @@ test("the Workshop flags a missing delivery option but not an unknown one", () =
   assert.ok(workshopAttentionRows({ ...base, deliveryReady: false }).some((row) => row.key === "delivery"));
   assert.ok(!workshopAttentionRows({ ...base, deliveryReady: null }).some((row) => row.key === "delivery"));
   const status = { vacationMode: false, chargesEnabled: true, acceptingNewOrders: true, liveListingCount: 2 };
-  assert.deepEqual(workshopShopStatus({ ...status, deliveryReady: false }), { label: "No delivery option", open: false });
+  assert.deepEqual(workshopShopStatus({ ...status, deliveryReady: false }), { label: "Check delivery settings", open: false });
+  assert.equal(workshopShopStatus({ ...status, hasPublicStock: false, deliveryReady: true }).open, false);
+  assert.equal(workshopShopStatus({ ...status, vacationMode: true, deliveryReady: true }).label, "On vacation");
   // A failed read is neither open nor closed.
   assert.deepEqual(workshopShopStatus({ ...status, deliveryReady: null }), { label: "Status unavailable", open: false, unknown: true });
 });

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-async function renderOnboarding({ allowed, localChargesEnabled = false, fail = false, version = "v2", accountId = "acct_1" }) {
+async function renderOnboarding({ allowed, localChargesEnabled = false, fail = false, version = "v2", accountId = "acct_1", matched = true, sellerId = "seller-1" }) {
   let stripeCalls = 0;
   const rateLimitKeys = [];
   const page = loadWithStubs("src/app/dashboard/onboarding/page.tsx", {
@@ -19,20 +19,16 @@ async function renderOnboarding({ allowed, localChargesEnabled = false, fail = f
         _count: { listings: 0 },
         listings: [],
       }),
-      sellerOwnerShopSettingsState: async () => ({
-        shippingFlatRateCents: null,
-        allowLocalPickup: true,
-      }),
     },
     "@/lib/sellerDeliveryReadiness": {
-      sellerDeliveryReady: (settings) => settings.allowLocalPickup === true,
+      sellerOwnerDeliveryState: async () => ({ deliveryReady: true, hasListing: false, hasPublicStock: false }),
     },
     "@/lib/stripeConnectV2State": versions,
     "@/lib/stripe": {
       stripe: { accounts: { retrieve: async () => { stripeCalls += 1; if (fail) throw new Error("unavailable"); return { id: "acct_1", charges_enabled: true }; } } },
     },
     "@/lib/stripeWebhookMirror": {
-      mirrorStripeChargesEnabled: async ({ account }) => ({ matched: true, sellerId: "seller-1", chargesEnabled: account.charges_enabled }),
+      mirrorStripeChargesEnabled: async ({ account }) => ({ matched, sellerId, chargesEnabled: account.charges_enabled }),
     },
     "@/lib/ratelimit": {
       stripeConnectRatelimit: "stripe-connect",
@@ -104,7 +100,7 @@ test("the final setup summary separates saved drafts, payment readiness and deli
   assert.match(draft, /href="\/dashboard\/listings\/chair\/edit"/);
   assert.match(draft, /Open draft/);
   assert.doesNotMatch(show("ACTIVE", { chargesEnabled: false }), /draft listing|Open draft/i);
-  assert.match(show("ACTIVE", { deliveryReady: false }), /add a flat rate/);
+  assert.match(show("ACTIVE", { deliveryReady: false }), /Choose a flat rate or pickup/);
   assert.match(show(null), /Create your first listing/);
   assert.doesNotMatch(show(null), /First listing created/);
 });
@@ -152,4 +148,12 @@ test("a successful browser check requests fresh server state without enabling a 
   assert.doesNotMatch(show(false, false), /Stripe Connected/);
   assert.deepEqual(calls, ["refresh"]);
   assert.match(show(true, true), /Stripe Connected/);
+});
+
+test("a stale Stripe reply cannot confirm a different shop", async () => {
+  for (const result of [{ matched: false }, { sellerId: "seller-2" }]) {
+    const { props } = await renderOnboarding({ allowed: true, localChargesEnabled: true, ...result });
+    assert.equal(props.chargesEnabled, false);
+    assert.equal(props.refreshUnavailable, true);
+  }
 });

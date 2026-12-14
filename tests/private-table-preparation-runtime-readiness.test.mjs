@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { packageSwitches } from "../src/lib/packageStage.mjs";
 
@@ -56,6 +57,16 @@ const sourceByIdentity = new Map(
       ]);
     }),
 );
+const deliverySql = readFileSync(join(
+  process.env.DATABASE_FULL_CHAIN_TEST_MIGRATIONS_DIR ?? "prisma/migrations",
+  "20261212030000_correct_seller_delivery_readiness", "migration.sql",
+), "utf8");
+const deliveryState = "grainline_seller_owner_delivery_state(text)";
+const completion = "grainline_seller_owner_onboarding_complete(text,text)";
+for (const identity of [deliveryState, completion, "grainline_seller_owner_onboarding_state(text)"]) {
+  const name = identity.split("(")[0];
+  sourceByIdentity.set(identity, deliverySql.split("$" + name + "$")[1]);
+}
 const adminAuditActivation = verifyPrivateTableRlsActivationSource(
   "admin_audit_log_v1",
   process.cwd(),
@@ -107,6 +118,19 @@ test("featured eligibility correction is accepted only with its reviewed body", 
   assert.deepEqual(collectPrivateTableRuntimeReadinessIssues(rows, expected, role), []);
   rows[0].source += " ";
   assert.deepEqual(collectPrivateTableRuntimeReadinessIssues(rows, expected, role), [`${identity} body drifted`]);
+});
+
+test("delivery consumers require both the owner read and the corrected completion body", () => {
+  const role = "grainline_app_runtime";
+  const expected = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter(
+    (entry) => [deliveryState, completion].includes(entry.identity) && entry.executeRole === "runtime",
+  );
+  assert.equal(expected.length, 2);
+  const rows = readyRows(expected, role, new Map([[completion, "predecessor"]]));
+  rows.find(row => row.function_identity === deliveryState).function_exists = false;
+  const issues = collectPrivateTableRuntimeReadinessIssues(rows, expected, role);
+  assert.ok(issues.includes(deliveryState + " is absent or not executable"));
+  assert.ok(issues.includes(completion + " body drifted"));
 });
 
 test("readiness issue collector rejects missing, wrong-role and drifted functions", () => {

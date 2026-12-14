@@ -106,11 +106,27 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
   return Object.freeze([...latestByRoleAndIdentity.values()]);
 }
 
-export const PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS = Object.freeze(
-  privateTableRuntimeReadinessFunctionsForSelections(
+export const PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS = Object.freeze([
+  ...privateTableRuntimeReadinessFunctionsForSelections(
     PRIVATE_TABLE_RUNTIME_READINESS_RELEASE_SELECTIONS,
   ),
-);
+  // The dashboard and wizard must never load against the old delivery contract.
+  Object.freeze({
+    identity: "grainline_seller_owner_onboarding_state(text)",
+    executeRole: "runtime",
+    sourceSha256: "9c043b73bc9f6e025ea9468ed9c2881b24f345c902e056ee29c9496bb43cd8fa",
+  }),
+  Object.freeze({
+    identity: "grainline_seller_owner_delivery_state(text)",
+    executeRole: "runtime",
+    sourceSha256: "23820760643092f9150dd0d6c7847458859fd1af5c162ba140a0756ceada0be5",
+  }),
+  Object.freeze({
+    identity: "grainline_seller_owner_onboarding_complete(text,text)",
+    executeRole: "runtime",
+    sourceSha256: "b83962f3b2db3924a995491f6a0526e989124db7ddf0a71a7fa063c789fa7373",
+  }),
+]);
 
 const stopped = () => new Error(
   "private-table runtime readiness gate stopped; preparation is absent or authority drifted",

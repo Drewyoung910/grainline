@@ -11,11 +11,11 @@ describe("PR E onboarding summary follow-ups", () => {
     const wizard = source("src/app/dashboard/onboarding/OnboardingWizard.tsx");
 
     assert.match(wizard, /const stripeReady = hasStripeAccount && chargesEnabled/);
-    assert.match(wizard, /const canComplete = stripeReady && listingCount > 0/);
-    // A saved listing can still be a draft.
-    assert.match(wizard, /canComplete && deliveryReady \? "Review your shop settings" : "Finish your shop setup"/);
-    assert.match(wizard, /add a flat rate, local pickup, or your ship-from address"/);
-    assert.match(wizard, /Connect Stripe and save a listing to finish setup/);
+    assert.match(wizard, /const canComplete = stripeReady && listingCount > 0 && deliveryReady/);
+    // "Ready" also needs a delivery option buyers can choose at checkout.
+    assert.match(wizard, /canComplete \? "Ready to finish setup" : "Finish your shop setup"/);
+    assert.match(wizard, /Choose a flat rate or pickup, or check your ship-from address and package details."/);
+    assert.match(wizard, /You can still manage existing orders in the Workshop/);
   });
 
   it("keeps every summary section revisitable and keeps saved listings reachable", () => {
@@ -32,7 +32,7 @@ describe("PR E onboarding summary follow-ups", () => {
       /grainline_seller_owner_onboarding_state/,
     );
     assert.match(ownerAccess, /latestListingStatus/);
-    assert.match(page, /latestListing=\{sp\.listings\[0\] \?\? null\}/);
+    assert.match(page, /latestListing=\{delivery\.hasListing \? sp\.listings\[0\] \?\? null : null\}/);
     assert.match(wizard, /href=\{`\/dashboard\/listings\/\$\{latestListing\.id\}\/edit`\}/);
     assert.match(wizard, /Open draft/);
   });

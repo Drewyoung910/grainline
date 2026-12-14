@@ -18,8 +18,8 @@ import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { orderTotalCents } from "@/lib/orderTotals";
 import { publicSellerPath, publicSellerShopPath } from "@/lib/publicPaths";
 import { sellerFacingOrderBuyerLabel } from "@/lib/sellerFacingUser";
-import { sellerOwnerPrivateState, sellerOwnerProfileEditorState, sellerOwnerShopSettingsState } from "@/lib/sellerOwnerPrivateAccess";
-import { sellerDeliveryReady } from "@/lib/sellerDeliveryReadiness";
+import { sellerOwnerPrivateState, sellerOwnerProfileEditorState } from "@/lib/sellerOwnerPrivateAccess";
+import { sellerOwnerDeliveryState } from "@/lib/sellerDeliveryReadiness";
 import { sellerOwnerDashboardState } from "@/lib/sellerProfileOwnerAccess";
 import { readWorkshopListingAttention, readWorkshopOrderQueue } from "@/lib/workshopData";
 import { orderRefundedAway, workshopPaymentState, workshopAttentionRows, workshopShopStatus, type WorkshopAttentionRow } from "@/lib/workshopQueue";
@@ -76,7 +76,7 @@ async function DashboardPageContent({
     readOptional("unread_messages", () => countActorUnreadMessages(me.id)),
     readOptional("shop_editor_state", () => sellerOwnerProfileEditorState(seller.id, seller.userId)),
     readOptional("open_cases", () => getCaseSellerActiveCount(seller.id)),
-    readOptional("delivery_settings", () => sellerOwnerShopSettingsState(seller.id, seller.userId)),
+    readOptional("delivery_settings", () => sellerOwnerDeliveryState(seller.id, seller.userId)),
   ]);
   if (!dashboardSeller || dashboardSeller.sellerProfileId !== seller.id) {
     throw new Error("Seller dashboard authority returned an unexpected owner");
@@ -84,7 +84,7 @@ async function DashboardPageContent({
   const vacationMode = dashboardSeller.vacationMode;
   const vacationReturnDate = dashboardSeller.vacationReturnDate;
   const chargesEnabled = dashboardSeller.chargesEnabled && hasSupportedStripeLink(sellerPrivate);
-  const deliveryReady = deliverySettings ? sellerDeliveryReady(deliverySettings) : null;
+  const deliveryReady = deliverySettings?.deliveryReady ?? null;
 
   const attentionRows = workshopAttentionRows({
     ordersToShip: orderQueue?.awaiting.length ?? 0,
@@ -111,6 +111,7 @@ async function DashboardPageContent({
   const shopStatus = workshopShopStatus({
     vacationMode,
     chargesEnabled,
+    hasPublicStock: deliverySettings?.hasPublicStock ?? null,
     acceptingNewOrders: shopEditorState?.acceptingNewOrders ?? null,
     liveListingCount: listingAttention?.liveListingCount ?? null,
     deliveryReady,

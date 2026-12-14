@@ -1,4 +1,4 @@
-name: Seller Refund Queue Correction Production Release
+name: Seller Delivery Readiness Production Release
 
 on:
   workflow_dispatch:
@@ -11,8 +11,20 @@ on:
         description: Successful full push CI run for this exact main commit
         required: true
         type: string
+      compatible_app_commit:
+        description: Source commit live with authenticated completion before the database change
+        required: true
+        type: string
+      production_deployment_id:
+        description: Reviewed compatible deployment serving public traffic
+        required: true
+        type: string
+      superseded_app_deployment_id:
+        description: Last incompatible deployment blocked by the skew threshold
+        required: true
+        type: string
       confirmation:
-        description: Type apply-reviewed-seller-refund-queue
+        description: Type apply-reviewed-seller-delivery-readiness
         required: true
         type: string
 
@@ -31,7 +43,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' &&
       github.run_attempt == 1 &&
-      inputs.confirmation == 'apply-reviewed-seller-refund-queue'
+      inputs.confirmation == 'apply-reviewed-seller-delivery-readiness'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: Production
@@ -58,6 +70,7 @@ jobs:
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         env:
           REVIEWED_RELEASE_COMMIT: ${{ inputs.release_commit }}
+          REVIEWED_COMPATIBLE_APP_COMMIT: ${{ inputs.compatible_app_commit }}
           REVIEWED_MAIN_CI_RUN_ID: ${{ inputs.main_ci_run_id }}
         with:
           script: |
@@ -74,6 +87,16 @@ jobs:
                 run.event !== 'push' || run.head_branch !== 'main' || run.head_sha !== sha ||
                 run.status !== 'completed' || run.conclusion !== 'success') {
               throw new Error('Release main/CI binding drifted');
+            }
+            const compatible = process.env.REVIEWED_COMPATIBLE_APP_COMMIT;
+            // #838 carries the authenticated onboarding call and per-item package checks on main.
+            const minimum = '650add4896defb703f8f65be22d25198b7f97bb3';
+            if (!/^[0-9a-f]{40}$/.test(compatible ?? '') || compatible === sha) {
+              throw new Error('A prior compatible application deployment is required');
+            }
+            for (const [base, head] of [[minimum, compatible], [compatible, sha]]) {
+              const {data} = await github.rest.repos.compareCommits({...context.repo, base, head});
+              if (!['ahead', 'identical'].includes(data.status)) throw new Error('Application ancestry drifted');
             }
             const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo,
               {...context.repo, branch: 'main', event: 'push', head_sha: sha, per_page: 100});
@@ -99,8 +122,14 @@ jobs:
       - name: Verify sealed migration and release tests
         run: |
           set -euo pipefail
-          echo 'eb1fd63c70378b791de32f1981c3496d6ef2bcc0326ee3c3cc233cf1100a1b20  prisma/migrations/20261212020000_correct_seller_refund_queue/migration.sql' | sha256sum --check --status
+          echo '8b92b90d25a399c3bfdc02e4cb3ff0b34f274a9b6bf1cb9eb7e1874360086469  prisma/migrations/20261212030000_correct_seller_delivery_readiness/migration.sql' | sha256sum --check --status
           node --test tests/usability-read-projections-production-inspect.test.mjs tests/usability-read-projections-production-workflow.test.mjs
+      - name: Verify compatible seller app and predecessor drain
+        env:
+          REVIEWED_PRODUCTION_DEPLOYMENT_ID: ${{ inputs.production_deployment_id }}
+          REVIEWED_RELEASE_COMMIT: ${{ inputs.compatible_app_commit }}
+          REVIEWED_SUPERSEDED_DEPLOYMENT_ID: ${{ inputs.superseded_app_deployment_id }}
+        run: node scripts/verify-order-email-free-deployment-surface.mjs
       - name: Verify owner boundary
         run: node scripts/guard-production-migration-runner.mjs
         env:
@@ -120,12 +149,18 @@ jobs:
           usabilitySources();
           for (const name of HELD_MIGRATIONS) renameSync(`prisma/migrations/${name}`, `${process.env.RUNNER_TEMP}/usability-held/${name}`);
           NODE
-      - name: Check predecessor grants before changing the queue
+      - name: Keep the new function out of predecessor grant expectations
+        if: steps.preflight.outputs.state == 'pending'
+        run: mv prisma/migrations/20261212030000_correct_seller_delivery_readiness "$RUNNER_TEMP/usability-held/20261212030000_correct_seller_delivery_readiness"
+      - name: Check predecessor grants before changing seller setup
         run: node scripts/audit-runtime-db-grants.mjs --require-direct-url
         env:
           DIRECT_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
           GRANT_AUDIT_DATABASE_URL: ${{ secrets.PRODUCTION_MIGRATION_DIRECT_URL }}
-      - name: Apply only the reviewed refund queue correction
+      - name: Restore the sealed delivery target for Prisma
+        if: steps.preflight.outputs.state == 'pending'
+        run: mv "$RUNNER_TEMP/usability-held/20261212030000_correct_seller_delivery_readiness" prisma/migrations/20261212030000_correct_seller_delivery_readiness
+      - name: Apply only the reviewed delivery correction
         if: steps.preflight.outputs.state == 'pending'
         run: npx prisma migrate deploy
         env:
@@ -140,8 +175,8 @@ jobs:
         run: |
           node --input-type=module - <<'NODE'
           import { existsSync, renameSync } from 'node:fs';
-          import { HELD_MIGRATIONS } from './scripts/usability-read-projections-production-inspect.mjs';
-          for (const name of HELD_MIGRATIONS) {
+          import { HELD_MIGRATIONS, MIGRATION } from './scripts/usability-read-projections-production-inspect.mjs';
+          for (const name of [...HELD_MIGRATIONS, MIGRATION]) {
             const held = `${process.env.RUNNER_TEMP}/usability-held/${name}`;
             if (existsSync(held)) renameSync(held, `prisma/migrations/${name}`);
           }

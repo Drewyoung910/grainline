@@ -1154,6 +1154,7 @@ test(
         seller: fixture,
       });
       await proveSellerProfileOwnerOnboardingState({
+        deliveryPrepared: summary.applied.includes("20261212030000_correct_seller_delivery_readiness"),
         database: adapter,
         seller: fixture,
       });

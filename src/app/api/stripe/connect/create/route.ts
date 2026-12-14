@@ -113,6 +113,13 @@ export async function POST(req: Request) {
     }
   }
 
+  // Creation and verification can outlive an unlink or reassignment.
+  const current = await sellerStripeOwnerState(me.id);
+  if (!current || current.id !== seller.id || current.stripeAccountId !== accountId
+    || !isSupportedStripeConnectAccountVersion(current.stripeAccountVersion)) {
+    return privateJson({ error: "Your connection changed. Refresh and try again." }, { status: HTTP_STATUS.CONFLICT });
+  }
+
   const refreshUrl = new URL("/dashboard/seller", APP_URL).toString();
   const returnUrl = customReturnUrl ?? new URL("/dashboard/seller?onboarded=1", APP_URL).toString();
 

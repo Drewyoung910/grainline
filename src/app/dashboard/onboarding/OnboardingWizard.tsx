@@ -32,7 +32,7 @@ interface Props {
   stripeReturn?: boolean;
   listingCount: number;
   latestListing: { id: string; title: string; status: string } | null;
-  /** Shop-level delivery settings only. Individual packages and carrier rates can still be unavailable. */
+  /** Owner delivery configuration. Individual packages and carrier rates can still be unavailable. */
   deliveryReady: boolean;
 }
 
@@ -80,7 +80,7 @@ export default function OnboardingWizard({
   const hasListing = listingCount > 0;
   const latestIsDraft = latestListing?.status === "DRAFT";
   const stripeReady = hasStripeAccount && chargesEnabled;
-  const canComplete = stripeReady && listingCount > 0;
+  const canComplete = stripeReady && listingCount > 0 && deliveryReady;
   const latestListingTitle = latestListing?.title?.trim() || "Your latest listing";
 
   useEffect(() => {
@@ -492,7 +492,7 @@ export default function OnboardingWizard({
                 <p className="mt-0.5 text-neutral-600">
                   {deliveryReady
                     ? "For live rates, check the packed weight and dimensions on each listing or set package defaults in Shop settings."
-                    : "Choose at least one: a flat shipping rate, local pickup, or a ship-from address for live carrier rates. Buyers can't check out until you do."}
+                    : "Choose a flat rate or local pickup. For live rates, add a ship-from address and the packed weight and dimensions in shop settings or on each piece."}
                 </p>
                 {!deliveryReady && (
                   <a href="/dashboard/seller?section=shipping" className="mt-2 inline-flex font-medium text-[#2C1F1A] underline underline-offset-4">
@@ -725,14 +725,12 @@ export default function OnboardingWizard({
           <div className="card-section p-8 text-center">
             <div className="flex justify-center mb-4 text-neutral-600"><Store size={48} /></div>
             <h2 className="text-2xl font-semibold font-display mb-2">
-              {canComplete && deliveryReady ? "Review your shop settings" : "Finish your shop setup"}
+              {canComplete ? "Ready to finish setup" : "Finish your shop setup"}
             </h2>
             <p className="text-neutral-600 mb-6">
-              {canComplete && deliveryReady
+              {canComplete
                 ? "Check your listings in Workshop to see which pieces are live. Drafts stay private until you publish them."
-                : canComplete
-                  ? "One more thing: add a way to get pieces to buyers so they can check out."
-                  : "Connect Stripe and save a listing to finish setup. You can still use Workshop while you work on these steps."}
+                : "Check the items below to finish setup. You can still manage existing orders in the Workshop."}
             </p>
 
             <div className="text-left rounded-lg border border-neutral-200 divide-y divide-neutral-100 mb-8 overflow-hidden">
@@ -788,7 +786,7 @@ export default function OnboardingWizard({
                 <span className="text-sm flex-1">
                   {deliveryReady
                     ? "Delivery settings saved"
-                    : "Delivery options: buyers can't check out until you add a flat rate, local pickup, or your ship-from address"}
+                    : "Choose a flat rate or pickup, or check your ship-from address and package details."}
                 </span>
                 <Link href="/dashboard/seller?section=shipping" className="btn btn-secondary btn-sm shrink-0">
                   {deliveryReady ? "View" : "Set up"}
@@ -853,16 +851,21 @@ export default function OnboardingWizard({
 
             <button
               onClick={handleComplete}
-              disabled={loading || !stripeReady || listingCount < 1}
+              disabled={loading || !canComplete}
               className="group inline-flex items-center justify-center gap-1 btn btn-primary w-full"
             >
               {loading ? "Loading…" : (
                 <>
-                  Go to My Dashboard
+                  Finish setup
                   <ChevronRight size={16} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
                 </>
               )}
             </button>
+            {!canComplete && (
+              <Link href="/dashboard" className="btn btn-secondary w-full mt-3">
+                Go to Workshop
+              </Link>
+            )}
           </div>
         )}
       </div>

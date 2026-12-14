@@ -4496,6 +4496,7 @@ describe("database grant inventory guardrails", () => {
       "grainline_message_attachment_send", "grainline_message_attachment_metadata",
       "grainline_message_attachment_read", "grainline_message_attachment_release", "grainline_message_attachment_redact",
     ];
+    const deliveryPrepared = existsSync("prisma/migrations/20261212030000_correct_seller_delivery_readiness/migration.sql");
     const usabilityReadProjectionsPrepared = existsSync(
       "prisma/migrations/20261212010000_prepare_usability_read_projections/migration.sql",
     );
@@ -4966,6 +4967,7 @@ describe("database grant inventory guardrails", () => {
     );
     assert.deepEqual(inventory.functions, [...new Set([
       ...(privateMessageAttachmentsPrepared ? privateMessageAttachmentFunctions : []),
+      ...(deliveryPrepared ? ["grainline_seller_owner_delivery_state"] : []),
       ...(usabilityReadProjectionsPrepared ? usabilityReadProjectionFunctions : []),
       ...(accountDeletionClaimFencePrepared
         ? accountDeletionClaimFenceFunctionNames
@@ -5222,6 +5224,7 @@ describe("database grant inventory guardrails", () => {
       inventory.publicRevokes.length,
       157 // historical-prefix baseline before the currently staged successors
         + (privateMessageAttachmentsPrepared ? 2 : 0) // child plus grouped function PUBLIC revokes
+        + (deliveryPrepared ? 1 : 0)
         + (usabilityReadProjectionsPrepared ? 4 : 0) // one PUBLIC revoke per new function
         + (orderItemQuoteRuntimeLockMigrationPresent ? 1 : 0)
         + (serviceReferenceLeastPrivilegeMigrationPresent ? 1 : 0)

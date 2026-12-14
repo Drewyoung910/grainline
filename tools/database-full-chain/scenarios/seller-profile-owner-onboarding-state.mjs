@@ -4,7 +4,7 @@ function rowsOf(result) {
   return Array.isArray(result) ? result : result?.rows ?? [];
 }
 
-export async function proveSellerProfileOwnerOnboardingState({ database, seller }) {
+export async function proveSellerProfileOwnerOnboardingState({ database, seller, deliveryPrepared }) {
   assert.deepEqual(rowsOf(await database.query(`
     SELECT routine.oid::pg_catalog.regprocedure::text AS signature,
            routine.prosecdef AS "securityDefiner",
@@ -103,6 +103,7 @@ export async function proveSellerProfileOwnerOnboardingState({ database, seller 
              SELECT pg_catalog.count(*)
                FROM public."Listing" AS counted_listing
               WHERE counted_listing."sellerId" = seller.id
+                AND (NOT $2::boolean OR counted_listing."archivedAt" IS NULL)
            ) AS "totalListingCount",
            latest_listing.id AS "latestListingId",
            latest_listing.title::text AS "latestListingTitle",
@@ -112,11 +113,12 @@ export async function proveSellerProfileOwnerOnboardingState({ database, seller 
         SELECT listing.id, listing.title, listing.status
           FROM public."Listing" AS listing
          WHERE listing."sellerId" = seller.id
+           AND (NOT $2::boolean OR listing."archivedAt" IS NULL)
          ORDER BY listing."createdAt" DESC, listing.id DESC
          LIMIT 1
       ) AS latest_listing ON true
      WHERE seller.id = $1
-  `, [seller.sellerProfileId]));
+  `, [seller.sellerProfileId, deliveryPrepared]));
   assert.equal(expected.length, 1);
 
   await database.query("SET ROLE grainline_app_runtime");

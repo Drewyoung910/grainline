@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Reuse the read-projection release for one forward-only correction.
-// Compare all five routines in both states. Only the owner helper may change.
+// Keep the five installed reads intact and verify the seller setup routines.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
@@ -20,9 +20,9 @@ import {
 } from "./order-refund-immutable-event-production-ledger.mjs";
 import { listMigrationArtifacts } from "../tools/database-full-chain/scenarios/migration-chain.mjs";
 
-export const MIGRATION = "20261212020000_correct_seller_refund_queue";
-export const MIGRATION_SHA256 = "eb1fd63c70378b791de32f1981c3496d6ef2bcc0326ee3c3cc233cf1100a1b20";
-export const EXPECTED_SOURCE_COUNT = 470;
+export const MIGRATION = "20261212030000_correct_seller_delivery_readiness";
+export const MIGRATION_SHA256 = "8b92b90d25a399c3bfdc02e4cb3ff0b34f274a9b6bf1cb9eb7e1874360086469";
+export const EXPECTED_SOURCE_COUNT = 471;
 // Reviewed later releases that must stay pending and untouched here.
 export const HELD_MIGRATIONS = Object.freeze([
   "20261130010000_correct_pending_order_case_eligibility",
@@ -32,7 +32,13 @@ export const HELD_MIGRATIONS = Object.freeze([
 ]);
 const PREDECESSOR = "20261212010000_prepare_usability_read_projections";
 const PRIVATE_MESSAGE = "20261208010000_prepare_private_message_attachments";
+const REFUND = "20261212020000_correct_seller_refund_queue";
+const ONBOARDING = "20261015010000_retire_seller_profile_private_predecessor";
+const SUMMARY = "20261020180000_prepare_seller_profile_owner_onboarding_state";
 const SOURCE_PINS = new Map([
+  [SUMMARY, "5b331072c75d0aa5905cbb3759164e73274e93f810b8f8286a492e56350a6c42"],
+  [REFUND, "eb1fd63c70378b791de32f1981c3496d6ef2bcc0326ee3c3cc233cf1100a1b20"],
+  [ONBOARDING, "d111e615a40cd0c2936eeb137db23c5fbcc63c7acb81bce27a36d71229963b3a"],
   [MIGRATION, MIGRATION_SHA256],
   [PREDECESSOR, "b8483910b1b6dd1cf6ee758b5c8cae3ef54bd78d798b3056b9e4c31d95459347"],
   [PRIVATE_MESSAGE, "bfdc8e15bf04dee9dc6fcf983926bd761c87977b46451ccf655235960b7c2147"],
@@ -126,8 +132,14 @@ export function expectedUsabilityRoutines(sources, state) {
   });
   const applied = state === "applied";
   return [
+    routine("grainline_seller_owner_onboarding_complete", "text,text", applied ? MIGRATION : ONBOARDING,
+      { runtime: true }),
+    routine("grainline_seller_owner_onboarding_state", "text", applied ? MIGRATION : SUMMARY,
+      { runtime: true, volatility: "s" }),
+    ...(applied ? [routine("grainline_seller_owner_delivery_state", "text", MIGRATION,
+      { runtime: true, language: "sql", volatility: "s" })] : []),
     routine("grainline_case_staff_queue", "text,text,integer,integer", PREDECESSOR, { runtime: true }),
-    routine("grainline_order_seller_list_group", "text", applied ? MIGRATION : PREDECESSOR,
+    routine("grainline_order_seller_list_group", "text", REFUND,
       { runtime: false, volatility: "s", parallel: "s", language: "sql" }),
     routine("grainline_order_seller_group_counts", "text", PREDECESSOR,
       { runtime: true, volatility: "s", parallel: "s" }),
@@ -147,6 +159,14 @@ export function assertUsabilityCatalog(catalog, sources, state, owner = "neondb_
     const actual = matches[0];
     for (const key of Object.keys(wanted)) assert.equal(actual[key], wanted[key], `routine ${key} drift: ${wanted.name}`);
     assert.equal(actual.owner_name, owner, `routine owner drift: ${wanted.name}`);
+    if (wanted.name.startsWith("grainline_seller_owner_")) {
+      assert.equal(actual.staff_execute, false, "unexpected staff access to seller setup");
+      if (wanted.name === "grainline_seller_owner_delivery_state") {
+        assert.equal(actual.result_type, 'TABLE("deliveryReady" boolean, "hasListing" boolean, "hasPublicStock" boolean)');
+      } else if (wanted.name === "grainline_seller_owner_onboarding_complete") {
+        assert.equal(actual.result_type, "boolean");
+      }
+    }
     assert.equal(actual.function_kind, "f");
     assert.equal(actual.leakproof, false);
     assert.deepEqual(actual.config, ["search_path=pg_catalog"]);
@@ -155,6 +175,9 @@ export function assertUsabilityCatalog(catalog, sources, state, owner = "neondb_
 }
 
 const ROUTINE_NAMES = [
+  "grainline_seller_owner_onboarding_complete",
+  "grainline_seller_owner_onboarding_state",
+  "grainline_seller_owner_delivery_state",
   "grainline_case_staff_queue",
   "grainline_order_seller_list_group",
   "grainline_order_seller_group_counts",
@@ -184,6 +207,8 @@ export async function inspectUsabilityRelease(client, { root = process.cwd(), st
       ('public.' || p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')')::text AS signature,
       pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc,'UTF8')),'hex') AS source_sha256,
       pg_catalog.pg_get_userbyid(p.proowner)::text AS owner_name,
+      pg_catalog.has_function_privilege('grainline_staff_read_runtime',p.oid,'EXECUTE') AS staff_execute,
+      pg_catalog.pg_get_function_result(p.oid) AS result_type,
       l.lanname::text AS language_name, p.prokind::text AS function_kind,
       p.prosecdef AS security_definer, p.provolatile::text AS volatility,
       p.proparallel::text AS parallel_safety, p.proleakproof AS leakproof, p.proconfig AS config,

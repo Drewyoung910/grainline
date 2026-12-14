@@ -143,6 +143,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mv prisma/migrations/20261212030000_correct_seller_delivery_readiness "$RUNNER_TEMP/seller-delivery-readiness"
           mv prisma/migrations/20261212020000_correct_seller_refund_queue "$RUNNER_TEMP/seller-refund-queue"
           mv prisma/migrations/20261212010000_prepare_usability_read_projections \
             "$RUNNER_TEMP/usability-read-projections"
@@ -7378,6 +7379,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mv "$RUNNER_TEMP/seller-delivery-readiness" prisma/migrations/20261212030000_correct_seller_delivery_readiness
           mv "$RUNNER_TEMP/seller-refund-queue" prisma/migrations/20261212020000_correct_seller_refund_queue
           mv "$RUNNER_TEMP/usability-read-projections" \
             prisma/migrations/20261212010000_prepare_usability_read_projections

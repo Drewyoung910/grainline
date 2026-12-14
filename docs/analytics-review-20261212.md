@@ -1590,7 +1590,9 @@ Cart and Buy Now now share one origin projection with the seller settings check.
 
 ### Integration hold
 
-A read-only three-way file comparison with `c1c45dbb1` from `cb6e41ef3` found conflicts in eleven paths. The two branches have **not** passed a combined application run at these heads.
+**Update for the combined local candidate.** The conflicts below were resolved against `29f4e0638` and `c1c45dbb1`. See [combined verification and remaining gates](seller-delivery-review-20261212.md#combined-local-candidate--december-14). Earlier evidence follows for traceability.
+
+A read-only three-way file comparison with `c1c45dbb1` from `cb6e41ef3` found conflicts in eleven paths. At the time of that comparison the combined run was still pending.
 
 - Stripe Connect create and status routes, `stripeWebhookMirror.ts` and `stripe-mirror-shop-paused.test.mjs`. Retain full account response verification, expected seller binding, failure handling and supported account checks. Do not restore an unverified charges boolean.
 - Workshop page, onboarding page and wizard, `sellerDeliveryReadiness.ts` and the onboarding Stripe limit and summary tests. At delivery rollout use the database owner projection and its completion gate. Keep the current status-unavailable state, server refresh, accurate draft labels, cart and Buy Now origin checks, and missing-package guidance. Adapt the local settings-only tests to the owner projection. Do not silently drop negative cases from either side.
