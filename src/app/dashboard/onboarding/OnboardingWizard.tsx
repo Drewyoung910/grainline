@@ -26,8 +26,9 @@ interface Props {
   acceptsCustomOrders: boolean;
   /** Stripe account ID exists (but may not be fully set up) */
   hasStripeAccount: boolean;
-  /** Stripe account is fully onboarded and charges_enabled = true */
+  /** The linked Stripe account can accept charges */
   chargesEnabled: boolean;
+  refreshUnavailable?: boolean;
   stripeReturn?: boolean;
   listingCount: number;
   latestListing: { id: string; title: string; status: string } | null;
@@ -52,6 +53,7 @@ export default function OnboardingWizard({
   acceptsCustomOrders,
   hasStripeAccount,
   chargesEnabled,
+  refreshUnavailable = false,
   stripeReturn = false,
   listingCount,
   deliveryReady,
@@ -61,6 +63,7 @@ export default function OnboardingWizard({
   const [step, setStep] = useState(initialStep);
   const [loading, setLoading] = useState(false);
   const [connectingStripe, setConnectingStripe] = useState(false);
+  const [statusUnavailable, setStatusUnavailable] = useState(refreshUnavailable);
   const [checkingStripe, setCheckingStripe] = useState(stripeReturn && hasStripeAccount && !chargesEnabled);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -70,7 +73,7 @@ export default function OnboardingWizard({
   const [completed, setCompleted] = useState({
     step1: profileStepFilled(bio, tagline, avatarImageUrl),
     step2: shopStepFilled(city, state),
-    step3: chargesEnabled,
+    step3: false,
     step4: listingCount > 0,
   });
 
@@ -88,15 +91,22 @@ export default function OnboardingWizard({
       setCheckingStripe(true);
       try {
         const res = await fetch("/api/stripe/connect/status", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json()) as { chargesEnabled?: boolean };
+        if (!res.ok) throw new Error("Status unavailable");
+        const data = await res.json();
         if (cancelled) return;
+        if (data?.hasStripeAccount !== true || typeof data.chargesEnabled !== "boolean") {
+          throw new Error("Status unavailable");
+        }
+        setStatusUnavailable(false);
+        setCompleted((current) => ({ ...current, step3: data.chargesEnabled }));
         if (data.chargesEnabled) {
-          setCompleted((current) => ({ ...current, step3: true }));
           router.replace("/dashboard/onboarding", { scroll: false });
         }
       } catch {
-        // Status refresh is best effort; the Connect button remains available.
+        if (!cancelled) {
+          setCompleted((current) => ({ ...current, step3: false }));
+          setStatusUnavailable(true);
+        }
       } finally {
         if (!cancelled) setCheckingStripe(false);
       }
@@ -567,7 +577,7 @@ export default function OnboardingWizard({
                 <div>
                   <p className="font-medium text-green-800">Stripe Connected</p>
                   <p className="text-sm text-green-700">
-                    You&apos;re all set to receive payouts.
+                    Your shop can accept payments through Stripe.
                   </p>
                 </div>
               </div>
@@ -577,9 +587,11 @@ export default function OnboardingWizard({
                 <div className="flex items-center gap-3 rounded-md bg-amber-50 border border-amber-200 px-4 py-3 mb-3">
                   <span className="text-amber-600 text-lg">⚠</span>
                   <div>
-                    <p className="font-medium text-amber-800">Stripe Setup Incomplete</p>
+                    <p className="font-medium text-amber-800">{statusUnavailable ? "Stripe status unavailable" : "Stripe Setup Incomplete"}</p>
                     <p className="text-sm text-amber-700">
-                      Your Stripe account exists but isn&apos;t fully set up yet.
+                      {statusUnavailable
+                        ? "Your account is linked. We couldn’t confirm payment status. Try refreshing this page in a few minutes."
+                        : "Your Stripe account is linked but isn’t ready to accept payments yet."}
                     </p>
                   </div>
                 </div>
@@ -760,7 +772,7 @@ export default function OnboardingWizard({
                 >
                   {stripeReady ? "✓" : "○"}
                 </span>
-                <span className="text-sm flex-1">Stripe payouts connected</span>
+                <span className="text-sm flex-1">Stripe payments enabled</span>
                 <button
                   type="button"
                   onClick={() => setStep(3)}
@@ -826,7 +838,9 @@ export default function OnboardingWizard({
             {!stripeReady && (
               <>
                 <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                  Stripe payouts are not fully connected yet. Finish Stripe setup before completing onboarding.
+                  {statusUnavailable
+                    ? "We couldn’t check your linked Stripe account. Refresh this page to try again."
+                    : "Finish Stripe setup before completing onboarding."}
                 </div>
                 <button
                   type="button"

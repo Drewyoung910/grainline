@@ -107,7 +107,7 @@ test("reject stale, partial, identifying or insufficiently suppressed data at th
   assert.deepEqual(await read("actor"), { state: "unavailable" });
 });
 
-async function render({ access = true, searches = async () => ({ state: "disabled" }), stats, read, support, coverage, mapCoverage, workload = async () => ({ state: "disabled" }), retries = async () => null, disputes = async () => null, packages = false, checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
+async function render({ access = true, searches = async () => ({ state: "disabled" }), stats, read, support, coverage, mapCoverage, workload = async () => ({ state: "disabled" }), connect = async () => null, retries = async () => null, disputes = async () => null, packages = false, checks = async () => null, caseBatches = async () => null, batches = async () => null, search = {}, operations = async () => ({ state: "unavailable" }), quotes = async () => ({ state: "disabled" }) }) {
   const calls = [];
   const Page = loadWithStubs("src/app/admin/metrics/page.tsx", {
     "next/link": { default: ({ children, href }) => React.createElement("a", { href }, children) },
@@ -119,7 +119,7 @@ async function render({ access = true, searches = async () => ({ state: "disable
     "@/lib/shipping-token": { PACKAGE_FULFILLMENT: packages },
     "@/lib/adminScheduledRuns": { readScheduledReports: async () => ({
       batches: await batches(), caseBatches: await caseBatches(), checks: await checks(),
-      retries: await retries(), disputes: await disputes(),
+      retries: await retries(), disputes: await disputes(), connect: await connect(),
     }) },
     "@/lib/adminCatalogCoverage": { readCatalogCoverage: coverage },
     "@/lib/adminMapCoverage": { readMapCoverage: mapCoverage },
@@ -154,6 +154,7 @@ test("PIN challenge is rendered before any reporting read", async () => {
     searches: () => assert.fail("search read before PIN"),
     workload: () => assert.fail("refund read before PIN"), quotes: () => assert.fail("quote read before PIN"),
     checks: () => assert.fail("checkout checks before PIN"),
+    connect: () => assert.fail("Connect read before PIN"),
     disputes: () => assert.fail("dispute read before PIN"),
     retries: () => assert.fail("label read before PIN"),
     caseBatches: () => assert.fail("case summary read before PIN"),
@@ -1160,4 +1161,19 @@ test("dispute recovery distinguishes actions from payments and the label queue",
   assert.match(html, /required no transfer/);
   assert.match(html, /Check unconfirmed actions/);
   assert.doesNotMatch(html, /filter=labels|deductions|recovered funds/);
+});
+
+test("Stripe status distinguishes failed checks, missing coverage and disabled charges", async () => {
+  const show = async report => (await render({ read: async () => ({ state: "disabled" }),
+    connect: async () => report })).html.split("Shop payment status check")[1].split("Checkout safeguards")[0];
+  assert.match(await show(null), /Payment status counts unavailable/);
+  assert.match(await show({ start: 0, failed: 1 }), /The check failed/);
+  assert.match(await show({ start: 0, missing: 1 }), /No scheduled check/);
+  assert.doesNotMatch(await show({ start: 0, unusable: 1 }), /disabled locally/);
+  const html = await show({ start: 0, counts: { refreshed: 3, disabled: 1, failed: 2, skippedUnsupported: 0, changed: 1 } });
+  assert.match(html, /00:17 UTC/);
+  assert.match(html, /charges disabled locally<[^>]+><[^>]+>1</);
+  assert.match(html, /Could not verify<[^>]+><[^>]+>2</);
+  assert.match(html, /remain unverified/);
+  assert.match(html, /Payouts are separate/);
 });

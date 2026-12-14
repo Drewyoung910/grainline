@@ -34,7 +34,8 @@ export default async function OnboardingPage({
 
   // Check actual Stripe account status (charges_enabled), not just whether an account ID exists
   let chargesEnabled = !!sp.stripeAccountId && sp.chargesEnabled;
-  let hasStripeAccount = !!sp.stripeAccountId;
+  const hasStripeAccount = !!sp.stripeAccountId;
+  let refreshUnavailable = false;
   // Over the limit, show the saved status rather than calling Stripe on every load.
   const mayAskStripe = !!sp.stripeAccountId
     // Keep passive page refreshes from consuming the account-creation/status
@@ -45,19 +46,18 @@ export default async function OnboardingPage({
       const account = await stripe.accounts.retrieve(sp.stripeAccountId);
       const mirrorResult = await mirrorStripeChargesEnabled({
         accountId: sp.stripeAccountId,
-        chargesEnabled: account.charges_enabled ?? false,
+        account,
+        expectedSellerId: seller.id,
         route: "/dashboard/onboarding",
       });
-      chargesEnabled = mirrorResult.matched
-        ? mirrorResult.chargesEnabled
-        : (account.charges_enabled ?? false);
+      if (!mirrorResult.matched || mirrorResult.sellerId !== seller.id) throw new Error("Stripe account link changed");
+      chargesEnabled = mirrorResult.chargesEnabled;
     } catch (error) {
       logServerError(error, {
         source: "onboarding_stripe_connect_status_refresh",
         extra: { sellerId: seller.id, hasStripeAccountId: true },
       });
-      // Stripe account may be invalid; treat as not connected
-      hasStripeAccount = false;
+      refreshUnavailable = true;
       chargesEnabled = false;
     }
   }
@@ -77,6 +77,7 @@ export default async function OnboardingPage({
       shippingPolicy={sp.shippingPolicy}
       acceptsCustomOrders={sp.acceptsCustomOrders}
       hasStripeAccount={hasStripeAccount}
+      refreshUnavailable={refreshUnavailable}
       chargesEnabled={chargesEnabled}
       stripeReturn={params.stripe_return != null}
       listingCount={sp._count.listings}

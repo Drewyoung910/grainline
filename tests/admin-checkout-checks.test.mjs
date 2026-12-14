@@ -232,6 +232,80 @@ test("one snapshot isolates job fields and invalid results across simultaneous w
   assert.doesNotMatch(JSON.stringify(projected), /12345|54321|invalid/);
 });
 
+test("Connect checks separate unavailable from disabled and only store aggregate results", async t => {
+  const at = Date.UTC(2027, 0, 1, 6, 17);
+  t.mock.timers.enable({ apis: ["Date"], now: at });
+  await db.exec('TRUNCATE "CronRun"');
+  const name = "stripe-connect-reconcile";
+  const schedule = JSON.parse(readFileSync("vercel.json", "utf8")).crons.find(x => x.path === "/api/cron/" + name);
+  const sellers = ["enabled", "disabled", "unsupported", "unknown", "missing", "wrong", "unlinked"].map(id => ({
+    id, stripeAccountId: "acct_" + id, stripeAccountVersion: id === "unsupported" ? "old" : "v2",
+  }));
+  const logged = [];
+  const updated = [];
+  const mirror = loadWithStubs("src/lib/stripeWebhookMirror.ts", {
+    "@/lib/db": { prisma: { $transaction: async run => run({}) } },
+    "@/lib/sellerStripePrivateAccess": {
+      sellerStripeMirrorState: id => id === "acct_unlinked" ? null : {
+        id: id.slice(5), stripeAccountId: id, ownerAccountActive: true, chargesEnabled: true,
+      },
+      updateSellerStripeChargesEnabled: (_, id, account, enabled) => updated.push([id, account, enabled]),
+    },
+  });
+  const worker = loadWithStubs("src/lib/stripeConnectReconcile.ts", {
+    "@/lib/concurrency": loadWithStubs("src/lib/concurrency.ts"),
+    "@/lib/cronBatchState": loadWithStubs("src/lib/cronBatchState.ts"),
+    "@/lib/stripeConnectV2": loadWithStubs("src/lib/stripeConnectV2State.ts"),
+    "@/lib/stripeWebhookMirror": mirror,
+    "@/lib/sellerStripePrivateAccess": { sellerStripeReconciliationPage: () => sellers },
+    "@/lib/serverErrorLogger": { logServerError: error => logged.push(error) },
+    "@/lib/stripe": { stripe: { accounts: { retrieve(id) {
+      if (id === "acct_unknown") throw new Error("private provider message");
+      if (id === "acct_missing") return { id };
+      if (id === "acct_wrong") return { id: "acct_disabled", charges_enabled: false };
+      return { id, charges_enabled: id !== "acct_disabled" };
+    } } } },
+  });
+  let saved;
+  const route = loadWithStubs("src/app/api/cron/stripe-connect-reconcile/route.ts", {
+    "next/server": { NextResponse: Response },
+    "@/lib/cronAuth": { verifyCronRequest: () => true },
+    "@/lib/cronMonitor": { withSentryCronMonitor: (_, options, run) => {
+      assert.equal(options.value, "17 */6 * * *");
+      assert.equal(schedule.schedule, options.value);
+      return run();
+    } },
+    "@/lib/stripeConnectReconcile": worker,
+    "@/lib/cronRun": {
+      beginCronRun: jobName => ({ acquired: true, jobName }),
+      completeCronRun: (_, result) => { saved = result; },
+      failCronRun: (_, error) => { throw error; },
+    },
+  });
+  assert.equal((await route.GET({})).status, 200);
+  assert.deepEqual(updated, [["disabled", "acct_disabled", false]]);
+  assert.equal(logged.length, 4);
+  const counts = { scanned: 7, refreshed: 2, changed: 1, disabled: 1, skippedUnsupported: 1, failed: 4 };
+  assert.deepEqual(saved, { ...counts, ok: true, pagesFetched: 1 });
+  const { cronRunPartialIssueSummary } = await import("../src/lib/cronRunPartialIssues.ts");
+  assert.equal(cronRunPartialIssueSummary(saved, name).count, 4);
+  const key = "2027-01-01T06";
+  await db.query('INSERT INTO "CronRun" VALUES ($1,$2,$3,$4,$5,$6,$7)',
+    [name + ":" + key, name, key, "COMPLETED", JSON.stringify(saved), new Date(at), new Date(at + 500)]);
+  t.mock.timers.setTime(Date.UTC(2027, 0, 1, 7, 0, 59, 999));
+  assert.equal((await scheduled.readScheduledReports()).connect.missing, 1);
+  t.mock.timers.tick(1);
+  assert.deepEqual((await scheduled.readScheduledReports()).connect.counts, counts);
+  for (const bad of [{ failed: undefined, failures: [{ sellerProfileId: "secret" }] },
+    { changed: 3 }, { disabled: 3 }, { failed: 0 }, { scanned: "7" }]) {
+    await db.query('UPDATE "CronRun" SET result=$1', [JSON.stringify({ ...saved, ...bad })]);
+    const report = (await scheduled.readScheduledReports()).connect;
+    assert.equal(report.unusable, 1);
+    assert.equal(report.counts, null);
+    assert.doesNotMatch(JSON.stringify(projected), /secret|failures|sellerProfileId/);
+  }
+});
+
 test("invalid slot positions cannot double count a run", async () => {
   for (const slots of [[0, 0], [-1], [48], [0.5], [null]]) {
     const reader = loadWithStubs("src/lib/adminScheduledRuns.ts", {
@@ -260,6 +334,6 @@ test("unavailable, malformed, empty and idle windows stay distinct", async t => 
   assert.equal(report.busy, 0);
   await db.exec('DROP TABLE "CronRun"');
   assert.deepEqual(await scheduled.readScheduledReports(), {
-    batches: null, caseBatches: null, checks: null, retries: null, disputes: null,
+    batches: null, caseBatches: null, checks: null, retries: null, disputes: null, connect: null,
   });
 });

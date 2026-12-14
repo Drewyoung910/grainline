@@ -30,6 +30,7 @@ Open `Admin → Metrics` as an active administrator with a current session PIN. 
 | Delivery options | Disabled independently. Separate shipping, pickup only and no option. Show shipping sources and reasons for no option where disclosed. | One closed week for the entire marketplace. Requests include retries. No unique buyer, shop, payment or visit counts. |
 | Order preparation | Among eligible orders due in each of 12 full weeks, what share was marked shipped or ready for pickup by the processing deadline? | Keep the methods separate. A label can set the shipment timestamp. No carrier or pickup completion claims. |
 | [Checkout safeguards](#operational-checks-on-held-stock) | Did a scheduled repair find payment without an order, an unpaid completion or a technical issue? | 96 quarter-hour slots. One hold can recur. Check current orders and provider records before acting. |
+| [Stripe Connect](#stripe-connect) | Could the last eligible account refresh verify whether shops can accept charges? | One six-hourly scan. |
 | [Dispute recovery](#dispute-recovery) | Did scheduled seller-funds recovery actions finish, fail or need reconciliation? | Last 48 half-hour checks. The hourly monitor separately counts outstanding manual work and overdue retries. |
 | [Shipping label cost retries](#shipping-label-cost-retries) | Did scheduled retries record deductions, failures or unconfirmed outcomes? | Last 48 half-hour checks. Attempts can repeat. The current review queue is separate. |
 | [Daily case follow-up](#daily-case-follow-up) | How often did the scheduled job resolve a case or send it to staff for review? | Last seven scheduled hours at 08 UTC, one per day. Completed runs only. The filtered case queue shows current work. |
@@ -271,9 +272,9 @@ operational queue even when a small public or reporting slice would be suppresse
 
 ### Scheduled report coverage
 
-After the administrator and PIN checks, one statement reads five reports at the same instant. It looks up 211 fixed `CronRun` keys across checkout (96), email (12), cases (7), postage (48) and dispute recovery (48). Each job has its own allowed counters. Only report and slot positions, status categories and eligible numeric counts reach the reader. No job IDs or raw results are returned.
+After the administrator and PIN checks, one statement reads six reports at the same instant. It looks up 212 fixed `CronRun` keys across checkout (96), email (12), cases (7), postage (48), dispute recovery (48) and Stripe Connect (1). Each job has its own allowed counters. Only report and slot positions, status categories and eligible numeric counts reach the reader. No job IDs or raw results are returned.
 
-An unusable summary is excluded from its own report. A failed database read makes all five unavailable together. The separate hourly monitor and queues remain independent. Check those and the worker alerts during an outage. Missing data must never be interpreted as zero activity.
+An unusable summary is excluded from its own report. A failed database read makes all six unavailable together. The separate hourly monitor and queues remain independent. Check those and the worker alerts during an outage. Missing data must never be interpreted as zero activity.
 
 ### Daily case follow-up
 
@@ -342,6 +343,12 @@ Operations owns the hourly review. The restricted Metrics page reads one existin
 - The staged package release expands **Label purchases or costs needing review**. Count each order once if its cost needs manual review, the carrier outcome is ambiguous or a purchase has been pending at least 30 minutes. Earlier runs count manual cost reviews only. The internal field remains `orderManualReviewLabelClawbackCount` for compatibility. The next hourly run reflects recovery. When package readers are enabled, a fixed link opens the live staff queue behind the PIN. No individual identifiers are added to the snapshot. See [staff handling](order-package-access-review.md#interrupted-carrier-purchases).
 - These are alerts, not unique buyers, orders, losses, success rates or uptime. Some overlap. The live support count can change since the hourly snapshot. The monitor can report issues even when the job itself completed. A clean result only describes the monitored checks at that time.
 - The server reads allowlisted numeric counts, a Boolean and timing metadata. No raw error, run ID, provider record, actor or free text reaches this report. No new writes, history, role permissions or client tracking. See the [verification notes](analytics-review-20261212.md#december-13-hourly-operations-check).
+
+### Stripe Connect
+
+The scan is scheduled at 00:17, 06:17, 12:17 and 18:17 UTC. Allow the whole claim hour plus one minute before reporting that slot. At 07:01 UTC the 06:00 slot replaces the midnight slot, even when the newer scan is missing. Older summaries containing failure lists cannot supply these counts. Wait for a completed numeric summary.
+
+Scanned equals verified plus unsupported plus failed checks. Among verified shops, disabled counts locally unavailable payments, including inactive owners. Changed counts transitions in either direction. The two subsets can overlap. Failed checks do not establish a disabled account. This measures worker reliability, not payout readiness, onboarding conversion or unique sellers over time.
 
 ### Dispute recovery
 

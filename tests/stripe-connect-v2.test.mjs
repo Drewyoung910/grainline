@@ -164,7 +164,7 @@ describe("Stripe Connect v2 migration guardrails", () => {
     assert.match(createRoute, /mirrorStripeChargesEnabled\(\{\s*accountId,[\s\S]*route: "\/api\/stripe\/connect\/create"/);
     assert.match(createRoute, /catch \(error\) \{[\s\S]*source: "stripe_connect_create_status_refresh"/);
     const refreshTelemetryStart = createRoute.indexOf('source: "stripe_connect_create_status_refresh"');
-    const refreshTelemetryBlock = createRoute.slice(refreshTelemetryStart, createRoute.indexOf("// Non-fatal", refreshTelemetryStart));
+    const refreshTelemetryBlock = createRoute.slice(refreshTelemetryStart, createRoute.indexOf("return privateJson(", refreshTelemetryStart));
     for (const forbidden of [
       /accountId/,
       /stripeAccountId/,
@@ -197,7 +197,7 @@ describe("Stripe Connect v2 migration guardrails", () => {
     assert.match(webhook, /event\.type === "account\.updated"/);
     assert.match(webhook, /charges_enabled\?: boolean/);
     assert.match(webhook, /const currentAccount = await stripe\.accounts\.retrieve\(account\.id\)/);
-    assert.match(webhook, /chargesEnabled: Boolean\(currentAccount\.charges_enabled\)/);
+    assert.match(webhook, /accountId: account\.id,\s*account: currentAccount,/);
     assert.match(webhook, /mirrorStripeChargesEnabled/);
     assert.ok(
       webhook.indexOf("const currentAccount = await stripe.accounts.retrieve(account.id)") <
@@ -214,7 +214,7 @@ describe("Stripe Connect v2 migration guardrails", () => {
     assert.match(v2Webhook, /stripeConnectV2AccountIdFromNotification\(notification\)/);
     assert.match(v2Webhook, /stripe\.accounts\.retrieve\(sourceObjectId\)/);
     assert.match(v2Webhook, /mirrorStripeChargesEnabled/);
-    assert.match(v2Webhook, /chargesEnabled: Boolean\(account\.charges_enabled\)/);
+    assert.match(v2Webhook, /accountId: sourceObjectId,\s*account,/);
     assert.match(v2Webhook, /route: "\/api\/stripe\/webhook\/v2"/);
 
     const middleware = source("src/middleware.ts");
@@ -255,7 +255,8 @@ describe("Stripe Connect v2 migration guardrails", () => {
     assert.match(helper, /stripeClient\.accounts\.retrieve\(seller\.stripeAccountId\)/);
     assert.match(helper, /mirrorStripeChargesEnabled\(\{[\s\S]*route: "\/api\/cron\/stripe-connect-reconcile"/);
     assert.match(helper, /logServerError\(error, \{[\s\S]*source: "stripe_connect_reconcile_account"/);
-    assert.match(helper, /failures: \[\]/);
+    assert.match(helper, /result\.failed \+= 1/);
+    assert.doesNotMatch(helper, /failures: \[\]|failures\.push/);
 
     assert.match(mirror, /return \{ matched: false as const \}/);
     assert.match(mirror, /sellerStripeMirrorState\(accountId\)/);

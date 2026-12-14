@@ -1191,8 +1191,17 @@ try {
       startedAt: new Date(+retryAt + 300000), completedAt: new Date(+retryAt + 300500), status: "COMPLETED",
       result: { scanned: 5, finalized: 3, failed: 1, manualReview: 0, skipped: 1, extra: "private" },
     } });
+    const connectAt = new Date(afterCases.connect.start + 17 * 60000);
+    const connectKey = connectAt.toISOString().slice(0, 13);
+    const connectCounts = { scanned: 6, refreshed: 3, disabled: 1, changed: 2, skippedUnsupported: 1, failed: 2 };
+    await publicClient.cronRun.create({ data: {
+      id: "stripe-connect-reconcile:" + connectKey, jobName: "stripe-connect-reconcile", bucket: connectKey,
+      startedAt: connectAt, completedAt: new Date(+connectAt + 500), status: "COMPLETED",
+      result: { ...connectCounts, extra: "private" },
+    } });
     reads = 0;
     const reports = await readScheduledReports();
+    assert.deepEqual(reports.connect.counts, connectCounts);
     assert.equal(reads, 1);
     assert.deepEqual(reports.caseBatches.totals, afterCases.caseBatches.totals);
     assert.equal(reports.batches.missing, 12);
@@ -1204,7 +1213,7 @@ try {
       { attempted: 4, finalized: 1, failed: 2, manualReview: 1, skipped: 1 });
     assert.deepEqual(reports.disputes.totals,
       { attempted: 5, finalized: 3, failed: 1, manualReview: 0, skipped: 1 });
-    console.log("Checkout warnings, dispute recovery, postage retries, legacy coverage and email schedule matched with the app login");
+    console.log("Connect status, checkout warnings, dispute recovery, postage retries, legacy coverage and email schedule matched with the app login");
   }
   await owner.query(`UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_admin'`);
   assert.deepEqual(await readShopCohorts("mx_admin"), { state: "unavailable" });

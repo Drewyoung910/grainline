@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 const emailFields = ["picked", "sent", "failed", "capped", "deferred", "skipped", "rejected"] as const;
 const checkoutFields = ["scanned", "paidWithoutOrder", "manualReview", "completedUnpaid", "failed"] as const;
 const casesFields = ["stalePendingClosed", "abandonedEscalated", "staleDiscussionEscalated"] as const;
+const connectFields = ["scanned", "refreshed", "changed", "disabled", "skippedUnsupported", "failed"] as const;
 const common = ["scanned", "failed", "manualReview", "skipped"] as const;
 const postage = [...common, "attempted", "reversed"] as const;
 const disputes = [...common, "finalized"] as const;
@@ -32,7 +33,7 @@ function caseWindow(now: number) {
 type Run = { slot: number; state: string | null; counts: Record<string, number> | null };
 type Schedule = { job: string; ids: string[]; fields: readonly string[] };
 
-// One snapshot, 211 fixed keys. The position routes each result back to its
+// One snapshot, 212 fixed keys. The position routes each result back to its
 // own report. Never select raw job results, IDs or another job's fields.
 async function readRuns(windows: readonly Schedule[], now: number) {
   // A join on per-job arrays alone can scan all retained history. Supply
@@ -156,6 +157,23 @@ function recoveryReport(runs: Run[], window: ReturnType<typeof minuteWindow>) {
     totals: result.coverage.completed ? totals : null };
 }
 
+function connectWindow(now: number) {
+  // Scheduled at :17 every six hours. The claim uses the entire UTC hour.
+  const interval = 6 * 3600000;
+  const start = Math.floor((now - 61 * 60000) / interval) * interval;
+  const job = "stripe-connect-reconcile";
+  return { job, start, ids: [job + ":" + new Date(start).toISOString().slice(0, 13)], fields: connectFields };
+}
+
+function connectReport(runs: Run[], start: number) {
+  // Only current numeric summaries qualify. Older failure lists stay in SQL.
+  const result = scheduledCounts(runs, 1, connectFields, 2147483647, c =>
+    c.scanned === c.refreshed + c.skippedUnsupported + c.failed &&
+    c.changed <= c.refreshed && c.disabled <= c.refreshed);
+  if (!result) return null;
+  return { start, ...result.coverage, counts: result.valid[0]?.counts ?? null };
+}
+
 export async function readScheduledReports() {
   const now = Date.now();
   const windows = [
@@ -164,8 +182,9 @@ export async function readScheduledReports() {
     minuteWindow(now, "checkout-stock-reservations", 15, 96, checkoutFields),
     minuteWindow(now, "label-clawback-retry", 30, 48, postage),
     minuteWindow(now, "order-dispute-recovery", 30, 48, disputes),
+    connectWindow(now),
   ] as const;
-  const unavailable = { batches: null, caseBatches: null, checks: null, retries: null, disputes: null };
+  const unavailable = { batches: null, caseBatches: null, checks: null, retries: null, disputes: null, connect: null };
   try {
     const runs = await readRuns(windows, now);
     const groups = windows.map((): Run[] => []);
@@ -179,6 +198,7 @@ export async function readScheduledReports() {
       checks: checkoutReport(groups[2], windows[2]),
       retries: recoveryReport(groups[3], windows[3]),
       disputes: recoveryReport(groups[4], windows[4]),
+      connect: connectReport(groups[5], windows[5].start),
     };
   } catch {
     return unavailable;

@@ -1055,7 +1055,7 @@ export async function POST(req: Request) {
           const currentAccount = await stripe.accounts.retrieve(account.id);
           await mirrorStripeChargesEnabled({
             accountId: account.id,
-            chargesEnabled: Boolean(currentAccount.charges_enabled),
+            account: currentAccount,
             actorType: "webhook",
             actorId: event.id,
           });

@@ -54,7 +54,7 @@ describe("public cache invalidation guardrails", () => {
     assert.match(sellerSettings, /mirrorStripeChargesEnabled\(\{[\s\S]*route: "\/dashboard\/seller"/);
     assert.doesNotMatch(sellerSettings, /data: \{ chargesEnabled \}/);
     assert.match(onboarding, /mirrorStripeChargesEnabled\(\{[\s\S]*route: "\/dashboard\/onboarding"/);
-    assert.match(onboarding, /chargesEnabled = mirrorResult\.matched[\s\S]*mirrorResult\.chargesEnabled/);
+    assert.match(onboarding, /!mirrorResult\.matched \|\| mirrorResult\.sellerId !== seller\.id[\s\S]*chargesEnabled = mirrorResult\.chargesEnabled/);
     assert.doesNotMatch(onboarding, /data: \{ chargesEnabled \}/);
   });
 

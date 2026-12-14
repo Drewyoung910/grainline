@@ -265,20 +265,22 @@ export default async function SellerSettingsPage({
     ? rawSection
     : "operations";
   let currentRow = row;
+  let stripeRefreshFailed = false;
   if ((stripeParams.stripe_return != null || stripeParams.onboarded != null) && currentRow?.stripeAccountId) {
     try {
       const { stripe } = await import("@/lib/stripe");
       const account = await stripe.accounts.retrieve(currentRow.stripeAccountId);
-      const chargesEnabled = account.charges_enabled ?? false;
       const mirrorResult = await mirrorStripeChargesEnabled({
         accountId: currentRow.stripeAccountId,
-        chargesEnabled,
+        account,
+        expectedSellerId: seller.id,
         route: "/dashboard/seller",
       });
-      if (mirrorResult.matched) {
+      if (mirrorResult.matched && mirrorResult.sellerId === seller.id) {
         currentRow = { ...currentRow, chargesEnabled: mirrorResult.chargesEnabled };
       }
     } catch (error) {
+      stripeRefreshFailed = true;
       logServerError(error, {
         source: "seller_stripe_connect_status_refresh",
         extra: { sellerId: seller.id, stripeAccountId: currentRow.stripeAccountId },
@@ -336,6 +338,11 @@ export default async function SellerSettingsPage({
             </p>
           </div>
         )}
+        {stripeRefreshFailed && (
+          <p role="status" className="text-sm text-amber-800">
+            We couldn’t refresh your Stripe status. Showing the last saved status. Refresh this page to try again.
+          </p>
+        )}
         {currentRow?.chargesEnabled && currentRow?.stripeAccountId ? (
           <div className="space-y-3">
             <p className="text-sm text-green-700 font-medium">✓ Stripe Connected</p>
@@ -357,9 +364,9 @@ export default async function SellerSettingsPage({
           </div>
         ) : currentRow?.stripeAccountId && !currentRow?.chargesEnabled ? (
           <div className="space-y-3">
-            <p className="text-sm text-amber-700 font-medium">⚠ Stripe setup incomplete</p>
+            <p className="text-sm text-amber-700 font-medium">Stripe payments not enabled</p>
             <p className="text-sm text-neutral-500">
-              You started Stripe setup but didn&apos;t finish. Complete it to receive payouts and publish listings.
+              Check your Stripe account for any steps needed to accept payments.
             </p>
             <StripeConnectButton />
           </div>

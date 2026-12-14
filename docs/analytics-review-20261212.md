@@ -1547,3 +1547,11 @@ At 53613dda7 five reads competed with other dashboard queries against the ten-co
 In a synthetic PGlite fixture with 100,000 unrelated retained rows, the first join on per-job key arrays scanned every row. Adding a separate fixed primary-key filter used CronRun_pkey both with no matches and with all 211 expected keys present. The full-match plan took 3.334 ms locally. This does not measure production latency or prove a particular query plan on other distributions.
 
 272 focused tests passed including the mixed job field projection, invalid positions, missing table, slot boundaries, PIN and rendered reports. Changed-file lint, nonincremental TypeScript and whitespace checks passed. The disposable PostgreSQL 17 run applied 470 migrations with the two existing staged role retries and asserted one Prisma statement under the app login for all five results. The weekly draft also matched across four concurrent reads. No live database access or full release replay.
+
+### Stripe Connect verification and scheduled coverage
+
+The sixth report adds one key to the existing PIN-gated statement. The scheduled worker writes a failure count instead of seller IDs and error codes in its summary. Existing per-account operational logging remains. Historical rows remain subject to existing retention and their failure lists never reach the dashboard. Verify log retention and seller disclosures before release. No new tracking, browser storage, database objects, privileges or provider requests.
+
+An incomplete account response could previously become a false disabled status. The common mirror now requires a matching account and explicit boolean. Seller-scoped reads also check the association. An existing account with an unavailable refresh must retry before obtaining a setup link. Confirmed false still permits setup for active owners. Deauthorization is separate.
+
+369 focused tests passed including the status and setup handlers, rendered wizard, account changes, worker outcomes, dashboard and access checks. Changed-file lint and nonincremental TypeScript passed. A synthetic PostgreSQL 17 run applied 470 migrations with the two established staged role retries and exercised the combined statement under the app role. Provider responses were simulated. No live Stripe, production data, full application build or hosted CI verification in this batch.

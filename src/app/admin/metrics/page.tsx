@@ -141,6 +141,40 @@ function CheckoutChecks({ report }: { report: ScheduledReports["checks"] }) {
   );
 }
 
+function ConnectCheck({ report }: { report: ScheduledReports["connect"] }) {
+  const counts = report?.counts;
+  return (
+    <div className="mt-3 rounded-2xl bg-white p-4 text-sm shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="font-semibold">Shop payment status check</h3>
+        {report && <span className="text-xs text-neutral-600">Scheduled {times.format(report.start + 17 * 60000)} UTC</span>}
+      </div>
+      {!counts ? (
+        <p className="mt-1 text-amber-900">
+          {report?.failed ? "The check failed." : report?.unfinished ? "The check hasn’t finished." :
+            report?.missing ? "No scheduled check was recorded." : "Payment status counts unavailable."} Check worker alerts.
+        </p>
+      ) : (
+        <>
+          <CheckCounts rows={[
+            ["Account checks completed", counts.refreshed],
+            ["Of those, charges disabled locally", counts.disabled],
+            ["Of those, status changed", counts.changed],
+            ["Could not verify", counts.failed],
+            ["Unsupported or missing connection", counts.skippedUnsupported],
+          ]} />
+          {(counts.failed > 0 || counts.skippedUnsupported > 0) && (
+            <p className="mt-1 text-amber-900">Some connections remain unverified. Check the Stripe Connect job logs.</p>
+          )}
+          <p className="mt-1 text-xs text-neutral-600">
+            Latest eligible six-hour check. Changed and disabled counts can overlap. This checks charges only. Payouts are separate.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function RecoveryChecks({ report, dispute = false }: { dispute?: boolean; report: ScheduledReports["retries"] }) {
   const totals = report?.totals;
   return (
@@ -1215,6 +1249,7 @@ export default async function AdminMetricsPage({ searchParams }: {
         </div>
         <RefundWorkload report={workload} />
         <Operations snapshot={operations} />
+        <ConnectCheck report={scheduled.connect} />
         <CheckoutChecks report={scheduled.checks} />
         <ScheduledCases report={scheduled.caseBatches} />
         <ScheduledEmail report={scheduled.batches} />

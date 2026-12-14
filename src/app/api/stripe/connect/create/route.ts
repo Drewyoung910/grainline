@@ -88,12 +88,15 @@ export async function POST(req: Request) {
     // Refresh charges_enabled status from Stripe
     try {
       const account = await stripe.accounts.retrieve(accountId);
-      const chargesEnabled = account.charges_enabled ?? false;
-      await mirrorStripeChargesEnabled({
+      const mirror = await mirrorStripeChargesEnabled({
         accountId,
-        chargesEnabled,
+        account,
+        expectedSellerId: seller.id,
         route: "/api/stripe/connect/create",
       });
+      if (!mirror.matched || mirror.sellerId !== seller.id || !mirror.localAccountActive) {
+        throw new Error("Stripe account link unavailable");
+      }
     } catch (error) {
       logServerError(error, {
         source: "stripe_connect_create_status_refresh",
@@ -102,7 +105,11 @@ export async function POST(req: Request) {
           previousChargesEnabled: seller.chargesEnabled,
         },
       });
-      // Non-fatal — continue to return the account link
+      // Never issue an onboarding link using a stale association.
+      return privateJson(
+        { error: "We couldn’t verify your Stripe connection. Please try again in a few minutes." },
+        { status: HTTP_STATUS.SERVICE_UNAVAILABLE },
+      );
     }
   }
 
