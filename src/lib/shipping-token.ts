@@ -1,3 +1,4 @@
+import { packageStage } from "./packageStage.mjs";
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { MAX_ORDER_RATE_ID_LENGTH, SHIPPING_RATE_TOKEN_TTL_SECONDS, titleImpliesLocalPickup } from "./shippingRateBounds.ts";
 import { isPickupRateObjectId } from "./shippingQuoteState.ts";
@@ -104,19 +105,7 @@ export type SignedRateFields = {
   subjectHash?: string | null;
 };
 
-// No environment switch. Release only after every writer and reader of
-// package labels is compatible and the database preparation is verified.
-// After activation, roll back only to paused. Prepared still permits
-// pre-launch combined quotes and must never be used to pause live issuance.
-type PackageStage = "legacy" | "prepared" | "active" | "paused";
-function packageSwitches(stage: PackageStage) {
-  return {
-    PACKAGE_FULFILLMENT: stage !== "legacy",
-    PER_UNIT_SHIPPING: stage === "active",
-    PACKAGE_QUOTES_PAUSED: stage === "paused",
-  };
-}
-export const { PACKAGE_FULFILLMENT, PER_UNIT_SHIPPING, PACKAGE_QUOTES_PAUSED } = packageSwitches("legacy");
+export const { PACKAGE_FULFILLMENT, PER_UNIT_SHIPPING, PACKAGE_QUOTES_PAUSED } = packageStage;
 
 export function shippingRateSubjectHash(value: unknown): string {
   return createHash("sha256")

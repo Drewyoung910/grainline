@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
+import { packageStage } from "../src/lib/packageStage.mjs";
 
 import {
   privateTableFunctionExecuteRoles,
@@ -173,6 +174,51 @@ export function collectPrivateTableRuntimeReadinessIssues(
   return [...new Set(issues)];
 }
 
+// Use the same compiled stage as checkout. Inspect through both real logins
+// inside their existing read-only transactions, without reading order data.
+export async function verifyPackageReadiness(client, owner, stage = packageStage) {
+  if (stage.PACKAGE_FULFILLMENT === false) return;
+  if (stage.PACKAGE_FULFILLMENT !== true) throw stopped();
+  const result = await client.query(String.raw`
+    WITH routines AS (
+      SELECT p.oid, p.proname, p.proowner,
+        CASE WHEN p.proname='grainline_order_staff_packages' THEN 'grainline_staff_read_runtime'
+             WHEN p.proname IN ('grainline_package_seed','grainline_package_sync','grainline_next_package')
+               THEN 'owner-only'
+             ELSE 'grainline_app_runtime' END AS allowed
+      FROM pg_catalog.pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.proname IN
+        ('grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
+         'grainline_order_seller_label_preflight','grainline_order_seller_label_quote_replace',
+         'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
+         'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
+         'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
+         'grainline_order_package_download','grainline_order_staff_packages','grainline_order_package_ship')
+    )
+    SELECT c.relowner=$1::regrole AND c.relrowsecurity AND c.relforcerowsecurity
+      AND NOT EXISTS (SELECT FROM pg_catalog.pg_policy WHERE polrelid=c.oid)
+      AND NOT has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+      AND NOT has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+      AND (SELECT count(*)=16 AND bool_and(proowner=c.relowner AND
+             has_function_privilege(oid,'EXECUTE')=(allowed=current_user::text))
+           AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n'
+               ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') =
+             'b4b130bfd187dfbaed75dc10d58eb3fc7be087fc42eb6f3017d359612e91393b'
+           FROM routines)
+      AND (SELECT count(*)=2 FROM pg_catalog.pg_trigger t
+           JOIN routines r ON t.tgfoid=r.oid AND t.tgname=r.proname
+           WHERE t.tgenabled='O' AND t.tgqual IS NULL AND t.tgnargs=0 AND (
+             (t.tgname='grainline_package_seed' AND t.tgrelid='public."OrderItem"'::regclass
+               AND t.tgtype=5 AND cardinality(t.tgattr)=0)
+             OR (t.tgname='grainline_package_sync' AND t.tgrelid='public."Order"'::regclass
+               AND t.tgtype=17 AND ARRAY(SELECT attname::text FROM pg_catalog.pg_attribute
+                 WHERE attrelid=t.tgrelid AND attnum=ANY(t.tgattr) ORDER BY attname)
+                 = ARRAY['labelClawbackReversalId','shippoRateObjectId'])
+           )) AS ready
+    FROM pg_catalog.pg_class c WHERE c.oid=to_regclass('public."OrderPackage"')
+  `, [owner]);
+  if (result.rows.length !== 1 || result.rows[0].ready !== true) throw stopped();
+}
+
 async function inspectRole({
   ClientImpl,
   connectionString,
@@ -223,6 +269,7 @@ async function inspectRole({
     ) {
       throw stopped();
     }
+    await verifyPackageReadiness(client, "neondb_owner");
     await client.query("COMMIT");
   } catch {
     try { await client.query("ROLLBACK"); } catch { /* preserve bounded failure */ }

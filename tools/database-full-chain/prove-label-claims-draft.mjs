@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Prisma, PrismaClient } from "@prisma/client";
@@ -17,6 +18,8 @@ import * as http from "../../src/lib/httpStatus.ts";
 import * as body from "../../src/lib/requestBody.ts";
 import * as shipping from "../../src/lib/shippingQuoteState.ts";
 import pg from "pg";
+import { packageSwitches } from "../../src/lib/packageStage.mjs";
+import { verifyPackageReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
 import { HELD_MIGRATIONS, assertUsabilityLedger, usabilitySources } from "../../scripts/usability-read-projections-production-inspect.mjs";
 import { auditLiveDatabase, deriveGrantInventory } from "../../scripts/audit-runtime-db-grants.mjs";
 import { createPostgresAdapter } from "./postgres/adapter.mjs";
@@ -50,6 +53,15 @@ async function connect() {
     has_table_privilege(current_user,'public."Order"','UPDATE') AS writes`)).rows;
   assert.deepEqual(info, { session_user: app.username, reads: false, writes: false });
   return { db, $queryRaw: async query => (await db.query(query.text, query.values)).rows };
+}
+
+async function buildGate(client, stage) {
+  await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  try {
+    await verifyPackageReadiness(client, "ci", packageSwitches(stage));
+  } finally {
+    await client.query("ROLLBACK");
+  }
 }
 
 async function seedOrder(orderId, separate = false) {
@@ -217,11 +229,17 @@ try {
       VALUES ('piece','shop','Test','Fixture',10000,'usd','ACTIVE','IN_STOCK',1,false,now(),now())`);
   const a = await connect();
   const b = await connect();
+  await buildGate(a.db, "legacy");
+  for (const stage of ["prepared","active","paused"]) {
+    await assert.rejects(buildGate(a.db, stage), /readiness gate stopped/);
+  }
   await owner.query(`UPDATE public."SellerProfilePrivate" SET "shipFromLine1"='1 Origin',
     "shipFromCity"='Austin',"shipFromState"='TX',"shipFromPostal"='78701',
     "shipFromCountry"='US',"shipFromPhone"='+15125550123' WHERE "sellerProfileId"='shop'`);
-  const prisma = (...args) => execFileSync(join(root, "node_modules/.bin/prisma"),
-    ["migrate", ...args, "--schema", join(lab, "prisma/schema.prisma")], {
+  const manifest = new URL(import.meta.resolve("prisma/package.json"));
+  const cli = fileURLToPath(new URL(JSON.parse(readFileSync(manifest, "utf8")).bin.prisma, manifest));
+  const prisma = (...args) => execFileSync(process.execPath,
+    [cli, "migrate", ...args, "--schema", join(lab, "prisma/schema.prisma")], {
       cwd: root, timeout: 30000, encoding: "utf8",
       env: { PATH: process.env.PATH, HOME: lab, DATABASE_URL: target.href, DIRECT_URL: target.href,
         CHECKPOINT_DISABLE: "1", PRISMA_HIDE_UPDATE_MESSAGE: "1" },
@@ -390,6 +408,26 @@ async function packages(a, b, afterPause) {
   const staffDb = new pg.Client({ connectionString: staffUrl.href });
   await staffDb.connect();
   connections.push(staffDb);
+  for (const client of [a.db, staffDb]) {
+    for (const stage of ["prepared","active","paused"]) await buildGate(client, stage);
+  }
+  for (const [damage, restore, client] of [
+    ['ALTER TABLE public."OrderItem" DISABLE TRIGGER grainline_package_seed',
+     'ALTER TABLE public."OrderItem" ENABLE TRIGGER grainline_package_seed', a.db],
+    ['GRANT SELECT (tracking) ON public."OrderPackage" TO grainline_app_runtime',
+     'REVOKE SELECT (tracking) ON public."OrderPackage" FROM grainline_app_runtime', a.db],
+    ["REVOKE EXECUTE ON FUNCTION public.grainline_order_staff_packages(text,text) FROM grainline_staff_read_runtime",
+     "GRANT EXECUTE ON FUNCTION public.grainline_order_staff_packages(text,text) TO grainline_staff_read_runtime", staffDb],
+  ]) {
+    await owner.query(damage);
+    try {
+      await assert.rejects(buildGate(client, "active"), /readiness gate stopped/);
+    } finally {
+      await owner.query(restore);
+    }
+    await buildGate(client, "active");
+  }
+  console.log("PG17 package build guard passed both logins and refused missing triggers and grant drift");
   const query = "SELECT public.grainline_order_staff_packages($1,$2) AS packages";
   await assert.rejects(a.db.query(query, ["agent",orderId]), { code: "42501" });
   await assert.rejects(staffDb.query('SELECT * FROM public."OrderPackage"'), { code: "42501" });

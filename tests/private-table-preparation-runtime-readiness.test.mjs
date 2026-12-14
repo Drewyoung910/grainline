@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { packageSwitches } from "../src/lib/packageStage.mjs";
 
 import {
   privateTablePreparationReleaseIds,
@@ -10,6 +11,7 @@ import {
   PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS,
   collectPrivateTableRuntimeReadinessIssues,
   privateTableRuntimeReadinessMigrationOverride,
+  verifyPackageReadiness,
   verifyPrivateTableRuntimeReadiness,
 } from "../scripts/private-table-preparation-runtime-readiness.mjs";
 import {
@@ -258,4 +260,20 @@ test("production readiness fails closed when a reviewed function is absent", asy
     }),
     /preparation is absent or authority drifted/u,
   );
+});
+
+test("package readers require database readiness even during a shipping pause", async () => {
+  const client = { query: async () => ({ rows: [] }) };
+  assert.throws(() => packageSwitches("unknown"), /Unknown shipping release stage/);
+  await verifyPackageReadiness(client, "ci", packageSwitches("legacy"));
+  for (const stage of ["prepared", "active", "paused"]) {
+    const switches = packageSwitches(stage);
+    assert.equal(switches.PER_UNIT_SHIPPING, stage === "active");
+    assert.equal(switches.PACKAGE_QUOTES_PAUSED, stage === "paused");
+    for (const rows of [[], [{ ready: false }], [{ ready: null }], [{ ready: true }, { ready: true }]]) {
+      await assert.rejects(verifyPackageReadiness({ query: async () => ({ rows }) }, "ci", switches),
+        /readiness gate stopped/);
+    }
+    await verifyPackageReadiness({ query: async () => ({ rows: [{ ready: true }] }) }, "ci", switches);
+  }
 });

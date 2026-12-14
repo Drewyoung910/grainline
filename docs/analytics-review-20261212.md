@@ -902,7 +902,7 @@ Local Chrome at 320 and 1280 px exercised the cart with the actual selector and 
 
 **Evidence.** [Quote tests](../tests/cart-quote-checkout.test.mjs) used two 45,360 g units with a simulated $61 offer in both flows. Each produced $122 with one carrier lookup. This does not identify the provider or service behind the reported $270. The [PostgreSQL 17 exercise](../tools/database-full-chain/prove-label-claims-draft.mjs) used the 470-migration base, both drafts and separate runtime connections. It exercised paid creation and replay, concurrent attempts, separate purchase records, downloads and deductions, rejection and unknown outcomes, manual tracking, refunds, case intake after one box, buyer and seller access, exports and cleanup. External provider responses were fixtures. Local Chrome at 320 and 1280 px showed per-box selection, tracking and a $1 overage for $61 plus $62 against $122 collected. TypeScript, changed-file lint, 2,692 selected tests including the all-packages receipt prompt and 54 additional embedded database checks passed. No full release build or live provider operations.
 
-**Release boundary.** The stage in `src/lib/shipping-token.ts` remains `legacy`. The rehearsal script deliberately refuses ordinary databases. Follow the [launch checks](deferred-launch-backlog.md#per-unit-shipping) before advancing the stage. Reverting new quote issuance must leave package fulfillment available for orders already started.
+**Release boundary.** The stage in `src/lib/packageStage.mjs` remains `legacy`. The rehearsal script deliberately refuses ordinary databases. Follow the [launch checks](deferred-launch-backlog.md#per-unit-shipping) before advancing the stage. Reverting new quote issuance must leave package fulfillment available for orders already started.
 
 ### Staff tracking and mixed labels
 
@@ -914,7 +914,7 @@ Mixed outside and purchased labels passed in both sequences. A direct manual tra
 
 ### Multi-package upgrade and pause
 
-Use the code stage in `src/lib/shipping-token.ts`. There is no runtime setting. Stage changes require reviewed releases.
+Use the code stage in `src/lib/packageStage.mjs`. There is no runtime setting. Stage changes require reviewed releases.
 
 - `legacy` is the existing application path. Install and verify the database preparation before moving on.
 - `prepared` enables readers, purchase and manual fulfillment. Checkout continues using the previous calculation during initial rollout. Drain incompatible workers before activation.
@@ -970,3 +970,11 @@ This is local evidence from repository release inputs. Before release verify the
 The PostgreSQL 17 held rehearsal used Prisma deploy for the Case prerequisite and then for this exact file, leaving the other three held. The 470-migration lab exercised SQL commit followed by interrupted ledger recording. Both runs passed the purchase, export, retention, partial shipment, recovery and pause checks. Adding a broad default staff function grant deliberately aborted installation. Recovery reused the migration postflight checks and the live grant audit. Only the lab recorded the manual zero-step row. No manual production checksum exception was added.
 
 Before promotion verify the actual owner and deployed ledger. Confirm the owner can operate on the FORCE table and holds both order tables. Rehearse the deploy workflow with the reviewed peers held and the exact app build. Verify the deployed app uses one connection identity per role and that old workers drain. After activation keep the database and use the paused build to stop issuance. No external provider tests ran.
+
+## December 13 shipping build checks
+
+Checkout and the existing private-table build check import the same [release stage](../src/lib/packageStage.mjs). The current legacy stage adds no package query. Prepared, active and paused require both logins to pass a read-only catalog check before a Production build. It checks FORCE, absence of policies and direct table or column access, the reviewed 16 routines and their owners and effective execution rights, and both package triggers. It reads no customer rows. It cannot determine whether an older deployment is still serving or replace the protected migration ledger inspection.
+
+The PostgreSQL 17 proof used separate app and staff sessions. All three reader stages refused the old database. Disabling the item trigger, granting a single tracking column to the app and revoking staff package lookup each blocked the applicable check. Restoring each allowed it to pass. The initial broader test run rejected the hard-coded Prisma executable path. The proof now resolves the installed CLI from its package metadata.
+
+The PostgreSQL 17 CI job runs the held rehearsal in a separate marked, loopback-only container with simulated providers. The real Shippo quote smoke creates an external test shipment and requires separate authorization. Stripe reversals and Shippo transactions were not sent. The existing generic production migration job remains disabled. No dispatch, production deployment or live state change is implied by these checks.
