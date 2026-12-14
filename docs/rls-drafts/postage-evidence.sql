@@ -27,6 +27,10 @@ CREATE TABLE public."PostageEvidence" (
   repayment bytea UNIQUE,
   "matchedAt" timestamptz,
   "acknowledgedAt" timestamptz,
+  "challengedAt" timestamptz,
+  challenge text CHECK (challenge IN ('different_pair','credit_changed','repayment_changed')),
+  CHECK (("challengedAt" IS NULL) = (challenge IS NULL)),
+  CHECK (challenge IS NULL OR "matchedAt" IS NOT NULL),
   CHECK (num_nonnulls(credit,repayment,"matchedAt") IN (0,3)),
   CHECK ("matchedAt" IS NULL OR (deduction IS NOT NULL AND transfer IS NOT NULL
     AND currency='usd' AND cents IS NOT NULL AND cents>0)),
@@ -83,7 +87,11 @@ BEGIN
     OR receipt.deduction IS DISTINCT FROM sha256(convert_to(reversal_id,'UTF8'))
     OR receipt.transfer IS DISTINCT FROM sha256(convert_to(original_transfer,'UTF8')) THEN RETURN 'conflict'; END IF;
   IF receipt."matchedAt" IS NOT NULL THEN
-    RETURN CASE WHEN receipt.credit=c AND receipt.repayment=r THEN 'replay' ELSE 'conflict' END;
+    IF receipt.challenge IS NOT NULL THEN RETURN 'challenged'; END IF;
+    IF receipt.credit=c AND receipt.repayment=r THEN RETURN 'replay'; END IF;
+    UPDATE public."PostageEvidence" SET "challengedAt"=clock_timestamp(),challenge='different_pair'
+      WHERE parcel=box;
+    RETURN 'challenged';
   END IF;
   BEGIN
     UPDATE public."PostageEvidence" SET credit=c,repayment=r,"matchedAt"=clock_timestamp() WHERE parcel=box;
@@ -93,6 +101,29 @@ BEGIN
 END
 $pair$;
 REVOKE ALL ON FUNCTION public.grainline_postage_record_pair(text,uuid,text,text,text,integer,text,text,text)
+  FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
+-- A verified adverse change to an existing receipt is sticky, even after
+-- acknowledgment. Keep the first reason, both unique IDs and the old audit.
+CREATE FUNCTION public.grainline_postage_challenge(target text, box uuid, reason text, reference_id text)
+RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $challenge$
+DECLARE
+  receipt public."PostageEvidence"%ROWTYPE;
+BEGIN
+  IF reason IS NULL OR reason NOT IN ('credit_changed','repayment_changed')
+     OR reference_id IS NULL THEN RETURN 'conflict'; END IF;
+  PERFORM FROM public."Order" WHERE id=target FOR UPDATE;
+  SELECT * INTO receipt FROM public."PostageEvidence" WHERE "orderId"=target AND parcel=box FOR UPDATE;
+  IF NOT FOUND OR receipt."matchedAt" IS NULL OR sha256(convert_to(reference_id,'UTF8')) IS DISTINCT FROM
+    (CASE WHEN reason='credit_changed' THEN receipt.credit ELSE receipt.repayment END)
+    THEN RETURN 'conflict'; END IF;
+  IF receipt.challenge IS NULL THEN
+    UPDATE public."PostageEvidence" SET "challengedAt"=clock_timestamp(),challenge=reason WHERE parcel=box;
+  END IF;
+  RETURN 'challenged';
+END
+$challenge$;
+REVOKE ALL ON FUNCTION public.grainline_postage_challenge(text,uuid,text,text)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
 -- This acknowledges a single evidence pair. It cannot dismiss the order,
@@ -112,6 +143,7 @@ BEGIN
   SELECT * INTO receipt FROM public."PostageEvidence" WHERE "orderId"=target AND parcel=box FOR UPDATE;
   IF NOT FOUND THEN RETURN '{"state":"unavailable"}'; END IF;
   IF receipt."matchedAt" IS NULL THEN RETURN '{"state":"pending"}'; END IF;
+  IF receipt.challenge IS NOT NULL THEN RETURN '{"state":"challenged"}'; END IF;
   IF receipt."acknowledgedAt" IS NOT NULL THEN RETURN '{"state":"acknowledged"}'; END IF;
   token := encode(sha256(convert_to(jsonb_build_array(actor,target,box,stamp,receipt.cents,
     receipt.purchase,receipt.deduction,receipt.transfer,receipt.credit,receipt.repayment)::text,'UTF8')),'hex');
