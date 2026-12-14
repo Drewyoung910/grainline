@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
+import CheckoutAddressSummary from "@/components/CheckoutAddressSummary";
 import CheckoutSteps from "@/components/CheckoutSteps";
 import GiftNoteSection from "@/components/GiftNoteSection";
 import ShippingAddressForm from "@/components/ShippingAddressForm";
@@ -1131,10 +1132,6 @@ function CartPage() {
     }
   }
 
-  React.useEffect(() => {
-    load();
-  }, []);
-
   // Another tab changed the cart (added, removed or changed a quantity):
   // reload so this page shows the same cart that checkout will use. Only on
   // the review step and when nothing here is mid-save; later steps check the
@@ -1148,6 +1145,8 @@ function CartPage() {
     };
   });
   React.useEffect(() => {
+    // Mount once, even in browsers without cross-tab updates.
+    void crossTabStateRef.current.load();
     if (!("BroadcastChannel" in window)) return;
     const channel = new BroadcastChannel("grainline-cart");
     channel.onmessage = (event) => {
@@ -2018,11 +2017,7 @@ function CartPage() {
   };
 
   const addressSummary = shippingAddress && (
-    <p className="min-w-0 text-sm text-neutral-600">
-      <span className="font-medium text-neutral-900">Delivering to:</span>{" "}
-      {shippingAddress.name}, {shippingAddress.line1}, {shippingAddress.city},{" "}
-      {shippingAddress.state} {shippingAddress.postalCode}
-    </p>
+    <CheckoutAddressSummary address={shippingAddress} />
   );
 
   return (

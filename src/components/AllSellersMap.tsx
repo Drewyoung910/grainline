@@ -28,8 +28,8 @@ type Props = {
   height?: CSSProperties["height"];
   embedded?: boolean;
   /** Ids of every maker inside the current view (clustered ones included),
-   * nearest the middle first. Called once the map opens and after each move. */
-  onVisiblePointsChange?: (ids: string[]) => void;
+   * nearest the middle first. Null until the map opens, including on failure. */
+  onVisiblePointsChange?: (ids: string[] | null) => void;
   /** The maker whose list card is hovered or focused; its pin stands out. */
   highlightedId?: string | null;
   /** Bump to bring every maker back into view. */
@@ -128,6 +128,7 @@ export default function AllSellersMap({
 
   useEffect(() => {
     if (!containerRef.current) return;
+    visibleChangeRef.current?.(null);
     setMapFailure(null);
     setSelectedPin(null);
     if (!maplibreSupported(maplibregl)) {
@@ -268,8 +269,13 @@ export default function AllSellersMap({
           .map((point) => point.id),
       );
     };
-    map.on("load", reportVisiblePoints);
-    map.on("moveend", reportVisiblePoints);
+    // Resize can fire moveend even when the initial style will never load.
+    // Keep the list independent of the viewport until the map is usable.
+    map.on("load", () => {
+      if (disposed) return;
+      reportVisiblePoints();
+      map.on("moveend", reportVisiblePoints);
+    });
 
     // map.resize() can fire moveend before the load handler adds the source;
     // isSourceLoaded() on a missing source logs "There is no tile manager".
