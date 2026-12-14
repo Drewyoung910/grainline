@@ -100,6 +100,31 @@ function configuredSellerRate(
         };
 }
 
+function makerRateId(objectId: string) {
+  const id = objectId.replace(/^quote-only:unit-v1:/, SHIPPO_QUOTE_ONLY_RATE_PREFIX);
+  return id === SELLER_FLAT_RATE_OBJECT_ID || id === SELLER_FREE_RATE_OBJECT_ID ? id : null;
+}
+
+export function needsCarrierPolicyCheck(objectId: string) {
+  return !isPickupRateObjectId(objectId) && !makerRateId(objectId);
+}
+
+function usesCarrierQuotes(calculated: boolean, flatRateCents: number | null | undefined) {
+  // Legacy shops without a flat price still use calculated shipping.
+  return calculated || safeSellerShippingCents(flatRateCents) === null;
+}
+
+export function carrierChoiceChanged(
+  selected: { objectId: string; carrier: string },
+  policy: { useCalculatedShipping: boolean; shippingFlatRateCents: number | null; preferredCarriers: string[] },
+) {
+  if (!usesCarrierQuotes(policy.useCalculatedShipping, policy.shippingFlatRateCents)) return true;
+  // The platform fallback must never displace a maker's configured backup.
+  if (selected.objectId === "fallback") return policy.shippingFlatRateCents !== null;
+  const preferred = policy.preferredCarriers.filter(c => c.trim());
+  return preferred.length > 0 && !preferred.some(c => carrierMatchesPreference(selected, c));
+}
+
 // The signature authenticates the earlier quote. Reprice only maker rates,
 // including maker backups when the carrier was unavailable. The transaction
 // projection already supplies both settings, so no extra lookup is needed.
@@ -108,8 +133,8 @@ export function sellerShippingRateChanged(
   seller: { shippingFlatRateCents: number | null; freeShippingOverCents: number | null },
   itemsSubtotalCents: number,
 ) {
-  const id = selected.objectId.replace(/^quote-only:unit-v1:/, SHIPPO_QUOTE_ONLY_RATE_PREFIX);
-  if (id !== SELLER_FLAT_RATE_OBJECT_ID && id !== SELLER_FREE_RATE_OBJECT_ID) return false;
+  const id = makerRateId(selected.objectId);
+  if (!id) return false;
   const current = configuredSellerRate(seller.shippingFlatRateCents, seller.freeShippingOverCents, itemsSubtotalCents);
   return !current || current.objectId !== id || current.amountCents !== selected.amountCents;
 }
@@ -136,7 +161,7 @@ export function resolveSellerCheckoutShippingPolicy({
   return {
     // No flat rate is the legacy-compatible calculated-shipping posture. This
     // avoids turning old default-false seller rows into checkout outages.
-    useCalculatedShipping: useCalculatedShipping || configuredRate === null,
+    useCalculatedShipping: usesCarrierQuotes(useCalculatedShipping, flatRateCents),
     configuredRate,
     ignoredStandaloneFreeThreshold: configuredRate === null && safeSellerShippingCents(freeShippingOverCents) !== null,
   };

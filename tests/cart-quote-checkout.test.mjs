@@ -340,6 +340,7 @@ for (const mode of ["cart", "single"]) {
         const response = await f.post({ ...fields, selectedRate: { ...choice, displayName: choice.label },
           reviewedAmounts: { itemsCents: 10000, wrapCents: 0 } });
         assert.equal(response.status, accepted ? 200 : 400);
+        assert.equal(f.state.policyReads.length, 0);
         if (accepted) {
           assert.equal(f.state.shippingOptions[0].shipping_rate_data.fixed_amount.amount, choice.amountCents);
         } else {
@@ -349,6 +350,51 @@ for (const mode of ["cart", "single"]) {
       }
     });
   }
+
+  test(mode + " refreshes a carrier choice when the shop stops offering it", async () => {
+    const path = mode === "single" ? "checkout/single" : "checkout-seller";
+    for (const token of [shippingToken, separateToken]) {
+      const item = line("oak", 2);
+      const fields = mode === "single"
+        ? { listingId: item.listingId, quantity: 2, selectedVariantOptionIds: ["oak"] } : {};
+      const { rates: [choice] } = await quote([item], { mode, ...fields }, { ...separatePlan, token });
+      const current = { preferredCarriers: ["UPS"], useCalculatedShipping: true, shippingFlatRateCents: null };
+      const hash = "a".repeat(32);
+      const pay = async (carrierPolicy, existingLock = null) => {
+        const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
+          cartItems: [item], listingOverrides: item.listing, shippingToken: token,
+          carrierPolicy, existingLock, payloadHash: () => hash,
+        });
+        const response = await f.post({ ...fields, selectedRate: { ...choice, displayName: choice.label },
+          reviewedAmounts: { itemsCents: 10000, wrapCents: 0 } });
+        return { response, state: f.state };
+      };
+      for (const [policy, allowed] of [
+        [{ ...current, preferredCarriers: ["FedEx"] }, false],
+        [{ ...current, useCalculatedShipping: false, shippingFlatRateCents: 0 }, false],
+        [null, false],
+        [{ ...current, preferredCarriers: [null] }, false],
+        [{ ...current, useCalculatedShipping: false }, true],
+        [{ ...current, preferredCarriers: [" ups "] }, true],
+      ]) {
+        const { response, state } = await pay(policy);
+        assert.equal(response.status, allowed ? 200 : 400);
+        assert.equal(state.policyReads.length, 1);
+        assert.deepEqual(state.policyReads[0].values,
+          ["buyer", "seller", mode === "cart" ? "cart" : null, mode === "single" ? "chair" : null]);
+        assert.doesNotMatch(state.policyReads[0].sql, /shipFrom|SELECT \*|stripeAccount/i);
+        assert.equal(state.createCalls, Number(allowed));
+        if (!allowed) {
+          assert.equal((await response.json()).code, "SHIPPING_CHANGED");
+          assert.equal(state.reservations, 0);
+        }
+      }
+      const { state, response } = await pay(null, { state: "ready", payloadHash: hash,
+        sessionId: "cs_test_ready", clientSecret: "cs_test_ready_secret_abcdefghijklmno" });
+      assert.equal((await response.json()).reused, true);
+      assert.deepEqual([state.policyReads.length, state.reservations, state.createCalls], [0, 0, 0]);
+    }
+  });
 
   test(mode + " multi-unit checkout accepts seller delivery and pickup but refuses mismatched package IDs", async () => {
     const item = line("oak", 2);

@@ -295,13 +295,14 @@ test("quote health is independently gated and separates withheld, missing and un
   const hidden = await detail(weekly);
   assert.match(hidden, /10 of 100 observed requests returned no option \(10%\)/);
   assert.match(hidden, /Breakdown withheld/);
-  assert.doesNotMatch(hidden, /Platform fallback|Pickup only|Shipping offered|Carrier rate|Internal error/);
+  assert.doesNotMatch(hidden, /Platform fallback|Pickup only|Shipping offered|Carrier rate|Other unavailable quotes|cannot confirm an outage/);
   const html = await detail({ ...weekly, counts: {
     carrier: 60, seller: 10, fallback: 10, pickup: 10, setup: 0, filtered: 0, invalid: 0, error: 10,
   } });
   for (const part of ["Nov 30", "Dec 6", "Each retry", "Pickup only", "Carrier rate", "Platform fallback",
-    "Internal error", "Incomplete shipping setup"]) assert.ok(html.includes(part), part);
-  assert.doesNotMatch(html, /admin-private|Quote failure rate unavailable|Checkout reservations/);
+    "Other unavailable quotes", "Incomplete shipping setup"]) assert.ok(html.includes(part), part);
+  assert.match(html, /cannot confirm an outage/);
+  assert.doesNotMatch(html, /Internal error|admin-private|Quote failure rate unavailable|Checkout reservations/);
 });
 
 test("delivery report separates shipping from pickup and uses the correct denominator for each breakdown", async () => {
@@ -323,7 +324,7 @@ test("delivery report separates shipping from pickup and uses the correct denomi
     "Shipping offered 800 of 1,000 (80%)", "Pickup only 150 of 1,000 (15%)",
     "No option 50 of 1,000 (5%)", "Carrier rate 650 of 800 (81.3%)",
     "Platform fallback 50 of 800 (6.3%)", "Incomplete shipping setup 20 of 50 (40%)",
-    "Internal error 10 of 50 (20%)",
+    "Other unavailable quotes 10 of 50 (20%)",
   ]) assert.ok(mixed.includes(value), value);
 
   Object.assign(counts, { pickup: 950, carrier: 0, seller: 0, fallback: 0 });

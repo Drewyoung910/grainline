@@ -728,8 +728,14 @@ function DeliveryOptions({ week }: { week: QuoteWeek }) {
                   ["Incomplete shipping setup", counts.setup],
                   ["No match for preferred carriers", counts.filtered],
                   ["Unusable carrier response", counts.invalid],
-                  ["Internal error", counts.error],
+                  ["Other unavailable quotes", counts.error],
                 ]} />
+                {counts.error > 0 && (
+                  <p className="text-sm text-neutral-600">
+                    Other unavailable quotes can include package limits, no shared service across boxes,
+                    paused shipping or technical failures. This count alone cannot confirm an outage.
+                  </p>
+                )}
               </div>
             </>
           ) : (

@@ -1,4 +1,4 @@
-import { isPickupRateObjectId, sellerShippingRateChanged } from "../../src/lib/shippingQuoteState.ts";
+import * as shippingState from "../../src/lib/shippingQuoteState.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
@@ -40,6 +40,7 @@ export function checkoutRouteFixture(path, {
   itemOverrides = {},
   cartItems,
   shippingToken,
+  carrierPolicy = { preferredCarriers: [], useCalculatedShipping: true, shippingFlatRateCents: null },
   payloadHash = () => "hash",
 } = {}) {
   const state = {
@@ -73,7 +74,16 @@ export function checkoutRouteFixture(path, {
     return { id: reservationId };
   };
   let session;
+  state.policyReads = [];
+  const shippingAccess = loadWithStubs("src/lib/sellerShippingPrivateAccess.ts", {
+    "./shippingQuoteState.ts": shippingState,
+    "@/lib/db": { prisma: { $queryRaw: async (sql, ...values) => {
+      state.policyReads.push({ sql: sql.join("?"), values });
+      return carrierPolicy === null ? [] : [carrierPolicy];
+    } } },
+  });
   const dependencies = {
+    "@/lib/sellerShippingPrivateAccess": shippingAccess,
     zod: require("zod"),
     "@sentry/nextjs": {
       captureMessage: (message, context) => state.warnings.push([message, context]),
@@ -113,7 +123,7 @@ export function checkoutRouteFixture(path, {
       shippingRateSubjectHash: () => "subject",
       verifyRate: () => ({ ok: true }),
     },
-    "@/lib/shippingQuoteState": { isPickupRateObjectId, sellerShippingRateChanged },
+    "@/lib/shippingQuoteState": shippingState,
     "@/lib/stripeWebhookState": { SHIPPING_ESTIMATED_DAYS_MAX: 60 },
     "@/types/checkout": { isFallbackRate: () => false },
     "@/lib/sellerTransactionAccess": { sellerSingleCheckoutSource: async () => listing },

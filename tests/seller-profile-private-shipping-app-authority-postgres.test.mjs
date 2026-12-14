@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as shipping from "../src/lib/shippingQuoteState.ts";
 import { PGlite } from "@electric-sql/pglite";
 import { sellerProfilePrivateMigrationPath } from "./helpers/seller-profile-private-migration-path.mjs";
 
@@ -224,6 +226,48 @@ test("shipping quote operation fails closed for invalid carts, blocks, and calle
       quoteState(database, { listing: "public_listing" }),
       /permission denied for function/,
     );
+  } finally {
+    await database.close();
+  }
+});
+
+test("checkout rechecks only carrier policy through the buyer-bound shipping function", async () => {
+  const database = await createDatabase();
+  const { checkoutCarrierChoiceChanged } = loadWithStubs("src/lib/sellerShippingPrivateAccess.ts", {
+    "./shippingQuoteState.ts": shipping,
+  });
+  const client = {
+    async $queryRaw(parts, ...args) {
+      const query = parts.reduce((text, part, i) => text + (i ? "$" + i : "") + part, "");
+      const { rows } = await database.query(query, args);
+      for (const row of rows) {
+        assert.deepEqual(Object.keys(row).sort(), ["preferredCarriers", "shippingFlatRateCents", "useCalculatedShipping"]);
+      }
+      return rows;
+    },
+  };
+  const cart = { buyerUserId: "buyer", sellerProfileId: "seller", cartId: "buyer_cart", listingId: null };
+  const single = { ...cart, cartId: null, listingId: "private_listing" };
+  const rate = { objectId: "quote-only:ground", carrier: "UPS" };
+  const changed = (input, choice = rate) => checkoutCarrierChoiceChanged(input, choice, client);
+  try {
+    await database.exec("SET ROLE grainline_app_runtime");
+    assert.equal(await changed(cart), false);
+    assert.equal(await changed(single), false);
+    assert.equal(await changed({ ...cart, cartId: "other_cart" }), true);
+    assert.equal(await changed({ ...single, buyerUserId: "other_buyer" }), true);
+    assert.equal(await changed(single, { objectId: "fallback", carrier: "fallback" }), true);
+    await database.exec(`RESET ROLE;
+      UPDATE public."SellerProfilePrivate" SET "preferredCarriers" = ARRAY['FedEx'] WHERE "sellerProfileId" = 'seller';
+      SET ROLE grainline_app_runtime`);
+    for (const input of [cart, single]) {
+      assert.equal(await changed(input), true);
+      assert.equal(await changed(input, { ...rate, carrier: "FedEx" }), false);
+    }
+    await database.exec(`RESET ROLE;
+      UPDATE public."SellerProfilePrivate" SET "useCalculatedShipping" = false WHERE "sellerProfileId" = 'seller';
+      SET ROLE grainline_app_runtime`);
+    assert.equal(await changed(cart, { ...rate, carrier: "FedEx" }), true);
   } finally {
     await database.close();
   }

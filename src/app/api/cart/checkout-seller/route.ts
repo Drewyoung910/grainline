@@ -59,6 +59,7 @@ import { checkoutShippingPackageMetadata } from "@/lib/orderItemSnapshot";
 import { normalizeUsState } from "@/lib/usStates";
 import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/checkoutBlockState";
 import { cartQuantitiesByListing } from "@/lib/stockMutationState";
+import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess";
 import { sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
 import {
   MARKETPLACE_TRANSACTIONS_DISABLED_MESSAGE,
@@ -292,12 +293,13 @@ export async function POST(req: Request) {
       }
     }
 
-    const checkoutPrivateState = await sellerCheckoutPrivateState({
+    const sellerContext = {
       buyerUserId: me.id,
       sellerProfileId: sellerId,
       cartId: cart.id,
       listingId: null,
-    });
+    };
+    const checkoutPrivateState = await sellerCheckoutPrivateState(sellerContext);
     if (!checkoutPrivateState) {
       return privateJson(
         { error: "This seller is not currently accepting orders. Please try again later." },
@@ -590,6 +592,13 @@ export async function POST(req: Request) {
               code: "CHECKOUT_HELD",
             },
         { status: HTTP_STATUS.CONFLICT },
+      );
+    }
+
+    if (await checkoutCarrierChoiceChanged(sellerContext, body.selectedRate)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "Shipping options changed. Choose a new option before paying." },
+        { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
 

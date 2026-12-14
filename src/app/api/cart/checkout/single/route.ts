@@ -56,6 +56,7 @@ import { CHECKOUT_PAIR_UNAVAILABLE_MESSAGE, checkoutPairIsBlocked } from "@/lib/
 import { hashIdentifierForTelemetry } from "@/lib/privacyTelemetry";
 import { buyNowListingProductMetadata } from "@/lib/orderItemSnapshot";
 import { normalizeUsState } from "@/lib/usStates";
+import { checkoutCarrierChoiceChanged } from "@/lib/sellerShippingPrivateAccess";
 import { sellerCheckoutPrivateState } from "@/lib/sellerCheckoutPrivateAccess";
 import { sellerSingleCheckoutSource } from "@/lib/sellerTransactionAccess";
 import {
@@ -209,12 +210,13 @@ export async function POST(req: Request) {
       );
     }
 
-    const checkoutPrivateState = await sellerCheckoutPrivateState({
+    const sellerContext = {
       buyerUserId: me.id,
       sellerProfileId: listing.sellerId,
       cartId: null,
       listingId: listing.id,
-    });
+    };
+    const checkoutPrivateState = await sellerCheckoutPrivateState(sellerContext);
     if (!checkoutPrivateState) {
       return privateJson(
         { error: "This seller is not currently accepting orders. Please try again later." },
@@ -444,6 +446,13 @@ export async function POST(req: Request) {
       if (body.quantity > available) {
         return privateJson({ code: "LISTING_CHANGED", error: `Only ${available} available.` }, { status: HTTP_STATUS.BAD_REQUEST });
       }
+    }
+
+    if (await checkoutCarrierChoiceChanged(sellerContext, body.selectedRate)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "Shipping options changed. Choose a new option before paying." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
     }
 
     checkoutPayloadHashValue = payloadHash;
