@@ -2229,3 +2229,27 @@ test("verified paid shops count toward the resumed group while unrelated paid at
     assert.deepEqual(body.completedSessionIds, otherGroup ? [] : ["cs_1"]);
   }
 });
+
+test("only verified evidence from this checkout can flag a missing maker after payment", async () => {
+  for (const source of ["paid", "processing", "history", "unrelated"]) {
+    const sessionConfigs = checkoutSellers(source === "history" ? 0 : source === "unrelated" ? 2 : 1);
+    const other = source === "unrelated";
+    if (sessionConfigs.length) {
+      const session = sessionConfigs.at(-1);
+      session.status = "complete";
+      session.paymentStatus = source === "processing" ? "unpaid" : "paid";
+      session.metadata.cartSellerCount = "2";
+      if (other) session.metadata.checkoutGroupId = "another";
+    }
+    const subject = resumeRoute({
+      sessionConfigs,
+      completedRows: source === "history" ? [{ stripeSessionId: "cs_old", checkoutGroupId: "prior" }] : [],
+      pastSession: { id: "cs_old", mode: "payment", ui_mode: "embedded", livemode: false,
+        status: "complete", payment_status: "paid",
+        metadata: { buyerId: "buyer", cartId: "cart", checkoutGroupId: "prior", cartSellerCount: "2" } },
+    });
+    const result = await (await subject.get()).json();
+    assert.equal(result.receiptMayBePartial, other ? undefined : true, source);
+    assert.equal(result.completedSessionIds.length, other || source === "processing" ? 0 : 1);
+  }
+});

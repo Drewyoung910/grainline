@@ -2116,3 +2116,18 @@ test("a cart save in this tab does not trigger a second full review reload", asy
   f.view();
   assert.equal(reads, 1);
 });
+
+test("ordinary checkout keeps the reviewed makers when another tab adds a shop before payment", async t => {
+  const f = largeCart(t, 2);
+  f.view();
+  await flush();
+  f.view().find(continueButton).props.onClick();
+  f.view().find(n => n.type === "cart-address").props.onConfirm(openCart.shippingAddress);
+  for (const picker of f.view().filter(n => n.type === "cart-rates")) {
+    picker.props.onSelect({ objectId: "rate", amountCents: 50, currency: "usd" });
+  }
+  const pay = f.view().find(n => n.type === "button" && JSON.stringify(n.props.children)?.includes("Continue to payment"));
+  f.items.push({ ...line, id: "added", listing: { ...line.listing, sellerId: "added" } });
+  await pay.props.onClick();
+  assert.deepEqual(f.opened.map(body => body.checkoutSellerIds), [["m0", "m1"], ["m0", "m1"]]);
+});

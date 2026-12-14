@@ -1999,6 +1999,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     const secrets: ClientSecretEntry[] = [];
     const openedSessionIds: string[] = [];
     const checkoutGroupId = newCheckoutGroupId();
+    // Even a small cart can gain another maker in a different tab.
+    // Keep every payment tied to the same reviewed set.
+    const checkoutSellerIds = groups.map(shop => shop.sellerId);
     // Set when the server says these pieces are held by a checkout the cart
     // did not know about (its first lookup missed it).
     let missedHeldCheckout = false;
@@ -2028,7 +2031,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           body: JSON.stringify({
             sellerId: g.sellerId,
             checkoutGroupId,
-            ...(choosingMakers ? { checkoutSellerIds: groups.map(shop => shop.sellerId) } : {}),
+            checkoutSellerIds,
             shippingAddress,
             selectedRate: rate,
             giftNote: gift.giftNote,

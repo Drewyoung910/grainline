@@ -1707,3 +1707,11 @@ Extended the existing paid-cart rehearsal to check the same owner helper before 
 Local Chrome rehearsal mounted the real React cart, cart event code and receipt effects in two windows with stub navigation, API responses, account and presentation dependencies. A pending poll generated no cart event. The first receipt triggered one remote read. The same receipt count did not repeat it. A second order arrived while that read was delayed and the queued read showed an empty cart. Both runs passed those assertions. The first temporary profile cleanup raced a file write. The second run cleaned up both profiles and exited successfully. Both isolated containers removed. Scoped ESLint and diff checks passed.
 
 Still unverified here are the complete Next app, real signed-in navigation, Safari, and provider redirects or webhook delivery. No shared database or application release.
+
+## December 14 — Keep reviewed makers consistent across payment and recovery
+
+Ordinary carts previously omitted the reviewed group. A shop added in another tab could therefore increase the server's receipt count without its own session. This was a receipt accuracy issue. The quote already checked the displayed line IDs, quantities and versions and the signed rate bound the maker's items to payment. No extra charge was reproduced.
+
+All new cart submissions now use the same reviewed maker IDs across requests. The server still validates membership against the buyer's cart, reads actual items and prices itself and accepts older requests without that field. Resume considers group size from verified paid, processing and historical sessions as well as open forms. Only the matching group can flag missing makers. The flag is informational and never establishes payment.
+
+Both new tests failed before the fixes. The first wider run flagged check ordering for later blocks. Restored paid-before-block handling and left the guard unchanged. Final run passed 1,387 selected tests without skips, TypeScript, scoped lint and diff checks. Simulated provider and UI responses only this pass. No database or release changes.

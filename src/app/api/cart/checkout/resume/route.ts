@@ -126,7 +126,15 @@ export async function GET(req: Request) {
     const processingSessions: { sellerId: string; sessionId: string }[] = [];
     let shippingAddress: ResumedShippingAddress | null = null;
     let multipleCheckouts = false;
-    let originalShops = 0;
+    // A finished or processing session can be the only surviving evidence
+    // of the group's size. Keep unrelated paid attempts out of that count.
+    const groupSizes = new Map<string, number>();
+    function rememberSize(groupId: string, raw: string | undefined) {
+      const count = Number(raw);
+      if (Number.isSafeInteger(count) && count > (groupSizes.get(groupId) ?? 0)) {
+        groupSizes.set(groupId, count);
+      }
+    }
     let activeCheckoutGroupId: string | null = null;
 
     const deadline = started + (openOnly ? LOOKUP_MS : RECOVERY_MS);
@@ -209,10 +217,14 @@ export async function GET(req: Request) {
         continue;
       }
       if (session.payment_status === "paid") {
-        if (!openOnly) paid.set(session.id, metadata.checkoutGroupId);
+        if (!openOnly) {
+          paid.set(session.id, metadata.checkoutGroupId);
+          rememberSize(metadata.checkoutGroupId, metadata.cartSellerCount);
+        }
         continue;
       }
       if (session.status === "open" && blockedUserIds.has(seller.userId)) continue;
+      if (!openOnly) rememberSize(metadata.checkoutGroupId, metadata.cartSellerCount);
       activeCheckoutGroupId ??= metadata.checkoutGroupId;
       if (activeCheckoutGroupId !== metadata.checkoutGroupId) multipleCheckouts = true;
       if (session.status === "complete") {
@@ -220,10 +232,6 @@ export async function GET(req: Request) {
         continue;
       }
       if (!openOnly) {
-        // A missing lock is not evidence of a charge. Use the original size
-        // only to avoid presenting a partial group as complete.
-        const count = Number(metadata.cartSellerCount);
-        if (Number.isSafeInteger(count)) originalShops = Math.max(originalShops, count);
         // One summary covers every open payment. Once any shop disagrees
         // or lacks an address, keep this group cancellation-only.
         const address = shippingAddressFromMetadata(metadata);
@@ -352,6 +360,7 @@ export async function GET(req: Request) {
         continue;
       }
       if (cartId && metadata.cartId !== cartId) continue;
+      if (completedCheckoutGroupId) rememberSize(completedCheckoutGroupId, metadata.cartSellerCount);
       if (session.payment_status === "paid") {
         completedSessionIds.push(session.id);
       } else if (
@@ -375,6 +384,7 @@ export async function GET(req: Request) {
       !processingSessions.length
     ) return unverifiedCheckout();
 
+    const originalShops = completedCheckoutGroupId ? groupSizes.get(completedCheckoutGroupId) ?? 0 : 0;
     const knownShops = clientSecrets.length + completedSessionIds.length + processingSessions.length;
     return privateJson({
       clientSecrets,
