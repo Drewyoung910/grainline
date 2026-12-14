@@ -213,6 +213,7 @@ type ClientSecretEntry = {
   sellerName: string;
   secret: string;
   sessionId: string;
+  resumed?: boolean;
 };
 
 function sessionIdFromClientSecret(secret: string) {
@@ -788,6 +789,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
       const address = data.shippingAddress;
       if (
+        data.verificationRequired === true ||
         !Array.isArray(resumedSecrets) ||
         !resumedSecrets.every(entry => acceptSeller(entry) &&
           typeof entry.sellerName === "string" && entry.sellerName.length > 0 &&
@@ -859,7 +861,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         return "absent";
       }
       setShippingAddress({ ...address, line2: address.line2 ?? "", phone: address.phone ?? "" });
-      setClientSecrets(resumedSecrets);
+      setClientSecrets(resumedSecrets.map(entry => ({ ...entry, resumed: true })));
       setCurrentPaymentIndex(0);
       setCompletedSessionIds(new Set(resumedCompletedIds));
       setStep("payment");
@@ -874,26 +876,37 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     }
   }
 
-  async function findHeldCheckout(signal: AbortSignal) {
+  async function findHeldCheckout(signal: AbortSignal, knownHold = false) {
+    const attempt = checkoutAttemptRef.current;
+    const current = () => !signal.aborted && routeActiveRef.current && !accountSignal.aborted &&
+      attempt === checkoutAttemptRef.current;
     try {
       const res = await fetch("/api/cart/checkout/resume?open=1", {
         cache: "no-store",
         signal,
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error("Checkout lookup failed");
       const data = await res.json();
-      if (signal.aborted || !routeActiveRef.current || accountSignal.aborted) return;
+      if (!current()) return;
       if (data?.verificationRequired === true) {
         setResumeIssue("retry");
         return;
       }
       const held = heldCheckoutFromResume(data);
-      if (!held) return;
+      if (!held) {
+        const empty = Array.isArray(data?.clientSecrets) && data.clientSecrets.length === 0 &&
+          (data.processingSessions === undefined ||
+            (Array.isArray(data.processingSessions) && data.processingSessions.length === 0));
+        if (knownHold || !empty) setResumeIssue("retry");
+        return;
+      }
       setHeldCheckout(held);
       setStep("review");
       router.replace("/cart", { scroll: false });
     } catch {
-      // The cart still works without this; a second checkout is refused anyway.
+      // Optional on initial load. A known conflict needs a complete check
+      // even if the short banner lookup failed or found nothing.
+      if (knownHold && current()) setResumeIssue("retry");
     } finally {
       if (!signal.aborted) setCheckingHeldCheckout(false);
     }
@@ -1986,6 +1999,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     // Set when the server says these pieces are held by a checkout the cart
     // did not know about (its first lookup missed it).
     let missedHeldCheckout = false;
+    // Until a shop returns a definite refusal or a verified session, it may
+    // have reserved stock even if the connection drops.
+    let needsStatusCheck = false;
     let reviewCart = false;
     let refreshSeller = "";
     try {
@@ -2002,6 +2018,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           !!g.items[0]?.listing.offersGiftWrapping,
         );
 
+        needsStatusCheck = true;
         const res = await fetch("/api/cart/checkout-seller", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -2023,6 +2040,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         // overwrite its draft or navigate back from the buyer's next page.
         if (!res.ok && attempt !== checkoutAttemptRef.current) break;
         if (!res.ok) {
+          needsStatusCheck = res.status === 408 || res.status >= 500;
           reviewCart = data?.code === "PRICE_CHANGED" || data?.code === "CART_CHANGED";
           if (data?.code === "SHIPPING_CHANGED") refreshSeller = g.sellerId;
           if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;
@@ -2032,15 +2050,21 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           typeof data.clientSecret === "string" ? data.clientSecret : "";
         const sessionId =
           data.sessionId || sessionIdFromClientSecret(clientSecret);
-        if (!clientSecret || !sessionId) {
+        if (typeof sessionId !== "string" || !/^cs_[A-Za-z0-9_]{1,252}$/.test(sessionId) ||
+            !clientSecretMatchesSession(sessionId, clientSecret) ||
+            secrets.some(entry => entry.sessionId === sessionId)) {
           throw new Error(`Checkout failed for ${g.sellerName}`);
         }
-        openedSessionIds.push(sessionId);
+        needsStatusCheck = false;
+        // A reused payment may still be open in a different tab. Automatic
+        // cleanup owns only new sessions, even when navigation interrupts us.
+        if (!data.reused) openedSessionIds.push(sessionId);
         secrets.push({
           sellerId: g.sellerId,
           sellerName: g.sellerName,
           secret: clientSecret,
           sessionId,
+          resumed: data.reused === true,
         });
       }
 
@@ -2068,7 +2092,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (openedSessionIds.length > 0) {
         const rollback = await rollbackCheckoutSessions(openedSessionIds, accountSignal);
         if (attempt !== checkoutAttemptRef.current) return;
-        if (!rollback.ok) {
+        if (!rollback.ok && missedHeldCheckout) needsStatusCheck = true;
+        if (!rollback.ok && !needsStatusCheck && secrets.length === openedSessionIds.length) {
           const recovery = applyFailedRollbackRecovery(rollback, secrets);
           if (recovery === "payment") {
             setError(
@@ -2089,6 +2114,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           }
           return;
         }
+      }
+      // A partial rollback cannot tell us what happened at a shop whose
+      // reply was lost. Check every shop before showing a payment or retry.
+      if (needsStatusCheck || secrets.length !== openedSessionIds.length) {
+        setResumeIssue("retry");
+        return;
       }
       // A previous shop may still be holding the last unit. Release it before
       // reloading stock, and keep recovery in control if release failed.
@@ -2119,7 +2150,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       else if (!refreshSeller) setError(message);
       // Look the held checkout up again so its Continue and Cancel controls
       // appear; starting a new checkout cannot reach it.
-      if (missedHeldCheckout) void findHeldCheckout(routeSignal());
+      if (missedHeldCheckout) await findHeldCheckout(routeSignal(), true);
     } finally {
       creatingSessionRef.current = false;
       setCreatingSession(false);
@@ -2625,6 +2656,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             </div>
           )}
 
+          {clientSecrets[currentPaymentIndex]?.resumed && (
+            <p role="status" className="mb-3 rounded-xl bg-[#F7F5F0] px-3 py-2.5 text-sm text-neutral-700">
+              You’re continuing an earlier checkout. Check the items, delivery details and total before paying.
+            </p>
+          )}
           {currentPaymentIndex < clientSecrets.length ? (
             <EmbeddedCheckoutPanel
               key={clientSecrets[currentPaymentIndex].sessionId}

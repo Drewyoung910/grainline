@@ -309,6 +309,7 @@ function buyNowDialog(t, lookup = () => response(emptyLookup), { closeDuringCrea
     "@/lib/localAccountState": accountState,
     "@/components/Toast": { emitToast: (...args) => notices.push(args) },
     "@/lib/money": { formatCurrencyCents: String },
+    "@/lib/checkoutStockReservationRepairState": repairPolicy,
     "./ShippingAddressForm": { default: "address-form" },
     "./ShippingRateSelector": { default: "rates" },
   });
@@ -499,6 +500,50 @@ for (const code of ["LISTING_CHANGED", "PRICE_CHANGED"]) {
     f.view().find(n => n.props.children === "Review updated listing").props.onClick();
     assert.equal(f.props.isOpen, false);
     assert.equal(f.refreshes.length, 1);
+  });
+}
+
+for (const scenario of ["conflict", "lost response", "request timeout"]) {
+  test(`Buy Now verifies a prior payment after ${scenario} even when state updates batch`, async t => {
+    let reads = 0;
+    const f = buyNowDialog(t, () => response(++reads === 1 ? emptyLookup : resumedForm), {
+      createReply: () => {
+        if (scenario === "lost response") throw new Error("connection lost");
+        if (scenario === "request timeout") return response({}, 408);
+        return response({ error: "Checkout already open" }, 409);
+      },
+    });
+    f.view();
+    await flush();
+    f.get("address-form").onConfirm({ name: "Test" });
+    f.get("rates").onSelect({ displayName: "Ground", amountCents: 6100, currency: "usd", token: "fresh" });
+    await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+    f.view();
+    await flush();
+    assert.equal(f.get("payment-panel").clientSecret, resumedForm.clientSecret);
+    assert.ok(f.view().some(n => n.props.children === "Your earlier checkout"));
+    assert.equal(f.requests.filter(r => r.url.endsWith("/single")).length, 1);
+    assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
+  });
+}
+
+for (const badSecret of ["cs_other_secret_x", "cs_test_one_secret_%2G"]) {
+  test(`Buy Now refuses inconsistent payment details during creation and recovery (${badSecret})`, async t => {
+    let reads = 0;
+    const invalid = { ...resumedForm, clientSecret: badSecret };
+    const f = buyNowDialog(t, () => response(++reads === 1 ? emptyLookup : invalid),
+      { createReply: () => response(invalid) });
+    f.view();
+    await flush();
+    f.get("address-form").onConfirm({ name: "Test" });
+    f.get("rates").onSelect({ displayName: "Ground", amountCents: 6100, currency: "usd", token: "fresh" });
+    await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+    f.view();
+    await flush();
+    assert.equal(f.get("payment-panel"), undefined);
+    assert.equal(reads, 2);
+    assert.ok(f.view().some(n => n.props.children === "Check again"));
+    assert.equal(f.requests.some(r => r.url.endsWith("/rollback")), false);
   });
 }
 
@@ -1087,6 +1132,7 @@ const openCart = {
 };
 for (const [scenario, payload] of Object.entries({
   "incomplete result": {},
+  "partial lookup": { ...openCart, verificationRequired: true },
   "unrelated credential": { ...openCart, clientSecrets: [{ ...openCart.clientSecrets[0], secret: "cs_wrong_secret_example" }] },
   "contradictory status": { ...openCart, completedSessionIds: ["cs_open"] },
   "invalid address": { ...openCart, shippingAddress: { ...openCart.shippingAddress, line2: {} } },
@@ -1108,6 +1154,7 @@ test("cart payment recovery retains the verified form, then ignores completion a
   await flush();
   const panel = f.view().find(n => n.type === "panel");
   assert.equal(panel.props.clientSecret, "cs_open_secret_example");
+  assert.ok(f.view().some(n => n.props.role === "status" && /earlier checkout/.test(n.props.children)));
   accountState.clearSignedOutLocalAccountState();
   panel.props.onComplete();
   assert.deepEqual(f.navigation, ["/cart?step=payment"]);

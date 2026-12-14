@@ -13,6 +13,7 @@ import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } fro
 import { useBodyScrollLock, useDialogFocus } from "@/lib/dialogFocus";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import { ChevronRight } from "@/components/icons";
+import { clientSecretMatchesSession } from "@/lib/checkoutStockReservationRepairState";
 import { localAccountSignal } from "@/lib/localAccountState";
 import { emitToast } from "@/components/Toast";
 
@@ -372,9 +373,7 @@ export default function BuyNowCheckoutModal({
         if (data.completedSessionId !== null || data.processingSessionId !== null)
           throw new Error("We couldn’t verify your previous checkout.");
         if (!noForm) {
-          if (!validId(data.sessionId) || typeof data.clientSecret !== "string" ||
-              sessionIdFromClientSecret(data.clientSecret) !== data.sessionId ||
-              data.clientSecret.endsWith("_secret_"))
+          if (!validId(data.sessionId) || !clientSecretMatchesSession(data.sessionId, data.clientSecret))
             throw new Error("We couldn’t verify your previous checkout.");
           setError(null);
           historySessionRef.current = null;
@@ -500,6 +499,8 @@ export default function BuyNowCheckoutModal({
     createSessionRequestRef.current = requestId;
     setCreatingSession(true);
     setError(null);
+    let needsStatusCheck = true;
+    let refusal: string | undefined;
     try {
       const res = await fetch("/api/cart/checkout/single", {
         method: "POST",
@@ -518,6 +519,8 @@ export default function BuyNowCheckoutModal({
       const data = await res.json();
       if (accountSignal.aborted) return;
       if (!res.ok) {
+        needsStatusCheck = res.status === 408 || res.status >= 500 || res.status === 409;
+        if (typeof data?.error === "string") refusal = data.error;
         if (mountedRef.current && isOpenRef.current && requestId === createSessionRequestRef.current) {
           if (data?.code === "SHIPPING_CHANGED") {
             setSelectedRate(null);
@@ -534,7 +537,8 @@ export default function BuyNowCheckoutModal({
         typeof data.clientSecret === "string" ? data.clientSecret : "";
       const nextSessionId =
         data.sessionId || sessionIdFromClientSecret(nextClientSecret);
-      if (!nextClientSecret || !nextSessionId) {
+      if (typeof nextSessionId !== "string" || !/^cs_[A-Za-z0-9_]{1,252}$/.test(nextSessionId) ||
+          !clientSecretMatchesSession(nextSessionId, nextClientSecret)) {
         throw new Error("Failed to create payment session");
       }
       if (
@@ -553,15 +557,23 @@ export default function BuyNowCheckoutModal({
       setClientSecret(nextClientSecret);
       setSessionId(nextSessionId);
       setStep("payment");
-    } catch (e) {
+    } catch {
       if (
         !mountedRef.current ||
         !isOpenRef.current ||
         requestId !== createSessionRequestRef.current ||
-        (e instanceof DOMException && e.name === "AbortError")
+        accountSignal.aborted
       )
         return;
-      setError((e as Error).message);
+      if (needsStatusCheck) {
+        // Even if React batches both creatingSession updates, run the
+        // buyer/listing lookup before another payment can start.
+        setResumingSession(true);
+        setResumeAttempt(previous => previous + 1);
+      }
+      setError(refusal || (needsStatusCheck
+        ? "We couldn’t confirm checkout. Check your orders before trying again."
+        : "Could not start checkout. Please try again."));
     } finally {
       creatingSessionRef.current = false;
       if (mountedRef.current) setCreatingSession(false);

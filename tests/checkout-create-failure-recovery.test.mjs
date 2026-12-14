@@ -26,6 +26,23 @@ for (const [label, path, maxDurationMs] of [
     });
   }
 
+  if (label === "cart") {
+    for (const timing of ["existingLock", "racedLock"]) {
+      test(`cart: ${timing} identifies a prior-build payment without returning its secret`, async () => {
+        const subject = fixture(path, {
+          [timing]: { state: "ready", payloadHash: "A".repeat(32), sessionId: "cs_test_old", clientSecret: "cs_test_old_secret_x" },
+          payloadHash: () => "B".repeat(32),
+        });
+        const response = await subject.post();
+        const data = await response.json();
+        assert.equal(response.status, 409);
+        assert.equal(data.code, "CHECKOUT_HELD");
+        assert.equal(data.clientSecret, undefined);
+        assert.deepEqual([subject.state.reservations, subject.state.createCalls, subject.state.released], [0, 0, []]);
+      });
+    }
+  }
+
   test(`${label}: when Stripe refuses the session, the stock and lock come back at once`, async () => {
     const subject = fixture(path, {
       createSession: async () => {

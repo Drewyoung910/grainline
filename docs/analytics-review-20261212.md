@@ -1087,3 +1087,11 @@ The provider filter now drops reserved IDs while preserving neighboring offers. 
 Release consideration — previously opened checkouts have the previous payload hash. During rollout, an automatic retry may return a hold conflict. Keep existing resume and cancellation paths available and check cross-build recovery before promotion. Do not clear reservations to force a retry.
 
 Local tests exercised the handlers with real signing and hashing and simulated provider, stock, lock and payment operations. The 857 targeted tests passed, including quantity, dimensions, weight, variant, seller-flat, seller-free, pickup, paused issuance and duplicate-payment checks. TypeScript, scoped ESLint and diff checks passed. No migration, RLS change, stage change or production action.
+
+## December 14, 2026 — Recovering checkout across builds
+
+A previous checkout can still hold stock when its payload hash changes across builds. The cart now recognizes a ready hold even when another request creates it during checkout. A verified hold offers continuation or cancellation when eligible. A failed or partial lookup after a known conflict requires a status check. Recovered payments identify themselves as earlier checkouts.
+
+Cart and Buy Now verify payment status after lost responses, request timeouts, server errors or inconsistent session details. Multi-shop cart cleanup only cancels payments opened in the current attempt. An uncertain result at one shop cannot be resolved by checking only the preceding shop. A malformed processing entry prevents cancellation of an incomplete set.
+
+Regression cases failed before the corrections. All 897 targeted tests, scoped ESLint, TypeScript and diff checks passed. In headless Chrome with simulated responses, one creation request followed by a lost reply and a failed status lookup recovered the original payment on the second lookup. A second run offered Continue and Cancel for a prior hold and confirmed cancellation. The earlier hash was simulated in handler tests. Two actual deployed builds, real Stripe and production data remain unverified. No database, RLS, shipping stage or production changes.

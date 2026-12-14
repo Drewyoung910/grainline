@@ -16,24 +16,22 @@ export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
   const candidate = data as {
     clientSecrets?: unknown;
     processingSessions?: unknown;
+    verificationRequired?: unknown;
   } | null;
-  const entries = candidate?.clientSecrets;
-  const processingEntries = Array.isArray(candidate?.processingSessions)
-    ? candidate.processingSessions
-    : [];
-  if (!Array.isArray(entries)) return null;
-  const open = entries.filter(
-    (entry): entry is { sellerId: string; sessionId: string } =>
-      typeof entry?.sellerId === "string" &&
-      typeof entry?.sessionId === "string",
-  );
-  const processing = processingEntries.filter(
-    (entry): entry is { sellerId: string; sessionId: string } =>
-      typeof entry?.sellerId === "string" &&
-      typeof entry?.sessionId === "string",
-  );
-  if (open.length === 0 && processing.length === 0) return null;
+  const open = candidate?.clientSecrets;
+  const processing = candidate?.processingSessions === undefined ? [] : candidate.processingSessions;
+  if (candidate?.verificationRequired === true || !Array.isArray(open) || !Array.isArray(processing)) return null;
+  // Cancellation must include every session. Dropping a malformed processing
+  // entry would also make a non-cancellable payment look safe to cancel.
   const held = [...open, ...processing];
+  const seen = new Set<string>();
+  if (!held.length) return null;
+  for (const entry of held) {
+    if (typeof entry?.sellerId !== "string" || !entry.sellerId.trim() ||
+        typeof entry.sessionId !== "string" || !/^cs_[A-Za-z0-9_]{1,252}$/.test(entry.sessionId) ||
+        seen.has(entry.sessionId)) return null;
+    seen.add(entry.sessionId);
+  }
   return Object.freeze({
     sellerIds: held.map((entry) => entry.sellerId),
     sessionIds: held.map((entry) => entry.sessionId),

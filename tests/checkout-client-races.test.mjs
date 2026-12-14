@@ -9,6 +9,7 @@ import { SHIPPING_RATE_TOKEN_TTL_SECONDS } from "../src/lib/shippingRateBounds.t
 import { preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
 import { addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount } from "../src/lib/anonymousCartMerge.ts";
 import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
+import { clientSecretMatchesSession } from "../src/lib/checkoutStockReservationRepairState.ts";
 import { heldCheckoutFromResume } from "../src/lib/cartCheckoutHold.ts";
 
 const source = (file) => path.join(process.env.GRAINLINE_CHECKOUT_UI_BASELINE_ROOT || process.cwd(), file);
@@ -95,6 +96,8 @@ function creationFixture(kind, response, ports = {}) {
     setClientSecrets: record("secrets"), setCurrentPaymentIndex: record("index"),
     load: async () => { calls.push(["load"]); }, clearCartSessionStorage: record("clearStorage"), setSelectedRates: record("rates"),
     applyFailedRollbackRecovery: () => { throw new Error("Unexpected rollback recovery"); },
+    clientSecretMatchesSession, setResumeIssue: record("resumeIssue"),
+    setResumingSession: record("checking"), setResumeAttempt: record("recheck"),
     findHeldCheckout: async () => {}, routeSignal: () => new AbortController().signal,
     ...ports,
   };
@@ -366,6 +369,87 @@ test("browser history invalidates cart creation before it shows the previous ste
   assert.deepEqual(calls, [["rates", {}], ["step", "address"]]);
 });
 
+for (const [reason, reply] of [
+  ["lost response", () => { throw new Error("network failure"); }],
+  ["bad JSON", () => ({ ok: true, json: async () => { throw new SyntaxError("unexpected end"); } })],
+  ["request timeout", () => Response.json({}, { status: 408 })],
+  ["server error", () => Response.json({ error: "Server error" }, { status: 500 })],
+  ["mismatched payment", () => Response.json({ sessionId: "cs_second", clientSecret: "cs_other_secret_x" })],
+  ["missing payment", () => Response.json({})],
+]) {
+  for (const prior of [false, true]) {
+    test(`cart requires status verification after ${reason} (prior shop ${prior})`, async () => {
+      const shops = prior ? ["first", "second", "third"] : ["second", "third"];
+      let calls = 0;
+      const f = creationFixture("cart", () => shops[calls++] === "first" ? readySession() : reply(), {
+        groups: shops.map(sellerId => ({ sellerId, items: [{ listing: {} }] })),
+        selectedRates: Object.fromEntries(shops.map(id => [id, { token: id }])),
+      });
+      await f.proceed();
+      assert.equal(calls, prior ? 2 : 1);
+      assert.deepEqual(f.calls.filter(([key]) => key === "rollback"), prior ? [["rollback", ["cs_fixture"]]] : []);
+      assert.deepEqual(f.calls.filter(([key]) => key === "resumeIssue"), [["resumeIssue", "retry"]]);
+      assert.equal(f.calls.some(([key]) => key === "secrets" || key === "navigate"), false);
+    });
+  }
+}
+
+test("a late cart response reusing an existing payment never cancels it on navigation", async () => {
+  const result = deferred();
+  const f = creationFixture("cart", () => result.promise);
+  const pending = f.proceed();
+  f.scope.checkoutAttemptRef.current++;
+  result.resolve(Response.json({ ...await readySession().json(), reused: true }));
+  await pending;
+  assert.equal(f.calls.some(([key]) => ["rollback", "secrets", "navigate", "resumeIssue"].includes(key)), false);
+});
+
+test("a missing second response and incomplete first rollback require a full status check", async () => {
+  let calls = 0;
+  const f = creationFixture("cart", () => ++calls === 1 ? readySession() : Promise.reject(new Error("lost")), {
+    groups: ["first", "second"].map(sellerId => ({ sellerId, items: [{ listing: {} }] })),
+    selectedRates: { first: { token: "one" }, second: { token: "two" } },
+    rollbackCheckoutSessions: async () => ({ ok: false, retrySessionIds: ["cs_fixture"] }),
+  });
+  await f.proceed();
+  assert.deepEqual(f.calls.filter(([key]) => key === "resumeIssue"), [["resumeIssue", "retry"]]);
+});
+
+test("a reused payment survives a later shop refusal while the new payment is cleaned up", async () => {
+  const responses = [
+    Response.json({ ...await readySession().json(), reused: true }),
+    Response.json({ sessionId: "cs_second", clientSecret: "cs_second_secret_x" }),
+    Response.json({ error: "Unavailable" }, { status: 400 }),
+  ];
+  const f = creationFixture("cart", () => responses.shift(), {
+    groups: ["first", "second", "third"].map(sellerId => ({ sellerId, items: [{ listing: {} }] })),
+    selectedRates: { first: { token: "one" }, second: { token: "two" }, third: { token: "three" } },
+  });
+  await f.proceed();
+  assert.deepEqual(f.calls.filter(([key]) => key === "rollback"), [["rollback", ["cs_second"]]]);
+  assert.deepEqual(f.calls.filter(([key]) => key === "resumeIssue"), [["resumeIssue", "retry"]]);
+});
+
+for (const [reason, result] of [
+  ["empty", () => Response.json({ clientSecrets: [] })],
+  ["unavailable", () => Response.json({ error: "busy" }, { status: 503 })],
+  ["lost", () => Promise.reject(new Error("lost"))],
+]) {
+  test(`a known checkout hold cannot be dismissed by a banner lookup (${reason})`, async () => {
+    const issues = [];
+    const find = bindSourceFunction("src/app/cart/page.tsx", "findHeldCheckout", {
+      fetch: result, heldCheckoutFromResume, checkoutAttemptRef: { current: 0 }, routeActiveRef: { current: true },
+      accountSignal: new AbortController().signal,
+      setResumeIssue: issue => issues.push(issue), setCheckingHeldCheckout() {},
+    });
+    const signal = new AbortController().signal;
+    await find(signal);
+    assert.deepEqual(issues, [], "ordinary cart loads still tolerate a missed banner");
+    await find(signal, true);
+    assert.deepEqual(issues, ["retry"]);
+  });
+}
+
 test("an invalidated cart creation keeps its lock until late-session rollback settles", async () => {
   const response = deferred();
   const rollback = deferred();
@@ -498,7 +582,7 @@ test("a held-checkout response parsed after leaving cannot navigate back to the 
   const calls = [];
   const routeActiveRef = { current: true };
   const find = bindSourceFunction("src/app/cart/page.tsx", "findHeldCheckout", {
-    fetch: async () => ({ ok: true, json: () => body.promise }), heldCheckoutFromResume, routeActiveRef,
+    fetch: async () => ({ ok: true, json: () => body.promise }), heldCheckoutFromResume, checkoutAttemptRef: { current: 0 }, routeActiveRef,
     setHeldCheckout: (held) => calls.push(["held", held]), setStep: (step) => calls.push(["step", step]),
     router: { replace: (href) => calls.push(["navigate", href]) }, setCheckingHeldCheckout() {},
   });
@@ -538,6 +622,7 @@ function resumeFixture(overrides, response = () => new Promise(() => {})) {
     rollbackSessionPromiseRef: { current: null }, resumeOnlyRef: { current: false },
     setError: (error) => errors.push(error), setClientSecret() {}, setSessionId() {}, setResumedEarlierSession() {},
     setRollbackNotice() {}, setResumeFailed() {}, setStep() {}, setResumingSession() {},
+    clientSecretMatchesSession,
     sessionIdFromClientSecret: (secret) => secret.split("_secret_")[0],
     fetch: (url, options) => { requests.push({ url, ...options }); return response(); },
     ...overrides,

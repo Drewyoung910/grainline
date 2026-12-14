@@ -40,6 +40,19 @@ test("a checkout holding stock still lets a buyer go from three to two without g
   assert.equal(cartQuantityLimit(1, 105, false), 99);
 });
 
+test("a cart hold never offers partial cancellation from inconsistent session handles", () => {
+  for (const extra of [
+    { processingSessions: [null] },
+    { processingSessions: {} },
+    { processingSessions: [{ sellerId: "other", sessionId: "cs_1" }] },
+    { clientSecrets: [openEntry, { sellerId: "other", sessionId: "" }] },
+    { clientSecrets: [openEntry, { sellerId: "", sessionId: "cs_2" }] },
+    { verificationRequired: true },
+  ]) {
+    assert.equal(heldCheckoutFromResume({ clientSecrets: [openEntry], ...extra }), null);
+  }
+});
+
 test("an open session is a hold; a finished one is not", () => {
   assert.deepEqual(
     heldCheckoutFromResume({
@@ -2017,7 +2030,7 @@ test("bounded recovery never offers cancellation of only the known part of a che
     assert.doesNotMatch(JSON.stringify(payload), /cs_|Address 0|another|Lock read failed/);
     const calls = [];
     const scope = {
-      fetch: async () => Response.json(payload), heldCheckoutFromResume,
+      fetch: async () => Response.json(payload), heldCheckoutFromResume, checkoutAttemptRef: { current: 0 },
       routeActiveRef: { current: true }, accountSignal: new AbortController().signal,
       setResumeIssue: issue => calls.push(issue), setCheckingHeldCheckout: value => calls.push(value),
       setHeldCheckout: () => calls.push("unexpected hold"),

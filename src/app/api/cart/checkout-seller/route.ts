@@ -604,7 +604,9 @@ export async function POST(req: Request) {
         });
       }
       return privateJson(
-        { error: "A checkout session is already being prepared. Please try again in a moment." },
+        isReadyCheckoutLock(racedCheckoutLock)
+          ? { code: "CHECKOUT_HELD", error: "These pieces are held by a checkout you already started." }
+          : { error: "A checkout session is already being prepared. Please try again in a moment." },
         { status: HTTP_STATUS.CONFLICT },
       );
     }
