@@ -4,6 +4,8 @@ Operational notes and strategic direction. `CLAUDE.md` is the codebase contract 
 
 ## Immediate priorities
 
+Complete the [per-unit shipping release gates](docs/order-package-access-review.md) before enabling new quotes. Preserve existing paid orders, package fulfillment and tracking throughout a pause.
+
 ### Owner/social RLS compatible sequence (updated 2026-10-30)
 
 Favorite, Follow, ReviewVote and MakerVerification compatible preparations were

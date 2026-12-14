@@ -1,3 +1,4 @@
+-- Historical isolated fixture. Use prisma/staged/20261213010000_prepare_order_unit_packages/migration.sql for release review.
 -- Rehearsal only. Requires order-manual-tracking-label-claims.sql and order-label-clawback-clock.sql.
 -- Preserve the existing single in-flight provider claim and money retry
 -- protocol per order. Each completed parcel has its own permanent identity.

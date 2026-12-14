@@ -962,3 +962,11 @@ Run the [label rehearsal](../tools/database-full-chain/prove-label-claims-draft.
 After the fix the 466-migration chain passed. The draft refused the missing prerequisite. The temporary migration directory then included only the Case correction among the four held changes. Prisma applied it, the grant audit passed, and the package rehearsal completed with the other three still held. Opening a late-delivery Case after one of two labels blocked further label purchases as intended. The full 470-migration baseline also passed.
 
 This is local evidence from repository release inputs. Before release verify the real ledger, hold all unrelated pending peers and apply the Case correction through a separate protected release if still pending. Reconcile any other starting state before proceeding. No Production ledger was read or changed.
+
+## December 13 staged shipping migration
+
+[Reviewed candidate](../prisma/staged/20261213010000_prepare_order_unit_packages/migration.sql) with SHA-256 `3259c2352e944cdf7517119b6c9e970c93c7ea8d195f6320ac4580070892b232`. The proof now copies this file verbatim. The older individual drafts are historical fixtures. The [domain review](order-package-access-review.md) covers the additional SQL-only table. The staged directory is outside normal Prisma discovery and does not change pending migrations.
+
+The PostgreSQL 17 held rehearsal used Prisma deploy for the Case prerequisite and then for this exact file, leaving the other three held. The 470-migration lab exercised SQL commit followed by interrupted ledger recording. Both runs passed the purchase, export, retention, partial shipment, recovery and pause checks. Adding a broad default staff function grant deliberately aborted installation. Recovery reused the migration postflight checks and the live grant audit. Only the lab recorded the manual zero-step row. No manual production checksum exception was added.
+
+Before promotion verify the actual owner and deployed ledger. Confirm the owner can operate on the FORCE table and holds both order tables. Rehearse the deploy workflow with the reviewed peers held and the exact app build. Verify the deployed app uses one connection identity per role and that old workers drain. After activation keep the database and use the paused build to stop issuance. No external provider tests ran.

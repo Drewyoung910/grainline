@@ -4,7 +4,7 @@
 // wrappers and Prisma SQL parameters on the same contested order.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -182,7 +182,10 @@ try {
   assert.equal(info.db, "grainline_ci");
   assert.equal(info.marker, "label_claims");
   const root = findRepositoryRoot();
-  const name = "20261213010000_rehearse_unit_packages";
+  const name = "20261213010000_prepare_order_unit_packages";
+  const staged = join(root, "prisma/staged", name);
+  const migration = readFileSync(join(staged, "migration.sql"), "utf8");
+  assert.equal(migration.match(/^BEGIN;|^COMMIT;/gm)?.join(" "), "BEGIN; COMMIT;");
   const directory = join(lab, "prisma/migrations", name);
   const held = process.argv.includes("--held");
   const caseName = "20261130010000_correct_pending_order_case_eligibility";
@@ -229,17 +232,13 @@ try {
     assert.equal(assertUsabilityLedger(rows, sources, { historicalNumericGuard: false }).state, "applied");
     assert.equal(sources.get(caseName).checksum, "237c2dfc2aeaaf9cb50e243e47cd0eef6628bca27f974ba0f4eba275ce1662ee");
     assert.deepEqual(await auditGrants(deriveGrantInventory(lab)), []);
-    const draft = readFileSync("docs/rls-drafts/order-unit-packages.sql", "utf8");
-    await assert.rejects(owner.query(draft), /Pending-order Case eligibility required/);
+    await assert.rejects(owner.query(migration), /Pending-order Case eligibility required/);
     await owner.query("ROLLBACK");
     cpSync(join(root, "prisma/migrations", caseName), join(migrations, caseName), { recursive: true });
     prisma("deploy");
     console.log("PG17 held release rejected premature package install and applied only Case prerequisite");
   }
   const predecessorInventory = deriveGrantInventory(lab);
-  const manualDraft = readFileSync("docs/rls-drafts/order-manual-tracking-label-claims.sql", "utf8");
-  const clockDraft = readFileSync("docs/rls-drafts/order-label-clawback-clock.sql", "utf8");
-  const packagesDraft = readFileSync("docs/rls-drafts/order-unit-packages.sql", "utf8");
   assert.deepEqual(await auditGrants(predecessorInventory), []);
   await checkPrice(b, "price-current");
   // Start the provider request on the unmodified predecessor.
@@ -252,18 +251,14 @@ try {
   const pending = await labels.claimSellerLabelPurchase({ ...legacy, rateObjectId: rate.objectId }, a);
   assert.equal(pending.outcome, "claimed");
 
-  const bundle = [manualDraft, clockDraft, packagesDraft].map(sql => {
-    assert.equal(sql.match(/^BEGIN;|^COMMIT;/gm)?.join(" "), "BEGIN; COMMIT;");
-    return sql.replace(/^BEGIN;|^COMMIT;/gm, "");
-  }).join("\n");
-  // Exercise the normal on-disk catalog without adding a pending migration to main.
-  mkdirSync(directory);
-  writeFileSync(join(directory, "migration.sql"), "BEGIN;\n" + bundle + "\nCOMMIT;\n");
+  cpSync(staged, directory, { recursive: true });
   const artifacts = listMigrationArtifacts(lab);
   const candidate = artifacts.at(-1);
   assert.equal(candidate.name, name);
-  const sql = candidate.sql.slice("BEGIN;\n".length, -"\nCOMMIT;\n".length);
-  assert.equal(sql, bundle);
+  assert.equal(candidate.checksum, "3259c2352e944cdf7517119b6c9e970c93c7ea8d195f6320ac4580070892b232");
+  assert.equal(candidate.sql, migration);
+  assert.ok(migration.startsWith("BEGIN;\n") && migration.endsWith("\nCOMMIT;\n"));
+  const sql = migration.slice("BEGIN;\n".length, -"\nCOMMIT;\n".length);
   const inventory = deriveGrantInventory(lab);
   const ledger = async recorded => {
     const rows = (await owner.query(`SELECT migration_name,checksum,applied_steps_count,
@@ -272,7 +267,7 @@ try {
     const expected = recorded ? artifacts : artifacts.slice(0,-1);
     rows.sort((a,b) => a.migration_name.localeCompare(b.migration_name, "en"));
     assert.deepEqual(rows, expected.map(m => ({ migration_name: m.name, checksum: m.checksum,
-      applied_steps_count: m === candidate ? 0 : 1, finished: true })));
+      applied_steps_count: m === candidate && !held ? 0 : 1, finished: true })));
   };
   await ledger(false);
   const predecessors = async () => (await owner.query(`
@@ -282,64 +277,65 @@ try {
        'grainline_order_buyer_detail_v4','grainline_case_open') ORDER BY oid`)).rows;
   const baseline = await predecessors();
   assert.equal(baseline.length, 6);
-  const apply = async injectDrift => {
+  const failPermissionAudit = async () => {
     await owner.query("BEGIN");
     try {
       await owner.query(sql);
       // Match the audit connection's ordinary namespace for policy expressions.
       await owner.query("SET LOCAL search_path TO DEFAULT");
-      if (injectDrift) await owner.query('ALTER TABLE public."OrderPackage" NO FORCE ROW LEVEL SECURITY');
+      await owner.query('ALTER TABLE public."OrderPackage" NO FORCE ROW LEVEL SECURITY');
       const issues = await auditGrants(inventory);
       if (issues.length) throw new Error(issues.join("\n"));
-      await owner.query("COMMIT");
-    } catch (error) {
+    } finally {
       await owner.query("ROLLBACK");
-      throw error;
     }
   };
-  await assert.rejects(owner.query(packagesDraft), /Label retry purchase clock missing or changed/);
+  // A broad default grant must abort before COMMIT, even with a normal deploy.
+  await owner.query("BEGIN");
+  await owner.query("ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO grainline_staff_read_runtime");
+  await assert.rejects(owner.query(sql), /Unexpected package execution grant/);
   await owner.query("ROLLBACK");
-  await assert.rejects(apply(true), /OrderPackage must have FORCE ROW LEVEL SECURITY/);
+  await assert.rejects(failPermissionAudit(), /OrderPackage must have FORCE ROW LEVEL SECURITY/);
   assert.deepEqual(await predecessors(), baseline);
   assert.equal((await owner.query(`SELECT to_regclass('public."OrderPackage"') AS ledger`)).rows[0].ledger, null);
   assert.deepEqual(await auditGrants(predecessorInventory), []);
-  await apply(false);
-  // Simulate losing the release process between database commit and resolve.
-  await ledger(false);
+  if (held) {
+    prisma("deploy");
+    await ledger(true);
+    console.log("PG17 Prisma applied the staged package file with unrelated migrations held");
+  } else {
+    await owner.query(migration);
+    await ledger(false);
+  }
   const packageOid = async () => (await owner.query(
     `SELECT 'public."OrderPackage"'::regclass::oid AS id`)).rows[0].id;
   const installed = await packageOid();
-  const recover = async () => {
-    await ledger(false);
-    assert.equal(sha256(readFileSync(candidate.file)), candidate.checksum);
-    const [functions] = (await owner.query(String.raw`SELECT count(*)::int AS total, encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n' ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') AS digest
-    FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
-      ('grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
-       'grainline_order_seller_label_preflight','grainline_order_seller_label_quote_replace',
-       'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
-       'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
-       'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
-       'grainline_order_package_download','grainline_order_staff_packages','grainline_order_package_ship')`)).rows;
-    assert.equal(functions.total, 16);
-    assert.equal(functions.digest, "b4b130bfd187dfbaed75dc10d58eb3fc7be087fc42eb6f3017d359612e91393b",
-      "Installed package functions changed");
-    assert.deepEqual(await auditGrants(deriveGrantInventory(lab)), []);
-    prisma("resolve", "--applied", name);
-    await ledger(true);
-  };
-  await owner.query('ALTER TABLE public."OrderPackage" NO FORCE ROW LEVEL SECURITY');
-  await assert.rejects(recover(), /OrderPackage must have FORCE ROW LEVEL SECURITY/);
-  await owner.query('ALTER TABLE public."OrderPackage" FORCE ROW LEVEL SECURITY');
-  await owner.query("BEGIN");
-  try {
-    await owner.query("ALTER FUNCTION public.grainline_next_package(text) COST 99");
-    await assert.rejects(recover(), /Installed package functions changed/);
-  } finally {
-    await owner.query("ROLLBACK");
+  if (!held) {
+    // Simulate losing the release process between database commit and resolve.
+    const recover = async () => {
+      await ledger(false);
+      assert.equal(sha256(readFileSync(candidate.file)), candidate.checksum);
+      const postflight = migration.match(/DO \$postflight\$[\s\S]*?END \$postflight\$;/gu);
+      assert.equal(postflight?.length, 1);
+      await owner.query(postflight[0]);
+      assert.deepEqual(await auditGrants(deriveGrantInventory(lab)), []);
+      prisma("resolve", "--applied", name);
+      await ledger(true);
+    };
+    await owner.query('ALTER TABLE public."OrderPackage" NO FORCE ROW LEVEL SECURITY');
+    await assert.rejects(recover(), /Package table must remain owner only/);
+    await owner.query('ALTER TABLE public."OrderPackage" FORCE ROW LEVEL SECURITY');
+    await owner.query("BEGIN");
+    try {
+      await owner.query("ALTER FUNCTION public.grainline_next_package(text) COST 99");
+      await assert.rejects(recover(), /Package routine definitions changed/);
+    } finally {
+      await owner.query("ROLLBACK");
+    }
+    await recover();
+    assert.equal(await packageOid(), installed);
+    console.log("PG17 interrupted migration recorded through Prisma after permission repair");
   }
-  await recover();
-  assert.equal(await packageOid(), installed);
-  console.log("PG17 interrupted migration recorded through Prisma after permission repair");
   await provePackageGrants(inventory);
   console.log("PG17 combined upgrade rolled back on failed permission audit and retried cleanly");
   await checkPrice(b, "price-draft");

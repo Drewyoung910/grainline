@@ -1,6 +1,8 @@
 # Grainline RLS Coverage Matrix
 
-Last updated: 2026-12-08
+Last updated: 2026-12-13
+
+[OrderPackage](order-package-access-review.md) is a staged SQL-only table outside the Prisma model count. Local proof only. FORCE, zero policies, owner triggers and separate participant and staff projections. Exclude from deployed totals.
 
 ## Purpose And Scope
 

@@ -2,6 +2,8 @@
 
 ## 2026-12-13 — Shipping and fulfillment
 
+- **Open until release.** The [staged package migration](docs/analytics-review-20261212.md#december-13-staged-shipping-migration) passed both local PostgreSQL 17 rehearsals. The protected release, deployed role verification and sandbox checks are outstanding.
+
 - **Open until release.** [Package release order](docs/analytics-review-20261212.md#december-13-shipping-release-order) requires the pending-order Case correction. Staff permission setup now handles the held Clerk migration locally. Verify the deployed ledger before release.
 
 - **Open until release.** [Lost label deduction responses](docs/analytics-review-20261212.md#december-13-label-deduction-recovery) can block the next box without the original purchase time. The combined draft passed the local retry and rollback rehearsal.
