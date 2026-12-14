@@ -232,3 +232,24 @@ test("the staff panel sends distinct recovery commands and never repeats a stock
   ]);
   assert.equal(elements("blocked").length, 1);
 });
+
+test("staff order and case show the same packages after PIN without substituting the last label", async () => {
+  for (const path of ["src/app/admin/orders/[id]/page.tsx", "src/app/admin/cases/[id]/page.tsx"]) {
+    const show = (packages, access = true, extra = {}) => staffPaymentView({ path, access,
+      order: { ...order, buyerId: "buyer", sellerUserId: "maker", trackingNumber: "OLDTRACK", packages, ...extra },
+      caseRecord: { id: "case", orderId: order.id, status: "OPEN", createdAt: now,
+        reason: "DAMAGED", buyerId: "buyer", sellerId: "maker" },
+    });
+    const first = { itemId: "line", unit: 1, carrier: "UPS", tracking: "TRACK1" };
+    const pending = { itemId: "line", unit: 2, carrier: null, tracking: null };
+    assert.equal(await show([first, pending], false), "PIN required");
+    const partial = await show([first, pending]);
+    assert.match(partial, /Package 1 · Piece UPS · TRACK1 Package 2 · Piece Awaiting shipment/);
+    assert.doesNotMatch(partial, /OLDTRACK/);
+    const complete = await show([first, { ...pending, carrier: "USPS", tracking: "TRACK2" }]);
+    assert.match(complete, /UPS · TRACK1.*USPS · TRACK2/);
+    assert.doesNotMatch(complete, /OLDTRACK|Awaiting shipment/);
+    assert.doesNotMatch(await show([], true, { buyerDataPurgedAt: now }), /OLDTRACK/);
+    if (path.includes("orders")) assert.match(await show([]), /OLDTRACK/);
+  }
+});

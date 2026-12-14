@@ -195,6 +195,7 @@ try {
   await owner.query(readFileSync("docs/rls-drafts/order-unit-packages.sql", "utf8"));
   await checkPrice(b, "legacy-after-packages");
   await packages(a, b);
+  await mixedPackages(a, b);
   await interruptPackages(a, b);
   console.log("PG17 label claims passed with both lock orders and separate runtime sessions");
 } finally {
@@ -206,6 +207,29 @@ async function packages(a, b) {
   await assert.rejects(a.db.query("SELECT public.grainline_next_package('x')"), { code: "42501" });
   const orderId = await paidPackageOrder(a);
   const read = (actor = "maker", order = orderId) => labels.orderPackages(actor, order, b);
+  const staffUrl = new URL(target);
+  staffUrl.username = "grainline_staff_read_runtime";
+  staffUrl.password = randomUUID();
+  await owner.query(`ALTER ROLE grainline_staff_read_runtime LOGIN PASSWORD '${staffUrl.password}';
+    INSERT INTO public."User" (id,"clerkId",email,name,role,banned,"createdAt","updatedAt")
+      VALUES ('agent','agent','agent@example.test','Fixture','EMPLOYEE',false,now(),now())`);
+  const staffDb = new pg.Client({ connectionString: staffUrl.href });
+  await staffDb.connect();
+  connections.push(staffDb);
+  const query = "SELECT public.grainline_order_staff_packages($1,$2) AS packages";
+  await assert.rejects(a.db.query(query, ["agent",orderId]), { code: "42501" });
+  await assert.rejects(staffDb.query('SELECT * FROM public."OrderPackage"'), { code: "42501" });
+  const tracking = async actor => (await staffDb.query(query, [actor, orderId])).rows[0].packages;
+  assert.equal(await tracking("buyer"), null);
+  assert.equal(await tracking("maker"), null);
+  const staff = loadWithStubs("src/lib/orderStaffReadAuthority.ts", {
+    ...imports, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: true },
+    "@/lib/orderStaffReadState": await import("../../src/lib/orderStaffReadState.ts"),
+    "@/lib/prismaRawSqlError": await import("../../src/lib/prismaRawSqlError.ts"),
+  });
+  const staffClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: staffUrl.href }) });
+  connections.push({ end: () => staffClient.$disconnect() });
+  const staffRead = () => staff.readStaffOrderDetail("agent", orderId, staffClient);
   const planned = await read();
   assert.deepEqual(planned.map(p => p.unit), [1,2]);
   assert.deepEqual(await read("unknown"), []);
@@ -293,6 +317,13 @@ async function packages(a, b) {
       const purchaseView = await details.readBuyerOrderDetail("buyer", orderId);
       assert.equal(purchaseView.fulfillmentStatus, index ? "SHIPPED" : "PENDING");
       assert.equal(purchaseView.caseOpenLabelBlocked, false);
+      const staffView = await staffRead();
+      assert.deepEqual(staffView.packages, await tracking("agent"));
+      assert.deepEqual(staffView.packages.map(p => p.tracking), ["TRACK1",index ? "TRACK2" : null]);
+      assert.deepEqual(Object.keys(staffView.packages[0]).sort(), ["carrier","itemId","tracking","unit"]);
+      await owner.query(`UPDATE public."User" SET banned=true WHERE id='agent'`);
+      assert.equal(await staffRead(), null);
+      await owner.query(`UPDATE public."User" SET banned=false WHERE id='agent'`);
       if (index === 0) {
         await owner.query(`UPDATE public."Order" SET "estimatedDeliveryDate"=now()-interval '1 day' WHERE id=$1`, [orderId]);
         await b.db.query("BEGIN");
@@ -345,6 +376,8 @@ async function packages(a, b) {
     assert.equal((await send(two.id,"EXTERNAL2")).newStatus, "SHIPPED");
     await owner.query(`UPDATE public."Order" SET "shippoRateObjectId"=NULL WHERE id=$1`, [orderId]);
     assert.deepEqual(await read(), []);
+    assert.equal(await tracking("agent"), null);
+    console.log("PG17 staff-only tracking, partial and complete packages, ban and retention passed");
     console.log("Two separate purchases, payout deductions, downloads, tracking, replay, manual and cleanup passed");
   } finally {
     await prisma.$disconnect();
@@ -450,4 +483,70 @@ async function interruptPackages(a,b) {
       [orderId])).rows[0].count, "0");
   }
   console.log("PG17 rejection, ambiguous provider, refund and deduction retry boundaries passed");
+}
+
+async function mixedPackages(a, b) {
+  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: app.href }) });
+  connections.push({ end: () => client.$disconnect() });
+  const deps = {
+    "node:crypto": { randomUUID }, "@/lib/db": { prisma: client },
+    "@/lib/notificationPayload": await import("../../src/lib/notificationPayload.ts"),
+    "@/lib/notificationSources": await import("../../src/lib/notificationSources.ts"),
+  };
+  const notifications = loadWithStubs("src/lib/notifications.ts", {
+    ...deps, "@/lib/notificationServiceAccess": loadWithStubs("src/lib/notificationServiceAccess.ts", deps),
+  });
+  const emails = [];
+  const finalizer = loadWithStubs("src/lib/orderFulfillmentFinalization.ts", {
+    ...deps, "@/lib/notifications": notifications, "@/lib/orderFulfillmentAuthority": manual,
+    "@/lib/email": { renderOrderShippedEmail: options => {
+      assert.equal(options.multiplePackages, true);
+      assert.equal(options.trackingNumber, null);
+      return {};
+    } },
+    "@/lib/emailOutbox": { enqueueEmailOutboxOnce: job => { emails.push(job); return {}; } },
+  });
+  for (const paidIndex of [0, 1]) {
+    const orderId = "mixed-" + paidIndex;
+    const input = { orderId, actorUserId: "maker" };
+    await seedOrder(orderId, true);
+    const read = () => labels.orderPackages("maker", orderId, b);
+    const boxes = await read();
+    for (const [i, box] of boxes.entries()) {
+      const packageId = box.id;
+      if (i === paidIndex) {
+        const rate = { packageId, objectId: "rate-" + orderId, amountCents: 725, currency: "usd", label: "UPS Ground" };
+        assert.equal((await labels.replaceSellerLabelQuote({
+          ...input, shipmentId: "quote-" + orderId, rates: [rate],
+        }, b)).outcome, "changed");
+        const claim = await labels.claimSellerLabelPurchase({ ...input, rateObjectId: rate.objectId }, a);
+        assert.equal(claim.outcome, "claimed");
+        const key = { ...input, claimId: claim.claimId, claimGeneration: claim.claimGeneration };
+        const result = await labels.recordSellerLabelProviderResult({
+          ...key, outcome: "SUCCESS", transactionId: "tx-" + orderId, labelUrl: "https://example.test/label",
+          rateObjectId: rate.objectId, amountCents: 725, currency: "usd", carrier:"UPS", trackingNumber:"PAID1",
+        }, a);
+        assert.equal(result.outcome, "recorded");
+        assert.equal(result.fulfillmentStatus, i ? "SHIPPED" : "PENDING");
+        await labels.finalizeLabelClawback({
+          ...key, clawbackGeneration: result.clawbackGeneration, outcome: "SUCCESS", reversalId: "trr_" + orderId,
+        }, b);
+      } else {
+        const result = await finalizer.finalizeSellerOrderFulfillment({
+          ...input, packageId, action:"shipped", trackingNumber:"OUTSIDE1", trackingCarrier:"USPS",
+        });
+        assert.equal(i ? result.newStatus : result.outcome, i ? "SHIPPED" : "package_recorded");
+      }
+      const current = await read();
+      assert.equal(current[i].tracking, i === paidIndex ? "PAID1" : "OUTSIDE1");
+      assert.equal(current[i].cents, i === paidIndex ? 725 : null);
+      assert.equal((await owner.query(`SELECT count(*)::int AS n FROM public."Notification"
+        WHERE link='/dashboard/orders/'||$1`, [orderId])).rows[0].n, i);
+    }
+    const message = (await owner.query(`SELECT body FROM public."Notification" WHERE link='/dashboard/orders/'||$1`, [orderId])).rows[0];
+    assert.doesNotMatch(message.body, /UPS|USPS/);
+    assert.equal(emails.length, 1);
+    assert.equal((await labels.sellerLabelDownload({ ...input, packageId: boxes[paidIndex].id }, b)).outcome, "ready");
+  }
+  console.log("PG17 mixed purchased and outside labels passed in both orders");
 }

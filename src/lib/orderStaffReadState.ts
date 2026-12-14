@@ -240,7 +240,28 @@ function detailItems(value: unknown): StaffOrderDetailItem[] {
   });
 }
 
+function staffPackages(value: unknown, items: StaffOrderDetailItem[]) {
+  if (value == null) return [];
+  const quantities = new Map(items.map(item => [item.id, item.quantity]));
+  const seen = new Set<string>();
+  if (!Array.isArray(value) || value.length > 4950 ||
+      value.length !== items.reduce((n, item) => n + item.quantity, 0)) {
+    throw new TypeError("Incomplete staff package list");
+  }
+  return value.map(parcel => {
+    if (!isRecord(parcel)) throw new TypeError("Invalid staff package");
+    const itemId = id(parcel.itemId, "package item");
+    const unit = integer(parcel.unit, "package unit", 1, quantities.get(itemId) ?? 0);
+    const key = `${itemId}/${unit}`;
+    if (seen.has(key)) throw new TypeError("Duplicate staff package");
+    seen.add(key);
+    return { itemId, unit, carrier: optionalText(parcel.carrier, "package carrier", 100),
+      tracking: optionalText(parcel.tracking, "package tracking", 100) };
+  });
+}
+
 export type StaffOrderDetail = Readonly<{
+  packages: ReturnType<typeof staffPackages>;
   id: string;
   createdAt: Date;
   paidAt: Date | null;
@@ -329,7 +350,9 @@ export function staffOrderDetailFromRows(rows: Array<Record<string, unknown>>): 
     throw new TypeError("Staff Order refund identity is inconsistent");
   }
   const reason = row.review_reason;
+  const items = detailItems(row.items);
   const result: StaffOrderDetail = {
+    packages: staffPackages(row.packages, items),
     id: id(row.order_id, "detail order id"),
     createdAt: date(row.created_at_epoch_millis, "detail created time"),
     paidAt: optionalDate(row.paid_at_epoch_millis, "detail paid time"),
@@ -389,7 +412,7 @@ export function staffOrderDetailFromRows(rows: Array<Record<string, unknown>>): 
     refundClaimState: claimState as StaffOrderDetail["refundClaimState"],
     labelStatus: labelStatus as StaffOrderDetail["labelStatus"],
     labelClawbackStatus: optionalText(row.label_clawback_status, "label clawback status", 50),
-    items: detailItems(row.items),
+    items,
   };
   if (
     result.buyerDataPurgedAt !== null

@@ -1,3 +1,4 @@
+import StaffPackageTracking from "@/components/StaffPackageTracking";
 // src/app/admin/cases/[id]/page.tsx
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -217,6 +218,9 @@ export default async function AdminCaseDetailPage({
               label="Shipping"
               value={fmtMoney(caseRecord.order.shippingAmountCents, currency)}
             />
+            {order.packages?.length ? (
+              <Field label="Package tracking" value={<StaffPackageTracking order={order} />} />
+            ) : null}
             {caseRecord.order.giftWrappingPriceCents ? (
               <Field
                 label="Gift wrapping"

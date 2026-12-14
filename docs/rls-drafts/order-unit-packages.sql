@@ -100,6 +100,20 @@ REVOKE ALL ON FUNCTION public.grainline_order_packages(text,text),
 GRANT EXECUTE ON FUNCTION public.grainline_order_packages(text,text),
   public.grainline_order_package_download(text,text,uuid) TO grainline_app_runtime;
 
+-- Reuse the staff detail authorization including the real session login.
+-- No postage, purchase credentials or printable label identifiers.
+CREATE FUNCTION public.grainline_order_staff_packages(actor text, target text) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT jsonb_agg(jsonb_build_object('itemId',p."itemId",'unit',p.unit,
+      'carrier',p.carrier,'tracking',p.tracking) ORDER BY p."itemId",p.unit)
+    FROM public.grainline_order_staff_detail_v2(actor,target) d
+    JOIN public."OrderPackage" p ON p."orderId"=d.order_id
+    WHERE SESSION_USER='grainline_staff_read_runtime'
+      AND d.buyer_data_purged_at_epoch_millis IS NULL;
+$$;
+REVOKE ALL ON FUNCTION public.grainline_order_staff_packages(text,text) FROM PUBLIC, grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_order_staff_packages(text,text) TO grainline_staff_read_runtime;
+
 -- Owner-only lookup. Every writer already serializes on Order FOR UPDATE.
 CREATE FUNCTION public.grainline_next_package(target text) RETURNS uuid
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
@@ -227,6 +241,8 @@ BEGIN
     END IF;
     next_status := 'SHIPPED';$src$);
       updated := replace(updated, 'OR p_action IS NULL', 'OR p_action IS DISTINCT FROM ''shipped''');
+      -- Keep the last carrier in the audit without attributing every package to it.
+      updated := replace(updated, '''trackingCarrier'', CASE WHEN p_action', '''lastPackageCarrier'', CASE WHEN p_action');
       EXECUTE updated;
       REVOKE ALL ON FUNCTION public.grainline_order_package_ship(uuid,text,text,text,text,text) FROM PUBLIC;
       GRANT EXECUTE ON FUNCTION public.grainline_order_package_ship(uuid,text,text,text,text,text) TO grainline_app_runtime;

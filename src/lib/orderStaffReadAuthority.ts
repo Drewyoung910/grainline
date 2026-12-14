@@ -1,3 +1,4 @@
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { Prisma } from "@prisma/client";
 import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
@@ -55,6 +56,9 @@ export async function readStaffOrderDetail(
   const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
   const normalizedOrderId = orderId(orderIdInput);
   const detail = Prisma.sql`public.grainline_order_staff_detail_v2(${actorUserId}, ${normalizedOrderId})`;
+  const tracking = PACKAGE_FULFILLMENT === true
+    ? Prisma.sql`, public.grainline_order_staff_packages(${actorUserId}, d.order_id) AS packages`
+    : Prisma.empty;
   let rows: Array<Record<string, unknown>>;
   try {
     // Never fetch the version later than the note it is intended to protect.
@@ -64,14 +68,17 @@ export async function readStaffOrderDetail(
       END AS review_version,
       CASE WHEN d.review_needed
         THEN public.grainline_order_staff_review_reason(${actorUserId}, d.order_id)
-      END AS review_reason
+      END AS review_reason${tracking}
       FROM ${detail} AS d
     `);
   } catch (error) {
     // A predecessor database can still serve Order and Case details. No
     // version means no dismissal. Never retry a denied or failed mutation.
     if (getPrismaRawSqlState(error) !== "42883") throw error;
-    rows = await client.$queryRaw(Prisma.sql`SELECT * FROM ${detail}`);
+    // Missing package support must never silently show just the last label.
+    rows = await client.$queryRaw(PACKAGE_FULFILLMENT === true
+      ? Prisma.sql`SELECT d.*${tracking} FROM ${detail} AS d`
+      : Prisma.sql`SELECT * FROM ${detail}`);
   }
   return staffOrderDetailFromRows(rows);
 }

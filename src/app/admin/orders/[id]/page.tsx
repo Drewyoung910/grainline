@@ -1,3 +1,4 @@
+import StaffPackageTracking from "@/components/StaffPackageTracking";
 import LocalDate from "@/components/LocalDate";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -194,7 +195,9 @@ export default async function AdminOrderDetailPage({
                   : s.displayName} />
               </div>
             ))}
-            {order.trackingCarrier || order.trackingNumber ? (
+            {order.packages?.length ? (
+              <Field label="Package tracking" value={<StaffPackageTracking order={order} />} />
+            ) : !order.buyerDataPurgedAt && (order.trackingCarrier || order.trackingNumber) ? (
               <Field
                 label="Tracking"
                 value={[order.trackingCarrier, order.trackingNumber].filter(Boolean).join(" · ")}

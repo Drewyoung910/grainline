@@ -2,7 +2,7 @@
 
 ## 2026-12-13 — Shipping and fulfillment
 
-- **Open until release.** [One package per physical unit](docs/analytics-review-20261212.md#december-13-per-unit-shipping) is implemented locally behind disabled switches. The existing path combines two 100 lb items into one parcel. The database change is a disposable draft. Staff tracking, upgrade and rollback, payment and carrier integration still need release evidence.
+- **Open until release.** [One package per physical unit](docs/analytics-review-20261212.md#december-13-per-unit-shipping) is implemented locally behind disabled switches. The existing path combines two 100 lb items into one parcel. The database change is a disposable draft. [Staff tracking and mixed labels](docs/analytics-review-20261212.md#staff-tracking-and-mixed-labels) passed locally. Upgrade and rollback, payment and carrier integration still need release evidence.
 - **Local fix pending release.** [Quote recovery](docs/analytics-review-20261212.md#december-13-buyer-quote-recovery) handles stale shipping, cart drift, price changes and device clock skew.
 
 - **Local fix pending release.** [Seller label purchase](docs/analytics-review-20261212.md#december-13-label-price-and-package-review) could accept a replacement price under the same rate ID. The claim now checks the displayed amount before committing. Carrier reuse of an ID at a different price was simulated. The buyer's historical quote change remains unexplained.

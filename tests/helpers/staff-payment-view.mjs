@@ -14,6 +14,7 @@ export async function staffPaymentView({ order, events = [], caseRecord = null, 
     return value;
   };
   const Page = loadWithStubs(path, {
+    "@/components/StaffPackageTracking": loadWithStubs("src/components/StaffPackageTracking.tsx"),
     "next/link": { default: ({ children }) => React.createElement("a", null, children) },
     "@/lib/adminPageAccess": { requireAdminPageAccess: () => access ? { id: "admin", role: "ADMIN" } : null },
     "@/components/AdminPinGate": { default: () => "PIN required" },
