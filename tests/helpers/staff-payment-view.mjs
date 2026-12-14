@@ -8,7 +8,7 @@ import * as cases from "../../src/lib/caseLabels.ts";
 import { loadWithStubs } from "./load-with-stubs.mjs";
 
 export async function staffPaymentView({ order, events = [], caseRecord = null, access = true,
-  path = "src/app/admin/orders/[id]/page.tsx", rows = [order] }) {
+  path = "src/app/admin/orders/[id]/page.tsx", rows = [order], role = "ADMIN", readPostagePanel }) {
   const guard = value => {
     if (!access) throw new Error("Read before PIN");
     return value;
@@ -16,7 +16,9 @@ export async function staffPaymentView({ order, events = [], caseRecord = null, 
   const Page = loadWithStubs(path, {
     "@/components/StaffPackageTracking": loadWithStubs("src/components/StaffPackageTracking.tsx"),
     "next/link": { default: ({ children }) => React.createElement("a", null, children) },
-    "@/lib/adminPageAccess": { requireAdminPageAccess: () => access ? { id: "admin", role: "ADMIN" } : null },
+    "@/lib/adminPageAccess": { requireAdminPageAccess: () => access ? { id: "admin", role } : null },
+    "@/lib/postageStaff": { readPostagePanel },
+    "./PostageReview": { default: () => "Postage panel" },
     "@/components/AdminPinGate": { default: () => "PIN required" },
     "@/lib/orderStaffReadAuthority": {
       readStaffOrderDetail: () => guard(order),

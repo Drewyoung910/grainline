@@ -1,3 +1,5 @@
+import PostageReview from "./PostageReview";
+import { readPostagePanel } from "@/lib/postageStaff";
 import StaffPackageTracking from "@/components/StaffPackageTracking";
 import LocalDate from "@/components/LocalDate";
 import { notFound } from "next/navigation";
@@ -75,6 +77,10 @@ export default async function AdminOrderDetailPage({
   );
 
   if (!order) notFound();
+  const postage = process.env.NODE_ENV === "test" && process.env.POSTAGE_REHEARSAL === "1"
+    && staff.role === "ADMIN" && order.reviewNeeded
+    ? await readPostagePanel(getOrderStaffReadClient(), staff.id, order.id).catch(() => "unavailable" as const)
+    : null;
   const paymentEvents = await staffOrderPaymentTimeline(staff.id, order.id);
   const caseRecord = await getVisibleCaseByOrderId({
     actorUserId: staff.id,
@@ -157,6 +163,10 @@ export default async function AdminOrderDetailPage({
           <p className="mt-1">Read the review notes before fulfillment or a refund. The payment timeline shows historical events.</p>
         </div>
       )}
+
+      {postage === "unavailable"
+        ? <p role="alert">Postage evidence is unavailable. Keep this review open.</p>
+        : postage && <PostageReview orderId={order.id} panel={postage} />}
 
       {/* Buyer + Seller */}
       <div className="grid gap-4 sm:grid-cols-2">
@@ -528,9 +538,10 @@ export default async function AdminOrderDetailPage({
           key={order.id}
           orderId={order.id}
           reviewNeeded={order.reviewNeeded}
-          reviewVersion={order.reviewVersion}
+          reviewVersion={postage ? null : order.reviewVersion}
+          postageReady={!!postage && postage !== "unavailable" && !!postage.closeVersion}
           canInspectClosedRefund={
-            process.env.ADMIN_REFUND_COMPARISON === "test" && staff.role === "ADMIN"
+            !postage && process.env.ADMIN_REFUND_COMPARISON === "test" && staff.role === "ADMIN"
             && order.reviewNeeded && !order.reviewVersion && order.refundClaimState === null
           }
           labelStatus={order.labelStatus ?? null}

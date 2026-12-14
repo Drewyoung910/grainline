@@ -1,0 +1,41 @@
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+
+type StaffClient = Pick<Prisma.TransactionClient, "$queryRaw">;
+const version = z.string().regex(/^[0-9a-f]{64}$/);
+const parcel = z.uuid();
+const entry = z.strictObject({
+  parcel, ordinal:z.number().int().positive().nullable(),
+  cents:z.number().int().min(0).max(500000).nullable(), currency:z.literal("usd"),
+  state:z.enum(["pending","matched","acknowledged","challenged"]),
+  version:version.nullable(),
+});
+const panel = z.strictObject({ entries:z.array(entry).min(1).max(100), closeVersion:version.nullable() })
+  .refine(({entries,closeVersion}) =>
+    new Set(entries.map(row => row.parcel)).size === entries.length
+    && entries.every(row => (row.state === "matched") === !!row.version
+      && (row.state === "pending" || !!row.cents)
+      && (!closeVersion || row.state === "acknowledged")));
+export type PostagePanel = z.infer<typeof panel>;
+export const postageDecision = z.discriminatedUnion("action", [
+  z.strictObject({action:z.literal("acknowledge"), parcel, version}),
+  z.strictObject({action:z.literal("close"), version}),
+]);
+
+export async function readPostagePanel(client: StaffClient, actor: string, order: string) {
+  const rows = await client.$queryRaw<{result:unknown}[]>`
+    SELECT public.grainline_postage_panel(${actor},${order}) AS result`;
+  if (rows.length !== 1) throw new Error("Postage review unavailable");
+  return panel.nullable().parse(rows[0].result);
+}
+
+export async function submitPostageDecision(client: StaffClient, actor: string, order: string,
+  decision: z.infer<typeof postageDecision>) {
+  const rows = decision.action === "close"
+    ? await client.$queryRaw<{result:unknown}[]>`
+        SELECT public.grainline_postage_close(${actor},${order},${decision.version}) AS result`
+    : await client.$queryRaw<{result:unknown}[]>`
+        SELECT public.grainline_postage_review(${actor},${order},${decision.parcel}::uuid,${decision.version}) AS result`;
+  const success = decision.action === "close" ? "closed" : "recorded";
+  return rows.length === 1 && z.strictObject({ state:z.literal(success) }).safeParse(rows[0].result).success;
+}

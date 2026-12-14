@@ -85,6 +85,7 @@ export default function AdminOrderActions({
   orderId,
   reviewNeeded,
   reviewVersion,
+  postageReady,
   labelStatus,
   packageLabels,
   labelClawbackStatus,
@@ -95,6 +96,7 @@ export default function AdminOrderActions({
   orderId: string;
   reviewNeeded: boolean;
   reviewVersion: string | null;
+  postageReady?: boolean;
   labelStatus: string | null;
   packageLabels: { id: string; description: string }[] | null;
   labelClawbackStatus: string | null;
@@ -166,7 +168,7 @@ export default function AdminOrderActions({
 
       {!refundPending && !refundState.proposal && <ActionMessage state={refundState} />}
 
-      {reviewNeeded && !reviewVersion && (
+      {reviewNeeded && !reviewVersion && !postageReady && (
         <p className="text-sm text-amber-900">
           This review stays open. Check the refund history, open claims, disputes and label costs.
           If the records disagree, do not issue another refund. Verify the payment in Stripe.

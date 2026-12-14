@@ -1,0 +1,106 @@
+import { staffPaymentView } from "./helpers/staff-payment-view.mjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as authority from "../src/lib/postageStaff.ts";
+import * as money from "../src/lib/money.ts";
+
+const dir = "src/app/admin/orders/[id]/";
+const parcel = "12345678-aaaa-4bbb-8ccc-123456789012";
+const version = "a".repeat(64);
+const item = { parcel, ordinal:2, cents:725, currency:"usd", state:"matched", version };
+const panel = { entries:[item], closeVersion:null };
+
+test("reject inconsistent panel responses and provider data before rendering", async () => {
+  const read = result => authority.readPostagePanel({$queryRaw:async()=>[{result}]},"checker","order");
+  assert.deepEqual(await read(panel),panel);
+  assert.equal(await read(null),null);
+  for (const data of [{...panel, closeVersion:version},{entries:[item,item],closeVersion:null},
+    ...[{transactionId:"private"},{cents:-1},{currency:"eur"},{version:null},{state:"pending"}]
+      .map(patch=>({...panel,entries:[{...item,...patch}]}))]) {
+    await assert.rejects(read(data));
+  }
+});
+
+test("render the next permitted action only, with no payment references", () => {
+  const View = loadWithStubs(dir+"PostageReview.tsx",{"@/lib/money":money,
+    "./postageActions":{confirmPostage:async()=>""}}).default;
+  function render(state,closeVersion=null) {
+    const row = {...item,state,version:state==="matched"?version:null};
+    return renderToStaticMarkup(React.createElement(View,{orderId:"order",panel:{entries:[row],closeVersion}}));
+  }
+  const html = render("matched");
+  assert.match(html,/Package 2/);
+  assert.match(html,/\$7\.25/);
+  assert.match(html,/Acknowledge receipt/);
+  assert.doesNotMatch(html,/Close postage review/);
+  assert.ok(!html.includes(parcel) && !html.includes(version));
+  for (const state of ["pending","acknowledged","challenged"]) assert.doesNotMatch(render(state),/<form/);
+  assert.match(render("acknowledged",version),/Close postage review/);
+});
+
+test("direct action rechecks test boundary, admin PIN gate, confirmation and rate limit", async t => {
+  const env = {...process.env};
+  t.after(()=>{ for (const key of ["NODE_ENV","POSTAGE_REHEARSAL"]) {
+    if (env[key]===undefined) delete process.env[key]; else process.env[key]=env[key];
+  }});
+  let admin=null, allowed=false, calls=0, saved=true;
+  const decision={action:"acknowledge",parcel,version};
+  const {confirmPostage} = loadWithStubs(dir+"postageActions.ts",{
+    "@/lib/adminPageAccess":{requireAdminPageAccess:async role=>{assert.equal(role,"ADMIN");return admin;}},
+    "@/lib/orderStaffReadDb":{getOrderStaffReadClient:()=>{calls++;return "staff";}},
+    "@/lib/ratelimit":{safeRateLimit:async()=>({success:allowed})},
+    "@/lib/postageStaff":{...authority,submitPostageDecision:async(...args)=>{
+      assert.deepEqual(args,["staff","checker","order",decision]);return saved;
+    }},
+    "next/cache":{revalidatePath:()=>{}},
+  });
+  const form=new FormData();
+  const send=(input=decision)=>confirmPostage("order",input,"",form);
+  process.env.NODE_ENV="production";
+  process.env.POSTAGE_REHEARSAL="1";
+  assert.match(await send(),/disabled/);
+  process.env.NODE_ENV="test";
+  assert.match(await send(),/PIN/);
+  admin={id:"checker",role:"EMPLOYEE"};
+  assert.match(await send(),/PIN/);
+  admin.role="ADMIN";
+  assert.match(await send(),/confirmation/);
+  form.set("confirmed","yes");
+  assert.match(await send({...decision,actor:"other"}),/Invalid review/);
+  assert.match(await send(),/Too many/);
+  assert.equal(calls,0);
+  allowed=true;
+  assert.match(await send(),/acknowledged/);
+  saved=false;
+  assert.match(await send(),/changed/);
+  assert.equal(calls,2);
+});
+
+test("order page skips the draft read outside the pinned admin rehearsal and handles failures", async t => {
+  const env = {...process.env};
+  t.after(()=>{ for (const key of ["NODE_ENV","POSTAGE_REHEARSAL"]) {
+    if (env[key]===undefined) delete process.env[key]; else process.env[key]=env[key];
+  }});
+  const order = { id:"order", reviewNeeded:true, currency:"usd", createdAt:new Date(), paidAt:new Date(),
+    processingDeadline:null, pickupReadyAt:null, pickedUpAt:null, shippedAt:null, estimatedDeliveryDate:null, deliveredAt:null,
+    items:[], itemsSubtotalCents:100, shippingAmountCents:0, taxAmountCents:0, chargedTotalCents:100,
+    sellerRefundState:"NONE", fulfillmentStatus:"PENDING", refundClaimState:null };
+  let reads=0;
+  const render = options => staffPaymentView({order,events:[],readPostagePanel:async()=>{reads++;return panel;},...options});
+  process.env.POSTAGE_REHEARSAL="1";
+  process.env.NODE_ENV="production";
+  assert.doesNotMatch(await render(),/Postage panel/);
+  process.env.NODE_ENV="test";
+  assert.match(await render({access:false}),/PIN required/);
+  assert.doesNotMatch(await render({role:"EMPLOYEE"}),/Postage panel/);
+  assert.doesNotMatch(await render({order:{...order,reviewNeeded:false}}),/Postage panel/);
+  assert.equal(reads,0);
+  assert.match(await render(),/Postage panel/);
+  assert.equal(reads,1);
+  const failed=await render({readPostagePanel:async()=>{throw new Error("private details");}});
+  assert.match(failed,/Postage evidence is unavailable/);
+  assert.doesNotMatch(failed,/private details/);
+});

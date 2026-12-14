@@ -238,7 +238,7 @@ function deletionService(prisma, effects, failures) {
   return load("@/lib/accountDeletion");
 }
 
-async function provePackageDeletion(prisma, staff, appDb) {
+async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   const url = new URL(target);
   url.username = "grainline_account_deletion_runtime";
   url.password = randomUUID();
@@ -292,14 +292,23 @@ async function provePackageDeletion(prisma, staff, appDb) {
   await assert.rejects(close(null,"agent"),{code:"42501"});
   assert.deepEqual(await close(),{state:"held"});
   const parcel = before[0].packageId;
-  const review = async seen => (await staff.query(
-    "SELECT public.grainline_postage_review('checker','retiredparcel',$1,$2) AS result",[parcel,seen])).rows[0].result;
+  const { readPostagePanel, submitPostageDecision } = await import("../../src/lib/postageStaff.ts");
+  const panel = () => readPostagePanel(staffClient, "checker", "retiredparcel");
+  for (const [client, actor] of [[appDb,"checker"],[staff,"agent"]]) {
+    await assert.rejects(client.query("SELECT public.grainline_postage_panel($1,'retiredparcel')",[actor]),{code:"42501"});
+  }
+  assert.deepEqual(await panel(), { entries:[{parcel, ordinal:1, cents:725, currency:"usd",
+    state:"pending", version:null}], closeVersion:null });
   const record = await owner.query(`SELECT public.grainline_postage_record_pair(
     'retiredparcel',$1,repeat('c',31)||'1','trr_past1','tr_retiredparcel',725,'usd',
     'billPast','tr_repaidPast','pastRefund') AS result`,[parcel]);
   assert.equal(record.rows[0].result,"recorded");
   assert.deepEqual(await close(),{state:"held"});
-  assert.equal((await review((await review(null)).version)).state,"recorded");
+  const matched = await panel();
+  assert.equal(matched.entries[0].state,"matched");
+  assert.equal(matched.closeVersion,null);
+  assert.equal(await submitPostageDecision(staffClient,"checker","retiredparcel",
+    {action:"acknowledge",parcel,version:matched.entries[0].version}),true);
   const ready = await close();
   assert.equal(ready.state,"ready");
   assert.equal(ready.boxes,1);
@@ -332,7 +341,12 @@ async function provePackageDeletion(prisma, staff, appDb) {
   } finally {
     await staff.query("ROLLBACK");
   }
-  assert.deepEqual(await close(ready.version),{state:"closed"});
+  const acknowledged = await panel();
+  assert.equal(acknowledged.entries[0].state,"acknowledged");
+  assert.equal(acknowledged.closeVersion,ready.version);
+  assert.equal(await submitPostageDecision(staffClient,"checker","retiredparcel",
+    {action:"close",version:acknowledged.closeVersion}),true);
+  assert.equal(await panel(),null);
   assert.deepEqual(await close(ready.version),{state:"unchanged"});
   assert.equal((await owner.query(`SELECT FROM public."AdminAuditLog"
     WHERE "targetId"='retiredparcel' AND action='CLOSE_POSTAGE_REVIEW'`)).rowCount,1);
@@ -1201,7 +1215,7 @@ async function packages(a, b, afterPause, installRefunds) {
       assert.equal(comparePostageEvidence(snapshot).state, "matched");
       assert.deepEqual(await postageReview(), { reason: "postage", dismissible: false });
       await provePostageRecords(a.db, staffDb, staffUrl, orderId, snapshot);
-      await provePackageDeletion(prisma, staffDb, a.db);
+      await provePackageDeletion(prisma, staffDb, a.db, staffClient);
       const staffOrder = await staffRead();
       assert.equal(staffOrder.reviewVersion, null);
       assert.match(staffOrder.reviewReason, /carrier credit/);

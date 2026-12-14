@@ -279,4 +279,39 @@ END
 $close$;
 REVOKE ALL ON FUNCTION public.grainline_postage_close(text,text,text) FROM PUBLIC,grainline_app_runtime;
 GRANT EXECUTE ON FUNCTION public.grainline_postage_close(text,text,text) TO grainline_staff_read_runtime;
+-- Bounded preview for the isolated staff UI. Package ordinals match the
+-- staff order page. Never renumber a missing package after tracking cleanup.
+CREATE FUNCTION public.grainline_postage_panel(actor text,target text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $panel$
+DECLARE
+  item record;
+  preview jsonb;
+  entries jsonb := '[]'::jsonb;
+  closing jsonb;
+BEGIN
+  IF session_user<>'grainline_staff_read_runtime' THEN RAISE insufficient_privilege; END IF;
+  PERFORM FROM public."User" WHERE id=actor AND role='ADMIN' AND NOT banned AND "deletedAt" IS NULL FOR SHARE;
+  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+  PERFORM FROM public."Order" WHERE id=target AND "reviewNeeded" FOR UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  FOR item IN
+    SELECT e.parcel,p.ordinal,e.cents,e.currency
+      FROM public."PostageEvidence" e LEFT JOIN (
+        SELECT id,row_number() OVER (ORDER BY "itemId",unit) AS ordinal
+          FROM public."OrderPackage" WHERE "orderId"=target
+      ) p ON p.id=e.parcel
+      WHERE e."orderId"=target ORDER BY p.ordinal,e.parcel LIMIT 101
+  LOOP
+    IF jsonb_array_length(entries)>=100 THEN RETURN '{"state":"overflow"}'; END IF;
+    preview := public.grainline_postage_review(actor,target,item.parcel);
+    entries := entries || jsonb_build_object('parcel',item.parcel,'ordinal',item.ordinal,
+      'cents',item.cents,'currency',item.currency,'state',preview->>'state','version',preview->>'version');
+  END LOOP;
+  IF entries='[]'::jsonb THEN RETURN NULL; END IF;
+  closing := public.grainline_postage_close(actor,target);
+  RETURN jsonb_build_object('entries',entries,'closeVersion',closing->>'version');
+END
+$panel$;
+REVOKE ALL ON FUNCTION public.grainline_postage_panel(text,text) FROM PUBLIC,grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_postage_panel(text,text) TO grainline_staff_read_runtime;
 COMMIT;
