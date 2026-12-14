@@ -1,4 +1,4 @@
-import { readPostagePair, reconcilePostagePair } from "../src/lib/postageProvider.ts";
+import { readPostagePair, reconcilePostagePair, recheckPostageRepayment } from "../src/lib/postageProvider.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkPostageTransfers as check } from "../src/lib/postageTransfers.ts";
@@ -204,4 +204,40 @@ test("missing or contradictory evidence never reaches the receipt writer", async
     assert.equal(await reconcilePostagePair(box,billing,source,async()=>{writes++;}),state);
   }
   assert.equal(writes,0);
+});
+
+test("only a fully identified partial or full repayment reversal can challenge a receipt", async () => {
+  const calls = [];
+  const challenge = async (...args) => { calls.push(args); return "challenged"; };
+  const checkRepayment = patch => recheckPostageRepayment(box,{
+    ...readers().transfers,
+    retrieve:async id => id === transferId ? original : {...payments[0],...patch},
+  },challenge);
+  assert.equal(await checkRepayment({}),"unchanged");
+  for (const patch of [{amount_reversed:-1},{amount_reversed:0.1},{amount_reversed:6101},
+    {amount_reversed:6100},{reversed:true},{id:"tr_other"},{amount:6099},{destination:"acct_other"},
+    {metadata:{...payments[0].metadata,orderId:"other"}},{balance_transaction:"txn_cost0"},{livemode:true}]) {
+    assert.equal(await checkRepayment({amount_reversed:1,...patch}),"conflict");
+  }
+  assert.deepEqual(calls,[]);
+  assert.equal(await checkRepayment({amount_reversed:1}),"challenged");
+  assert.equal(await checkRepayment({amount_reversed:6100,reversed:true}),"challenged");
+  const args = [orderId,box.label.packageId,"repayment_changed",box.label.repaymentId];
+  assert.deepEqual(calls,[args,args]);
+});
+
+test("late checks fail closed on missing records, unknown writes and lost responses", async () => {
+  const source = readers();
+  let writes = 0;
+  const fail = async () => { writes++; throw new Error("private"); };
+  assert.equal(await recheckPostageRepayment({...box,transferId:""},source.transfers,fail),"conflict");
+  assert.equal(source.calls.length,0);
+  source.transfers.retrieve = async () => { throw new Error("private"); };
+  assert.equal(await recheckPostageRepayment(box,source.transfers,fail),"unavailable");
+  assert.equal(writes,0);
+  source.transfers.retrieve = async id => id === transferId ? original : {...payments[0],amount_reversed:2};
+  assert.equal(await recheckPostageRepayment(box,source.transfers,fail),"unavailable");
+  assert.equal(writes,1);
+  assert.equal(await recheckPostageRepayment(box,source.transfers,async()=>"recorded"),"unavailable");
+  assert.equal(await recheckPostageRepayment(box,source.transfers,async()=>"conflict"),"conflict");
 });

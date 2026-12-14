@@ -460,6 +460,42 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
     FROM public."Order" o JOIN public."User" u ON o."buyerId"=u.id WHERE o.id='retiredparcel'`);
   assert.deepEqual(result.rows,[{deleted:true,purged:true,remaining:0,boxes:0,status:"DONE"}]);
   assert.deepEqual(await lookup(),before);
+  // A verified repayment reversal can arrive after closure and anonymization.
+  const { recheckPostageRepayment } = await import("../../src/lib/postageProvider.ts");
+  const box = { ...before[0], live:false, destination:"acct_past", label:{
+    packageId:parcel, cents:725, currency:"usd",
+    reversalId:"trr_past1", repaymentId:"tr_repaidPast",
+  }};
+  const { orderId, transferId, chargeId, destination } = box;
+  const original = { id:transferId, object:"transfer", amount:10000, amount_reversed:1450,
+    reversed:false, balance_transaction:"txn_original", created:1, currency:"usd", livemode:false,
+    destination, source_transaction:chargeId };
+  const transfers = {
+    retrieve:async id => id === transferId ? original : { ...original, id:"tr_repaidPast", amount:725,
+      amount_reversed:1, source_transaction:null, created:3, balance_transaction:"txn_repaidPast",
+      metadata:{orderId,transferId,reversalId:"trr_past1",reason:"postage_reimbursement"} },
+    retrieveReversal:async () => ({ id:"trr_past1", object:"transfer_reversal", transfer:transferId,
+      amount:725, currency:"usd", created:2, balance_transaction:"txn_past", source_refund:null,
+      metadata:{orderId,reason:"label_cost_deduction"} }),
+  };
+  const challenge = async (...params) => (await owner.query(
+    "SELECT public.grainline_postage_challenge($1,$2,$3,$4) AS result",params)).rows[0].result;
+  assert.equal(await recheckPostageRepayment({...box,label:{...box.label,packageId:randomUUID()}},
+    transfers,challenge),"conflict");
+  assert.equal(await panel(),null);
+  assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
+  const reopened = await panel();
+  assert.deepEqual(reopened,{entries:[{parcel,ordinal:null,cents:725,currency:"usd",state:"challenged",version:null}],
+    closeVersion:null});
+  assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
+  assert.deepEqual(await close(ready.version),{state:"held"});
+  assert.deepEqual(await panel(),reopened);
+  assert.deepEqual(await lookup(),[]);
+  assert.deepEqual((await owner.query(`SELECT o."reviewNeeded",o."buyerDataPurgedAt" IS NOT NULL AS purged,
+    (SELECT count(*)::int FROM public."OrderPackage" WHERE "orderId"=o.id) AS boxes,
+    (SELECT count(*)::int FROM public."AdminAuditLog" WHERE "targetId"=o.id AND action='CLOSE_POSTAGE_REVIEW') AS closures
+    FROM public."Order" o WHERE id='retiredparcel'`)).rows,[{reviewNeeded:true,purged:true,boxes:0,closures:1}]);
+  assert.equal((await owner.query(`SELECT "reviewNeeded" FROM public."Order" WHERE id='buyeronly'`)).rows[0].reviewNeeded,false);
   console.log("PG17 deletion blocked open review, scrubbed maker and buyer, retried once and retained late evidence");
 }
 

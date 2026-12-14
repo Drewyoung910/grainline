@@ -95,6 +95,12 @@ Closing this review never resets deduction history. The seller refund preflight 
 
 The draft uses one random review ID per order. An update while flagged invalidates it. The package void wrapper can issue a new ID after a second void under the same lock. Individual receipt previews still use xmin for short-lived concurrency checks. Before release, measure trigger overhead, handle historical and mixed holds, verify authenticated provider provenance, validate the staff interface with real sessions and review grants. No protected release files changed.
 
+## Repayment reversals after closure
+
+The isolated recheck takes one package and trusted payment references. It retrieves the original transfer, label deduction and repayment through simulated Stripe readers. It needs no carrier lookup, refund ID, address or tracking row. The ordinary receipt path still requires the independent carrier credit. A partial or full reversal must match the original charge, order, deduction, destination, amount, mode and repayment. Only then does the recheck submit the repayment reference for comparison with the stored receipt digest. Inconsistent evidence or provider failure cannot trigger a challenge. An uncertain write requires a retry with the same references.
+
+The PostgreSQL fixture rechecks a one-cent reversal after closure and both account deletions. A different package ID fails. The matching receipt reopens as challenged and the previous closure cannot be reused. Replay preserves the single closure audit, leaves the other order alone and does not restore tracking or buyer data. No payment is issued. This rehearsal does not establish automatic delivery of changes. Before release verify authenticated payment event delivery, retained reference availability, retries and a staff resolution path for confirmed reversals.
+
 ## Staff interface rehearsal
 
 The order page and submission require both NODE_ENV=test and POSTAGE_REHEARSAL=1. Production mode makes no draft query and rejects direct submissions. The server action checks the administrator role and session PIN again, rate limits the actor, validates the decision and requires confirmation. The isolated staff connection reads a bounded projection of the voids. Missing, malformed or oversized results cannot authorize a change. The 100-receipt limit needs a pagination decision before release. Ordinals match the staff tracking list where packages remain. After cleanup the panel labels archived receipts separately.

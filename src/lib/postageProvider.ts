@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { checkPostageTransfers } from "./postageTransfers.ts";
+import { checkPostageTransfers, inspectSingleRepayment } from "./postageTransfers.ts";
 import { readResponseTextWithTimeout } from "./responseText.ts";
 
 type Expected = Parameters<typeof checkPostageTransfers>[0];
@@ -22,6 +22,54 @@ type Readers = {
 const shippoId = /^[a-f0-9]{32}$/;
 const timeout = 4000;
 
+type RepaymentBox = Omit<Box, "label"> & { label: Omit<Box["label"], "refundId" | "transactionId"> };
+
+function validRepayment({ label, live, transferId, orderId, chargeId, destination }: RepaymentBox) {
+  const { reversalId, repaymentId } = label;
+  if (![reversalId, repaymentId, transferId].every(id => typeof id === "string")
+    || typeof live !== "boolean" || !/^tr_[A-Za-z0-9]{1,252}$/.test(transferId)
+    || !/^trr_[A-Za-z0-9]{1,251}$/.test(reversalId)
+    || !/^tr_[A-Za-z0-9]{1,252}$/.test(repaymentId) || repaymentId === transferId) return false;
+
+  if (label.currency !== "usd" || !Number.isSafeInteger(label.cents) || label.cents <= 0 || label.cents > 500000
+    || ![label.packageId, orderId].every(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,255}$/.test(id))
+    || typeof chargeId !== "string" || !/^ch_[A-Za-z0-9]+$/.test(chargeId)
+    || typeof destination !== "string" || !/^acct_[A-Za-z0-9]+$/.test(destination)) return false;
+
+  return true;
+}
+
+function fetchTransfers(transfers: Readers["transfers"], transfer: string, reversal: string, repayment: string) {
+  const options = { timeout, maxNetworkRetries: 0 };
+  return Promise.all([
+    transfers.retrieve(transfer, options),
+    transfers.retrieveReversal(transfer, reversal, options),
+    transfers.retrieve(repayment, options),
+  ]);
+}
+
+// Recheck a previously matched repayment independently of carrier availability.
+// Only the receipt writer can bind the reference to a previously recorded pair.
+export async function recheckPostageRepayment(
+  box: RepaymentBox, transfers: Readers["transfers"],
+  challenge: (orderId: string, packageId: string, reason: "repayment_changed", reference: string) => Promise<unknown>,
+) {
+  if (!validRepayment(box)) return "conflict";
+  const { live, transferId, orderId, chargeId, destination } = box;
+  const label = { ...box.label };
+  try {
+    const records = await fetchTransfers(transfers, transferId, label.reversalId, label.repaymentId);
+    const state = inspectSingleRepayment({ live, transferId, orderId, chargeId, destination, labels: [label] }, ...records);
+    if (state === "conflict") return "conflict";
+    if (state === "verified") return "unchanged";
+    const outcome = await challenge(orderId, label.packageId, "repayment_changed", label.repaymentId);
+    if (outcome === "challenged" || outcome === "conflict") return outcome;
+  } catch {
+    // An inconclusive read or write must not release a hold.
+  }
+  return "unavailable";
+}
+
 // One box per background check, never during checkout. All IDs must come
 // from trusted records. No discovery by metadata, amount or list position.
 export async function readPostagePair(box: Box, billing: BillingCredit | null, readers: Readers) {
@@ -31,16 +79,8 @@ export async function readPostagePair(box: Box, billing: BillingCredit | null, r
   const label = { ...box.label };
   billing = billing && { ...billing };
   const { transactionId, refundId, reversalId, repaymentId } = label;
-  if (![transactionId, refundId, reversalId, repaymentId, transferId].every(id => typeof id === "string")
-    || typeof live !== "boolean" || !shippoId.test(transactionId) || !shippoId.test(refundId)
-    || transactionId === refundId || !/^tr_[A-Za-z0-9]{1,252}$/.test(transferId)
-    || !/^trr_[A-Za-z0-9]{1,251}$/.test(reversalId)
-    || !/^tr_[A-Za-z0-9]{1,252}$/.test(repaymentId) || repaymentId === transferId) return conflict;
-
-  if (label.currency !== "usd" || !Number.isSafeInteger(label.cents) || label.cents <= 0 || label.cents > 500000
-    || ![label.packageId, orderId].every(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,255}$/.test(id))
-    || typeof chargeId !== "string" || !/^ch_[A-Za-z0-9]+$/.test(chargeId)
-    || typeof destination !== "string" || !/^acct_[A-Za-z0-9]+$/.test(destination)) return conflict;
+  if (!validRepayment(box) || typeof transactionId !== "string" || typeof refundId !== "string"
+    || !shippoId.test(transactionId) || !shippoId.test(refundId) || transactionId === refundId) return conflict;
 
   if (billing && (billing.status !== "posted" || billing.refundId !== refundId || billing.transactionId !== transactionId
     || billing.live !== live || billing.currency !== "usd" || billing.cents !== label.cents
@@ -69,12 +109,7 @@ export async function readPostagePair(box: Box, billing: BillingCredit | null, r
     if (refund.status !== "SUCCESS") return conflict;
     if (!billing) return { state: "needs_billing" } as const;
 
-    const options = { timeout, maxNetworkRetries: 0 };
-    const [original, deduction, repayment] = await Promise.all([
-      readers.transfers.retrieve(transferId, options),
-      readers.transfers.retrieveReversal(transferId, reversalId, options),
-      readers.transfers.retrieve(repaymentId, options),
-    ]);
+    const [original, deduction, repayment] = await fetchTransfers(readers.transfers, transferId, reversalId, repaymentId);
     const result = checkPostageTransfers(
       { live, transferId, orderId, chargeId, destination, labels: [label] }, original, [deduction], [repayment],
     );
