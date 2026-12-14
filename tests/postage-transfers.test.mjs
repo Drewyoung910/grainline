@@ -1,4 +1,4 @@
-import { correctionInventory } from "./helpers/postage-corrections.mjs";
+import { correctionClient, correctionInventory } from "./helpers/postage-corrections.mjs";
 import { recordPostageCorrections, readPostageCorrections, readPostagePair, reconcilePostagePair, recheckPostageRepayment } from "../src/lib/postageProvider.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -306,20 +306,11 @@ test("stale amounts, duplicate balances and reversals of corrections stay unreso
   assert.deepEqual(f.compare(),{state:"conflict"});
 });
 
-test("correction reads use specific transfers once, with no requests for duplicate links", async () => {
+test("correction reads use one order group, with no requests for duplicate links", async () => {
   const {links,changed,reversals,fixes} = correctionFixture();
   const input = {...expected,corrections:links};
-  const calls = [];
-  const transfers = {
-    async retrieve(id,opts) {
-      calls.push([id,opts]);
-      return [original,...changed,...fixes].find(t=>t.id===id);
-    },
-    async retrieveReversal(id,ref,opts) {
-      calls.push([id,ref,opts]);
-      return [...deductions,...reversals].find(t=>t.id===ref && (t.transfer.id??t.transfer)===id);
-    },
-  };
+  const records = {original,deductions,repayments:changed,reversals,fixes};
+  const {source:transfers,requests:calls} = correctionClient(records);
   for (const patch of [{labels:Array(101).fill(labels[0])},{corrections:[links[0],links[0]]},
     {labels:[labels[0],labels[0]]}, ...[{correctionId:payments[1].id},{repaymentReversalId:deductions[0].id},
       {correctionId:"../"},{packageId:"other"},{reversedCents:6101}].map(x=>({corrections:[{...links[0],...x}]}))]) {
@@ -330,33 +321,31 @@ test("correction reads use specific transfers once, with no requests for duplica
   input.corrections = [];
   assert.deepEqual(await pending,{state:"compared",packages:[
     {packageId:"parcel1",correctedCents:250},{packageId:"parcel2",correctedCents:6100}]});
-  assert.equal(calls.length,9);
-  assert.equal(calls.filter(c=>c.length===2 && c[0]===transferId).length,1);
-  for (const call of calls) assert.deepEqual(call.at(-1),{timeout:4000,maxNetworkRetries:0});
-  transfers.retrieveReversal = async()=>{throw new Error("private");};
+  assert.equal(calls.length,3);
+  transfers.listReversals = async()=>{throw new Error("private");};
   assert.deepEqual(await readPostageCorrections({...input,corrections:links},transfers),{state:"unavailable"});
 });
 
-test("a slow transfer read exhausts the shared budget before checking more packages", async t => {
-  const {links} = correctionFixture();
+test("the budget covers every page and the last response", async t => {
+  const {input,records} = correctionInventory(101);
   let now = 0;
   t.mock.method(performance,"now",()=>now);
-  let reads = 0;
-  const transfers = {
-    async retrieve() { reads++; now=10001; return original; },
-    async retrieveReversal() { reads++; return deductions[0]; },
-  };
-  assert.deepEqual(await readPostageCorrections({...expected,corrections:links},transfers),{state:"unavailable"});
-  assert.equal(reads,1);
+  for (const slow of [1,2,5]) {
+    now = 0;
+    const {source,requests} = correctionClient(records,(page,_,i)=>{
+      if(i===slow) now=10001;
+      return page;
+    });
+    assert.deepEqual(await readPostageCorrections(input,source),{state:"unavailable"});
+    assert.equal(requests.length,slow);
+  }
 });
 
 test("a lost correction response retries only on request with the same verified snapshot", async () => {
   const {links,changed,reversals,fixes} = correctionFixture();
   const input = {...expected,corrections:links};
-  const transfers = {
-    retrieve:async id=>[original,...changed,...fixes].find(t=>t.id===id),
-    retrieveReversal:async (_,id)=>[...deductions,...reversals].find(t=>t.id===id),
-  };
+  const records = {original,deductions,repayments:changed,reversals,fixes};
+  const {source:transfers} = correctionClient(records);
   const writes = [];
   const save = async (...args) => {
     writes.push(args);
@@ -376,19 +365,19 @@ test("a lost correction response retries only on request with the same verified 
   assert.deepEqual(writes[0][3].parcel1,{cents:6100,reversedCents:250,repaymentId:"tr_paid1",
     reversalId:"trr_box1",correctionId:"tr_fixed0",repaymentReversalId:"trr_return0"});
   fixes[0].amount++;
-  assert.equal(await recordPostageCorrections(input,transfers,save),"conflict");
+  assert.equal(await recordPostageCorrections(input,correctionClient(records).source,save),"conflict");
   transfers.retrieve = async()=>{throw new Error("private");};
   assert.equal(await recordPostageCorrections(input,transfers,save),"unavailable");
   assert.equal(writes.length,2);
 });
 
-test("complete records support large corrections without multiplying provider requests", async () => {
+test("large corrections write once after reading every provider page", async () => {
   for (const size of [101,200,4950]) {
     const {input,records} = correctionInventory(size, size === 200 ? Array.from({length:size},(_,i)=>i+1) : [1,size]);
     records.deductions.reverse();
     records.fixes.reverse();
-    let writes = 0, reads = 0;
-    const transfers = {retrieve:async()=>{reads++;},retrieveReversal:async()=>{reads++;}};
+    let writes = 0;
+    const {source,requests} = correctionClient(records);
     const save = async (order,transfer,charge,rows) => {
       writes++;
       assert.deepEqual([order,transfer,charge],[input.orderId,input.transferId,input.chargeId]);
@@ -397,11 +386,9 @@ test("complete records support large corrections without multiplying provider re
       assert.equal(Object.values(rows).filter(r=>r.correctionId).length,input.corrections.length);
       return "recorded";
     };
-    assert.equal(await recordPostageCorrections(input,{records},save),"recorded");
+    assert.equal(await recordPostageCorrections(input,source,save),"recorded");
     assert.equal(writes,1);
-    assert.equal(await recordPostageCorrections(input,transfers,save),"unavailable");
-    assert.equal(reads,0);
-    assert.equal(writes,1);
+    assert.equal(requests.length,1+Math.ceil(size/100)+Math.ceil((size+input.corrections.length)/100));
   }
 });
 
@@ -425,37 +412,156 @@ test("late or cross-package mismatches cannot write a partial correction set", a
   ]) {
     const f=correctionInventory(200);
     change(f);
-    assert.equal(await recordPostageCorrections(f.input,{records:f.records},save),"conflict",String(change));
+    assert.equal(await recordPostageCorrections(f.input,correctionClient(f.records).source,save),"conflict",String(change));
   }
   const oversized=correctionInventory(4951);
-  assert.equal(await recordPostageCorrections(oversized.input,{records:oversized.records},save),"conflict");
+  const client = correctionClient(oversized.records);
+  assert.equal(await recordPostageCorrections(oversized.input,client.source,save),"conflict");
+  assert.equal(client.requests.length,0);
   assert.equal(calls,0);
 });
 
 test("balance references must be strings even inside expanded records",async()=>{
   const {input,records}=correctionInventory(2);
   const refs=[records.original,...records.deductions,...records.repayments,...records.reversals,...records.fixes];
-  const transfers={
-    retrieve:async id=>refs.find(t=>t.id===id),
-    retrieveReversal:async (_,id)=>refs.find(t=>t.id===id),
-  };
+  const read = () => readPostageCorrections(input,correctionClient(records).source);
   for (const record of refs) {
     const originalId=record.balance_transaction;
     record.balance_transaction={id:[refs[0].balance_transaction]};
-    for (const source of [transfers,{records}]) {
-      assert.deepEqual(await readPostageCorrections(input,source),{state:"conflict"});
-    }
+    assert.deepEqual(await read(),{state:"conflict"});
     record.balance_transaction={id:originalId};
-    assert.equal((await readPostageCorrections(input,{records})).state,"compared");
+    assert.equal((await read()).state,"compared");
     record.balance_transaction=originalId;
   }
 });
 
 test("an unexpected records property cannot replace an independent provider read",async()=>{
   const {input,records}=correctionInventory(2);
-  const source={records};
-  let reads=0;
-  source.retrieve=async()=>{reads++; throw new Error("unavailable");};
+  const {source,requests}=correctionClient(records,()=>Response.json({error:{message:"private"}},{status:503}));
+  source.records=records;
   assert.deepEqual(await readPostageCorrections(input,source),{state:"unavailable"});
-  assert.equal(reads,1);
+  assert.equal(requests.length,1);
+});
+
+test("payment JSON alone cannot reach the correction recorder", async () => {
+  const {input,records} = correctionInventory(2);
+  let writes = 0;
+  const state = await recordPostageCorrections(input, JSON.parse(JSON.stringify({records})), async () => {
+    writes++;
+    return "recorded";
+  });
+  assert.equal(writes,0);
+  assert.equal(state,"unavailable");
+});
+
+test("one full cart with every repayment reversed uses seven authenticated order reads", async () => {
+  const {input,records} = correctionInventory(200, Array.from({length:200},(_,i)=>i+1));
+  const {source,requests} = correctionClient(records);
+  const result = await readPostageCorrections(input,source);
+  assert.equal(result.state,"compared");
+  assert.equal(result.packages.length,200);
+  assert.equal(requests.length,7);
+  for (const r of requests) {
+    assert.equal(r.method,"GET");
+    assert.equal(r.authenticated,true);
+    assert.equal(r.version,"2025-10-29.clover");
+  }
+  const pages = path => requests.filter(r=>r.path===path).map(r=>r.query);
+  assert.deepEqual(pages("/v1/transfers/tr_inventory"),[{}]);
+  assert.deepEqual(pages("/v1/transfers/tr_inventory/reversals"),[
+    {limit:"100"},{limit:"100",starting_after:"trr_deduct100"},
+  ]);
+  assert.deepEqual(pages("/v1/transfers"),[null,"tr_corrected100","tr_corrected200","tr_repay100"].map(id=>({
+    limit:"100",transfer_group:"grainline_postage_tr_inventory",...(id && {starting_after:id}),
+  })));
+});
+
+
+test("mixed sale reconciles the whole deduction total but records only voided labels", async () => {
+  const {input,records} = correctionInventory(2);
+  records.original.amount += 100;
+  records.original.amount_reversed += 100;
+  const sibling = {...records.deductions[0], id:"trr_stillShipped", balance_transaction:"txn_shipped"};
+  records.deductions.unshift(sibling);
+  const writes = [];
+  const save = async (...args) => { writes.push(args); return "recorded"; };
+  const write = () => recordPostageCorrections(input,correctionClient(records).source,save);
+  assert.equal(await write(),"recorded");
+  assert.deepEqual(Object.keys(writes[0][3]),input.labels.map(label=>label.packageId));
+  sibling.balance_transaction = records.fixes[0].balance_transaction;
+  assert.equal(await write(),"conflict");
+  sibling.balance_transaction = "txn_shipped";
+  sibling.id = records.reversals[0].id;
+  assert.equal(await write(),"conflict");
+  sibling.id = "trr_stillShipped";
+  sibling.transfer = "tr_other";
+  assert.equal(await write(),"conflict");
+  sibling.transfer = input.transferId;
+  sibling.amount--;
+  assert.equal(await write(),"conflict");
+  sibling.amount++;
+  records.deductions.pop();
+  records.original.amount_reversed -= 100;
+  assert.equal(await write(),"conflict");
+  assert.equal(writes.length,1);
+});
+
+test("missing, overlapping and wrong-group pages keep every box under review", async () => {
+  const {input,records} = correctionInventory(101);
+  let writes = 0;
+  const save = async () => { writes++; return "recorded"; };
+  for (const [step,change] of [
+    [2,p=>p.has_more=false],
+    [2,p=>p.data=[]],
+    [2,p=>p.data.at(-1).id="../bad"],
+    [2,p=>p.data.push(p.data[0])],
+    [3,p=>p.data[0].id="trr_deduct1"],
+    [4,p=>p.has_more="true"],
+    [4,p=>p.data[0].transfer_group="another"],
+    [4,p=>p.data[0].reversals.has_more=true],
+    [4,p=>p.data[2].reversals.has_more=true],
+    [4,p=>p.data[2].reversals.data=[]],
+    [4,p=>p.data[3].reversals.data.push(records.reversals[0])],
+    [4,p=>p.data.at(-1).id=["tr_repay98"]],
+    [5,p=>p.data[0].id="tr_repay1"],
+    [5,p=>p.data.pop()],
+    [5,p=>p.has_more=true],
+    [5,p=>p.data.push({...p.data[0],id:"tr_unexpected"})],
+  ]) {
+    const {source,requests} = correctionClient(records,(page,_,i)=>{
+      if (step===i) change(page);
+      return page;
+    });
+    assert.equal(await recordPostageCorrections(input,source,save),"conflict",String(change));
+    assert.ok(requests.length<=5);
+  }
+  assert.equal(writes,0);
+});
+
+test("page boundaries follow the last verified ID, never a response URL or position",async()=>{
+  const {input,records}=correctionInventory(101);
+  const {source,requests}=correctionClient(records,(page,_,i)=>{
+    if (i===2 || i===4) {
+      page.data.length=10;
+      page.url="https://invalid.example/";
+    }
+    return page;
+  });
+  assert.equal((await readPostageCorrections(input,source)).state,"compared");
+  assert.equal(requests[2].query.starting_after,"trr_deduct10");
+  assert.equal(requests[4].query.starting_after,"tr_repay8");
+  assert.equal(requests.length,5);
+});
+
+test("a rate limit on any page discards the snapshot without retrying or writing",async()=>{
+  const {input,records}=correctionInventory(101);
+  let writes=0;
+  for (let fail=1;fail<=5;fail++) {
+    const {source,requests}=correctionClient(records,(page,_,i)=>i===fail
+      ? Response.json({error:{message:"private"}},{status:429}) : page);
+    const result=await recordPostageCorrections(input,source,async()=>{ writes++; return "recorded"; });
+    assert.equal(result,"unavailable");
+    assert.equal(requests.length,fail);
+  }
+  assert.equal(writes,0);
 });

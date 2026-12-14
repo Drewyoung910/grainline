@@ -1,3 +1,5 @@
+import Stripe from "stripe";
+
 // Synthetic independent transfer records for one order. The lab seeds
 // separate receipt digests and checks the complete set again under lock.
 export function correctionInventory(count, corrected = [1, count]) {
@@ -32,4 +34,45 @@ export function correctionInventory(count, corrected = [1, count]) {
       metadata:{reason:"postage_correction",orderId,packageId,repaymentId,repaymentReversalId}});
   }
   return {input:{orderId,transferId,chargeId,destination,live:false,labels,corrections},records};
+}
+
+// Exercise the installed SDK's real URL, authentication and pagination
+// without reading environment credentials or allowing any network access.
+export function correctionClient(records, respond = page => page) {
+  const { original, deductions, repayments, reversals, fixes } = records;
+  const group = "grainline_postage_" + original.id;
+  const path = "/v1/transfers";
+  const byPayment = new Map();
+  for (const reversal of reversals) {
+    const id = reversal.transfer?.id ?? reversal.transfer;
+    if (!byPayment.has(id)) byPayment.set(id, []);
+    byPayment.get(id).push(reversal);
+  }
+  const transfers = [...fixes, ...repayments].map(t => ({
+    transfer_group:group, ...t,
+    reversals:{object:"list", data:byPayment.get(t.id) ?? [], has_more:false},
+  }));
+  const requests = [];
+  const httpClient = Stripe.createFetchHttpClient(async (url,init) => {
+    const {pathname, searchParams} = new URL(url);
+    const headers = new Headers(init.headers);
+    const request = {path:pathname, query:Object.fromEntries(searchParams), method:init.method,
+      authenticated:headers.get("authorization") === "Bearer sk_test_local_fixture",
+      version:headers.get("stripe-version")};
+    requests.push(request);
+    let body;
+    if (pathname === path + "/" + original.id) {
+      body = original;
+    } else {
+      const list = pathname === path ? transfers : deductions;
+      const cursor = searchParams.get("starting_after");
+      const start = cursor ? list.findIndex(row => row.id === cursor) + 1 : 0;
+      const end = start + Number(searchParams.get("limit"));
+      body = {object:"list", data:list.slice(start,end), has_more:end < list.length, url:pathname};
+    }
+    const result = respond(structuredClone(body), request, requests.length);
+    return result instanceof Response ? result : Response.json(result);
+  });
+  const client = new Stripe("sk_test_local_fixture", {apiVersion:"2025-10-29.clover", httpClient, telemetry:false});
+  return {source:client.transfers,requests};
 }

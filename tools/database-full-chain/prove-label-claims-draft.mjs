@@ -24,7 +24,7 @@ import pg from "pg";
 import { packageSwitches } from "../../src/lib/packageStage.mjs";
 import { verifyRefundReadiness } from "../../scripts/refund-runtime-readiness.mjs";
 import { verifyPackageReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
-import { correctionInventory } from "../../tests/helpers/postage-corrections.mjs";
+import { correctionClient, correctionInventory } from "../../tests/helpers/postage-corrections.mjs";
 import { provePaidCartRemainder } from "./prove-paid-cart-remainder.mjs";
 import { CART_MIGRATION, REFUND_MIGRATION as refundMigration, inspectPackageRelease, CASE_MIGRATION, PACKAGE_MIGRATION, PACKAGE_SHA } from "../../scripts/order-package-release.mjs";
 import { deployReviewedTarget } from "../../scripts/order-package-deploy.mjs";
@@ -132,7 +132,8 @@ async function proveLargeCorrectionInventory() {
       const save = rows => saveCorrections(owner,orderId,transferId,chargeId,rows);
       const readBack = async () => (await owner.query(`SELECT count(*)::int AS changed FROM public."PostageEvidence"
         WHERE "orderId"=$1 AND correction IS NOT NULL`,[orderId])).rows[0].changed;
-      const write = () => recordPostageCorrections(input,{records},saveCorrections.bind(null,owner));
+      const {source,requests} = correctionClient(records);
+      const write = () => recordPostageCorrections(input,source,saveCorrections.bind(null,owner));
       const rows = Object.fromEntries(input.labels.map(({packageId,cents,reversalId,repaymentId}) =>
         [packageId,{cents,reversalId,repaymentId,reversedCents:0}]));
       for (const {packageId,...correction} of input.corrections) Object.assign(rows[packageId],correction);
@@ -143,8 +144,15 @@ async function proveLargeCorrectionInventory() {
       assert.equal(await save({...rows,[last]:{...rows[last],reversedCents:24}}),"conflict");
       assert.equal(await save({...rows,[last]:{...rows[last],correctionId:input.corrections[0].correctionId}}),"conflict");
       assert.equal(await save({...rows,extra:{}}),"conflict");
+      if (all) {
+        const interrupted = correctionClient(records,(page,_,i) => i===7
+          ? Response.json({error:{message:"lost final page"}},{status:503}) : page);
+        assert.equal(await recordPostageCorrections(input,interrupted.source,saveCorrections.bind(null,owner)),"unavailable");
+        assert.equal(interrupted.requests.length,7);
+      }
       assert.equal(await readBack(),0);
       assert.equal(await write(),"recorded");
+      if (all) assert.equal(requests.length,7);
       assert.equal(await write(),"replay");
       assert.equal(await readBack(),input.corrections.length);
       assert.equal((await owner.query('SELECT "reviewNeeded" FROM public."Order" WHERE id=$1',[orderId])).rows[0].reviewNeeded,true);
@@ -1508,10 +1516,8 @@ async function packages(a, b, afterPause, installRefunds) {
       assert.deepEqual(compare({...correction,packageId:labels[1].packageId}),{state:"conflict"});
       assert.deepEqual(compare(correction),{state:"compared",packages:[{packageId:labels[0].packageId,correctedCents:250}]});
       const {recordPostageCorrections} = await import("../../src/lib/postageProvider.ts");
-      const source = {
-        retrieve:async id=>[transfer,...changed,fixed].find(t=>t.id===id),
-        retrieveReversal:async (_,id)=>[...reversalReceipts,returned].find(t=>t.id===id),
-      };
+      const {source} = correctionClient({original:transfer,deductions:reversalReceipts,repayments:changed,
+        reversals:[returned],fixes:[fixed]});
       const write = fn => recordPostageCorrections({...expected,corrections:[correction]},source,fn);
       const peer = new pg.Client({connectionString:target.href});
       await peer.connect();

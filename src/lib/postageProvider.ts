@@ -158,34 +158,49 @@ export async function reconcilePostagePair(
 // The order readers allow up to 50 lines of 99 units. Cart writes currently
 // cap the combined quantity at 200. Keep network work bounded independently.
 const maxReceipts = 4950;
-const maxLabelsForIndividualReads = 100;
-type Comparison = Parameters<typeof comparePostageCorrections>;
-type CorrectionSource = Readers["transfers"] | {
-  // Test harness only. Supply independently retrieved records for the whole
-  // order, never client input, individual staff pages or a partial export.
-  records: {
-    original: Comparison[1];
-    deductions: Comparison[2];
-    repayments: Comparison[3];
-    reversals: Comparison[4];
-    fixes: Comparison[5];
-  };
-};
+type CorrectionInput = Parameters<typeof comparePostageCorrections>[0];
+type CorrectionSource = Pick<Stripe["transfers"], "retrieve" | "list" | "listReversals">;
 
-export async function readPostageCorrections(input: Comparison[0], source: CorrectionSource) {
-  const conflict = { state: "conflict" } as const;
-  if (!input.labels.length || input.labels.length > maxReceipts || !input.corrections.length
-    || input.corrections.length > input.labels.length) return conflict;
+// Ignore provider-supplied URLs. Only advance with an ID from the preceding
+// page of the same collection. A short page is not an end-of-list signal.
+async function readPages<T extends {id:string}>(
+  read: (params: Stripe.PaginationParams) => Promise<Stripe.ApiList<T>>,
+  maximum: number, idPattern: RegExp,
+) {
+  const rows: T[] = [];
+  const seen = new Set<string>();
+  const limit = 100;
+  for (let page = 0; page < Math.ceil(maximum / limit) + 1; page++) {
+    const cursor = rows.at(-1)?.id;
+    const result = await read({limit, ...(cursor && {starting_after:cursor})});
+    if (result.object !== "list" || !Array.isArray(result.data) || result.data.length > limit
+      || rows.length + result.data.length > maximum || typeof result.has_more !== "boolean") return null;
+    for (const row of result.data) {
+      if (typeof row?.id !== "string" || !idPattern.test(row.id) || seen.has(row.id)) return null;
+      seen.add(row.id);
+      rows.push(row);
+    }
+    if (!result.has_more) return rows;
+    if (!result.data.length || rows.length === maximum) return null;
+  }
+  return null;
+}
+
+// Capture exactly one copy before awaiting any provider response. The
+// recorder and comparison must use the same IDs even on a late retry.
+function correctionSnapshot(input: CorrectionInput) {
+  if (!Array.isArray(input?.labels) || !Array.isArray(input.corrections)
+    || !input.labels.length || input.labels.length > maxReceipts || !input.corrections.length
+    || input.corrections.length > input.labels.length) return null;
   const { transferId, destination, orderId, chargeId, live } = input;
-  const labels = input.labels.map(label => ({...label}));
-  const corrections = input.corrections.map(link => ({...link}));
-  const expected = { transferId, destination, orderId, chargeId, live, labels, corrections };
+  const labels = input.labels.map(label => ({ ...label }));
+  const corrections = input.corrections.map(link => ({ ...link }));
   const known = new Map(labels.map(label => [label.packageId,label]));
   const linked = new Map(corrections.map(link => [link.packageId,link]));
   const ids = new Set([transferId]);
-  if (known.size !== labels.length || linked.size !== corrections.length) return conflict;
+  if (known.size !== labels.length || linked.size !== corrections.length) return null;
   for (const label of labels) {
-    if (!validRepayment({transferId, destination, orderId, chargeId, live, label})) return conflict;
+    if (!validRepayment({transferId, destination, orderId, chargeId, live, label})) return null;
     ids.add(label.reversalId);
     ids.add(label.repaymentId);
   }
@@ -195,31 +210,28 @@ export async function readPostageCorrections(input: Comparison[0], source: Corre
       || link.reversedCents > label.cents || typeof link.correctionId !== "string"
       || !/^tr_[A-Za-z0-9]{1,252}$/.test(link.correctionId)
       || typeof link.repaymentReversalId !== "string"
-      || !/^trr_[A-Za-z0-9]{1,251}$/.test(link.repaymentReversalId)) return conflict;
+      || !/^trr_[A-Za-z0-9]{1,251}$/.test(link.repaymentReversalId)) return null;
     ids.add(link.correctionId);
     ids.add(link.repaymentReversalId);
   }
-  if (ids.size !== 1 + 2 * (labels.length + corrections.length)) return conflict;
+  if (ids.size !== 1 + 2 * (labels.length + corrections.length)) return null;
 
-  // A provider client always uses the retrieval path, even if an SDK
-  // version happens to expose a property called records.
-  if (!("retrieve" in source)) {
-    if (!Object.hasOwn(source, "records")) return conflict;
-    try {
-      const { original, deductions, repayments, reversals, fixes } = source.records;
-      if (!Array.isArray(deductions) || deductions.length !== labels.length
-        || !Array.isArray(repayments) || repayments.length !== labels.length
-        || !Array.isArray(reversals) || reversals.length !== corrections.length
-        || !Array.isArray(fixes) || fixes.length !== corrections.length) return conflict;
-      return comparePostageCorrections(expected, original, deductions, repayments, reversals, fixes);
-    } catch {
-      return conflict;
-    }
-  }
-  // Larger reviews require complete records. Do not start hundreds of
-  // requests, split verification by page or treat missing data as a mismatch.
-  if (labels.length > maxLabelsForIndividualReads) return { state: "unavailable" } as const;
-  const transfers = source;
+  return { expected: { transferId, destination, orderId, chargeId, live, labels, corrections }, linked };
+}
+
+type Snapshot = NonNullable<ReturnType<typeof correctionSnapshot>>;
+
+async function compareSnapshot({ expected, linked }: Snapshot, source: CorrectionSource) {
+  const conflict = { state: "conflict" } as const;
+  const { transferId, live, labels, corrections } = expected;
+  // Rehearsal contract for future reimbursements. The original sale and
+  // its deductions are independent of the dedicated postage transfer group.
+  // The group scopes the read. Only persisted IDs can identify a payment.
+  const group = "grainline_postage_" + transferId;
+  if (group.length > 255) return conflict;
+  const unavailable = {state:"unavailable"} as const;
+  if (typeof source?.retrieve !== "function" || typeof source.list !== "function"
+    || typeof source.listReversals !== "function") return unavailable;
   // Share a ten-second budget across reads. Never accept a partial snapshot.
   const deadline = performance.now() + 10_000;
   const options = () => {
@@ -228,32 +240,46 @@ export async function readPostageCorrections(input: Comparison[0], source: Corre
     return { timeout: Math.min(timeout,remaining), maxNetworkRetries: 0 };
   };
   try {
-    const original = await transfers.retrieve(transferId, options());
-    const deductions = [], repayments = [], reversals = [], fixes = [];
-    for (const label of labels) {
-      const [deduction, repayment] = await Promise.all([
-        transfers.retrieveReversal(transferId, label.reversalId, options()),
-        transfers.retrieve(label.repaymentId, options()),
-      ]);
-      deductions.push(deduction);
-      repayments.push(repayment);
-      const link = linked.get(label.packageId);
-      if (!link) continue;
-      const [reversal, fix] = await Promise.all([
-        transfers.retrieveReversal(label.repaymentId, link.repaymentReversalId, options()),
-        transfers.retrieve(link.correctionId, options()),
-      ]);
-      reversals.push(reversal);
-      fixes.push(fix);
+    const original = await source.retrieve(transferId, options());
+    if (original.id !== transferId || original.livemode !== live) return conflict;
+    const history = await readPages(
+      params => source.listReversals(transferId, params, options()), maxReceipts, /^trr_[A-Za-z0-9]{1,251}$/,
+    );
+    if (!history) return conflict;
+    const payments = await readPages(
+      params => source.list({...params, transfer_group:group}, options()),
+      labels.length + corrections.length, /^tr_[A-Za-z0-9]{1,252}$/,
+    );
+    if (performance.now() >= deadline) return unavailable;
+    if (!payments || payments.length !== labels.length + corrections.length) return conflict;
+    const byPayment = new Map(labels.map(label => [label.repaymentId,label]));
+    const fixes = [], repayments = [], reversals = [];
+    for (const payment of payments) {
+      const list = payment.reversals;
+      if (payment.transfer_group !== group || list?.object !== "list" || list.has_more !== false
+        || !Array.isArray(list.data)) return conflict;
+      const label = byPayment.get(payment.id);
+      const link = label && linked.get(label.packageId);
+      if (list.data.length !== (link ? 1 : 0)) return conflict;
+      if (link) {
+        const reversal = list.data[0];
+        if (reversal?.id !== link.repaymentReversalId) return conflict;
+        reversals.push(reversal);
+      }
+      if (label) repayments.push(payment);
+      else fixes.push(payment);
     }
-    if (performance.now() >= deadline) return { state: "unavailable" } as const;
-    return comparePostageCorrections(expected, original, deductions, repayments, reversals, fixes);
+    return comparePostageCorrections(expected, original, history, repayments, reversals, fixes);
   } catch {
-    return { state: "unavailable" } as const;
+    return unavailable;
   }
 }
 
-type CorrectionInput = Parameters<typeof readPostageCorrections>[0];
+export async function readPostageCorrections(input: CorrectionInput, source: CorrectionSource) {
+  const snapshot = correctionSnapshot(input);
+  return snapshot ? compareSnapshot(snapshot, source) : {state:"conflict"} as const;
+}
+
 type CorrectionRow = Pick<RepaymentBox["label"], "reversalId" | "repaymentId" | "cents"> &
   { reversedCents: number; correctionId?: string; repaymentReversalId?: string };
 
@@ -263,19 +289,18 @@ export async function recordPostageCorrections(
   input: CorrectionInput, source: CorrectionSource,
   record: (order: string, transfer: string, charge: string, rows: Record<string, CorrectionRow>) => Promise<unknown>,
 ) {
-  if (input.labels.length > maxReceipts || input.corrections.length > maxReceipts) return "conflict";
-  const snapshot = { ...input, labels: input.labels.map(label => ({...label})),
-    corrections: input.corrections.map(link => ({...link})) };
-  const comparison = await readPostageCorrections(snapshot, source);
+  const snapshot = correctionSnapshot(input);
+  if (!snapshot) return "conflict";
+  const comparison = await compareSnapshot(snapshot, source);
   if (comparison.state !== "compared") return comparison.state;
-  const links = new Map(snapshot.corrections.map(link => [link.packageId,link]));
-  const rows = Object.fromEntries(snapshot.labels.map(({packageId, reversalId, repaymentId, cents}) => {
-    const link = links.get(packageId);
+  const { expected, linked } = snapshot;
+  const rows = Object.fromEntries(expected.labels.map(({packageId, reversalId, repaymentId, cents}) => {
+    const link = linked.get(packageId);
     return [packageId, { reversalId, repaymentId, cents, reversedCents:link?.reversedCents ?? 0,
       ...(link && { correctionId:link.correctionId, repaymentReversalId:link.repaymentReversalId }) }];
   }));
   try {
-    const result = await record(snapshot.orderId,snapshot.transferId,snapshot.chargeId,rows);
+    const result = await record(expected.orderId, expected.transferId, expected.chargeId, rows);
     if (result === "recorded" || result === "replay" || result === "conflict") return result;
   } catch {
     // An ambiguous write must be retried with the original references.

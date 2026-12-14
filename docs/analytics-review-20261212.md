@@ -1362,3 +1362,11 @@ December 14, 2026. A valid order with 101 voided labels failed in both the candi
 Both PostgreSQL 17 rehearsals passed, including the full 470-migration chain and the staged release sequence with refunds. Synthetic orders covered 101 labels, corrections for every label at 200 units, and sparse corrections at the defensive 4,950 bound. Missing records, stale amounts, extra keys and reused references left no partial writes. Valid replay preserved the review hold. All 1,716 selected tests passed, including 32 focused postage tests. TypeScript and scoped lint passed.
 
 The SQL remains a disposable draft. There is no authenticated bulk record import yet. The evidence here covers comparison and atomic recording with fixtures only. No production migration, grant, flag or provider change was made.
+
+## One correction reader for all order sizes
+
+December 14, 2026. This supersedes the two input paths above. Local main at `1b7e23268` lacks this rehearsal. On candidate `4ede9daa5`, a copy of the test JSON reached the recorder without a provider call and the installed Stripe SDK could not read a 200-unit correction inventory. No live endpoint uses this code. Replaced both paths with a single [order comparison](order-package-access-review.md#comparing-corrective-repayments). A separate test caught a mixed-order collision during development. Unvoided siblings now participate in the reference and amount checks before selecting boxes to record.
+
+The offline transport exercised the installed SDK, its request headers, cursor handling and error responses. Seven GETs covered the fully corrected 200-unit fixture. The old individual lookup formula would require 801 calls and refused orders above 100. Both disposable PostgreSQL 17 runs passed, including the full 470-migration chain and the staged release with refunds. Losing page seven left zero writes. A complete retry recorded once, replayed safely and kept the review open. All 1,722 selected tests passed, including 38 focused tests. TypeScript and scoped lint passed.
+
+The test key and responses are synthetic. Provider acceptance, group creation, independent source records, concurrent changes and actual settlement remain [launch checks](deferred-launch-backlog.md#per-unit-shipping). No provider call, migration, permission, checkout or production change.

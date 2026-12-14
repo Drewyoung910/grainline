@@ -60,6 +60,11 @@ These rules exist to survive context compaction and multi-agent handoffs. Read t
 
 ### Pass sizing and verification
 
+- Before patching a defect, trace the rule across callers, storage and retries.
+  Ask whether one change to the architecture could remove the cause and simplify
+  related paths. Compare it with the local fix on safety, user impact, rollout
+  risk and long-term maintenance. Keep the simpler option that preserves access
+  controls, money guarantees and existing features. Test affected sibling paths.
 - Bigger passes are acceptable when the scope is cohesive, but never commit known-broken code.
 - Choose verification by risk rather than diff size:
   - Always require a behavior regression that fails on current `main` and passes
