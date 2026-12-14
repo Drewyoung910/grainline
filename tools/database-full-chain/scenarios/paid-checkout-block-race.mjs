@@ -110,7 +110,7 @@ async function asRuntime(database, sql, params = []) {
   }
 }
 
-export async function seedBlockedPair(database, seller, direction, { cartItemId } = {}) {
+export async function seedBlockedPair(database, seller, direction, { cartItemId, quantity = 1, weightGrams = 900 } = {}) {
   const suffix = direction === "buyer_blocks_seller" ? "buyer" : "seller";
   const now = new Date();
   const buyerId = `full_chain_702_buyer_${suffix}`;
@@ -121,9 +121,13 @@ export async function seedBlockedPair(database, seller, direction, { cartItemId 
   const snapshot = singleSourceSnapshot({ buyerId, seller, listingId });
   const provider = providerProjection({ listingId, suffix });
   if (cartItemId) {
-    snapshot.items = [{ ...snapshot.item, cartItemId }];
+    snapshot.item.listing.packagedWeightGrams = weightGrams;
+    snapshot.items = [{ ...snapshot.item, quantity, cartItemId }];
     delete snapshot.item;
     provider.paidItems[0].sourceKey = cartItemId;
+    provider.paidItems[0].quantity = quantity;
+    provider.itemsSubtotalCents = quantity * provider.paidItems[0].unitAmountCents;
+    provider.chargedTotalCents = provider.itemsSubtotalCents + provider.shippingAmountCents + provider.taxAmountCents;
   }
 
   await database.query(
@@ -141,8 +145,8 @@ export async function seedBlockedPair(database, seller, direction, { cartItemId 
        "packagedHeightCm", "createdAt", "updatedAt")
      VALUES ($1, $2, 'Blocked-pair paid checkout fixture',
        'Disposable full-chain fixture', 500, 'usd', 'ACTIVE', 'IN_STOCK', 0,
-       2, 'KITCHEN', ARRAY['fixture'], 900, 20, 10, 5, $3, $3)`,
-    [listingId, seller.sellerProfileId, now],
+       2, 'KITCHEN', ARRAY['fixture'], $4, 20, 10, 5, $3, $3)`,
+    [listingId, seller.sellerProfileId, now, weightGrams],
   );
   await database.query(
     `INSERT INTO public."StripeWebhookEvent"
@@ -168,7 +172,7 @@ export async function seedBlockedPair(database, seller, direction, { cartItemId 
       JSON.stringify([{
         listingId,
         sellerId: seller.sellerProfileId,
-        quantity: 1,
+        quantity,
       }]),
       JSON.stringify(snapshot),
       new Date(now.getTime() + 30 * 60 * 1000),

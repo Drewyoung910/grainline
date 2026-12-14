@@ -1,4 +1,4 @@
--- Draft only. Preserve the reviewed order writer, ownership and grants.
+-- Staged after refund lifecycle. Preserve the reviewed order writer, ownership and grants.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '15s';

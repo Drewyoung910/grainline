@@ -24,7 +24,8 @@ import pg from "pg";
 import { packageSwitches } from "../../src/lib/packageStage.mjs";
 import { verifyRefundReadiness } from "../../scripts/refund-runtime-readiness.mjs";
 import { verifyPackageReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
-import { REFUND_MIGRATION as refundMigration, inspectPackageRelease, CASE_MIGRATION, PACKAGE_MIGRATION, PACKAGE_SHA } from "../../scripts/order-package-release.mjs";
+import { provePaidCartRemainder } from "./prove-paid-cart-remainder.mjs";
+import { CART_MIGRATION, REFUND_MIGRATION as refundMigration, inspectPackageRelease, CASE_MIGRATION, PACKAGE_MIGRATION, PACKAGE_SHA } from "../../scripts/order-package-release.mjs";
 import { deployReviewedTarget } from "../../scripts/order-package-deploy.mjs";
 import { HELD_MIGRATIONS } from "../../scripts/usability-read-projections-production-inspect.mjs";
 import { auditLiveDatabase, deriveGrantInventory } from "../../scripts/audit-runtime-db-grants.mjs";
@@ -921,6 +922,7 @@ try {
     const release = () => deployReviewedTarget(owner, target.href, root, lab, refundMigration,
       (phase, report) => reports.push([phase, report.state, report.target]));
     if (held) {
+      await assert.rejects(inspect(CART_MIGRATION), /refund lifecycle separately/);
       prismaRoot = await release();
       assert.deepEqual(reports, [["before","installed",refundMigration],["after","refunds-installed",null]]);
       await assert.rejects(inspect(), /superseded by refund/);
@@ -978,6 +980,8 @@ try {
     }
     assert.deepEqual(await refundLedger(), committed);
     console.log("PG17 staged refunds applied, grant drift detected and repaired");
+    // Inspect the exact staged ledger before the separate postage experiment.
+    if (held) await provePaidCartRemainder({ owner, direct: target, target: app, root, lab, inspect });
   });
   await mixedPackages(a, b);
   await interruptPackages(a, b, staffDb);

@@ -12,7 +12,8 @@ export const CASE_MIGRATION = "20261130010000_correct_pending_order_case_eligibi
 export const PACKAGE_MIGRATION = "20261213010000_prepare_order_unit_packages";
 export const PACKAGE_SHA = "9a5fac35c5ce25c83a407011b7db6e0a3c151adb552f0647377dd9a290baf6cc";
 export const REFUND_MIGRATION = "20261213020000_prepare_refund_lifecycle";
-export const RELEASE_TARGETS = Object.freeze([CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION]);
+export const CART_MIGRATION = "20261214010000_preserve_paid_cart_remainder";
+export const RELEASE_TARGETS = Object.freeze([CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION, CART_MIGRATION]);
 const held = [
   "20261201010000_correct_seller_featured_listing_eligibility",
   "20261202010000_prepare_order_seller_payout_ledger",
@@ -30,14 +31,18 @@ export function packageSources(root, migrationRoot) {
   const refund = readFileSync(join(root, "prisma/staged", REFUND_MIGRATION, "migration.sql"), "utf8");
   const checksum = sha256(refund);
   assert.equal(checksum, "798f0c4fc54016de4ba7169f8cbd5ae146999a4b120361b70880951e61598098", "Staged refund migration changed");
+  const cart = readFileSync(join(root, "prisma/staged", CART_MIGRATION, "migration.sql"), "utf8");
+  const cartChecksum = sha256(cart);
+  assert.equal(cartChecksum, "a12df6f0035d7031af2c3cbd228668c81655b206037f4eb036aa983459d578b5", "Staged cart migration changed");
   return new Map([...base, { name: PACKAGE_MIGRATION, sql, checksum: PACKAGE_SHA },
-    { name: REFUND_MIGRATION, sql: refund, checksum }].map(a => [a.name, a]));
+    { name: REFUND_MIGRATION, sql: refund, checksum }, { name: CART_MIGRATION, sql: cart, checksum: cartChecksum }].map(a => [a.name, a]));
 }
 
 export function packageReleaseState(rows, sources, options) {
   const peers = new Map(sources);
   peers.delete(PACKAGE_MIGRATION);
   peers.delete(REFUND_MIGRATION);
+  peers.delete(CART_MIGRATION);
   const base = rows.filter(row => !RELEASE_TARGETS.includes(row.migration_name));
   assert.equal(assertUsabilityLedger(base, peers, options).state, "applied", "Refund queue correction required");
   const installed = name => {
@@ -53,9 +58,12 @@ export function packageReleaseState(rows, sources, options) {
   const hasCase = installed(CASE_MIGRATION);
   const hasPackages = installed(PACKAGE_MIGRATION);
   assert.ok(hasCase || !hasPackages, "Packages recorded before Case correction");
-  if (installed(REFUND_MIGRATION)) {
+  const hasRefunds = installed(REFUND_MIGRATION);
+  const hasCart = installed(CART_MIGRATION);
+  assert.ok(hasRefunds || !hasCart, "Cart recorded before refund lifecycle");
+  if (hasRefunds) {
     assert.ok(hasPackages, "Refund lifecycle recorded before packages");
-    return "refunds-installed";
+    return hasCart ? "cart-installed" : "refunds-installed";
   }
   return !hasCase ? "case-required" : hasPackages ? "installed" : "ready";
 }
@@ -63,7 +71,8 @@ export function packageReleaseState(rows, sources, options) {
 // Materialize only the reviewed bytes. Never move the checked-out migrations.
 // An installed release can be inspected again but has no executable target.
 function stagePackageCatalog(root, destination, sources, state) {
-  assert.ok(["case-required", "ready", "installed", "refunds-installed"].includes(state));
+  const applied = ["case-required", "ready", "installed", "refunds-installed", "cart-installed"].indexOf(state);
+  assert.ok(applied >= 0);
   const migrations = join(destination, "prisma/migrations");
   mkdirSync(join(destination, "prisma"));
   mkdirSync(migrations);
@@ -73,9 +82,7 @@ function stagePackageCatalog(root, destination, sources, state) {
     writeFileSync(join(destination, file), readFileSync(join(root, file)), { flag: "wx" });
   }
   for (const [name, artifact] of sources) {
-    if (held.includes(name) || (state === "case-required" && name === CASE_MIGRATION)
-      || (name === PACKAGE_MIGRATION && !["installed", "refunds-installed"].includes(state))
-      || (name === REFUND_MIGRATION && state !== "refunds-installed")) continue;
+    if (held.includes(name) || RELEASE_TARGETS.indexOf(name) >= applied) continue;
     assert.equal(sha256(artifact.sql), artifact.checksum);
     mkdirSync(join(migrations, name));
     writeFileSync(join(migrations, name, "migration.sql"), artifact.sql, { flag: "wx" });
@@ -105,9 +112,24 @@ export async function inspectPackageRelease(client, root, destination, requested
     const rows = (await client.query(`SELECT migration_name, checksum, finished_at, rolled_back_at,
       applied_steps_count FROM public._prisma_migrations`)).rows;
     const state = packageReleaseState(rows, sources, { historicalNumericGuard: !lab });
-    const refunds = state === "refunds-installed";
+    const cart = state === "cart-installed";
+    const refunds = state === "refunds-installed" || cart;
     const installed = state === "installed" || refunds;
-    if (requested === REFUND_MIGRATION) {
+    if (requested === CART_MIGRATION) {
+      assert.ok(refunds, "Apply the refund lifecycle separately first");
+      const [writer] = (await client.query(`
+        SELECT encode(sha256(convert_to(prosrc,'UTF8')), 'hex') AS digest
+          FROM pg_proc WHERE oid = 'public.grainline_stripe_checkout_order_create(text,bigint,text,text,timestamp without time zone,jsonb)'::regprocedure
+           AND prosecdef AND proowner=current_user::regrole AND proconfig=ARRAY['search_path=pg_catalog']
+           AND (SELECT count(*)=2 FROM pg_class
+             WHERE oid IN ('public."Cart"'::regclass,'public."CartItem"'::regclass)
+               AND relrowsecurity AND relforcerowsecurity AND relowner=current_user::regrole)`)).rows;
+      assert.equal(writer?.digest, cart
+        ? "ec5ec2a2a11c92db22648d1a3fbf8bae5fe04b5c113596a6a49eddbf4cd78742"
+        : "10593d084718b4a5d33c12ce17c5d49bab65602d9ed547747c5a6c47e27add69",
+      "Paid cart writer or RLS differs from the recorded release");
+    } else if (requested === REFUND_MIGRATION) {
+      assert.ok(!cart, "Refund preparation superseded by cart release");
       assert.ok(installed, "Apply the package preparation separately first");
     } else if (requested === PACKAGE_MIGRATION) {
       assert.ok(!refunds, "Package preparation superseded by refund release");
@@ -154,7 +176,8 @@ export async function inspectPackageRelease(client, root, destination, requested
       runtimeRole: "grainline_app_runtime", migrationRole: identity.actor, staffReadStage: "order-user-combined" });
     assert.deepEqual(issues, [], "Package grant audit failed");
     const pending = state === "case-required" || (state === "ready" && requested === PACKAGE_MIGRATION)
-      || (state === "installed" && requested === REFUND_MIGRATION);
+      || (state === "installed" && requested === REFUND_MIGRATION)
+      || (state === "refunds-installed" && requested === CART_MIGRATION);
     if (pending) {
       const dir = join(destination, "prisma/migrations", requested);
       mkdirSync(dir);

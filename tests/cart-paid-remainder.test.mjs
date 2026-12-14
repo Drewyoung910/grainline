@@ -5,7 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 
 const prior = readFileSync("prisma/migrations/20261015030000_preserve_blocked_checkout_refund_witness/migration.sql", "utf8");
 const original = prior.match(/IF source_mode = 'cart' THEN\s+DELETE FROM public\."CartItem" AS cart_item[^;]+;\s+END IF;/)[0];
-const candidate = readFileSync("docs/rls-drafts/paid-cart-remainder.sql", "utf8").split("$after$")[1];
+const candidate = readFileSync("prisma/staged/20261214010000_preserve_paid_cart_remainder/migration.sql", "utf8").split("$after$")[1];
 
 test("paid cart cleanup consumes only the purchased units of matching buyer lines", async () => {
   const db = new PGlite();

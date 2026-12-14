@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import yaml from "js-yaml";
-import { CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION } from "../scripts/order-package-release.mjs";
+import { CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION, CART_MIGRATION } from "../scripts/order-package-release.mjs";
 
 const source = readFileSync(".github/workflows/order-package-production.yml", "utf8");
 const workflow = yaml.load(source, { schema: yaml.JSON_SCHEMA });
@@ -74,7 +74,7 @@ test("latest CI must have actually executed the shipping proof", async () => {
 });
 
 test("only the scoped deployment receives the owner connection", () => {
-  assert.deepEqual(workflow.on.workflow_dispatch.inputs.target.options, [CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION]);
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.target.options, [CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION, CART_MIGRATION]);
   const secretSteps = steps.filter(step => JSON.stringify(step).includes("secrets."));
   assert.equal(secretSteps.length, 1);
   assert.equal(secretSteps[0].run, "node scripts/order-package-deploy.mjs");

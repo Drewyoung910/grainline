@@ -19,6 +19,7 @@ on:
           - 20261130010000_correct_pending_order_case_eligibility
           - 20261213010000_prepare_order_unit_packages
           - 20261213020000_prepare_refund_lifecycle
+          - 20261214010000_preserve_paid_cart_remainder
       confirmation:
         description: Type apply- followed by the exact selected migration name
         required: true
