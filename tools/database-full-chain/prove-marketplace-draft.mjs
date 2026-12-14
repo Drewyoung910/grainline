@@ -1124,9 +1124,14 @@ try {
       COMMIT;
     `);
     const runtimeDb = { "@/lib/db": { prisma: publicClient } };
-    const scheduledDb = { "@/lib/adminScheduledRuns": loadWithStubs("src/lib/adminScheduledRuns.ts", runtimeDb) };
-    const { readCaseBatches } = loadWithStubs("src/lib/adminCaseBatches.ts", scheduledDb);
-    const before = await readCaseBatches();
+    let reads = 0;
+    const { readScheduledReports } = loadWithStubs("src/lib/adminScheduledRuns.ts", {
+      "@/lib/db": { prisma: { $queryRaw: (...args) => {
+        reads++;
+        return publicClient.$queryRaw(...args);
+      } } },
+    });
+    const before = (await readScheduledReports()).caseBatches;
     assert.equal(before.missing, 7);
     const startedAt = new Date(before.latest + (8 * 60 + 10) * 60000);
     const bucket = startedAt.toISOString().slice(0, 13);
@@ -1150,16 +1155,15 @@ try {
     });
     const summary = await (await job.GET({})).json();
     assert.equal(summary.closed, 1);
-    assert.deepEqual((await readCaseBatches()).totals, { resolved: 1, responseDue: 2, inactive: 1 });
+    const afterCases = await readScheduledReports();
+    assert.deepEqual(afterCases.caseBatches.totals, { resolved: 1, responseDue: 2, inactive: 1 });
     const statuses = await owner.query(`SELECT status FROM public."Case"
       WHERE "orderId" IN ('arrival_12','arrival_13','arrival_14','arrival_15') ORDER BY "orderId"`);
     assert.deepEqual(statuses.rows.map(r => r.status), ["RESOLVED", "UNDER_REVIEW", "UNDER_REVIEW", "UNDER_REVIEW"]);
     console.log("Daily case transitions and scheduled summary matched with the app login");
 
-    const { readEmailBatches } = loadWithStubs("src/lib/adminEmailBatches.ts", scheduledDb);
-    const { readCheckoutChecks } = loadWithStubs("src/lib/adminCheckoutChecks.ts", scheduledDb);
-    assert.equal((await readEmailBatches()).missing, 12);
-    const checkout = await readCheckoutChecks();
+    assert.equal(afterCases.batches.missing, 12);
+    const checkout = afterCases.checks;
     assert.equal(checkout.missing, 96);
     const flaggedAt = checkout.end - 4 * 900000;
     const jobName = "checkout-stock-reservations";
@@ -1174,28 +1178,31 @@ try {
         status: "COMPLETED", result,
       } });
     }
-    const observed = await readCheckoutChecks();
-    assert.equal(observed.latestPaid, flaggedAt);
-    assert.equal(observed.paid, 1);
-    assert.equal(observed.unusable, 1);
-    assert.equal(observed.missing, 94);
-    const { readRecoveryChecks } = loadWithStubs("src/lib/adminRecoveryChecks.ts", scheduledDb);
-    const retryAt = new Date((await readRecoveryChecks("label-clawback-retry")).end - 3600000);
+    const retryAt = new Date(afterCases.retries.end - 3600000);
     const retryBucket = retryAt.toISOString().slice(0, 16);
     await publicClient.cronRun.create({ data: {
       id: "label-clawback-retry:" + retryBucket, jobName: "label-clawback-retry", bucket: retryBucket,
       startedAt: retryAt, completedAt: new Date(+retryAt + 500), status: "COMPLETED",
       result: { scanned: 4, attempted: 4, reversed: 1, failed: 2, manualReview: 1, skipped: 1, extra: "private" },
     } });
-    assert.deepEqual((await readRecoveryChecks("label-clawback-retry")).totals,
-      { attempted: 4, finalized: 1, failed: 2, manualReview: 1, skipped: 1 });
     const disputeKey = new Date(+retryAt + 300000).toISOString().slice(0, 16);
     await publicClient.cronRun.create({ data: {
       id: "order-dispute-recovery:" + disputeKey, jobName: "order-dispute-recovery", bucket: disputeKey,
       startedAt: new Date(+retryAt + 300000), completedAt: new Date(+retryAt + 300500), status: "COMPLETED",
       result: { scanned: 5, finalized: 3, failed: 1, manualReview: 0, skipped: 1, extra: "private" },
     } });
-    assert.deepEqual((await readRecoveryChecks("order-dispute-recovery")).totals,
+    reads = 0;
+    const reports = await readScheduledReports();
+    assert.equal(reads, 1);
+    assert.deepEqual(reports.caseBatches.totals, afterCases.caseBatches.totals);
+    assert.equal(reports.batches.missing, 12);
+    assert.equal(reports.checks.latestPaid, flaggedAt);
+    assert.equal(reports.checks.paid, 1);
+    assert.equal(reports.checks.unusable, 1);
+    assert.equal(reports.checks.missing, 94);
+    assert.deepEqual(reports.retries.totals,
+      { attempted: 4, finalized: 1, failed: 2, manualReview: 1, skipped: 1 });
+    assert.deepEqual(reports.disputes.totals,
       { attempted: 5, finalized: 3, failed: 1, manualReview: 0, skipped: 1 });
     console.log("Checkout warnings, dispute recovery, postage retries, legacy coverage and email schedule matched with the app login");
   }

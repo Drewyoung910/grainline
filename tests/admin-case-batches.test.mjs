@@ -55,7 +55,7 @@ const scheduled = loadWithStubs("src/lib/adminScheduledRuns.ts", {
     return projected;
   } } },
 });
-const { readCaseBatches } = loadWithStubs("src/lib/adminCaseBatches.ts", { "@/lib/adminScheduledRuns": scheduled });
+const readCaseBatches = async () => (await scheduled.readScheduledReports()).caseBatches;
 const day = 86_400_000;
 const latest = Date.UTC(2027, 0, 2);
 const boundary = latest + (9 * 60 + 1) * 60000;

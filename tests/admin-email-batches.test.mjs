@@ -17,7 +17,7 @@ const scheduled = loadWithStubs("src/lib/adminScheduledRuns.ts", {
     return projected;
   } } },
 });
-const { readEmailBatches } = loadWithStubs("src/lib/adminEmailBatches.ts", { "@/lib/adminScheduledRuns": scheduled });
+const readEmailBatches = async () => (await scheduled.readScheduledReports()).batches;
 const minute = 60000;
 const start = Date.UTC(2026, 11, 12, 23, 30);
 const end = start + 60 * minute;

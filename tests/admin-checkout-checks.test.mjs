@@ -12,14 +12,16 @@ await db.exec(`
     result jsonb, "startedAt" timestamp, "completedAt" timestamp);
 `);
 let projected;
+let reads = 0;
 const scheduled = loadWithStubs("src/lib/adminScheduledRuns.ts", {
   "@/lib/db": { prisma: { async $queryRaw(strings, ...values) {
+    reads++;
     const query = strings.reduce((sql, part, i) => sql + "$" + i + part);
     projected = (await db.query(query, values)).rows;
     return projected;
   } } },
 });
-const { readCheckoutChecks } = loadWithStubs("src/lib/adminCheckoutChecks.ts", { "@/lib/adminScheduledRuns": scheduled });
+const readCheckoutChecks = async () => (await scheduled.readScheduledReports()).checks;
 const slot = 900_000;
 const end = Date.UTC(2027, 0, 1, 0, 15);
 const start = end - 96 * slot;
@@ -106,7 +108,6 @@ test("scheduled postage retries reconcile worker output across the UTC day bound
   t.mock.timers.enable({ apis: ["Date"], now: now - 1 });
   await db.exec('TRUNCATE "CronRun"');
   const name = "label-clawback-retry";
-  const { readRecoveryChecks } = loadWithStubs("src/lib/adminRecoveryChecks.ts", { "@/lib/adminScheduledRuns": scheduled });
   const claims = ["finalized", "recorded_failure", "stale_claim", "recorded_failure"];
   const retry = loadWithStubs("src/lib/labelClawbackRetry.ts", {
     "@/lib/orderLabelAuthority": { claimLabelClawbackBatch: () => claims.length ? [claims.shift()] : [] },
@@ -138,14 +139,14 @@ test("scheduled postage retries reconcile worker output across the UTC day bound
   const last = (now - 1800000 - start) / slot;
   await add(last, { ...saved.counts, private: "message", orderId: 123456789 }, "COMPLETED", name);
   t.mock.timers.tick(60000);
-  assert.equal((await readRecoveryChecks("label-clawback-retry")).missing, 48);
+  assert.equal(((await scheduled.readScheduledReports()).retries).missing, 48);
   t.mock.timers.tick(1);
   const bad = [{ manualReview: 3 }, { skipped: 0 }, { reversed: 0.5 }, { attempted: 3 },
     { scanned: 11, attempted: 11, reversed: 8 }, { failed: "2" }, { attempted: null }];
   for (const [i, patch] of bad.entries()) await add(last - 2 * (i + 1), { ...saved.counts, ...patch }, "COMPLETED", name);
   await add(last - 94, saved.counts, "FAILED", name);
   await add(last - 96, saved.counts, "COMPLETED", name);
-  assert.deepEqual(await readRecoveryChecks("label-clawback-retry"), {
+  assert.deepEqual((await scheduled.readScheduledReports()).retries, {
     start: now - 86400000, end: now, completed: 1, failed: 1, unfinished: 0, missing: 39, unusable: 7,
     totals: { attempted: 4, finalized: 1, failed: 2, manualReview: 1, skipped: 1 },
   });
@@ -157,7 +158,6 @@ test("actual dispute worker summaries use :05/:35 keys and count manual review o
   t.mock.timers.enable({ apis: ["Date"], now: midnight - 1 });
   await db.exec('TRUNCATE "CronRun"');
   const name = "order-dispute-recovery";
-  const { readRecoveryChecks } = loadWithStubs("src/lib/adminRecoveryChecks.ts", { "@/lib/adminScheduledRuns": scheduled });
   const claims = ["finalized", "recorded_failure", "stale", "recorded_failure"];
   const retry = loadWithStubs("src/lib/orderDisputeRecoveryRetry.ts", {
     "@/lib/orderDisputeRecoveryAuthority": { claimOrderDisputeRecoveryBatch: () => claims.length ? [claims.shift()] : [] },
@@ -196,7 +196,7 @@ test("actual dispute worker summaries use :05/:35 keys and count manual review o
   };
   await store(saved.bucket, { ...saved.counts, recoveryId: 123456789, error: "private" });
   t.mock.timers.tick(60000);
-  assert.equal((await readRecoveryChecks(name)).missing, 48);
+  assert.equal(((await scheduled.readScheduledReports()).disputes).missing, 48);
   t.mock.timers.tick(1);
   await store("2026-12-31T00:05", { scanned: 2, finalized: 2, failed: 0, manualReview: 0, skipped: 0 });
   await store("2026-12-30T23:35", saved.counts);
@@ -204,20 +204,42 @@ test("actual dispute worker summaries use :05/:35 keys and count manual review o
   const bad = [{ finalized: 2 }, { manualReview: 3 }, { scanned: 11, finalized: 8 },
     { finalized: undefined, reversed: 1 }, { skipped: -1, finalized: 3 }];
   for (const [i, patch] of bad.entries()) await store("2026-12-31T1" + i + ":05", { ...saved.counts, ...patch });
-  assert.deepEqual(await readRecoveryChecks(name), {
+  assert.deepEqual((await scheduled.readScheduledReports()).disputes, {
     start: midnight - 86400000, end: midnight, completed: 2, failed: 0, unfinished: 0, missing: 41, unusable: 5,
     totals: { attempted: 6, finalized: 3, failed: 2, manualReview: 1, skipped: 1 },
   });
   assert.doesNotMatch(JSON.stringify(projected), /private|recoveryId|123456789|dispute|reversed/);
 });
 
+test("one snapshot isolates job fields and invalid results across simultaneous windows", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 0, 1, 0, 1) });
+  await db.exec('TRUNCATE "CronRun"');
+  const last = (Date.UTC(2026, 11, 31, 23, 30) - start) / slot;
+  await add(last, { ...quiet, scanned: 1, paidWithoutOrder: 1, manualReview: 1, reversed: 12345 });
+  await add(last, { scanned: 1, attempted: 1, reversed: 1, failed: 0, manualReview: 0, skipped: 0,
+    paidWithoutOrder: 54321 }, "COMPLETED", "label-clawback-retry");
+  await add(last, { ...quiet, picked: 1, sent: "invalid" }, "COMPLETED", "email-outbox");
+  reads = 0;
+  const snapshot = await scheduled.readScheduledReports();
+  assert.equal(reads, 1);
+  assert.equal(snapshot.checks.paid, 1);
+  assert.equal(snapshot.retries.totals.finalized, 1);
+  assert.equal(snapshot.batches.unusable, 1);
+  assert.equal(snapshot.batches.totals, null);
+  assert.equal(snapshot.caseBatches.missing, 7);
+  assert.equal(snapshot.disputes.missing, 48);
+  assert.equal(projected.length, 3);
+  assert.doesNotMatch(JSON.stringify(projected), /12345|54321|invalid/);
+});
+
 test("invalid slot positions cannot double count a run", async () => {
   for (const slots of [[0, 0], [-1], [48], [0.5], [null]]) {
     const reader = loadWithStubs("src/lib/adminScheduledRuns.ts", {
-      "@/lib/db": { prisma: { $queryRaw: async () => slots.map(slot => ({ slot, state: "FAILED" })) } },
+      "@/lib/db": { prisma: { $queryRaw: async () => slots.map(slot => ({ group_index: 3, slot, state: "FAILED" })) } },
     });
-    const { readRecoveryChecks } = loadWithStubs("src/lib/adminRecoveryChecks.ts", { "@/lib/adminScheduledRuns": reader });
-    assert.equal(await readRecoveryChecks("label-clawback-retry"), null);
+    const report = await reader.readScheduledReports();
+    assert.equal(report.retries, null);
+    assert.equal(report.checks.missing, 96);
   }
 });
 
@@ -237,5 +259,7 @@ test("unavailable, malformed, empty and idle windows stay distinct", async t => 
   assert.equal(report.latestPaid, null);
   assert.equal(report.busy, 0);
   await db.exec('DROP TABLE "CronRun"');
-  assert.equal(await readCheckoutChecks(), null);
+  assert.deepEqual(await scheduled.readScheduledReports(), {
+    batches: null, caseBatches: null, checks: null, retries: null, disputes: null,
+  });
 });

@@ -5,11 +5,8 @@ import { getCachedHomepageStats, type HomepageStats } from "@/lib/homepageStats"
 import { getStaffActiveCaseCountForRequest, supportDeadlinesForRequest, reviewNeededForRequest } from "@/lib/adminQueueCounts";
 import { readSearchWeek, type SearchWeek } from "@/lib/searchCoverage";
 import { readQuoteWeek, type QuoteWeek } from "@/lib/quoteReliability";
-import { readRecoveryChecks } from "@/lib/adminRecoveryChecks";
+import { readScheduledReports, type ScheduledReports } from "@/lib/adminScheduledRuns";
 import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
-import { readCheckoutChecks } from "@/lib/adminCheckoutChecks";
-import { readCaseBatches } from "@/lib/adminCaseBatches";
-import { readEmailBatches } from "@/lib/adminEmailBatches";
 import { readRefundWorkload } from "@/lib/adminRefundWorkload";
 import { readOpsSnapshot, type OpsSnapshot } from "@/lib/adminOpsSnapshot";
 import { readMapCoverage } from "@/lib/adminMapCoverage";
@@ -95,7 +92,7 @@ const times = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
 
-function CheckoutChecks({ report }: { report: Awaited<ReturnType<typeof readCheckoutChecks>> }) {
+function CheckoutChecks({ report }: { report: ScheduledReports["checks"] }) {
   return (
     <div className="mt-3 rounded-2xl bg-white p-4 text-sm shadow-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -144,7 +141,7 @@ function CheckoutChecks({ report }: { report: Awaited<ReturnType<typeof readChec
   );
 }
 
-function RecoveryChecks({ report, dispute = false }: { dispute?: boolean; report: Awaited<ReturnType<typeof readRecoveryChecks>> }) {
+function RecoveryChecks({ report, dispute = false }: { dispute?: boolean; report: ScheduledReports["retries"] }) {
   const totals = report?.totals;
   return (
     <div className="mt-3 rounded-2xl bg-white p-4 text-sm shadow-sm">
@@ -181,7 +178,7 @@ function RecoveryChecks({ report, dispute = false }: { dispute?: boolean; report
   );
 }
 
-function ScheduledCases({ report }: { report: Awaited<ReturnType<typeof readCaseBatches>> }) {
+function ScheduledCases({ report }: { report: ScheduledReports["caseBatches"] }) {
   const totals = report?.totals;
   return (
     <div className="mt-3 rounded-2xl bg-white p-4 text-sm shadow-sm">
@@ -220,7 +217,7 @@ function ScheduledCases({ report }: { report: Awaited<ReturnType<typeof readCase
   );
 }
 
-function ScheduledEmail({ report }: { report: Awaited<ReturnType<typeof readEmailBatches>> }) {
+function ScheduledEmail({ report }: { report: ScheduledReports["batches"] }) {
   const heading = <h3 className="text-sm font-semibold">Scheduled email batches</h3>;
   if (!report) return (
     <div className="mt-3 rounded-2xl bg-white p-4 shadow-sm">
@@ -1188,7 +1185,7 @@ export default async function AdminMetricsPage({ searchParams }: {
   const showCoverage = request === "1";
   const showMap = request === "map";
   const coverageReadAt = showCoverage || showMap ? new Date() : null;
-  const [stats, cohorts, orders, cases, support, quotes, operations, batches, caseBatches, checks, retries, disputes, coverage, mapCoverage, workload, searches] = await Promise.all([
+  const [stats, cohorts, orders, cases, support, quotes, operations, scheduled, coverage, mapCoverage, workload, searches] = await Promise.all([
     getCachedHomepageStats().catch(() => null),
     readShopCohorts(staff.id),
     reviewNeededForRequest(staff.id).catch(() => null),
@@ -1196,11 +1193,7 @@ export default async function AdminMetricsPage({ searchParams }: {
     supportDeadlinesForRequest(staff.id).catch(() => null),
     readQuoteWeek(),
     readOpsSnapshot(),
-    readEmailBatches(),
-    readCaseBatches(),
-    readCheckoutChecks(),
-    readRecoveryChecks("label-clawback-retry"),
-    readRecoveryChecks("order-dispute-recovery"),
+    readScheduledReports(),
     showCoverage ? readCatalogCoverage() : undefined,
     showMap ? readMapCoverage() : undefined,
     readRefundWorkload(staff.id),
@@ -1222,11 +1215,11 @@ export default async function AdminMetricsPage({ searchParams }: {
         </div>
         <RefundWorkload report={workload} />
         <Operations snapshot={operations} />
-        <CheckoutChecks report={checks} />
-        <ScheduledCases report={caseBatches} />
-        <ScheduledEmail report={batches} />
-        <RecoveryChecks report={retries} />
-        <RecoveryChecks report={disputes} dispute />
+        <CheckoutChecks report={scheduled.checks} />
+        <ScheduledCases report={scheduled.caseBatches} />
+        <ScheduledEmail report={scheduled.batches} />
+        <RecoveryChecks report={scheduled.retries} />
+        <RecoveryChecks report={scheduled.disputes} dispute />
       </section>
       <Snapshot stats={stats} />
       <CategoryCoverage rows={coverage} readAt={coverageReadAt} />

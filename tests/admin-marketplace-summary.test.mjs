@@ -117,10 +117,10 @@ async function render({ access = true, searches = async () => ({ state: "disable
     "@/lib/adminRefundWorkload": { readRefundWorkload: workload },
     "@/lib/adminOpsSnapshot": { readOpsSnapshot: operations },
     "@/lib/shipping-token": { PACKAGE_FULFILLMENT: packages },
-    "@/lib/adminRecoveryChecks": { readRecoveryChecks: job => job === "order-dispute-recovery" ? disputes() : retries() },
-    "@/lib/adminCheckoutChecks": { readCheckoutChecks: checks },
-    "@/lib/adminCaseBatches": { readCaseBatches: caseBatches },
-    "@/lib/adminEmailBatches": { readEmailBatches: batches },
+    "@/lib/adminScheduledRuns": { readScheduledReports: async () => ({
+      batches: await batches(), caseBatches: await caseBatches(), checks: await checks(),
+      retries: await retries(), disputes: await disputes(),
+    }) },
     "@/lib/adminCatalogCoverage": { readCatalogCoverage: coverage },
     "@/lib/adminMapCoverage": { readMapCoverage: mapCoverage },
     "@/lib/adminPageAccess": { requireAdminPageAccess: async (role) => {

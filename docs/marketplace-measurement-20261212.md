@@ -269,9 +269,15 @@ orders, and orders still awaiting resolution. Include a separate count of missin
 New-shop activation rates need a full observation period. Keep exact financial exceptions in the
 operational queue even when a small public or reporting slice would be suppressed.
 
+### Scheduled report coverage
+
+After the administrator and PIN checks, one statement reads five reports at the same instant. It looks up 211 fixed `CronRun` keys across checkout (96), email (12), cases (7), postage (48) and dispute recovery (48). Each job has its own allowed counters. Only report and slot positions, status categories and eligible numeric counts reach the reader. No job IDs or raw results are returned.
+
+An unusable summary is excluded from its own report. A failed database read makes all five unavailable together. The separate hourly monitor and queues remain independent. Check those and the worker alerts during an outage. Missing data must never be interpreted as zero activity.
+
 ### Daily case follow-up
 
-Read the seven most recent daily 08 UTC job records after 09:01 UTC, allowing the hour for a late start and a minute for execution. The administrator page checks the current role and PIN first. One indexed read of `CronRun` selects only completion state and three numeric results. This uses existing operations access independently of the weekly case report. No case text, party details, job errors or case identifiers are returned.
+Read the seven most recent daily 08 UTC job records after 09:01 UTC, allowing the hour for a late start and a minute for execution. The administrator page checks the current role and PIN first. For cases the shared scheduled read selects completion state and three numeric results. This uses existing operations access independently of the weekly case report. No case text, party details, job errors or case identifiers are returned.
 
 - `stalePendingClosed` counts automatic resolutions after more than seven days in pending close without updates. Only these count toward `closed`. Older job summaries added escalations to that field, so the dashboard ignores it.
 - `abandonedEscalated` counts open cases past the maker response deadline. `staleDiscussionEscalated` counts discussions without updates for more than 30 days. Both move to staff review. The link shows all cases currently under review, including cases that reached staff by other routes.
@@ -364,7 +370,7 @@ Read the last 48 complete half-hour UTC windows after a one-minute grace period.
 - **Held by quota** covers recorded limit decisions. Other deferrals can include unavailable quota checks, provider configuration or missing unsubscribe setup. Those deferrals advance the next attempt, so jobs can keep waiting without being overdue. When at least two runs report them, check service availability and configuration. This is a prompt for review. The runs need not be consecutive or involve the same messages.
 - **Skipped or claim changed** covers an ineligible job or a claim the worker could no longer finalize. It does not establish that a customer unsubscribed.
 
-The ADMIN and PIN gates precede a primary-key read of at most twelve existing job summaries. Only status categories and allowlisted numeric fields leave the query. Reject invalid counts, broken timing and inconsistent totals. There are no new events, permissions, identifiers, open pixels or browser requests. These staff operations counts stay separate from weekly customer groups and use no email table access. See [verification](analytics-review-20261212.md#december-13-scheduled-email-batches).
+The shared scheduled read includes at most twelve existing email job summaries. Reject invalid counts, broken timing and inconsistent totals. There are no new events, permissions, identifiers, open pixels or browser requests. These staff operations counts stay separate from weekly customer groups and use no email table access. See [verification](analytics-review-20261212.md#december-13-scheduled-email-batches).
 
 ### Support deadlines
 
