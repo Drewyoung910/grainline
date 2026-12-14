@@ -602,7 +602,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // Loading rows and looking up a previous payment are independent. A
   // successful cart read cannot clear an unresolved payment lookup.
   const [resumeIssue, setResumeIssue] = React.useState<
-    "retry" | "sign-in" | "receipt" | null
+    "retry" | "sign-in" | "receipt" | "separate-paid" | null
   >(null);
   const activePaymentIdRef = React.useRef<string | null>(null);
   const [paymentView, setPaymentView] = React.useState(0);
@@ -776,6 +776,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
       const data = await res.json();
       if (generation !== resumeGenerationRef.current) return "aborted";
+      if (res.status === 409 && data?.code === "SEPARATE_PAID_CHECKOUTS") {
+        setResumeIssue("separate-paid");
+        return "failed";
+      }
       if (!res.ok) throw new Error(data?.error || "Could not resume checkout.");
       // Never filter away a malformed payment and interpret what remains
       // as permission to start over. The server returns all three lists.
@@ -1549,6 +1553,17 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         {resumeIssue === "receipt" ? "Opening your receipt…" : "Checking payment status…"}
       </main>
     );
+
+  if (resumeIssue === "separate-paid") {
+    return (
+      <CartEmptyState
+        title="You paid for separate checkouts"
+        description="Check your orders for each purchase. Recently paid orders may take a moment to appear."
+      >
+        <Link href="/account/orders" className="btn btn-primary">View orders</Link>
+      </CartEmptyState>
+    );
+  }
 
   if (resumeIssue) {
     const signIn = resumeIssue === "sign-in";

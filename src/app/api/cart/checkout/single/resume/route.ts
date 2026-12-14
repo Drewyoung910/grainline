@@ -73,10 +73,18 @@ export async function GET(req: Request) {
     const me = await ensureUserByClerkId(userId);
     const checkoutLockKey = singleCheckoutLockKey(me.id, listingId);
     const lock = await getCheckoutLock(checkoutLockKey);
-    if (!lock || lock.state === "preparing") return privateJson(EMPTY_RESUME);
+    // A preparing lock can already have a provider session. Wait for the
+    // original request to publish its result before offering a new checkout.
+    if (lock === null) return privateJson(EMPTY_RESUME);
     if (!isReadyCheckoutLock(lock)) return unverifiedCheckout();
 
-    const session = await stripe.checkout.sessions.retrieve(lock.sessionId);
+    const session = await stripe.checkout.sessions.retrieve(
+      lock.sessionId, {}, { timeout: 5_000, maxNetworkRetries: 0 },
+    ).catch((error: unknown) => {
+      logServerError(error, { source: "single_checkout_resume_retrieve", level: "warning" });
+      return null;
+    });
+    if (!session) return unverifiedCheckout();
     // Paid/complete state is bound to the server-held Session, buyer, listing,
     // lock key and payload hash. Do not compare Stripe seller metadata to
     // itself, and do not make a terminal result depend on later listing state.

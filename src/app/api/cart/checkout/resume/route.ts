@@ -265,6 +265,11 @@ export async function GET(req: Request) {
       });
     }
 
+    // A full reload has no client-side record of which attempt was last.
+    // Cart ordering cannot choose a receipt across independent purchases.
+    if (!activeCheckoutGroupId && new Set(paid.values()).size > 1) {
+      return privateJson({ code: "SEPARATE_PAID_CHECKOUTS" }, { status: HTTP_STATUS.CONFLICT });
+    }
     for (const [sessionId, groupId] of paid) {
       activeCheckoutGroupId ??= groupId;
       if (groupId !== activeCheckoutGroupId) continue;
@@ -283,6 +288,13 @@ export async function GET(req: Request) {
     const recentCompletedReservations = completedCheckoutGroupId
       ? recentCompletedReservationRows
       : [];
+
+    // A webhook may commit between the provider read and the reservation
+    // query. Never return a payable form for a now-completed reservation.
+    if (recentCompletedReservations.some(row =>
+      row.checkoutGroupId === completedCheckoutGroupId &&
+      clientSecrets.some(entry => entry.sessionId === row.stripeSessionId)
+    )) return unverifiedCheckout();
 
     // If the only evidence of payment is temporarily unreadable, do not
     // send the buyer back to start over. Keep other verified sellers usable.

@@ -15,6 +15,7 @@ function source(path) {
 
 function singleResumeRouteFixture({
   session: routeSession,
+  retrieve = async () => routeSession,
   routeLock = lock,
   listing = sourceListing,
 }) {
@@ -44,7 +45,7 @@ function singleResumeRouteFixture({
     },
     "@/lib/stripe": {
       stripe: {
-        checkout: { sessions: { retrieve: async () => routeSession } },
+        checkout: { sessions: { retrieve } },
       },
     },
     "@/lib/privateResponse": {
@@ -360,6 +361,34 @@ describe("single-checkout last-stock recovery", () => {
     }
   });
 
+  it("does not treat a Buy Now checkout being created in another tab as absent", async () => {
+    let reads = 0;
+    const fixture = singleResumeRouteFixture({
+      routeLock: { state: "preparing", payloadHash: lock.payloadHash },
+      retrieve: async () => { reads++; return session; },
+    });
+    const response = await fixture.get();
+    assert.equal(response.status, 503);
+    assert.equal(reads, 0);
+    assert.doesNotMatch(await response.text(), /cs_|secret|clientSecret/);
+  });
+
+  it("Buy Now status reads are bounded and a provider outage leaves a retry", async () => {
+    const requests = [];
+    const fixture = singleResumeRouteFixture({
+      retrieve: async (...args) => { requests.push(args); throw new Error("provider unavailable"); },
+    });
+    const response = await fixture.get();
+    assert.equal(requests.length, 1);
+    const [id, , options] = requests[0];
+    assert.equal(id, lock.sessionId);
+    assert.equal(options?.maxNetworkRetries, 0);
+    assert.ok(options.timeout > 0 && options.timeout <= 5000);
+    assert.equal(response.status, 503);
+    assert.equal(fixture.state.listingReads, 0);
+    assert.doesNotMatch(await response.text(), /cs_|secret|provider unavailable/i);
+  });
+
   it("accepts the same exact binding in Stripe live mode", () => {
     const liveLock = {
       ...lock,
@@ -603,10 +632,10 @@ describe("single-checkout last-stock recovery", () => {
     assert.match(route, /sellerCheckoutPrivateState\(\{/);
     assert.match(
       route,
-      /stripe\.checkout\.sessions\.retrieve\(lock\.sessionId\)/,
+      /stripe\.checkout\.sessions\.retrieve\(\s*lock\.sessionId,/,
     );
     assert.ok(
-      route.indexOf("stripe.checkout.sessions.retrieve(lock.sessionId)") <
+      route.indexOf("stripe.checkout.sessions.retrieve(") <
         route.indexOf("sellerSingleCheckoutResumeSource(me.id, listingId)"),
     );
     assert.match(

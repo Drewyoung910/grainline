@@ -148,3 +148,17 @@ describe("checkout lock state guards", () => {
     assert.match(stockRestore, /if \(transition\.checkoutLockKey\) \{\s*await releaseCheckoutLock\(transition\.checkoutLockKey, sessionId\);/s);
   });
 });
+
+it("only a missing checkout lock is absence and malformed Redis data never reaches logs", async () => {
+  const { loadWithStubs } = await import("./helpers/load-with-stubs.mjs");
+  let raw = null;
+  const { getCheckoutLock } = loadWithStubs("src/lib/checkoutSessionLock.ts", {
+    "@/lib/ratelimit": { redis: { createScript() {}, get: async () => raw } },
+  });
+  assert.equal(await getCheckoutLock("fixture"), null);
+  const lock = { state: "preparing", payloadHash: "a".repeat(32), createdAt: 1 };
+  for (raw of [lock, JSON.stringify(lock)]) assert.deepEqual(await getCheckoutLock("fixture"), lock);
+  for (raw of ["cs_private_secret_truncated", "", "null", false, 0, [], "[]", {}, { state: "unknown" }]) {
+    await assert.rejects(getCheckoutLock("fixture"), { message: "Invalid checkout lock" });
+  }
+});

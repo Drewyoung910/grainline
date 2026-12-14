@@ -34,13 +34,22 @@ export function checkoutPayloadHash(value: unknown): string {
 
 export async function getCheckoutLock(key: string): Promise<CheckoutLock | null> {
   const raw = await redis.get<string | CheckoutLock>(key);
-  if (!raw) return null;
-  if (typeof raw === "object") return raw as CheckoutLock;
-  try {
-    return JSON.parse(raw) as CheckoutLock;
-  } catch {
-    return null;
+  if (raw === null) return null;
+  // Redis can return decoded objects or text. Never expose parser excerpts
+  // (which can contain a client secret), or report corruption as absence.
+  let lock: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      lock = JSON.parse(raw);
+    } catch {
+      throw new Error("Invalid checkout lock");
+    }
   }
+  if (!lock || typeof lock !== "object" || !("state" in lock) ||
+      (lock.state !== "preparing" && lock.state !== "ready")) {
+    throw new Error("Invalid checkout lock");
+  }
+  return lock as CheckoutLock;
 }
 
 export async function acquireCheckoutLock(key: string, payloadHash: string): Promise<string | null> {

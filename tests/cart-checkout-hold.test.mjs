@@ -2164,3 +2164,42 @@ test("bounded recovery never offers cancellation of only the known part of a che
     assert.equal((await subject.get()).status, 503);
   }
 });
+
+for (const reverse of [false, true]) {
+  test("separately paid checkouts cannot pick a receipt by cart order, reversed=" + reverse, async () => {
+    const shops = checkoutSellers(2);
+    for (const shop of shops) {
+      shop.status = "complete";
+      shop.paymentStatus = "paid";
+      shop.metadata.checkoutGroupId = "group-" + shop.sellerId;
+    }
+    const subject = resumeRoute({ sessionConfigs: reverse ? shops.reverse() : shops });
+    const banner = await (await subject.get("?open=1")).json();
+    assert.equal(heldCheckoutFromResume(banner), null);
+    const result = await subject.get();
+    assert.equal(result.status, 409);
+    const body = await result.json();
+    assert.equal(body.code, "SEPARATE_PAID_CHECKOUTS");
+    assert.doesNotMatch(JSON.stringify(body), /cs_|secret|Address|group-/);
+    assert.equal(subject.state.completedLookups, 0);
+    for (const shop of shops) shop.metadata.checkoutGroupId = "shared";
+    const same = await (await subject.get()).json();
+    assert.deepEqual(same.completedSessionIds, shops.map(shop => shop.sessionId));
+  });
+}
+
+test("a payment completed between reading its lock and order history cannot remain payable", async () => {
+  const shops = checkoutSellers(2);
+  for (const shop of shops) shop.metadata.checkoutGroupId = "group";
+  const subject = resumeRoute({ sessionConfigs: shops,
+    completedRows: [{ stripeSessionId: "cs_0", checkoutGroupId: "group" }] });
+  const result = await subject.get();
+  assert.equal(result.status, 503);
+  assert.doesNotMatch(await result.text(), /cs_|secret|Address/);
+  assert.deepEqual(subject.state.retrieved, ["cs_0", "cs_1"]);
+  shops[0].status = "complete";
+  shops[0].paymentStatus = "paid";
+  const next = await (await subject.get()).json();
+  assert.deepEqual(next.completedSessionIds, ["cs_0"]);
+  assert.deepEqual(next.clientSecrets.map(row => row.sessionId), ["cs_1"]);
+});

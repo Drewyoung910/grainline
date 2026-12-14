@@ -1741,3 +1741,14 @@ test("a manual recheck retires the prior panel even when the same session remain
   current.onComplete();
   assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_open&session_ids=cs_first");
 });
+
+test("separate paid checkouts offer order history instead of guessing a receipt", async t => {
+  const f = cartScreen(t, [], () => response({ code: "SEPARATE_PAID_CHECKOUTS" }, 409));
+  f.view();
+  await flush();
+  const view = f.view();
+  assert.ok(view.some(n => n.props.title === "You paid for separate checkouts"));
+  assert.ok(view.some(n => n.props.href === "/account/orders"));
+  assert.equal(view.some(n => n.type === "panel" || n.props.children === "Check payment status"), false);
+  assert.deepEqual(f.navigation, []);
+});
