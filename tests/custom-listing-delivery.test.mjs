@@ -326,7 +326,7 @@ test("real owner insert rejects a second submission and ready-card reuse recheck
   await db.exec(`
     CREATE TYPE "ListingStatus" AS ENUM ('ACTIVE', 'DRAFT', 'PENDING_REVIEW', 'SOLD', 'SOLD_OUT', 'HIDDEN');
     CREATE TYPE "Category" AS ENUM ('FURNITURE');
-    CREATE TYPE "ListingType" AS ENUM ('MADE_TO_ORDER');
+    CREATE TYPE "ListingType" AS ENUM ('MADE_TO_ORDER', 'IN_STOCK');
     CREATE TABLE "Photo" (id text PRIMARY KEY, "listingId" text, url text, "originalUrl" text,
       "altText" text, "sortOrder" int, "createdAt" timestamp);
     CREATE TABLE "ListingVariantGroup" ("listingId" text);
@@ -431,12 +431,15 @@ test("real owner insert rejects a second submission and ready-card reuse recheck
     const end = sql.indexOf("REVOKE ALL ON FUNCTION", start);
     assert.ok(start >= 0 && end > start);
     await db.exec(sql.slice(start, end));
-    const { canReopenCustomSale } = ownerAccess(port);
+    const { canReopenCustomSale, listingHasNoOpenCheckout } = ownerAccess(port);
+    assert.equal(await listingHasNoOpenCheckout(port, "maker", piece), true);
+    assert.equal(await listingHasNoOpenCheckout(port, "buyer", piece), false);
     assert.equal(await canReopenCustomSale("maker", piece), true);
     assert.equal(await canReopenCustomSale("buyer", piece), false);
     await db.query(`INSERT INTO "CheckoutStockReservation" VALUES ('SESSION_CREATED','[]',$1)`,
       [JSON.stringify({ items: [{ listing: { id: piece } }] })]);
     assert.equal(await canReopenCustomSale("maker", piece), false);
+    assert.equal(await listingHasNoOpenCheckout(port, "maker", piece), false);
     await db.exec('DELETE FROM "CheckoutStockReservation"');
     await db.exec(sqlFunction(null, "grainline_listing_owner_delete_lock"));
     await db.exec(sqlFunction(null, "grainline_listing_owner_review_transition"));
@@ -462,6 +465,7 @@ test("real owner insert rejects a second submission and ready-card reuse recheck
     await db.query(`INSERT INTO "CheckoutStockReservation" VALUES ('SESSION_CREATED','[]',$1)`,
       [JSON.stringify({ items: [{ listing: { id: piece } }] })]);
     assert.equal(await transition("ACTIVE"), false);
+    assert.equal(await listingHasNoOpenCheckout(port, "maker", piece), false);
     await db.exec('DELETE FROM "CheckoutStockReservation"');
     await db.query('INSERT INTO "OrderItem" VALUES ($1)', [piece]);
     assert.equal(await canReopenCustomSale("maker", piece), false);
@@ -517,6 +521,57 @@ test("real owner insert rejects a second submission and ready-card reuse recheck
       assert.equal((await listingOwnerActionState("maker", "live")).status, status);
     }
     await db.exec(`DELETE FROM "Listing" WHERE id IN ('live', 'draft')`);
+  });
+  await t.test("locked buyer and thread authorize photo-free edits, with review and stock preserved", async () => {
+    await db.exec('ALTER TABLE "Listing" ADD COLUMN "priceVersion" int DEFAULT 1');
+    await db.exec(sqlFunction(null, "grainline_listing_owner_content_update"));
+    const edit = async (overrides = {}) => {
+      const row = await listingOwnerActionState("maker", piece);
+      return ownerAccess(port).updateListingOwnerContent(port, {
+        ...input, listingId: piece, expectedUpdatedAt: row.updatedAt, expectedStatus: row.status,
+        expectedListingType: row.listingType, incrementPriceVersion: false, allowEmptyPhotos: true,
+        ...overrides,
+      });
+    };
+    await db.exec(`UPDATE "Listing" SET status='DRAFT', "updatedAt"=timestamp '2099-01-01'`);
+    const stamp = (await listingOwnerActionState("maker", piece)).updatedAt;
+    await assert.rejects(edit(), /content-update input is invalid/);
+    const draft = readFileSync("docs/rls-drafts/listing-owner-edit-parity.sql", "utf8");
+    await db.exec(draft.slice(draft.indexOf("CREATE OR REPLACE FUNCTION"), draft.indexOf("COMMIT;")));
+    for (const column of ["reservedForUserId", "customOrderConversationId"]) {
+      await db.exec(`UPDATE "Listing" SET "${column}"=NULL`);
+      await assert.rejects(edit(), /requires a photo/);
+      await db.query(`UPDATE "Listing" SET "${column}"=$1`, [input[column]]);
+    }
+    const savedDraft = await edit();
+    assert.equal(savedDraft.approvedStatus, "DRAFT");
+    assert.equal(savedDraft.updatedAt.getTime(), stamp.getTime() + 1);
+    assert.equal((await edit({ expectedUpdatedAt: stamp })).applied, false);
+    await db.exec(`UPDATE "Listing" SET status='SOLD_OUT', "listingType"='IN_STOCK', "stockQuantity"=0,
+      "updatedAt"=timestamp '2026-12-01'`);
+    const approve = async result => {
+      const { rows } = await db.query(`
+        SELECT * FROM public.grainline_listing_owner_review_transition(
+          $1, $2::timestamp, 'PENDING_REVIEW', $3, ARRAY[]::text[], 1::double precision)
+      `, [piece, result.updatedAt, result.approvedStatus]);
+      return rows[0].applied;
+    };
+    const privateEdit = await edit();
+    assert.equal(privateEdit.approvedStatus, "SOLD_OUT");
+    assert.equal((await listingOwnerActionState("maker", piece)).status, "PENDING_REVIEW");
+    assert.equal(await approve(privateEdit), true);
+    assert.equal((await listingOwnerActionState("maker", piece)).status, "SOLD_OUT");
+    await db.exec(`UPDATE "Listing" SET status='SOLD_OUT', "isPrivate"=false, "listingType"='IN_STOCK', "stockQuantity"=0`);
+    await assert.rejects(edit(), /requires a photo/);
+    const result = await edit({ allowEmptyPhotos: false, photos: [
+      { url: "https://example.test/desk.jpg", originalUrl: "https://example.test/desk.jpg", altText: "Desk" },
+    ] });
+    assert.equal(result.approvedStatus, "ACTIVE");
+    assert.equal(result.requiresReview, true);
+    assert.equal(await approve(privateEdit), false);
+    assert.equal(await approve(result), true);
+    assert.equal((await listingOwnerActionState("maker", piece)).status, "ACTIVE");
+    await db.exec(`UPDATE "Listing" SET "isPrivate"=true, status='PENDING_REVIEW'`);
   });
   const savedRow = await listingOwnerActionState("maker", piece);
   assert.equal(savedRow.customOrderConversationId, "thread");

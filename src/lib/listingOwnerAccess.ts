@@ -879,6 +879,16 @@ export async function customSaleHasNoOrders(client: DbUserContextTransactionClie
   return rows.length === 1 && rows[0].hasOrderItems === false && rows[0].hasCheckoutReservations === false;
 }
 
+// Call under the same listing lock as the type change. Past orders do
+// not block it, but a live checkout still depends on the old stock model.
+export async function listingHasNoOpenCheckout(client: DbUserContextTransactionClient, userId: string, listingId: string) {
+  const rows = await client.$queryRaw<Array<{ hasCheckoutReservations: boolean }>>`
+    SELECT "hasCheckoutReservations"
+    FROM public.grainline_listing_delete_reference_state(${userId}::text, ${listingId}::text)
+  `;
+  return rows.length === 1 && rows[0].hasCheckoutReservations === false;
+}
+
 export function assignListingOwnerMetros(
   userId: string,
   input: Readonly<{
@@ -1159,6 +1169,7 @@ export async function updateListingOwnerContent(
     expectedUpdatedAt: Date;
     expectedStatus: ListingStatus;
     expectedListingType: ListingType;
+    allowEmptyPhotos: boolean;
     title: string;
     description: string;
     priceCents: number;
@@ -1266,7 +1277,7 @@ export async function updateListingOwnerContent(
     input.photos,
     input.variantGroups,
     input.priceCents,
-    false,
+    input.allowEmptyPhotos === true,
   );
 
   const rows = await client.$queryRaw<ListingOwnerContentUpdateRow[]>`

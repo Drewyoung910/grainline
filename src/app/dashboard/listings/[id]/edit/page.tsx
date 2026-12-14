@@ -15,6 +15,7 @@ import TagsInput from "@/components/TagsInput";
 import { ListingStatus, type ListingType } from "@prisma/client";
 import { sanitizeText, sanitizeRichText, truncateText } from "@/lib/sanitize";
 import { publicListingPath } from "@/lib/publicPaths";
+import { getPrismaRawSqlState } from "@/lib/prismaRawSqlError";
 import { listingEditBlockReason } from "@/lib/listingEditState";
 import { parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
@@ -46,6 +47,7 @@ import { userClerkGate } from "@/lib/userIdentityAccess";
 import { sellerOwnerCore, sellerOwnerListingReview } from "@/lib/sellerProfileOwnerAccess";
 import {
   type ListingOwnerEditorState,
+  listingHasNoOpenCheckout,
   listingOwnerActionState,
   listingOwnerAiReviewContext,
   listingOwnerEditor,
@@ -272,12 +274,20 @@ async function updateListing(
   if (revisions.length !== 1 || revisions[0] !== editorRevision(listing)) {
     return { ok: false, error: "This listing changed since you opened it. Copy your edits, then reload to see the latest version." };
   }
+  const changingType = listingType !== stockContext.listingType;
+  if (changingType) {
+    const stockRevisions = formData.getAll("editorStockRevision");
+    if (stockRevisions.length !== 1 || stockRevisions[0] !== String(listing.updatedAt.getTime())) {
+      return { ok: false, error: "The listing changed. Copy your edits and reload to check stock before changing the listing type." };
+    }
+  }
   const manifests = formData.getAll("photoManifestJson");
   if (manifests.length !== 1) return { ok: false, error: "Check your listing photos and try again." };
   const photoManifest = parsePhotoManifestField(manifests[0], listing.photos, userId);
   if (!photoManifest.ok) return { ok: false, error: photoManifest.error };
   // Photos are optional on a private custom listing, as its create form says.
-  if (photoManifest.photos.length === 0 && !listing.isPrivate) {
+  const allowEmptyPhotos = Boolean(listing.isPrivate && listing.reservedForUserId && listing.customOrderConversationId);
+  if (photoManifest.photos.length === 0 && !allowEmptyPhotos) {
     return { ok: false, error: "Add at least one listing photo before saving." };
   }
   const existingPhotoUrls = new Set(
@@ -336,11 +346,14 @@ async function updateListing(
       // is an explicit, separately identified inventory operation in this same
       // transaction, so replay cannot recreate stock after a later conversion.
       const scope = { listingId, sellerId: listing.sellerId, actorId: actor.id };
-      const modeMutation = listingType !== stockContext.listingType
+      const modeMutation = changingType
         ? await prepareListingStockMutation(tx, scope, stockContext, {
             kind: "listing-type", previousType: stockContext.listingType, listingType, stockQuantity,
           })
         : null;
+      if (changingType && !modeMutation) {
+        throw new StockMutationConflict("Couldn’t confirm stock. Reload before changing the listing type.");
+      }
       if (modeMutation?.replayed) throw new StockMutationConflict("This listing-type change was already saved. Refresh the listing before editing again.");
       const locked = modeMutation?.listing ?? await lockListingStock(tx, scope);
       if (!locked || locked.listingType !== stockContext.listingType || locked.status !== listing.status) {
@@ -348,11 +361,15 @@ async function updateListing(
       }
       const lockedBlockReason = listingEditBlockReason({ ...locked, status: locked.status as ListingStatus });
       if (lockedBlockReason) throw new StockMutationConflict(lockedBlockReason);
+      if (modeMutation && !(await listingHasNoOpenCheckout(tx, actor.id, listingId))) {
+        throw new StockMutationConflict("A checkout may still be open. Keep the current listing type or try again when checkout finishes.");
+      }
       const updated = await updateListingOwnerContent(tx, {
         listingId,
         expectedUpdatedAt: listing.updatedAt,
         expectedStatus: listing.status,
         expectedListingType: stockContext.listingType,
+        allowEmptyPhotos: locked.isPrivate && allowEmptyPhotos,
         title,
         description,
         priceCents,
@@ -408,6 +425,9 @@ async function updateListing(
       queueCheckoutSessionExpiryForListing(listingId, listing.sellerId, "listing_edit_pending_review");
     }
   } catch (error) {
+    if (allowEmptyPhotos && photoManifest.photos.length === 0 && getPrismaRawSqlState(error) === "22023") {
+      return { ok: false, error: "This custom listing wasn’t saved. Add a photo or try again later." };
+    }
     // The token behind a listing-type change is issued by the server when this
     // page loads, so the shared "check your device clock" text would be wrong.
     if (error instanceof StockMutationExpired) {
@@ -714,7 +734,7 @@ export default async function EditListingPage(props: {
       <ActionForm key={JSON.stringify([actor.id, id, sp.saveId])} action={updateListing.bind(null, id, {
         listingType: listing.listingType, mutationId: randomUUID(), issuedAt: Date.now(),
       })} className="space-y-4 mb-10" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
-        <ListingEditorRevision revision={editorRevision(listing)} />
+        <ListingEditorRevision revision={editorRevision(listing)} stockRevision={String(listing.updatedAt.getTime())} />
         {/* Section order intentionally mirrors the create-listing page:
             Title, Description, Meta, Materials, Product dimensions, Price,
             Tags, Listing type/variants, and Packaged dimensions.

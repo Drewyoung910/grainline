@@ -3,6 +3,7 @@ import test from "node:test";
 import { ListingStatus } from "@prisma/client";
 import * as crypto from "node:crypto";
 import * as fulfillmentDays from "../src/lib/listingFulfillmentDays.ts";
+import * as rawError from "../src/lib/prismaRawSqlError.ts";
 import * as editState from "../src/lib/listingEditState.ts";
 import * as listingEditorInput from "../src/lib/listingEditorInput.ts";
 import * as listingPrice from "../src/lib/listingPrice.ts";
@@ -33,7 +34,7 @@ function formWith(fields) {
   return form;
 }
 
-async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, publish, cacheFailures }) {
+async function loadEditAction({ listing, currentStock = listing.stockQuantity, aiApproved = true, stock = {}, checkoutClear = true, writeError, publish, cacheFailures }) {
   const statusWrites = [];
   const contentUpdates = [];
   let currentStatus = listing.status;
@@ -82,6 +83,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
       withDbUserContext: async (_userId, operation) => operation(client),
     },
     "@/lib/listingOwnerAccess": {
+      listingHasNoOpenCheckout: async () => checkoutClear,
       listingOwnerEditor: async () => ownerState(),
       listingOwnerActionState: async () => ownerState(),
       listingOwnerAiReviewContext: async () => ({
@@ -91,6 +93,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
         photoUrls: listing.photos.map((photo) => photo.url),
       }),
       updateListingOwnerContent: async (_tx, input) => {
+        if (writeError) throw writeError;
         contentUpdates.push(input);
         const requiresReview =
           currentStatus === ListingStatus.ACTIVE || currentStatus === ListingStatus.SOLD_OUT;
@@ -101,10 +104,11 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
           title: input.title,
           updatedAt: currentUpdatedAt,
           requiresReview,
-          approvedStatus:
-            listing.isPrivate || input.listingType !== "IN_STOCK" || currentStock === 0
-              ? ListingStatus.SOLD_OUT
-              : ListingStatus.ACTIVE,
+          approvedStatus: editState.approvedListingStatus(input.expectedStatus, {
+            listingType: input.listingType,
+            stockQuantity: input.expectedListingType === input.listingType ? currentStock : input.stockQuantity,
+            isPrivate: listing.isPrivate,
+          }),
         };
       },
       listingOwnerTransition: async (_userId, input) => {
@@ -123,6 +127,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
       },
     },
     "@/lib/listingEditState": editState,
+    "@/lib/prismaRawSqlError": rawError,
     "@/lib/listingFulfillmentDays": fulfillmentDays,
     "@/lib/listingPrice": listingPrice,
     "@/lib/listingMaterials": listingMaterials,
@@ -141,10 +146,12 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   const tree = await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve({}) });
   const save = findAction(tree);
   const revision = findAction(tree, "revision");
+  const stockRevision = findAction(tree, "stockRevision");
   assert.match(revision, /^[a-f0-9]{64}$/);
   return {
     action: (prev, form) => {
       form.append("editorRevision", revision);
+      form.append("editorStockRevision", stockRevision);
       return save(prev, form);
     },
     statusWrites,
@@ -188,8 +195,18 @@ const validForm = {
   variantGroupsJson: "[]", title: "Walnut desk", description: "A desk", price: "100", listingType: "MADE_TO_ORDER" };
 
 test("a private custom listing with no photos can be saved, because photos are optional for it", async () => {
-  const { action } = await loadEditAction({ listing: { ...baseListing, isPrivate: true } });
+  const { action } = await loadEditAction({ listing: { ...baseListing, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread" } });
   await assert.rejects(action(null, formWith(validForm)), /redirect:\/dashboard\/listings\/listing-1\/edit\?saved=1/);
+});
+
+test("a predecessor rejecting a photo-free custom edit gives recovery advice without swallowing other errors", async () => {
+  const listing = { ...baseListing, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread" };
+  const writeError = { name: "PrismaClientKnownRequestError", clientVersion: "7", code: "P2010", meta: { code: "22023" } };
+  const { action, statusWrites } = await loadEditAction({ listing, writeError });
+  assert.match((await action(null, formWith(validForm))).error, /Add a photo/);
+  writeError.meta.code = "42501";
+  await assert.rejects(action(null, formWith(validForm)), error => error === writeError);
+  assert.equal(statusWrites.length, 0);
 });
 
 test("a public listing still needs a photo", async () => {
@@ -209,7 +226,42 @@ const soldOutInStock = {
 const photo = { id: "photo-1", url: "https://cdn.example/a.jpg", originalUrl: "https://cdn.example/a.jpg", altText: "" };
 const inStockForm = { ...validForm, shipsWithinDays: "", listingType: "IN_STOCK", stockQuantity: "0", photoManifestJson: JSON.stringify([photo]) };
 
-test("stock restored while the AI reviews an edit brings the listing back to ACTIVE", async () => {
+test("changing type cannot discard another tab’s inventory change or skip a missing receipt lock", async () => {
+  const listing = { ...soldOutInStock, stockQuantity: 2, status: ListingStatus.ACTIVE };
+  const form = () => formWith({ ...validForm, photoManifestJson: JSON.stringify([photo]) });
+  const first = await loadEditAction({ listing, stock: { prepareListingStockMutation: assert.fail } });
+  first.changeSavedListing({ stockQuantity: 8 });
+  assert.match((await first.action(null, form())).error, /check stock/);
+  assert.equal(first.contentUpdates.length, 0);
+  const second = await loadEditAction({ listing, stock: { prepareListingStockMutation: async () => null } });
+  assert.match((await second.action(null, form())).error, /confirm stock/);
+  assert.equal(second.contentUpdates.length, 0);
+});
+
+test("sold-out conversion waits for checkout and only reopens a public piece after approval", async () => {
+  for (const [isPrivate, checkoutClear] of [[false, false], [false, true], [true, true]]) {
+    const listing = { ...soldOutInStock, isPrivate };
+    const receipts = [];
+    const { action, contentUpdates, statusWrites } = await loadEditAction({
+      listing, checkoutClear,
+      stock: {
+        prepareListingStockMutation: async () => ({ listing, replayed: false }),
+        recordListingStockMutation: async (_, __, data) => receipts.push(data),
+      },
+    });
+    const save = action(null, formWith({ ...validForm, photoManifestJson: JSON.stringify([photo]) }));
+    if (!checkoutClear) {
+      assert.match((await save).error, /checkout/);
+      assert.equal(contentUpdates.length + receipts.length + statusWrites.length, 0);
+    } else {
+      await assert.rejects(save, /redirect:/);
+      assert.deepEqual(receipts, [{ listingType: "MADE_TO_ORDER", stockQuantity: null }]);
+      assert.equal(statusWrites[0].data.status, isPrivate ? ListingStatus.SOLD_OUT : ListingStatus.ACTIVE);
+    }
+  }
+});
+
+test("stock restored before the edit commits brings the listing back to ACTIVE", async () => {
   const { action, statusWrites } = await loadEditAction({ listing: soldOutInStock, currentStock: 1 });
   await assert.rejects(action(null, formWith(inStockForm)), /redirect:/);
   assert.equal(statusWrites.length, 1);
@@ -223,7 +275,7 @@ test("an approved edit keeps a listing with no stock sold out", async () => {
   assert.equal(statusWrites[0].data.status, ListingStatus.SOLD_OUT);
 });
 
-test("an active listing whose stock ran out during review comes back sold out", async () => {
+test("an active listing whose stock ran out before the edit comes back sold out", async () => {
   const { action, statusWrites } = await loadEditAction({
     listing: { ...soldOutInStock, status: ListingStatus.ACTIVE, stockQuantity: 1 },
     currentStock: 0,
@@ -266,7 +318,7 @@ test("saving a live listing lands on its page with a saved confirmation", async 
 
 test("listing edits convert package inches and pounds back to storage units", async () => {
   const { action, contentUpdates } = await loadEditAction({
-    listing: { ...baseListing, isPrivate: true },
+    listing: { ...baseListing, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread" },
   });
   await assert.rejects(
     action(null, formWith({
@@ -293,7 +345,7 @@ test("invalid listing package values return an inline action error before mutati
     ["pkgWeightLb", "500.1"],
   ]) {
     const { action, contentUpdates } = await loadEditAction({
-      listing: { ...baseListing, isPrivate: true },
+      listing: { ...baseListing, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread" },
     });
     const result = await action(null, formWith({ ...validForm, [field]: value }));
     assert.equal(result.ok, false);
@@ -303,7 +355,7 @@ test("invalid listing package values return an inline action error before mutati
 });
 
 test("invalid variant submissions never reach the listing content write", async () => {
-  const { action, contentUpdates, statusWrites } = await loadEditAction({ listing: { ...baseListing, isPrivate: true } });
+  const { action, contentUpdates, statusWrites } = await loadEditAction({ listing: { ...baseListing, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread" } });
   for (const raw of [null, "{", '[{"name":"Wood","options":[]}]',
     '[{"name":"Wood","options":[{"label":"Oak","priceAdjustCents":-10000,"inStock":true}]}]']) {
     const form = formWith(validForm);
@@ -321,7 +373,7 @@ test("another tab's price, photos or packing edits survive a stale content save"
   for (const edit of [{ priceCents: 12000 }, { packagedWeightGrams: 1500 },
     { photos: soldOutInStock.photos }, { tags: ["oak"] }]) {
     const { action, changeSavedListing, contentUpdates } = await loadEditAction({
-      listing: { ...baseListing, isPrivate: true },
+      listing: { ...baseListing, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread" },
     });
     changeSavedListing(edit);
     const result = await action(null, formWith(validForm));
@@ -362,7 +414,7 @@ test("damaged edit payloads never clear photos, tags or packaging", async () => 
 
 test("explicit removals still work on a private listing", async () => {
   const { action, contentUpdates } = await loadEditAction({
-    listing: { ...baseListing, isPrivate: true, photos: soldOutInStock.photos, tags: ["oak"], packagedWeightGrams: 2000 },
+    listing: { ...baseListing, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread", photos: soldOutInStock.photos, tags: ["oak"], packagedWeightGrams: 2000 },
   });
   await assert.rejects(action(null, formWith(validForm)), /redirect:.*saved=1&saveId=/);
   assert.deepEqual(contentUpdates[0].photos, []);
@@ -477,7 +529,7 @@ test("publishing a reserved draft with uncertain delivery opens recovery for the
   const cacheFailures = [];
   const { action, contentUpdates } = await loadEditAction({
     cacheFailures,
-    listing: { ...baseListing, isPrivate: true, customOrderConversationId: "thread", reservedForUserId: "buyer" },
+    listing: { ...baseListing, isPrivate: true, reservedForUserId: "buyer", customOrderConversationId: "thread" },
     publish: async (id, revision) => {
       assert.equal(id, baseListing.id);
       assert.equal(revision, 1);
