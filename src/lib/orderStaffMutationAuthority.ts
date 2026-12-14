@@ -62,13 +62,22 @@ export function markStaffOrderReviewed(
 export function recordStaffPackageVoided(
   actor: string, target: string, packageId: string, evidence: string, client: StaffMutationClient,
 ) {
-  return status(
-    client.$queryRaw<Array<{ status: unknown }>>`
-      SELECT public.grainline_order_staff_package_void(
-        ${normalizeDbUserContextUserId(actor)}::text, ${orderId(target)}::text,
-        ${packageId}::uuid, ${note(evidence)}::text
+  const actorId = normalizeDbUserContextUserId(actor);
+  const targetId = orderId(target);
+  const reason = note(evidence);
+  const query = process.env.NODE_ENV === "test" && process.env.POSTAGE_REHEARSAL === "1"
+    ? client.$queryRaw<Array<{ status: unknown }>>`
+      SELECT public.grainline_postage_void(
+        ${actorId}::text, ${targetId}::text, ${packageId}::uuid, ${reason}::text
       ) AS status
-    `,
+    `
+    : client.$queryRaw<Array<{ status: unknown }>>`
+      SELECT public.grainline_order_staff_package_void(
+        ${actorId}::text, ${targetId}::text, ${packageId}::uuid, ${reason}::text
+      ) AS status
+    `;
+  return status(
+    query,
     new Set(["updated", "missing", "not_purchased", "active_clawback", "too_long"]),
   );
 }

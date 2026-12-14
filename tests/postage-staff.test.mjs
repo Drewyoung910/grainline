@@ -104,3 +104,31 @@ test("order page skips the draft read outside the pinned admin rehearsal and han
   assert.match(failed,/Postage evidence is unavailable/);
   assert.doesNotMatch(failed,/private details/);
 });
+
+test("only the explicit test rehearsal switches package voids to the receipt wrapper", async t => {
+  const { recordStaffPackageVoided } = loadWithStubs("src/lib/orderStaffMutationAuthority.ts", {
+    "@/lib/dbUserContextState": await import("../src/lib/dbUserContextState.ts"),
+  });
+  const saved = new Map(["NODE_ENV","POSTAGE_REHEARSAL"].map(k => [k, process.env[k]]));
+  t.after(() => {
+    for (const [key,value] of saved) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  const calls = [];
+  const client = {
+    async $queryRaw(sql, ...args) {
+      calls.push(sql.join("?").match(/public[.](\w+)\(/)[1]);
+      assert.deepEqual(args, ["checker","order",parcel,"Carrier confirmed cancellation"]);
+      return [{ status:"updated" }];
+    },
+  };
+  for (const [mode,flag] of [["production","1"],["development","1"],["test","0"],["test","1"]]) {
+    process.env.NODE_ENV = mode;
+    process.env.POSTAGE_REHEARSAL = flag;
+    assert.equal(await recordStaffPackageVoided("checker","order",parcel," Carrier confirmed cancellation ",client),"updated");
+    assert.throws(() => recordStaffPackageVoided("checker","order",parcel,"  ",client), TypeError);
+  }
+  const existing = "grainline_order_staff_package_void";
+  assert.deepEqual(calls,[existing,existing,existing,"grainline_postage_void"]);
+});

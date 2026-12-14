@@ -23,6 +23,7 @@ export async function confirmPostage(orderId: string, input: unknown, _previous:
     const saved = await submitPostageDecision(getOrderStaffReadClient(), actor.id, orderId, decision.data);
     revalidatePath("/admin/orders/" + orderId);
     revalidatePath("/admin/orders");
+    revalidatePath("/admin/flagged");
     if (!saved) return "The review changed. Reload the order and check the latest evidence.";
     return decision.data.action === "close" ? "Postage review closed." : "Receipt acknowledged.";
   } catch {

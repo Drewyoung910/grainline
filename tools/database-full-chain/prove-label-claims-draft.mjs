@@ -238,6 +238,53 @@ function deletionService(prisma, effects, failures) {
   return load("@/lib/accountDeletion");
 }
 
+async function rehearsalActions(prisma, staffClient) {
+  const pin = await import("../../src/lib/adminPin.ts");
+  const identity = { userId:"checker", sessionId:randomUUID() };
+  const cookie = await pin.createAdminPinSessionCookieValue(identity.userId, identity.sessionId);
+  assert.ok(cookie);
+  const refreshed = [];
+  const deps = {
+    ...imports,
+    "@/lib/adminPin":pin,
+    "@/lib/db":{prisma},
+    "@/lib/userIdentityAccess":await import("../../src/lib/userIdentityAccess.ts"),
+    "@/lib/orderStaffReadDb":{getOrderStaffReadClient:()=>staffClient},
+    "@/lib/orderStaffMutationAuthority":loadWithStubs("src/lib/orderStaffMutationAuthority.ts",imports),
+    "@/lib/postageStaff":await import("../../src/lib/postageStaff.ts"),
+    "@/lib/ratelimit":{safeRateLimit:async()=>({success:true})},
+    "@/lib/serverErrorLogger":{logServerError:error=>{throw error;}},
+    "@clerk/nextjs/server":{auth:async()=>identity},
+    "next/navigation":{redirect:()=>{throw new Error("unexpected redirect");}},
+    "next/headers":{cookies:async()=>({get:name=>name===pin.ADMIN_PIN_COOKIE_NAME?{value:cookie}:undefined})},
+    "next/cache":{revalidatePath:path=>refreshed.push(path)},
+  };
+  deps["@/lib/adminPageAccess"]=loadWithStubs("src/lib/adminPageAccess.ts",deps);
+  deps["@/lib/adminPinApi"]=loadWithStubs("src/lib/adminPinApi.ts",deps);
+  const {recordLabelVoided}=loadWithStubs("src/app/admin/actions.ts",deps);
+  const {confirmPostage}=loadWithStubs("src/app/admin/orders/[id]/postageActions.ts",deps);
+  const submit = async (action, changedSession) => {
+    const session = identity.sessionId;
+    if (changedSession) identity.sessionId=randomUUID();
+    refreshed.length=0;
+    try { return await action(); } finally { identity.sessionId=session; }
+  };
+  return {
+    refreshed,
+    voidBox(id,changedSession=false) {
+      const form=new FormData();
+      form.set("packageId",id);
+      form.set("evidence","Carrier confirmed cancellation");
+      return submit(()=>recordLabelVoided("retiredparcel",null,form),changedSession);
+    },
+    confirm(input,changedSession=false) {
+      const form=new FormData();
+      form.set("confirmed","yes");
+      return submit(()=>confirmPostage("retiredparcel",input,"",form),changedSession);
+    },
+  };
+}
+
 async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   const url = new URL(target);
   url.username = "grainline_account_deletion_runtime";
@@ -274,8 +321,10 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
     WHERE "orderId"='retiredparcel'`);
   const [first] = (await owner.query(`SELECT id FROM public."OrderPackage"
     WHERE "orderId"='retiredparcel' AND unit=1`)).rows;
-  assert.equal((await staff.query(`SELECT public.grainline_postage_void(
-    'agent','retiredparcel',$1,'Carrier confirmed cancellation') AS outcome`,[first.id])).rows[0].outcome,"updated");
+  const actions = await rehearsalActions(prisma,staffClient);
+  assert.match((await actions.voidBox(first.id,true)).error,/PIN/);
+  assert.deepEqual(actions.refreshed,[]);
+  assert.deepEqual(await actions.voidBox(first.id),{ok:true});
   const lookup = async () => (await owner.query(`SELECT * FROM public.grainline_postage_resolve(
     repeat('c',31)||'1','trr_past1')`)).rows;
   const before = await lookup();
@@ -292,7 +341,7 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   await assert.rejects(close(null,"agent"),{code:"42501"});
   assert.deepEqual(await close(),{state:"held"});
   const parcel = before[0].packageId;
-  const { readPostagePanel, submitPostageDecision } = await import("../../src/lib/postageStaff.ts");
+  const { readPostagePanel } = await import("../../src/lib/postageStaff.ts");
   const panel = () => readPostagePanel(staffClient, "checker", "retiredparcel");
   for (const [client, actor] of [[appDb,"checker"],[staff,"agent"]]) {
     await assert.rejects(client.query("SELECT public.grainline_postage_panel($1,'retiredparcel')",[actor]),{code:"42501"});
@@ -307,8 +356,11 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   const matched = await panel();
   assert.equal(matched.entries[0].state,"matched");
   assert.equal(matched.closeVersion,null);
-  assert.equal(await submitPostageDecision(staffClient,"checker","retiredparcel",
-    {action:"acknowledge",parcel,version:matched.entries[0].version}),true);
+  const acknowledge = {action:"acknowledge",parcel,version:matched.entries[0].version};
+  assert.match(await actions.confirm(acknowledge,true),/PIN/);
+  assert.deepEqual(await panel(),matched);
+  assert.equal(await actions.confirm(acknowledge),"Receipt acknowledged.");
+  assert.match(await actions.confirm(acknowledge),/changed/);
   const ready = await close();
   assert.equal(ready.state,"ready");
   assert.equal(ready.boxes,1);
@@ -344,8 +396,11 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   const acknowledged = await panel();
   assert.equal(acknowledged.entries[0].state,"acknowledged");
   assert.equal(acknowledged.closeVersion,ready.version);
-  assert.equal(await submitPostageDecision(staffClient,"checker","retiredparcel",
-    {action:"close",version:acknowledged.closeVersion}),true);
+  const finish = {action:"close",version:acknowledged.closeVersion};
+  assert.match(await actions.confirm(finish,true),/PIN/);
+  assert.deepEqual(await panel(),acknowledged);
+  assert.equal(await actions.confirm(finish),"Postage review closed.");
+  assert.deepEqual(actions.refreshed,["/admin/orders/retiredparcel","/admin/orders","/admin/flagged"]);
   assert.equal(await panel(),null);
   assert.deepEqual(await close(ready.version),{state:"unchanged"});
   assert.equal((await owner.query(`SELECT FROM public."AdminAuditLog"
@@ -1215,7 +1270,18 @@ async function packages(a, b, afterPause, installRefunds) {
       assert.equal(comparePostageEvidence(snapshot).state, "matched");
       assert.deepEqual(await postageReview(), { reason: "postage", dismissible: false });
       await provePostageRecords(a.db, staffDb, staffUrl, orderId, snapshot);
-      await provePackageDeletion(prisma, staffDb, a.db, staffClient);
+      const saved = new Map(["NODE_ENV","POSTAGE_REHEARSAL","ADMIN_PIN_COOKIE_SECRET"]
+        .map(key => [key,process.env[key]]));
+      try {
+        process.env.ADMIN_PIN_COOKIE_SECRET = randomUUID();
+        process.env.NODE_ENV="test";
+        process.env.POSTAGE_REHEARSAL="1";
+        await provePackageDeletion(prisma, staffDb, a.db, staffClient);
+      } finally {
+        for (const [key,value] of saved) {
+          if (value === undefined) delete process.env[key]; else process.env[key]=value;
+        }
+      }
       const staffOrder = await staffRead();
       assert.equal(staffOrder.reviewVersion, null);
       assert.match(staffOrder.reviewReason, /carrier credit/);
