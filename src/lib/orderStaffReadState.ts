@@ -110,6 +110,7 @@ export type StaffOrderPageEntry = Readonly<{
   giftWrappingPriceCents: number | null;
   quotedShippingAmountCents: number | null;
   fulfillmentStatus: StaffOrderFulfillmentStatus;
+  labelReview?: "cost" | "purchase";
   reviewNeeded: boolean;
   reviewNote: string | null;
   buyerLabel: string;
@@ -161,6 +162,7 @@ function pageEntry(value: unknown): StaffOrderPageEntry {
     giftWrappingPriceCents: optionalInteger(value.giftWrappingPriceCents, "page gift amount", 0, MAX_CENTS),
     quotedShippingAmountCents: optionalInteger(value.quotedShippingAmountCents, "page quoted shipping", 0, MAX_CENTS),
     fulfillmentStatus: fulfillmentStatus as StaffOrderFulfillmentStatus,
+    ...(value.labelReview === "cost" || value.labelReview === "purchase" ? { labelReview: value.labelReview } : {}),
     reviewNeeded: boolean(value.reviewNeeded, "page review flag"),
     reviewNote: optionalText(value.reviewNote, "page review note", 10_000),
     buyerLabel: text(value.buyerLabel, "page buyer label", 254),

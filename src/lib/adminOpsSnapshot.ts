@@ -1,4 +1,5 @@
 import "server-only";
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { prisma } from "@/lib/db";
 
 // One alert can involve several checks. Never add these into an incident total.
@@ -37,7 +38,7 @@ type CheckRow = {
 export type OpsSnapshot =
   | { state: "unavailable" }
   | { state: "stale" | "running" | "delayed" | "failed"; started: number }
-  | { state: "complete"; started: number; issues: { label: string; count: number; capped: boolean }[] };
+  | { state: "complete"; started: number; issues: { label: string; count: number; capped: boolean; href?: string }[] };
 
 function describe(row: CheckRow | undefined, now: number): OpsSnapshot {
   const unknown = { state: "unavailable" } as const;
@@ -59,7 +60,11 @@ function describe(row: CheckRow | undefined, now: number): OpsSnapshot {
   for (const [key, label, cap] of checks) {
     const count = row.counts[key];
     if (!Number.isSafeInteger(count) || count < 0 || (cap !== undefined && count > cap)) return unknown;
-    if (count) issues.push({ label, count, capped: count === cap });
+    if (count) issues.push({
+      label, count, capped: count === cap,
+      ...(PACKAGE_FULFILLMENT === true && key === "orderManualReviewLabelClawbackCount"
+        ? { href: "/admin/orders?filter=labels" } : {}),
+    });
   }
   if (row.ok !== (issues.length === 0)) return unknown;
   return { state: "complete", started, issues };

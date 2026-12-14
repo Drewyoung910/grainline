@@ -259,3 +259,10 @@ test("staff order and case show the same packages after PIN without substituting
     if (path.includes("orders")) assert.match(await show([]), /OLDTRACK/);
   }
 });
+
+test("staff can return to the label queue from a sale only after package preparation", async () => {
+  const searchParams = { labelPage: "2" };
+  assert.match(await staffPaymentView({ order, searchParams, packagesEnabled: true }), /← Label review/);
+  assert.match(await staffPaymentView({ order, searchParams }), /← All orders/);
+  assert.match(await staffPaymentView({ order, packagesEnabled: true }), /← All orders/);
+});

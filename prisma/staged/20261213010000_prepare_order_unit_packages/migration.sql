@@ -304,15 +304,19 @@ CREATE TRIGGER grainline_package_sync AFTER UPDATE OF "shippoRateObjectId","labe
 
 CREATE FUNCTION public.grainline_order_packages(actor text, target text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
-  SELECT jsonb_agg(jsonb_build_object(
-      'id',p.id,'itemId',p."itemId",'unit',p.unit,'carrier',coalesce(p."replacementCarrier",p.carrier),
-      'tracking',coalesce(p."replacementTracking",p.tracking),'replacement',p."replacementTracking" IS NOT NULL,
-      'voided',p."voidedAt" IS NOT NULL,'cents',CASE WHEN s."userId"=actor THEN p.cents END,
-      'held',CASE WHEN s."userId"=actor THEN COALESCE(
-        o."labelClaimStatus" IN ('PROVIDER_PENDING','PROVIDER_AMBIGUOUS','PROVIDER_RECORDED')
-        OR o."labelClawbackStatus"='MANUAL_REVIEW',false) ELSE false END
-    ) ORDER BY p."itemId",p.unit)
-  FROM public."OrderPackage" p JOIN public."Order" o ON o.id=p."orderId"
+  SELECT jsonb_build_object(
+    'held',CASE WHEN s."userId"=actor THEN COALESCE(
+      o."labelClaimStatus" IN ('PROVIDER_PENDING','PROVIDER_AMBIGUOUS','PROVIDER_RECORDED')
+      OR o."labelClawbackStatus"='MANUAL_REVIEW',false) ELSE false END,
+    'packages',COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id',p.id,'itemId',p."itemId",'unit',p.unit,'carrier',coalesce(p."replacementCarrier",p.carrier),
+        'tracking',coalesce(p."replacementTracking",p.tracking),'replacement',p."replacementTracking" IS NOT NULL,
+        'voided',p."voidedAt" IS NOT NULL,'cents',CASE WHEN s."userId"=actor THEN p.cents END
+      ) ORDER BY p."itemId",p.unit)
+      FROM public."OrderPackage" p WHERE p."orderId"=o.id
+    ),'[]'::jsonb))
+  FROM public."Order" o
     JOIN public."User" u ON u.id=actor AND NOT u.banned AND u."deletedAt" IS NULL
     LEFT JOIN public."SellerProfile" s ON s.id=o."sellerProfileId"
   WHERE o.id=target AND (s."userId"=actor OR o."buyerId"=actor);
@@ -674,6 +678,36 @@ BEGIN
   def := replace(pg_get_functiondef(prior.oid), $src$source_order."labelClawbackStatus" = 'MANUAL_REVIEW'$src$, guard);
   IF strpos(def,guard)=0 THEN RAISE EXCEPTION 'Missing label review count'; END IF;
   EXECUTE def;
+
+  -- Reuse the alert predicate before pagination. Only the existing staff wrapper
+  -- can reach this projection. Do not expose claims or provider IDs in the queue.
+  SELECT * INTO STRICT prior FROM pg_proc
+    WHERE oid='public.grainline_order_staff_page(text,text,integer,integer)'::regprocedure;
+  IF encode(sha256(convert_to(prior.prosrc,'UTF8')),'hex') <> '88c8e155f49eaca3c1c6c40d0e2824281b0e59fb2bca4823eb3d7d0ed168bc4b'
+     OR prior.proowner<>current_user::regrole OR NOT prior.prosecdef
+     OR prior.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+     OR EXISTS (SELECT FROM aclexplode(coalesce(prior.proacl,acldefault('f',prior.proowner)))
+                WHERE grantee<>prior.proowner) THEN
+    RAISE EXCEPTION 'Unexpected staff order page predecessor';
+  END IF;
+  def := replace(pg_get_functiondef(prior.oid),
+    $src$p_scope NOT IN ('ALL', 'REVIEW_NEEDED')$src$,
+    $src$p_scope NOT IN ('ALL', 'REVIEW_NEEDED', 'LABEL_REVIEW')$src$);
+  def := replace(def, $src$p_scope = 'ALL' OR source_order."reviewNeeded" = true$src$,
+    $src$p_scope = 'ALL' OR (p_scope = 'REVIEW_NEEDED' AND source_order."reviewNeeded" = true)
+        OR (p_scope = 'LABEL_REVIEW' AND ($src$ || guard || '))');
+  def := replace(def, $src$page_row."reviewNeeded",$src$,
+    $src$page_row."reviewNeeded",
+      CASE WHEN p_scope = 'LABEL_REVIEW' THEN
+        CASE WHEN page_row."labelClawbackStatus" = 'MANUAL_REVIEW' THEN 'cost' ELSE 'purchase' END
+      END AS label_review,$src$);
+  def := replace(def, $src$'id', projected_row.id,$src$,
+    $src$'id', projected_row.id,
+          'labelReview', projected_row.label_review,$src$);
+  IF strpos(def,guard)=0 OR strpos(def,'projected_row.label_review')=0 THEN
+    RAISE EXCEPTION 'Missing staff label review scope';
+  END IF;
+  EXECUTE def;
 END $release$;
 
 -- A paid first label is normal while the second box is still pending.
@@ -716,13 +750,13 @@ BEGIN
   SELECT encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n' ORDER BY proname COLLATE "C"), 'UTF8')), 'hex')
   INTO definitions
   FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
-    ('grainline_order_ops_health_summary','grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release','grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
+    ('grainline_order_staff_page','grainline_order_ops_health_summary','grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release','grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
      'grainline_order_seller_label_preflight','grainline_order_seller_label_quote_replace',
      'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
      'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
      'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
      'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship');
-  IF definitions IS DISTINCT FROM '3df9d3891c5fffbd74babba96e7ca61f11b3417b7b247bc0b8e16ef016616ebf' THEN
+  IF definitions IS DISTINCT FROM 'c2234027af56c72e0d34745c8f705cdb520c1257b8d22958b6febac40c1f9a1a' THEN
     RAISE EXCEPTION 'Package routine definitions changed %', definitions;
   END IF;
   IF NOT EXISTS (

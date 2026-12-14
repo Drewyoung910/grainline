@@ -64,9 +64,9 @@ function QueueLink({ title, count, href, overdue }: {
 function FlaggedChecks({ issues }: { issues: Extract<OpsSnapshot, { state: "complete" }>["issues"] }) {
   return (
     <dl className="mt-2 grid gap-x-6 text-sm sm:grid-cols-2">
-      {issues.map(({ label, count, capped }) => (
+      {issues.map(({ label, count, capped, href }) => (
         <div className="flex justify-between gap-3 border-t border-neutral-100 py-2" key={label}>
-          <dt>{label}</dt>
+          <dt>{href ? <Link className="underline underline-offset-4" href={href}>{label}</Link> : label}</dt>
           <dd className="font-semibold tabular-nums">
             {capped && <span className="sr-only">At least </span>}{number.format(count)}{capped && <span aria-hidden="true">+</span>}
           </dd>

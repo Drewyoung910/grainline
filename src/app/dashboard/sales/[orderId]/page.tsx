@@ -1,7 +1,5 @@
 // src/app/dashboard/sales/[orderId]/page.tsx
 import { carrierTrackingUrl } from "@/lib/carrierTracking";
-import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
-import { orderPackages } from "@/lib/orderLabelAuthority";
 import PackageTracking, { packageName, packageProgress } from "@/components/PackageTracking";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
@@ -110,11 +108,13 @@ export default async function SellerOrderDetailPage({
   const order = await readSellerOrderDetail(me.id, orderId);
 
   if (!order) notFound();
-  const packages = PACKAGE_FULFILLMENT === true ? await orderPackages(me.id, order.id) : [];
+  const { packages, labelHeld } = order;
   const { summary, partial, replacementBox, hasVoidedLabel } = packageProgress(packages);
   const nextBox = replacementBox ?? packages.find(parcel => !parcel.carrier);
   const voidedCostCents = packages.reduce((sum, parcel) => sum + (parcel.voided ? parcel.cents ?? 0 : 0), 0);
-  const labelHeld = packages.some(parcel => parcel.held);
+  const labelNotice = (
+    <p role="status">A label is being processed or needs review. Refresh before continuing. If it stays pending, contact support.</p>
+  );
   const postageReview = voidedCostCents > 0 || labelHeld;
   const hasOutsidePostage = packages.some(parcel => parcel.replacement || (parcel.carrier && parcel.cents === null));
   const previousCostCents = packages.reduce((sum, parcel) => sum + (parcel.cents ?? 0), 0);
@@ -794,7 +794,7 @@ export default async function SellerOrderDetailPage({
                     {packageName(myItems.find(item => item.id === nextBox.itemId), nextBox.unit)}
                   </p>
                   {labelHeld ? (
-                    <p role="status">A label is being processed or needs review. Refresh before continuing. If it stays pending, contact support.</p>
+                    labelNotice
                   ) : replacementBox ? (
                     <>
                       <p className="text-sm">The original label was voided or reconciled. If you shipped this box with a replacement label bought elsewhere, enter its new tracking number. This won’t buy postage or issue a credit.</p>
@@ -816,27 +816,29 @@ export default async function SellerOrderDetailPage({
                 </section>
               )}
               {!packages.length && method === "SHIPPING" && ((status === "PENDING" && !caseUnresolved) || order.labelStatus === "PURCHASED") && (
-                <div className="space-y-4">
-                  <LabelSection
-                    allowDownload={!caseUnresolved}
-                    orderId={order.id}
-                    labelStatus={order.labelStatus ?? null}
-                    labelCarrier={order.labelCarrier ?? null}
-                    labelTrackingNumber={order.labelTrackingNumber ?? null}
-                    labelPurchasedAt={order.labelPurchasedAt?.toISOString() ?? null}
-                    fulfillmentStatus={status}
-                    shippingAmountCents={shipping}
-                    shippingTitle={order.shippingTitle}
-                    currency={currency}
-                  />
+                labelHeld && order.labelStatus !== "PURCHASED" ? labelNotice : (
+                  <div className="space-y-4">
+                    <LabelSection
+                      allowDownload={!caseUnresolved}
+                      orderId={order.id}
+                      labelStatus={order.labelStatus ?? null}
+                      labelCarrier={order.labelCarrier ?? null}
+                      labelTrackingNumber={order.labelTrackingNumber ?? null}
+                      labelPurchasedAt={order.labelPurchasedAt?.toISOString() ?? null}
+                      fulfillmentStatus={status}
+                      shippingAmountCents={shipping}
+                      shippingTitle={order.shippingTitle}
+                      currency={currency}
+                    />
 
-                  {status === "PENDING" && !caseUnresolved && <div className="border-t border-neutral-100 pt-3 space-y-2">
-                    <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide">
-                      Already shipped? Enter tracking manually
-                    </div>
-                    <FulfillmentActionForm orderId={order.id} action="shipped" />
-                  </div>}
-                </div>
+                    {status === "PENDING" && !caseUnresolved && order.labelStatus !== "PURCHASED" && <div className="border-t border-neutral-100 pt-3 space-y-2">
+                      <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide">
+                        Already shipped? Enter tracking manually
+                      </div>
+                      <FulfillmentActionForm orderId={order.id} action="shipped" />
+                    </div>}
+                  </div>
+                )
               )}
 
               {method === "SHIPPING" && status === "SHIPPED" && !replacementBox && (

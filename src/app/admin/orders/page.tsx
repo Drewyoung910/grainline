@@ -1,3 +1,4 @@
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import LocalDate from "@/components/LocalDate";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -22,16 +23,19 @@ function fmtMoney(cents: number | null | undefined, currency = DEFAULT_CURRENCY)
 export default async function AllOrdersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; filter?: string }>;
 }) {
   const staff = await requireAdminPageAccess();
   if (!staff) return <AdminPinGate />;
-  const { page: pageParam } = await searchParams;
+  const { page: pageParam, filter } = await searchParams;
+  const labels = filter === "labels";
+  if (labels && PACKAGE_FULFILLMENT !== true) notFound();
+  const pageHref = (page: number) => `?${labels ? "filter=labels&" : ""}page=${page}`;
   const requestedPage = parseBoundedPositiveIntParam(pageParam, 1, 1000);
 
   const result = await readStaffOrderPage(
     staff.id,
-    "ALL",
+    labels ? "LABEL_REVIEW" : "ALL",
     requestedPage,
     PAGE_SIZE,
     getOrderStaffReadClient(),
@@ -42,12 +46,23 @@ export default async function AllOrdersPage({
 
   return (
     <div>
-      <h1 className="mb-1 font-display text-2xl font-semibold">All Orders</h1>
+      <h1 className="mb-1 font-display text-2xl font-semibold">{labels ? "Label review" : "All Orders"}</h1>
+      {PACKAGE_FULFILLMENT === true && (
+        <Link href={labels ? "/admin/orders" : "/admin/orders?filter=labels"} className="text-sm underline underline-offset-4">
+          {labels ? "View all orders" : "Review label purchases and costs"}
+        </Link>
+      )}
+      {labels && (
+        <p className="my-3 max-w-prose text-sm">
+          This list updates when you reload. The hourly report may show an earlier count.
+          For a purchase, ask support to confirm the carrier outcome before anyone buys another label. For a cost review, check the postage deduction.
+        </p>
+      )}
       <p className="text-sm text-neutral-500 mb-6">{total} orders total</p>
 
       {total === 0 ? (
         <div className="card-section px-6 py-16 text-center text-neutral-500">
-          No orders yet
+          {labels ? "No label purchases or costs need review." : "No orders yet"}
         </div>
       ) : (
         <>
@@ -92,6 +107,11 @@ export default async function AllOrdersPage({
                           <span className="font-mono text-xs text-neutral-500">
                             #{order.id.slice(-8)}
                           </span>
+                          {labels && order.labelReview && (
+                            <span className="text-xs font-medium">
+                              {order.labelReview === "purchase" ? "Check purchase" : "Check cost"}
+                            </span>
+                          )}
                           {order.reviewNeeded && (
                             <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
                               Review
@@ -141,7 +161,7 @@ export default async function AllOrdersPage({
                       </td>
                       <td className="sticky right-0 bg-white px-4 py-3 shadow-[-1px_0_0_#e5e5e5]">
                         <Link
-                          href={`/admin/orders/${order.id}`}
+                          href={`/admin/orders/${order.id}${labels ? `?labelPage=${safePage}` : ""}`}
                           className="group inline-flex items-center gap-1 py-1.5 font-medium text-[#2C1F1A] hover:underline text-xs whitespace-nowrap"
                         >
                           View
@@ -163,7 +183,7 @@ export default async function AllOrdersPage({
             <div className="flex gap-2">
               {safePage > 1 ? (
                 <Link
-                  href={`?page=${safePage - 1}`}
+                  href={pageHref(safePage - 1)}
                   className="btn btn-secondary btn-sm"
                 >
                   Previous
@@ -175,7 +195,7 @@ export default async function AllOrdersPage({
               )}
               {safePage < totalPages ? (
                 <Link
-                  href={`?page=${safePage + 1}`}
+                  href={pageHref(safePage + 1)}
                   className="btn btn-secondary btn-sm"
                 >
                   Next

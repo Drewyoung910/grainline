@@ -1,3 +1,4 @@
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
@@ -501,29 +502,34 @@ export function isValidProviderLabelUrl(value: unknown): value is string {
 
 export type OrderPackage = {
   id: string; itemId: string; unit: number; carrier: string | null;
-  tracking: string | null; cents: number | null; held: boolean; voided: boolean; replacement: boolean;
+  tracking: string | null; cents: number | null; voided: boolean; replacement: boolean;
 };
 
-export async function orderPackages(actorUserId: string, orderId: string, client: LabelAuthorityClient = prisma): Promise<OrderPackage[]> {
-  const actor = normalizeDbUserContextUserId(actorUserId);
-  const value = await oneResult(client, Prisma.sql`
-    SELECT public.grainline_order_packages(${actor}::text, ${id(orderId, "Order id", 191)}::text) AS result
-  `, "Order packages");
-  return parseOrderPackages(value);
+// d is the actor-scoped detail or export page. Fetch shipping in that same
+// statement so the tracking, hold and fulfillment status share a snapshot.
+export function participantOrderColumns(actor: string) {
+  return PACKAGE_FULFILLMENT === true
+    ? Prisma.sql`d.*, public.grainline_order_packages(${actor}::text, d.order_id) AS shipping`
+    : Prisma.sql`d.*`;
 }
 
-export function parseOrderPackages(value: unknown): OrderPackage[] {
-  if (value === null) return [];
+export function parseOrderShipping(value: unknown) {
+  const state = record(value, "Order shipping");
+  if (typeof state.held !== "boolean") throw new TypeError("Invalid label hold");
+  return { labelHeld: state.held, packages: parsePackages(state.packages) };
+}
+
+function parsePackages(value: unknown): OrderPackage[] {
   if (!Array.isArray(value) || value.length > 4950) throw new TypeError("Invalid package list");
   return value.map(entry => {
     const row = record(entry, "Order package");
     if (typeof row.replacement !== "boolean" || (row.replacement && (!row.voided || !row.tracking || !row.carrier))) {
       throw new TypeError("Invalid replacement tracking");
     }
-    if (typeof row.held !== "boolean" || typeof row.voided !== "boolean") throw new TypeError("Invalid package hold");
+    if (typeof row.voided !== "boolean") throw new TypeError("Invalid package void status");
     return {
       id: id(row.id, "Package id", 36), itemId: id(row.itemId, "Order item", 191),
-      unit: integer(row.unit, "Package number", 1, 99), held: row.held, voided: row.voided, replacement: row.replacement,
+      unit: integer(row.unit, "Package number", 1, 99), voided: row.voided, replacement: row.replacement,
       carrier: nullableString(row.carrier, "Package carrier", 100),
       tracking: nullableString(row.tracking, "Package tracking", 100),
       cents: row.cents === null ? null : money(row.cents, "Package postage"),

@@ -50,7 +50,20 @@ app.username = "grainline_app_runtime";
 app.password = randomUUID();
 const imports = { "@prisma/client": { Prisma }, "@/lib/dbUserContextState": context,
   "@/lib/money": money, "@/lib/textLength": length };
-const labels = loadWithStubs("src/lib/orderLabelAuthority.ts", imports);
+const labels = loadWithStubs("src/lib/orderLabelAuthority.ts", {
+  ...imports, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: true },
+});
+const participant = loadWithStubs("src/lib/orderParticipantDetailAuthority.ts", {
+  ...imports, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: true },
+  "@/lib/orderLabelAuthority": labels,
+  "@/lib/orderParticipantDetailState": await import("../../src/lib/orderParticipantDetailState.ts"),
+});
+async function orderPackages(actor, order, client) {
+  const { rows: [{ result }] } = await client.db.query(
+    "SELECT public.grainline_order_packages($1,$2) AS result", [actor, order]);
+  return result === null ? [] : labels.parseOrderShipping(result).packages;
+}
+const saleHeld = async (client, order) => (await participant.readSellerOrderDetail("maker", order, client)).labelHeld;
 const manual = loadWithStubs("src/lib/orderFulfillmentAuthority.ts", imports);
 const connections = [];
 async function connect() {
@@ -1059,6 +1072,15 @@ try {
   assert.equal((await labels.replaceSellerLabelQuote({
     ...legacy, shipmentId: "before", rates: [rate],
   }, a)).outcome, "changed");
+  const previous = loadWithStubs("src/lib/orderParticipantDetailAuthority.ts", {
+    ...imports, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: false },
+    "@/lib/orderLabelAuthority": loadWithStubs("src/lib/orderLabelAuthority.ts", {
+      ...imports, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: false },
+    }),
+    "@/lib/orderParticipantDetailState": await import("../../src/lib/orderParticipantDetailState.ts"),
+  });
+  assert.deepEqual((await previous.readSellerOrderDetail("maker", legacy.orderId, a)).packages, []);
+  assert.deepEqual((await previous.readBuyerOrderDetail("buyer", legacy.orderId, a)).packages, []);
   const pending = await labels.claimSellerLabelPurchase({ ...legacy, rateObjectId: rate.objectId }, a);
   assert.equal(pending.outcome, "claimed");
 
@@ -1086,9 +1108,9 @@ try {
       ('grainline_order_seller_fulfillment_transition','grainline_order_seller_label_claim',
        'grainline_order_label_clawback_claim_batch','grainline_order_seller_label_provider_record',
        'grainline_order_buyer_detail_v4','grainline_case_open',
-       'grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release','grainline_order_ops_health_summary') ORDER BY oid`)).rows;
+       'grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release','grainline_order_ops_health_summary','grainline_order_staff_page') ORDER BY oid`)).rows;
   const baseline = await predecessors();
-  assert.equal(baseline.length, 9);
+  assert.equal(baseline.length, 10);
   if (withRefunds) {
     await owner.query("BEGIN");
     try {
@@ -1225,6 +1247,15 @@ try {
   } finally {
     await owner.query("ROLLBACK");
   }
+  const legacySale = await participant.readSellerOrderDetail("maker", legacy.orderId, a);
+  assert.equal(legacySale.labelHeld, true);
+  assert.deepEqual(legacySale.packages, []);
+  const buyerView = await participant.readBuyerOrderDetail("buyer", legacy.orderId, a);
+  assert.deepEqual(buyerView.packages, []);
+  assert.equal("labelHeld" in buyerView, false);
+  assert.deepEqual((await a.db.query("SELECT public.grainline_order_packages('buyer',$1) AS state",
+    [legacy.orderId])).rows[0].state, { held: false, packages: [] });
+  assert.equal(await participant.readSellerOrderDetail("buyer", legacy.orderId, a), null);
   // Settle the original provider reply after upgrading, without buying again.
   const completed = await labels.recordSellerLabelProviderResult({
     ...legacy, claimId: pending.claimId, claimGeneration: pending.claimGeneration,
@@ -1232,11 +1263,11 @@ try {
     rateObjectId: rate.objectId, amountCents: 725, currency: "usd", carrier: "UPS", trackingNumber: "PRIOR1",
   }, b);
   assert.equal(completed.outcome, "recorded");
-  assert.deepEqual(await labels.orderPackages("maker", legacy.orderId, a), []);
+  assert.deepEqual(await orderPackages("maker", legacy.orderId, a), []);
   assert.equal((await labels.sellerLabelDownload(legacy, a)).transactionId, "legacytx");
   assert.equal((await labels.sellerLabelDownload({ ...legacy, packageId: randomUUID() }, a)).outcome, "unauthorized");
   console.log("PG17 pre-upgrade pending purchase settled with the original single label");
-  const staffDb = await packages(a, b, async () => {
+  const { staffDb, staff, staffClient } = await packages(a, b, async () => {
     // Pause after one label. A subsequent migration run must preserve both units.
     const snapshot = async () => (await owner.query(
       `SELECT * FROM public."OrderPackage" ORDER BY id`)).rows;
@@ -1348,6 +1379,27 @@ try {
   });
   await mixedPackages(a, b);
   await interruptPackages(a, b, staffDb);
+  const page = (scope, n = 1, size = 50) => staff.readStaffOrderPage("agent", scope, n, size, staffClient);
+  const queue = await page("LABEL_REVIEW");
+  assert.equal(queue.totalCount, await labelReviewCount(a.db));
+  assert.equal(queue.orders.find(row => row.id === "interrupt-ambiguous")?.labelReview, "purchase");
+  assert.equal(queue.orders.find(row => row.id === "interrupt-refund")?.labelReview, "cost");
+  assert.equal(queue.orders.some(row => row.id === "interrupt-rejected"), false);
+  assert.equal(queue.orders.some(row => row.id === "worker-stop"), false);
+  for (const n of [1, 2]) {
+    const single = await page("LABEL_REVIEW", n, 1);
+    assert.equal(single.totalCount, queue.totalCount);
+    assert.deepEqual(single.orders, [queue.orders[n - 1]]);
+  }
+  for (const scope of ["ALL", "REVIEW_NEEDED"]) {
+    const expected = (await owner.query(`SELECT id FROM public."Order"
+      WHERE $1::boolean OR "reviewNeeded" ORDER BY "createdAt" DESC,id DESC`, [scope === "ALL"])).rows;
+    const unchanged = await page(scope);
+    assert.equal(unchanged.totalCount, expected.length);
+    assert.deepEqual(unchanged.orders.map(row => row.id), expected.slice(0, 50).map(row => row.id));
+    assert.ok(unchanged.orders.every(row => !("labelReview" in row)));
+  }
+  console.log("PG17 separate purchase and deduction reviews matched the alert, pagination and earlier queues");
   console.log("PG17 label claims passed with both lock orders and separate runtime sessions");
 } finally {
   rmSync(lab, { recursive: true, force: true });
@@ -1358,7 +1410,7 @@ async function packages(a, b, afterPause, installRefunds) {
   await assert.rejects(a.db.query('SELECT * FROM public."OrderPackage"'), { code: "42501" });
   await assert.rejects(a.db.query("SELECT public.grainline_next_package('x')"), { code: "42501" });
   const orderId = await paidPackageOrder(a);
-  const read = (actor = "maker", order = orderId) => labels.orderPackages(actor, order, b);
+  const read = (actor = "maker", order = orderId) => orderPackages(actor, order, b);
   const staffUrl = new URL(target);
   staffUrl.username = "grainline_staff_read_runtime";
   staffUrl.password = randomUUID();
@@ -1374,6 +1426,8 @@ async function packages(a, b, afterPause, installRefunds) {
     await assert.rejects(verifyRefundReadiness(client, "ci"), /readiness gate stopped/);
   }
   for (const [damage, restore, client] of [
+    ["GRANT EXECUTE ON FUNCTION public.grainline_order_staff_page(text,text,integer,integer) TO grainline_staff_read_runtime",
+     "REVOKE EXECUTE ON FUNCTION public.grainline_order_staff_page(text,text,integer,integer) FROM grainline_staff_read_runtime", staffDb],
     ["GRANT EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_claim_read(text,text,text,bigint) TO grainline_app_runtime",
      "REVOKE EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_claim_read(text,text,text,bigint) FROM grainline_app_runtime", a.db],
     ["GRANT EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_release(text,text,text,bigint,text,text) TO grainline_staff_read_runtime",
@@ -1513,9 +1567,12 @@ async function packages(a, b, afterPause, installRefunds) {
       const sale = await details.readSellerOrderDetail("maker", orderId);
       assert.equal(sale.labelStatus, "PURCHASED");
       assert.equal(sale.items[0].id, parcel.itemId);
+      assert.deepEqual(sale.packages, await read());
       const purchaseView = await details.readBuyerOrderDetail("buyer", orderId);
       assert.equal(purchaseView.fulfillmentStatus, index ? "SHIPPED" : "PENDING");
       assert.equal(purchaseView.caseOpenLabelBlocked, false);
+      assert.equal("labelHeld" in purchaseView, false);
+      assert.deepEqual(purchaseView.packages, await read("buyer"));
       const staffView = await staffRead();
       assert.deepEqual(staffView.packages, await tracking("agent"));
       assert.deepEqual(staffView.packages.map(p => p.tracking), ["TRACK1",index ? "TRACK2" : null]);
@@ -1558,7 +1615,7 @@ async function packages(a, b, afterPause, installRefunds) {
             assert.equal((await release(args)).outcome, "conflict");
           }
           assert.equal((await details.readBuyerOrderDetail("buyer", orderId)).caseOpenLabelBlocked, false, outcome);
-          assert.equal((await read())[1].held, false);
+          assert.equal(await saleHeld(b, orderId), false);
           assert.equal((await download("?package=" + packageId)).headers.get("location"), "https://example.test/label-1");
         }
         console.log("PG17 first label remained available through two later failures, with exact owner recovery");
@@ -1591,6 +1648,10 @@ async function packages(a, b, afterPause, installRefunds) {
     const seller = (await exports.exportSellerOrders("maker")).find(row => row.id === orderId);
     assert.deepEqual(buyer.packages.map(p => p.trackingNumber), ["TRACK1","TRACK2"]);
     assert.ok(buyer.packages.every(p => !("postageCents" in p)));
+    for (const exported of [buyer, seller]) {
+      assert.equal("labelHeld" in exported, false);
+      assert.ok(exported.packages.every(p => !("held" in p) && !("id" in p) && !("transactionId" in p)));
+    }
     assert.deepEqual(seller.packages.map(p => p.postageCents), [6100,6100]);
     assert.equal(keys.size, 2);
     assert.deepEqual(charges,[6100,6100]);
@@ -1996,8 +2057,8 @@ async function packages(a, b, afterPause, installRefunds) {
     assert.equal(await tracking("agent"), null);
     console.log("PG17 staff-only tracking, partial and complete packages, ban and retention passed");
     console.log("Two separate purchases, payout deductions, downloads, tracking, replay, manual and cleanup passed");
-    await interruptedWorker(a, b, staffDb, deps, emails);
-    return staffDb;
+    await interruptedWorker(a, b, staffDb, deps, emails, staff, staffClient);
+    return { staffDb, staff, staffClient };
   } finally {
     await prisma.$disconnect();
   }
@@ -2057,13 +2118,25 @@ async function labelReviewCount(db) {
 
 // Stop immediately after the durable claim. No catch or timeout handler ran.
 // Exercise the same owner lookup, provider scan and runtime writes as the CLI.
-async function interruptedWorker(a, b, staffDb, deps, emails) {
+async function interruptedWorker(a, b, staffDb, deps, emails, staff, staffClient) {
   const initialReviewCount = await labelReviewCount(a.db);
   await assert.rejects(labelReviewCount(staffDb), { code: "42501" });
   const orderId = "worker-stop";
+  const review = () => staff.readStaffOrderPage("agent", "LABEL_REVIEW", 1, 50, staffClient);
+  const checkQueue = async expected => {
+    const page = await review();
+    assert.equal(page.totalCount, await labelReviewCount(a.db));
+    const row = page.orders.find(order => order.id === orderId);
+    if (expected) assert.equal(row?.labelReview, expected);
+    else assert.equal(row, undefined);
+  };
+  assert.equal(await staff.readStaffOrderPage("maker", "LABEL_REVIEW", 1, 50, staffClient), null);
+  await assert.rejects(staff.readStaffOrderPage("agent", "LABEL_REVIEW", 1, 50, a), { code: "42501" });
+  await assert.rejects(staffDb.query(
+    "SELECT * FROM public.grainline_order_staff_page('agent','LABEL_REVIEW',1,50)"), { code: "42501" });
   await seedOrder(orderId, true);
   const input = { actorUserId: "maker", orderId };
-  const boxes = () => labels.orderPackages("maker", orderId, b);
+  const boxes = () => orderPackages("maker", orderId, b);
   const [first, second] = await boxes();
   const appDependencies = {
     ...deps["@/lib/orderLabelFinalization"],
@@ -2104,6 +2177,7 @@ async function interruptedWorker(a, b, staffDb, deps, emails) {
       label_url: "https://example.test/label", tracking_number: "INTERRUPTED" + index };
     assert.equal((await inspect(args)).outcome, "conflict");
     assert.equal(await labelReviewCount(a.db), initialReviewCount);
+    await checkQueue(null);
     await refuseRelease();
     await owner.query(`UPDATE public."Order" SET "labelClaimStartedAt"=(now() AT TIME ZONE 'UTC')-interval '1 day'
       WHERE id=$1`, [orderId]);
@@ -2117,7 +2191,8 @@ async function interruptedWorker(a, b, staffDb, deps, emails) {
     assert.equal((await recover([])).outcome.status, "provider-escalation-required");
     assert.equal(await labelReviewCount(a.db), initialReviewCount + 1);
     await assert.rejects(recover([{ ...transaction, status: "QUEUED" }]), /terminal/);
-    assert.equal((await boxes()).every(box => box.held), true);
+    await checkQueue("purchase");
+    assert.equal(await saleHeld(b, orderId), true);
     assert.equal((await a.db.query("SELECT public.grainline_seller_refund_preflight('maker',$1) AS r",
       [orderId])).rows[0].r, "LABEL_BLOCKED");
     assert.equal((await manual.transitionSellerOrderFulfillment({ ...input, packageId: parcel.id,
@@ -2160,9 +2235,10 @@ async function interruptedWorker(a, b, staffDb, deps, emails) {
       assert.equal(again.outcome.productionChanged, false);
       assert.equal((await labels.sellerLabelDownload({ ...input, packageId: parcel.id }, b)).transactionId, transaction.object_id);
     }
-    assert.equal((await boxes()).some(box => box.held), false);
+    assert.equal(await saleHeld(b, orderId), false);
     assert.equal((await labels.sellerLabelDownload({ ...input, packageId: first.id }, b)).transactionId, "interrupted-0");
     assert.equal(await labelReviewCount(a.db), initialReviewCount);
+    await checkQueue(null);
     assert.equal(deductions.length, index === 2 ? 2 : 1);
     assert.equal(emails.length, initialEmails + (index === 2 ? 1 : 0));
   }
@@ -2178,7 +2254,7 @@ async function interruptPackages(a,b,staffDb) {
     const orderId = "interrupt-" + scenario;
     await seedOrder(orderId, true);
     const input = { actorUserId: "maker", orderId };
-    const parcels = () => labels.orderPackages("maker", orderId, b);
+    const parcels = () => orderPackages("maker", orderId, b);
     const [one,two] = await parcels();
     const rate = { objectId: "ship-" + scenario, amountCents: 725, currency: "usd", label: "UPS Ground" };
     const quote = packageId => labels.replaceSellerLabelQuote({
@@ -2209,7 +2285,7 @@ async function interruptPackages(a,b,staffDb) {
       assert.equal((await labels.recordSellerLabelProviderResult({ ...key, outcome: "REJECTED" }, a)).outcome, "conflict");
       assert.equal((await claim()).outcome, "conflict");
       assert.equal((await track()).outcome, "conflict");
-      assert.equal((await parcels())[0].held, true);
+      assert.equal(await saleHeld(b, orderId), true);
       continue;
     }
     if (scenario === "refund") {
@@ -2247,7 +2323,7 @@ async function interruptPackages(a,b,staffDb) {
       assert.equal((await replace(one.id,"kn own1")).outcome, "conflict");
       const attempts = await Promise.all([replace(one.id,"NEW123",a), replace(one.id,"NEW123",b)]);
       assert.deepEqual(attempts.map(result => result.outcome).sort(), ["conflict","package_recorded"]);
-      const [replacement] = await labels.orderPackages("buyer", orderId, b);
+      const [replacement] = await orderPackages("buyer", orderId, b);
       assert.equal(replacement.replacement, true);
       assert.equal(replacement.tracking, "NEW123");
       assert.equal(replacement.cents, null);
@@ -2262,10 +2338,10 @@ async function interruptPackages(a,b,staffDb) {
       continue;
     }
     if (scenario === "deduction") {
-      await lostDeductionReply(result, a, b, parcels, () => quote(two.id));
+      await lostDeductionReply(result, a, b, () => quote(two.id));
       continue;
     }
-    assert.equal((await parcels())[1].held, true);
+    assert.equal(await saleHeld(b, orderId), true);
     assert.equal((await owner.query(`SELECT count(*) FROM public."Notification" WHERE link='/dashboard/orders/'||$1`,
       [orderId])).rows[0].count, "0");
   }
@@ -2298,7 +2374,7 @@ async function mixedPackages(a, b) {
     const orderId = "mixed-" + paidIndex;
     const input = { orderId, actorUserId: "maker" };
     await seedOrder(orderId, true);
-    const read = () => labels.orderPackages("maker", orderId, b);
+    const read = () => orderPackages("maker", orderId, b);
     const boxes = await read();
     for (const [i, box] of boxes.entries()) {
       const packageId = box.id;
@@ -2379,7 +2455,7 @@ async function provePackageGrants(inventory) {
   console.log("PG17 package grants, intentional drift and role provisioning replay passed");
 }
 
-async function lostDeductionReply(result, a, b, parcels, secondQuote) {
+async function lostDeductionReply(result, a, b, secondQuote) {
   const provider = await import("../../src/lib/labelClawbackProvider.ts");
   const calls = [];
   const receipts = new Map();
@@ -2397,7 +2473,7 @@ async function lostDeductionReply(result, a, b, parcels, secondQuote) {
   const first = await provider.settleLabelClawback(result, stripeClient, finalize);
   assert.equal(first.finalized.outcome, "recorded_failure");
   assert.equal(receipts.size, 1);
-  assert.equal((await parcels())[1].held, true);
+  assert.equal(await saleHeld(b, result.orderId), true);
   assert.equal((await secondQuote()).outcome, "conflict");
   await owner.query(`UPDATE public."Order" SET "labelClawbackNextAttemptAt"=now()-interval '1 minute'
     WHERE id=$1`, [result.orderId]);
@@ -2419,7 +2495,7 @@ async function lostDeductionReply(result, a, b, parcels, secondQuote) {
   assert.equal(calls[0].params.amount, 725);
   assert.deepEqual((await owner.query(`SELECT "reversalId" FROM public."OrderPackage"
     WHERE "orderId"=$1 ORDER BY unit`, [result.orderId])).rows, [{ reversalId: "trr_recovered" }, { reversalId: null }]);
-  assert.equal((await parcels())[1].held, false);
+  assert.equal(await saleHeld(b, result.orderId), false);
   assert.deepEqual(await finalize({ ...result, outcome: "SUCCESS", reversalId: "trr_late" }),
     { outcome: "conflict", reason: "stale_claim" });
   assert.equal((await secondQuote()).outcome, "changed");

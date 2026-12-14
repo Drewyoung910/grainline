@@ -1,5 +1,5 @@
 import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
-import { parseOrderPackages } from "@/lib/orderLabelAuthority";
+import { parseOrderShipping, participantOrderColumns } from "@/lib/orderLabelAuthority";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
@@ -14,7 +14,7 @@ import {
 type OrderExportClient = Pick<Prisma.TransactionClient, "$queryRaw">;
 const PAGE_LIMIT = 25;
 
-async function exportPages<T>(input: {
+async function exportPages<T extends { id: string }>(input: {
   actorUserId: string;
   participant: "buyer" | "seller";
   client: OrderExportClient;
@@ -27,42 +27,31 @@ async function exportPages<T>(input: {
   const ids = new Set<string>();
   let before: OrderExportCursor | null = null;
 
+  const columns = participantOrderColumns(input.actorUserId);
+  const source = input.participant === "buyer"
+    ? Prisma.sql`public.grainline_order_buyer_export_page`
+    : Prisma.sql`public.grainline_order_seller_export_page`;
   for (;;) {
-    const rows = input.participant === "buyer"
-      ? await input.client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-          SELECT *
-            FROM public.grainline_order_buyer_export_page(
-              ${input.actorUserId}, ${PAGE_LIMIT},
-              ${before?.createdAtEpochMillis ?? null}, ${before?.orderId ?? null}
-            )
-        `)
-      : await input.client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-          SELECT *
-            FROM public.grainline_order_seller_export_page(
-              ${input.actorUserId}, ${PAGE_LIMIT},
-              ${before?.createdAtEpochMillis ?? null}, ${before?.orderId ?? null}
-            )
-        `);
+    const rows = await input.client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
+      SELECT ${columns}
+        FROM ${source}(
+          ${input.actorUserId}, ${PAGE_LIMIT},
+          ${before?.createdAtEpochMillis ?? null}, ${before?.orderId ?? null}
+        ) AS d
+    `);
     const page = input.parse(rows, PAGE_LIMIT);
-    // Fetch package tracking in the same bounded groups as the export.
-    // Never export label URLs, provider ids or a seller's costs to the buyer.
-    const packages = new Map<string, ReturnType<typeof parseOrderPackages>>();
-    if (PACKAGE_FULFILLMENT === true && page.values.length > 0) {
-      const orderIds = page.values.map(value => (value as { id: string }).id);
-      const groups = await input.client.$queryRaw<Array<{ id: string; parcels: unknown }>>(Prisma.sql`
-        SELECT id, public.grainline_order_packages(${input.actorUserId}::text, id) AS parcels
-          FROM unnest(ARRAY[${Prisma.join(orderIds)}]::text[]) AS orders(id)
-      `);
-      if (groups.length !== orderIds.length) throw new TypeError("Incomplete package export");
-      for (const group of groups) packages.set(group.id, parseOrderPackages(group.parcels));
-    }
-    for (const value of page.values) {
-      const valueId = (value as { id: string }).id;
-      if (ids.has(valueId)) throw new TypeError("Order export repeated an order id");
-      ids.add(valueId);
-      const parcels = packages.get(valueId);
-      exported.push(parcels?.length ? { ...value, packages: parcels.map((parcel, index) => ({
-        packageNumber: index + 1, labelVoided: parcel.voided, replacementTracking: parcel.replacement, trackingCarrier: parcel.carrier, trackingNumber: parcel.tracking,
+    for (const [index, value] of page.values.entries()) {
+      const row = rows[index];
+      if (row.order_id !== value.id) throw new TypeError("Order export shipping id mismatch");
+      if (ids.has(value.id)) throw new TypeError("Order export repeated an order id");
+      ids.add(value.id);
+      // An export can still include order history when the actor no longer
+      // qualifies for tracking. Never include the hold or provider identifiers.
+      const parcels = PACKAGE_FULFILLMENT === true && row.shipping !== null
+        ? parseOrderShipping(row.shipping).packages : [];
+      exported.push(parcels.length ? { ...value, packages: parcels.map((parcel, unitIndex) => ({
+        packageNumber: unitIndex + 1, labelVoided: parcel.voided, replacementTracking: parcel.replacement,
+        trackingCarrier: parcel.carrier, trackingNumber: parcel.tracking,
         ...(input.participant === "seller" ? { postageCents: parcel.cents } : {}),
       })) } : value);
     }

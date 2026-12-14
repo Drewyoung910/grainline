@@ -1,7 +1,5 @@
 // src/app/dashboard/orders/[id]/page.tsx
 import { carrierTrackingUrl } from "@/lib/carrierTracking";
-import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
-import { orderPackages } from "@/lib/orderLabelAuthority";
 import PackageTracking, { packageProgress } from "@/components/PackageTracking";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
@@ -124,7 +122,7 @@ export default async function BuyerOrderDetailPage({
   const order = await readBuyerOrderDetail(me.id, id);
 
   if (!order) notFound();
-  const packages = PACKAGE_FULFILLMENT === true ? await orderPackages(me.id, order.id) : [];
+  const { packages } = order;
   const { summary, partial, replacementBox, hasVoidedLabel } = packageProgress(packages);
   const historicalItems = order.items;
   const externalRefund = (

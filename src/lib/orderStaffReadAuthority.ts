@@ -8,7 +8,7 @@ import {
 } from "@/lib/orderStaffReadState";
 
 export type StaffOrderReadClient = Pick<Prisma.TransactionClient, "$queryRaw">;
-export type StaffOrderPageScope = "ALL" | "REVIEW_NEEDED";
+export type StaffOrderPageScope = "ALL" | "REVIEW_NEEDED" | "LABEL_REVIEW";
 
 const ORDER_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
 
@@ -30,7 +30,7 @@ export async function readStaffOrderPage(
   client: StaffOrderReadClient,
 ) {
   const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
-  if (scope !== "ALL" && scope !== "REVIEW_NEEDED") {
+  if (scope !== "ALL" && scope !== "REVIEW_NEEDED" && !(PACKAGE_FULFILLMENT === true && scope === "LABEL_REVIEW")) {
     throw new TypeError("Staff Order page scope is invalid");
   }
   if (!Number.isSafeInteger(requestedPage) || requestedPage < 1 || requestedPage > 1000) {

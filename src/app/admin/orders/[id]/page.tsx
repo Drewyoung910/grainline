@@ -1,3 +1,4 @@
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
 import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import PostageReview from "./PostageReview";
 import { readPostagePanel } from "@/lib/postageStaff";
@@ -65,7 +66,7 @@ export default async function AdminOrderDetailPage({
   params,
   searchParams,
 }: {
-  searchParams: Promise<{ receipts?: string | string[] }>;
+  searchParams: Promise<{ receipts?: string | string[]; labelPage?: string | string[] }>;
   params: Promise<{ id: string }>;
 }) {
   const staff = await requireAdminPageAccess();
@@ -80,10 +81,12 @@ export default async function AdminOrderDetailPage({
   );
 
   if (!order) notFound();
+  const { receipts, labelPage } = await searchParams;
+  const returnToLabels = PACKAGE_FULFILLMENT === true && labelPage !== undefined;
   const postage = process.env.NODE_ENV === "test" && process.env.POSTAGE_REHEARSAL === "1"
     && staff.role === "ADMIN" && order.reviewNeeded
     ? await readPostagePanel(getOrderStaffReadClient(), staff.id, order.id,
-        parseBoundedPositiveIntParam((await searchParams).receipts, 1, 50)
+        parseBoundedPositiveIntParam(receipts, 1, 50)
       ).catch(() => "unavailable" as const)
     : null;
   const paymentEvents = await staffOrderPaymentTimeline(staff.id, order.id);
@@ -153,10 +156,10 @@ export default async function AdminOrderDetailPage({
           </p>
         </div>
         <Link
-          href="/admin/orders"
+          href={returnToLabels ? `/admin/orders?filter=labels&page=${parseBoundedPositiveIntParam(labelPage, 1, 1000)}` : "/admin/orders"}
           className="shrink-0 whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-800 hover:underline"
         >
-          ← All orders
+          ← {returnToLabels ? "Label review" : "All orders"}
         </Link>
       </div>
 

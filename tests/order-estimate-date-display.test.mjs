@@ -71,11 +71,6 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, ac
   const Page = loadWithStubs(source(kind === "buyer"
     ? "src/app/dashboard/orders/[id]/page.tsx"
     : "src/app/dashboard/sales/[orderId]/page.tsx"), {
-    "@/lib/shipping-token": { PACKAGE_FULFILLMENT: !!packages },
-    "@/lib/orderLabelAuthority": { orderPackages: async (id, orderId) => {
-      assert.deepEqual([id, orderId], [actor, fixtureOrder.id]);
-      return packages;
-    } },
     "@/lib/carrierTracking": tracking,
     "@/components/PackageTracking": loadWithStubs(source("src/components/PackageTracking.tsx"), {
       "@/lib/carrierTracking": tracking,
@@ -86,8 +81,8 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages, ac
     "@/lib/db": { prisma: new Proxy({}, { get: noOperation }) },
     "@/lib/userIdentityAccess": { userIdByClerkId: async () => ({ id: actor }) },
     "@/lib/orderParticipantDetailAuthority": {
-      readBuyerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },
-      readSellerOrderDetail: async (...args) => { reads.push(args); return fixtureOrder; },
+      readBuyerOrderDetail: async (...args) => { reads.push(args); return { ...fixtureOrder, packages: packages ?? [], labelHeld: fixtureOrder.labelHeld ?? false }; },
+      readSellerOrderDetail: async (...args) => { reads.push(args); return { ...fixtureOrder, packages: packages ?? [], labelHeld: fixtureOrder.labelHeld ?? false }; },
     },
     "@/lib/orderPaymentEventReadAuthority": {
       buyerRefundOutcomes: async () => outcome ? new Map([[fixtureOrder.id, outcome]]) : new Map(),
@@ -464,11 +459,29 @@ for (const kind of ["seller", "buyer"]) {
   });
 }
 
+test("a pending purchase on an older sale blocks duplicate postage even with no packages", async () => {
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null, labelHeld: true });
+  const render = async () => (await detail("seller", pending, null, undefined, [])).html;
+  const waiting = await render();
+  assert.match(waiting, /label is being processed/i);
+  assert.doesNotMatch(waiting, /Refund in full|Get label rates|Enter tracking manually/);
+  pending.labelHeld = false;
+  const released = await render();
+  assert.match(released, /Refund in full/);
+  assert.match(released, /Get label rates/);
+  assert.match(released, /Enter tracking manually/);
+  pending.labelHeld = true;
+  pending.labelStatus = "PURCHASED";
+  assert.match(await render(), /Download Label/);
+  assert.doesNotMatch(await render(), /Enter tracking manually|Get label rates/);
+});
+
 test("an interrupted first package pauses new refunds and tracking until the label clears", async () => {
   const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, trackingNumber: null });
   pending.items[0].quantity = 2;
   const boxes = [1, 2].map(unit => ({ id: "box" + unit, itemId: "item", unit,
-    carrier: null, tracking: null, cents: null, held: true }));
+    carrier: null, tracking: null, cents: null }));
+  pending.labelHeld = true;
   const render = async () => (await detail("seller", pending, null, undefined, boxes)).html;
   const waiting = await render();
   assert.match(waiting, /label is being processed/i);
@@ -476,7 +489,7 @@ test("an interrupted first package pauses new refunds and tracking until the lab
   pending.sellerRefundState = "PROCESSING";
   assert.match(await render(), /Try the refund again/);
   pending.sellerRefundState = "NONE";
-  boxes.forEach(box => { box.held = false; });
+  pending.labelHeld = false;
   const released = await render();
   assert.match(released, /Refund in full/);
   assert.match(released, /Get label rates/);

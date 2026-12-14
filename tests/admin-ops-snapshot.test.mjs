@@ -12,6 +12,7 @@ const start = Date.UTC(2026, 11, 12, 23, 20);
 const minute = 60000;
 const rows = [];
 const { readOpsSnapshot } = loadWithStubs("src/lib/adminOpsSnapshot.ts", {
+  "@/lib/shipping-token": { PACKAGE_FULFILLMENT: true },
   "@/lib/db": { prisma: { async $queryRaw(strings, ...values) {
     const sql = strings.reduce((text, part, i) => text + "$" + i + part);
     const response = await db.query(sql, values);
@@ -94,6 +95,7 @@ test("restricted projection matches the job and does not return raw diagnostic f
   const snapshot = await readOpsSnapshot();
   assert.equal(snapshot.state, "complete");
   assert.equal(snapshot.issues.length, 6);
+  assert.deepEqual(snapshot.issues.flatMap(issue => issue.href ?? []), ["/admin/orders?filter=labels"]);
   assert.ok(snapshot.issues.some(x => /Label purchases or costs/.test(x.label) && x.count === 1));
   assert.deepEqual(snapshot.issues.filter(x => x.capped).map(x => x.count).sort(), [25, 25, 50]);
   assert.ok(snapshot.issues.some(x => /Refunds/.test(x.label) && x.count === 1));

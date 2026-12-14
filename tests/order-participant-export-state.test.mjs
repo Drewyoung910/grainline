@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { Prisma } from "@prisma/client";
+import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as context from "../src/lib/dbUserContextState.ts";
+import * as length from "../src/lib/textLength.ts";
 
 import {
   buyerOrderExportPageFromRows,
@@ -153,4 +157,42 @@ describe("Order participant export state", () => {
     assert.equal(exported.values[0].items[0].selectedVariants?.[0].groupName, label);
     assert.equal(exported.values[0].items[0].selectedVariants?.[0].optionLabel, label);
   });
+});
+
+it("reads each 25-order export page and its shipping in one statement with matching identities", async () => {
+  const library = enabled => {
+    const imports = { "@prisma/client": { Prisma }, "@/lib/shipping-token": { PACKAGE_FULFILLMENT: enabled },
+      "@/lib/dbUserContextState": context, "@/lib/textLength": length };
+    return loadWithStubs("src/lib/orderParticipantExportAuthority.ts", {
+      ...imports, "@/lib/orderParticipantExportState": { sellerOrderExportPageFromRows },
+      "@/lib/orderLabelAuthority": loadWithStubs("src/lib/orderLabelAuthority.ts", imports),
+    });
+  };
+  const rows = Array.from({ length: 26 }, (_, index) => ({
+    ...row({ ...base(), id: "order-" + (99 - index) }),
+    shipping: { held: true, packages: [
+      { id: "box", itemId: "line", unit: 1, voided: false, replacement: false,
+        tracking: "TRACK" + index, carrier: "UPS", cents: 250 },
+    ] },
+  }));
+  const prepared = library(true);
+  const queries = [];
+  const exported = await prepared.exportSellerOrders("maker", { async $queryRaw(query) {
+    queries.push(query);
+    return queries.length === 1 ? rows.slice(0, 25) : rows.slice(25);
+  } });
+  assert.equal(queries.length, 2);
+  assert.ok(queries.every(q => q.text.includes("grainline_order_packages") && q.text.includes("grainline_order_seller_export_page")));
+  assert.deepEqual(queries[1].values, ["maker", "maker", 25, rows[24].created_at_epoch_millis, rows[24].order_id]);
+  assert.equal(exported.length, 26);
+  assert.deepEqual(exported[25].packages, [{ packageNumber: 1, labelVoided: false,
+    replacementTracking: false, trackingNumber: "TRACK25", trackingCarrier: "UPS", postageCents: 250 }]);
+  const read = data => prepared.exportSellerOrders("maker", { $queryRaw: async () => data });
+  await assert.rejects(read([{ ...rows[0], order_id: "wrong" }, rows[1]]), /shipping id mismatch/);
+  await assert.rejects(read([{ ...rows[0], shipping: { packages: [] } }]), /label hold/);
+  assert.equal("packages" in (await read([{ ...rows[0], shipping: null }]))[0], false);
+  await library(false).exportSellerOrders("maker", { async $queryRaw(query) {
+    assert.doesNotMatch(query.text, /grainline_order_packages/);
+    return [row(base())];
+  } });
 });

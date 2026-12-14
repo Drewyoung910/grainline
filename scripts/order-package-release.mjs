@@ -10,7 +10,7 @@ import { auditLiveDatabase, deriveGrantInventory } from "./audit-runtime-db-gran
 
 export const CASE_MIGRATION = "20261130010000_correct_pending_order_case_eligibility";
 export const PACKAGE_MIGRATION = "20261213010000_prepare_order_unit_packages";
-export const PACKAGE_SHA = "e5d30a3343dea611e5d6bbe66da4f0c8ab0c61500db2513c3e7a24cd3bf5d14f";
+export const PACKAGE_SHA = "c2b30df35bc8fcb953661fc788e7e6cce26188b75ff630681d51b4f999358a24";
 export const REFUND_MIGRATION = "20261213020000_prepare_refund_lifecycle";
 export const CART_MIGRATION = "20261214010000_preserve_paid_cart_remainder";
 export const RELEASE_TARGETS = Object.freeze([CASE_MIGRATION, PACKAGE_MIGRATION, REFUND_MIGRATION, CART_MIGRATION]);
@@ -145,13 +145,15 @@ export async function inspectPackageRelease(client, root, destination, requested
         await verifyRefundReadiness(client, identity.actor, role);
       }
     }
-    const [recovery] = (await client.query(`SELECT count(*)=2 AND bool_and(
+    const [recovery] = (await client.query(`SELECT count(*)=3 AND bool_and(
       proowner=current_user::regrole AND prosecdef AND proconfig IS NOT DISTINCT FROM ARRAY['search_path=pg_catalog']
       AND NOT EXISTS (SELECT FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) WHERE grantee<>proowner)
       AND ($1::boolean OR encode(sha256(convert_to(prosrc,'UTF8')),'hex') = CASE proname
+        WHEN 'grainline_order_staff_page' THEN '88c8e155f49eaca3c1c6c40d0e2824281b0e59fb2bca4823eb3d7d0ed168bc4b'
         WHEN 'grainline_order_label_ambiguous_claim_read' THEN '341e6ece9b56c9eb99e9c0e45edb11062ca5f45563e35880a539f250018430a8'
         ELSE '66b83a08cd46e5e185123734a5831998657679d219c223fdcf1b544100d0138e' END)) AS ready
-      FROM pg_proc WHERE oid IN ('public.grainline_order_label_ambiguous_claim_read(text,text,text,bigint)'::regprocedure,
+      FROM pg_proc WHERE oid IN ('public.grainline_order_staff_page(text,text,integer,integer)'::regprocedure,
+        'public.grainline_order_label_ambiguous_claim_read(text,text,text,bigint)'::regprocedure,
         'public.grainline_order_label_ambiguous_release(text,text,text,bigint,text,text)'::regprocedure)`,
     [installed])).rows;
     assert.equal(recovery?.ready, true, "Label recovery must remain owner-only");
@@ -166,11 +168,11 @@ export async function inspectPackageRelease(client, root, destination, requested
          'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
          'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
          'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
-         'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship') OR ($1::boolean AND proname IN ('grainline_order_ops_health_summary','grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release')))`, [installed])).rows;
+         'grainline_order_package_download','grainline_order_staff_packages','grainline_order_staff_package_void','grainline_order_package_ship') OR ($1::boolean AND proname IN ('grainline_order_staff_page','grainline_order_ops_health_summary','grainline_order_label_ambiguous_claim_read','grainline_order_label_ambiguous_release')))`, [installed])).rows;
     assert.equal(catalog.installed, installed, "Package table and ledger disagree");
     assert.equal(catalog.owned, true);
     assert.equal(catalog.digest, state === "case-required" ? "a5e6557889b5d7cbd432540fa6279c12355c1a8ab975f677968e1200fc4e28de" : installed
-      ? "3df9d3891c5fffbd74babba96e7ca61f11b3417b7b247bc0b8e16ef016616ebf"
+      ? "c2234027af56c72e0d34745c8f705cdb520c1257b8d22958b6febac40c1f9a1a"
       : "258327b82ad6aac5fb1f49449e18eb669e6cc745cc28db4772bbf92794b38730",
     "Package routine definitions changed");
     stagePackageCatalog(root, destination, sources, state);

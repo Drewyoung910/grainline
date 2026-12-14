@@ -1,3 +1,5 @@
+import { PACKAGE_FULFILLMENT } from "@/lib/shipping-token";
+import { parseOrderShipping, participantOrderColumns } from "@/lib/orderLabelAuthority";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeDbUserContextUserId } from "@/lib/dbUserContextState";
@@ -24,10 +26,12 @@ export async function readBuyerOrderDetail(
   const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
   const orderId = normalizedOrderId(orderIdInput);
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT *
-      FROM public.grainline_order_buyer_detail_v4(${actorUserId}, ${orderId})
+    SELECT ${participantOrderColumns(actorUserId)}
+      FROM public.grainline_order_buyer_detail_v4(${actorUserId}, ${orderId}) AS d
   `);
-  return buyerOrderDetailFromRows(rows);
+  const detail = buyerOrderDetailFromRows(rows);
+  if (!detail) return null;
+  return { ...detail, packages: PACKAGE_FULFILLMENT === true ? parseOrderShipping(rows[0].shipping).packages : [] };
 }
 
 export async function readSellerOrderDetail(
@@ -38,8 +42,11 @@ export async function readSellerOrderDetail(
   const actorUserId = normalizeDbUserContextUserId(actorUserIdInput);
   const orderId = normalizedOrderId(orderIdInput);
   const rows = await client.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
-    SELECT *
-      FROM public.grainline_order_seller_detail_v5(${actorUserId}, ${orderId})
+    SELECT ${participantOrderColumns(actorUserId)}
+      FROM public.grainline_order_seller_detail_v5(${actorUserId}, ${orderId}) AS d
   `);
-  return sellerOrderDetailFromRows(rows);
+  const detail = sellerOrderDetailFromRows(rows);
+  if (!detail) return null;
+  const shipping = PACKAGE_FULFILLMENT === true ? parseOrderShipping(rows[0].shipping) : { packages: [], labelHeld: false };
+  return { ...detail, ...shipping };
 }

@@ -39,7 +39,7 @@ Use a private SQL table with ENABLE and FORCE and no policies. A row contains pa
 
 ## Interrupted carrier purchases
 
-The staged migration uses one eligibility rule across the two owner-only recovery operations and the existing hourly review count. A returned ambiguous outcome qualifies immediately. A request left pending by a stopped worker qualifies after 30 minutes on the database UTC clock. This is an inspection threshold, never permission to assume the purchase failed. It applies to older single-label orders too.
+The staged migration uses one eligibility rule across the two owner-only recovery operations, the hourly review count and the staff queue. A returned ambiguous outcome qualifies immediately. A request left pending by a stopped worker qualifies after 30 minutes on the database UTC clock. This is an inspection threshold, never permission to assume the purchase failed. It applies to older single-label orders too.
 
 | Carrier or database evidence | Action |
 | --- | --- |
@@ -50,7 +50,13 @@ The staged migration uses one eligibility rule across the two owner-only recover
 
 The [operator](../scripts/order-label-ambiguous-reconciliation-operator.mjs) still requires separate authorization, the exact reviewed commit and an active staff identity. The ordinary app and staff roles cannot execute the owner-only inspection or release. Keep a fresh private evidence file per completed inspection. The original filename remains valid for one run. To preserve multiple inspections use `order-label-ambiguous-reconciliation-<commit>-<generation>-<sha256-of-full-claim-id>-<attempt>.json` with a positive attempt up to 999999 in the reviewed directory. A leftover temporary file warrants investigation. Do not overwrite evidence or infer the outcome from a file's absence.
 
-For rollout, verify the alert reaches someone with access to the protected order lookup. The admin counter has no individual identifiers. Confirm the carrier search and any escalation on test-mode accounts, including both older and newer orders. Verify the cost of the hourly aggregate on realistic order history. Legacy orders still use the earlier seller controls and rely on server refusal when a pending purchase blocks a refund.
+When the package readers are enabled, open **Label purchases or costs needing review** from admin metrics or **Review label purchases and costs** from Orders. The PIN-protected list is current as of the page read. It can differ from the last hourly count. Filter before pagination, with the same created-time and order-ID ordering as All Orders. **Check purchase** means to escalate for a carrier evidence check. **Check cost** means to verify the deduction. A manual cost review takes priority if both conditions apply. Recheck the order after each resolution. Opening the order or clearing a general review flag does not settle postage.
+
+Use the existing staff credential and staff page wrapper. The underlying query remains owner-only. This adds no claim IDs, recovery credentials or order IDs to the hourly report. A queue link grants no new permission. An authorized operator still needs the exact claim and generation through the controlled evidence process.
+
+The participant shipping response contains a seller hold for the order even when it has no package rows. A pending purchase pauses new seller actions immediately, before the 30-minute alert threshold. Purchased labels remain downloadable subject to existing permissions. Buyer views omit the hold. Each detail or export page reads shipping and order state in one statement. Each subsequent export page has its own snapshot.
+
+For rollout, verify alert delivery and the protected lookup with the deployed staff login. Confirm carrier search and escalation on test-mode accounts for both older and newer orders. Measure the hourly aggregate and the filtered list against realistic order history.
 
 ## Voided postage and review dismissal
 
