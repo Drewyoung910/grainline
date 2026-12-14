@@ -571,7 +571,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // Loading rows and looking up a previous payment are independent. A
   // successful cart read cannot clear an unresolved payment lookup.
   const [resumeIssue, setResumeIssue] = React.useState<
-    "retry" | "sign-in" | "receipt" | "separate-paid" | "changed-hold" | { recentReceipt: string } | null
+    "retry" | "sign-in" | "receipt" | "separate-paid" | "changed-hold" | { recentReceipt: string | null } | null
   >(null);
   const activePaymentIdRef = React.useRef<string | null>(null);
   const [paymentView, setPaymentView] = React.useState(0);
@@ -914,6 +914,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         const empty = Array.isArray(data?.clientSecrets) && data.clientSecrets.length === 0 &&
           (data.processingSessions === undefined ||
             (Array.isArray(data.processingSessions) && data.processingSessions.length === 0));
+        if (empty && data?.paidCheckout === true && data.verificationRequired === true && data.separateCheckouts === undefined) {
+          setResumeIssue({ recentReceipt: null });
+          return;
+        }
         if (knownHold || !empty || data?.verificationRequired === true || data?.separateCheckouts !== undefined) setResumeIssue("retry");
         return;
       }
@@ -1540,11 +1544,17 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     return (
       <CartEmptyState
         title="We found a recent payment"
-        description="It may be for a different checkout. Check your orders before paying again. If you see a charge without an order, contact support."
+        description={resumeIssue.recentReceipt
+          ? "It may be for a different checkout. Check your orders before paying again. If you see a charge without an order, contact support."
+          : "We confirmed a payment for a shop in your cart. Orders can take a moment to appear. Check your orders before paying again. If your order is still missing, contact support."}
       >
-        <Link href={resumeIssue.recentReceipt} prefetch={false} className="btn btn-primary">View recent receipt</Link>
-        <Link href="/account/orders" prefetch={false} className="btn btn-secondary">View orders</Link>
-        <button type="button" className="btn btn-secondary" onClick={resetCart}>Review current cart</button>
+        {resumeIssue.recentReceipt && (
+          <Link href={resumeIssue.recentReceipt} prefetch={false} className="btn btn-primary">View recent receipt</Link>
+        )}
+        <Link href="/account/orders" prefetch={false} className={resumeIssue.recentReceipt ? "btn btn-secondary" : "btn btn-primary"}>View orders</Link>
+        <button type="button" className="btn btn-secondary" onClick={resetCart}>
+          {resumeIssue.recentReceipt ? "Review current cart" : "Refresh cart"}
+        </button>
         <Link href="/support" className="btn btn-secondary">Contact support</Link>
       </CartEmptyState>
     );

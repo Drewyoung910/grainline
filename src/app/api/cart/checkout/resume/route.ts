@@ -225,10 +225,8 @@ export async function GET(req: Request) {
         continue;
       }
       if (session.payment_status === "paid") {
-        if (!openOnly) {
-          paid.set(session.id, { groupId: metadata.checkoutGroupId, sellerId });
-          rememberSize(metadata.checkoutGroupId, metadata);
-        }
+        paid.set(session.id, { groupId: metadata.checkoutGroupId, sellerId });
+        if (!openOnly) rememberSize(metadata.checkoutGroupId, metadata);
         continue;
       }
       if (session.status === "open" && blockedUserIds.has(seller.userId)) continue;
@@ -280,6 +278,10 @@ export async function GET(req: Request) {
       // Keep the existing keys for cached clients. The cart banner needs
       // only seller/session handles, never credentials or the buyer's address.
       return privateJson({
+        // A paid lock can outlive the provider redirect while the order is
+        // recorded. Don't hide a different shop's resumable checkout.
+        ...(paid.size && !clientSecrets.length && !processingSessions.length
+          ? { verificationRequired: true, paidCheckout: true } : {}),
         clientSecrets: clientSecrets.map(({ sellerId, sessionId }) => ({ sellerId, sessionId })),
         completedSessionIds: [],
         processingSessions,

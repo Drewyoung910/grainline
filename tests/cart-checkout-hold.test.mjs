@@ -428,6 +428,7 @@ test("cart hold discovery returns only handles, never a payment secret or delive
   assert.equal(full.shippingAddress.line2, "Unit 3");
   const paid = resumeRoute({ metadataOverrides: delivery, sessionOverrides: { status: "complete", payment_status: "paid" } });
   assert.deepEqual(await (await paid.get("?open=1")).json(), {
+    verificationRequired: true, paidCheckout: true,
     clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
   });
 });
@@ -1927,6 +1928,20 @@ for (const processing of [false, true]) {
     });
   }
 }
+
+test("paid lock discovery preserves another shop's active checkout without consulting history", async () => {
+  const sessionConfigs = checkoutSellers(2);
+  Object.assign(sessionConfigs[0], { status: "complete", paymentStatus: "paid" });
+  const subject = resumeRoute({ sessionConfigs });
+  for (const status of ["open", "complete"]) {
+    sessionConfigs[1].status = status;
+    const banner = await (await subject.get("?open=1")).json();
+    assert.equal(banner.paidCheckout, undefined);
+    assert.deepEqual(heldCheckoutFromResume(banner).sessionIds, ["cs_1"]);
+    assert.doesNotMatch(JSON.stringify(banner), /cs_0|secret|Address 0/);
+  }
+  assert.equal(subject.state.completedLookups, 0);
+});
 
 test("a failed third lookup prevents even separate groups from offering cancellation", async () => {
   const sessionConfigs = checkoutSellers(3);

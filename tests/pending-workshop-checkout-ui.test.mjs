@@ -2235,6 +2235,23 @@ function heldCartScreen(t, lookup, rollback, banner = openCart) {
   });
 }
 
+test("direct cart entry with a paid lock offers orders and refresh without selecting a receipt", async t => {
+  const f = heldCartScreen(t, () => assert.fail("unexpected recovery"), null, {
+    clientSecrets: [], completedSessionIds: [], processingSessions: [], shippingAddress: null,
+    verificationRequired: true, paidCheckout: true,
+  });
+  f.view();
+  await flush();
+  const view = f.view();
+  assert.ok(view.some(n => n.props.href === "/account/orders"));
+  assert.ok(view.some(n => n.props.href === "/support"));
+  assert.ok(!view.some(n => n.type === "panel" || continueButton(n) ||
+    n.props.children === "View recent receipt" || n.props.children === "Cancel checkout"));
+  view.find(n => n.props.children === "Refresh cart").props.onClick();
+  assert.equal(f.renderWrapper().props.afterClear, true);
+  assert.deepEqual(f.navigation, []);
+});
+
 for (const [kind, other] of Object.entries({
   "older receipt": paidCart,
   "another open payment": { ...openCart, clientSecrets: [
