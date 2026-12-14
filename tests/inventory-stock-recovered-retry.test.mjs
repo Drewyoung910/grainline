@@ -38,6 +38,13 @@ test("restoring never replaces a newer pending attempt", () => {
   const key = "grainline-stock:user:listing";
   const older = { mutationId: "11111111-1111-4111-8111-111111111111", issuedAt: 1, quantity: 5, expectedQuantity: 3 };
   const newer = prepareInventoryStockAttempt(storage, key, 7, 5);
-  restoreRecoveredInventoryStockAttempt(storage, key, older);
+  assert.throws(() => restoreRecoveredInventoryStockAttempt(storage, key, older), /Reload/);
   assert.equal(readInventoryStockAttempt(storage, key).mutationId, newer.mutationId);
+});
+
+test("retry fails closed if storage silently drops the restored request", () => {
+  const storage = memoryStorage();
+  const first = prepareInventoryStockAttempt(storage, "item", 12, 10);
+  storage.removeItem("item");
+  assert.throws(() => restoreRecoveredInventoryStockAttempt({ ...storage, setItem() {} }, "item", first), /Reload/);
 });

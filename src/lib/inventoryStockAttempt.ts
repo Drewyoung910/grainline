@@ -41,7 +41,7 @@ export function acknowledgeInventoryStockAttempt(storage: Storage, key: string, 
   const saved = readInventoryStockAttempt(storage, key);
   const result = response as { mutationId?: unknown; stockQuantity?: unknown } | null;
   if (!saved || saved.mutationId !== mutationId || result?.mutationId !== mutationId
-    || typeof result.stockQuantity !== "number" || !Number.isSafeInteger(result.stockQuantity) || result.stockQuantity < 0) {
+    || typeof result.stockQuantity !== "number" || !validQuantity(result.stockQuantity)) {
     throw new Error("Stock save acknowledgement is incomplete. Retry the same save.");
   }
   storage.removeItem(key);
@@ -53,6 +53,11 @@ export function acknowledgeInventoryStockAttempt(storage: Storage, key: string, 
 // the server then returns the saved result instead of applying the change
 // again. Leaves any newer attempt in place.
 export function restoreRecoveredInventoryStockAttempt(storage: Storage, key: string, attempt: InventoryStockAttempt) {
-  if (readInventoryStockAttempt(storage, key)) return;
-  storage.setItem(key, JSON.stringify(attempt));
+  const prior = readInventoryStockAttempt(storage, key);
+  if (!prior) storage.setItem(key, JSON.stringify(attempt));
+  const restored = prior ?? readInventoryStockAttempt(storage, key);
+  if (!restored || restored.mutationId !== attempt.mutationId || restored.issuedAt !== attempt.issuedAt
+    || restored.expectedQuantity !== attempt.expectedQuantity || restored.quantity !== attempt.quantity) {
+    throw new Error("The pending stock save changed. Reload before retrying.");
+  }
 }

@@ -307,7 +307,7 @@ describe("motion stability guardrails", () => {
     const css = source("src/app/globals.css");
     const listingAdmin = source("src/components/ReviewListingButtons.tsx");
     const resolution = source("src/components/CaseResolutionPanel.tsx");
-    const profile = source("src/app/dashboard/profile/page.tsx");
+    const faq = source("src/components/ShopFaqEditor.tsx");
     const queue = source("src/lib/workshopData.ts");
 
     for (const tone of [
@@ -323,7 +323,7 @@ describe("motion stability guardrails", () => {
     assert.match(listingAdmin, /btn btn-success-solid btn-sm/);
     assert.match(listingAdmin, /btn btn-danger btn-sm/);
     assert.match(resolution, /btn btn-warning btn-sm/);
-    assert.match(profile, /isFeatured \? "btn-warning" : "btn-secondary"/);
+    assert.match(faq, /gone \? "btn-secondary" : "btn-danger"/);
     assert.match(queue, /sellerRefundOutcomes/);
   });
 

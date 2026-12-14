@@ -979,29 +979,28 @@ export async function clearSellerOwnerAvatar(
   }
 }
 
-export function toggleSellerOwnerFeaturedListing(
-  userId: string,
+// Runs in the caller's owner transaction, with the rest of the profile save.
+export async function toggleSellerOwnerFeaturedListing(
+  client: DbUserContextTransactionClient,
   input: { sellerProfileId: string; listingId: string },
 ) {
-  return withDbUserContext(userId, async (client) => {
-    const rows = await client.$queryRaw<Array<{ applied: unknown; featured: unknown }>>`
-      SELECT *
-        FROM public.grainline_seller_owner_featured_listing_toggle(
-          ${input.sellerProfileId}::text,
-          ${input.listingId}::text
-        )
-    `;
-    if (
-      rows.length !== 1
-      || typeof rows[0]?.applied !== "boolean"
-      || typeof rows[0]?.featured !== "boolean"
-    ) {
-      throw new Error("Seller owner featured-listing authority returned an invalid result");
-    }
-    return Object.freeze({
-      applied: rows[0].applied,
-      featured: rows[0].featured,
-    });
+  const rows = await client.$queryRaw<Array<{ applied: unknown; featured: unknown }>>`
+    SELECT *
+      FROM public.grainline_seller_owner_featured_listing_toggle(
+        ${input.sellerProfileId}::text,
+        ${input.listingId}::text
+      )
+  `;
+  if (
+    rows.length !== 1
+    || typeof rows[0]?.applied !== "boolean"
+    || typeof rows[0]?.featured !== "boolean"
+  ) {
+    throw new Error("Seller owner featured-listing authority returned an invalid result");
+  }
+  return Object.freeze({
+    applied: rows[0].applied,
+    featured: rows[0].featured,
   });
 }
 

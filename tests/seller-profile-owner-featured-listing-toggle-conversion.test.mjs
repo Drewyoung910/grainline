@@ -8,6 +8,7 @@ const migration = readFileSync(
 );
 const access = readFileSync("src/lib/sellerOwnerPrivateAccess.ts", "utf8");
 const page = readFileSync("src/app/dashboard/profile/page.tsx", "utf8");
+const drafts = readFileSync("src/lib/sellerProfileDrafts.ts", "utf8");
 const provision = readFileSync("scripts/provision-runtime-db-role.sql", "utf8");
 
 test("owner featured-listing toggles are actor-bound and atomic", () => {
@@ -22,12 +23,13 @@ test("owner featured-listing toggles are actor-bound and atomic", () => {
     /REVOKE ALL ON FUNCTION[\s\S]*FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime/u,
   );
   assert.match(migration, /GRANT EXECUTE ON FUNCTION[\s\S]*TO grainline_app_runtime/u);
-  assert.match(access, /withDbUserContext\(userId/u);
+  // Saved inside the Save profile transaction, whose actor is the shop's owner.
+  assert.match(page, /withDbUserContext\(seller\.userId, async \(tx\) => \{[\s\S]*saveSellerProfileDrafts\(tx,/u);
   assert.match(access, /grainline_seller_owner_featured_listing_toggle/u);
   assert.doesNotMatch(access, /sellerOwnerFeaturedListingIds/u);
   assert.doesNotMatch(access, /updateSellerOwnerFeaturedListingIds/u);
-  assert.match(page, /toggleSellerOwnerFeaturedListing\(seller\.userId/u);
-  assert.doesNotMatch(page, /tx\.listing\.count/u);
+  assert.match(drafts, /toggleSellerOwnerFeaturedListing\(tx, \{ sellerProfileId, listingId \}\)/u);
+  assert.doesNotMatch(page + drafts, /tx\.listing\.count/u);
   assert.equal(
     [...provision.matchAll(/grainline_seller_owner_featured_listing_toggle/g)].length,
     2,

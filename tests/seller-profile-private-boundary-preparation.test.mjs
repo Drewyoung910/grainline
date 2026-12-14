@@ -987,7 +987,7 @@ describe("SellerProfile private-boundary additive preparation", () => {
     assert.match(profileEditor, /sellerOwnerProfileEditorState/);
     assert.match(profileEditor, /updateSellerOwnerProfile/);
     assert.match(profileEditor, /clearSellerOwnerAvatar/);
-    assert.match(profileEditor, /toggleSellerOwnerFeaturedListing/);
+    assert.match(readFileSync("src/lib/sellerProfileDrafts.ts", "utf8"), /toggleSellerOwnerFeaturedListing\(tx,/);
     assert.match(guildDashboard, /sellerOwnerGuildDashboardState/);
     assert.match(guildDashboard, /sellerOwnerGuildApplicationState/);
     assert.match(guildDashboard, /applyOwnerGuildMasterVerification/);
