@@ -135,7 +135,8 @@ describe("email delivery guardrails", () => {
     assert.match(email, /order\.taxAmountCents > 0/);
     assert.match(email, /order\.giftWrapping \|\| giftWrappingPriceCents > 0/);
     assert.match(email, /: "Included"/);
-    assert.match(checkoutSeller, /cartSellerCount = new Set\(cart\.items\.map/);
+    assert.match(checkoutSeller, /cartSellers = new Set\(cart\.items\.map/);
+    assert.match(checkoutSeller, /cartSellerCount = selected\?\.length \?\? cartSellers\.size/);
     assert.match(checkoutSeller, /multiSellerCheckout: cartSellerCount > 1 \? "true" : "false"/);
     assert.match(webhook, /giftWrapping: order\.giftWrapping/);
     assert.match(webhook, /initialMultiSellerCheckout =[\s\S]*?initialSessionMeta\.multiSellerCheckout === "true" \|\| initialCartSellerCount > 1/);

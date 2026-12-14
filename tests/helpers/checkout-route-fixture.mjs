@@ -7,6 +7,7 @@ import * as orderItemSnapshot from "../../src/lib/orderItemSnapshot.ts";
 import * as listingVariants from "../../src/lib/listingVariants.ts";
 import * as stockMutationState from "../../src/lib/stockMutationState.ts";
 import * as cartPriceReview from "../../src/lib/cartPriceReviewState.ts";
+import * as cartHold from "../../src/lib/cartCheckoutHold.ts";
 import * as checkoutAmounts from "../../src/lib/checkoutAmounts.ts";
 import { HTTP_STATUS } from "../../src/lib/httpStatus.ts";
 
@@ -147,6 +148,7 @@ export function checkoutRouteFixture(path, {
       },
     },
     "@/lib/listingVariants": listingVariants,
+    "@/lib/cartCheckoutHold": cartHold,
     "@/lib/checkoutAmounts": checkoutAmounts,
     "@/lib/checkoutSessionLock": {
       singleCheckoutLockKey: () => "lock",

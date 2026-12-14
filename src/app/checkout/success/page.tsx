@@ -263,6 +263,17 @@ export default async function CheckoutSuccessPage({
     </div>
   ) : null;
 
+  const actions = (
+    <div className="flex flex-wrap gap-3">
+      <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
+      {!waiting && !partial && !missingShops && sessionMetadata.otherMakersInCart === "true" ? (
+        <Link href="/cart" prefetch={false} className="btn btn-secondary">Return to remaining makers</Link>
+      ) : (
+        <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
+      )}
+    </div>
+  );
+
   if (!orders.length) {
     return (
       <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
@@ -272,10 +283,7 @@ export default async function CheckoutSuccessPage({
         </header>
         {status}
         {notice}
-        <div className="flex flex-wrap gap-3">
-          <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
-          <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
-        </div>
+        {actions}
       </main>
     );
   }
@@ -338,10 +346,7 @@ export default async function CheckoutSuccessPage({
           </div>
         </section>
 
-        <div className="flex flex-wrap gap-3">
-          <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
-          <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
-        </div>
+        {actions}
       </main>
     );
   }
@@ -376,10 +381,7 @@ export default async function CheckoutSuccessPage({
         <ReceiptLines order={order} includeTotal />
       </section>
 
-      <div className="flex flex-wrap gap-3">
-        <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
-        <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
-      </div>
+      {actions}
     </main>
   );
 }

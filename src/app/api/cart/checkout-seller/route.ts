@@ -35,6 +35,7 @@ import {
 import { logSecurityEvent } from "@/lib/security";
 import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrderState";
 import { DEFAULT_CURRENCY } from "@/lib/money";
+import { MAX_CHECKOUT_MAKERS } from "@/lib/cartCheckoutHold";
 import { ownerCartForCheckoutSeller } from "@/lib/cartOwnerAccess";
 import { cartPriceReviewState } from "@/lib/cartPriceReviewState";
 import { isPickupRateObjectId, sellerShippingRateChanged } from "@/lib/shippingQuoteState";
@@ -70,6 +71,7 @@ import {
 const CheckoutSellerSchema = z.object({
   sellerId: z.string().min(1),
   checkoutGroupId: z.string().uuid(),
+  checkoutSellerIds: z.array(z.string().min(1).max(191)).min(1).max(MAX_CHECKOUT_MAKERS).optional(),
   shippingAddress: z.object({
     name: z.string().min(1).max(100),
     line1: z.string().min(1).max(200),
@@ -189,7 +191,16 @@ export async function POST(req: Request) {
     const cart = await ownerCartForCheckoutSeller(me.id);
     if (!cart) return privateJson({ code: "CART_CHANGED", error: "Cart is empty" }, { status: HTTP_STATUS.BAD_REQUEST });
 
-    const cartSellerCount = new Set(cart.items.map((it) => it.listing.sellerId)).size;
+    // Older tabs check out the whole cart. A selection can only narrow the
+    // receipt group. Prices, stock and order lines still come from this cart.
+    const cartSellers = new Set(cart.items.map((it) => it.listing.sellerId));
+    const selected = body.checkoutSellerIds;
+    if (selected && (!selected.includes(sellerId) || new Set(selected).size !== selected.length ||
+        selected.some(id => !cartSellers.has(id)))) {
+      return privateJson({ code: "CART_CHANGED", error: "Review the makers in your cart before checking out." },
+        { status: HTTP_STATUS.CONFLICT });
+    }
+    const cartSellerCount = selected?.length ?? cartSellers.size;
     const sellerItems = cart.items.filter((it) => it.listing.sellerId === sellerId);
     if (sellerItems.length === 0) {
       return privateJson({ code: "CART_CHANGED", error: "No items for this seller" }, { status: HTTP_STATUS.BAD_REQUEST });
@@ -544,6 +555,7 @@ export async function POST(req: Request) {
       cartId: cart.id,
       sellerId,
       checkoutGroupId: body.checkoutGroupId,
+      ...(selected ? { checkoutSellerIds: [...selected].sort() } : {}),
       items: resolvedSellerItems.map((it) => ({
         cartItemId: it.id,
         listingId: it.listingId,
@@ -729,6 +741,7 @@ export async function POST(req: Request) {
       giftWrapping: giftWrapping ? "true" : "false",
       giftWrappingPriceCents: giftWrapping && giftWrappingPriceCents > 0 ? String(giftWrappingPriceCents) : "",
       cartSellerCount: String(cartSellerCount),
+      ...(cartSellers.size > cartSellerCount ? { otherMakersInCart: "true" } : {}),
       multiSellerCheckout: cartSellerCount > 1 ? "true" : "false",
       checkoutLockKey: checkoutLockKeyValue,
       checkoutPayloadHash: payloadHash,

@@ -963,8 +963,9 @@ function cartScreen(t, items, lookup, edits) {
   const originalFetch = globalThis.fetch;
   globalThis.window = Object.assign(new EventTarget(), { setTimeout() {} });
   const requests = [], navigation = [];
-  const router = { replace: url => navigation.push(url) };
+  const router = { replace: url => navigation.push(url), push: url => navigation.push(url) };
   globalThis.fetch = async (url, init) => {
+    if (edits?.create && url.endsWith("/checkout-seller")) return edits.create(JSON.parse(init.body));
     if (edits?.rollback && url.endsWith("/rollback")) return edits.rollback(JSON.parse(init.body));
     if (edits && url === "/api/cart/update") return edits.update(JSON.parse(init.body));
     if (edits && url === "/api/cart") return edits.read();
@@ -990,12 +991,15 @@ function cartScreen(t, items, lookup, edits) {
     "@/lib/checkoutStockReservationRepairState": repairPolicy,
     "@/lib/useQuantitySteps": loadWithStubs(source("src/lib/useQuantitySteps.ts"), { react: page.react }),
     "@/lib/cartCheckoutHold": cartHold,
+    "@/components/ShippingAddressForm": { default: "cart-address" },
+    "@/components/ShippingRateSelector": { default: "cart-rates" },
+    "@/components/GiftNoteSection": { default: "cart-gift" },
     "@/lib/checkoutSuccessState": checkoutSuccess,
     "@/components/Toast": { useToast: () => ({ dismiss() {}, toast() {} }) },
     "@/components/RollingAmount": { default: "rolling-amount" },
     "@/lib/anonymousCart": { readAnonymousCartItems: () => [] },
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String },
-    "@/lib/cartSessionStorage": { clearCartSessionStorage() {}, clearCartGiftNotes() {}, readCartSessionJson: () => ({}), writeCartSessionJson() {} },
+    "@/lib/cartSessionStorage": { clearCartSessionStorage() {}, CART_GIFTS_KEY: "gifts", clearCartGiftNotes() { if (edits) edits.gifts = {}; }, readCartSessionJson: () => edits?.gifts ?? {}, writeCartSessionJson(key, value) { if (edits && key === "gifts") edits.gifts = value; } },
   }).default;
   const renderWrapper = () => wrapper.render(Wrapper).props.children;
   const child = renderWrapper();
@@ -1926,4 +1930,131 @@ test("checking the first payment twice and going back cannot race cancellation",
   assert.ok(f.view().some(n => n.type === "panel"));
   check();
   assert.equal(checks, 2);
+});
+
+function largeCart(t, count = 11, query = "") {
+  const items = Array.from({ length: count }, (_, i) => ({
+    ...line, id: "line" + i, priceCents: 100 + i, priceVersion: 1,
+    listing: { ...line.listing, id: "piece" + i, title: "Piece " + i, sellerId: "m" + i, sellerName: "Maker " + i },
+  }));
+  const opened = [];
+  const edits = {
+    query, read: () => response({ items, checkoutAvailability: { newCheckoutEnabled: true } }),
+    create: body => {
+      opened.push(body);
+      const sessionId = "cs_" + body.sellerId;
+      return response({ sessionId, clientSecret: sessionId + "_secret_fixture" });
+    },
+    gifts: { m0: { giftNote: "keep" }, m1: { giftNote: "send" } },
+  };
+  const f = cartScreen(t, items, null, edits);
+  const choices = () => f.view().filter(n => n.type === "input" && n.props.type === "checkbox");
+  const choose = i => choices()[i].props.onChange({ currentTarget: { checked: !choices()[i].props.checked } });
+  return { ...f, items, opened, edits, choices, choose };
+}
+
+test("large cart checks out only explicitly selected makers and keeps the other gift note", async t => {
+  const f = largeCart(t);
+  f.view();
+  await flush();
+  assert.equal(f.choices().length, 11);
+  assert.equal(f.view().find(continueButton).props.disabled, true);
+  f.choose(1);
+  f.choose(10);
+  const summary = f.view().find(n => n.props["aria-label"] === "Cart summary");
+  assert.equal(amount(summary), 211);
+  f.view().find(continueButton).props.onClick();
+  f.view().find(n => n.type === "cart-address").props.onConfirm(openCart.shippingAddress);
+  const pickers = f.view().filter(n => n.type === "cart-rates");
+  assert.deepEqual(pickers.map(n => n.props.sellerId), ["m1", "m10"]);
+  for (const picker of pickers) picker.props.onSelect({ objectId: "rate", amountCents: 50, currency: "usd" });
+  const pay = f.view().find(n => n.type === "button" && JSON.stringify(n.props.children)?.includes("Continue to payment"));
+  assert.equal(pay.props.disabled, false);
+  await pay.props.onClick();
+  assert.deepEqual(f.opened.map(b => b.sellerId), ["m1", "m10"]);
+  for (const body of f.opened) assert.deepEqual(body.checkoutSellerIds, ["m1", "m10"]);
+  assert.deepEqual(f.opened.map(b => b.reviewedAmounts.itemsCents), [101, 110]);
+  assert.ok(f.opened.every(b => b.checkoutGroupId === f.opened[0].checkoutGroupId));
+  assert.equal(f.opened[0].giftNote, "send");
+  for (let i = 0; i < 2; i++) f.view().find(n => n.type === "panel").props.onComplete();
+  assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_m10&session_ids=cs_m1");
+  assert.deepEqual(f.edits.gifts, { m0: { giftNote: "keep" } });
+});
+
+test("a full cart cannot select an eleventh maker or bypass selection through an address link", async t => {
+  const f = largeCart(t, 50, "step=address");
+  f.view();
+  await flush();
+  assert.ok(!f.view().some(n => n.type === "cart-address" || n.type === "cart-rates"));
+  const back = f.view().find(n => n.props.children === "Review cart");
+  assert.ok(back);
+  back.props.onClick();
+  await flush();
+  for (let i = 0; i < 10; i++) f.choose(i);
+  assert.equal(f.choices()[10].props.disabled, true);
+  assert.equal(f.choices()[1].props.disabled, false);
+  f.choose(1);
+  assert.equal(f.choices()[10].props.disabled, false);
+  f.choose(10);
+  assert.equal(f.choices().filter(n => n.props.checked).length, 10);
+});
+
+test("ten makers still use ordinary checkout without a selection step", async t => {
+  const f = largeCart(t, 10);
+  f.view();
+  await flush();
+  assert.equal(f.choices().length, 0);
+  assert.equal(f.view().find(continueButton).props.disabled, false);
+  f.view().find(continueButton).props.onClick();
+  f.view().find(n => n.type === "cart-address").props.onConfirm(openCart.shippingAddress);
+  assert.equal(f.view().filter(n => n.type === "cart-rates").length, 10);
+});
+
+test("only selected makers can block checkout or have their changed prices accepted", async t => {
+  const f = largeCart(t);
+  const writes = [];
+  f.edits.update = async body => { writes.push(body.cartItemId); return response({ ok: true }); };
+  Object.assign(f.items[0], { priceChanged: true, livePriceVersion: 2, livePriceCents: 999 });
+  Object.assign(f.items[1], { priceChanged: true, livePriceVersion: 2, livePriceCents: 999 });
+  f.items[3].stockExceeded = true;
+  f.view();
+  await flush();
+  f.choose(2);
+  assert.equal(f.view().find(continueButton).props.disabled, false);
+  f.choose(0);
+  assert.equal(f.view().find(continueButton).props.disabled, true);
+  f.view().find(n => n.props.children === "Accept updated prices").props.onClick();
+  await flush();
+  assert.deepEqual(writes, ["line0"]);
+});
+
+test("removing a maker does not automatically opt the rest into checkout", async t => {
+  const f = largeCart(t);
+  f.view();
+  await flush();
+  f.choose(1);
+  f.view().find(continueButton).props.onClick();
+  f.edits.read = () => response({ items: f.items.filter(item => item.id !== "line1") });
+  f.view().find(n => n.type === "cart-address").props.onBack();
+  await flush();
+  assert.equal(f.choices().length, 10);
+  assert.ok(f.choices().every(n => !n.props.checked));
+  assert.equal(f.view().find(continueButton).props.disabled, true);
+});
+
+test("reloading a large cart cannot retain paid notes by guessing the former selection", async t => {
+  const items = Array.from({ length: 11 }, (_, i) => ({
+    ...line, id: "item" + i, listing: { ...line.listing, sellerId: i === 0 ? "shop" : "m" + i },
+  }));
+  const edits = {
+    query: "step=payment",
+    read: () => response({ items, checkoutAvailability: { newCheckoutEnabled: true } }),
+    gifts: { shop: { giftNote: "private" } },
+  };
+  const f = cartScreen(t, items, () => response(openCart), edits);
+  f.view();
+  await flush();
+  f.view().find(n => n.type === "panel").props.onComplete();
+  assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_open");
+  assert.deepEqual(edits.gifts, {});
 });

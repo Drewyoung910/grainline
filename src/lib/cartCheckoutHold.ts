@@ -1,3 +1,6 @@
+// One session per maker. A single checkout must fit the creation window.
+export const MAX_CHECKOUT_MAKERS = 10;
+
 // A checkout session left open keeps holding the buyer's own stock, so the cart
 // must not call that stock gone. Finished sessions are not a hold: they belong
 // on the receipt, and must not take over an ordinary visit to the cart.

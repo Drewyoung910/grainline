@@ -87,7 +87,7 @@ function creationFixture(kind, response, ports = {}) {
     rollbackEstablishedSession: async (id) => { calls.push(["rollback", [id]]); return "restored"; },
     sessionIdFromClientSecret: (secret) => secret.split("_secret_")[0],
     accountSignal: new AbortController().signal, routeActiveRef: { current: true },
-    hasBlockingCartChange: false,
+    choosingMakers: false, hasBlockingCartChange: false,
     groups: [{ sellerId: "fixture-maker", sellerName: "Fixture maker", subtotalCents: 12500, items: [{ listing: {} }] }],
     selectedRates: { "fixture-maker": { objectId: "fixture-rate", token: "fixture-token" } }, giftBySeller: {},
     checkoutAttemptRef: { current: 0 }, newCheckoutGroupId: () => "fixture-group",

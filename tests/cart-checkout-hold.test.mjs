@@ -1257,6 +1257,7 @@ test("a mixed rollback after partial checkout creation requires cancellation bef
     shippingAddress: { line1: "1 Main" },
     hasBlockingCartChange: false,
     allRatesSelected: true,
+    choosingMakers: false,
     groups: [
       {
         sellerId: "first",

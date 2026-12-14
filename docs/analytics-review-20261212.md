@@ -1669,3 +1669,13 @@ Checking status is available from the first cart payment. A restored form that d
 Eleven regression tests failed before the corresponding edits. A twelfth covers two checks racing Back. 1,118 selected tests passed without skips, plus TypeScript, scoped lint and whitespace checks. Local tests used simulated provider, rate limit and navigation responses. No database, payment creation, RLS or Production change.
 
 Still verify in staging with two browser tabs, a direct provider return, a delayed webhook, an expired form and an exhausted creation budget. A genuinely expired form with no remaining evidence may need a fresh cart visit after checking orders. The existing creation limit can still interrupt a cart preparing more than ten shops in a minute. Opening one session per maker remains a scaling concern. Evaluate staged creation and inventory timing together before changing the creation budget. Receipt links remain bounded to twenty sessions.
+
+## December 14 — Large carts and maker selection
+
+A 50-line cart can span 50 shops. Preparing one payment per shop can exhaust the existing ten creation attempts per minute and roll back reservations before the buyer ever pays. For carts above ten makers, ask the buyer to choose up to ten before requesting quotes or reserving stock. Smaller carts retain the ordinary flow. Keep payments separate. This avoids raising the budget or silently retrying reservations.
+
+Selected lines drive price acceptance, shipping, review and payment. The route verifies distinct membership against the buyer's cart and includes the sorted selection in session reuse checks. Only the group count and a remainder flag describe the selection in provider metadata. Completed receipts can link back to remaining makers. Existing holds resume independently. A reload loses unsent choices. Uninterrupted completion preserves skipped notes. Resumed completion clears local gift drafts, including skipped ones, because open sessions alone cannot identify every paid maker.
+
+The reload regression retained a paid gift note before the fix. All 1,229 selected tests passed without skips, including 10, 11 and 50 makers, removal, price review, session reuse and receipt actions. TypeScript, scoped ESLint and diff checks passed. These used simulated browser interactions and provider responses. No SQL, RLS, payment routing, rate limit or Production changes.
+
+Stage a reload, multi-tab checkout, delayed webhook and second batch. Earlier attempts including Buy Now can still exhaust creation limits. Quote limits are unchanged. Older tabs lack selection until refreshed.

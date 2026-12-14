@@ -643,3 +643,20 @@ test("the expected maker count is compared against verified sessions only", asyn
     assert.equal(nodes(result.tree).some(n => n.props?.href === "/cart"), status === "foreign");
   }
 });
+
+test("a complete selected checkout offers a cart return without claiming another charge", async () => {
+  const result = await receiptFixture("same", { extras: "", override: () => ({
+    metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "1", otherMakersInCart: "true" },
+  }) });
+  assert.deepEqual(result.reads, [["cs_primary"]]);
+  assert.doesNotMatch(result.text, /partial receipt|still being recorded|2 payments/i);
+  assert.ok(nodes(result.tree).some(n => n.props?.href === "/cart" && n.props.prefetch === false));
+});
+
+test("the cart hint cannot prompt a return to checkout while a paid order is still missing", async () => {
+  const result = await receiptFixture("same", { extras: "", readOrders: () => [], override: () => ({
+    metadata: { buyerId: "buyer", checkoutGroupId: "current", cartSellerCount: "1", otherMakersInCart: "true" },
+  }) });
+  assert.ok(!nodes(result.tree).some(n => n.props?.href === "/cart"));
+  assert.match(result.text, /don’t pay again/);
+});

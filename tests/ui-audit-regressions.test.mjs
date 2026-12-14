@@ -202,7 +202,7 @@ describe("guards behind the browser checks", () => {
     assert.match(cart, /madeToOrder \? 1 : shownQuantity - 1/);
     assert.match(cart, /madeToOrder \? 1 : Math\.max\(shownQuantity, stockLimit\)/);
     assert.match(cart, /shownQuantity >= stockLimit/);
-    assert.match(cart, /if \(cartBusy\) return;\s*setError\(null\);\s*setStep\("address"\)/);
+    assert.match(cart, /if \(cartBusy \|\| hasBlockingCartChange\) return;\s*setError\(null\);\s*setStep\("address"\)/);
   });
 
   it("can't discard a commission request that's already being sent", () => {

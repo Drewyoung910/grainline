@@ -42,6 +42,7 @@ import { signInPathForRedirect } from "@/lib/internalReturnUrl";
 import { publicListingPath } from "@/lib/publicPaths";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
 import {
+  MAX_CHECKOUT_MAKERS,
   cartQuantityLimit,
   heldCheckoutFromResume,
   remainingCheckoutHold,
@@ -478,6 +479,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const [cancellingHeldCheckout, setCancellingHeldCheckout] =
     React.useState(false);
 
+  // A selection belongs to this visit. Never silently add unselected makers
+  // after a removal brings a large cart back below the limit.
+  const [chosenMakers, setChosenMakers] = React.useState<string[] | null>(null);
+
   // per-seller gift state
   const [giftBySeller, setGiftBySeller] = React.useState<
     Record<string, CartGiftSelection>
@@ -611,10 +616,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     [],
   );
 
-  function replaceWithCompletedCheckout(sessionIds: string[]) {
+  function replaceWithCompletedCheckout(sessionIds: string[], remainingGifts?: Record<string, CartGiftSelection>) {
     setResumeIssue("receipt");
     clearCartSessionStorage({ includeAddress: true });
     clearCartGiftNotes();
+    if (remainingGifts && Object.keys(remainingGifts).length) {
+      writeCartSessionJson(CART_GIFTS_KEY, remainingGifts);
+    }
     setHeldCheckout(null);
     router.replace(checkoutReceiptPath(
       sessionIds[sessionIds.length - 1], sessionIds, receiptMayBePartialRef.current,
@@ -1364,9 +1372,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     }
   }
 
-  async function refreshChangedPrices() {
+  async function refreshChangedPrices(lines = items) {
     if (!routeActiveRef.current || heldCheckout?.processingSessionIds || heldCheckout?.multipleCheckouts) return;
-    const changedItems = items.filter(
+    const changedItems = lines.filter(
       (item) => item.priceChanged && !item.variantUnavailable,
     );
     if (changedItems.length === 0 || acceptingPricesRef.current) return;
@@ -1580,7 +1588,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   }
 
   // group by seller
-  const groups: Group[] = Object.values(
+  const cartGroups: Group[] = Object.values(
     items.reduce(
       (acc, it) => {
         const key = it.listing.sellerId;
@@ -1602,27 +1610,37 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     ),
   );
 
+  const choosingMakers = !heldCheckout && !needsSignIn &&
+    (cartGroups.length > MAX_CHECKOUT_MAKERS || chosenMakers !== null);
+  const selectedMakers = new Set(chosenMakers);
+  const groups = choosingMakers
+    ? cartGroups.filter(g => selectedMakers.has(g.sellerId))
+    : cartGroups;
+  const checkoutItems = groups.flatMap(g => g.items);
+  const needsMakers = choosingMakers && groups.length === 0;
   const grandTotal = groups.reduce((s, g) => s + g.subtotalCents, 0);
-  const hasUnavailable = items.some(
+  const hasUnavailable = checkoutItems.some(
     (i) =>
       (i.listing.status && i.listing.status !== "ACTIVE") ||
       i.listing.sellerVacationMode ||
       i.listing.sellerUnavailable,
   );
-  const hasPriceChanged = items.some(
+  const hasPriceChanged = checkoutItems.some(
     (i) => i.priceChanged && !i.variantUnavailable,
   );
-  const hasVariantUnavailable = items.some((i) => i.variantUnavailable);
+  const hasVariantUnavailable = checkoutItems.some((i) => i.variantUnavailable);
   const heldSellerIds = new Set(heldCheckout?.sellerIds ?? []);
-  const hasStockExceeded = items.some(
+  const hasStockExceeded = checkoutItems.some(
     (i) => i.stockExceeded && !heldSellerIds.has(i.listing.sellerId),
   );
   const hasMixedCurrencies =
     new Set(
-      items.map((i) => (i.listing.currency || DEFAULT_CURRENCY).toLowerCase()),
+      checkoutItems.map((i) => (i.listing.currency || DEFAULT_CURRENCY).toLowerCase()),
     ).size > 1;
-  const cartCurrency = items[0]?.listing.currency || DEFAULT_CURRENCY;
+  const cartCurrency = checkoutItems[0]?.listing.currency || DEFAULT_CURRENCY;
   const hasBlockingCartChange =
+    needsMakers ||
+    groups.length > MAX_CHECKOUT_MAKERS ||
     cartLoadFailed ||
     hasUnavailable ||
     hasPriceChanged ||
@@ -1637,16 +1655,37 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const reviewSubtotal = (lines: CartItem[]) =>
     lines.reduce((sum, item) =>
       sum + (item.livePriceCents ?? item.priceCents) * reviewQuantity(item), 0);
-  const sellerSections = groups.map((g) => (
+  const sellerSections = cartGroups.map((g) => (
     <section key={g.sellerId}>
       <header className="flex items-center justify-between border-b border-neutral-200/70 pb-3">
-        <div className="text-sm text-neutral-700">
-          <span className="text-neutral-500">Maker:</span>{" "}
-          <span className="font-medium">{g.sellerName}</span>
+        <div className="min-w-0 text-sm text-neutral-700">
+          {choosingMakers ? (
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                className="size-5 shrink-0 accent-neutral-900"
+                checked={selectedMakers.has(g.sellerId)}
+                disabled={cartBusy || (groups.length >= MAX_CHECKOUT_MAKERS && !selectedMakers.has(g.sellerId))}
+                onChange={event => {
+                  const checked = event.currentTarget.checked;
+                  setChosenMakers(previous => {
+                    const next = cartGroups.filter(shop => previous?.includes(shop.sellerId) &&
+                      shop.sellerId !== g.sellerId).map(shop => shop.sellerId);
+                    if (checked && next.length < MAX_CHECKOUT_MAKERS) next.push(g.sellerId);
+                    return next;
+                  });
+                }}
+              />
+              <span className="sr-only">Include in checkout </span>{g.sellerName}
+            </label>
+          ) : (
+            <><span className="text-neutral-500">Maker:</span>{" "}
+              <span className="font-medium">{g.sellerName}</span></>
+          )}
         </div>
         {/* With one maker this is the order subtotal below, so show it only
               when the cart is split across makers. */}
-        {groups.length > 1 && !hasMixedCurrencies && (
+        {cartGroups.length > 1 && !hasMixedCurrencies && (
           <div className="text-sm">
             Subtotal:{" "}
             <RollingAmount
@@ -1993,6 +2032,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           body: JSON.stringify({
             sellerId: g.sellerId,
             checkoutGroupId,
+            ...(choosingMakers ? { checkoutSellerIds: groups.map(shop => shop.sellerId) } : {}),
             shippingAddress,
             selectedRate: rate,
             giftNote: gift.giftNote,
@@ -2196,7 +2236,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     }
   }
 
-  const itemCount = items.reduce((sum, item) => sum + reviewQuantity(item), 0);
+  const itemCount = checkoutItems.reduce((sum, item) => sum + reviewQuantity(item), 0);
   // A restored list starts at the first open form, whereas an uninterrupted
   // list still includes forms already completed in this tab.
   const paymentNumber = completedSessionIds.size + 1;
@@ -2337,6 +2377,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
           <div className="flex flex-col gap-6 lg:flex-row lg:gap-10">
             <div className="min-w-0 flex-1 space-y-6">
+              {choosingMakers && (
+                <div className="rounded-xl bg-[#EFEAE0] p-4 text-sm text-neutral-800">
+                  <h2 className="font-medium">Choose up to {MAX_CHECKOUT_MAKERS} makers for this checkout</h2>
+                  <p>Other pieces will stay in your cart. You can check out with those makers later.</p>
+                  <p role="status" className="mt-2 font-medium">{groups.length} of {MAX_CHECKOUT_MAKERS} selected</p>
+                </div>
+              )}
               {sellerSections}
               {cartLoadFailed && (
                 <button type="button" className="btn btn-secondary" disabled={cartBusy} onClick={() => void load()}>
@@ -2368,7 +2415,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   </span>
                   <button
                     type="button"
-                    onClick={refreshChangedPrices}
+                    onClick={() => void refreshChangedPrices(checkoutItems)}
                     disabled={cartBusy || cartLoadFailed}
                     className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
                   >
@@ -2385,12 +2432,12 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
             </div>
             <aside className={ORDER_SUMMARY_CLASS} aria-label="Cart summary">
-              <h2 className="font-medium">{itemCount === 1 ? "1 item" : `${itemCount} items`}</h2>
+              <h2 className="font-medium">{choosingMakers && "Selected · "}{itemCount === 1 ? "1 item" : `${itemCount} items`}</h2>
               {!hasMixedCurrencies && (
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm text-neutral-600">Item subtotal</span>
                   <span className="font-semibold">
-                    <RollingAmount cents={reviewSubtotal(items)} currency={cartCurrency} />
+                    <RollingAmount cents={reviewSubtotal(checkoutItems)} currency={cartCurrency} />
                   </span>
                 </div>
               )}
@@ -2420,7 +2467,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                   onClick={() => {
                     // Waits for a running save without dimming, so the button
                     // doesn't blink on every quantity press.
-                    if (cartBusy) return;
+                    if (cartBusy || hasBlockingCartChange) return;
                     setError(null);
                     setStep("address");
                     router.push("/cart?step=address", { scroll: false });
@@ -2440,9 +2487,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
       {/* History and deep links can bypass the disabled Continue button.
           Existing payment recovery must remain available independently. */}
-      {hasMixedCurrencies && (step === "address" || step === "shipping") && (
+      {(needsMakers || hasMixedCurrencies) && (step === "address" || step === "shipping") && (
         <div className="space-y-3">
-          <p role="alert">Items with different currencies cannot be checked out together.</p>
+          <p role="alert">{needsMakers ? "Choose makers in your cart before checking out." :
+            "Items with different currencies cannot be checked out together."}</p>
           <button type="button" className="btn btn-secondary" onClick={() => revisitStep("review")}>
             Review cart
           </button>
@@ -2450,7 +2498,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       )}
 
       {/* Step 2: Address */}
-      {step === "address" && !hasMixedCurrencies && (
+      {step === "address" && !needsMakers && !hasMixedCurrencies && (
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem] lg:gap-10">
           <div className="min-w-0">
             <h2 className="font-display text-2xl text-neutral-900 mb-6">
@@ -2476,7 +2524,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           <aside className={`hidden text-sm lg:block ${ORDER_SUMMARY_CLASS}`}>
             <div className="flex justify-between gap-2 font-medium">
               <span>{itemCount} {itemCount === 1 ? "item" : "items"}</span>
-              <span className="tabular-nums">{formatCurrencyCents(reviewSubtotal(items), cartCurrency)}</span>
+              <span className="tabular-nums">{formatCurrencyCents(reviewSubtotal(checkoutItems), cartCurrency)}</span>
             </div>
             <p className="mt-2 text-neutral-600">Item subtotal before shipping, gift wrap and tax.</p>
           </aside>
@@ -2484,7 +2532,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       )}
 
       {/* Step 3: Shipping */}
-      {step === "shipping" && shippingAddress && !hasMixedCurrencies && (
+      {step === "shipping" && shippingAddress && !needsMakers && !hasMixedCurrencies && (
         <>
           {/* Address summary */}
           <div className="flex items-center justify-between gap-4 mb-6 p-3 rounded-md bg-[#EFEAE0]">
@@ -2696,7 +2744,15 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                       ...Array.from(completedSessionIds),
                       ...clientSecrets.map((entry) => entry.sessionId),
                     ])];
-                    replaceWithCompletedCheckout(sessionIds);
+                    // A resumed payment may only list the still-open sessions.
+                    // Preserve skipped notes only when we know the original selection.
+                    const remainingGifts = choosingMakers && chosenMakers !== null &&
+                      clientSecrets.every(entry => !entry.resumed && selectedMakers.has(entry.sellerId))
+                      ? Object.fromEntries(cartGroups
+                          .filter(shop => !selectedMakers.has(shop.sellerId) && giftBySeller[shop.sellerId])
+                          .map(shop => [shop.sellerId, giftBySeller[shop.sellerId]]))
+                      : undefined;
+                    replaceWithCompletedCheckout(sessionIds, remainingGifts);
                   }
                 }}
               />

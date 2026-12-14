@@ -711,3 +711,57 @@ test("a malformed box takes precedence over an excluded carrier regardless of ca
     }
   }
 });
+
+test("the paid group describes only the selected makers and rejects a changed selection before reserving", async () => {
+  const item = line("oak", 1);
+  const items = [item, ...Array.from({ length: 10 }, (_, i) => line("maple", 1, { sellerId: "m" + i }))];
+  const selected = (await quote([item])).rates[0];
+  const selectedRate = { ...selected, displayName: selected.label };
+  for (const checkoutSellerIds of [["seller", "seller"], ["m0"], ["seller", "missing"], items.map(i => i.listing.sellerId), []]) {
+    const f = checkout(items);
+    const result = await f.post({ selectedRate, checkoutSellerIds });
+    assert.ok([400, 409].includes(result.status));
+    assert.equal(f.state.reservations, 0);
+    assert.equal(f.state.createCalls, 0);
+  }
+  for (const checkoutSellerIds of [["seller"], ["m0", "seller"]]) {
+    let metadata;
+    const f = checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", {
+      cartItems: items, shippingToken, createSession: async session => { metadata = session.metadata; return session; },
+    });
+    const result = await f.post({ selectedRate, checkoutSellerIds });
+    assert.equal(result.status, 200, JSON.stringify(await result.json()));
+    assert.equal(metadata.cartSellerCount, String(checkoutSellerIds.length));
+    assert.equal(metadata.otherMakersInCart, "true");
+    assert.equal(metadata.checkoutSellerIds, undefined);
+    assert.equal(metadata.multiSellerCheckout, String(checkoutSellerIds.length > 1));
+    assert.equal(f.state.lines.length, 1);
+    assert.equal(f.state.lines[0].quantity, 1);
+  }
+});
+
+test("a prepared maker session is reusable only for the same selected group regardless of order", async () => {
+  const item = line("oak", 1);
+  const items = [item, line("maple", 1, { sellerId: "m1" }), line("oak", 1, { sellerId: "m2" })];
+  const selected = (await quote([item])).rates[0];
+  const selectedRate = { ...selected, displayName: selected.label };
+  const { checkoutPayloadHash } = loadWithStubs("src/lib/checkoutSessionLock.ts", {
+    crypto: await import("node:crypto"), "@/lib/ratelimit": { redis: { createScript() {} } },
+  });
+  let hash;
+  const attempt = existingLock => checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", {
+    cartItems: items, shippingToken, existingLock,
+    payloadHash: value => (hash = checkoutPayloadHash(value)),
+  });
+  assert.equal((await attempt(null).post({ selectedRate, checkoutSellerIds: ["seller", "m1"] })).status, 200);
+  const lock = { state: "ready", payloadHash: hash, clientSecret: "cs_test_saved_secret_x", sessionId: "cs_test_saved" };
+  const same = attempt(lock);
+  const reused = await same.post({ selectedRate, checkoutSellerIds: ["m1", "seller"] });
+  assert.equal((await reused.json()).reused, true);
+  assert.equal(same.state.createCalls, 0);
+  const different = attempt(lock);
+  const refused = await different.post({ selectedRate, checkoutSellerIds: ["seller", "m2"] });
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json()).clientSecret, undefined);
+  assert.equal(different.state.reservations, 0);
+});
