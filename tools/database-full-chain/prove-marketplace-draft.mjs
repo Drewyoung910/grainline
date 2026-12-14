@@ -1,6 +1,7 @@
 // Run manually on an expendable PG17 instance after the standard chain, then
 // destroy it. This draft must never be part of the normal migration sequence.
 import assert from "node:assert/strict";
+import * as analyticsState from "../../src/lib/orderSellerAnalyticsState.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
@@ -8,7 +9,7 @@ import { checkoutShippingPackageSnapshot } from "../../src/lib/orderItemSnapshot
 import { calculateCheckoutAmounts } from "../../src/lib/checkoutAmounts.ts";
 import { resolveListingVariantSelection } from "../../src/lib/listingVariants.ts";
 import { resolveSellerCheckoutShippingPolicy } from "../../src/lib/shippingQuoteState.ts";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
@@ -918,6 +919,58 @@ try {
     const results = await Promise.all(Array.from({ length: 4 }, () => readShopCohorts("mx_admin")));
     for (const result of results) assert.deepEqual(result, { state: "available", rows: reference });
     console.log("Four concurrent reads matched");
+
+    // Use the application login for all order and traffic reads. Substitute
+    // the signed-in shop and unrelated presentation services only.
+    const seller = "scale_24";
+    const db = { "@/lib/db": { prisma: publicClient }, "@prisma/client": { Prisma } };
+    const authority = loadWithStubs("src/lib/orderSellerAnalyticsAuthority.ts", {
+      ...db, "@/lib/orderSellerAnalyticsState": analyticsState,
+      "@/lib/dbUserContextState": loadWithStubs("src/lib/dbUserContextState.ts", db),
+    });
+    const route = loadWithStubs("src/app/api/seller/analytics/route.ts", {
+      ...db, "@/lib/orderSellerAnalyticsAuthority": authority,
+      "@clerk/nextjs/server": { auth: async () => ({ userId: seller }) },
+      "@/lib/ensureUser": { ensureUserByClerkId: async () => ({ id: seller }) },
+      "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+      "@/lib/privateResponse": { privateJson: (body, init) => ({ status: init?.status ?? 200, body }) },
+      "@/lib/serverErrorLogger": { logServerError: error => { throw error; } },
+      "@/lib/sellerProfileOwnerAccess": { sellerOwnerCore: async () => ({ sellerProfileId: seller, chargesEnabled: true }) },
+      "@/lib/sellerOwnerPrivateAccess": { sellerOwnerPrivateState: async () => ({ onboardingComplete: true }) },
+      "@/lib/favoriteAccess": { sellerFavoriteRangeCount: async () => 0 },
+      "@/lib/listingOwnerAccess": {
+        listingOwnerCounts: async () => ({ activeCount: 4 }), listingOwnerRatingBuckets: async () => [],
+        listingOwnerActionState: async () => null,
+      },
+      "@/lib/metrics": {
+        getFreshSellerMetrics: async () => ({}), meetsGuildMasterRequirements: () => ({ allMet: false }),
+      },
+      "@/lib/metricsState": { floorMetric: () => 0 },
+    });
+    async function compareSales(orders) {
+      for (const query of ["last90", "last365", "last90&view=workshop"]) {
+        const { status, body } = await route.GET(new Request(`https://example.test/?range=${query}`));
+        assert.equal(status, 200);
+        assert.equal(body.overview.totalOrders, orders);
+        assert.equal(body.overview.totalRevenueCents, orders * 1000);
+        assert.equal(body.engagement.totalViews, 80);
+        if (query.includes("workshop")) {
+          assert.equal(body.chartData, undefined);
+          continue;
+        }
+        const sum = (rows, field) => rows.reduce((n, row) => n + row[field], 0);
+        assert.equal(sum(body.chartData, "orders"), orders);
+        assert.equal(sum(body.chartData, "revenue"), orders * 1000);
+        assert.equal(sum(body.topListings, "totalRevenueCents"), orders * 1000);
+        assert.equal(sum(body.chartData, "views"), 80);
+        assert.equal(sum(body.chartData, "clicks"), 40);
+      }
+    }
+    await compareSales(4);
+    await owner.query(`UPDATE public."Order" SET "sellerRefundId"='re_marketproof' WHERE id='scale_24_1'`);
+    await compareSales(3);
+    console.log("Workshop and detailed analytics matched before and after a refund flag");
+
   }
   // Scrubbing an order keeps its foreign keys. The scrubbed pickup takes
   // this group below the disclosure threshold even while the account exists.

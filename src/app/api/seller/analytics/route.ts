@@ -18,7 +18,6 @@ import {
   readSellerOrderAnalyticsSummary,
   readSellerOrderTopListings,
 } from "@/lib/orderSellerAnalyticsAuthority";
-import type { SellerOrderAnalyticsBucket } from "@/lib/orderSellerAnalyticsState";
 import { sellerOwnerPrivateState } from "@/lib/sellerOwnerPrivateAccess";
 import { sellerOwnerCore } from "@/lib/sellerProfileOwnerAccess";
 import { countSellerOrders } from "@/lib/orderParticipantReadAuthority";
@@ -95,10 +94,10 @@ function getRangeDates(
   }
 }
 
-// Always generate all 24 hours — no break guard on endDate
-function generateHourBuckets(startDate: Date): { label: string; timestamp: string }[] {
+// Only return hours that have started. Yesterday ends at midnight exclusive.
+function generateHourBuckets(startDate: Date, lastHour: number): { label: string; timestamp: string }[] {
   const buckets: { label: string; timestamp: string }[] = [];
-  for (let h = 0; h < 24; h++) {
+  for (let h = 0; h <= lastHour; h++) {
     const d = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate(), h));
     const hour = h % 12 || 12;
     const ampm = h < 12 ? "am" : "pm";
@@ -107,10 +106,10 @@ function generateHourBuckets(startDate: Date): { label: string; timestamp: strin
   return buckets;
 }
 
-// For "week" range: always 7 days Mon-Sun with day-of-week labels
-function generateWeekBuckets(weekStart: Date): { label: string; timestamp: string }[] {
+// Week starts Monday UTC.
+function generateWeekBuckets(weekStart: Date, end: Date): { label: string; timestamp: string }[] {
   const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  return DAYS.map((label, i) => {
+  return DAYS.slice(0, (end.getUTCDay() + 6) % 7 + 1).map((label, i) => {
     const d = new Date(weekStart);
     d.setUTCDate(d.getUTCDate() + i);
     return { label, timestamp: d.toISOString() };
@@ -220,22 +219,38 @@ export async function GET(req: Request) {
       endDate,
       endExclusive,
     });
-    const activeListingCountPromise = listingOwnerCounts(me.id)
-      .then((counts) => counts.activeCount);
-    const rangeViewAggPromise = prisma.listingViewDaily.aggregate({
-      where: { sellerProfileId: sellerId, date: dailyRowDateRange },
-      _sum: { views: true, clicks: true },
-    });
-    const profileViewAggPromise = prisma.sellerProfileViewDaily.aggregate({
-      where: { sellerProfileId: sellerId, date: dailyRowDateRange },
-      _sum: { views: true },
-    });
     const favoritesCountPromise = sellerFavoriteRangeCount(
       me.id,
       startDate,
       endDate,
       endExclusive,
     );
+    // The compact Workshop view needs no chart, listings, ratings or Guild refresh.
+    // Hourly charts also need an aggregate because traffic is recorded by day.
+    const workshop = url.searchParams.get("view") === "workshop";
+    const rangeViewAggPromise = workshop || chartGrouping === "hour"
+      ? prisma.listingViewDaily.aggregate({
+          where: { sellerProfileId: sellerId, date: dailyRowDateRange },
+          _sum: { views: true, clicks: true },
+        })
+      : null;
+    if (workshop) {
+      const [summary, traffic, saves] = await Promise.all([orderSummaryPromise, rangeViewAggPromise, favoritesCountPromise]);
+      if (!summary || summary.sellerProfileId !== sellerId || !traffic) {
+        throw new Error("Missing Workshop analytics for this seller");
+      }
+      return privateJson({
+        range,
+        overview: { totalRevenueCents: summary.totalRevenueCents, totalOrders: summary.totalOrders },
+        engagement: { totalViews: traffic._sum.views ?? 0, favoritesCount: saves },
+      });
+    }
+    const activeListingCountPromise = listingOwnerCounts(me.id)
+      .then((counts) => counts.activeCount);
+    const profileViewAggPromise = prisma.sellerProfileViewDaily.aggregate({
+      where: { sellerProfileId: sellerId, date: dailyRowDateRange },
+      _sum: { views: true },
+    });
     const stockNotificationSubsPromise = sellerStockNotificationRangeCount(
       me.id,
       startDate,
@@ -307,8 +322,21 @@ export async function GET(req: Request) {
     const totalOrders = orderSummary.totalOrders;
     const avgOrderValueCents = totalOrders > 0 ? Math.round(totalRevenueCents / totalOrders) : 0;
 
-    const totalViews = rangeViewAgg._sum.views ?? 0;
-    const totalClicks = rangeViewAgg._sum.clicks ?? 0;
+    // Reuse the same daily rows for the chart and overview. The order
+    // authority already truncates timestamps to UTC bucket starts.
+    const keyLength = { hour: 13, day: 10, month: 7, year: 4 }[chartGrouping];
+    const traffic = new Map<string, { views: number; clicks: number }>();
+    let totalViews = rangeViewAgg?._sum.views ?? 0;
+    let totalClicks = rangeViewAgg?._sum.clicks ?? 0;
+    for (const row of dailyViewData) {
+      const key = row.date.toISOString().slice(0, keyLength);
+      const cell = traffic.get(key) ?? { views: 0, clicks: 0 };
+      cell.views += row._sum.views ?? 0;
+      cell.clicks += row._sum.clicks ?? 0;
+      traffic.set(key, cell);
+      totalViews += row._sum.views ?? 0;
+      totalClicks += row._sum.clicks ?? 0;
+    }
     const profileVisits =
       range === "alltime" ? sellerPrivate.profileViews : profileViewAgg._sum.views ?? 0;
     // Keep the wire keys for existing clients. These are ratios of independent
@@ -326,95 +354,25 @@ export async function GET(req: Request) {
 
     const avgProcessingHours = orderSummary.avgProcessingHours;
 
-    const dailyMap = new Map<string, { views: number; clicks: number }>();
-    for (const dv of dailyViewData) {
-      const key = new Date(dv.date).toISOString().slice(0, 10);
-      const existing = dailyMap.get(key) ?? { views: 0, clicks: 0 };
-      dailyMap.set(key, {
-        views: existing.views + (dv._sum.views ?? 0),
-        clicks: existing.clicks + (dv._sum.clicks ?? 0),
-      });
-    }
-
-    let chartData: Array<{
-      label: string;
-      timestamp: string;
-      revenue: number;
-      orders: number;
-      views: number | null;
-      clicks: number | null;
-    }> = [];
-
-    if (chartGrouping === "hour") {
-      const dbRows: SellerOrderAnalyticsBucket[] = chartOrderRows;
-      const byHour = new Map<number, { revenue: number; orders: number }>();
-      for (const r of dbRows) {
-        byHour.set(r.bucket.getUTCHours(), { revenue: r.revenue, orders: r.orders });
-      }
-      // Only order events have an hour. Keep daily engagement in the overview.
-      chartData = generateHourBuckets(startDate).map((bucket) => {
-        const activity = byHour.get(new Date(bucket.timestamp).getUTCHours());
-        return { ...bucket, revenue: activity?.revenue ?? 0, orders: activity?.orders ?? 0, views: null, clicks: null };
-      });
-    } else if (chartGrouping === "day") {
-      const dbRows: SellerOrderAnalyticsBucket[] = chartOrderRows;
-      const byDay = new Map<string, { revenue: number; orders: number }>();
-      for (const r of dbRows) {
-        const key = new Date(r.bucket).toISOString().slice(0, 10);
-        byDay.set(key, { revenue: r.revenue, orders: r.orders });
-      }
-      // "week" range always shows Mon-Sun; other day ranges show actual date range
-      const buckets =
-        range === "week" ? generateWeekBuckets(startDate) : generateDayBuckets(startDate, endDate);
-      chartData = buckets.map((b) => {
-        const key = new Date(b.timestamp).toISOString().slice(0, 10);
-        const d = byDay.get(key) ?? { revenue: 0, orders: 0 };
-        const vc = dailyMap.get(key) ?? { views: 0, clicks: 0 };
-        return { ...b, revenue: d.revenue, orders: d.orders, views: vc.views, clicks: vc.clicks };
-      });
-    } else if (chartGrouping === "month") {
-      const dbRows: SellerOrderAnalyticsBucket[] = chartOrderRows;
-      const byMonth = new Map<string, { revenue: number; orders: number }>();
-      for (const r of dbRows) {
-        const key = new Date(r.bucket).toISOString().slice(0, 7); // YYYY-MM
-        byMonth.set(key, { revenue: r.revenue, orders: r.orders });
-      }
-      // Group daily view data by month (YYYY-MM)
-      const monthlyViewMap = new Map<string, { views: number; clicks: number }>();
-      for (const [dateKey, vc] of dailyMap) {
-        const monthKey = dateKey.slice(0, 7);
-        const existing = monthlyViewMap.get(monthKey) ?? { views: 0, clicks: 0 };
-        monthlyViewMap.set(monthKey, { views: existing.views + vc.views, clicks: existing.clicks + vc.clicks });
-      }
-      const buckets = generateMonthBuckets(startDate, endDate);
-      chartData = buckets.map((b) => {
-        const key = new Date(b.timestamp).toISOString().slice(0, 7);
-        const d = byMonth.get(key) ?? { revenue: 0, orders: 0 };
-        const vc = monthlyViewMap.get(key) ?? { views: 0, clicks: 0 };
-        return { ...b, revenue: d.revenue, orders: d.orders, views: vc.views, clicks: vc.clicks };
-      });
-    } else {
-      const dbRows: SellerOrderAnalyticsBucket[] = chartOrderRows;
-      const byYear = new Map<string, { revenue: number; orders: number }>();
-      for (const r of dbRows) {
-        const key = new Date(r.bucket).toISOString().slice(0, 4); // YYYY
-        byYear.set(key, { revenue: r.revenue, orders: r.orders });
-      }
-      // Group daily view data by year (YYYY)
-      const yearlyViewMap = new Map<string, { views: number; clicks: number }>();
-      for (const [dateKey, vc] of dailyMap) {
-        const yearKey = dateKey.slice(0, 4);
-        const existing = yearlyViewMap.get(yearKey) ?? { views: 0, clicks: 0 };
-        yearlyViewMap.set(yearKey, { views: existing.views + vc.views, clicks: existing.clicks + vc.clicks });
-      }
-      const buckets = generateYearBuckets(startDate, endDate);
-      chartData = buckets.map((b) => {
-        const key = new Date(b.timestamp).toISOString().slice(0, 4);
-        const d = byYear.get(key) ?? { revenue: 0, orders: 0 };
-        const vc = yearlyViewMap.get(key) ?? { views: 0, clicks: 0 };
-        return { ...b, revenue: d.revenue, orders: d.orders, views: vc.views, clicks: vc.clicks };
-      });
-    }
+    const sales = new Map(chartOrderRows.map(row => [row.bucket.toISOString().slice(0, keyLength), row]));
+    const periods = {
+      hour: () => generateHourBuckets(startDate, endExclusive ? 23 : endDate.getUTCHours()),
+      day: () => range === "week" ? generateWeekBuckets(startDate, endDate) : generateDayBuckets(startDate, endDate),
+      month: () => generateMonthBuckets(startDate, endDate),
+      year: () => generateYearBuckets(startDate, endDate),
+    };
+    const chartData = periods[chartGrouping]().map(period => {
+      const key = period.timestamp.slice(0, keyLength);
+      const sale = sales.get(key);
+      const activity = traffic.get(key);
+      return {
+        ...period,
+        revenue: sale?.revenue ?? 0,
+        orders: sale?.orders ?? 0,
+        views: chartGrouping === "hour" ? null : activity?.views ?? 0,
+        clicks: chartGrouping === "hour" ? null : activity?.clicks ?? 0,
+      };
+    });
 
     // Archived listing pages 404 even for their owner, so the UI must not link them.
     const topListingStates = await Promise.all(
@@ -427,10 +385,10 @@ export async function GET(req: Request) {
     );
     const topListings = topListingRows.map((r) => {
       const activeStartMs = Math.max(startDate.getTime(), r.createdAt.getTime());
-      const activeDaysInRange = Math.max(
-        1,
-        Math.ceil((endDate.getTime() - activeStartMs) / (1000 * 60 * 60 * 24)),
-      );
+      // Count calendar dates represented by the chart, including partial days.
+      const dayMs = 86_400_000;
+      const lastDay = Math.floor((endDate.getTime() - Number(endExclusive)) / dayMs);
+      const activeDaysInRange = Math.max(1, lastDay - Math.floor(activeStartMs / dayMs) + 1);
       return {
         id: r.id,
         title: r.title,

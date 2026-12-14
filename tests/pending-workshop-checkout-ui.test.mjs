@@ -175,6 +175,7 @@ test("an obsolete setup response cannot hide the current analytics range", async
 
 test("range changes expose loading state while keeping the previous totals available", async (t) => {
   const f = workshop(t);
+  assert.equal(f.requests[0].url, "/api/seller/analytics?range=last30&view=workshop");
   f.pending[0].resolve(response(stats(3000, "last30")));
   await flush();
   f.choose();

@@ -164,3 +164,13 @@ test("chart labels: exact revenue tooltip and no-data behavior do not change", (
   assert.equal(revenue.selection(), "Day 1: $1.50"); assert.equal(revenue.tooltip(), "Day 1$1.50"); revenue.cleanup();
   const empty = fixture({ values: [] }); assert.equal(empty.surface(), undefined); assert.match(text(empty.render()), /No data for this period/); empty.cleanup();
 });
+
+test("a single current hour or Monday remains inspectable without future points", () => {
+  const f = fixture({ values: [100] });
+  f.send("onFocus");
+  f.send("onKeyDown", { key: "End" });
+  assert.equal(f.selection(), "Day 1: 1");
+  f.send("onPointerMove", { clientX: 780 });
+  assert.equal(f.selection(), "Day 1: 1");
+  f.cleanup();
+});

@@ -126,23 +126,8 @@ describe("seller analytics Top Listings range", () => {
     );
   });
 
-  it("calculates revenue pace over the selected active period", () => {
-    const route = source("src/app/api/seller/analytics/route.ts");
+  it("distinguishes missing listing activity from no sales", () => {
     const page = source("src/app/dashboard/analytics/page.tsx");
-
-    assert.match(
-      route,
-      /const activeStartMs = Math\.max\(startDate\.getTime\(\), r\.createdAt\.getTime\(\)\)/,
-    );
-    assert.match(
-      route,
-      /Math\.ceil\(\(endDate\.getTime\(\) - activeStartMs\) \/ \(1000 \* 60 \* 60 \* 24\)\)/,
-    );
-    assert.match(
-      route,
-      /revenuePerActiveDayCents: Math\.round\(r\.totalRevenueCents \/ activeDaysInRange\)/,
-    );
-    assert.doesNotMatch(route, /const daysSinceCreated/);
     assert.match(page, /No listing activity for this period\./);
     assert.doesNotMatch(page, /No sales data yet\./);
   });

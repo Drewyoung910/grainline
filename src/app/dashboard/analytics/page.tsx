@@ -362,6 +362,7 @@ function LineChartSection({
         />
       </div>
 
+      {hourly && <p className="mb-3 text-sm text-neutral-600">Hours are shown in UTC.</p>}
       <div className="card-section p-4 relative" ref={containerRef}>
         {!hasData && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
@@ -949,6 +950,11 @@ export default function AnalyticsPage() {
             <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </Link>
         </div>
+        {!loading && data && data.topListings.length > 0 && (
+          <p className="mb-3 text-sm text-neutral-600">
+            Daily sales average includes partial UTC days since the listing was created or the selected period began, whichever came later.
+          </p>
+        )}
         {!loading && data?.range === "alltime" && (
           <p className="mb-3 text-sm text-neutral-600">
             These cards use lifetime listing counters. They can exceed the daily totals in Engagement.

@@ -58,7 +58,7 @@ export default function WorkshopStats() {
     setState("loading");
     (async () => {
       try {
-        const res = await fetch(`/api/seller/analytics?range=${range}`, {
+        const res = await fetch(`/api/seller/analytics?range=${range}&view=workshop`, {
           cache: "no-store",
           signal: controller.signal,
         });
