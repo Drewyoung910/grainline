@@ -38,7 +38,7 @@ test("Order history cursors reject malformed, extended and out-of-range state", 
   })).toString("base64url")), null);
   assert.throws(() => buildOrderHistoryCursor({
     direction: "newer",
-    page: 1001,
+    page: Number.MAX_SAFE_INTEGER + 1,
     boundary: { createdAtEpochMillis: 1, orderId: "order-1" },
   }), /cursor is invalid/);
 });

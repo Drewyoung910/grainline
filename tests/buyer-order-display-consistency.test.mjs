@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import * as historyCursor from "../src/lib/orderHistoryCursor.ts";
 import ts from "typescript";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -89,7 +90,7 @@ function summaryOrder(overrides = {}) {
 
 // Exercise the page, including the progress banner and its bounded lookup.
 // Extracting only the row missed both provider evidence and the enclosing helper.
-async function buyerSummary(path, order, outcome) {
+async function buyerSummary(path, order, outcome, { cursor, total = order ? 1 : 0 } = {}) {
   const Page = loadWithStubs(path, {
     "next/link": { default: Link },
     "@/components/LocalDate": { default: LocalDate },
@@ -98,18 +99,18 @@ async function buyerSummary(path, order, outcome) {
       readBuyerOrderSummaryPage: async ({ actorUserId, limit }) => {
         assert.equal(actorUserId, "buyer");
         assert.ok(limit > 0 && limit <= 50);
-        return { rows: [order] };
+        return { rows: order ? [order] : [] };
       },
-      countBuyerOrders: async () => 1,
+      countBuyerOrders: async () => total,
     },
     "@/lib/orderPaymentEventReadAuthority": {
       buyerRefundOutcomes: async (actor, ids) => {
         assert.equal(actor, "buyer");
-        assert.deepEqual(ids, [order.id]);
+        assert.deepEqual(ids, order ? [order.id] : []);
         return outcome ? new Map([[order.id, outcome]]) : new Map();
       },
     },
-    "@/lib/orderHistoryCursor": { parseOrderHistoryCursor: () => null },
+    "@/lib/orderHistoryCursor": { ...historyCursor },
     "@/lib/sellerSavedListingAccess": { sellerOwnerSavedListingPage: async () => [] },
     "@/lib/savedSearchOwnerAccess": { listOwnerSavedSearches: async () => [] },
     "@/lib/sellerFollowAccess": { ownerRawFollowCount: async () => 0 },
@@ -121,7 +122,7 @@ async function buyerSummary(path, order, outcome) {
     "@/lib/fulfillmentLabels": { fulfillmentStatusLabel },
     "@/lib/publicPaths": { publicListingPath: id => "/listing/" + id },
   }).default;
-  const page = await Page({ searchParams: Promise.resolve({}) });
+  const page = await Page({ searchParams: Promise.resolve({ cursor }) });
   const content = path === ACCOUNT_PAGE ? await page.props.children.type() : page;
   return renderToStaticMarkup(content);
 }
@@ -498,5 +499,26 @@ describe("order timeline processing window wording (#1257)", () => {
       estimateHasPassed: false,
     });
     assert.doesNotMatch(html, /Estimated delivery|Original estimate/);
+  });
+});
+
+it("empty order history gives recently charged buyers a recovery path", async () => {
+  const html = await buyerSummary(ACCOUNT_ORDERS_PAGE, null);
+  assert.match(html, /before paying again/);
+  assert.match(html, /href="\/support"/);
+  assert.match(html, /href="\/browse"/);
+});
+
+it("a long buyer history still links to page 1001 using the last order as its boundary", async () => {
+  const cursor = historyCursor.buildOrderHistoryCursor({
+    direction: "older", page: 1000,
+    boundary: { createdAtEpochMillis: 1800000000000, orderId: "previous" },
+  });
+  const order = summaryOrder();
+  const html = await buyerSummary(ACCOUNT_ORDERS_PAGE, order, null, { cursor, total: 20001 });
+  const links = [...html.matchAll(/href="\/account\/orders\?cursor=([^"]+)"/g)]
+    .map(match => historyCursor.parseOrderHistoryCursor(match[1]));
+  assert.deepEqual(links.find(link => link?.direction === "older"), {
+    direction: "older", page: 1001, boundary: historyCursor.orderListCursorFromRow(order),
   });
 });

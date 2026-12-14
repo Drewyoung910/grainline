@@ -108,6 +108,11 @@ export default async function AccountOrdersPage({
       {orders.length === 0 ? (
         <div className="card-section p-8 text-center space-y-3">
           <p className="text-neutral-600">No orders yet.</p>
+          <p className="mx-auto max-w-md text-sm text-neutral-600">
+            Just paid? Your order may take a moment to appear. Refresh before paying again.
+            If you see a charge but no order,{" "}
+            <Link href="/support" className="underline underline-offset-4">contact support</Link>.
+          </p>
           <Link
             href="/browse"
             className="group btn btn-primary btn-sm inline-flex items-center gap-1"

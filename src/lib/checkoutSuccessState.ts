@@ -84,10 +84,12 @@ export async function checkCheckoutSessionGroup(input: {
       const session = await input.retrieveSession(id);
       if (!matchesPaymentSession(session, id) || session.livemode !== input.livemode ||
           session.status !== "complete") return { id, status: "unknown" } as const;
-      if (session.metadata?.buyerId !== input.buyerId ||
-          session.metadata?.checkoutGroupId !== input.checkoutGroupId) {
+      const { buyerId, checkoutGroupId } = session.metadata ?? {};
+      if ((buyerId?.trim() && buyerId !== input.buyerId) ||
+          (checkoutGroupId?.trim() && checkoutGroupId !== input.checkoutGroupId)) {
         return { id, status: "foreign" } as const;
       }
+      if (!buyerId?.trim() || !checkoutGroupId?.trim()) return { id, status: "unknown" } as const;
       return { id, status: session.payment_status === "paid" ? "same" : "unknown" } as const;
     },
   );

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { setTimeout as delay } from "node:timers/promises";
+import { logServerError } from "@/lib/serverErrorLogger";
 import { stripe } from "@/lib/stripe";
 import LocalDate from "@/components/LocalDate";
 import CartCountRefresh from "./CartCountRefresh";
@@ -141,7 +142,7 @@ export default async function CheckoutSuccessPage({
         <>{truncatedCount} additional checkout {truncatedCount === 1 ? "session was" : "sessions were"} omitted. </>
       )}
       Amounts shown cover only the orders listed here.{" "}
-      <Link href="/account/orders" className="underline underline-offset-4">See all orders</Link>
+      <Link href="/account/orders" prefetch={false} className="underline underline-offset-4">See all orders</Link>
     </p>
   ) : null;
 
@@ -205,105 +206,134 @@ export default async function CheckoutSuccessPage({
     sessionIds.length > 1
       ? readBuyerCheckoutReceipts(me.id, sessionIds)
       : readBuyerCheckoutReceipts(me.id, [sessionId]);
-  let requestedOrders = await readRequestedReceipts();
-  if (requestedOrders.length === 0) {
-    // The webhook is the only order writer. The success page
-    // waits briefly before one bounded retry after Stripe verifies
-    // this paid session belongs to the signed-in buyer. The retry reads the
-    // same group, so a late webhook still shows every maker's receipt and
-    // the right count of orders still being recorded.
-    await delay(250);
-    requestedOrders = await readRequestedReceipts();
+  let orders: OrderCheckoutReceipt[];
+  let readFailed = false;
+  try {
+    orders = await readRequestedReceipts();
+    if (!orders.length) {
+      // The webhook is the only order writer. Give it one bounded retry
+      // with exactly the same verified group.
+      await delay(250);
+      orders = await readRequestedReceipts();
+    }
+    // Each order has a unique checkout session. Never total an inconsistent result.
+    if (orders.length > sessionIds.length) throw new Error("Unexpected receipt count");
+  } catch {
+    // Receipt validation and database failures are not proof of an empty
+    // order list. Keep the verified payment count but never infer a total.
+    logServerError(new Error("Buyer receipt lookup failed"), { source: "checkout_receipt_read" });
+    orders = [];
+    readFailed = true;
+  }
+
+  const pendingCount = sessionIds.length - orders.length;
+  const waiting = pendingCount > 0 || unconfirmedCount > 0;
+  const confirmation = (
+    <p className="text-neutral-600 text-sm">
+      {sessionIds.length} {sessionIds.length === 1 ? "payment" : "payments"} confirmed.
+    </p>
+  );
+  const status = waiting ? (
+    <div className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+      {readFailed ? (
+        <p>We couldn’t load your receipts. Refresh this page to try again.</p>
+      ) : (
+        <>
+          <ProcessingRefresh />
+          {pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being recorded.</p>}
+        </>
+      )}
+      {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet.</p>}
+      <p>{!readFailed && "We’ll check for about a minute. "}Please don’t pay again. If an order is missing,{" "}
+        <Link href="/support" className="underline underline-offset-4">contact support</Link>.
+      </p>
+    </div>
+  ) : null;
+
+  if (!orders.length) {
+    return (
+      <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
+        <header className="space-y-1">
+          <h1 className="font-display text-2xl font-semibold">Payment successful!</h1>
+          {confirmation}
+        </header>
+        {status}
+        {notice}
+        <div className="flex flex-wrap gap-3">
+          <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
+          <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
+        </div>
+      </main>
+    );
   }
 
   if (sessionIds.length > 1 || unconfirmedCount > 0) {
-    const orders = requestedOrders;
+    const currencies = [...new Set(orders.map((order) => order.currency || DEFAULT_CURRENCY))];
+    const currency = currencies[0] ?? DEFAULT_CURRENCY;
+    const totalChargedCents = orders.reduce(
+      (sum, order) => sum + calculateOrderTotalCents(order),
+      0,
+    );
+    const hasMixedCurrencies = currencies.length > 1;
 
-    if (orders.length > 0) {
-      const currencies = [...new Set(orders.map((order) => order.currency || DEFAULT_CURRENCY))];
-      const currency = currencies[0] ?? DEFAULT_CURRENCY;
-      const totalChargedCents = orders.reduce(
-        (sum, order) => sum + calculateOrderTotalCents(order),
-        0,
-      );
-      const pendingCount = Math.max(0, sessionIds.length - orders.length);
-      const hasMixedCurrencies = currencies.length > 1;
+    return (
+      <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
+        {!waiting && <CartCountRefresh />}
+        <header className="space-y-1">
+          <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
+          {confirmation}
+        </header>
+        {status}
+        {notice}
 
-      return (
-        <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
-          <CartCountRefresh />
-          <header className="space-y-1">
-            <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
-            <p className="text-neutral-600 text-sm">
-              {sessionIds.length} {sessionIds.length === 1 ? "payment" : "payments"} confirmed.
-            </p>
-          </header>
-
-          {(pendingCount > 0 || unconfirmedCount > 0) && (
-            <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              {/* Keeps looking while the rest are recorded. */}
-              <ProcessingRefresh />
-              {pendingCount > 0 && <p>{pendingCount} {pendingCount === 1 ? "order is" : "orders are"} still being recorded. Please don’t pay again.</p>}
-              {unconfirmedCount > 0 && <p>We couldn’t confirm {unconfirmedCount === 1 ? "another checkout session" : `${unconfirmedCount} other checkout sessions`} yet. We’ll check again. The total includes only confirmed receipts.</p>}
-              <Link href="/account/orders" className="underline underline-offset-4">See your orders</Link>
-            </div>
-          )}
-          {notice}
-
-          <section className="card-section">
-            <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
-              <div className="text-sm">
-                <div className="font-medium">Receipts</div>
-                <div className="text-xs text-neutral-500">
-                  Buyer: {orders[0]?.buyerLabel ?? "Guest"}
-                </div>
-              </div>
-              <div className="text-right text-sm font-semibold">
-                {!hasMixedCurrencies && (pendingCount > 0 || unconfirmedCount > 0 || partial) && (
-                  <div className="text-xs font-normal text-neutral-600">Recorded orders only</div>
-                )}
-                {hasMixedCurrencies ? `${orders.length} receipts` : fmtMoney(totalChargedCents, currency)}
+        <section className="card-section">
+          <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
+            <div className="text-sm">
+              <div className="font-medium">Receipts</div>
+              <div className="text-xs text-neutral-500">
+                Buyer: {orders[0]?.buyerLabel ?? "Guest"}
               </div>
             </div>
-
-            <div className="divide-y divide-neutral-100">
-              {orders.map((order) => {
-                const orderCurrency = order.currency || currency;
-                const orderTotalCents = calculateOrderTotalCents(order);
-
-                return (
-                  <div key={order.id}>
-                    <div className="flex items-center justify-between bg-neutral-50 px-4 py-3 text-sm">
-                      <div>
-                        <div className="font-medium">Order #{order.id.slice(-8)}</div>
-                        <div className="text-neutral-500"><LocalDate date={order.createdAt} /></div>
-                      </div>
-                      <div className="font-semibold">{fmtMoney(orderTotalCents, orderCurrency)}</div>
-                    </div>
-                    <ReceiptLines order={order} includeTotal={false} />
-                  </div>
-                );
-              })}
+            <div className="text-right text-sm font-semibold">
+              {!hasMixedCurrencies && (waiting || partial) && (
+                <div className="text-xs font-normal text-neutral-600">Recorded orders only</div>
+              )}
+              {hasMixedCurrencies ? `${orders.length} receipts` : fmtMoney(totalChargedCents, currency)}
             </div>
-          </section>
-
-          <div className="flex flex-wrap gap-3">
-            <Link href="/account/orders" className="btn btn-primary">View my orders</Link>
-            <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
           </div>
-        </main>
-      );
-    }
 
-    return <PaymentProcessing notice={notice} />;
+          <div className="divide-y divide-neutral-100">
+            {orders.map((order) => {
+              const orderCurrency = order.currency || currency;
+              const orderTotalCents = calculateOrderTotalCents(order);
+
+              return (
+                <div key={order.id}>
+                  <div className="flex items-center justify-between bg-neutral-50 px-4 py-3 text-sm">
+                    <div>
+                      <Link href={`/dashboard/orders/${order.id}`} prefetch={false} className="font-medium underline underline-offset-4">
+                        Order #{order.id.slice(-8)}
+                      </Link>
+                      <div className="text-neutral-500"><LocalDate date={order.createdAt} /></div>
+                    </div>
+                    <div className="font-semibold">{fmtMoney(orderTotalCents, orderCurrency)}</div>
+                  </div>
+                  <ReceiptLines order={order} includeTotal={false} />
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <div className="flex flex-wrap gap-3">
+          <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
+          <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
+        </div>
+      </main>
+    );
   }
 
-  const order = requestedOrders[0] ?? null;
-
-  if (!order) {
-    return <PaymentProcessing notice={notice} />;
-  }
-
+  const order = orders[0]!;
   const currency = order.currency || DEFAULT_CURRENCY;
   const totalChargedCents = calculateOrderTotalCents(order);
 
@@ -313,7 +343,9 @@ export default async function CheckoutSuccessPage({
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-semibold">Thanks for buying handmade.</h1>
         <p className="text-neutral-600 text-sm">
-          Order <span className="font-mono">#{order.id.slice(-8)}</span>{" "}
+          <Link href={`/dashboard/orders/${order.id}`} prefetch={false} className="underline underline-offset-4">
+            Order <span className="font-mono">#{order.id.slice(-8)}</span>
+          </Link>{" "}
           has been paid.
         </p>
       </header>
@@ -332,7 +364,7 @@ export default async function CheckoutSuccessPage({
       </section>
 
       <div className="flex flex-wrap gap-3">
-        <Link href="/account/orders" className="btn btn-primary">View my orders</Link>
+        <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
         <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
       </div>
     </main>
@@ -352,30 +384,8 @@ function PaymentUnconfirmed({ processing, notice }: { processing: boolean; notic
       </p>
       {notice}
       <div className="flex flex-wrap gap-3">
-        <Link href="/account/orders" className="btn btn-primary">View my orders</Link>
+        <Link href="/account/orders" prefetch={false} className="btn btn-primary">View my orders</Link>
         <Link href="/support" className="btn btn-secondary">Contact support</Link>
-      </div>
-    </main>
-  );
-}
-
-// Only the primary payment is guaranteed here. Extra links may be unverified.
-function PaymentProcessing({ notice }: { notice: React.ReactNode }) {
-  return (
-    <main className="mx-auto max-w-3xl p-4 pb-10 sm:p-8 space-y-6">
-      <ProcessingRefresh />
-      <header className="space-y-1">
-        <h1 className="font-display text-2xl font-semibold">Payment successful!</h1>
-        <p className="text-neutral-600 text-sm">
-          We’re waiting for your order to appear. We’ll check for about a minute.
-          Please don’t pay again. If the order is still missing, contact support.
-        </p>
-      </header>
-      {notice}
-      <div className="flex flex-wrap gap-3">
-        <Link href="/account/orders" className="btn btn-primary">View my orders</Link>
-        <Link href="/support" className="btn btn-secondary">Contact support</Link>
-        <Link href="/browse" className="btn btn-secondary">Keep shopping</Link>
       </div>
     </main>
   );

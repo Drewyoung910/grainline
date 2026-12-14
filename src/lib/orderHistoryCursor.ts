@@ -2,13 +2,13 @@ import type { OrderListCursor } from "@/lib/orderParticipantReadState";
 
 const MAX_CURSOR_LENGTH = 512;
 const MAX_EPOCH_MILLIS = 253402300799999;
-const MAX_PAGE = 1000;
 const ORDER_ID_PATTERN = /^[A-Za-z0-9._:-]{1,191}$/;
 
 export type OrderHistoryDirection = "older" | "newer";
 
 export type OrderHistoryCursor = Readonly<{
   direction: OrderHistoryDirection;
+  // Only the timestamp and order ID bound the keyset query.
   page: number;
   boundary: OrderListCursor;
 }>;
@@ -18,7 +18,6 @@ export function buildOrderHistoryCursor(value: OrderHistoryCursor) {
     (value.direction !== "older" && value.direction !== "newer")
     || !Number.isSafeInteger(value.page)
     || value.page < 1
-    || value.page > MAX_PAGE
     || !Number.isSafeInteger(value.boundary.createdAtEpochMillis)
     || value.boundary.createdAtEpochMillis < 0
     || value.boundary.createdAtEpochMillis > MAX_EPOCH_MILLIS
@@ -51,7 +50,6 @@ export function parseOrderHistoryCursor(
       || (record.d !== "older" && record.d !== "newer")
       || !Number.isSafeInteger(record.p)
       || Number(record.p) < 1
-      || Number(record.p) > MAX_PAGE
       || !Number.isSafeInteger(record.t)
       || Number(record.t) < 0
       || Number(record.t) > MAX_EPOCH_MILLIS

@@ -41,8 +41,8 @@ function text(tree) { return nodes(tree).filter((node) => typeof node !== "objec
 
 // Execute the actual page, not a duplicate receipt algorithm. All ports are
 // no-network fixtures: receipt authority deliberately knows buyer, not group.
-async function receiptFixture(status, { primary = "cs_primary", extras = "cs_other", partial, override, now = Date.now } = {}) {
-  const reads = [];
+async function receiptFixture(status, { primary = "cs_primary", extras = "cs_other", partial, override, readOrders, now = Date.now } = {}) {
+  const reads = [], reports = [];
   const retrieves = [];
   const options = [];
   let returnUrl;
@@ -74,6 +74,7 @@ async function receiptFixture(status, { primary = "cs_primary", extras = "cs_oth
     "@/components/LocalDate": { __esModule: true, default: "date" },
     "./CartCountRefresh": { __esModule: true, default: "cart-refresh" },
     "./ProcessingRefresh": { __esModule: true, default: "processing-refresh" },
+    "@/lib/serverErrorLogger": { logServerError: (error, context) => reports.push([String(error), context]) },
     "@/lib/pageAuth": { ensureUserForPage: async (url) => { returnUrl = url; return { id: "buyer" }; } },
     "@/lib/checkoutSuccessState": checkoutState,
     "@/lib/checkoutStockReservationRepairState": repair,
@@ -83,6 +84,7 @@ async function receiptFixture(status, { primary = "cs_primary", extras = "cs_oth
     "@/lib/orderCheckoutReceiptAuthority": { readBuyerCheckoutReceipts: async (buyer, ids) => {
       assert.equal(buyer, "buyer");
       reads.push([...ids]);
+      if (readOrders) return readOrders(reads.length, ids, orders);
       return status === "missing" ? [] : ids.map((id) => orders[id]).filter(Boolean);
     } },
     "@/lib/ratelimit": {
@@ -92,7 +94,7 @@ async function receiptFixture(status, { primary = "cs_primary", extras = "cs_oth
   }, { Date: { now } }).default;
   const result = await Page({ searchParams: Promise.resolve({ session_id: primary, session_ids: extras, partial }) });
   const tree = typeof result.type === "function" ? result.type(result.props) : result;
-  return { reads, retrieves, options, returnUrl, text: text(tree), tree };
+  return { reads, reports, retrieves, options, returnUrl, text: text(tree), tree };
 }
 for (const status of ["pending", "offline"]) {
   test(`receipt refresh keeps ${status} payment out of the cart without exposing order data`, async () => {
@@ -533,4 +535,90 @@ test("the first upload warning and repeated save attempts bring the warning back
   f.busy(false);
   f.render();
   assert.equal(f.trySave(), true);
+});
+
+test("receipt recovery distinguishes two confirmed payments before either order arrives", async () => {
+  const r = await receiptFixture("same", { readOrders: () => [] });
+  assert.deepEqual(r.reads, [["cs_primary", "cs_other"], ["cs_primary", "cs_other"]]);
+  assert.match(r.text, /2\s+payments\s+confirmed/i);
+  assert.match(r.text, /2\s+orders are\s+still being recorded/i);
+  assert.doesNotMatch(r.text, /CENTS|cs_primary|cs_other/);
+  assert.ok(nodes(r.tree).some(n => n.props?.href === "/support"));
+});
+
+test("receipt recovery discloses an unresolved second payment even with zero recorded orders", async () => {
+  const r = await receiptFixture("unknown", { readOrders: () => [] });
+  assert.deepEqual(r.reads, [["cs_primary"], ["cs_primary"]]);
+  assert.match(r.text, /couldn’t confirm\s+another checkout session/i);
+  assert.doesNotMatch(r.text, /2\s+payments|CENTS/);
+});
+
+for (const failAt of [1, 2]) {
+  test("receipt recovery keeps paid status when order read " + failAt + " fails", async () => {
+    const r = await receiptFixture("same", { partial: "1", readOrders: attempt => {
+      if (attempt === failAt) throw new Error("private detail cs_primary");
+      return [];
+    } });
+    assert.equal(r.reads.length, failAt);
+    assert.match(r.text, /2\s+payments\s+confirmed/i);
+    assert.match(r.text, /couldn’t load/i);
+    assert.match(r.text, /don’t pay again/i);
+    assert.match(r.text, /partial receipt/i);
+    assert.doesNotMatch(r.text, /CENTS|being recorded|cs_primary|private detail/);
+    assert.ok(nodes(r.tree).some(n => n.props?.href === "/support"));
+    assert.ok(nodes(r.tree).some(n => n.props?.href === "/account/orders"));
+    assert.equal(r.reports.length, 1);
+    assert.doesNotMatch(JSON.stringify(r.reports), /cs_primary|private detail/);
+  });
+}
+
+test("receipt recovery keeps a partial order visible with one cart recount and a support link", async () => {
+  const r = await receiptFixture("same", { readOrders: (_, ids, orders) => [orders[ids[1]]] });
+  assert.match(r.text, /CENTS:50000/);
+  assert.doesNotMatch(r.text, /CENTS:60000/);
+  const components = nodes(r.tree);
+  assert.equal(components.filter(n => n.type === "cart-refresh" ||
+    (n.type === "processing-refresh" && n.props.recountCart !== false)).length, 1);
+  assert.ok(components.some(n => n.props?.href === "/support"));
+});
+
+test("receipt recovery treats missing extra payment evidence as unknown without counting it", async () => {
+  const r = await receiptFixture("same", { override: id => id === "cs_other" ? { metadata: { buyerId: "buyer" } } : {} });
+  assert.deepEqual(r.reads, [["cs_primary"]]);
+  assert.match(r.text, /couldn’t confirm/);
+  assert.doesNotMatch(r.text, /CENTS:60000/);
+});
+
+test("receipt links only to recorded orders and does not preload delayed history", async () => {
+  const partial = await receiptFixture("same", { readOrders: (_, ids, orders) => [orders[ids[1]]] });
+  const links = nodes(partial.tree).filter(n => n.props?.href);
+  assert.deepEqual(links.filter(n => n.props.href.startsWith("/dashboard/orders/")).map(n => n.props.href),
+    ["/dashboard/orders/older"]);
+  assert.equal(links.find(n => n.props.href === "/account/orders").props.prefetch, false);
+});
+
+test("a delayed single order opens directly when it arrives on retry and polling stops", async () => {
+  const result = await receiptFixture("same", { extras: "", readOrders: (attempt, ids, orders) =>
+    attempt === 1 ? [] : [orders[ids[0]]] });
+  assert.deepEqual(result.reads, [["cs_primary"], ["cs_primary"]]);
+  const components = nodes(result.tree);
+  assert.ok(components.some(n => n.props?.href === "/dashboard/orders/primary"));
+  assert.equal(components.filter(n => n.type === "cart-refresh").length, 1);
+  assert.ok(!components.some(n => n.type === "processing-refresh"));
+  assert.doesNotMatch(result.text, /still being recorded/);
+});
+
+test("an inconsistent read with more orders than payments cannot show a total or order links", async () => {
+  const result = await receiptFixture("same", { extras: "", readOrders: (_, __, orders) => Object.values(orders) });
+  assert.match(result.text, /couldn’t load/);
+  assert.doesNotMatch(result.text, /CENTS/);
+  assert.ok(!nodes(result.tree).some(n => n.props?.href?.startsWith("/dashboard/orders/")));
+});
+
+test("a known different buyer with missing group metadata does not start receipt polling", async () => {
+  const result = await receiptFixture("same", { override: id =>
+    id === "cs_other" ? { metadata: { buyerId: "different" } } : {} });
+  assert.deepEqual(result.reads, [["cs_primary"]]);
+  assert.ok(!nodes(result.tree).some(n => n.type === "processing-refresh"));
+  assert.doesNotMatch(result.text, /couldn’t confirm|CENTS:60000/);
 });

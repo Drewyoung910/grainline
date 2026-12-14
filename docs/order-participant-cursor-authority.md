@@ -20,7 +20,9 @@ The selected contract is bidirectional keyset navigation:
 - opaque base64url tokens contain only version, direction, bounded page label,
   epoch-millisecond boundary and Order ID;
 - parsing rejects extra keys, duplicate query values, invalid directions,
-  unsafe timestamps, invalid IDs and pages above 1000;
+  unsafe timestamps, invalid IDs and page labels outside the positive safe
+  integers. The page label never controls query size or offset. The previous
+  cap prevented page 1000 from rendering a link to older orders;
 - malformed or obsolete tokens fall back to the latest page, while a valid
   cursor that no longer returns rows redirects to the canonical first page;
 - no route performs OFFSET, reads and discards prior pages, or issues per-Order
