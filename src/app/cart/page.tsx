@@ -360,6 +360,7 @@ async function mergeAnonymousCartIntoAccount(
 }
 
 type CheckoutRollbackResult = {
+  restoredSessionIds: string[];
   ok: boolean;
   retrySessionIds: string[];
   completedSessionIds: string[];
@@ -382,11 +383,13 @@ async function rollbackCheckoutSessions(
   if (uniqueSessionIds.length === 0) {
     return {
       ok: true,
+      restoredSessionIds: [],
       retrySessionIds: [],
       completedSessionIds: [],
       processingSessionIds: [],
     };
   }
+  const restoredSessionIds: string[] = [];
   const retrySessionIds = new Set<string>();
   const completedSessionIds = new Set<string>();
   const processingSessionIds = new Set<string>();
@@ -415,7 +418,10 @@ async function rollbackCheckoutSessions(
       // Best effort; the Stripe expiration webhook is still a fallback.
     }
     for (const [id, outcome] of checkoutRollbackOutcomes(batchSessionIds, result)) {
-      if (outcome === "restored") continue;
+      if (outcome === "restored") {
+        restoredSessionIds.push(id);
+        continue;
+      }
       allRestored = false;
       if (outcome === "paid") completedSessionIds.add(id);
       else if (outcome === "processing") processingSessionIds.add(id);
@@ -424,6 +430,7 @@ async function rollbackCheckoutSessions(
   }
   return {
     ok: allRestored,
+    restoredSessionIds,
     retrySessionIds: [...retrySessionIds],
     completedSessionIds: [...completedSessionIds],
     processingSessionIds: [...processingSessionIds],
@@ -634,7 +641,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     [],
   );
 
-  function replaceWithCompletedCheckout(sessionIds: string[], skippedGiftSellerIds?: string[]) {
+  function replaceWithCompletedCheckout(sessionIds: string[], skippedGiftSellerIds?: readonly string[]) {
     setResumeIssue("receipt");
     clearCartSessionStorage({ includeAddress: true });
     const keep = new Set(skippedGiftSellerIds);
@@ -653,6 +660,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     rollback: CheckoutRollbackResult,
     attemptedSecrets: ClientSecretEntry[],
   ): "processing" | "retry" | "completed" | "cleared" {
+    const remaining = remainingCheckoutHold({
+      sellerIds: attemptedSecrets.map(entry => entry.sellerId),
+      sessionIds: attemptedSecrets.map(entry => entry.sessionId),
+    }, rollback);
     if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
       if (rollback.completedSessionIds.length) {
         retireRollbackGifts(attemptedSecrets, rollback);
@@ -660,16 +671,13 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
       setClientSecrets([]);
       setCurrentPaymentIndex(0);
-      setHeldCheckout(remainingCheckoutHold({
-        sellerIds: attemptedSecrets.map(entry => entry.sellerId),
-        sessionIds: attemptedSecrets.map(entry => entry.sessionId),
-      }, rollback));
+      setHeldCheckout(remaining);
       setStep("review");
       router.replace("/cart", { scroll: false });
       return rollback.processingSessionIds.length ? "processing" : "retry";
     }
     if (rollback.completedSessionIds.length > 0) {
-      replaceWithCompletedCheckout(rollback.completedSessionIds);
+      replaceWithCompletedCheckout(rollback.completedSessionIds, remaining.releasedGiftSellerIds);
       return "completed";
     }
     setClientSecrets([]);
@@ -826,11 +834,17 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (pendingShops.length && verifiedSellers.length) retirePaidGifts(verifiedSellers);
       for (const id of verifiedSellers) participants.add(id);
 
+      // Carry local expiry evidence only while the same sessions are
+      // accounted for. An extra payment could belong to the released shop.
+      const released = heldCheckout?.releasedGiftSellerIds &&
+        ids.size === heldCheckout.sessionIds.length + completedSessionIds.size &&
+        heldCheckout.sessionIds.every(id => ids.has(id))
+        ? heldCheckout.releasedGiftSellerIds.filter(id => !participants.has(id)) : undefined;
       const skipped: unknown = data.skippedGiftSellerIds;
       const skippedGiftSellerIds = !receiptMayBePartialRef.current && Array.isArray(skipped) &&
         participants.size === ids.size &&
         skipped.every(id => typeof id === "string" && id.trim() && !participants.has(id))
-        ? skipped : undefined;
+        ? skipped : released;
       if (resumedProcessingSessions.length > 0) {
         const heldEntries = [
           ...resumedSecrets.map((entry) => ({
@@ -847,6 +861,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           sessionIds: heldEntries.map((entry) => entry.sessionId),
           cleanupOnly: true,
           processingSessionIds: resumedProcessingSessions.map(entry => entry.sessionId),
+          ...(released?.length ? { releasedGiftSellerIds: released } : {}),
         });
         setStep("review");
         router.replace("/cart", { scroll: false });
@@ -874,6 +889,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         setHeldCheckout({
           sellerIds: resumedSecrets.map((entry) => entry.sellerId),
           sessionIds: resumedSecrets.map((entry) => entry.sessionId),
+          ...(released?.length ? { releasedGiftSellerIds: released } : {}),
           cleanupOnly: true,
         });
         setStep("review");
@@ -976,54 +992,50 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     }
   }
 
-  async function cancelHeldCheckout() {
-    if (!routeActiveRef.current || !heldCheckout || heldCheckout.processingSessionIds || heldActionRef.current) return;
+  // Cancel, quantity changes and price acceptance all release the same
+  // stock. Only a fully released, unpaid checkout may proceed to a cart edit.
+  async function releaseCartHold(held: HeldCheckout): Promise<boolean> {
+    if (heldActionRef.current || held.processingSessionIds || !routeActiveRef.current) return false;
     heldActionRef.current = true;
+    try {
+      const rollback = await rollbackCheckoutSessions([...held.sessionIds], accountSignal);
+      if (!routeActiveRef.current || accountSignal.aborted) return false;
+      const finished = new Set([...completedSessionIds, ...rollback.completedSessionIds]);
+      const remaining = remainingCheckoutHold(held, rollback);
+      if (rollback.completedSessionIds.length) retireRollbackGifts(held, rollback);
+      if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
+        for (const id of rollback.completedSessionIds) markCheckoutSessionCompleted(id);
+        setHeldCheckout(remaining);
+        setError(rollback.processingSessionIds.length
+          ? "A payment is still processing. Check its status before changing the cart."
+          : "This checkout may still be open. Try cancelling it again before changing the cart.");
+        return false;
+      }
+      if (finished.size) {
+        if (held.multipleCheckouts) {
+          // Separate attempts have separate receipts. Never combine their IDs.
+          router.replace("/account/orders");
+        } else {
+          replaceWithCompletedCheckout([...finished], remaining.releasedGiftSellerIds);
+        }
+        return false;
+      }
+      setHeldCheckout(null);
+      return true;
+    } finally {
+      heldActionRef.current = false;
+    }
+  }
+
+  async function cancelHeldCheckout() {
+    if (!heldCheckout || heldActionRef.current || !routeActiveRef.current || heldCheckout.processingSessionIds) return;
     setCancellingHeldCheckout(true);
     setError(null);
     try {
-      const rollback = await rollbackCheckoutSessions([...heldCheckout.sessionIds], accountSignal);
-      // The buyer left while this was cancelling: don't navigate them back.
-      if (!routeActiveRef.current) return;
-      const finishedSessionIds = [
-        ...new Set([...completedSessionIds, ...rollback.completedSessionIds]),
-      ];
-      if (!rollback.ok) {
-        if (rollback.completedSessionIds.length > 0) {
-          retireRollbackGifts(heldCheckout, rollback);
-          setCompletedSessionIds(new Set(finishedSessionIds));
-        }
-        if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
-          setHeldCheckout(remainingCheckoutHold(heldCheckout, rollback));
-        }
-        if (rollback.processingSessionIds.length > 0) {
-          setError(
-            "That payment is still processing. Check its status before changing the cart.",
-          );
-          return;
-        }
-        if (rollback.retrySessionIds.length > 0) {
-          setError(
-            "We couldn't cancel that checkout yet. Your pieces may still be held; try again shortly.",
-          );
-          return;
-        }
-      }
-      if (finishedSessionIds.length > 0) {
-        if (heldCheckout.multipleCheckouts) {
-          // Separate attempts have separate receipts. Never combine their IDs.
-          router.replace("/account/orders");
-          return;
-        }
-        replaceWithCompletedCheckout(finishedSessionIds);
-        return;
-      }
-      setHeldCheckout(null);
+      if (!(await releaseCartHold(heldCheckout)) || !routeActiveRef.current || accountSignal.aborted) return;
       await load();
-      if (!routeActiveRef.current) return;
-      notifyCartUpdated();
+      if (routeActiveRef.current) notifyCartUpdated();
     } finally {
-      heldActionRef.current = false;
       setCancellingHeldCheckout(false);
     }
   }
@@ -1315,35 +1327,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       clearCompletedCheckoutSessions();
     };
     try {
-      // Changing the cart ends the checkout built from it. Release its hold
-      // first, or the update is judged against stock this buyer is holding.
-      if (heldCheckout) {
-        const rollback = await rollbackCheckoutSessions([...heldCheckout.sessionIds], accountSignal);
-        if (!routeActiveRef.current) return false;
-        if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
-          retireRollbackGifts(heldCheckout, rollback);
-          for (const id of rollback.completedSessionIds) markCheckoutSessionCompleted(id);
-          setHeldCheckout(remainingCheckoutHold(heldCheckout, rollback));
-        }
-        if (rollback.processingSessionIds.length > 0) {
-          throw new Error(
-            "We couldn't update this cart while its payment is still processing. Check its status first.",
-          );
-        }
-        if (rollback.retrySessionIds.length > 0) {
-          throw new Error(
-            "We couldn't update this cart while its checkout may still be open. Try again shortly.",
-          );
-        }
-        const finishedSessionIds = [
-          ...new Set([...completedSessionIds, ...rollback.completedSessionIds]),
-        ];
-        if (finishedSessionIds.length > 0) {
-          replaceWithCompletedCheckout(finishedSessionIds);
-          return false;
-        }
-        setHeldCheckout(null);
-      }
+      if (heldCheckout && (!(await releaseCartHold(heldCheckout)) || !routeActiveRef.current || accountSignal.aborted)) return false;
       submitted = true;
       const res = await fetch("/api/cart/update", {
         method: "POST",
@@ -1481,36 +1465,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     setError(null);
     let needsReload = false;
     try {
-      // The open checkout has the old price, and it holds the stock this is judged against.
-      if (heldCheckout) {
-        const rollback = await rollbackCheckoutSessions([...heldCheckout.sessionIds], accountSignal);
-        if (!routeActiveRef.current) return;
-        if (rollback.processingSessionIds.length || rollback.retrySessionIds.length) {
-          retireRollbackGifts(heldCheckout, rollback);
-          for (const id of rollback.completedSessionIds) markCheckoutSessionCompleted(id);
-          setHeldCheckout(remainingCheckoutHold(heldCheckout, rollback));
-        }
-        if (rollback.processingSessionIds.length > 0) {
-          throw new Error(
-            "We couldn't update prices while this payment is still processing. Check its status first.",
-          );
-        }
-        if (rollback.retrySessionIds.length > 0) {
-          throw new Error(
-            "We couldn't update prices while this checkout may still be open. Try again shortly.",
-          );
-        }
-        const finishedSessionIds = [
-          ...new Set([...completedSessionIds, ...rollback.completedSessionIds]),
-        ];
-        if (finishedSessionIds.length > 0) {
-          replaceWithCompletedCheckout(finishedSessionIds);
-          return;
-        }
-        setHeldCheckout(null);
-      }
+      if (heldCheckout && !(await releaseCartHold(heldCheckout))) return;
       for (const item of changedItems) {
-        if (!routeActiveRef.current) return;
+        if (!routeActiveRef.current || accountSignal.aborted) return;
         const res = await fetch("/api/cart/update", {
           method: "POST",
           headers: { "content-type": "application/json" },

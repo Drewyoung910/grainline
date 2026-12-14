@@ -2450,3 +2450,109 @@ test("retrying partial cancellation sends only original unresolved holds, even a
   assert.deepEqual(sent, [["cs_one", "cs_two", "cs_three"], ["cs_two", "cs_three"]]);
   assert.equal(f.navigation.at(-1), "/account/orders");
 });
+
+for (const action of ["Cancel checkout", "quantity", "Accept updated prices"]) {
+  for (const retry of [false, true]) {
+    test(action + " keeps only confirmed released shops' drafts after concurrent payment, retry=" + retry, async t => {
+      const items = ["maker", "paid", "later", "unknown"].map(id => ({
+        ...line, id, priceChanged: id === "maker", livePriceVersion: 2, livePriceCents: 2000,
+        listing: { ...line.listing, id, title: id, sellerId: id, maxQuantity: 4 },
+      }));
+      const sent = [], writes = [];
+      const shops = ["maker", "paid", "later", "gone"];
+      const edits = {
+        query: "", gifts: Object.fromEntries([...shops, "unknown"].map(id => [id, { giftNote: id, giftWrapping: true }])),
+        banner: { clientSecrets: shops.map(sellerId => ({ sellerId, sessionId: "cs_" + sellerId })) },
+        read: () => response({ items, checkoutAvailability: { newCheckoutEnabled: true } }),
+        update: body => { writes.push(body); return response({ ok: true }); },
+        rollback: ({ sessionIds }) => {
+          sent.push(sessionIds);
+          const results = sessionIds.map(sessionId => {
+            if (sessionId === "cs_paid") return { sessionId, status: "failed", reason: "already_paid" };
+            if (sessionId === "cs_later" && retry && sent.length === 1)
+              return { sessionId, status: "failed", reason: "expire_failed" };
+            return { sessionId, status: "restored" };
+          });
+          return response({ ok: results.every(row => row.status === "restored"), results: results.reverse() });
+        },
+      };
+      const f = cartScreen(t, items, null, edits);
+      f.view();
+      await flush();
+      const click = label => f.view().find(n => n.props.children === label).props.onClick();
+      if (action === "quantity") {
+        f.view().find(n => n.props["aria-label"] === "Change quantity of maker").props.onChange({ target: { value: "2" } });
+      } else click(action);
+      await flush();
+      if (retry) {
+        assert.equal(edits.gifts.paid, undefined);
+        click("Cancel checkout");
+        await flush();
+      }
+      assert.deepEqual(writes, []);
+      assert.deepEqual(sent, [shops.map(id => "cs_" + id), ...(retry ? [["cs_later"]] : [])]);
+      assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_paid");
+      assert.deepEqual(edits.gifts, {
+        maker: { giftNote: "maker", giftWrapping: true }, later: { giftNote: "later", giftWrapping: true },
+      });
+    });
+  }
+}
+
+for (const path of ["processing", "Back to shipping", "unrelated result"]) {
+  test("released draft evidence survives " + path + " only for the original sessions", async t => {
+    const items = ["shop", "released"].map(id => ({ ...line, id, listing: { ...line.listing, sellerId: id } }));
+    const banner = { ...openCart, clientSecrets: [...openCart.clientSecrets,
+      { sellerId: "released", sellerName: "Other", sessionId: "cs_other", secret: "cs_other_secret_example" }] };
+    let lookup = banner;
+    const back = path === "Back to shipping";
+    const edits = {
+      query: back ? "step=payment" : "", banner,
+      read: () => response({ items }),
+      gifts: { shop: { giftNote: "paid" }, released: { giftNote: "keep" } },
+      rollback: () => response({ ok: false, results: [
+        { sessionId: "cs_open", status: "failed", reason: back ? "already_paid" : "already_completed" },
+        { sessionId: "cs_other", status: "restored" },
+      ] }),
+    };
+    const f = cartScreen(t, items, () => response(lookup), edits);
+    f.view();
+    await flush();
+    const click = async label => {
+      f.view().find(n => n.props.children === label).props.onClick();
+      await flush();
+    };
+    await click(back ? "← Back to shipping" : "Cancel checkout");
+    if (!back) {
+      lookup = { ...paidCart, completedSessionIds: [], processingSessions: [{ sellerId: "shop", sessionId: "cs_open" }] };
+      await click("Check payment status");
+      lookup = { ...paidCart, completedSessionIds: path === "unrelated result" ? ["cs_open", "cs_new"] : ["cs_open"] };
+      await click("Check payment status");
+    }
+    assert.match(f.navigation.at(-1), /^\/checkout\/success\?session_id=/);
+    assert.deepEqual(edits.gifts, path === "unrelated result" ? {} : { released: { giftNote: "keep" } });
+  });
+}
+
+test("quantity, cancel and price acceptance cannot release the same hold concurrently", async t => {
+  const pending = deferred(), sent = [], writes = [];
+  const item = { ...line, priceChanged: true, livePriceVersion: 2, livePriceCents: 1800,
+    listing: { ...line.listing, title: "Chair", maxQuantity: 5 } };
+  const f = cartScreen(t, [item], null, {
+    query: "", banner: { clientSecrets: [{ sellerId: "maker", sessionId: "cs_maker" }] },
+    read: () => response({ items: [item] }),
+    update: body => { writes.push(body); return response({ ok: true }); },
+    rollback: body => { sent.push(body); return pending.promise; },
+  });
+  f.view();
+  await flush();
+  const view = f.view();
+  view.find(n => n.props["aria-label"] === "Change quantity of Chair").props.onChange({ target: { value: "2" } });
+  view.find(n => n.props.children === "Cancel checkout").props.onClick();
+  view.find(n => n.props.children === "Accept updated prices").props.onClick();
+  assert.deepEqual(sent, [{ sessionIds: ["cs_maker"] }]);
+  pending.resolve(response({ ok: false, results: [{ sessionId: "cs_maker", status: "failed", reason: "already_completed" }] }));
+  await flush();
+  assert.deepEqual(writes, []);
+  assert.ok(f.view().some(n => n.props.children === "Check payment status"));
+});

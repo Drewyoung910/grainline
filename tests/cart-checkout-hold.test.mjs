@@ -698,7 +698,8 @@ function cartPageFunction(name) {
   };
   visit(sf);
   assert.ok(found, `${name} is absent`);
-  return found;
+  return ["setQuantity", "cancelHeldCheckout", "refreshChangedPrices"].includes(name)
+    ? cartPageFunction("releaseCartHold") + "\n" + found : found;
 }
 
 test("a stale checkout resume clears its held controls and explains how to restart", async () => {
@@ -986,6 +987,7 @@ test("rollback keeps unconfirmed expiry retryable, including responses from olde
       ],
       completedSessionIds: ["cs_paid"],
       processingSessionIds: ["cs_completed"],
+      restoredSessionIds: ["cs_expired"],
     },
   );
 });
@@ -1016,6 +1018,7 @@ test("rollback chunks carts with more sessions than the bounded server request",
   const sessionIds = Array.from({ length: 45 }, (_, index) => `cs_${index}`);
   assert.deepEqual(await rollback(sessionIds, scope.accountSignal), {
     ok: true,
+    restoredSessionIds: sessionIds,
     retrySessionIds: [],
     completedSessionIds: [],
     processingSessionIds: [],
@@ -1067,6 +1070,7 @@ test("rollback chunk aggregation preserves mixed outcomes when another batch is 
     ok: false,
     retrySessionIds: [...sessionIds.slice(0, 20), "cs_23", "cs_24"],
     completedSessionIds: ["cs_21"],
+    restoredSessionIds: ["cs_20"],
     processingSessionIds: ["cs_22"],
   });
 });
@@ -2342,4 +2346,16 @@ test("a confirmed payment status can preserve drafts without treating the paid s
   assert.deepEqual(body.skippedGiftSellerIds, ["skipped"]);
   assert.deepEqual(body.clientSecrets, []);
   assert.equal(body.shippingAddress, null);
+});
+
+test("an ambiguous expiry never preserves a gift draft as released", () => {
+  const next = remainingCheckoutHold({
+    sellerIds: ["processing", "duplicate", "duplicate", "unknown", "clear"],
+    sessionIds: ["cs_wait", "cs_first", "cs_second", "cs_unknown", "cs_clear"],
+  }, {
+    restoredSessionIds: ["cs_wait", "cs_first", "cs_second", "cs_unknown", "cs_clear"],
+    processingSessionIds: ["cs_wait"], retrySessionIds: ["cs_unknown"],
+  });
+  assert.deepEqual(next.releasedGiftSellerIds, ["clear"]);
+  assert.deepEqual(next.sessionIds, ["cs_wait", "cs_unknown"]);
 });

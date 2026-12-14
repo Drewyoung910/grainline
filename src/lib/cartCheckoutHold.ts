@@ -14,6 +14,8 @@ export type HeldCheckout = Readonly<{
   // must remain non-payable and non-cancellable until that state resolves.
   processingSessionIds?: readonly string[];
   multipleCheckouts?: boolean;
+  // Local draft retention only. Never use released shops as checkout participants.
+  releasedGiftSellerIds?: readonly string[];
 }>;
 
 export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
@@ -70,11 +72,27 @@ export function cartQuantityLimit(quantity: number, available: number | undefine
 // Only a fresh lookup may make a session payable again.
 export function remainingCheckoutHold(
   held: HeldCheckout,
-  rollback: { processingSessionIds: readonly string[]; retrySessionIds: readonly string[] },
+  rollback: {
+    processingSessionIds: readonly string[];
+    retrySessionIds: readonly string[];
+    restoredSessionIds?: readonly string[];
+  },
 ): HeldCheckout {
   const { processingSessionIds, retrySessionIds } = rollback;
   const remaining = new Set([...processingSessionIds, ...retrySessionIds]);
+  const restored = new Set(rollback.restoredSessionIds);
+  // A completion callback can contradict an expiry reply. A processing
+  // session or an ambiguous shop pairing must never count as released.
+  const released = new Set(held.releasedGiftSellerIds);
+  const seen = new Set<string>();
+  held.sellerIds.forEach((seller, i) => {
+    const id = held.sessionIds[i];
+    if (restored.has(id) && !remaining.has(id) && !seen.has(seller)) released.add(seller);
+    else released.delete(seller);
+    seen.add(seller);
+  });
   return {
+    ...(released.size ? { releasedGiftSellerIds: [...released] } : {}),
     sellerIds: held.sellerIds.filter((_, index) => remaining.has(held.sessionIds[index])),
     sessionIds: held.sessionIds.filter(id => remaining.has(id)),
     cleanupOnly: true,
