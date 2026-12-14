@@ -1,4 +1,4 @@
-import { readPostagePair } from "../src/lib/postageProvider.ts";
+import { readPostagePair, reconcilePostagePair } from "../src/lib/postageProvider.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkPostageTransfers as check } from "../src/lib/postageTransfers.ts";
@@ -157,4 +157,51 @@ test("two equal boxes cannot exchange billing records, deductions or repayments"
   assert.equal(comparePostageEvidence(snapshot).state,"matched");
   const reused = await readPostagePair(second,{...otherBill,id:bill.id},source);
   assert.deepEqual(comparePostageEvidence({...snapshot,credits:[one.credit,reused.credit]}),{state:"conflict"});
+});
+
+test("record only the verified receipt even if inputs change during provider reads", async () => {
+  const input = structuredClone(box);
+  const billing = structuredClone(bill);
+  const writes = [];
+  const result = reconcilePostagePair(input,billing,readers(),async receipt => {
+    writes.push(receipt);
+    return "recorded";
+  });
+  input.orderId = "different";
+  input.chargeId = "ch_wrong";
+  input.label.packageId = "sibling";
+  input.label.refundId = "e".repeat(32);
+  billing.id = "other";
+  assert.equal(await result,"recorded");
+  assert.deepEqual(writes,[{
+    orderId, transferId, chargeId, packageId:box.label.packageId, transactionId, refundId,
+    reversalId:box.label.reversalId, cents:6100, currency:"usd", creditId:bill.id, repaymentId:box.label.repaymentId,
+  }]);
+});
+
+test("unknown and failed writes stay inconclusive and never retry inside the check", async () => {
+  for (const outcome of ["replay","conflict","challenged",null,"ok",{state:"recorded"},new Error("private")]) {
+    let writes = 0;
+    const result = await reconcilePostagePair(box,bill,readers(),async () => {
+      writes++;
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    });
+    assert.equal(result,["replay","conflict","challenged"].includes(outcome) ? outcome : "unavailable");
+    assert.equal(writes,1);
+  }
+});
+
+test("missing or contradictory evidence never reaches the receipt writer", async () => {
+  let writes = 0;
+  for (const [source,billing,state] of [
+    [readers({status:"QUEUED"}),null,"pending"],
+    [readers(),null,"needs_billing"],
+    [readers({transaction:"wrong"}),bill,"conflict"],
+    [readers(),{...bill,cents:6099},"conflict"],
+    [{...readers(),request:async()=>{throw new Error("private");}},bill,"unavailable"],
+  ]) {
+    assert.equal(await reconcilePostagePair(box,billing,source,async()=>{writes++;}),state);
+  }
+  assert.equal(writes,0);
 });

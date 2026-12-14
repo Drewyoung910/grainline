@@ -89,3 +89,33 @@ export async function readPostagePair(box: Box, billing: BillingCredit | null, r
     return unavailable;
   }
 }
+
+type Receipt = Pick<Box, "orderId" | "transferId" | "chargeId"> &
+  Pick<Box["label"], "packageId" | "transactionId" | "reversalId" | "refundId" | "cents" | "currency"> &
+  { creditId: string; repaymentId: string };
+
+// Disposable rehearsal only. A timeout after the write is ambiguous. Retry
+// the same references and let the database distinguish replay from conflict.
+export async function reconcilePostagePair(
+  box: Box, billing: BillingCredit | null, readers: Readers,
+  record: (receipt: Receipt) => Promise<unknown>,
+) {
+  const { orderId, transferId, chargeId } = box;
+  const { packageId, refundId } = box.label;
+  const pair = await readPostagePair(box, billing, readers);
+  if (pair.state !== "matched") return pair.state;
+  try {
+    const result = await record({
+      orderId, transferId, chargeId, packageId, refundId,
+      transactionId: pair.credit.transactionId, reversalId: pair.repayment.reversalId,
+      cents: pair.credit.cents, currency: pair.credit.currency,
+      creditId: pair.credit.id, repaymentId: pair.repayment.id,
+    });
+    if (result === "recorded" || result === "replay" || result === "conflict" || result === "challenged") {
+      return result;
+    }
+  } catch {
+    // Do not return database exceptions or provider references to callers.
+  }
+  return "unavailable";
+}

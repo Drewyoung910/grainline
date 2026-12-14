@@ -88,7 +88,7 @@ REVOKE ALL ON FUNCTION public.grainline_postage_resolve(text,text)
 -- Synthetic stand-in for a verified provider receipt writer. No app or staff
 -- authority to attest a payment. Only a complete pair is eligible for review.
 CREATE FUNCTION public.grainline_postage_record_pair(
-  target text, box uuid, purchase_id text, reversal_id text, original_transfer text,
+  target text, box uuid, purchase_id text, reversal_id text, original_transfer text, original_charge text,
   amount integer, denomination text, credit_id text, repayment_id text, refund_id text
 ) RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $pair$
 DECLARE
@@ -97,7 +97,7 @@ DECLARE
   c bytea := sha256(convert_to(credit_id,'UTF8'));
   r bytea := sha256(convert_to(repayment_id,'UTF8'));
 BEGIN
-  IF EXISTS (SELECT FROM unnest(ARRAY[purchase_id,reversal_id,original_transfer,credit_id,repayment_id,refund_id]) x
+  IF EXISTS (SELECT FROM unnest(ARRAY[purchase_id,reversal_id,original_transfer,original_charge,credit_id,repayment_id,refund_id]) x
              WHERE x IS NULL OR x !~ '^[A-Za-z0-9._:-]{1,255}$')
     OR repayment_id=original_transfer OR credit_id=purchase_id OR refund_id IN (purchase_id,credit_id)
     OR amount IS NULL OR amount<=0 OR denomination IS DISTINCT FROM 'usd' THEN RETURN 'conflict'; END IF;
@@ -106,6 +106,7 @@ BEGIN
   IF NOT FOUND OR receipt.cents IS DISTINCT FROM amount OR receipt.currency<>denomination
     OR receipt.purchase IS DISTINCT FROM sha256(convert_to(purchase_id,'UTF8'))
     OR receipt.deduction IS DISTINCT FROM sha256(convert_to(reversal_id,'UTF8'))
+    OR receipt.charge IS DISTINCT FROM sha256(convert_to(original_charge,'UTF8'))
     OR receipt.transfer IS DISTINCT FROM sha256(convert_to(original_transfer,'UTF8')) THEN RETURN 'conflict'; END IF;
   IF receipt.challenge IS NOT NULL THEN RETURN 'challenged'; END IF;
   IF NOT EXISTS (SELECT FROM public.grainline_postage_resolve(purchase_id,reversal_id) x
@@ -124,7 +125,7 @@ BEGIN
   RETURN 'recorded';
 END
 $pair$;
-REVOKE ALL ON FUNCTION public.grainline_postage_record_pair(text,uuid,text,text,text,integer,text,text,text,text)
+REVOKE ALL ON FUNCTION public.grainline_postage_record_pair(text,uuid,text,text,text,text,integer,text,text,text,text)
   FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
 
 -- A verified adverse change to an existing receipt is sticky, even after
