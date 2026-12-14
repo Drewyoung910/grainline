@@ -9,7 +9,7 @@ export type HeldCheckout = Readonly<{
   cleanupOnly?: boolean;
   // Stripe has completed the Session but has not confirmed payment. The hold
   // must remain non-payable and non-cancellable until that state resolves.
-  processing?: boolean;
+  processingSessionIds?: readonly string[];
   multipleCheckouts?: boolean;
 }>;
 
@@ -45,12 +45,13 @@ export function heldCheckoutFromResume(data: unknown): HeldCheckout | null {
     seen.add(entry.sessionId);
   }
   if (multiple && new Set(held.map(entry => entry.sellerId)).size !== held.length) return null;
-  const waiting = multiple ? held.some(entry => entry.processing) : processing.length > 0;
+  const waiting = (multiple ? held.filter(entry => entry.processing) : processing)
+    .map(entry => entry.sessionId as string);
   return Object.freeze({
     sellerIds: held.map((entry) => entry.sellerId),
     sessionIds: held.map((entry) => entry.sessionId),
     ...(multiple ? { multipleCheckouts: true, cleanupOnly: true } : {}),
-    ...(waiting ? { cleanupOnly: true, processing: true } : {}),
+    ...(waiting.length ? { cleanupOnly: true, processingSessionIds: waiting } : {}),
   });
 }
 

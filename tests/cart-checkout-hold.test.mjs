@@ -12,7 +12,9 @@ import { cartQuantityLimit, heldCheckoutFromResume } from "../src/lib/cartChecko
 // status-check refs; give each extracted function current defaults.
 function withCheckoutRefs(scope) {
   scope.clientSecretMatchesSession ??= repairPolicy.clientSecretMatchesSession;
+  scope.step ??= "review";
   scope.heldCheckout ??= null;
+  scope.completedSessionIds ??= new Set();
   scope.setResumeIssue ??= () => {};
   scope.accountSignal ??= new AbortController().signal;
   scope.receiptMayBePartialRef ??= { current: false };
@@ -101,14 +103,14 @@ test("an open session is a hold; a finished one is not", () => {
       sellerIds: ["seller"],
       sessionIds: ["cs_processing"],
       cleanupOnly: true,
-      processing: true,
+      processingSessionIds: ["cs_processing"],
     },
   );
   assert.equal(heldCheckoutFromResume({ error: "nope" }), null);
   assert.equal(heldCheckoutFromResume(null), null);
   const cartPage = readFileSync("src/app/cart/page.tsx", "utf8");
-  assert.match(cartPage, /heldCheckout\.processing \|\| heldCheckout\.multipleCheckouts \? \(/);
-  assert.match(cartPage, /!heldCheckout\.processing && \(/);
+  assert.match(cartPage, /heldCheckout\.processingSessionIds \|\| heldCheckout\.multipleCheckouts \? \(/);
+  assert.match(cartPage, /!heldCheckout\.processingSessionIds && \(/);
   assert.match(
     cartPage,
     /Checkout cleanup needs another try before you can change this cart/,
@@ -615,7 +617,7 @@ test("mixed cart resume preserves open, processing, and paid sessions without ex
         sellerIds: ["seller-open", "seller-processing"],
         sessionIds: ["cs_open", "cs_processing"],
         cleanupOnly: true,
-        processing: true,
+        processingSessionIds: ["cs_processing"],
       },
     ],
   );
@@ -856,7 +858,7 @@ test("a complete-but-unpaid checkout becomes a non-cancellable processing hold",
         sellerIds: ["seller"],
         sessionIds: ["cs_processing"],
         cleanupOnly: true,
-        processing: true,
+        processingSessionIds: ["cs_processing"],
       },
     ],
   );
@@ -1160,7 +1162,7 @@ test("rollback recovery never renders retry-only sessions as payable or loses mi
         sellerIds: ["open-seller", "retry-seller", "processing-seller"],
         sessionIds: ["cs_open", "cs_retry", "cs_processing"],
         cleanupOnly: true,
-        processing: true,
+        processingSessionIds: ["cs_processing"],
       },
     ],
   );
@@ -1490,7 +1492,7 @@ test("a Cancel race keeps complete-but-unpaid checkout processing and non-cancel
   await cancel();
   assert.deepEqual(
     calls.find(([kind]) => kind === "held"),
-    ["held", { ...heldCheckout, cleanupOnly: true, processing: true }],
+    ["held", { ...heldCheckout, cleanupOnly: true, processingSessionIds: ["cs_processing"] }],
   );
   assert.match(
     calls.filter(([kind]) => kind === "error").at(-1)[1],
@@ -1549,13 +1551,14 @@ test("changing a held line releases the hold before the server judges the change
 test("a quantity-change race cannot mutate a cart while payment is processing", async () => {
   const calls = [];
   const heldCheckout = {
-    sellerIds: ["seller"],
-    sessionIds: ["cs_processing"],
+    sellerIds: ["seller", "other"],
+    sessionIds: ["cs_processing", "cs_paid"],
   };
   const scope = {
     needsSignIn: false,
     heldCheckout,
     completedSessionIds: new Set(),
+    markCheckoutSessionCompleted: id => calls.push(["paid", id]),
     setError: (value) => calls.push(["error", value]),
     setPendingQuantities() {},
     setHeldCheckout: (value) => calls.push(["held", value]),
@@ -1563,7 +1566,7 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
       ok: false,
       openSessionIds: [],
       retrySessionIds: [],
-      completedSessionIds: [],
+      completedSessionIds: ["cs_paid"],
       processingSessionIds: ["cs_processing"],
     }),
     replaceWithCompletedCheckout() {},
@@ -1587,7 +1590,7 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
   assert.equal(await setQuantity("line", 2), false);
   assert.deepEqual(
     calls.find(([kind]) => kind === "held"),
-    ["held", { ...heldCheckout, cleanupOnly: true, processing: true }],
+    ["held", { ...heldCheckout, cleanupOnly: true, processingSessionIds: ["cs_processing"] }],
   );
   assert.equal(
     calls.some(([kind]) => kind === "update"),
@@ -1597,6 +1600,7 @@ test("a quantity-change race cannot mutate a cart while payment is processing", 
     calls.filter(([kind]) => kind === "error").at(-1)[1],
     /still processing/i,
   );
+  assert.deepEqual(calls.filter(([kind]) => kind === "paid"), [["paid", "cs_paid"]]);
 });
 
 test("a finished checkout replaces the payment step, so Back can leave the receipt", async () => {
@@ -1695,8 +1699,8 @@ test("accepting new prices ends a checkout built on the old ones, before the upd
 test("a price-refresh race cannot mutate a cart while payment is processing", async () => {
   const calls = [];
   const heldCheckout = {
-    sellerIds: ["seller"],
-    sessionIds: ["cs_processing"],
+    sellerIds: ["seller", "other"],
+    sessionIds: ["cs_processing", "cs_paid"],
   };
   const scope = {
     items: [
@@ -1709,13 +1713,14 @@ test("a price-refresh race cannot mutate a cart while payment is processing", as
     ],
     heldCheckout,
     completedSessionIds: new Set(),
+    markCheckoutSessionCompleted: id => calls.push(["paid", id]),
     setError: (value) => calls.push(["error", value]),
     setHeldCheckout: (value) => calls.push(["held", value]),
     rollbackCheckoutSessions: async () => ({
       ok: false,
       openSessionIds: [],
       retrySessionIds: [],
-      completedSessionIds: [],
+      completedSessionIds: ["cs_paid"],
       processingSessionIds: ["cs_processing"],
     }),
     replaceWithCompletedCheckout() {},
@@ -1739,7 +1744,7 @@ test("a price-refresh race cannot mutate a cart while payment is processing", as
   await refresh();
   assert.deepEqual(
     calls.find(([kind]) => kind === "held"),
-    ["held", { ...heldCheckout, cleanupOnly: true, processing: true }],
+    ["held", { ...heldCheckout, cleanupOnly: true, processingSessionIds: ["cs_processing"] }],
   );
   assert.equal(
     calls.some(([kind]) => kind === "update"),
@@ -1749,6 +1754,7 @@ test("a price-refresh race cannot mutate a cart while payment is processing", as
     calls.filter(([kind]) => kind === "error").at(-1)[1],
     /still processing/i,
   );
+  assert.deepEqual(calls.filter(([kind]) => kind === "paid"), [["paid", "cs_paid"]]);
 });
 
 test("a failed hold release keeps the hold visible and does not mutate the cart", async () => {
@@ -1920,7 +1926,7 @@ for (const processing of [false, true]) {
         assert.deepEqual([...hold.sessionIds].sort(), ["cs_0", "cs_1", "cs_2"]);
         assert.equal(hold.multipleCheckouts, true);
         assert.equal(hold.cleanupOnly, true);
-        assert.equal(Boolean(hold.processing), processing);
+        assert.deepEqual(hold.processingSessionIds, processing ? ["cs_1"] : undefined);
       }
       assert.equal(subject.state.completedLookups, 0);
     });

@@ -1631,3 +1631,11 @@ Replayed all 21 main UI tests from `545ce55c9` at `162f63c0e` in temporary copie
 **Resource use.** The page fixture with 501 active listings started six concurrent actor transactions for public cards. The editor now reads batches of at most 100 sequentially, checks the seller, preserves display order and fails on a missing batch response. This bounds concurrency, not total listings rendered. No large-shop browser latency measurement was made.
 
 **Verification.** 784 focused tests passed without skips, including the cart and Buy Now fixture for two 100 lb items with the per-unit plan enabled. One simulated carrier lookup at $61 produced $122 in shipping and separate unit weights. These figures are fixture inputs, not live carrier rates. Changed-file lint, nonincremental type checking and whitespace checks passed. The PGlite fixture exercises SQL semantics with synthetic tables and actor context, not separate production login privileges. Hosted integration and provider checks remain open.
+
+## December 14 · Multi-shop cart payment recovery
+
+The checkout screen previously remembered that some payment was processing. A later lookup containing only an open sibling could unlock the cart. The screen now tracks each processing session separately and requires each to remain processing or become paid. Confirmed payments must stay paid, including confirmations returned while releasing holds for quantity and price changes.
+
+Restoring a cached payment page and manually refreshing status use the existing no-store lookup. Both retire the old embedded form and ignore delayed completion callbacks, even when a fresh form receives the same session. An unrelated nonempty result offers another status check or order history. An empty verified result can still release an expired open form when there is no known paid or processing session. This evidence is in component memory only. A new tab or full reload still depends on server reconciliation.
+
+Reproduced failures with controlled cart responses before fixing them. 862 selected tests passed without skips, plus scoped lint, nonincremental TypeScript and whitespace checks. Browser events and payment callbacks were simulated. Real browser history restoration with embedded Stripe remains a staging check. No new telemetry, storage, schema, RLS or provider changes.

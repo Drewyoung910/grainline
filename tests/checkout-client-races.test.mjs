@@ -1100,7 +1100,7 @@ function accountCart(response) {
 test("account clear cannot restore another buyer's address or payment from a delayed cart body", async () => {
   const body = deferred();
   const f = accountCart(() => ({ ok: true, json: () => body.promise }));
-  const resume = bindSourceFunction(cartFile, "resumeOpenCartCheckout", f.scope);
+  const resume = bindSourceFunction(cartFile, "resumeOpenCartCheckout", { ...f.scope, step: "review" });
   const pending = resume(f.scope.routeAbortRef.current.signal);
   await flush();
   f.clear();
