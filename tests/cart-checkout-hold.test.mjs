@@ -14,7 +14,7 @@ function withCheckoutRefs(scope) {
   scope.clientSecretMatchesSession ??= repairPolicy.clientSecretMatchesSession;
   scope.checkoutRollbackOutcomes ??= repairPolicy.checkoutRollbackOutcomes;
   scope.remainingCheckoutHold ??= remainingCheckoutHold;
-  scope.cancellingHeldRef ??= { current: false };
+  scope.heldActionRef ??= { current: false };
   scope.step ??= "review";
   scope.heldCheckout ??= null;
   scope.completedSessionIds ??= new Set();

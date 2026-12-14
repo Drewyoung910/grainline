@@ -2131,3 +2131,95 @@ test("ordinary checkout keeps the reviewed makers when another tab adds a shop b
   await pay.props.onClick();
   assert.deepEqual(f.opened.map(body => body.checkoutSellerIds), [["m0", "m1"], ["m0", "m1"]]);
 });
+
+function heldCartScreen(t, lookup, rollback, banner = openCart) {
+  return cartScreen(t, [line], lookup, {
+    query: "", banner, rollback,
+    read: () => response({ items: [line], checkoutAvailability: { newCheckoutEnabled: true } }),
+  });
+}
+
+for (const [kind, other] of Object.entries({
+  "older receipt": paidCart,
+  "another open payment": { ...openCart, clientSecrets: [
+    { ...openCart.clientSecrets[0], sessionId: "cs_else", secret: "cs_else_secret_x" },
+  ] },
+  "unrelated separate holds": separateHolds,
+})) {
+  test("Continue on a stale cart banner does not switch to " + kind, async t => {
+    let lookup = other;
+    const f = heldCartScreen(t, () => response(lookup));
+    f.view();
+    await flush();
+    const before = [...f.navigation];
+    f.view().find(n => n.props.children === "Continue to payment").props.onClick();
+    await flush();
+    const view = f.view();
+    assert.deepEqual(f.navigation, before);
+    assert.ok(!view.some(n => n.type === "panel" || n.props.children === "Cancel open checkouts"));
+    lookup = { ...paidCart, completedSessionIds: ["cs_open"] };
+    view.find(n => n.props.children === "Check payment status").props.onClick();
+    await flush();
+    assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_open");
+  });
+}
+
+for (const cancelFirst of [false, true]) {
+  test("cart banner serializes Continue and Cancel before rerender, cancel first=" + cancelFirst, async t => {
+    const pending = deferred();
+    let reads = 0, cancels = 0;
+    const f = heldCartScreen(t, () => { reads++; return pending.promise; },
+      () => { cancels++; return pending.promise; });
+    f.view();
+    await flush();
+    const view = f.view();
+    const resume = view.find(n => n.props.children === "Continue to payment").props.onClick;
+    const cancel = view.find(n => n.props.children === "Cancel checkout").props.onClick;
+    if (cancelFirst) cancel();
+    resume();
+    resume();
+    cancel();
+    assert.deepEqual([reads, cancels], cancelFirst ? [0, 1] : [1, 0]);
+    pending.resolve(response(cancelFirst ? {
+      ok: true, results: [{ sessionId: "cs_open", status: "restored" }],
+    } : openCart));
+    await flush();
+    assert.equal(f.view().some(n => n.type === "panel"), !cancelFirst);
+  });
+}
+
+test("an obsolete open hold can return to a fresh cart review without cancelling anything", async t => {
+  const f = heldCartScreen(t, () => response(paidCart), () => assert.fail("unexpected cancellation"));
+  f.view();
+  await flush();
+  f.view().find(n => n.props.children === "Continue to payment").props.onClick();
+  await flush();
+  f.view().find(n => n.props.children === "Review current cart").props.onClick();
+  assert.equal(f.renderWrapper().props.afterClear, true);
+  assert.deepEqual(f.navigation, ["/cart"]);
+});
+
+test("a processing banner cannot reset to review or accept another purchase as its receipt", async t => {
+  const f = heldCartScreen(t, () => response(paidCart), null, {
+    clientSecrets: [], processingSessions: [{ sellerId: "shop", sessionId: "cs_open" }],
+  });
+  f.view();
+  await flush();
+  f.view().find(n => n.props.children === "Check payment status").props.onClick();
+  await flush();
+  const view = f.view();
+  assert.ok(view.some(n => n.props.children === "Check payment status"));
+  assert.ok(!view.some(n => n.props.children === "Review current cart" || continueButton(n)));
+  assert.deepEqual(f.navigation, ["/cart"]);
+});
+
+test("a known sibling can continue when the other open hold expires", async t => {
+  const f = heldCartScreen(t, () => response(openCart), null, {
+    clientSecrets: [{ sellerId: "expired", sessionId: "cs_expired" }, ...openCart.clientSecrets],
+  });
+  f.view();
+  await flush();
+  f.view().find(n => n.props.children === "Continue to payment").props.onClick();
+  await flush();
+  assert.equal(f.view().find(n => n.type === "panel").props.clientSecret, openCart.clientSecrets[0].secret);
+});

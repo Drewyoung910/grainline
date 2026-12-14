@@ -1715,3 +1715,11 @@ Ordinary carts previously omitted the reviewed group. A shop added in another ta
 All new cart submissions now use the same reviewed maker IDs across requests. The server still validates membership against the buyer's cart, reads actual items and prices itself and accepts older requests without that field. Resume considers group size from verified paid, processing and historical sessions as well as open forms. Only the matching group can flag missing makers. The flag is informational and never establishes payment.
 
 Both new tests failed before the fixes. The first wider run flagged check ordering for later blocks. Restored paid-before-block handling and left the guard unchanged. Final run passed 1,387 selected tests without skips, TypeScript, scoped lint and diff checks. Simulated provider and UI responses only this pass. No database or release changes.
+
+## December 14 — Keep banner recovery tied to the displayed hold
+
+The account-level status lookup can return an earlier completed purchase after the displayed open hold expires, or a different payment opened by another tab. The mounted payment panel already checked its own session. The review banner lacked that check. Continue and Cancel could also start together before the disabled state rendered.
+
+Require overlap with the known banner sessions before accepting a nonempty response. Retain the existing stronger checks for submitted, completed and processing payments. When an ordinary open hold is replaced, allow a deliberate return to a newly mounted cart and fresh banner lookup. Do not automatically cancel anything. A shared in-flight guard serializes banner checks and cancellation.
+
+Five tests reproduced mismatched responses and overlapping actions before the fix. Added three positive and negative recovery checks. All 208 focused and 1,395 broader selected tests passed, plus TypeScript, scoped lint and whitespace checks. Headless Chrome mounted the actual cart with synthetic requests and stub routing, rejected an older receipt, then fetched fresh rows and holds on Review current cart. No staging or provider requests. This covers the known banner on a mounted page. A fresh payment URL without any earlier session evidence still uses the account-level lookup. No database or release changes.

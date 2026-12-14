@@ -475,7 +475,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   const [checkingHeldCheckout, setCheckingHeldCheckout] = React.useState(
     () => afterClear || searchParams.get("step") !== "payment",
   );
-  const cancellingHeldRef = React.useRef(false);
+  const heldActionRef = React.useRef(false);
   const [cancellingHeldCheckout, setCancellingHeldCheckout] =
     React.useState(false);
 
@@ -554,7 +554,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // Loading rows and looking up a previous payment are independent. A
   // successful cart read cannot clear an unresolved payment lookup.
   const [resumeIssue, setResumeIssue] = React.useState<
-    "retry" | "sign-in" | "receipt" | "separate-paid" | null
+    "retry" | "sign-in" | "receipt" | "separate-paid" | "changed-hold" | null
   >(null);
   const activePaymentIdRef = React.useRef<string | null>(null);
   const [paymentView, setPaymentView] = React.useState(0);
@@ -695,11 +695,23 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       // The endpoint finds the account's current attempt. Another tab may
       // have started a different one while this payment page was cached.
       const expectedId = step === "payment" ? clientSecrets[currentPaymentIndex]?.sessionId : null;
+      // A banner also identifies a specific attempt. When its last hold
+      // expires, the account lookup may fall back to a previous purchase.
+      // A sibling can finish or expire, but an unrelated result cannot
+      // replace the checkout the buyer chose to continue.
+      const matchesBanner = (ids: Set<string>) => {
+        if (!heldCheckout || heldCheckout.sessionIds.some(id => ids.has(id))) return true;
+        const canReview = !expectedId && !completedSessionIds.size && !heldCheckout.processingSessionIds &&
+          !heldCheckout.cleanupOnly && !heldCheckout.multipleCheckouts;
+        setResumeIssue(canReview ? "changed-hold" : "retry");
+        return false;
+      };
       if (data.separateCheckouts !== undefined) {
         const held = heldCheckoutFromResume(data);
         if (!held?.multipleCheckouts || completedSessionIds.size ||
             (expectedId && !held.sessionIds.includes(expectedId)) ||
             heldCheckout?.processingSessionIds?.some(id => !held.processingSessionIds?.includes(id))) throw new Error("Could not verify separate checkouts.");
+        if (!matchesBanner(new Set(held.sessionIds))) return "failed";
         setResumeIssue(null);
         setClientSecrets([]);
         setCurrentPaymentIndex(0);
@@ -742,6 +754,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       // from the lookup. Only a paid or still-processing result accounts for it.
       // An empty lookup can clear a stale cart link, but it cannot tell us
       // what happened to a form the buyer could already have submitted.
+      if (ids.size > 0 && !matchesBanner(ids)) return "failed";
       if ((expectedId && !ids.has(expectedId)) ||
           [...completedSessionIds].some(id => !resumedCompletedIds.includes(id)) ||
           heldCheckout?.processingSessionIds?.some(id =>
@@ -870,15 +883,22 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   }
 
   async function continueHeldCheckout() {
-    const outcome = await resumeOpenCartCheckout(routeSignal());
-    if (outcome === "resumed" || outcome === "absent") {
-      setHeldCheckout(null);
+    // Both actions can fire before React disables the banner controls.
+    if (!routeActiveRef.current || heldActionRef.current) return;
+    heldActionRef.current = true;
+    try {
+      const outcome = await resumeOpenCartCheckout(routeSignal());
+      if (outcome === "resumed" || outcome === "absent") {
+        setHeldCheckout(null);
+      }
+    } finally {
+      heldActionRef.current = false;
     }
   }
 
   async function cancelHeldCheckout() {
-    if (!routeActiveRef.current || !heldCheckout || heldCheckout.processingSessionIds || cancellingHeldRef.current) return;
-    cancellingHeldRef.current = true;
+    if (!routeActiveRef.current || !heldCheckout || heldCheckout.processingSessionIds || heldActionRef.current) return;
+    heldActionRef.current = true;
     setCancellingHeldCheckout(true);
     setError(null);
     try {
@@ -922,7 +942,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (!routeActiveRef.current) return;
       notifyCartUpdated();
     } finally {
-      cancellingHeldRef.current = false;
+      heldActionRef.current = false;
       setCancellingHeldCheckout(false);
     }
   }
@@ -1468,9 +1488,10 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
 
   if (resumeIssue) {
     const signIn = resumeIssue === "sign-in";
+    const changedHold = resumeIssue === "changed-hold";
     return (
       <CartEmptyState
-        title={signIn ? "Sign in to check your payment" : "We couldn’t confirm your payment status"}
+        title={signIn ? "Sign in to check your payment" : changedHold ? "This checkout changed" : "We couldn’t confirm your payment status"}
         description="Check your orders before paying again. If you see a charge but no order, contact support."
       >
         {signIn ? (
@@ -1481,6 +1502,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           <button type="button" className="btn btn-primary" disabled={resumingCheckout}
             onClick={() => void continueHeldCheckout()}>
             Check payment status
+          </button>
+        )}
+        {changedHold && (
+          <button type="button" className="btn btn-secondary" onClick={resetCart} disabled={resumingCheckout}>
+            Review current cart
           </button>
         )}
         <Link href="/account/orders" prefetch={false} className="btn btn-secondary">View orders</Link>
