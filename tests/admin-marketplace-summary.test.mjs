@@ -215,6 +215,13 @@ test("checkout warnings show affected checks, last scheduled slot and gaps witho
   assert.match(partial, /Reconcile payments/);
   assert.match(partial, /One checkout may appear/);
   assert.match(partial, /50-reservation limit/);
+  assert.match(partial, /can’t tell whether repair errors involved a paid checkout/);
+  const uncertain = await show({ ...empty, completed: 3, errors: 2, busy: 2, missing: 90,
+    paidChecks: { covered: 1, unverified: 1, latestUnverified: start + 1800000 } });
+  assert.match(uncertain, /Payment observed, order status unknown/);
+  assert.match(uncertain, /Last affected window began.*Dec 13.*00:00 UTC/);
+  assert.match(uncertain, /Payment breakdown available for 1 of 2 checks with repair errors.*in that group: 1/);
+  assert.doesNotMatch(uncertain, /Last flagged window/);
   const idle = await show({ ...empty, completed: 96, failed: 0, unfinished: 0, missing: 0, unusable: 0 });
   assert.match(idle, /96 of 96 checks reported/);
   assert.doesNotMatch(idle, /Last flagged|Reconcile payments|50-reservation limit/);

@@ -104,6 +104,8 @@ function checkoutReport(runs: Run[], window: ReturnType<typeof minuteWindow>) {
   if (!result) return null;
   let busy = 0, paid = 0, unpaid = 0, errors = 0, limited = 0;
   let latestPaid: number | null = null;
+  let latestUnverified: number | null = null;
+  let errorChecksCovered = 0, unverified = 0;
   for (const { counts, slot: index } of result.valid) {
     if (counts.scanned) busy++;
     if (counts.scanned === 50) limited++;
@@ -111,11 +113,25 @@ function checkoutReport(runs: Run[], window: ReturnType<typeof minuteWindow>) {
       paid++;
       latestPaid = Math.max(latestPaid ?? start, start + index * slot);
     }
+    // Older summaries do not distinguish these failures. A missing or
+    // inconsistent detail must never hide a confirmed missing-order warning.
+    const uncertain = counts.paidCheckFailed;
+    if (counts.failed > 0 && Number.isSafeInteger(uncertain) && uncertain >= 0 &&
+        Number.isSafeInteger(counts.repairFailed) && uncertain <= counts.repairFailed &&
+        counts.repairFailed <= counts.failed &&
+        counts.repairFailed + counts.paidWithoutOrder + counts.completedUnpaid <= counts.scanned) {
+      errorChecksCovered++;
+      if (uncertain) {
+        unverified++;
+        latestUnverified = Math.max(latestUnverified ?? start, start + index * slot);
+      }
+    }
     if (counts.completedUnpaid) unpaid++;
     if (counts.failed) errors++;
   }
   return { start, end, ...result.coverage,
-    busy, paid, unpaid, errors, limited, latestPaid };
+    busy, paid, unpaid, errors, limited, latestPaid,
+    paidChecks: errorChecksCovered ? { covered: errorChecksCovered, unverified, latestUnverified } : null };
 }
 
 function casesReport(runs: Run[], window: ReturnType<typeof caseWindow>) {
@@ -186,7 +202,7 @@ export async function readScheduledReports() {
   const windows = [
     minuteWindow(now, "email-outbox", 5, 12, emailFields),
     caseWindow(now),
-    minuteWindow(now, "checkout-stock-reservations", 15, 96, checkoutFields),
+    minuteWindow(now, "checkout-stock-reservations", 15, 96, [...checkoutFields, "paidCheckFailed", "repairFailed"]),
     minuteWindow(now, "label-clawback-retry", 30, 48, postage),
     minuteWindow(now, "order-dispute-recovery", 30, 48, disputes),
     connectWindow(now),

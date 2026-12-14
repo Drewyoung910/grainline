@@ -13,12 +13,13 @@ const expired = { ...session, status: "expired" };
 const paid = { ...session, status: "complete", payment_status: "paid" };
 const fault = () => { throw Object.assign(new Error("sensitive detail"), { code: "private-value" }); };
 
-async function repair({ retrieved = session, expiry = expired, result = "deferred", account = false } = {}) {
+async function repair({ retrieved = session, expiry = expired, result = "deferred", account = false, alertFails = false, lockFails = false, repeat = 1 } = {}) {
   const actions = [], alerts = [], releases = [], cache = [];
+  const claims = Array.from({ length: repeat }, () => claim);
   const restore = loadWithStubs("src/lib/checkoutStockRestore.ts", {
     "@/lib/checkoutStockReservationRepairState": policy,
     "@/lib/checkoutStockReservationAuthority": {
-      claimStaleCheckoutStockReservations: async () => [claim],
+      claimStaleCheckoutStockReservations: async () => claims,
       finalizeCheckoutStockReservationRepair: async input => {
         actions.push(input.outcome);
         assert.equal(input.repairGeneration, claim.repairGeneration);
@@ -34,17 +35,17 @@ async function repair({ retrieved = session, expiry = expired, result = "deferre
         return typeof expiry === "function" ? expiry() : expiry;
       },
     } } } },
-    "@/lib/checkoutSessionLock": { releaseCheckoutLock: (...args) => releases.push(args) },
+    "@/lib/checkoutSessionLock": { releaseCheckoutLock: (...args) => lockFails ? fault() : releases.push(args) },
     "@/lib/searchCache": loadWithStubs("src/lib/searchCache.ts", {
       "next/cache": { revalidateTag(tag) { cache.push(tag); fault(); } },
       "@/lib/serverErrorLogger": { logServerError: fault },
     }),
     "@sentry/nextjs": {
-      captureMessage: (msg, ctx) => alerts.push([msg, ctx]),
+      captureMessage: (msg, ctx) => alertFails ? fault() : alerts.push([msg, ctx]),
       captureException: () => {},
     },
   });
-  const summary = account ? await restore.repairClaimedCheckoutStockReservations([claim], "account")
+  const summary = account ? await restore.repairClaimedCheckoutStockReservations(claims, "account")
     : await restore.restoreStaleCheckoutStockReservations();
   return { summary, actions, alerts, cache, releases, issues: cronRunPartialIssueSummary(summary).count };
 }
@@ -198,6 +199,47 @@ test("database errors remain actionable without declaring a payment unmatched", 
   assert.equal(r.summary.paidWithoutOrder, 0);
   assert.deepEqual(r.releases, []);
   assert.doesNotMatch(JSON.stringify([r.alerts, r.summary]), /private|sensitive|paid_missing_order/);
+});
+
+test("a paid session with a failed order check warns once per batch and stays within technical failures", async () => {
+  for (const account of [false, true]) {
+    for (const input of [{ retrieved: paid }, { expiry: paid }]) {
+      const r = await repair({ ...input, account, repeat: 2, result: "failure" });
+      assert.equal(r.summary.paidCheckFailed, 2);
+      assert.equal(r.summary.paidWithoutOrder, 0);
+      assert.equal(r.summary.manualReview, 0);
+      assert.equal(r.summary.failed, 2);
+      assert.equal(r.issues, 2);
+      assert.equal(r.alerts[0][1].tags.source, "checkout_stock_reservation_paid_check_failed");
+      assert.equal(r.alerts[0][1].tags.repair, account ? "account" : "cron");
+      assert.equal(r.alerts.filter(([, ctx]) => ctx.tags.source === "checkout_stock_reservation_paid_check_failed").length, 1);
+      assert.doesNotMatch(JSON.stringify([r.alerts, r.summary]), /sensitive|private|buyer/);
+      assert.deepEqual(r.releases, []);
+    }
+  }
+});
+
+test("provider uncertainty and errors after order confirmation are not failed paid order checks", async () => {
+  for (const input of [{ retrieved: fault, result: "failure" }, { retrieved: expired, result: "failure" },
+    { retrieved: { ...paid, id: "cs_test_unrelated" }, result: "failure" },
+    { retrieved: paid, result: "completed", lockFails: true }]) {
+    const r = await repair(input);
+    assert.equal(r.summary.paidCheckFailed, 0);
+    assert.equal(r.summary.failed, 1);
+    assert.equal(r.summary.paidWithoutOrder, 0);
+    assert.equal(r.issues, 1);
+  }
+});
+
+test("alert transport errors do not change reservation outcomes or stop the next claim", async () => {
+  for (const result of ["deferred", "failure"]) {
+    const r = await repair({ retrieved: paid, alertFails: true, repeat: 2, result });
+    assert.deepEqual(r.actions, ["PAID_OR_COMPLETE", "PAID_OR_COMPLETE"]);
+    assert.equal(r.summary.paidWithoutOrder, result === "deferred" ? 2 : 0);
+    assert.equal(r.summary.paidCheckFailed, result === "failure" ? 2 : 0);
+    assert.equal(r.summary.failed, result === "failure" ? 2 : 0);
+    assert.equal(r.issues, 2);
+  }
 });
 
 test("account deletion passes only the claimed batch to repair before the scrub transaction", async () => {

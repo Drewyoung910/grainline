@@ -1571,3 +1571,11 @@ The disabled quote experiment now distinguishes a multi-item shipping pause, a p
 A two-box fixture with one unusable reply and one excluded carrier reported a different reason after reversing the cart. The failing test returned filtered instead of invalid. Check for unusable replies across boxes before attributing failure to carrier preferences. Both orders now agree with and without pickup. No change to pricing, checkout signatures, the single-parcel fallback contract or package activation.
 
 The expanded local selection passed 1,078 checks. One additional historical Order release file refused the current 470 migrations as intended. A first temporary copy lacked the Git source inventory. With that inventory and the 251 historical migrations, all eight checks in the file passed. Scoped lint, nonincremental TypeScript and whitespace checks passed. Synthetic carriers and mocked Redis transport only. No database migrations, hosted CI, real provider, production, enablement or legal signoff. The [rollout checks](deferred-launch-backlog.md#december-13-buyer-quote-measurement) remain open.
+
+## December 14 paid checkout verification
+
+Previously a failed local check after observing payment looked like any other technical error. Both scheduled and account cleanup now flag the first such failure per batch immediately. The existing deferred claim warning still requires a successful database check. A synchronous exception from the warning client can no longer interrupt the batch or inflate failure counts. Delivery itself is unproven. A failed job may never persist its summary.
+
+The restricted dashboard reads two additional numeric fields in the existing 96-window query. The new count is a subset of repair failures. Older or contradictory breakdowns leave existing warnings intact. No additional buyer tracking, database changes, stock release, or refund actions.
+
+Local checks covered payment on retrieval and during expiry, stale claims, a later lock failure, mixed historical summaries and a throwing warning client. The PostgreSQL 17 scale proof read both warnings through the application role after 470 migrations with the two existing role convergence retries. Provider and warning delivery tests remain open in the [launch backlog](deferred-launch-backlog.md).

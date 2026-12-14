@@ -132,6 +132,16 @@ const outcomes = {
   expire_failed: "EXPIRE_FAILED",
 } as const satisfies Record<Awaited<ReturnType<typeof inspectClaim>>, CheckoutReservationRepairOutcome>;
 
+// A diagnostic failure must not reclassify a completed repair or interrupt
+// the remaining claims. The job summary is an independent warning channel.
+function warnRepair(message: string, source: string, repair: "account" | "cron", extra?: Record<string, number>) {
+  try {
+    Sentry.captureMessage(message, { level: "warning", tags: { source, repair }, ...(extra && { extra }) });
+  } catch {
+    // Do not log the transport error or raw checkout data.
+  }
+}
+
 export async function repairClaimedCheckoutStockReservations(
   claims: readonly CheckoutReservationRepairClaim[],
   source: "account" | "cron",
@@ -140,18 +150,21 @@ export async function repairClaimedCheckoutStockReservations(
   // manualReview once each. A later run can revisit the same reservation.
   const summary = {
     scanned: claims.length, restored: 0, skipped: 0, expired: 0, failed: 0,
-    paidWithoutOrder: 0, completedUnpaid: 0, unknownState: 0,
+    paidWithoutOrder: 0, paidCheckFailed: 0, completedUnpaid: 0, unknownState: 0,
     retrieveFailed: 0, expireFailed: 0, repairFailed: 0, manualReview: 0,
   };
   for (const claim of claims) {
+    let checkingPaidOrder = false;
     try {
       const observed = await inspectClaim(claim);
       if (observed === "expired_now") summary.expired++;
+      checkingPaidOrder = observed === "paid";
       const result = await finalizeCheckoutStockReservationRepair({
         reservationId: claim.reservationId,
         repairGeneration: claim.repairGeneration,
         outcome: outcomes[observed],
       });
+      checkingPaidOrder = false;
       if (result.result === "restored") summary.restored++;
       else summary.skipped++;
 
@@ -164,10 +177,8 @@ export async function repairClaimedCheckoutStockReservations(
           // Warn on the first confirmed exception, even if a later
           // provider timeout prevents the job from saving its summary.
           if (summary.paidWithoutOrder === 1) {
-            Sentry.captureMessage("Paid checkout without a local order at reservation inspection", {
-              level: "warning",
-              tags: { source: "checkout_stock_reservation_paid_missing_order", repair: source },
-            });
+            warnRepair("Paid checkout without a local order at reservation inspection",
+              "checkout_stock_reservation_paid_missing_order", source);
           }
         } else if (observed === "completed_unpaid") {
           summary.completedUnpaid++;
@@ -188,14 +199,19 @@ export async function repairClaimedCheckoutStockReservations(
     } catch {
       summary.failed++;
       summary.repairFailed++;
+      // Subset of repairFailed. Payment was observed, order presence is unknown.
+      if (checkingPaidOrder) {
+        summary.paidCheckFailed++;
+        if (summary.paidCheckFailed === 1) {
+          warnRepair("Could not check the local order for a paid checkout",
+            "checkout_stock_reservation_paid_check_failed", source);
+        }
+      }
     }
   }
   if (summary.failed > 0) {
-    Sentry.captureMessage("Checkout reservation repair needs investigation", {
-      level: "warning",
-      tags: { source: "checkout_stock_reservation_stale_restore", repair: source },
-      extra: { ...summary },
-    });
+    warnRepair("Checkout reservation repair needs investigation",
+      "checkout_stock_reservation_stale_restore", source, { ...summary });
   }
   return summary;
 }

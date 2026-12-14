@@ -109,6 +109,12 @@ function CheckoutChecks({ report }: { report: ScheduledReports["checks"] }) {
               A payment notification may have created the order since then.
             </p>
           )}
+          {report.paidChecks?.latestUnverified != null && (
+            <p className="mt-2 rounded-xl bg-amber-50 p-3 text-amber-950">
+              <strong>Payment observed, order status unknown.</strong> Last affected window began {times.format(report.paidChecks.latestUnverified)} UTC.
+              Compare payments with orders before taking action. The order may already exist.
+            </p>
+          )}
           <p className="mt-2 text-neutral-600">
             {report.completed} of 96 checks reported.
             {report.completed < 96 && (
@@ -128,6 +134,13 @@ function CheckoutChecks({ report }: { report: ScheduledReports["checks"] }) {
               <p className="text-xs text-neutral-600">
                 Counts show 15-minute checks with each outcome. One checkout may appear in several checks.
               </p>
+              {report.errors > 0 && (
+                <p className="mt-1 text-sm">
+                  {report.paidChecks
+                    ? `Payment breakdown available for ${report.paidChecks.covered} of ${report.errors} checks with repair errors. Checks with an unverified order after payment in that group: ${report.paidChecks.unverified}.`
+                    : "The report can’t tell whether repair errors involved a paid checkout."}
+                </p>
+              )}
               {report.limited > 0 && (
                 <p className="mt-1 text-amber-900">
                   The job reached its 50-reservation limit in {report.limited} of these checks. Check for a backlog.

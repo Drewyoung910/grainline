@@ -1171,7 +1171,7 @@ try {
     const flaggedAt = checkout.end - 4 * 900000;
     const jobName = "checkout-stock-reservations";
     for (const [offset, result] of [
-      [0, { scanned: 2, paidWithoutOrder: 2, manualReview: 2, completedUnpaid: 0, failed: 0 }],
+      [0, { scanned: 3, paidWithoutOrder: 2, manualReview: 2, completedUnpaid: 0, failed: 1, repairFailed: 1, paidCheckFailed: 1 }],
       [900000, { scanned: 1, skipped: 1, errors: ["legacy"] }],
     ]) {
       const at = new Date(flaggedAt + offset);
@@ -1209,6 +1209,7 @@ try {
     assert.deepEqual(reports.caseBatches.totals, afterCases.caseBatches.totals);
     assert.equal(reports.batches.missing, 12);
     assert.equal(reports.checks.latestPaid, flaggedAt);
+    assert.deepEqual(reports.checks.paidChecks, { covered: 1, unverified: 1, latestUnverified: flaggedAt });
     assert.equal(reports.checks.paid, 1);
     assert.equal(reports.checks.unusable, 1);
     assert.equal(reports.checks.missing, 94);

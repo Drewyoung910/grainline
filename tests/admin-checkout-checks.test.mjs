@@ -45,12 +45,14 @@ test("actual scheduled job keys and results count each check once across retries
     "@/lib/checkoutStockReservationAuthority": {
       claimStaleCheckoutStockReservations: async take => {
         assert.equal(take, 50);
-        return ["paid", "settled", "unpaid", "error"].map(reservationId => ({
+        return ["paid", "settled", "unpaid", "error", "unverified"].map(reservationId => ({
           reservationId, stripeSessionId: "cs_test_" + reservationId, repairGeneration: 2n,
         }));
       },
-      finalizeCheckoutStockReservationRepair: async ({ reservationId }) =>
-        ({ result: reservationId === "settled" ? "completed" : "deferred" }),
+      finalizeCheckoutStockReservationRepair: async ({ reservationId }) => {
+        if (reservationId === "unverified") throw new Error("private database reply");
+        return { result: reservationId === "settled" ? "completed" : "deferred" };
+      },
     },
     "@/lib/stripe": { stripe: { checkout: { sessions: { retrieve: async id => {
       const reservationId = id.slice("cs_test_".length);
@@ -86,7 +88,8 @@ test("actual scheduled job keys and results count each check once across retries
   const summary = await res.json();
   assert.equal(summary.paidWithoutOrder, 1);
   assert.equal(summary.completedUnpaid, 1);
-  assert.equal(summary.failed, 1);
+  assert.equal(summary.failed, 2);
+  assert.equal(summary.paidCheckFailed, 1);
   await add(0, { ...warning, failed: 0 });
   await add(1, { scanned: 1, skipped: 1, errors: ["private-session"] });
   await add(2, warning, "FAILED");
@@ -98,7 +101,8 @@ test("actual scheduled job keys and results count each check once across retries
   assert.equal((await readCheckoutChecks()).paid, 1);
   t.mock.timers.tick(1);
   assert.deepEqual(await readCheckoutChecks(), { start, end, completed: 3, failed: 1, unfinished: 1, missing: 90,
-    unusable: 1, busy: 2, limited: 1, paid: 2, unpaid: 2, errors: 1, latestPaid: end - slot });
+    unusable: 1, busy: 2, limited: 1, paid: 2, unpaid: 2, errors: 1, latestPaid: end - slot,
+    paidChecks: { covered: 1, unverified: 1, latestUnverified: end - slot } });
   assert.doesNotMatch(JSON.stringify(projected), /private|456789|errors|checkout-stock|terminalPrune/);
   assert.ok(projected.filter(row => row.state !== "COMPLETED").every(row => row.counts === null));
 });
@@ -315,6 +319,30 @@ test("invalid slot positions cannot double count a run", async () => {
     assert.equal(report.retries, null);
     assert.equal(report.checks.missing, 96);
   }
+});
+
+test("unconfirmed checks preserve confirmed alerts and distinguish unmeasured history from zero", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: end + 60000 });
+  await db.exec('TRUNCATE "CronRun"');
+  const warning = { ...quiet, scanned: 3, paidWithoutOrder: 1, manualReview: 1, failed: 2, repairFailed: 2 };
+  for (const [i, value] of [undefined, "1", -1, 0.5, 3].entries()) {
+    await add(i, { ...warning, paidCheckFailed: value });
+  }
+  await add(5, { ...warning, paidCheckFailed: 1, repairFailed: 0 });
+  await add(6, { ...warning, scanned: 2, paidCheckFailed: 1 });
+  await add(7, { ...warning, paidCheckFailed: 1, repairFailed: 3 });
+  const old = await readCheckoutChecks();
+  assert.equal(old.paidChecks, null);
+  assert.equal(old.paid, 8);
+  assert.equal(old.errors, 8);
+  await add(8, { ...warning, paidCheckFailed: 0 });
+  assert.deepEqual((await readCheckoutChecks()).paidChecks, { covered: 1, unverified: 0, latestUnverified: null });
+  await add(9, { ...warning, paidCheckFailed: 2 });
+  await add(11, { ...warning, paidCheckFailed: 1 });
+  const mixed = await readCheckoutChecks();
+  assert.equal(mixed.paid, 11);
+  assert.equal(mixed.errors, 11);
+  assert.deepEqual(mixed.paidChecks, { covered: 3, unverified: 2, latestUnverified: start + 11 * slot });
 });
 
 test("unavailable, malformed, empty and idle windows stay distinct", async t => {
