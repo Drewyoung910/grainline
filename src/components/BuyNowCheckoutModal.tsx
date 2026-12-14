@@ -115,6 +115,8 @@ export default function BuyNowCheckoutModal({
   const [selectedRate, setSelectedRate] = useState<SelectedShippingRate | null>(
     null,
   );
+  const [quoteRevision, setQuoteRevision] = useState(0);
+  const [reviewListing, setReviewListing] = useState(false);
   const [previousChoice, setPreviousChoice] = useState<ShippingChoiceSummary | undefined>(undefined);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -280,6 +282,7 @@ export default function BuyNowCheckoutModal({
       historySessionRef.current = null;
       setWaitingForReturn(false);
       setPreviousChoice(undefined);
+      setReviewListing(false);
       resetCheckoutState({ rollback: true });
       setResumeFailed(false);
       setResumingSession(true);
@@ -484,6 +487,7 @@ export default function BuyNowCheckoutModal({
       accountSignal.aborted ||
       !shippingAddress ||
       !selectedRate ||
+      reviewListing ||
       resumingSession ||
       resumeFailed ||
       resumeOnlyRef.current ||
@@ -514,7 +518,17 @@ export default function BuyNowCheckoutModal({
       const data = await res.json();
       if (accountSignal.aborted) return;
       if (!res.ok) {
-        throw new Error(data.error ?? "Failed to create payment session");
+        if (mountedRef.current && isOpenRef.current && requestId === createSessionRequestRef.current) {
+          if (data?.code === "SHIPPING_CHANGED") {
+            setSelectedRate(null);
+            setQuoteRevision(previous => previous + 1);
+          } else if (data?.code === "PRICE_CHANGED" || data?.code === "LISTING_CHANGED") {
+            // The dialog holds the price and options from the opening click.
+            setSelectedRate(null);
+            setReviewListing(true);
+          }
+        }
+        throw new Error(data?.error ?? "Failed to create payment session");
       }
       const nextClientSecret =
         typeof data.clientSecret === "string" ? data.clientSecret : "";
@@ -559,7 +573,8 @@ export default function BuyNowCheckoutModal({
   const giftWrapAmountCents = giftWrapping ? (giftWrappingPriceCents ?? 0) : 0;
   const displayCurrency = currency ?? DEFAULT_CURRENCY;
   const checking = resumingSession && !rollingBackSession && !rollbackNotice;
-  const showSteps = !checking && !resumeFailed && !rollingBackSession && !rollbackNotice &&
+  const needsReview = reviewListing && step !== "payment" && !rollbackNotice;
+  const showSteps = !needsReview && !checking && !resumeFailed && !rollingBackSession && !rollbackNotice &&
     (!resumeOnly || step === "payment");
 
   return (
@@ -690,6 +705,15 @@ export default function BuyNowCheckoutModal({
             </div>
           )}
 
+          {needsReview && !checking && !resumeFailed && (
+            <button type="button" className="btn btn-primary w-full" onClick={() => {
+              onClose();
+              router.refresh();
+            }}>
+              Review updated listing
+            </button>
+          )}
+
           {/* Step 1: Address */}
           {showSteps && step === "address" && (
             <ShippingAddressForm
@@ -714,6 +738,7 @@ export default function BuyNowCheckoutModal({
               </div>
 
               <ShippingRateSelector
+                key={quoteRevision}
                 sellerId={sellerId}
                 sellerDisplayName={sellerName}
                 address={shippingAddress}

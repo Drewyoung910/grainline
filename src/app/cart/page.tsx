@@ -552,6 +552,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     Record<string, SelectedShippingRate>
   >({});
 
+  const [quoteRevisions, setQuoteRevisions] = React.useState<Record<string, number>>({});
   const [previousChoices, setPreviousChoices] = React.useState<Record<string, ShippingChoiceSummary>>({});
 
   // Embedded checkout state
@@ -1605,6 +1606,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     ).size > 1;
   const cartCurrency = items[0]?.listing.currency || DEFAULT_CURRENCY;
   const hasBlockingCartChange =
+    cartLoadFailed ||
     hasUnavailable ||
     hasPriceChanged ||
     hasVariantUnavailable ||
@@ -1943,7 +1945,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     // Set when the server says these pieces are held by a checkout the cart
     // did not know about (its first lookup missed it).
     let missedHeldCheckout = false;
-    let priceChanged = false;
+    let reviewCart = false;
+    let refreshSeller = "";
     try {
       for (const g of groups) {
         // Left the cart or went back: stop opening sessions; the check below
@@ -1979,7 +1982,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         // overwrite its draft or navigate back from the buyer's next page.
         if (!res.ok && attempt !== checkoutAttemptRef.current) break;
         if (!res.ok) {
-          priceChanged = data?.code === "PRICE_CHANGED";
+          reviewCart = data?.code === "PRICE_CHANGED" || data?.code === "CART_CHANGED";
+          if (data?.code === "SHIPPING_CHANGED") refreshSeller = g.sellerId;
           if (data?.code === "CHECKOUT_HELD") missedHeldCheckout = true;
           throw new Error(data?.error || `Checkout failed for ${g.sellerName}`);
         }
@@ -2047,20 +2051,31 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
       // A previous shop may still be holding the last unit. Release it before
       // reloading stock, and keep recovery in control if release failed.
-      if (priceChanged) {
+      if (reviewCart) {
         await load();
         if (attempt !== checkoutAttemptRef.current) return;
         setSelectedRates({});
         setStep("review");
         router.replace("/cart", { scroll: false });
+      } else if (refreshSeller) {
+        // Remount only the rejected shop. Its previous choice is display-only.
+        setSelectedRates(prev => {
+          const next = { ...prev };
+          delete next[refreshSeller];
+          return next;
+        });
+        setQuoteRevisions(prev => ({ ...prev, [refreshSeller]: (prev[refreshSeller] ?? 0) + 1 }));
       }
-      if (priceChanged || openedSessionIds.length > 0) {
+      if (reviewCart || openedSessionIds.length > 0) {
         clearCartSessionStorage();
         setClientSecrets([]);
         setCurrentPaymentIndex(0);
         clearCompletedCheckoutSessions();
       }
-      setError(message);
+      // An updated picker shows the old price and requests a new choice.
+      // Do not leave an expired-rate alert up after that choice is made.
+      if (reviewCart) setError(current => current || message);
+      else if (!refreshSeller) setError(message);
       // Look the held checkout up again so its Continue and Cancel controls
       // appear; starting a new checkout cannot reach it.
       if (missedHeldCheckout) void findHeldCheckout(routeSignal());
@@ -2281,6 +2296,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
             </div>
           </div>
 
+          {cartLoadFailed && (
+            <button type="button" className="btn btn-secondary" disabled={cartBusy} onClick={() => void load()}>
+              Retry loading cart
+            </button>
+          )}
           {hasUnavailable && (
             <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
               Some items in your cart are no longer available. Please remove
@@ -2342,6 +2362,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
                 // Waits for a running save without dimming, so the button
                 // doesn't blink on every quantity press.
                 if (cartBusy) return;
+                setError(null);
                 setStep("address");
                 router.push("/cart?step=address", { scroll: false });
               }}
@@ -2419,7 +2440,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
               </div>
               {groups.map((g) => (
                 <ShippingRateSelector
-                  key={g.sellerId}
+                  key={`${g.sellerId}:${quoteRevisions[g.sellerId] ?? 0}`}
                   sellerId={g.sellerId}
                   sellerDisplayName={g.sellerName}
                   address={shippingAddress}

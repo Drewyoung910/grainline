@@ -224,13 +224,13 @@ export async function POST(req: Request) {
 
     if (listing.listingType === "MADE_TO_ORDER" && body.quantity > 1) {
       return privateJson(
-        { error: "Made-to-order items can only be ordered one at a time." },
+        { code: "LISTING_CHANGED", error: "Made-to-order items can only be ordered one at a time." },
         { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
     const currency = (listing.currency || DEFAULT_CURRENCY).toLowerCase();
     if (body.selectedRate.currency.toLowerCase() !== currency) {
-      return privateJson({ error: "Invalid shipping rate currency." }, { status: HTTP_STATUS.BAD_REQUEST });
+      return privateJson({ code: "LISTING_CHANGED", error: "The listing currency changed. Review the listing again." }, { status: HTTP_STATUS.BAD_REQUEST });
     }
     const sellerStripeAccountId = checkoutPrivateState.stripeAccountId;
     const sp = listing.seller;
@@ -246,7 +246,7 @@ export async function POST(req: Request) {
     // Gift wrapping: reject if buyer requested it but seller does not offer it.
     if (body.giftWrapping && !listing.seller.offersGiftWrapping) {
       return privateJson(
-        { error: "This seller does not offer gift wrapping." },
+        { code: "LISTING_CHANGED", error: "This seller does not offer gift wrapping." },
         { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
@@ -259,7 +259,7 @@ export async function POST(req: Request) {
       body.selectedVariantOptionIds,
     );
     if (!variantResolution.ok) {
-      return privateJson({ error: variantResolution.error }, { status: HTTP_STATUS.BAD_REQUEST });
+      return privateJson({ code: "LISTING_CHANGED", error: variantResolution.error }, { status: HTTP_STATUS.BAD_REQUEST });
     }
 
     const selectedVariantLabels = variantResolution.selectedVariantLabels;
@@ -305,35 +305,19 @@ export async function POST(req: Request) {
       body.selectedRate.expiresAt,
     );
 
-    if (!rateVerification.ok) {
-      if (rateVerification.status === HTTP_STATUS.BAD_REQUEST) {
-        logSecurityEvent("token_rejected", {
-          userId: me.id,
-          route: "/api/cart/checkout/single",
-          reason: "invalid shipping rate token",
-          listingId: body.listingId,
-          objectIdPresent: !!body.selectedRate.objectId,
-          tokenLength: body.selectedRate.token.length,
-        });
-      }
-      return privateJson(
-        { error: rateVerification.error },
-        { status: rateVerification.status },
-      );
+    if (!rateVerification.ok && rateVerification.status === HTTP_STATUS.BAD_REQUEST) {
+      logSecurityEvent("token_rejected", {
+        userId: me.id,
+        route: "/api/cart/checkout/single",
+        reason: "invalid shipping rate token",
+        listingId: body.listingId,
+        objectIdPresent: !!body.selectedRate.objectId,
+        tokenLength: body.selectedRate.token.length,
+      });
     }
 
-    if (isPickupRateObjectId(body.selectedRate.objectId) && !listing.seller.allowLocalPickup) {
-      return privateJson(
-        { error: "Local pickup is no longer available for this seller. Please re-select a shipping option." },
-        { status: HTTP_STATUS.BAD_REQUEST },
-      );
-    }
-
-    // Resolve shipping amount from the signed selected rate.
-    const isFallback = isFallbackRate(body.selectedRate);
-    const shippingAmountCents = body.selectedRate.amountCents;
-
-    // Gift wrap price is sourced server-side from the seller's profile
+    // A changed item price can also invalidate the signed quote. A re-quote
+    // alone cannot fix the frozen price shown in the open listing dialog.
     const giftWrapCents = body.giftWrapping
       ? (listing.seller.giftWrappingPriceCents ?? 0)
       : 0;
@@ -345,6 +329,24 @@ export async function POST(req: Request) {
         { status: HTTP_STATUS.CONFLICT },
       );
     }
+    if (!rateVerification.ok) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: rateVerification.error },
+        { status: rateVerification.status },
+      );
+    }
+
+    if (isPickupRateObjectId(body.selectedRate.objectId) && !listing.seller.allowLocalPickup) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "Local pickup is no longer available for this seller. Please re-select a shipping option." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
+
+    // Resolve shipping amount from the signed selected rate.
+    const isFallback = isFallbackRate(body.selectedRate);
+    const shippingAmountCents = body.selectedRate.amountCents;
+
     const checkoutAmounts = calculateCheckoutAmounts({
       itemsSubtotalCents,
       shippingAmountCents,
@@ -415,10 +417,10 @@ export async function POST(req: Request) {
     if (listing.listingType === "IN_STOCK") {
       const available = listing.stockQuantity ?? 0;
       if (available <= 0) {
-        return privateJson({ error: "This item is currently out of stock." }, { status: HTTP_STATUS.BAD_REQUEST });
+        return privateJson({ code: "LISTING_CHANGED", error: "This item is currently out of stock." }, { status: HTTP_STATUS.BAD_REQUEST });
       }
       if (body.quantity > available) {
-        return privateJson({ error: `Only ${available} available.` }, { status: HTTP_STATUS.BAD_REQUEST });
+        return privateJson({ code: "LISTING_CHANGED", error: `Only ${available} available.` }, { status: HTTP_STATUS.BAD_REQUEST });
       }
     }
 
@@ -472,7 +474,7 @@ export async function POST(req: Request) {
     if (!pricedSourceWitness) {
       await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerTokenValue);
       return privateJson(
-        { error: "This listing changed while checkout was starting. Review it and try again." },
+        { code: "LISTING_CHANGED", error: "This listing changed while checkout was starting. Review it and try again." },
         { status: HTTP_STATUS.CONFLICT },
       );
     }
@@ -499,7 +501,7 @@ export async function POST(req: Request) {
           extra: { pricedItemCount: 1 },
         });
         return privateJson(
-          { error: "This listing changed while checkout was starting. Review it and try again." },
+          { code: "LISTING_CHANGED", error: "This listing changed while checkout was starting. Review it and try again." },
           { status: HTTP_STATUS.CONFLICT },
         );
       }
@@ -512,7 +514,7 @@ export async function POST(req: Request) {
       }
       if (isCheckoutStockUnavailableDatabaseError(reservationError)) {
         return privateJson(
-          { error: "Not enough stock available for this item." },
+          { code: "LISTING_CHANGED", error: "Not enough stock available for this item." },
           { status: HTTP_STATUS.BAD_REQUEST },
         );
       }

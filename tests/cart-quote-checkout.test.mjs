@@ -134,16 +134,62 @@ test("Buy Now and cart retain identical unit measurements and shipping cost for 
   }
 });
 
+test("Buy Now distinguishes a changed item price from a shipping-only retry", async () => {
+  const item = line("oak", 1);
+  const fields = { listingId: item.listingId, quantity: 1, selectedVariantOptionIds: ["oak"] };
+  const { rates: [rate] } = await quote([item], { mode: "single", ...fields });
+  const f = checkoutRouteFixture("src/app/api/cart/checkout/single/route.ts", {
+    listingOverrides: { ...item.listing, priceCents: 6000, priceVersion: 2 }, shippingToken,
+  });
+  const res = await f.post({ ...fields, selectedRate: { ...rate, displayName: rate.label },
+    reviewedAmounts: { itemsCents: 5000, wrapCents: 0 } });
+  assert.equal((await res.json()).code, "PRICE_CHANGED");
+  assert.deepEqual([f.state.lockReads, f.state.reservations, f.state.createCalls], [0, 0, 0]);
+});
+
+test("an echoed replacement hash never authorizes an earlier cart's shipping amount", async () => {
+  const [old] = (await quote([line("oak", 1)])).rates;
+  const items = [line("oak", 2)];
+  const [current] = (await quote(items)).rates;
+  const f = checkout(items);
+  const response = await f.post({ selectedRate: {
+    ...old, displayName: old.label, subjectHash: current.subjectHash,
+  } });
+  assert.equal(response.status, 400);
+  assert.deepEqual([f.state.lockReads, f.state.reservations, f.state.createCalls], [0, 0, 0]);
+});
+
 test("a quote for one unit cannot start checkout after changing quantities or options", async () => {
   const [rate] = (await quote([line("oak", 1)])).rates;
   for (const items of [[line("oak", 2)], [line("maple", 1)], [line("oak", 1), line("maple", 1)]]) {
     const f = checkout(items);
     const response = await f.post({ selectedRate: { ...rate, displayName: rate.label } });
     assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, "CART_CHANGED");
     assert.equal(f.state.createCalls, 0);
     assert.equal(f.state.reservations, 0);
   }
 });
+
+for (const mode of ["cart", "single"]) {
+  test(`${mode} invalidates expired shipping before reserving and accepts a freshly reviewed replacement`, async () => {
+    const item = line("oak", 1);
+    const fields = mode === "single"
+      ? { listingId: item.listingId, quantity: 1, selectedVariantOptionIds: ["oak"] } : {};
+    const { rates: [ground, air] } = await quote([item], { mode, ...fields });
+    const f = mode === "single"
+      ? checkoutRouteFixture("src/app/api/cart/checkout/single/route.ts", { listingOverrides: item.listing, shippingToken })
+      : checkout([item]);
+    const pay = rate => f.post({ ...fields, selectedRate: { ...rate, displayName: rate.label } });
+    const stale = await pay({ ...ground, expiresAt: 1 });
+    assert.equal(stale.status, 422);
+    assert.equal((await stale.json()).code, "SHIPPING_CHANGED");
+    assert.deepEqual([f.state.lockReads, f.state.reservations, f.state.createCalls], [0, 0, 0]);
+    assert.equal((await pay(air)).status, 200);
+    assert.equal(f.state.shippingOptions[0].shipping_rate_data.fixed_amount.amount, 27000);
+    assert.equal(f.state.createCalls, 1);
+  });
+}
 
 test("shipping checks all options against the same stock before the private read or any quote", async () => {
   for (const request of [{}, { cartId: "cart" }]) {

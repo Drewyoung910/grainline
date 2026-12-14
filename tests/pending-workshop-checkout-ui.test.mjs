@@ -278,7 +278,7 @@ test("invalid address input still refuses the save before any request", async (t
 // Exercise the actual Buy Now Back button, cleanup promise and subsequent
 // effects together. An order webhook can clear the ready lock before resume.
 const emptyLookup = { sessionId: null, clientSecret: null, completedSessionId: null, processingSessionId: null };
-function buyNowDialog(t, lookup = () => response(emptyLookup), { closeDuringCreation = false, resumeOnly = false } = {}) {
+function buyNowDialog(t, lookup = () => response(emptyLookup), { closeDuringCreation = false, resumeOnly = false, createReply } = {}) {
   const previous = globalThis.window;
   globalThis.window = new EventTarget();
   const pending = deferred(), retry = deferred(), navigations = [], notices = [];
@@ -296,6 +296,7 @@ function buyNowDialog(t, lookup = () => response(emptyLookup), { closeDuringCrea
     if (url.startsWith("/api/cart/checkout/single/resume?")) return lookup();
     if (url === "/api/cart/checkout/single") {
       if (closeDuringCreation) await creation.promise;
+      if (createReply) return createReply();
       return response({ sessionId: id, clientSecret: id + "_secret_abc", reused: closeDuringCreation });
     }
     assert.equal(url, "/api/cart/checkout/rollback");
@@ -478,6 +479,48 @@ test("Buy Now retains only the previous shipping description and cost across an 
   f.get("address-form").onConfirm({ name: "Test again" });
   assert.equal(f.get("rates").selectedRate, null);
   assert.deepEqual(f.get("rates").previousChoice, choice);
+});
+
+for (const code of ["LISTING_CHANGED", "PRICE_CHANGED"]) {
+  test(`Buy Now returns to the listing for review on ${code}`, async t => {
+    const f = buyNowDialog(t, undefined, {
+      createReply: () => response({ code, error: "Review this listing." }, 409),
+    });
+    f.view();
+    await flush();
+    f.get("address-form").onConfirm({ name: "Test" });
+    f.get("rates").onSelect({ displayName: "Ground", amountCents: 6100, currency: "usd" });
+    await f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props.onClick();
+    f.view();
+    await flush();
+    assert.equal(f.get("rates"), undefined);
+    assert.equal(f.get("payment-panel"), undefined);
+    f.view().find(n => n.props.children === "Review updated listing").props.onClick();
+    assert.equal(f.props.isOpen, false);
+    assert.equal(f.refreshes.length, 1);
+  });
+}
+
+test("Buy Now clears a server-rejected choice and keeps only the old price for comparison", async t => {
+  const f = buyNowDialog(t, undefined, {
+    createReply: () => response({ code: "SHIPPING_CHANGED", error: "Please choose again." }, 422),
+  });
+  f.view();
+  await flush();
+  f.get("address-form").onConfirm({ name: "Test" });
+  const button = () => f.view().find(n => n.props.onClick?.name === "handleProceedToPayment").props;
+  const choice = { displayName: "Ground", amountCents: 6100, currency: "usd" };
+  f.get("rates").onSelect({ ...choice, objectId: "first", token: "old" });
+  await button().onClick();
+  f.view();
+  await flush();
+  assert.equal(f.get("rates").selectedRate, null);
+  assert.deepEqual(f.get("rates").previousChoice, choice);
+  assert.equal(button().disabled, true);
+  await button().onClick();
+  assert.equal(f.requests.filter(r => r.url === "/api/cart/checkout/single").length, 1);
+  f.get("rates").onSelect({ ...choice, amountCents: 27000, displayName: "Air", token: "fresh" });
+  assert.equal(button().disabled, false);
 });
 
 test("Buy Now stops payment until a replacement shipping rate is chosen", async t => {

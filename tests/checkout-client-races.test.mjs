@@ -5,6 +5,7 @@ import test from "node:test";
 import ts from "typescript";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import { readApiErrorMessage } from "../src/lib/apiError.ts";
+import { SHIPPING_RATE_TOKEN_TTL_SECONDS } from "../src/lib/shippingRateBounds.ts";
 import { preferredAutomaticShippingRate } from "../src/lib/shippingQuoteState.ts";
 import { addAnonymousCartItemWithStockFallback, mergeAnonymousCartItemsToAccount } from "../src/lib/anonymousCartMerge.ts";
 import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
@@ -72,10 +73,13 @@ function creationFixture(kind, response, ports = {}) {
     listingId: "fixture-piece", quantity: 1, giftNote: "", giftWrapping: false, selectedVariantOptionIds: [],
     creatingSessionRef: { current: false }, createSessionRequestRef: { current: 0 },
     rollbackSessionPromiseRef: { current: null }, rollbackNotice: null,
-    resumingSession: false, resumeFailed: false, resumeOnlyRef: { current: false },
+    reviewListing: false, resumingSession: false, resumeFailed: false, resumeOnlyRef: { current: false },
     mountedRef: { current: true }, isOpenRef: { current: true }, sessionIdRef: { current: null },
     sharedSessionRef: { current: null }, historySessionRef: { current: null },
-    setCreatingSession: record("creating"), setError: record("error"), setClientSecret: record("secret"),
+    setCreatingSession: record("creating"), setError: next => {
+      const previous = calls.findLast(([name]) => name === "error")?.[1];
+      calls.push(["error", typeof next === "function" ? next(previous) : next]);
+    }, setClientSecret: record("secret"),
     setSessionId: record("session"), setStep: record("step"),
     fetch: async (...args) => { calls.push(["fetch", ...args]); return response(); },
     rollbackCheckoutSessions: async (ids) => { calls.push(["rollback", ids]); return { ok: true }; },
@@ -412,31 +416,44 @@ for (const failure of ["price-change", "broken-response"]) {
   });
 }
 
-for (const released of [true, false]) {
-  test(`cart waits for the first shop's hold before reloading a changed second shop (released ${released})`, async () => {
-    let attempt = 0;
-    const rollback = deferred();
-    const f = creationFixture("cart", () => ++attempt === 1 ? readySession() : {
-      ok: false, json: async () => ({ code: "PRICE_CHANGED", error: "Review prices." }),
-    }, {
-      groups: ["one", "two"].map(sellerId => ({ sellerId, subtotalCents: 2000, items: [{ listing: {} }] })),
-      selectedRates: { one: { objectId: "a" }, two: { objectId: "b" } },
-      rollbackCheckoutSessions: async ids => { f.calls.push(["rollback", ids]); return rollback.promise; },
-      applyFailedRollbackRecovery: (_, secrets) => { f.calls.push(["recover", secrets[0].sessionId]); return "payment"; },
+for (const code of ["PRICE_CHANGED", "CART_CHANGED", "SHIPPING_CHANGED"]) {
+  for (const released of [true, false]) {
+    test(`cart waits for the first shop's hold on ${code} at the second shop (released ${released})`, async () => {
+      let attempt = 0;
+      const rollback = deferred();
+      const f = creationFixture("cart", () => ++attempt === 1 ? readySession() : {
+        ok: false, json: async () => ({ code, error: "Please review." }),
+      }, {
+        groups: ["one", "two"].map(sellerId => ({ sellerId, subtotalCents: 2000, items: [{ listing: {} }] })),
+        selectedRates: { one: { objectId: "a" }, two: { objectId: "b" } },
+        setQuoteRevisions: update => f.calls.push(["refresh", update({ one: 2 })]),
+        rollbackCheckoutSessions: async ids => { f.calls.push(["rollback", ids]); return rollback.promise; },
+        applyFailedRollbackRecovery: (_, secrets) => { f.calls.push(["recover", secrets[0].sessionId]); return "payment"; },
+      });
+      const pending = f.proceed();
+      await flush();
+      const premature = f.calls.filter(([name]) => ["load", "step", "navigate", "rates", "refresh"].includes(name));
+      rollback.resolve({ ok: released });
+      await pending;
+      assert.deepEqual(premature, [], "stock must return before refreshing availability");
+      assert.deepEqual(f.calls.filter(([name]) => name === "rollback"), [["rollback", ["cs_fixture"]]]);
+      const review = released && code !== "SHIPPING_CHANGED";
+      assert.equal(f.calls.some(([name]) => name === "load"), review);
+      assert.equal(f.calls.some(([name, value]) => name === "step" && value === "review"), review);
+      const refresh = f.calls.find(([name]) => name === "refresh");
+      if (released && !review) {
+        assert.ok(refresh, "the second shop must request fresh shipping after rejection");
+        assert.deepEqual(refresh[1], { one: 2, two: 1 });
+        const clearRate = f.calls.find(([name]) => name === "rates")[1];
+        assert.deepEqual(clearRate(f.scope.selectedRates), { one: { objectId: "a" } });
+      } else assert.equal(refresh, undefined);
+      assert.equal(f.calls.some(([name, id]) => name === "recover" && id === "cs_fixture"), !released);
+      assert.equal(f.calls.some(([name]) => name === "clearStorage"), released);
+      const lastError = f.calls.filter(([name]) => name === "error").at(-1)[1];
+      if (refresh) assert.equal(lastError, null);
+      else assert.match(lastError, /Please review/);
     });
-    const pending = f.proceed();
-    await flush();
-    const premature = f.calls.filter(([name]) => ["load", "step", "navigate", "rates"].includes(name));
-    rollback.resolve({ ok: released });
-    await pending;
-    assert.deepEqual(premature, [], "stock must return before refreshing availability");
-    assert.deepEqual(f.calls.filter(([name]) => name === "rollback"), [["rollback", ["cs_fixture"]]]);
-    assert.equal(f.calls.some(([name]) => name === "load"), released);
-    assert.equal(f.calls.some(([name, value]) => name === "step" && value === "review"), released);
-    assert.equal(f.calls.some(([name, id]) => name === "recover" && id === "cs_fixture"), !released);
-    assert.equal(f.calls.some(([name]) => name === "clearStorage"), released);
-    assert.match(f.calls.filter(([name]) => name === "error").at(-1)[1], /Review prices/);
-  });
+  }
 }
 
 test("leaving during the price-refresh await does not clear drafts or navigate back to the cart", async () => {
@@ -611,7 +628,8 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
   t.after(() => Object.assign(globalThis, original));
   let timerId = 0;
   const timers = new Map();
-  globalThis.setTimeout = (callback) => { const id = ++timerId; timers.set(id, callback); return id; };
+  const delays = [];
+  globalThis.setTimeout = (callback, delay) => { const id = ++timerId; timers.set(id, callback); delays.push(delay); return id; };
   globalThis.clearTimeout = (id) => timers.delete(id);
   const requests = [];
   const selections = [];
@@ -647,6 +665,7 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: cents => "$" + (cents / 100).toFixed(2) },
     "@/lib/apiError": { readApiErrorMessage },
     "@/lib/shippingQuoteState": { preferredAutomaticShippingRate },
+    "@/lib/shippingRateBounds": { SHIPPING_RATE_TOKEN_TTL_SECONDS },
   }).default;
   const render = (postalCode, selectedRate = null, disabled = false) => {
     cursor = 0;
@@ -658,7 +677,7 @@ function shippingFixture(t, oldResponse, { mode = "cart", refresh, previousChoic
     for (const effect of effects) effect();
     return tree;
   };
-  return { render, requests, selections, timers };
+  return { render, requests, selections, timers, delays };
 }
 
 function pickupQuote(token) {
@@ -679,6 +698,20 @@ for (const mode of ["cart", "single"]) {
   const original = { label: "Ground", objectId: "rate", carrier: "UPS", currency: "usd",
     estDays: 4, amountCents: 750, subjectHash: "basket", token: "first", expiresAt: 2_000_000_000 };
   const offer = rate => ({ ok: true, json: async () => ({ rates: [rate] }) });
+
+  for (const offset of [-7200, 0, 7200]) {
+    test(`${mode} schedules a single renewal despite ${offset}s of device clock skew`, async t => {
+      const expiresAt = Math.floor(Date.now() / 1000) + 1800;
+      const f = shippingFixture(t, offer({ ...original, expiresAt }), { mode });
+      const now = Date.now;
+      t.after(() => { Date.now = now; });
+      Date.now = () => now() + offset * 1000;
+      f.render("78701");
+      await flush();
+      assert.equal(f.timers.size, 1);
+      assert.ok(f.delays[0] > 28 * 60_000 && f.delays[0] <= 29 * 60_000, String(f.delays[0]));
+    });
+  }
 
   test(`${mode} returning to shipping after an edit shows the prior price and requires a fresh selection`, async t => {
     const previousChoice = { displayName: "UPS Ground (4d)", currency: "usd", amountCents: 6100 };

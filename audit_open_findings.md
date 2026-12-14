@@ -2,6 +2,9 @@
 
 ## 2026-12-13 — Shipping and fulfillment
 
+- **Open.** Quantity two at 100 lb each produced one 90,720 g parcel with the original dimensions. An empty carrier result without seller options produced a $15 platform fallback in the fixture. Implement one package per physical unit and reconcile every label, tracking event and cost independently.
+- **Local fix pending release.** [Quote recovery](docs/analytics-review-20261212.md#december-13-buyer-quote-recovery) handles stale shipping, cart drift, price changes and device clock skew.
+
 - **Local fix pending release.** [Seller label purchase](docs/analytics-review-20261212.md#december-13-label-price-and-package-review) could accept a replacement price under the same rate ID. The claim now checks the displayed amount before committing. Carrier reuse of an ID at a different price was simulated. The buyer's historical quote change remains unexplained.
 
 - **Local fix pending release.** [Cart shipping and checkout](docs/analytics-review-20261212.md#december-13-cart-shipping-and-checkout) could quote different options than the buyer reviewed or more units than the shop had. A signed-in buyer could also be unable to reduce an overstock line. Confirm two-tab behavior after rollout. The historical $61 and $270 rates remain unexplained without the original service and package evidence.

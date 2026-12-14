@@ -328,8 +328,7 @@ describe("shipping rate tokens", () => {
   it("refreshes visible shipping rates before their signed tokens expire", () => {
     const selector = readFileSync("src/components/ShippingRateSelector.tsx", "utf8");
 
-    assert.match(selector, /const earliestExpiry = Math\.min/);
-    assert.match(selector, /earliestExpiry - Math\.floor\(Date\.now\(\) \/ 1000\) - 60/);
+    assert.match(selector, /SHIPPING_RATE_TOKEN_TTL_SECONDS - 60/);
     assert.match(selector, /setRequestRevision\(\(revision\) => revision \+ 1\)/);
     assert.match(selector, /if \(refreshTimer\) clearTimeout\(refreshTimer\)/);
   });

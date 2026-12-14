@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { readApiErrorMessage } from "@/lib/apiError";
 import { DEFAULT_CURRENCY, formatCurrencyCents } from "@/lib/money";
+import { SHIPPING_RATE_TOKEN_TTL_SECONDS } from "@/lib/shippingRateBounds";
 import { preferredAutomaticShippingRate } from "@/lib/shippingQuoteState";
 import type { ShippingAddress, SelectedShippingRate, ShippingChoiceSummary } from "@/types/checkout";
 
@@ -116,6 +117,7 @@ export default function ShippingRateSelector({
       setWarningMessage("");
       setRates([]);
       try {
+        const startedAt = performance.now();
         const res = await fetch("/api/shipping/quote", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -171,14 +173,12 @@ export default function ShippingRateSelector({
           onSelect(hadSelection ? null : preferredAutomaticShippingRate(mapped));
         }
 
-        // Refresh one minute before the first signed rate expires. A buyer can
-        // legitimately spend longer than 30 minutes reviewing a cart; do not
-        // leave a visibly selected but already-expired token waiting for the
-        // checkout route to reject it.
-        const earliestExpiry = Math.min(...mapped.map((rate) => rate.expiresAt));
+        // The server signs fresh rates during this request. Measure from its
+        // start, so a fast device clock cannot trigger paid quotes every second.
+        // After sleep the server still checks the absolute signed expiry.
         const refreshDelayMs = Math.max(
-          1_000,
-          (earliestExpiry - Math.floor(Date.now() / 1000) - 60) * 1_000,
+          60_000,
+          (SHIPPING_RATE_TOKEN_TTL_SECONDS - 60) * 1_000 - (performance.now() - startedAt),
         );
         refreshTimer = setTimeout(() => {
           if (disabledRef.current) refreshDueRef.current = true;

@@ -1,8 +1,8 @@
 import { createHash, createHmac, timingSafeEqual } from "crypto";
-import { MAX_ORDER_RATE_ID_LENGTH, titleImpliesLocalPickup } from "./shippingRateBounds.ts";
+import { MAX_ORDER_RATE_ID_LENGTH, SHIPPING_RATE_TOKEN_TTL_SECONDS, titleImpliesLocalPickup } from "./shippingRateBounds.ts";
 import { isPickupRateObjectId } from "./shippingQuoteState.ts";
 
-export const SHIPPING_RATE_TOKEN_TTL_SECONDS = 30 * 60;
+export { SHIPPING_RATE_TOKEN_TTL_SECONDS };
 export const SHIPPING_RATE_FUTURE_SKEW_SECONDS = 5 * 60;
 
 // Fail loudly if secret is missing.

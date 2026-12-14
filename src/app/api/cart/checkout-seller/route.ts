@@ -186,12 +186,12 @@ export async function POST(req: Request) {
 
     // Load cart (filter items to this seller)
     const cart = await ownerCartForCheckoutSeller(me.id);
-    if (!cart) return privateJson({ error: "Cart is empty" }, { status: HTTP_STATUS.BAD_REQUEST });
+    if (!cart) return privateJson({ code: "CART_CHANGED", error: "Cart is empty" }, { status: HTTP_STATUS.BAD_REQUEST });
 
     const cartSellerCount = new Set(cart.items.map((it) => it.listing.sellerId)).size;
     const sellerItems = cart.items.filter((it) => it.listing.sellerId === sellerId);
     if (sellerItems.length === 0) {
-      return privateJson({ error: "No items for this seller" }, { status: HTTP_STATUS.BAD_REQUEST });
+      return privateJson({ code: "CART_CHANGED", error: "No items for this seller" }, { status: HTTP_STATUS.BAD_REQUEST });
     }
 
     const currency = (sellerItems[0].listing.currency || DEFAULT_CURRENCY).toLowerCase();
@@ -205,7 +205,7 @@ export async function POST(req: Request) {
       );
     }
     if (body.selectedRate.currency.toLowerCase() !== currency) {
-      return privateJson({ error: "Invalid shipping rate currency." }, { status: HTTP_STATUS.BAD_REQUEST });
+      return privateJson({ code: "CART_CHANGED", error: "Invalid shipping rate currency." }, { status: HTTP_STATUS.BAD_REQUEST });
     }
     const sellerChargesEnabled = sellerItems[0].listing.seller.chargesEnabled ?? false;
 
@@ -246,7 +246,7 @@ export async function POST(req: Request) {
     );
     if (inactiveItem) {
       return privateJson(
-        { error: `"${inactiveItem.listing.title}" is no longer available.` },
+        { code: "CART_CHANGED", error: `"${inactiveItem.listing.title}" is no longer available.` },
         { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
@@ -276,14 +276,14 @@ export async function POST(req: Request) {
         const available = item.listing.stockQuantity ?? 0;
         if (available <= 0) {
           return privateJson(
-            { error: `"${item.listing.title}" is currently out of stock.` },
+            { code: "CART_CHANGED", error: `"${item.listing.title}" is currently out of stock.` },
             { status: HTTP_STATUS.BAD_REQUEST },
           );
         }
         const total = quantities.get(item.listing.id) ?? item.quantity;
         if (total > available) {
           return privateJson(
-            { error: total > item.quantity
+            { code: "CART_CHANGED", error: total > item.quantity
               ? `Only ${available} available across all options of "${item.listing.title}".`
               : `Only ${available} available for "${item.listing.title}".` },
             { status: HTTP_STATUS.BAD_REQUEST },
@@ -309,7 +309,7 @@ export async function POST(req: Request) {
     // Gift wrapping: reject if buyer requested it but seller does not offer it.
     if (giftWrapping && !sellerItems[0].listing.seller.offersGiftWrapping) {
       return privateJson(
-        { error: "This seller does not offer gift wrapping." },
+        { code: "CART_CHANGED", error: "This seller does not offer gift wrapping." },
         { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
@@ -334,7 +334,7 @@ export async function POST(req: Request) {
       );
       if (!variantResolution.ok) {
         return privateJson(
-          { error: `"${item.listing.title}": ${variantResolution.error}` },
+          { code: "CART_CHANGED", error: `"${item.listing.title}": ${variantResolution.error}` },
           { status: HTTP_STATUS.BAD_REQUEST },
         );
       }
@@ -428,14 +428,18 @@ export async function POST(req: Request) {
         });
       }
       return privateJson(
-        { error: rateVerification.error },
+        // Verification used the server's hash. The echoed hash only helps
+        // the client recover after refusal, never authorize a payment.
+        body.selectedRate.subjectHash !== subjectHash
+          ? { code: "CART_CHANGED", error: "Your cart or package changed. Review your items and choose shipping again." }
+          : { code: "SHIPPING_CHANGED", error: rateVerification.error },
         { status: rateVerification.status },
       );
     }
 
     if (isPickupRateObjectId(body.selectedRate.objectId) && !sellerItems[0].listing.seller.allowLocalPickup) {
       return privateJson(
-        { error: "Local pickup is no longer available for this seller. Please re-select a shipping option." },
+        { code: "SHIPPING_CHANGED", error: "Local pickup is no longer available for this seller. Please re-select a shipping option." },
         { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
@@ -619,7 +623,7 @@ export async function POST(req: Request) {
     if (!pricedSourceWitness) {
       await releasePreparingCheckoutLock(checkoutLockKeyValue, checkoutLockOwnerTokenValue);
       return privateJson(
-        { error: "Your cart changed while checkout was starting. Review it and try again." },
+        { code: "CART_CHANGED", error: "Your cart changed while checkout was starting. Review it and try again." },
         { status: HTTP_STATUS.CONFLICT },
       );
     }
@@ -644,7 +648,7 @@ export async function POST(req: Request) {
           extra: { pricedItemCount: resolvedSellerItems.length },
         });
         return privateJson(
-          { error: "Your cart changed while checkout was starting. Review it and try again." },
+          { code: "CART_CHANGED", error: "Your cart changed while checkout was starting. Review it and try again." },
           { status: HTTP_STATUS.CONFLICT },
         );
       }
@@ -657,7 +661,7 @@ export async function POST(req: Request) {
       }
       if (isCheckoutStockUnavailableDatabaseError(reservationError)) {
         return privateJson(
-          { error: "One or more items do not have enough stock." },
+          { code: "CART_CHANGED", error: "One or more items do not have enough stock." },
           { status: HTTP_STATUS.BAD_REQUEST },
         );
       }
