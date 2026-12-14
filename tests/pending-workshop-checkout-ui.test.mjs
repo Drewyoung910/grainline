@@ -4,6 +4,7 @@ import test from "node:test";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 import * as repairPolicy from "../src/lib/checkoutStockReservationRepairState.ts";
 import * as checkoutSuccess from "../src/lib/checkoutSuccessState.ts";
+import { anonymousCartLineKey } from "../src/lib/anonymousCart.ts";
 import * as cartHold from "../src/lib/cartCheckoutHold.ts";
 import * as cartGiftSelection from "../src/lib/cartGiftSelection.ts";
 import * as accountState from "../src/lib/localAccountState.ts";
@@ -965,6 +966,7 @@ function cartScreen(t, items, lookup, edits) {
   const requests = [], navigation = [];
   const router = { replace: url => navigation.push(url), push: url => navigation.push(url) };
   globalThis.fetch = async (url, init) => {
+    if (edits?.add && url === "/api/cart/add") return edits.add(JSON.parse(init.body));
     if (edits?.create && url.endsWith("/checkout-seller")) return edits.create(JSON.parse(init.body));
     if (edits?.rollback && url.endsWith("/rollback")) return edits.rollback(JSON.parse(init.body));
     if (edits && url === "/api/cart/update") return edits.update(JSON.parse(init.body));
@@ -980,6 +982,7 @@ function cartScreen(t, items, lookup, edits) {
   // The wrapper owns the remount key, while each page has its own hooks.
   page.react.useLayoutEffect = page.react.useEffect;
   page.react.useReducer = wrapper.react.useReducer.bind(wrapper.react);
+  const dismiss = () => {};
   const Wrapper = loadWithStubs(source("src/app/cart/page.tsx"), {
     "@/lib/cartEvents": loadWithStubs(source("src/lib/cartEvents.ts")),
     react: page.react,
@@ -996,9 +999,9 @@ function cartScreen(t, items, lookup, edits) {
     "@/components/ShippingRateSelector": { default: "cart-rates" },
     "@/components/GiftNoteSection": { default: "cart-gift" },
     "@/lib/checkoutSuccessState": checkoutSuccess,
-    "@/components/Toast": { useToast: () => ({ dismiss() {}, toast() {} }) },
+    "@/components/Toast": { useToast: () => ({ dismiss, toast: edits?.toast ?? (() => {}) }) },
     "@/components/RollingAmount": { default: "rolling-amount" },
-    "@/lib/anonymousCart": { readAnonymousCartItems: () => [] },
+    "@/lib/anonymousCart": { anonymousCartLineKey, readAnonymousCartItems: () => [] },
     "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String },
     "@/lib/cartSessionStorage": { clearCartSessionStorage() {}, CART_GIFTS_KEY: "gifts", clearCartGiftNotes() { if (edits) edits.gifts = {}; }, readCartSessionJson: () => edits?.gifts ?? {}, writeCartSessionJson(key, value) { if (edits && key === "gifts") edits.gifts = value; return true; } },
   }).default;
@@ -2556,3 +2559,158 @@ test("quantity, cancel and price acceptance cannot release the same hold concurr
   assert.deepEqual(writes, []);
   assert.ok(f.view().some(n => n.props.children === "Check payment status"));
 });
+
+for (const failure of ["lost", "malformed", "empty", "refused", "second lost", "read failed", "signed out"]) {
+  test("price acceptance reconciles each submitted batch once — " + failure, async t => {
+    const items = ["a", "b", "c"].map(id => ({
+      ...line, id, priceChanged: true, livePriceCents: 1899, livePriceVersion: 3,
+    }));
+    const writes = [], notices = [];
+    let reads = 0;
+    const edits = {
+      query: "",
+      read: () => {
+        reads++;
+        if (reads === 2 && failure === "read failed") return response({ error: "Cart temporarily unavailable" }, 503);
+        return response({ items: items.map(item => ({ ...item })), checkoutAvailability: { newCheckoutEnabled: true } });
+      },
+      update: async body => {
+        writes.push(body.cartItemId);
+        const item = items.find(entry => entry.id === body.cartItemId);
+        if (failure === "refused") return response({ error: "Review the new price." }, 409);
+        item.priceChanged = false;
+        item.priceCents = item.livePriceCents;
+        if (failure === "second lost" && writes.length === 1) return response({ ok: true });
+        if (failure === "malformed") return response({ ok: "true" });
+        if (failure === "empty") return { ok: true, json: async () => { throw new Error("No JSON"); } };
+        if (failure === "signed out") {
+          accountState.clearSignedOutLocalAccountState();
+          return response({ ok: true });
+        }
+        throw new Error("private transport detail");
+      },
+    };
+    const f = cartScreen(t, items, null, edits);
+    window.addEventListener("cart:updated", () => notices.push(true));
+    const accept = () => f.view().find(n => n.props.children === "Accept updated prices").props;
+    f.view();
+    await flush();
+    accept().onClick();
+    await flush();
+    assert.deepEqual(writes, failure === "second lost" ? ["a", "b"] : ["a"]);
+    if (failure === "signed out") {
+      assert.equal(reads, 1);
+      assert.deepEqual(notices, []);
+      return;
+    }
+    assert.equal(reads, 2);
+    const view = f.view();
+    assert.equal(view.find(continueButton).props.disabled, true);
+    assert.ok(!view.some(n => n.props.children === "private transport detail"));
+    if (failure === "read failed") {
+      assert.ok(accept().disabled);
+      assert.ok(view.some(n => n.props.children === "Cart temporarily unavailable"));
+      view.find(n => n.props.children === "Retry loading cart").props.onClick();
+      await flush();
+      assert.equal(reads, 3);
+      assert.deepEqual(writes, ["a"]);
+    } else {
+      assert.equal(notices.length, 1);
+      if (failure === "refused") assert.ok(view.some(n => n.props.children === "Review the new price."));
+    }
+    edits.update = async body => {
+      writes.push(body.cartItemId);
+      items.find(item => item.id === body.cartItemId).priceChanged = false;
+      return response({ ok: true });
+    };
+    accept().onClick();
+    await flush();
+    assert.deepEqual(writes, failure === "refused" ? ["a", "a", "b", "c"] : ["a", "b", "c"]);
+    assert.equal(f.view().find(continueButton).props.disabled, false);
+  });
+}
+
+for (const invalid of [{ livePriceVersion: undefined }, { livePriceCents: 0 }, { livePriceVersion: 1.5 }]) {
+  test("invalid second price keeps the checkout intact before any write: " + Object.keys(invalid)[0] + "=" + Object.values(invalid)[0], async t => {
+    const first = { ...line, livePriceCents: 2000, livePriceVersion: 2, priceChanged: true };
+    const items = [first, { ...first, id: "other", ...invalid }];
+    const writes = [];
+    const f = cartScreen(t, items, null, {
+      query: "", banner: { clientSecrets: [{ sellerId: "maker", sessionId: "cs_maker" }] },
+      read: () => response({ items }),
+      rollback: body => writes.push(body), update: body => writes.push(body),
+    });
+    f.view();
+    await flush();
+    f.view().find(n => n.props.children === "Accept updated prices").props.onClick();
+    await flush();
+    assert.deepEqual(writes, []);
+    assert.ok(f.view().some(n => n.props.children === "Retry loading cart"));
+    assert.ok(f.view().find(n => n.props.children === "Accept updated prices").props.disabled);
+  });
+}
+
+for (const outcome of ["newer quantity", "lost reply", "bad reply", "read failed", "signed out", "left cart"]) {
+  test("account Undo restores a missing option without incrementing it — " + outcome, async t => {
+    const removed = { ...line, quantity: 3, selectedVariantOptionIds: ["oak"],
+      listing: { ...line.listing, title: "Chair", id: "piece", maxQuantity: 8 } };
+    const other = { ...removed, id: "other", selectedVariantOptionIds: ["ash"],
+      listing: { ...removed.listing, title: "Ash" } };
+    let items = [removed, other], reads = 0, undo;
+    const pending = deferred(), adds = [], messages = [];
+    const f = cartScreen(t, items, null, {
+      query: "",
+      toast: (message, _, options) => {
+        messages.push(message);
+        if (options?.action) undo = options.action.onClick;
+        return messages.length;
+      },
+      read: () => {
+        if (++reads === 3 && outcome === "read failed") return response({ error: "Unavailable" }, 503);
+        return response({ items, checkoutAvailability: { newCheckoutEnabled: true } });
+      },
+      update: () => { items = [other]; return response({ ok: true }); },
+      add: body => { adds.push(body); return pending.promise; },
+    });
+    window.matchMedia = () => ({ matches: true });
+    f.view();
+    await flush();
+    f.view().find(n => n.props.children === "Remove").props.onClick();
+    await flush();
+    const before = f.view();
+    if (outcome === "left cart") {
+      before.find(continueButton).props.onClick();
+      f.view();
+      undo();
+      assert.deepEqual(adds, []);
+      return;
+    }
+    undo();
+    undo();
+    const busy = f.view().find(continueButton);
+    busy.props.onClick();
+    assert.deepEqual(f.navigation, []);
+    assert.deepEqual(adds, [{ restore: { listingId: "piece", quantity: 3, selectedVariantOptionIds: ["oak"] } }]);
+    if (outcome === "signed out") accountState.clearSignedOutLocalAccountState();
+    items = [{ ...removed, id: "new", quantity: outcome === "newer quantity" ? 1 : 3 }, other];
+    if (outcome === "lost reply") pending.resolve(Promise.reject(new Error("lost reply")));
+    else pending.resolve(response(outcome === "bad reply" ? {} : { ok: true, keptAccountQuantity: outcome === "newer quantity" }));
+    await flush();
+    assert.equal(adds.length, 1);
+    if (outcome === "signed out") {
+      assert.equal(reads, 2);
+      assert.deepEqual(messages, ["Removed from your cart"]);
+      return;
+    }
+    assert.equal(reads, 3);
+    const view = f.view();
+    if (outcome === "read failed") {
+      assert.ok(view.find(continueButton).props.disabled);
+      assert.ok(view.some(n => n.props.children === "Retry loading cart"));
+      return;
+    }
+    assert.equal(view.find(n => n.props["aria-label"] === "Change quantity of Chair").props.value, items[0].quantity);
+    assert.equal(view.find(n => n.props["aria-label"] === "Change quantity of Ash").props.value, 3);
+    assert.match(messages.at(-1), outcome === "newer quantity" ? /kept/i : /check your cart/i);
+  });
+}

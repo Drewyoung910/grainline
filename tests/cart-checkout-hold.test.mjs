@@ -698,8 +698,11 @@ function cartPageFunction(name) {
   };
   visit(sf);
   assert.ok(found, `${name} is absent`);
-  return ["setQuantity", "cancelHeldCheckout", "refreshChangedPrices"].includes(name)
-    ? cartPageFunction("releaseCartHold") + "\n" + found : found;
+  if (name === "cancelHeldCheckout") return cartPageFunction("releaseCartHold") + "\n" + found;
+  if (name === "setQuantity" || name === "refreshChangedPrices") {
+    return ["releaseCartHold", "invalidateCheckout", "updateCartLine"].map(cartPageFunction).join("\n") + "\n" + found;
+  }
+  return found;
 }
 
 test("a stale checkout resume clears its held controls and explains how to restart", async () => {
@@ -1679,9 +1682,9 @@ test("accepting new prices ends a checkout built on the old ones, before the upd
         cartItemId: "line", quantity: 1, acceptPrice: { cents: 3250, version: 3 },
       });
       calls.push(["update", url]);
-      return { ok: true, json: async () => ({}) };
+      return { ok: true, json: async () => ({ ok: true }) };
     },
-    load: async () => {},
+    load: async () => [],
     notifyCartUpdated() {},
     clearCartSessionStorage() {},
     setSelectedRates() {},
@@ -1710,7 +1713,7 @@ test("a price-refresh race cannot mutate a cart while payment is processing", as
       {
         id: "line",
         quantity: 1,
-        priceChanged: true,
+        livePriceCents: 1900, livePriceVersion: 2, priceChanged: true,
         variantUnavailable: false,
       },
     ],
@@ -1856,8 +1859,8 @@ test("accepting updated prices runs once at a time and reloads after a partial f
   let updates = 0;
   const scope = {
     items: [
-      { id: "a", quantity: 1, priceChanged: true, variantUnavailable: false },
-      { id: "b", quantity: 1, priceChanged: true, variantUnavailable: false },
+      { id: "a", quantity: 1, livePriceCents: 1900, livePriceVersion: 2, priceChanged: true, variantUnavailable: false },
+      { id: "b", quantity: 1, livePriceCents: 1900, livePriceVersion: 2, priceChanged: true, variantUnavailable: false },
     ],
     heldCheckout: null,
     completedSessionIds: new Set(),
@@ -1868,12 +1871,11 @@ test("accepting updated prices runs once at a time and reloads after a partial f
       updates += 1;
       if (updates === 1) {
         await firstUpdate;
-        return { ok: true, json: async () => ({}) };
+        return { ok: true, json: async () => ({ ok: true }) };
       }
       return { ok: false, json: async () => ({ error: "That item's price changed again." }) };
     },
-    // Like the real load, a reload clears any shown error first.
-    load: async () => { calls.push(["load"]); calls.push(["error", null]); },
+    load: async mode => { calls.push(["load", mode]); return []; },
     notifyCartUpdated() {},
     clearCartSessionStorage() {},
     setSelectedRates() {},
@@ -1891,7 +1893,7 @@ test("accepting updated prices runs once at a time and reloads after a partial f
   releaseFirst();
   await first;
   assert.equal(updates, 2, "a second click while accepting does not start another pass");
-  assert.deepEqual(calls.filter(([kind]) => kind !== "error"), [["load"]], "line a was accepted, so the cart reloads");
+  assert.deepEqual(calls.filter(([kind]) => kind !== "error"), [["load", "readOnly"]], "line a was accepted, so the cart reloads");
   const errors = calls.filter(([kind]) => kind === "error").map(([, value]) => value);
   assert.equal(errors.at(-1), "That item's price changed again.", "the refusal survives the reload");
   assert.equal(scope.acceptingPricesRef.current, false);

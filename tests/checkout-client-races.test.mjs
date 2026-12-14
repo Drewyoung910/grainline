@@ -27,18 +27,22 @@ function bindSourceFunction(file, name, scope) {
   const text = readFileSync(source(file), "utf8");
   const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let handler;
-  let ratesCheck = "";
+  let prelude = "";
+  const dependencies = name === "setQuantity" ? ["invalidateCheckout", "updateCartLine", "releaseCartHold"]
+    : name === "restoreRemovedItem" ? ["invalidateCheckout", "restoreAccountLine"]
+    : name === "mergeAnonymousCartIntoAccount" ? ["restoreAccountLine"] : [];
   const visit = (node) => {
     if (ts.isFunctionDeclaration(node) && node.name?.text === name) handler = node.getText(tree);
+    if (ts.isFunctionDeclaration(node) && dependencies.includes(node.name?.text)) prelude += node.getText(tree) + "\n";
     if (name === "handleProceedToPayment" && ts.isVariableDeclaration(node)
         && node.name.getText(tree) === "allRatesSelected") {
-      ratesCheck = "const " + node.getText(tree) + ";";
+      prelude += "const " + node.getText(tree) + ";";
     }
     ts.forEachChild(node, visit);
   };
   visit(tree);
   assert.ok(handler);
-  const compiled = ts.transpileModule(ratesCheck + handler, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const compiled = ts.transpileModule(prelude + handler, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   return new Function(...Object.keys(scope), `${compiled}; return ${name};`)(...Object.values(scope));
 }
 

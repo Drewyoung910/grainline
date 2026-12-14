@@ -282,6 +282,29 @@ function cartItemsFromAnonymous(items: AnonymousCartItem[]): CartItem[] {
   });
 }
 
+// Both sign-in and Undo restore missing options. Never turn a retry into
+// an incremental Add, including on a server predating the restore contract.
+async function restoreAccountLine(listingId: string, quantity: number, selectedVariantOptionIds?: string[]) {
+  const res = await fetch("/api/cart/add", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ restore: { listingId, quantity, selectedVariantOptionIds } }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!data || (res.ok && data.ok !== true) || (res.status === 400 && data.error === "Invalid input")) {
+    throw new Error("Saved cart restore was not confirmed.");
+  }
+  return {
+    ok: res.ok,
+    status: res.status,
+    keptAccountQuantity: data.keptAccountQuantity === true,
+    error: typeof data.error === "string" ? data.error : undefined,
+    addable: typeof data.addable === "number" ? data.addable : null,
+    inCart: typeof data.inCart === "number" ? data.inCart : 0,
+    lineInCart: typeof data.lineInCart === "number" ? data.lineInCart : 0,
+  };
+}
+
 async function mergeAnonymousCartIntoAccount(
   items: AnonymousCartItem[],
   accountSignal: AbortSignal,
@@ -296,47 +319,14 @@ async function mergeAnonymousCartIntoAccount(
   let keptAccountQuantity = false;
   let reducedForStock = false;
   const result = await mergeAnonymousCartItemsToAccount(items, async (item) => {
-    const add = async (quantity: number) => {
+    return addAnonymousCartItemWithStockFallback(item, async quantity => {
       accountSignal.throwIfAborted();
-      const res = await fetch("/api/cart/add", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          restore: {
-            listingId: item.listingId,
-            quantity,
-            selectedVariantOptionIds: item.selectedVariantOptionIds,
-          },
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      // An interrupted success or a server predating the restore contract
-      // must leave the local line available for another attempt.
-      if (!data || (res.ok && data.ok !== true) || (res.status === 400 && data.error === "Invalid input")) {
-        throw new Error("Saved cart restore was not confirmed.");
-      }
-      if (res.ok) {
-        if (data.keptAccountQuantity === true) keptAccountQuantity = true;
+      const attempt = await restoreAccountLine(item.listingId, quantity, item.selectedVariantOptionIds);
+      if (attempt.ok) {
+        if (attempt.keptAccountQuantity) keptAccountQuantity = true;
         else if (quantity < item.quantity) reducedForStock = true;
       }
-      return {
-        res,
-        error: typeof data?.error === "string" ? data.error : undefined,
-        addable: typeof data?.addable === "number" ? data.addable : null,
-        inCart: typeof data?.inCart === "number" ? data.inCart : 0,
-        lineInCart: typeof data?.lineInCart === "number" ? data.lineInCart : 0,
-      };
-    };
-    return addAnonymousCartItemWithStockFallback(item, async (quantity) => {
-      const attempt = await add(quantity);
-      return {
-        ok: attempt.res.ok,
-        status: attempt.res.status,
-        error: attempt.error,
-        addable: attempt.addable,
-        inCart: attempt.inCart,
-        lineInCart: attempt.lineInCart,
-      };
+      return attempt;
     });
   });
 
@@ -616,6 +606,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // moves on, a re-added line would not match the payment sessions it opens.
   // Leaving the step takes any Undo toast with it.
   const undoToastIds = React.useRef<number[]>([]);
+  const [pendingUndos, setPendingUndos] = React.useState(0);
   React.useEffect(() => {
     const ids = undoToastIds.current;
     if (step !== "review") return;
@@ -1085,7 +1076,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
   // While a reload, a quantity change or a removal is in flight, quantity
   // and Remove controls wait, so two updates (and their reloads) cannot race.
   const holdActionBusy =
-    loading || resumingCheckout || cancellingHeldCheckout || acceptingPrices ||
+    loading || resumingCheckout || cancellingHeldCheckout || acceptingPrices || pendingUndos > 0 ||
     removingIds.size > 0 || pendingQuantities.size > 0 || stepDrafts.size > 0;
 
   // Back and Forward change the URL without remounting, so the step follows it.
@@ -1289,6 +1280,34 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     void latestLoad.current("readOnly");
   }, [remoteChange, canRefreshReview]);
 
+  function invalidateCheckout() {
+    clearCartSessionStorage();
+    setSelectedRates({});
+    setClientSecrets([]);
+    setCurrentPaymentIndex(0);
+    clearCompletedCheckoutSessions();
+  }
+
+  // Both quantity edits and price confirmations can commit before a reply
+  // is lost. Only an explicit acknowledgement permits another write.
+  async function updateCartLine(body: { cartItemId: string; quantity: number } & (
+    { expectedQuantity: number } | { acceptPrice: { cents: number; version: number } }
+  )) {
+    try {
+      const res = await fetch("/api/cart/update", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (res.ok && data?.ok === true) return { ok: true } as const;
+      if (!res.ok && typeof data?.error === "string") return { ok: false, error: data.error } as const;
+    } catch {
+      // The cart read below is authoritative. Never replay an ambiguous edit.
+    }
+    return { ok: false, error: undefined } as const;
+  }
+
   async function setQuantity(cartItemId: string, quantity: number, expectedQuantity: number) {
     if (!routeActiveRef.current) return false;
     setError(null);
@@ -1305,11 +1324,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       }
       setItems(cartItemsFromAnonymous(result.items));
       notifyCartUpdated();
-      clearCartSessionStorage();
-      setSelectedRates({});
-      setClientSecrets([]);
-      setCurrentPaymentIndex(0);
-      clearCompletedCheckoutSessions();
+      invalidateCheckout();
       return true;
     }
 
@@ -1317,30 +1332,21 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     setPendingQuantities((current) =>
       new Map(current).set(cartItemId, quantity),
     );
-    let submitted = false;
-    let refusal: string | undefined;
-    const invalidateCheckout = () => {
-      clearCartSessionStorage();
-      setSelectedRates({});
-      setClientSecrets([]);
-      setCurrentPaymentIndex(0);
-      clearCompletedCheckoutSessions();
-    };
     try {
       if (heldCheckout && (!(await releaseCartHold(heldCheckout)) || !routeActiveRef.current || accountSignal.aborted)) return false;
-      submitted = true;
-      const res = await fetch("/api/cart/update", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cartItemId, quantity, expectedQuantity }),
-      });
-      const data = await res.json();
-      if (!res.ok || data?.ok !== true) {
-        if (!res.ok && typeof data?.error === "string") refusal = data.error;
-        throw new Error("Could not confirm the cart update.");
-      }
-      submitted = false;
+      const result = await updateCartLine({ cartItemId, quantity, expectedQuantity });
       if (!routeActiveRef.current || accountSignal.aborted) return false;
+      if (!result.ok) {
+        // A dropped response can follow a committed write. Read back once,
+        // without replaying this request or sending queued edits.
+        invalidateCheckout();
+        const latest = await load("readOnly");
+        if (!latest || !routeActiveRef.current || accountSignal.aborted) return false;
+        notifyCartUpdated();
+        if (result.error) setError(result.error);
+        else toast("Cart refreshed. Check your items before continuing.", "info");
+        return false;
+      }
       let removedFromStorage = true;
       if (quantity === 0) {
         // A lost restore response can leave this exact option pending in
@@ -1373,17 +1379,6 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       return confirmed;
     } catch (e) {
       if (!routeActiveRef.current || accountSignal.aborted) return false;
-      if (submitted) {
-        // A dropped response can follow a committed write. Read back once,
-        // without replaying this request or sending queued edits.
-        invalidateCheckout();
-        const latest = await load("readOnly");
-        if (!latest || !routeActiveRef.current || accountSignal.aborted) return false;
-        notifyCartUpdated();
-        if (refusal) setError(refusal);
-        else toast("Cart refreshed. Check your items before continuing.", "info");
-        return false;
-      }
       setError((e as Error).message || "Could not update your cart.");
       return false;
     } finally {
@@ -1395,9 +1390,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     }
   }
 
-  // Undo for a removed line: the saved browser cart gets the exact entry
-  // back in its old place; an account cart re-adds the same piece, options
-  // and quantity (at today's price).
+  // Restore a missing option, never increment a line already re-added by
+  // another tab. A new account line uses the current listing price.
   async function restoreRemovedItem(
     removed: CartItem,
     anonymousEntry: { item: AnonymousCartItem; index: number } | null,
@@ -1427,27 +1421,27 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           setItems(cartItemsFromAnonymous(next));
         }
       } else {
-        const res = await fetch("/api/cart/add", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            listingId: removed.listing.id,
-            quantity: removed.quantity,
-            selectedVariantOptionIds: removed.selectedVariantOptionIds ?? [],
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok)
-          throw new Error(data?.error || "Could not put that item back.");
-        await load();
+        let message: string | undefined;
+        let keptQuantity = false;
+        try {
+          const result = await restoreAccountLine(removed.listing.id, removed.quantity, removed.selectedVariantOptionIds ?? []);
+          if (!result.ok) message = result.error || "Could not put that item back.";
+          else keptQuantity = result.keptAccountQuantity;
+        } catch {
+          message = "Check your cart before adding this item again.";
+        }
+        if (!routeActiveRef.current || accountSignal.aborted) return;
+        invalidateCheckout();
+        const latest = await load("readOnly");
+        if (!routeActiveRef.current || accountSignal.aborted) return;
+        notifyCartUpdated();
+        if (latest && message) toast(message, "error");
+        else if (latest && keptQuantity) toast("This item was already in your cart. We kept its current quantity.", "info");
+        return;
       }
       if (!routeActiveRef.current) return;
       notifyCartUpdated();
-      clearCartSessionStorage();
-      setSelectedRates({});
-      setClientSecrets([]);
-      setCurrentPaymentIndex(0);
-      clearCompletedCheckoutSessions();
+      invalidateCheckout();
     } catch (e) {
       if (!routeActiveRef.current) return;
       toast((e as Error).message || "Could not put that item back.", "error");
@@ -1463,45 +1457,38 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     acceptingPricesRef.current = true;
     setAcceptingPrices(true);
     setError(null);
-    let needsReload = false;
     try {
+      // Validate the entire selection before releasing stock or saving a line.
+      const valid = (item: CartItem): item is CartItem & { livePriceCents: number; livePriceVersion: number } =>
+        Number.isSafeInteger(item.livePriceCents) && (item.livePriceCents ?? 0) > 0 &&
+        Number.isSafeInteger(item.livePriceVersion) && (item.livePriceVersion ?? 0) > 0;
+      if (!changedItems.every(valid)) {
+        setCartLoadFailed(true);
+        setError("Some prices are missing. Reload your cart to review them.");
+        return;
+      }
       if (heldCheckout && !(await releaseCartHold(heldCheckout))) return;
+      let notice: string | undefined;
       for (const item of changedItems) {
         if (!routeActiveRef.current || accountSignal.aborted) return;
-        const res = await fetch("/api/cart/update", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            cartItemId: item.id,
-            quantity: item.quantity,
-            acceptPrice: { cents: item.livePriceCents, version: item.livePriceVersion },
-          }),
+        const result = await updateCartLine({
+          cartItemId: item.id,
+          quantity: item.quantity,
+          acceptPrice: { cents: item.livePriceCents, version: item.livePriceVersion },
         });
-        const data = await res.json().catch(() => null);
-        if (!res.ok) {
-          if (res.status === 409) needsReload = true;
-          throw new Error(data?.error || "Failed to refresh cart prices");
+        if (!result.ok) {
+          notice = result.error || "We couldn’t confirm every price update. Review the refreshed cart before continuing.";
+          break;
         }
-        needsReload = true;
       }
-      await load();
-      if (!routeActiveRef.current) return;
+      if (!routeActiveRef.current || accountSignal.aborted) return;
+      invalidateCheckout();
+      // Each line commits separately. Read once even on the first lost reply,
+      // without retrying guest restores or hiding a failed reload.
+      const latest = await load("readOnly");
+      if (!routeActiveRef.current || accountSignal.aborted) return;
       notifyCartUpdated();
-      clearCartSessionStorage();
-      setSelectedRates({});
-      setClientSecrets([]);
-      setCurrentPaymentIndex(0);
-      clearCompletedCheckoutSessions();
-    } catch (e) {
-      const message = (e as Error).message;
-      setError(message);
-      // Each line saves on its own, so some may already be accepted: reload
-      // so the cart shows which, and a retry starts from the rest. The reload
-      // clears errors, so the refusal is shown again after it.
-      if (needsReload && routeActiveRef.current) {
-        await load().catch(() => {});
-        if (routeActiveRef.current) setError(message);
-      }
+      if (latest && notice) setError(notice);
     } finally {
       acceptingPricesRef.current = false;
       setAcceptingPrices(false);
@@ -1603,7 +1590,16 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       const id = toast("Removed from your cart", "info", {
         action: {
           label: "Undo",
-          onClick: () => void restoreRemovedItem(removed, anonymousEntry),
+          onClick: () => {
+            // A dismissed toast can still receive a click during its exit.
+            const index = undoToastIds.current.indexOf(id);
+            if (index < 0 || !routeActiveRef.current || accountSignal.aborted) return;
+            undoToastIds.current.splice(index, 1);
+            setPendingUndos(count => count + 1);
+            void restoreRemovedItem(removed, anonymousEntry).finally(() => {
+              setPendingUndos(count => count - 1);
+            });
+          },
         },
       });
       undoToastIds.current.push(id);
