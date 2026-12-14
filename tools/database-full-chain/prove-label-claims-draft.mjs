@@ -3,7 +3,10 @@
 // wrappers and Prisma SQL parameters on the same contested order.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -16,7 +19,7 @@ import pg from "pg";
 import { auditLiveDatabase, deriveGrantInventory } from "../../scripts/audit-runtime-db-grants.mjs";
 import { createPostgresAdapter } from "./postgres/adapter.mjs";
 import { createCiRoleScriptCallbacks } from "./scenarios/ci-role-scripts.mjs";
-import { findRepositoryRoot } from "./scenarios/migration-chain.mjs";
+import { findRepositoryRoot, listMigrationArtifacts, sha256 } from "./scenarios/migration-chain.mjs";
 import { assertDisposablePostgresTarget } from "./postgres/adapter.mjs";
 import { loadWithStubs } from "../../tests/helpers/load-with-stubs.mjs";
 import * as context from "../../src/lib/dbUserContextState.ts";
@@ -167,6 +170,7 @@ async function race(first, second, labelFirst) {
 }
 
 await owner.connect();
+const lab = mkdtempSync(join(tmpdir(), "grainline-labels-"));
 try {
   const [info] = (await owner.query(`SELECT current_user,current_database() AS db,
     current_setting('server_version') AS version, current_setting('grainline.disposable_lab',true) AS marker,
@@ -210,7 +214,38 @@ try {
     assert.equal(sql.match(/^BEGIN;|^COMMIT;/gm)?.join(" "), "BEGIN; COMMIT;");
     return sql.replace(/^BEGIN;|^COMMIT;/gm, "");
   }).join("\n");
-  const inventory = deriveGrantInventory(findRepositoryRoot(), { draftSql: bundle });
+  // Exercise the normal on-disk catalog without adding a pending migration to main.
+  const root = findRepositoryRoot();
+  const name = "20261213010000_rehearse_unit_packages";
+  const directory = join(lab, "prisma/migrations", name);
+  cpSync(join(root, "prisma/migrations"), join(lab, "prisma/migrations"), { recursive: true });
+  for (const file of ["prisma/schema.prisma", "scripts/provision-runtime-db-role.sql"]) {
+    cpSync(join(root, file), join(lab, file));
+  }
+  mkdirSync(directory);
+  writeFileSync(join(directory, "migration.sql"), "BEGIN;\n" + bundle + "\nCOMMIT;\n");
+  const artifacts = listMigrationArtifacts(lab);
+  const candidate = artifacts.at(-1);
+  assert.equal(candidate.name, name);
+  const sql = candidate.sql.slice("BEGIN;\n".length, -"\nCOMMIT;\n".length);
+  assert.equal(sql, bundle);
+  const inventory = deriveGrantInventory(lab);
+  const ledger = async recorded => {
+    const rows = (await owner.query(`SELECT migration_name,checksum,applied_steps_count,
+      finished_at IS NOT NULL AND rolled_back_at IS NULL AS finished
+      FROM public."_prisma_migrations" ORDER BY migration_name`)).rows;
+    const expected = recorded ? artifacts : artifacts.slice(0,-1);
+    rows.sort((a,b) => a.migration_name.localeCompare(b.migration_name, "en"));
+    assert.deepEqual(rows, expected.map(m => ({ migration_name: m.name, checksum: m.checksum,
+      applied_steps_count: m === candidate ? 0 : 1, finished: true })));
+  };
+  await ledger(false);
+  const prisma = (...args) => execFileSync(join(root, "node_modules/.bin/prisma"),
+    ["migrate", ...args, "--schema", join(lab, "prisma/schema.prisma")], {
+      cwd: root, timeout: 30000, encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: lab, DATABASE_URL: target.href, DIRECT_URL: target.href,
+        CHECKPOINT_DISABLE: "1", PRISMA_HIDE_UPDATE_MESSAGE: "1" },
+    });
   const predecessors = async () => (await owner.query(`
     SELECT oid, prosrc, proacl FROM pg_proc WHERE proname IN
       ('grainline_order_seller_fulfillment_transition','grainline_order_seller_label_claim',
@@ -221,7 +256,7 @@ try {
   const apply = async injectDrift => {
     await owner.query("BEGIN");
     try {
-      await owner.query(bundle);
+      await owner.query(sql);
       // Match the audit connection's ordinary namespace for policy expressions.
       await owner.query("SET LOCAL search_path TO DEFAULT");
       if (injectDrift) await owner.query('ALTER TABLE public."OrderPackage" NO FORCE ROW LEVEL SECURITY');
@@ -240,6 +275,42 @@ try {
   assert.equal((await owner.query(`SELECT to_regclass('public."OrderPackage"') AS ledger`)).rows[0].ledger, null);
   assert.deepEqual(await auditGrants(deriveGrantInventory()), []);
   await apply(false);
+  // Simulate losing the release process between database commit and resolve.
+  await ledger(false);
+  const packageOid = async () => (await owner.query(
+    `SELECT 'public."OrderPackage"'::regclass::oid AS id`)).rows[0].id;
+  const installed = await packageOid();
+  const recover = async () => {
+    await ledger(false);
+    assert.equal(sha256(readFileSync(candidate.file)), candidate.checksum);
+    const [functions] = (await owner.query(String.raw`SELECT count(*)::int AS total, encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n' ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') AS digest
+    FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
+      ('grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
+       'grainline_order_seller_label_preflight','grainline_order_seller_label_quote_replace',
+       'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
+       'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
+       'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
+       'grainline_order_package_download','grainline_order_staff_packages','grainline_order_package_ship')`)).rows;
+    assert.equal(functions.total, 16);
+    assert.equal(functions.digest, "b4b130bfd187dfbaed75dc10d58eb3fc7be087fc42eb6f3017d359612e91393b",
+      "Installed package functions changed");
+    assert.deepEqual(await auditGrants(deriveGrantInventory(lab)), []);
+    prisma("resolve", "--applied", name);
+    await ledger(true);
+  };
+  await owner.query('ALTER TABLE public."OrderPackage" NO FORCE ROW LEVEL SECURITY');
+  await assert.rejects(recover(), /OrderPackage must have FORCE ROW LEVEL SECURITY/);
+  await owner.query('ALTER TABLE public."OrderPackage" FORCE ROW LEVEL SECURITY');
+  await owner.query("BEGIN");
+  try {
+    await owner.query("ALTER FUNCTION public.grainline_next_package(text) COST 99");
+    await assert.rejects(recover(), /Installed package functions changed/);
+  } finally {
+    await owner.query("ROLLBACK");
+  }
+  await recover();
+  assert.equal(await packageOid(), installed);
+  console.log("PG17 interrupted migration recorded through Prisma after permission repair");
   await provePackageGrants(inventory);
   console.log("PG17 combined upgrade rolled back on failed permission audit and retried cleanly");
   await checkPrice(b, "price-draft");
@@ -256,16 +327,31 @@ try {
   assert.equal((await labels.sellerLabelDownload(legacy, a)).transactionId, "legacytx");
   assert.equal((await labels.sellerLabelDownload({ ...legacy, packageId: randomUUID() }, a)).outcome, "unauthorized");
   console.log("PG17 pre-upgrade pending purchase settled with the original single label");
-  await checkPrice(b, "legacy-after-packages");
-  await packages(a, b);
+  await packages(a, b, async () => {
+    // Pause after one label. A subsequent migration run must preserve both units.
+    const snapshot = async () => (await owner.query(
+      `SELECT * FROM public."OrderPackage" ORDER BY id`)).rows;
+    const before = await snapshot();
+    assert.equal(before.length, 2);
+    assert.equal(before.filter(row => row.transactionId).length, 1);
+    await ledger(true);
+    prisma("status");
+    prisma("deploy");
+    await ledger(true);
+    assert.deepEqual(await auditGrants(inventory), []);
+    assert.equal(await packageOid(), installed);
+    assert.deepEqual(await snapshot(), before);
+    console.log("PG17 paused after first box, both package records survived Prisma deploy");
+  });
   await mixedPackages(a, b);
   await interruptPackages(a, b);
   console.log("PG17 label claims passed with both lock orders and separate runtime sessions");
 } finally {
+  rmSync(lab, { recursive: true, force: true });
   await Promise.all([...connections, owner].map(db => db.end()));
 }
 
-async function packages(a, b) {
+async function packages(a, b, afterPause) {
   await assert.rejects(a.db.query('SELECT * FROM public."OrderPackage"'), { code: "42501" });
   await assert.rejects(a.db.query("SELECT public.grainline_next_package('x')"), { code: "42501" });
   const orderId = await paidPackageOrder(a);
@@ -375,7 +461,10 @@ async function packages(a, b) {
       const purchase = { packageId, rateObjectId: rate.objectId, expectedAmountCents: rate.amountCents };
       const results = await Promise.all([post(purchase),post(purchase)]);
       assert.deepEqual(results.map(r => r.status).sort(), [200,409], await Promise.all(results.map(r => r.text())));
-      if (!index) ({ POST, GET } = load(true));
+      if (!index) {
+        ({ POST, GET } = load(true));
+        await afterPause();
+      }
       const download = query => GET(new Request("https://example.test/label" + query), params);
       assert.equal((await download("")).status, 404);
       assert.equal((await download("?package=" + packageId + "&package=" + planned[0].id)).status, 404);

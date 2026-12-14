@@ -3550,9 +3550,9 @@ export function collectRuntimeFunctionGrantOptionIssues(rows) {
     ));
 }
 
-export function deriveGrantInventory(rootDir = ROOT_DIR, { draftSql = "" } = {}) {
+export function deriveGrantInventory(rootDir = ROOT_DIR) {
   const schema = readFileSync(path.join(rootDir, "prisma", "schema.prisma"), "utf8");
-  const migrationSql = readMigrationSql(rootDir) + "\n" + draftSql;
+  const migrationSql = readMigrationSql(rootDir);
   const runtimeProvisioningPath = path.join(rootDir, "scripts", "provision-runtime-db-role.sql");
   const runtimeProvisioningSql = existsSync(runtimeProvisioningPath)
     ? readFileSync(runtimeProvisioningPath, "utf8")
