@@ -138,7 +138,7 @@ describe("listing shop action state", () => {
     assert.match(dashboard, /listingOwnerTransition\(me\.id/);
     assert.match(dashboard, /operation: "WITHDRAW_REVIEW"/);
     assert.match(dashboard, /expectedUpdatedAt: listing\.updatedAt/);
-    assert.match(dashboard, /action=\{withdrawListingReview\.bind\(null, l\.id\)\}/);
+    assert.match(dashboard, /action=\{withdrawListingReview\.bind\(null, l\.id, l\.updatedAt\.getTime\(\)\)\}/);
     assert.match(dashboard, />\s*Back to draft\s*</);
 
   });

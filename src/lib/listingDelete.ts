@@ -40,6 +40,7 @@ export function listingDeletePublicError(error: unknown) {
 export async function deleteListingWithCleanup(
   listingId: string,
   actorUserId: string,
+  revision: number,
 ): Promise<ListingDeleteOutcome> {
   const normalizedActorUserId = normalizeDbUserContextUserId(actorUserId);
   const normalizedListingId = listingId.trim();
@@ -63,6 +64,9 @@ export async function deleteListingWithCleanup(
         throw new ListingDeleteError("Listing not found.");
       }
 
+      if (listing.updatedAt.getTime() !== revision) {
+        throw new ListingDeleteError("Listing changed. Refresh before deleting it.");
+      }
       const stateBlockReason = deleteListingBlockReason(listing);
       if (stateBlockReason) {
         throw new ListingDeleteError(stateBlockReason);

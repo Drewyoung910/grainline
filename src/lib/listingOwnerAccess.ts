@@ -1466,27 +1466,30 @@ export function listingOwnerTransition(
   input: Readonly<{
     listingId: string;
     operation: ListingOwnerTransitionOperation;
-    expectedUpdatedAt?: Date | null;
+    expectedUpdatedAt: Date;
   }>,
 ) {
   if (
     !validId(input.listingId)
     || !(["HIDE", "MARK_SOLD", "WITHDRAW_REVIEW", "RETURN_TO_DRAFT"] as const).includes(input.operation)
-    || (
-      input.operation === "WITHDRAW_REVIEW" || input.operation === "RETURN_TO_DRAFT"
-        ? !validDate(input.expectedUpdatedAt)
-        : input.expectedUpdatedAt != null
-    )
+    || !validDate(input.expectedUpdatedAt)
   ) {
     throw new RangeError("Listing owner transition input is invalid");
   }
   return withDbUserContext(userId, async (client) => {
+    // HIDE and MARK_SOLD require a NULL timestamp in the SQL contract.
+    // Check the revision under the owner row lock in this same transaction.
+    const checkHere = input.operation === "HIDE" || input.operation === "MARK_SOLD";
+    if (checkHere) {
+      const locked = await lockListingOwnerDeleteState(client, input.listingId);
+      if (!locked || locked.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()) return false;
+    }
     const rows = await client.$queryRaw<ListingOwnerTransitionRow[]>`
       SELECT *
         FROM public.grainline_listing_owner_transition(
           ${input.listingId}::text,
           ${input.operation}::text,
-          ${input.expectedUpdatedAt ?? null}::timestamp
+          ${checkHere ? null : input.expectedUpdatedAt}::timestamp
         )
     `;
     if (rows.length !== 1 || typeof rows[0]?.applied !== "boolean") {

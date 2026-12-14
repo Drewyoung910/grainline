@@ -24,6 +24,7 @@ export type ListingOwnerCatalogFilter = Readonly<{
 
 export type ListingOwnerCatalogItem = Readonly<{
   id: string;
+  revision: number;
   title: string;
   priceCents: number;
   currency: string;
@@ -63,6 +64,7 @@ const SORTS = new Set<ListingOwnerCatalogSort>([
 ]);
 const ITEM_KEYS = new Set([
   "id",
+  "revision",
   "title",
   "priceCents",
   "currency",
@@ -129,6 +131,7 @@ function parseListings(value: unknown): ReadonlyArray<ListingOwnerCatalogItem> |
     if (
       !validId(item.id)
       || ids.has(item.id)
+      || !validSafeInteger(item.revision)
       || !isTextWithinCodePointRange(item.title, 1, 150)
       || !validSafeInteger(item.priceCents)
       || item.priceCents < 1
@@ -148,6 +151,7 @@ function parseListings(value: unknown): ReadonlyArray<ListingOwnerCatalogItem> |
     ids.add(item.id);
     result.push(Object.freeze({
       id: item.id,
+      revision: item.revision,
       title: item.title,
       priceCents: item.priceCents,
       currency: item.currency,
@@ -233,14 +237,30 @@ async function readListingOwnerCatalogPage(
   ) throw new RangeError("Listing owner-catalog page is invalid");
 
   const normalized = normalizeFilter(filter);
+  // Both STABLE functions see the same snapshot. Keep sort order and
+  // only add the revision to owner cards. The catalog returns exactly one
+  // row. Bound it before expansion (two to detect unexpected duplicates)
+  // so PostgreSQL doesn't cost this as 1,000 pages and JIT each request.
   const rows = await client.$queryRaw<OwnerCatalogRow[]>`
-    SELECT *
-      FROM public.grainline_listing_owner_catalog_page(
-        ${sellerProfileId}::text,
-        ${JSON.stringify(normalized)}::jsonb,
-        ${offset}::integer,
-        ${limit}::integer
-      )
+    SELECT page."totalCount", page."categoryCounts", COALESCE((
+      SELECT jsonb_agg(card.item || jsonb_build_object('revision', (
+          SELECT (extract(epoch FROM state."updatedAt") * 1000)::bigint
+            FROM public.grainline_listing_owner_action_state(card.item->>'id') AS state
+           WHERE state."sellerProfileId" = ${sellerProfileId}::text
+             AND state.status = card.item->>'status'
+             AND state."archivedAt" IS NULL
+      )) ORDER BY card.position)
+      FROM jsonb_array_elements(page.listings) WITH ORDINALITY AS card(item, position)
+    ), '[]'::jsonb) AS listings
+      FROM (
+        SELECT * FROM public.grainline_listing_owner_catalog_page(
+          ${sellerProfileId}::text,
+          ${JSON.stringify(normalized)}::jsonb,
+          ${offset}::integer,
+          ${limit}::integer
+        )
+        LIMIT 2
+      ) AS page
   `;
   if (rows.length !== 1) {
     throw new Error("Listing owner-catalog authority returned invalid cardinality");

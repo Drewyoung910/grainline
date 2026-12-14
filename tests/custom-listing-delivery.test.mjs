@@ -324,7 +324,7 @@ test("real owner insert rejects a second submission and ready-card reuse recheck
   const db = new PGlite({ parsers: { 1114: value => new Date(value.replace(" ", "T") + "Z") } });
   t.after(() => db.close());
   await db.exec(`
-    CREATE TYPE "ListingStatus" AS ENUM ('ACTIVE', 'DRAFT', 'PENDING_REVIEW', 'SOLD', 'SOLD_OUT');
+    CREATE TYPE "ListingStatus" AS ENUM ('ACTIVE', 'DRAFT', 'PENDING_REVIEW', 'SOLD', 'SOLD_OUT', 'HIDDEN');
     CREATE TYPE "Category" AS ENUM ('FURNITURE');
     CREATE TYPE "ListingType" AS ENUM ('MADE_TO_ORDER');
     CREATE TABLE "Photo" (id text PRIMARY KEY, "listingId" text, url text, "originalUrl" text,
@@ -471,6 +471,52 @@ test("real owner insert rejects a second submission and ready-card reuse recheck
     await db.exec('DELETE FROM "OrderItem"');
     assert.equal(await transition("ACTIVE"), true);
     await db.exec(`UPDATE "Listing" SET status='PENDING_REVIEW'`);
+  });
+  await t.test("owner cards carry revisions from the same filtered page in one statement", async () => {
+    await db.exec(sqlFunction(null, "grainline_listing_owner_catalog_page"));
+    await db.exec(`
+      ALTER TABLE "Listing" ADD COLUMN "favoriteCount" integer DEFAULT 0;
+      INSERT INTO "Listing" (id, "sellerId", title, "priceCents", currency, status, "listingType", "isPrivate", "updatedAt")
+      VALUES ('live', 'shop', 'Chair', 15000, 'usd', 'ACTIVE', 'MADE_TO_ORDER', false, '2026-12-01 13:25:00.123'),
+             ('draft', 'shop', 'Table', 30000, 'usd', 'DRAFT', 'MADE_TO_ORDER', false, '2026-12-01 13:25:00.123');
+    `);
+    await db.exec(`UPDATE "Listing" SET description='Furniture', tags='{}' WHERE id IN ('draft','live')`);
+    let calls = 0;
+    const { listingOwnerCatalogPage } = loadWithStubs("src/lib/listingOwnerCatalogAccess.ts", {
+      "@prisma/client": prisma, "@/lib/textLength": lengths,
+      "@/lib/dbUserContext": { withDbUserContext: (_, run) => run({
+        $queryRaw(...args) { calls++; return port.$queryRaw(...args); },
+      }) },
+    });
+    const page = (offset, limit) => listingOwnerCatalogPage("maker", "shop", { sort: "price_asc" }, offset, limit);
+    const revision = Date.parse("2026-12-01T13:25:00.123Z");
+    const result = await page(0, 3);
+    assert.equal(calls, 1);
+    assert.deepEqual(result.listings.map(item => [item.id, item.revision]), [
+      ["live", revision], [piece, (await listingOwnerActionState("maker", piece)).updatedAt.getTime()], ["draft", revision],
+    ]);
+    assert.equal("reservedForUserId" in result.listings[1], false);
+    assert.deepEqual((await page(0, 0)).listings, []);
+    await db.exec(`UPDATE "Listing" SET "updatedAt" = "updatedAt" + interval '1 millisecond' WHERE id='draft'`);
+    assert.equal((await page(2, 1)).listings[0].revision, revision + 1);
+    await db.exec("SET app.user_id = 'buyer'");
+    await assert.rejects(page(0, 3), /cardinality/);
+    await db.exec("SET app.user_id = 'maker'");
+    await db.exec(sqlFunction(null, "grainline_listing_owner_transition"));
+    for (const [operation, status] of [["MARK_SOLD", "SOLD"], ["HIDE", "HIDDEN"]]) {
+      await db.exec(`UPDATE "Listing" SET status='ACTIVE', "updatedAt"='2026-12-01 13:25:00.124' WHERE id='live'`);
+      const transition = stamp => db.transaction(tx => ownerAccess({
+        async $queryRaw(parts, ...values) {
+          const sql = parts.reduce((text, part, i) => text + (i ? "$" + i : "") + part, "");
+          return (await tx.query(sql, values)).rows;
+        },
+      }).listingOwnerTransition("maker", { listingId: "live", operation, expectedUpdatedAt: new Date(stamp) }));
+      assert.equal(await transition(revision), false);
+      assert.equal((await listingOwnerActionState("maker", "live")).status, "ACTIVE");
+      assert.equal(await transition(revision + 1), true);
+      assert.equal((await listingOwnerActionState("maker", "live")).status, status);
+    }
+    await db.exec(`DELETE FROM "Listing" WHERE id IN ('live', 'draft')`);
   });
   const savedRow = await listingOwnerActionState("maker", piece);
   assert.equal(savedRow.customOrderConversationId, "thread");

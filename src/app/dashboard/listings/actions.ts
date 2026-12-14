@@ -22,6 +22,7 @@ type DashboardActionState = { ok: boolean; error?: string };
 export async function setStatus(
   listingId: string,
   nextStatus: ListingStatus,
+  revision: number,
   _prevState?: unknown,
   _formData?: FormData,
 ): Promise<DashboardActionState> {
@@ -41,6 +42,9 @@ export async function setStatus(
     return { ok: false, error: "Archived listings cannot be changed here." };
   }
 
+  if (revision !== listing.updatedAt.getTime()) {
+    return { ok: false, error: "Listing changed in another tab. Refresh and try again." };
+  }
   // Seller-initiated reactivation must go through publishListingAction so AI/admin
   // moderation cannot be bypassed by forged server-action posts.
   if (nextStatus === ListingStatus.ACTIVE) {
@@ -60,6 +64,7 @@ export async function setStatus(
   const updated = await listingOwnerTransition(me.id, {
     listingId,
     operation: nextStatus === ListingStatus.HIDDEN ? "HIDE" : "MARK_SOLD",
+    expectedUpdatedAt: listing.updatedAt,
   });
   if (!updated) {
     return { ok: false, error: "Listing changed in another tab. Refresh and try again." };
@@ -98,6 +103,7 @@ export async function setStatus(
 // Server action: delete listing
 export async function deleteListing(
   listingId: string,
+  revision: number,
   _prevState?: unknown,
   _formData?: FormData,
 ): Promise<DashboardActionState> {
@@ -112,12 +118,15 @@ export async function deleteListing(
   if (me.banned || me.deletedAt) return { ok: false, error: "Account access is restricted." };
   const listing = await listingOwnerActionState(me.id, listingId);
   if (!listing) return { ok: false, error: "Listing not found." };
+  if (revision !== listing.updatedAt.getTime()) {
+    return { ok: false, error: "Listing changed in another tab. Refresh and try again." };
+  }
   const blockReason = deleteListingBlockReason(listing);
   if (blockReason) return { ok: false, error: blockReason };
 
   let outcome: "deleted" | "archived";
   try {
-    outcome = await deleteListingWithCleanup(listingId, me.id);
+    outcome = await deleteListingWithCleanup(listingId, me.id, revision);
   } catch (err) {
     logServerError(err, {
       source: "seller_listing_delete",
@@ -158,6 +167,7 @@ export async function deleteListing(
 
 export async function withdrawListingReview(
   listingId: string,
+  revision: number,
   _prevState?: unknown,
   _formData?: FormData,
 ): Promise<DashboardActionState> {
@@ -172,6 +182,9 @@ export async function withdrawListingReview(
   if (me.banned || me.deletedAt) return { ok: false, error: "Account access is restricted." };
   const listing = await listingOwnerActionState(me.id, listingId);
   if (!listing) return { ok: false, error: "Listing not found." };
+  if (revision !== listing.updatedAt.getTime()) {
+    return { ok: false, error: "This listing changed. Reload it before withdrawing the review." };
+  }
   const blockReason = withdrawReviewBlockReason(listing);
   if (blockReason) return { ok: false, error: blockReason };
 

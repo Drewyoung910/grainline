@@ -2,9 +2,7 @@
 import * as React from "react";
 import {
   hideListingAction,
-  unhideListingAction,
   markSoldAction,
-  markAvailableAction,
   deleteListingAction,
   publishListingAction,
   withdrawListingReviewAction,
@@ -14,6 +12,7 @@ import { ChevronRight } from "@/components/icons";
 interface Props {
   listingId: string;
   status: string;
+  revision: number;
 }
 
 // 32px on mouse/trackpad, 44px touch targets on coarse pointers.
@@ -24,7 +23,7 @@ const SHOP_WARNING_ACTION_CLASS = SHOP_ACTION_CLASS;
 const SHOP_SUCCESS_ACTION_CLASS = `${SHOP_ACTION_BASE} border-transparent bg-[#2C1F1A] text-[#FBF8F3] hover:bg-[#3A2A24]`;
 const SHOP_DANGER_ACTION_CLASS = `${SHOP_ACTION_BASE} border-stone-300 bg-white text-red-700 hover:border-red-300 hover:bg-red-50`;
 
-export default function ShopListingActions({ listingId, status }: Props) {
+export default function ShopListingActions({ listingId, status, revision }: Props) {
   const [isPending, startTransition] = React.useTransition();
   const [toast, showToast] = React.useState<string | null>(null);
 
@@ -47,13 +46,12 @@ export default function ShopListingActions({ listingId, status }: Props) {
         <span role="status" className="w-full text-xs text-neutral-600">{toast}</span>
       )}
 
-      {/* Publish — DRAFT only */}
-      {status === "DRAFT" && (
+      {(status === "DRAFT" || status === "HIDDEN" || status === "SOLD" || status === "REJECTED") && (
         <button
           disabled={isPending}
           onClick={() =>
             runAction(async () => {
-              const result = await publishListingAction(listingId, "DRAFT");
+              const result = await publishListingAction(listingId, revision);
               if ("error" in result) {
                 showToast(result.error);
               } else if (result.warning) {
@@ -65,9 +63,10 @@ export default function ShopListingActions({ listingId, status }: Props) {
               }
             })
           }
-          className={SHOP_SUCCESS_ACTION_CLASS}
+          className={status === "DRAFT" ? SHOP_SUCCESS_ACTION_CLASS : SHOP_ACTION_CLASS}
         >
-          Publish
+          {status === "DRAFT" ? "Publish" : status === "HIDDEN" ? "Unhide"
+            : status === "SOLD" ? "Mark available" : "Resubmit for Review"}
         </button>
       )}
 
@@ -77,7 +76,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
           disabled={isPending}
           onClick={() =>
             runAction(async () => {
-              const result = await hideListingAction(listingId);
+              const result = await hideListingAction(listingId, revision);
               showToast(result.ok ? "Hidden." : (result.error ?? "Could not hide this listing."));
             })
           }
@@ -87,91 +86,19 @@ export default function ShopListingActions({ listingId, status }: Props) {
         </button>
       )}
 
-      {/* Unhide — HIDDEN only */}
-      {status === "HIDDEN" && (
-        <button
-          disabled={isPending}
-          onClick={() =>
-            runAction(async () => {
-              const result = await unhideListingAction(listingId);
-              if (result && "error" in result) {
-                showToast(result.error);
-              } else if (result?.warning) {
-                showToast(result.warning);
-              } else if (result?.status === "PENDING_REVIEW") {
-                showToast("Sent for review. We'll let you know once it's approved.");
-              } else {
-                showToast("Listing is now active.");
-              }
-            })
-          }
-          className={SHOP_ACTION_CLASS}
-        >
-          Unhide
-        </button>
-      )}
-
       {/* Mark Sold — ACTIVE only */}
       {status === "ACTIVE" && (
         <button
           disabled={isPending}
           onClick={() =>
             runAction(async () => {
-              const result = await markSoldAction(listingId);
+              const result = await markSoldAction(listingId, revision);
               showToast(result?.ok ? "Marked as sold." : (result?.error ?? "Could not mark this listing sold."));
             })
           }
           className={SHOP_ACTION_CLASS}
         >
           Mark sold
-        </button>
-      )}
-
-      {/* Mark Available — SOLD only */}
-      {status === "SOLD" && (
-        <button
-          disabled={isPending}
-          onClick={() =>
-            runAction(async () => {
-              const result = await markAvailableAction(listingId);
-              if (result && "error" in result) {
-                showToast(result.error);
-              } else if (result?.warning) {
-                showToast(result.warning);
-              } else if (result?.status === "PENDING_REVIEW") {
-                showToast("Sent for review. We'll let you know once it's approved.");
-              } else {
-                showToast("Listing is now active.");
-              }
-            })
-          }
-          className={SHOP_ACTION_CLASS}
-        >
-          Mark available
-        </button>
-      )}
-
-      {/* Resubmit for Review — REJECTED only */}
-      {status === "REJECTED" && (
-        <button
-          disabled={isPending}
-          onClick={() =>
-            runAction(async () => {
-              const result = await publishListingAction(listingId, "REJECTED");
-              if ("error" in result) {
-                showToast(result.error);
-              } else if (result.warning) {
-                showToast(result.warning);
-              } else if (result.status === "ACTIVE") {
-                showToast("Published.");
-              } else {
-                showToast("Resubmitted for review.");
-              }
-            })
-          }
-          className={SHOP_WARNING_ACTION_CLASS}
-        >
-          Resubmit for Review
         </button>
       )}
 
@@ -182,7 +109,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
           onClick={() => {
             if (!window.confirm("Withdraw this listing from review and move it back to drafts?")) return;
             runAction(async () => {
-              const result = await withdrawListingReviewAction(listingId);
+              const result = await withdrawListingReviewAction(listingId, revision);
               showToast(result.ok ? "Moved back to drafts." : (result.error ?? "Could not withdraw this listing."));
             });
           }}
@@ -212,7 +139,7 @@ export default function ShopListingActions({ listingId, status }: Props) {
             onClick={() => {
               if (!window.confirm("Delete this listing? This action is permanent. Saved listings and back-in-stock subscriptions will be removed. Listings required for order, review, or conversation history will be retained only as an archived record.")) return;
               runAction(async () => {
-                const result = await deleteListingAction(listingId);
+                const result = await deleteListingAction(listingId, revision);
                 showToast(
                   result.ok
                     ? result.outcome === "archived"

@@ -462,7 +462,7 @@ export default async function SellerShopPage({
                         : undefined
                     }
                   />
-                  {isOwner ? (
+                  {isOwner && "revision" in l ? (
                     <div>
                       {statusBadge && (
                         <div className="mt-1 px-0.5">
@@ -471,7 +471,11 @@ export default async function SellerShopPage({
                           </span>
                         </div>
                       )}
-                      <ShopListingActions listingId={l.id} status={l.status} />
+                      <ShopListingActions
+                        listingId={l.id}
+                        status={l.status}
+                        revision={l.revision}
+                      />
                     </div>
                   ) : null}
                 </div>

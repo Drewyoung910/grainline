@@ -157,15 +157,19 @@ async function syncThreshold(sellerId: string) {
   });
 }
 
-export async function hideListingAction(listingId: string) {
+export async function hideListingAction(listingId: string, revision: number) {
   const owned = await getOwnedListing(listingId);
   if (!owned.ok) return { ok: false, error: owned.error };
   const listing = owned.listing;
+  if (revision !== listing.updatedAt.getTime()) {
+    return { ok: false, error: "Listing changed in another tab. Refresh and try again." };
+  }
   const blockReason = hideListingBlockReason(listing);
   if (blockReason) return { ok: false, error: blockReason };
   const result = await listingOwnerTransition(listing.seller.userId, {
     listingId,
     operation: "HIDE",
+    expectedUpdatedAt: listing.updatedAt,
   });
   if (!result) return { ok: false, error: "Listing state changed; refresh and try again." };
   await syncThreshold(listing.sellerId);
@@ -174,19 +178,13 @@ export async function hideListingAction(listingId: string) {
   return { ok: true };
 }
 
-export async function unhideListingAction(listingId: string) {
-  const owned = await getOwnedListing(listingId);
-  if (!owned.ok) return { error: owned.error };
-  const listing = owned.listing;
-  const blockReason = unhideListingBlockReason(listing);
-  if (blockReason) return { error: blockReason };
-  return publishListingAction(listingId, listing.updatedAt.getTime());
-}
-
-export async function markSoldAction(listingId: string) {
+export async function markSoldAction(listingId: string, revision: number) {
   const owned = await getOwnedListing(listingId);
   if (!owned.ok) return { ok: false, error: owned.error };
   const listing = owned.listing;
+  if (revision !== listing.updatedAt.getTime()) {
+    return { ok: false, error: "Listing changed in another tab. Refresh and try again." };
+  }
   // Only ACTIVE and SOLD_OUT can be marked as sold
   if (listing.status !== "ACTIVE" && listing.status !== "SOLD_OUT") {
     return { ok: false, error: "Only active or sold-out listings can be marked sold." };
@@ -194,6 +192,7 @@ export async function markSoldAction(listingId: string) {
   const result = await listingOwnerTransition(listing.seller.userId, {
     listingId,
     operation: "MARK_SOLD",
+    expectedUpdatedAt: listing.updatedAt,
   });
   if (!result) return { ok: false, error: "Listing state changed; refresh and try again." };
   await syncThreshold(listing.sellerId);
@@ -202,15 +201,18 @@ export async function markSoldAction(listingId: string) {
   return { ok: true };
 }
 
-export async function deleteListingAction(listingId: string) {
+export async function deleteListingAction(listingId: string, revision: number) {
   const owned = await getOwnedListing(listingId);
   if (!owned.ok) return { ok: false, error: owned.error };
   const listing = owned.listing;
+  if (revision !== listing.updatedAt.getTime()) {
+    return { ok: false, error: "Listing changed in another tab. Refresh and try again." };
+  }
   const blockReason = deleteListingBlockReason(listing);
   if (blockReason) return { ok: false, error: blockReason };
   let outcome: "deleted" | "archived";
   try {
-    outcome = await deleteListingWithCleanup(listingId, listing.seller.userId);
+    outcome = await deleteListingWithCleanup(listingId, listing.seller.userId, revision);
   } catch (error) {
     return {
       ok: false,
@@ -233,10 +235,13 @@ export async function deleteListingAction(listingId: string) {
   return { ok: true, outcome };
 }
 
-export async function withdrawListingReviewAction(listingId: string) {
+export async function withdrawListingReviewAction(listingId: string, revision: number) {
   const owned = await getOwnedListing(listingId);
   if (!owned.ok) return { ok: false, error: owned.error };
   const listing = owned.listing;
+  if (revision !== listing.updatedAt.getTime()) {
+    return { ok: false, error: "This listing changed. Reload it before withdrawing the review." };
+  }
   const blockReason = withdrawReviewBlockReason(listing);
   if (blockReason) return { ok: false, error: blockReason };
 
@@ -251,29 +256,17 @@ export async function withdrawListingReviewAction(listingId: string) {
   return { ok: true };
 }
 
-export async function markAvailableAction(listingId: string) {
+export async function publishListingAction(listingId: string, expected: number): Promise<PublishListingResult> {
   const owned = await getOwnedListing(listingId);
   if (!owned.ok) return { error: owned.error };
   const listing = owned.listing;
-  const blockReason = markAvailableBlockReason(listing);
-  if (blockReason) return { error: blockReason };
-  // Seller-initiated reactivation must go through AI/admin review.
-  if (listing.status === "REJECTED") return { error: "Rejected listings must be edited and resubmitted." };
-  return publishListingAction(listingId, listing.updatedAt.getTime());
-}
-
-export async function publishListingAction(listingId: string, expected: number | "DRAFT" | "REJECTED"): Promise<PublishListingResult> {
-  const owned = await getOwnedListing(listingId);
-  if (!owned.ok) return { error: owned.error };
-  const listing = owned.listing;
-  // Workshop and Edit have a revision. Shop cards only carry the status
-  // displayed when the seller chose Publish or Resubmit.
-  const matches = typeof expected === "number"
-    ? expected === listing.updatedAt.getTime()
-    : (expected === "DRAFT" || expected === "REJECTED") && expected === listing.status;
-  if (!matches) {
+  if (expected !== listing.updatedAt.getTime()) {
     return { error: "This listing changed. Reload it and review the saved details before publishing." };
   }
+  const reactivationError = listing.status === ListingStatus.HIDDEN
+    ? unhideListingBlockReason(listing)
+    : listing.status === ListingStatus.SOLD ? markAvailableBlockReason(listing) : null;
+  if (reactivationError) return { error: reactivationError };
   const blockReason = publishListingBlockReason(listing);
   if (blockReason) return { error: blockReason };
 

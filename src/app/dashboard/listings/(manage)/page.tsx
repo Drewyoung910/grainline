@@ -226,7 +226,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
 
                     {l.status === "PENDING_REVIEW" && (
                       <InlineActionButton
-                        action={withdrawListingReview.bind(null, l.id)}
+                        action={withdrawListingReview.bind(null, l.id, l.updatedAt.getTime())}
                         confirm="Withdraw this listing from review and move it back to drafts?"
                         className={DASHBOARD_WARNING_ACTION_CLASS}
                       >
@@ -241,7 +241,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                             sold out; restocking is its next step. */}
                         {l.status === "ACTIVE" && (
                           <InlineActionButton
-                            action={setStatus.bind(null, l.id, ListingStatus.SOLD)}
+                            action={setStatus.bind(null, l.id, ListingStatus.SOLD, l.updatedAt.getTime())}
                             className={DASHBOARD_ACTION_CLASS}
                           >
                             Mark sold
@@ -252,7 +252,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                           <ResubmitButton listingId={l.id} revision={l.updatedAt.getTime()} label="Unhide" />
                         ) : l.status === "ACTIVE" || l.status === "SOLD_OUT" ? (
                           <InlineActionButton
-                            action={setStatus.bind(null, l.id, ListingStatus.HIDDEN)}
+                            action={setStatus.bind(null, l.id, ListingStatus.HIDDEN, l.updatedAt.getTime())}
                             className={DASHBOARD_ACTION_CLASS}
                           >
                             Hide
@@ -268,7 +268,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
 
                     {l.status !== "PENDING_REVIEW" && (
                       <InlineActionButton
-                        action={deleteListing.bind(null, l.id)}
+                        action={deleteListing.bind(null, l.id, l.updatedAt.getTime())}
                         confirm="Delete this listing? This action is permanent. Saved listings and back-in-stock subscriptions will be removed. Listings required for order, review, or conversation history will be retained only as an archived record."
                         className={DASHBOARD_DANGER_ACTION_CLASS}
                       >
