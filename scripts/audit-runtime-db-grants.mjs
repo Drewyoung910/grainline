@@ -496,6 +496,8 @@ export const RUNTIME_PRIVATE_TABLES = Object.freeze([
   "OrderDisputeRecovery",
   "OrderRefundReconciliation",
   "OrderPackage",
+  "RefundInspection",
+  "RefundObservation",
   "OrderSellerPayout",
   "OrderSellerPayoutAttempt",
   "OrderStaffCapability",
@@ -514,6 +516,8 @@ export const POLICYLESS_SERVICE_RLS_TABLES = Object.freeze([
   "OrderDisputeRecovery",
   "OrderRefundReconciliation",
   "OrderPackage",
+  "RefundInspection",
+  "RefundObservation",
   "OrderSellerPayout",
   "OrderSellerPayoutAttempt",
   "OrderStaffCapability",
@@ -569,6 +573,9 @@ export const STAFF_READ_FUNCTION_IDENTITIES = Object.freeze([
   "grainline_seller_staff_verification_target(text,text)",
   "grainline_seller_staff_orderability_state(text,text)",
   "grainline_order_staff_packages(text,text)",
+  "grainline_order_staff_review_version(text,text)",
+  "grainline_order_staff_review_reason(text,text)",
+  "grainline_order_staff_mark_reviewed_v2(text,text,text)",
   "grainline_order_staff_package_void(text,text,uuid,text)",
   "grainline_user_report_staff_open_count(text)",
   "grainline_user_report_staff_open_page(text,timestamp without time zone,text,integer)",
@@ -614,6 +621,9 @@ export const MIGRATION_STAFF_READ_FUNCTION_IDENTITIES = Object.freeze(
     "grainline_seller_staff_verification_target(text,text)",
     "grainline_seller_staff_orderability_state(text,text)",
     "grainline_order_staff_packages(text,text)",
+    "grainline_order_staff_review_version(text,text)",
+    "grainline_order_staff_review_reason(text,text)",
+    "grainline_order_staff_mark_reviewed_v2(text,text,text)",
     "grainline_order_staff_package_void(text,text,uuid,text)",
     "grainline_user_report_staff_open_count(text)",
     "grainline_user_report_staff_open_page(text,timestamp without time zone,text,integer)",
@@ -838,6 +848,11 @@ const NOTIFICATION_PRIVATE_RPC_FUNCTIONS = new Set([
 // a runtime RPC.
 export const RUNTIME_PRIVATE_FUNCTIONS = Object.freeze([
   "grainline_package_seed",
+  "grainline_refund_warning",
+  "grainline_refund_needs_review",
+  "grainline_order_staff_review_version",
+  "grainline_order_staff_review_reason",
+  "grainline_order_staff_mark_reviewed_v2",
   "grainline_package_sync",
   "grainline_next_package",
   "grainline_order_staff_packages",
@@ -1455,6 +1470,8 @@ export function staffReadFunctionIdentitiesForInventory(
   };
   const availableIdentities = (identities) => identities.filter((identity) =>
     functionNames.has(identity.slice(0, identity.indexOf("(")))
+    && !(identity === "grainline_order_staff_mark_reviewed(text,text)"
+      && functionNames.has("grainline_order_staff_mark_reviewed_v2"))
     && listingIdentityAllowed(identity));
   const combinedIdentities = [
     ...new Set([
@@ -3577,6 +3594,9 @@ export function deriveGrantInventory(rootDir = ROOT_DIR) {
   // reviewed seller transition, so it has no literal CREATE FUNCTION.
   const unitPackages = migrationSql.includes('CREATE TABLE public."OrderPackage"');
   if (unitPackages && !schemaTables.includes("OrderPackage")) schemaTables.push("OrderPackage");
+  for (const table of ["RefundInspection", "RefundObservation"]) {
+    if (migrationSql.includes(`CREATE TABLE public."${table}"`) && !schemaTables.includes(table)) schemaTables.push(table);
+  }
   // CI intentionally removes sealed successor migrations while replaying each
   // historical release prefix. Prisma schema remains at the branch tip during
   // those intermediate audits, so a successor-only model is expected only

@@ -20,7 +20,7 @@ import * as body from "../../src/lib/requestBody.ts";
 import * as shipping from "../../src/lib/shippingQuoteState.ts";
 import pg from "pg";
 import { packageSwitches } from "../../src/lib/packageStage.mjs";
-import { verifyPackageReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
+import { verifyPackageReadiness, verifyRefundReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
 import { inspectPackageRelease, CASE_MIGRATION, PACKAGE_MIGRATION, PACKAGE_SHA } from "../../scripts/order-package-release.mjs";
 import { deployReviewedTarget } from "../../scripts/order-package-deploy.mjs";
 import { HELD_MIGRATIONS } from "../../scripts/usability-read-projections-production-inspect.mjs";
@@ -188,11 +188,10 @@ async function race(first, second, labelFirst) {
 
 await owner.connect();
 const withRefunds = process.argv.includes("--with-refunds");
-const refundDrafts = withRefunds ? ["refund-observation-order.sql", "refund-lifecycle.sql"].map(file => {
-  const draft = readFileSync(join(findRepositoryRoot(), "docs/rls-drafts", file), "utf8");
-  assert.deepEqual(draft.match(/^(?:BEGIN|COMMIT|ROLLBACK);/gm), ["BEGIN;", "COMMIT;"]);
-  return draft;
-}) : [];
+const refundMigration = "20261213020000_prepare_refund_lifecycle";
+const refundDir = join(findRepositoryRoot(), "prisma/staged", refundMigration);
+const refundSql = withRefunds ? readFileSync(join(refundDir, "migration.sql"), "utf8") : "";
+if (withRefunds) assert.deepEqual(refundSql.match(/^(?:BEGIN|COMMIT|ROLLBACK);/gm), ["BEGIN;", "COMMIT;"]);
 const lab = mkdtempSync(join(tmpdir(), "grainline-labels-"));
 try {
   const [info] = (await owner.query(`SELECT current_user,current_database() AS db,
@@ -201,8 +200,7 @@ try {
   assertDisposablePostgresTarget(target.href, info.version, { expectedMajor: "17" });
   assert.equal(info.current_user, "ci");
   assert.equal(info.db, "grainline_ci");
-  assert.equal(info.marker, withRefunds ? "refund_ordering" : "label_claims");
-  if (withRefunds) assert.ok(!process.argv.includes("--held"), "Refund drafts require the full predecessor chain");
+  assert.equal(info.marker, withRefunds && !process.argv.includes("--held") ? "refund_ordering" : "label_claims");
   const root = findRepositoryRoot();
   const name = PACKAGE_MIGRATION;
   const staged = join(root, "prisma/staged", name);
@@ -312,11 +310,18 @@ try {
   const baseline = await predecessors();
   assert.equal(baseline.length, 6);
   if (withRefunds) {
+    await owner.query("BEGIN");
+    try {
+      await owner.query("ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO grainline_direct_upload_cleanup_v2");
+      await assert.rejects(owner.query(refundSql.replace(/^(?:BEGIN|COMMIT);/gm, "")), /Unexpected refund execution grant/);
+    } finally {
+      await owner.query("ROLLBACK");
+    }
     // Simulate a failed final check after installing in the opposite order.
     // DDL stays inside this transaction. Neither draft enters Prisma history.
     await owner.query("BEGIN");
     try {
-      for (const draft of refundDrafts) await owner.query(draft.replace(/^(?:BEGIN|COMMIT);/gm, ""));
+      await owner.query(refundSql.replace(/^(?:BEGIN|COMMIT);/gm, ""));
       await owner.query(sql);
       await owner.query("SET LOCAL search_path TO DEFAULT");
       const locked = await owner.query(`
@@ -448,6 +453,44 @@ try {
     assert.equal(await packageOid(), installed);
     assert.deepEqual(await snapshot(), before);
     console.log("PG17 paused after first box, both package records survived Prisma deploy");
+  }, async staff => {
+    cpSync(refundDir, join(migrations, refundMigration), { recursive: true });
+    const combined = deriveGrantInventory(lab);
+    prismaRoot = lab;
+    prisma("deploy");
+    prisma("status");
+    const refundLedger = async () => (await owner.query(`SELECT checksum, applied_steps_count, finished_at,
+      'public."RefundInspection"'::regclass::oid AS inspection, 'public."RefundObservation"'::regclass::oid AS observation
+      FROM public._prisma_migrations WHERE migration_name=$1 AND rolled_back_at IS NULL`, [refundMigration])).rows;
+    const committed = await refundLedger();
+    assert.equal(committed.length, 1);
+    assert.equal(committed[0].checksum, listMigrationArtifacts(lab).find(m => m.name === refundMigration).checksum);
+    assert.equal(committed[0].applied_steps_count, 1);
+    assert.ok(committed[0].finished_at);
+    await verifyRefundReadiness(a.db, "ci");
+    await verifyRefundReadiness(staff, "ci");
+    const absent = await owner.query(`SELECT proname FROM pg_proc WHERE pronamespace='public'::regnamespace
+      AND proname IN ('grainline_order_staff_match_test_refunds','grainline_order_staff_refund_snapshot',
+        'grainline_refund_match_version','grainline_refund_interrupted_match')`);
+    assert.deepEqual(absent.rows, []);
+    assert.deepEqual(await auditGrants(combined), []);
+    await owner.query("GRANT EXECUTE ON FUNCTION public.grainline_order_staff_mark_reviewed(text,text) TO grainline_staff_read_runtime");
+    await assert.rejects(verifyRefundReadiness(staff, "ci"), /readiness gate stopped/);
+    assert.match((await auditGrants(combined)).join("\n"), /effective function authority drifted: .*grainline_order_staff_mark_reviewed\(/);
+    await owner.query(`REVOKE EXECUTE ON FUNCTION public.grainline_refund_create_allowed(text,text,text) FROM grainline_app_runtime;
+      REVOKE EXECUTE ON FUNCTION public.grainline_order_staff_review_version(text,text) FROM grainline_staff_read_runtime`);
+    await assert.rejects(verifyRefundReadiness(a.db, "ci"), /readiness gate stopped/);
+    const failures = (await auditGrants(combined)).join("\n");
+    assert.match(failures, /grainline_refund_create_allowed.*lacks EXECUTE/);
+    assert.match(failures, /grainline_staff_read_runtime effective function authority drifted/);
+    assert.doesNotMatch(failures, /grainline_order_staff_review_version/);
+    // A restart after postflight failure must not recreate either table.
+    prisma("deploy");
+    assert.deepEqual(await refundLedger(), committed);
+    await createCiRoleScriptCallbacks().convergeRoles(createPostgresAdapter(owner), findRepositoryRoot(), { migration: null });
+    assert.deepEqual(await auditGrants(combined), []);
+    assert.deepEqual(await refundLedger(), committed);
+    console.log("PG17 staged refunds applied, grant drift detected and repaired");
   });
   await mixedPackages(a, b);
   await interruptPackages(a, b, staffDb);
@@ -457,7 +500,7 @@ try {
   await Promise.all([...connections, owner].map(db => db.end()));
 }
 
-async function packages(a, b, afterPause) {
+async function packages(a, b, afterPause, installRefunds) {
   await assert.rejects(a.db.query('SELECT * FROM public."OrderPackage"'), { code: "42501" });
   await assert.rejects(a.db.query("SELECT public.grainline_next_package('x')"), { code: "42501" });
   const orderId = await paidPackageOrder(a);
@@ -474,6 +517,7 @@ async function packages(a, b, afterPause) {
   for (const client of [a.db, staffDb]) {
     for (const stage of ["prepared","paused"]) await buildGate(client, stage);
     await assert.rejects(buildGate(client, "active"), /readiness gate stopped/);
+    await assert.rejects(verifyRefundReadiness(client, "ci"), /readiness gate stopped/);
   }
   for (const [damage, restore, client] of [
     ["GRANT EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_release(text,text,text,bigint,text,text) TO grainline_staff_read_runtime",
@@ -777,7 +821,9 @@ async function packages(a, b, afterPause) {
       assert.ok(beforeRefunds.stripeTransferId);
       assert.equal(beforeRefunds.deducted, 12200);
       assert.ok(beforeRefunds.labelClawbackGeneration > 0);
-      for (const draft of refundDrafts) await owner.query(draft);
+      await installRefunds(staffDb);
+      for (const client of [a.db, staffDb]) await verifyRefundReadiness(client, "ci");
+      await assert.rejects(staffDb.query("SELECT public.grainline_order_staff_mark_reviewed('agent',$1)", [orderId]), { code: "42501" });
       for (const client of [a.db, staffDb]) {
         await assert.rejects(client.query('SELECT * FROM public."RefundInspection"'), { code: "42501" });
         await assert.rejects(client.query('SELECT * FROM public."RefundObservation"'), { code: "42501" });

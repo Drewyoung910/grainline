@@ -341,9 +341,13 @@ GRANT EXECUTE ON FUNCTION
 GRANT EXECUTE ON FUNCTION
   public.grainline_order_staff_detail_v2(text, text)
   TO :"staff_role";
+SELECT pg_catalog.to_regclass('public."RefundInspection"') IS NULL AS legacy_review
+\gset
+\if :legacy_review
 GRANT EXECUTE ON FUNCTION
   public.grainline_order_staff_mark_reviewed(text, text)
   TO :"staff_role";
+\endif
 GRANT EXECUTE ON FUNCTION
   public.grainline_order_staff_record_label_voided(text, text)
   TO :"staff_role";
@@ -435,6 +439,9 @@ WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL;
 WITH optional_user_report_staff(function_signature) AS (
   VALUES
     ('public."grainline_order_staff_packages"(text, text)'),
+    ('public."grainline_order_staff_review_version"(text, text)'),
+    ('public."grainline_order_staff_review_reason"(text, text)'),
+    ('public."grainline_order_staff_mark_reviewed_v2"(text, text, text)'),
     ('public."grainline_order_staff_package_void"(text, text, uuid, text)'),
     ('public."grainline_user_report_staff_open_count"(text)'),
     ('public."grainline_user_report_staff_open_page"(text, timestamp without time zone, text, integer)'),
@@ -534,7 +541,6 @@ WITH table_authority AS (
   VALUES
     ('public."grainline_order_staff_page_v2"(text, text, integer, integer)'),
     ('public."grainline_order_staff_detail_v2"(text, text)'),
-    ('public."grainline_order_staff_mark_reviewed"(text, text)'),
     ('public."grainline_order_staff_record_label_voided"(text, text)'),
     ('public."grainline_order_staff_append_note"(text, text, text)'),
     ('public."grainline_order_staff_capability_mint"(text, text, text, jsonb)'),
@@ -581,6 +587,9 @@ WITH table_authority AS (
   FROM (
     VALUES
       ('public."grainline_order_staff_packages"(text, text)'),
+      ('public."grainline_order_staff_review_version"(text, text)'),
+      ('public."grainline_order_staff_review_reason"(text, text)'),
+      ('public."grainline_order_staff_mark_reviewed_v2"(text, text, text)'),
     ('public."grainline_order_staff_package_void"(text, text, uuid, text)'),
       ('public."grainline_user_report_staff_open_count"(text)'),
       ('public."grainline_user_report_staff_open_page"(text, timestamp without time zone, text, integer)'),
@@ -614,6 +623,9 @@ WITH table_authority AS (
       ('public."grainline_admin_audit_ban_repair_append"(text, text, text, jsonb)')
   ) AS admin_audit_candidate(function_signature)
   WHERE pg_catalog.to_regprocedure(function_signature) IS NOT NULL
+  UNION ALL
+  SELECT 'public."grainline_order_staff_mark_reviewed"(text, text)'
+  WHERE pg_catalog.to_regclass('public."RefundInspection"') IS NULL
 ), expected_authority AS (
   SELECT function_signature,
          pg_catalog.has_function_privilege(

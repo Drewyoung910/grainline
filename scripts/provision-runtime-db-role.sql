@@ -4158,6 +4158,8 @@ FROM (
     ('OrderDisputeRecovery'),
     ('OrderRefundReconciliation'),
     ('OrderPackage'),
+    ('RefundInspection'),
+    ('RefundObservation'),
     ('OrderSellerPayout'),
     ('OrderSellerPayoutAttempt'),
     ('UserClerkLifecycleSync'),
@@ -5535,6 +5537,15 @@ SELECT format(
 -- generation are database-derived; ordinary runtime receives EXECUTE only.
 WITH order_label_authority(function_signature) AS (
   VALUES
+    ('public."grainline_order_refund_observe"(text, bigint, text, bigint, text, text, text, integer, text, text)'),
+    ('public."grainline_refund_inspection_begin"(text, text)'),
+    ('public."grainline_refund_inspection_finish"(text, text, uuid, boolean, text)'),
+    ('public."grainline_refund_create_allowed"(text, text, text)'),
+    ('public."grainline_order_staff_review_version"(text, text)'),
+    ('public."grainline_order_staff_review_reason"(text, text)'),
+    ('public."grainline_order_staff_mark_reviewed_v2"(text, text, text)'),
+    ('public."grainline_refund_warning"(text, text)'),
+    ('public."grainline_refund_needs_review"(text)'),
     ('public."grainline_order_staff_packages"(text, text)'),
     ('public."grainline_order_staff_package_void"(text, text, uuid, text)'),
     ('public."grainline_next_package"(text)'),
@@ -5564,6 +5575,10 @@ SELECT format(
 
 WITH order_label_runtime(function_signature) AS (
   VALUES
+    ('public."grainline_order_refund_observe"(text, bigint, text, bigint, text, text, text, integer, text, text)'),
+    ('public."grainline_refund_inspection_begin"(text, text)'),
+    ('public."grainline_refund_inspection_finish"(text, text, uuid, boolean, text)'),
+    ('public."grainline_refund_create_allowed"(text, text, text)'),
     ('public."grainline_order_packages"(text, text)'),
     ('public."grainline_order_package_ship"(uuid, text, text, text, text, text)'),
     ('public."grainline_order_package_download"(text, text, uuid)'),

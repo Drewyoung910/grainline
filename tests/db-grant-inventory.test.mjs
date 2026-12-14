@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -716,6 +716,11 @@ const {
   withAppliedSellerProfilePredecessorRetirement,
 } = await import("../scripts/audit-runtime-db-grants.mjs");
 
+const usabilityReadProjectionFunctions = [
+  "grainline_order_seller_list_group", "grainline_order_seller_group_counts",
+  "grainline_order_seller_group_page", "grainline_notification_filtered_page",
+];
+
 describe("temporary SellerProfile CI isolation", () => {
   it("is absent by default and accepted only for exact loopback GitHub CI", () => {
     const sellerProfilePublicIsolationSupported = source(
@@ -1285,6 +1290,11 @@ describe("database grant inventory guardrails", () => {
     const privateMessageAttachmentsAudited = source(
       "scripts/audit-runtime-db-grants.mjs",
     ).includes('"MessageAttachment"');
+    // The historical User replay runs this test with the immutable pre-SellerProfile audit.
+    // Only that exact file predates the staged package and refund tables.
+    const historicalAudit = createHash("sha256").update(source("scripts/audit-runtime-db-grants.mjs")).digest("hex")
+      === "4cf9290290f297703abc2547c2c268d74157b950277e380978d4f45d34df1d80";
+    const stagedTables = historicalAudit ? [] : ["OrderPackage", "RefundInspection", "RefundObservation"];
     assert.deepEqual(RUNTIME_PRIVATE_TABLES, [
       ...(privateMessageAttachmentsAudited ? ["MessageAttachment"] : []),
       "CaseResolutionClaim",
@@ -1294,7 +1304,7 @@ describe("database grant inventory guardrails", () => {
       "DirectUploadReference",
       "OrderDisputeRecovery",
       "OrderRefundReconciliation",
-      "OrderPackage",
+      ...stagedTables,
       ...(orderSellerPayoutAudited
         ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
         : []),
@@ -1315,7 +1325,7 @@ describe("database grant inventory guardrails", () => {
       "DirectUploadReference",
       "OrderDisputeRecovery",
       "OrderRefundReconciliation",
-      "OrderPackage",
+      ...stagedTables,
       ...(orderSellerPayoutAudited
         ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
         : []),
@@ -1872,7 +1882,7 @@ describe("database grant inventory guardrails", () => {
         "DirectUploadReference",
         "OrderDisputeRecovery",
         "OrderRefundReconciliation",
-        "OrderPackage",
+        ...stagedTables,
         ...(orderSellerPayoutAudited
           ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
           : []),
@@ -1893,7 +1903,7 @@ describe("database grant inventory guardrails", () => {
         "DirectUploadReference",
         "OrderDisputeRecovery",
         "OrderRefundReconciliation",
-        "OrderPackage",
+        ...stagedTables,
         ...(orderSellerPayoutAudited
           ? ["OrderSellerPayout", "OrderSellerPayoutAttempt"]
           : []),
@@ -4489,10 +4499,6 @@ describe("database grant inventory guardrails", () => {
     const usabilityReadProjectionsPrepared = existsSync(
       "prisma/migrations/20261212010000_prepare_usability_read_projections/migration.sql",
     );
-    const usabilityReadProjectionFunctions = [
-      "grainline_order_seller_list_group", "grainline_order_seller_group_counts",
-      "grainline_order_seller_group_page", "grainline_notification_filtered_page",
-    ];
     const supportRequestRlsEnabled =
       typeof supportRequestRlsActivationExpected === "function"
       && supportRequestRlsActivationExpected(inventory);
@@ -8161,12 +8167,16 @@ describe("database grant inventory guardrails", () => {
         ? EMAIL_PROVIDER_ELIGIBILITY_FENCE_SOURCE_NEW_FUNCTION_NAMES
         : []),
     ]);
+    // User replay pairs the historic provisioning file with the current projections on disk.
+    const historicProvision = createHash("sha256").update(provision).digest("hex")
+      === "a707ca8834f2eaa06c5fd6296d8becf5932d20dbed24b39a558653ba35e05031";
     const provisionedFunctionNames = (sellerProfilePublicProvisioningPresent
       ? inventory.functions
       : inventory.functions.filter(
           (functionName) => ![
             ...SELLER_PROFILE_PUBLIC_CANDIDATE_FUNCTION_NAMES,
             ...SELLER_PROFILE_PUBLIC_VISIBILITY_MIRROR_PRIVATE_FUNCTION_NAMES,
+            ...(historicProvision ? usabilityReadProjectionFunctions : []),
           ].includes(functionName),
         )).filter(
           (functionName) => savedBlogPostProvisioningPresent

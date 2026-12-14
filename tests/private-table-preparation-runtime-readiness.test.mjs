@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { packageSwitches } from "../src/lib/packageStage.mjs";
@@ -93,6 +94,19 @@ test("private-table readiness catalog covers the exact reviewed preparation batc
     assert.equal(sha256(sourceByIdentity.get(entry.identity)), entry.sourceSha256);
     assert.ok(["runtime", "staff"].includes(entry.executeRole));
   }
+});
+
+test("featured eligibility correction is accepted only with its reviewed body", () => {
+  const identity = "grainline_seller_owner_featured_listing_toggle(text, text)";
+  const expected = PRIVATE_TABLE_RUNTIME_READINESS_FUNCTIONS.filter(entry => entry.identity === identity);
+  assert.equal(expected.length, 1);
+  const sql = readFileSync("prisma/migrations/20261201010000_correct_seller_featured_listing_eligibility/migration.sql", "utf8");
+  const body = sql.split("$grainline_seller_owner_featured_listing_toggle$")[1];
+  const role = "grainline_app_runtime";
+  const rows = readyRows(expected, role, new Map([[identity, body]]));
+  assert.deepEqual(collectPrivateTableRuntimeReadinessIssues(rows, expected, role), []);
+  rows[0].source += " ";
+  assert.deepEqual(collectPrivateTableRuntimeReadinessIssues(rows, expected, role), [`${identity} body drifted`]);
 });
 
 test("readiness issue collector rejects missing, wrong-role and drifted functions", () => {
@@ -199,6 +213,10 @@ test("production readiness accepts sealed activated runtime bodies read-only", a
     async connect() { calls.push(this.staff ? "staff-connect" : "runtime-connect"); }
     async query(sql, values) {
       calls.push(`${this.staff ? "staff" : "runtime"}:${sql}`);
+      if (sql.includes("grainline_refund_inspection_begin")) {
+        assert.deepEqual(values, ["neondb_owner"]);
+        return { rows: [{ ready: true }] };
+      }
       if (/WITH expected/u.test(sql)) {
         const role = this.staff
           ? "grainline_staff_read_runtime"
@@ -240,6 +258,7 @@ test("production readiness accepts sealed activated runtime bodies read-only", a
   );
   assert.ok(calls.some((call) => call.includes("runtime:BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")));
   assert.ok(calls.some((call) => call.includes("staff:BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")));
+  assert.equal(calls.filter(call => call.includes("grainline_refund_inspection_begin")).length, 2);
   assert.deepEqual(calls.slice(-2), ["staff:COMMIT", "staff-end"]);
 });
 

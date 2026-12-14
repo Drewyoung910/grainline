@@ -1,0 +1,972 @@
+-- Staged only. Staff test matching and inspection overrides are excluded.
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '5s';
+SET LOCAL search_path = pg_catalog;
+DO $draft$
+DECLARE
+  spec record;
+  routine oid;
+  before_row pg_catalog.pg_proc%ROWTYPE;
+  definition text;
+  predicate text;
+BEGIN
+  IF session_user <> current_user OR current_user IN ('grainline_app_runtime','grainline_staff_read_runtime')
+     OR NOT EXISTS (SELECT FROM pg_roles WHERE rolname=current_user AND (rolsuper OR rolbypassrls))
+     OR (SELECT count(*) FROM pg_class WHERE oid IN ('public."Order"'::regclass,'public."OrderPaymentEvent"'::regclass)
+         AND relowner=current_user::regrole AND relrowsecurity AND relforcerowsecurity) <> 2 THEN
+    RAISE EXCEPTION 'Unexpected refund predecessor or owner';
+  END IF;
+
+  FOR spec IN SELECT * FROM (VALUES
+    ('public.grainline_order_payment_signed_refund_apply(text,bigint,text,bigint,integer,text,text,integer,text,bigint,text)', 'writer',
+     '16eeb08159372d9d255fe7dfc7ad8bfb435df5cc196d1eabc92c70f7aaec9147',
+     '38dcba3d7888492af35ad01c32024c6884cb32dd025a2ec056b7ac66c1844cdf'),
+    ('public.grainline_order_payment_signed_dispute_apply(text,bigint,text,text,bigint,integer,text,text,text)','dispute',
+     '22cfae237efbc100b05a2ff5b8e1df3008c16ce153c188afd78d413d63a2125d',
+     '0881e65f25f6dbef73d985b6c5e3bec5b0b1a28c24b404604497bff29268404d'),
+    ('public.grainline_order_payment_buyer_refund_outcomes(text,text[])','payment',
+     'c258773af169fc40bcb8719cf9124bac1dd43645b5cd0dec748a2a48765de068',
+     'f728fe05390a916ae9d03b047f2dc02a58bac98806b92b500bdfaf22229e29bb'),
+    ('public.grainline_order_payment_seller_refund_outcomes(text,text[])','payment',
+     '7fa1844be9af9f6dafc3fd1bb7fe32de4240e82375b68ded9ec51c2ff3bb95ed',
+     'c75141f5f18d9d3d4a70113e8796770c9868cffb24970097d3c054f46c09ac38'),
+    ('public.grainline_order_seller_list_group(text)','p',
+     'd36e377825c7d40f900fabf5cacba1da570ae0c6e143199b4f0ad28a747599bb',
+     '73495ea252a0336f924d12eec4a811544118bd8c4b9feb82f01c428be9e57c56')
+  ) AS signatures(signature, source_alias, old_hash, new_hash)
+  LOOP
+    routine := spec.signature::regprocedure;
+    SELECT * INTO STRICT before_row FROM pg_proc WHERE oid = routine;
+    definition := pg_get_functiondef(routine);
+    IF before_row.proowner <> current_user::regrole OR NOT before_row.prosecdef
+       OR before_row.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+       OR encode(sha256(convert_to(definition,'UTF8')), 'hex') IS DISTINCT FROM spec.old_hash
+       OR has_function_privilege('grainline_app_runtime', routine, 'EXECUTE') IS DISTINCT FROM (spec.source_alias <> 'p')
+       OR EXISTS (
+         SELECT 1 FROM aclexplode(COALESCE(before_row.proacl, acldefault('f',before_row.proowner))) a
+         WHERE a.privilege_type = 'EXECUTE' AND a.grantee <> before_row.proowner
+           AND (a.grantee <> 'grainline_app_runtime'::regrole OR a.is_grantable)
+       ) THEN
+      RAISE EXCEPTION 'Unexpected refund authority or privileges on %', spec.signature;
+    END IF;
+
+    IF spec.source_alias = 'writer' THEN
+      EXECUTE $helper$
+        CREATE FUNCTION public.grainline_refund_warning(existing text, warning text)
+        RETURNS text LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $body$
+          SELECT CASE WHEN strpos(COALESCE(existing,''), warning)=0
+            AND char_length(concat_ws(E'\n',NULLIF(existing,''),warning)) <= 10000
+            THEN concat_ws(E'\n',NULLIF(existing,''),warning) ELSE existing END
+        $body$
+      $helper$;
+      REVOKE ALL ON FUNCTION public.grainline_refund_warning(text,text)
+        FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
+      definition := replace(definition, $old$  event_metadata jsonb;$old$, $new$  event_metadata jsonb;
+  superseded boolean;$new$);
+      -- Preserve earlier payment, shipping and label evidence even if a new
+      -- warning does not fit. Keep the two original warning expressions.
+      definition := replace(definition, '"reviewNote" = CASE
+             WHEN refund_exceeds_order_total', '"reviewNote" = public.grainline_refund_warning(orders."reviewNote", CASE
+             WHEN refund_exceeds_order_total');
+      definition := replace(definition, '           END
+     WHERE orders.id = source_order.id;', '           END)
+     WHERE orders.id = source_order.id;');
+      definition := replace(definition, $old$    has_local_refund AND source_order."sellerRefundId" = refund_object_id;$old$, $new$    has_local_refund AND source_order."sellerRefundId" = refund_object_id
+    AND source_order."sellerRefundAmountCents" IS NOT DISTINCT FROM p_amount_refunded_cents;$new$);
+      definition := replace(definition, $old$  payment_event_id := pg_catalog.gen_random_uuid()::text;$old$, $new$  -- A charge snapshot cannot authorize releasing a larger existing
+  -- refund hold. Keep all provider evidence for separate reconciliation.
+  superseded := COALESCE(NOT has_active_claim
+    AND source_order."sellerRefundId" NOT IN ('pending','ambiguous_refund_pending_reconciliation')
+    AND source_order."sellerRefundAmountCents" > p_amount_refunded_cents, false);
+  IF superseded THEN
+    event_metadata := event_metadata || '{"supersededRefundObservation":true}'::jsonb;
+    classification_reason := 'refund_total_decreased';
+    event_description := 'Lower charge refund total retained for staff reconciliation.';
+  END IF;
+
+  payment_event_id := pg_catalog.gen_random_uuid()::text;$new$);
+      definition := replace(definition, $old$  IF source_order."sellerRefundId" = refund_object_id OR has_active_claim THEN
+    did_update := false;
+  ELSIF is_additional_external_refund THEN$old$, $new$  IF superseded THEN
+    IF NOT COALESCE(source_order."reviewNeeded", false) THEN
+      UPDATE public."Order" SET "reviewNeeded" = true,
+        "reviewNote" = public.grainline_refund_warning("reviewNote",
+          'Stripe reported a lower charge refund total. Check provider records before fulfillment.')
+      WHERE id = source_order.id;
+      did_update := true;
+    END IF;
+  ELSIF has_active_claim OR is_known_local_refund THEN
+    did_update := false;
+  ELSIF source_order."sellerRefundId" = refund_object_id THEN
+    -- Previously the matching-ID branch made no change. Preserve its
+    -- identity, locks and review evidence while blocking a larger refund.
+    UPDATE public."Order" SET "reviewNeeded" = true,
+      "sellerRefundAmountCents" = p_amount_refunded_cents,
+      "reviewNote" = public.grainline_refund_warning("reviewNote",
+        'Stripe reported a larger charge refund total for an existing refund ID. Check all refunds before fulfillment.')
+    WHERE id = source_order.id;
+    did_update := true;
+  ELSIF is_additional_external_refund THEN$new$);
+    ELSIF spec.source_alias = 'dispute' THEN
+      definition := replace(definition,
+        $old$"reviewNote" =
+             'Stripe reported conflicting dispute states at the same provider second; staff must reconcile before further automated dispute actions.'$old$,
+        $new$"reviewNote" = public.grainline_refund_warning(orders."reviewNote",
+             'Stripe reported conflicting dispute states at the same provider second; staff must reconcile before further automated dispute actions.')$new$);
+      definition := replace(definition, '"reviewNote" = event_description,',
+        '"reviewNote" = public.grainline_refund_warning(orders."reviewNote",event_description),');
+    ELSE
+      -- A single successful refund only proves its own amount. Keep the raw
+      -- status on the ledger but do not mark the entire charge settled.
+      IF spec.source_alias = 'payment' THEN
+        definition := replace(definition, $old$      payment.status,$old$, $new$      CASE WHEN payment.metadata->>'stripeEventType' = 'charge.refunded'
+                  AND (payment.metadata->>'totalRefundedCents' IS DISTINCT FROM payment."amountCents"::text
+                       OR source_order."sellerRefundAmountCents" > payment."amountCents")
+                  AND pg_catalog.lower(payment.status) = 'succeeded'
+             THEN 'refunded' ELSE payment.status END AS status,$new$);
+      ELSE
+        definition := replace(definition, $old$SELECT p.id, p.status, p."amountCents"$old$, $new$SELECT p.id, CASE WHEN p.metadata->>'stripeEventType' = 'charge.refunded'
+                         AND (p.metadata->>'totalRefundedCents' IS DISTINCT FROM p."amountCents"::text
+                              OR o."sellerRefundAmountCents" > p."amountCents")
+                         AND pg_catalog.lower(p.status) = 'succeeded'
+                    THEN 'refunded' ELSE p.status END AS status, p."amountCents"$new$);
+      END IF;
+      predicate := spec.source_alias || '."eventType" = ''REFUND''';
+      definition := replace(definition, predicate, predicate || E'\n       AND (' ||
+        spec.source_alias || $filter$.metadata->'supersededRefundObservation') IS DISTINCT FROM 'true'::jsonb$filter$);
+    END IF;
+    IF encode(sha256(convert_to(definition,'UTF8')), 'hex') IS DISTINCT FROM spec.new_hash THEN
+      RAISE EXCEPTION 'Unexpected refund authority replacement on % (%)', spec.signature, encode(sha256(convert_to(definition,'UTF8')), 'hex');
+    END IF;
+    EXECUTE definition;
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_proc p
+      WHERE p.oid = routine AND p.proowner = before_row.proowner
+        AND p.proacl IS NOT DISTINCT FROM before_row.proacl
+        AND p.proconfig IS NOT DISTINCT FROM before_row.proconfig AND p.prosecdef
+        AND encode(sha256(convert_to(pg_get_functiondef(routine),'UTF8')), 'hex') = spec.new_hash
+    ) THEN
+      RAISE EXCEPTION 'Refund ordering postflight failed on %', spec.signature;
+    END IF;
+  END LOOP;
+END
+$draft$;
+
+CREATE TABLE public."RefundObservation" (
+  "eventId" text PRIMARY KEY,
+  "orderId" text NOT NULL REFERENCES public."Order"(id) ON DELETE RESTRICT,
+  "refundId" text NOT NULL,
+  "eventType" text NOT NULL CHECK ("eventType" IN ('refund.failed','refund.updated')),
+  "eventSeconds" bigint NOT NULL,
+  "amountCents" integer NOT NULL CHECK ("amountCents" > 0),
+  currency text NOT NULL CHECK (currency ~ '^[a-z]{3}$'),
+  status text NOT NULL CHECK (status IN ('failed','canceled','requires_action','pending','succeeded')),
+  "recordedAt" timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX ON public."RefundObservation" ("orderId","refundId");
+CREATE INDEX ON public."RefundObservation" ("refundId");
+REVOKE ALL ON public."RefundObservation" FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+ALTER TABLE public."RefundObservation" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."RefundObservation" FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION public.grainline_order_refund_observe(
+  p_event text, p_generation bigint, p_type text, p_seconds bigint, p_refund text,
+  p_charge text, p_intent text, p_cents integer, p_currency text, p_status text
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $observe$
+DECLARE
+  lease public."StripeWebhookEvent"%ROWTYPE;
+  purchase record;
+  previous public."RefundObservation"%ROWTYPE;
+  epoch_now bigint := extract(epoch FROM clock_timestamp())::bigint;
+  note text;
+BEGIN
+  IF session_user <> 'grainline_app_runtime'
+     OR p_event IS NULL OR p_event !~ '^evt_[A-Za-z0-9]{1,251}$'
+     OR p_generation IS NULL OR p_generation < 1
+     OR p_type IS NULL OR p_type NOT IN ('refund.failed','refund.updated')
+     OR p_seconds IS NULL OR p_seconds NOT BETWEEN epoch_now - 2678400 AND epoch_now + 600
+     OR p_refund IS NULL OR p_refund !~ '^re_[A-Za-z0-9]{1,217}$'
+     OR p_charge IS NULL OR p_charge !~ '^ch_[A-Za-z0-9]{1,252}$'
+     OR p_intent IS NULL OR p_intent !~ '^pi_[A-Za-z0-9]{1,252}$'
+     OR p_cents IS NULL OR p_cents < 1 OR p_currency IS NULL OR p_currency !~ '^[a-z]{3}$'
+     OR p_status IS NULL OR p_status NOT IN ('failed','canceled','requires_action','pending','succeeded')
+     OR (p_type = 'refund.failed' AND p_status <> 'failed') THEN
+    RAISE EXCEPTION 'Invalid refund observation' USING ERRCODE='23514';
+  END IF;
+  SELECT * INTO lease FROM public."StripeWebhookEvent" WHERE id=p_event FOR UPDATE;
+  IF NOT FOUND OR lease.type IS DISTINCT FROM p_type OR lease."sourceObjectId" IS DISTINCT FROM p_refund
+     OR lease."claimGeneration" <> p_generation OR lease."processedAt" IS NOT NULL
+     OR lease."processingStartedAt" IS NULL THEN
+    RAISE EXCEPTION 'Refund receipt no longer current' USING ERRCODE='23514';
+  END IF;
+  PERFORM pg_advisory_xact_lock(913337, hashtext(p_charge));
+  PERFORM pg_advisory_xact_lock(913338, hashtext(p_refund));
+  SELECT id, "chargedTotalCents"
+    INTO purchase FROM public."Order" WHERE "stripeChargeId"=p_charge
+      AND "stripePaymentIntentId"=p_intent AND lower(currency)=p_currency AND "paidAt" IS NOT NULL
+    FOR UPDATE;
+  IF NOT FOUND OR purchase."chargedTotalCents" IS NULL OR p_cents > purchase."chargedTotalCents" THEN
+    RAISE EXCEPTION 'Refund payment mismatch' USING ERRCODE='23514';
+  END IF;
+  SELECT * INTO previous FROM public."RefundObservation" WHERE "eventId"=p_event;
+  IF FOUND THEN
+    IF (previous."orderId",previous."refundId",previous."eventType",previous."eventSeconds",
+        previous."amountCents",previous.currency,previous.status)
+       IS DISTINCT FROM (purchase.id,p_refund,p_type,p_seconds,p_cents,p_currency,p_status) THEN
+      RAISE EXCEPTION 'Conflicting refund replay' USING ERRCODE='23514';
+    END IF;
+    RETURN 'replay';
+  END IF;
+  IF EXISTS (SELECT FROM public."RefundObservation" r WHERE r."refundId"=p_refund
+               AND (r."orderId" <> purchase.id OR r."amountCents" <> p_cents))
+    OR EXISTS (SELECT FROM public."OrderPaymentEvent" e WHERE e."stripeObjectId"=p_refund
+               AND e."eventType"='REFUND' AND (e."orderId" <> purchase.id
+                 OR e."amountCents" IS DISTINCT FROM p_cents OR e.currency <> p_currency)) THEN
+    RAISE EXCEPTION 'Conflicting refund identity' USING ERRCODE='23514';
+  END IF;
+  INSERT INTO public."RefundObservation" ("eventId","orderId","refundId","eventType",
+    "eventSeconds","amountCents",currency,status)
+    VALUES (p_event,purchase.id,p_refund,p_type,p_seconds,p_cents,p_currency,p_status);
+  -- A provider update never establishes settlement or authorizes a retry.
+  -- Preserve contradictory evidence even if it precedes the first charge notice.
+  IF p_status IN ('failed','canceled','requires_action') OR NOT EXISTS (
+    SELECT FROM public."OrderPaymentEvent" e WHERE e."orderId"=purchase.id
+      AND e."stripeObjectId"=p_refund AND e."eventType"='REFUND'
+      AND e.status IS NOT DISTINCT FROM p_status
+  ) THEN
+    note := 'Stripe refund update (' || p_status || ', ' || p_refund ||
+            '). Verify the current refund and any transfer reversals before taking action.';
+    UPDATE public."Order" SET "reviewNeeded"=true,
+      "reviewNote"=public.grainline_refund_warning("reviewNote",note)
+      WHERE id=purchase.id;
+  END IF;
+  RETURN 'recorded';
+END
+$observe$;
+REVOKE ALL ON FUNCTION public.grainline_order_refund_observe(text,bigint,text,bigint,text,text,text,integer,text,text)
+  FROM PUBLIC, grainline_staff_read_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_order_refund_observe(text,bigint,text,bigint,text,text,text,integer,text,text)
+  TO grainline_app_runtime;
+
+-- Commit a stop before any network read. An abandoned check never expires
+-- into permission. Only its worker can finish it within the evidence window.
+CREATE TABLE public."RefundInspection" (
+  "orderId" text NOT NULL REFERENCES public."Order"(id) ON DELETE RESTRICT,
+  "claimId" text NOT NULL,
+  "recordedAt" timestamptz NOT NULL DEFAULT clock_timestamp(),
+  token uuid DEFAULT gen_random_uuid(),
+  "refundDigest" text CHECK ("refundDigest" IS NULL OR token IS NULL),
+  PRIMARY KEY ("orderId","claimId")
+);
+REVOKE ALL ON public."RefundInspection" FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+ALTER TABLE public."RefundInspection" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."RefundInspection" FORCE ROW LEVEL SECURITY;
+
+-- A null token is permanent. Reinspection can still find and record an
+-- existing refund, but cannot clear a previous worker's hold.
+CREATE FUNCTION public.grainline_refund_inspection_begin(p_claim text,p_scope text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $begin$
+DECLARE
+  target text;
+  started uuid;
+  previous text;
+BEGIN
+  IF session_user <> 'grainline_app_runtime' OR p_claim IS NULL OR p_scope IS NULL THEN
+    RETURN NULL;
+  END IF;
+  SELECT o.id INTO STRICT target FROM public."Order" o
+  WHERE o."sellerRefundId" IN ('pending','ambiguous_refund_pending_reconciliation')
+    AND ((o."refundClaimId"=p_claim AND o."refundClaimIdempotencyScope"=p_scope)
+      OR (o."caseResolutionClaimId"=p_claim AND EXISTS (
+        SELECT FROM public."CaseResolutionClaim" c
+        WHERE c.id=p_claim AND c."orderId"=o.id AND c."idempotencyScope"=p_scope
+          AND c.status IN ('PROVIDER_PENDING','RECONCILIATION_REQUIRED','PROVIDER_RECORDED')
+      )))
+  FOR UPDATE OF o;
+  INSERT INTO public."RefundInspection" ("orderId","claimId") VALUES (target,p_claim)
+    ON CONFLICT DO NOTHING RETURNING token INTO started;
+  IF NOT FOUND THEN
+    -- A second worker may only inspect after the first has lost the ability
+    -- to clear this stop. It never gets the first worker's token.
+    IF EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=target
+        AND "claimId"=p_claim AND token IS NOT NULL
+        AND "recordedAt" > clock_timestamp() - interval '10 minutes') THEN
+      RETURN 'busy';
+    END IF;
+    SELECT "refundDigest" INTO previous FROM public."RefundInspection"
+      WHERE "orderId"=target AND "claimId"=p_claim;
+    RETURN coalesce('found:' || previous,'held');
+  END IF;
+  -- Ensure a process death leaves a visible queue entry. Never clear an
+  -- unrelated review or change the order's claim clock or staff notes.
+  UPDATE public."Order" SET "reviewNeeded"=true WHERE id=target AND NOT "reviewNeeded";
+  RETURN started::text;
+EXCEPTION WHEN no_data_found THEN
+  RETURN NULL;
+END
+$begin$;
+
+CREATE FUNCTION public.grainline_refund_inspection_finish(p_claim text,p_scope text,p_token uuid,p_conflict boolean,p_discovered text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $finish$
+DECLARE
+  target text;
+BEGIN
+  IF session_user <> 'grainline_app_runtime' OR p_token IS NULL OR p_conflict IS NULL THEN
+    RETURN false;
+  END IF;
+  SELECT o.id INTO STRICT target FROM public."Order" o
+  WHERE o."sellerRefundId" IN ('pending','ambiguous_refund_pending_reconciliation')
+    AND ((o."refundClaimId"=p_claim AND o."refundClaimIdempotencyScope"=p_scope)
+      OR (o."caseResolutionClaimId"=p_claim AND EXISTS (
+        SELECT FROM public."CaseResolutionClaim" c
+        WHERE c.id=p_claim AND c."orderId"=o.id AND c."idempotencyScope"=p_scope
+          AND c.status IN ('PROVIDER_PENDING','RECONCILIATION_REQUIRED','PROVIDER_RECORDED')
+      )))
+  FOR UPDATE OF o;
+  IF p_discovered IS NOT NULL THEN
+    IF p_conflict OR p_discovered !~ '^re_[a-zA-Z0-9]{1,217}$' THEN RETURN false; END IF;
+    UPDATE public."RefundInspection" SET token=NULL,
+      "refundDigest"=encode(sha256(convert_to(p_claim || ':' || p_discovered, 'UTF8')), 'hex')
+      WHERE "orderId"=target AND "claimId"=p_claim AND token=p_token
+        AND "recordedAt" > clock_timestamp() - interval '10 minutes';
+    RETURN FOUND;
+  END IF;
+  IF NOT p_conflict THEN
+    DELETE FROM public."RefundInspection"
+      WHERE "orderId"=target AND "claimId"=p_claim AND token=p_token
+        AND "recordedAt" > clock_timestamp() - interval '10 minutes';
+    RETURN FOUND;
+  END IF;
+  UPDATE public."RefundInspection" SET token=NULL
+    WHERE "orderId"=target AND "claimId"=p_claim AND token=p_token;
+  IF FOUND THEN
+    UPDATE public."Order" SET "reviewNeeded"=true,
+      "reviewNote"=public.grainline_refund_warning("reviewNote",
+        'Conflicting refund history. Verify the original payment before taking action.')
+    WHERE id=target;
+    RETURN true;
+  END IF;
+  -- An acknowledgment may have been lost after committing the hold.
+  RETURN EXISTS (SELECT FROM public."RefundInspection"
+    WHERE "orderId"=target AND "claimId"=p_claim AND token IS NULL AND "refundDigest" IS NULL);
+EXCEPTION WHEN no_data_found THEN
+  RETURN false;
+END
+$finish$;
+REVOKE ALL ON FUNCTION public.grainline_refund_inspection_begin(text,text),
+  public.grainline_refund_inspection_finish(text,text,uuid,boolean,text)
+  FROM PUBLIC, grainline_staff_read_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_refund_inspection_begin(text,text),
+  public.grainline_refund_inspection_finish(text,text,uuid,boolean,text)
+  TO grainline_app_runtime;
+
+-- Owner-only. A contradictory success snapshot or one for another refund
+-- cannot cancel an exception. Do not promote any payment based on arrival order.
+CREATE FUNCTION public.grainline_refund_needs_review(p_order text)
+RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog AS $check$
+  SELECT EXISTS (SELECT FROM public."RefundInspection" i WHERE i."orderId"=p_order
+    AND (i."refundDigest" IS NULL OR NOT EXISTS (
+      SELECT FROM public."OrderPaymentEvent" e WHERE e."orderId"=p_order
+        AND e."eventType"='REFUND'
+        AND encode(sha256(convert_to(i."claimId" || ':' || e."stripeObjectId", 'UTF8')), 'hex')=i."refundDigest"
+        AND (e.metadata->>'refundClaimId'=i."claimId" OR e.metadata->>'resolutionClaimId'=i."claimId")
+    )))
+    OR EXISTS (SELECT FROM public."RefundObservation" r
+    WHERE r."orderId"=p_order AND (r.status IN ('failed','canceled','requires_action')
+      OR NOT EXISTS (SELECT FROM public."OrderPaymentEvent" e
+        WHERE e."orderId"=p_order AND e."eventType"='REFUND'
+          AND e."stripeObjectId"=r."refundId" AND e."amountCents"=r."amountCents"
+          AND e.status=r.status)));
+$check$;
+REVOKE ALL ON FUNCTION public.grainline_refund_needs_review(text)
+  FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
+DO $readers$
+DECLARE
+  spec record;
+  routine oid;
+  before_row pg_proc%ROWTYPE;
+  definition text;
+BEGIN
+  FOR spec IN SELECT * FROM (VALUES
+    ('public.grainline_order_payment_buyer_refund_outcomes(text,text[])',
+     'f728fe05390a916ae9d03b047f2dc02a58bac98806b92b500bdfaf22229e29bb','buyer'),
+    ('public.grainline_order_payment_seller_refund_outcomes(text,text[])',
+     'c75141f5f18d9d3d4a70113e8796770c9868cffb24970097d3c054f46c09ac38','seller'),
+    ('public.grainline_seller_refund_preflight(text,text)',
+     '172be9fbf061568667e5a45e1da8f890a99e70c4608c3878d26f0c63e5cb5206','preflight'),
+    ('public.grainline_seller_refund_claim(text,text)',
+     '8c82285285d39d7634c95ca77c5f4ed2deaadc16c7217723b34939ba4d49a747','claim'),
+    ('public.grainline_order_staff_mark_reviewed(text,text)',
+     'c6177aab5cdb875a9cd8d1caea6dd0d172ae2c714fe9c03ec7b555a4f180caf0','staff'),
+    ('public.grainline_notification_create_core(text,text,public."NotificationType",text,text,text)',
+     'aab9c19101c3d4a258a82a6f0182155f5b03bc1782fd6faf63e86c2866b99bbe','notice'),
+    ('public.grainline_order_seller_list_group(text)',
+     '73495ea252a0336f924d12eec4a811544118bd8c4b9feb82f01c428be9e57c56','group')
+  ) AS sources(signature, fingerprint, kind)
+  LOOP
+    routine := spec.signature::regprocedure;
+    SELECT * INTO STRICT before_row FROM pg_proc WHERE oid=routine;
+    definition := pg_get_functiondef(routine);
+    IF before_row.proowner <> current_user::regrole OR NOT before_row.prosecdef
+       OR before_row.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+       OR encode(sha256(convert_to(definition,'UTF8')),'hex') IS DISTINCT FROM spec.fingerprint THEN
+      RAISE EXCEPTION 'Unexpected refund reader %', spec.signature;
+    END IF;
+    IF spec.kind='staff' THEN
+      IF NOT has_function_privilege('grainline_staff_read_runtime', routine, 'EXECUTE')
+         OR EXISTS (SELECT FROM aclexplode(coalesce(before_row.proacl,acldefault('f',before_row.proowner))) a
+           WHERE a.grantee <> before_row.proowner
+             AND (a.grantee <> 'grainline_staff_read_runtime'::regrole OR a.is_grantable)) THEN
+        RAISE EXCEPTION 'Unexpected staff review grants';
+      END IF;
+      CONTINUE;
+    ELSIF spec.kind='notice' THEN
+      -- The core derives persistent copy itself. Neither the caller's text
+      -- nor the immutable payment metadata is the current refund outcome.
+      IF EXISTS (SELECT FROM aclexplode(coalesce(before_row.proacl,acldefault('f',before_row.proowner))) a
+          WHERE a.grantee <> before_row.proowner) THEN
+        RAISE EXCEPTION 'Unexpected notification core grants';
+      END IF;
+      definition := replace(definition, 'Full refund issued', 'Full refund approved');
+      definition := replace(definition, 'Partial refund issued', 'Partial refund approved');
+      definition := replace(definition, 'A full refund has been issued to your original payment method.',
+        'Grainline approved a full refund. Check your order for the payment status.');
+      definition := replace(definition, 'A partial refund has been issued to your original payment method.',
+        'Grainline approved a partial refund. Check your order for the payment status.');
+      definition := replace(definition, 'A partial refund of ', 'Grainline approved a partial refund of ');
+      definition := replace(definition, ' has been issued to your original payment method.',
+        '. Check your order for the payment status.');
+      definition := replace(definition, $title$THEN 'Refund from maker'$title$,
+        $title$THEN CASE WHEN source_payment.status = 'succeeded' THEN 'Refund from maker' ELSE 'Refund submitted' END$title$);
+      definition := replace(definition, $title$THEN 'Payment refunded'$title$,
+        $title$THEN CASE WHEN source_payment.status = 'succeeded' THEN 'Payment refunded' ELSE 'Refund submitted' END$title$);
+      definition := replace(definition, $body$THEN pg_catalog.left(source_payment.metadata ->> 'notificationBody', 1000)$body$,
+        $body$THEN CASE WHEN source_payment.status = 'succeeded'
+            THEN pg_catalog.left(source_payment.metadata ->> 'notificationBody', 1000)
+            ELSE 'Your refund is awaiting confirmation. Check your order for updates.' END$body$);
+      definition := replace(definition, $body$THEN 'This payment was refunded because the checkout was no longer eligible to complete.'$body$,
+        $body$THEN CASE WHEN source_payment.status = 'succeeded'
+            THEN 'This payment was refunded because the checkout was no longer eligible to complete.'
+            ELSE 'We could not complete this order. Your full refund is awaiting confirmation.' END$body$);
+    ELSIF spec.kind='preflight' THEN
+      -- After ownership and the row lock, before any legacy lock cleanup.
+      definition := replace(definition,'  -- This is the exact predecessor cleanup',
+        $guard$  IF public.grainline_refund_needs_review(locked_order.id) THEN
+    RETURN 'AMBIGUOUS';
+  END IF;
+
+  -- This is the exact predecessor cleanup$guard$);
+      -- Check postage after stale legacy lock cleanup. Preserve the existing
+      -- dispute and recorded-refund decisions and the pending discovery path.
+      definition := replace(definition,$old$  ELSIF locked_order."labelStatus"::text = 'PURCHASED'$old$,
+        $guard$  ELSIF (locked_order."stripeTransferId" IS NOT NULL
+        AND (locked_order."labelClawbackGeneration">0 OR locked_order."labelClawbackReversalId" IS NOT NULL))
+        OR locked_order."labelStatus"::text = 'PURCHASED'$guard$);
+      IF regexp_count(definition,'labelClawbackGeneration') <> 1 THEN
+        RAISE EXCEPTION 'Refund postage check missed';
+      END IF;
+    ELSIF spec.kind='claim' THEN
+      -- Repeat at claim time in case a notice raced the preflight.
+      definition := replace(definition,$old$  IF locked_order."sellerRefundId" = 'pending'$old$,
+        $guard$  IF public.grainline_refund_needs_review(locked_order.id) THEN
+    RETURN NULL;
+  END IF;
+
+  IF locked_order."sellerRefundId" IS NULL AND locked_order."stripeTransferId" IS NOT NULL
+     AND (locked_order."labelClawbackGeneration">0 OR locked_order."labelClawbackReversalId" IS NOT NULL) THEN
+    RETURN NULL;
+  END IF;
+  IF locked_order."sellerRefundId" = 'pending'$guard$);
+    ELSIF spec.kind='group' THEN
+      definition := replace(definition, 'WHEN total.cents > 0',
+        'WHEN total.cents > 0 AND NOT public.grainline_refund_needs_review(o.id)');
+    ELSE
+      -- Preserve the participant join. Only when no ledger row qualifies
+      -- may a notice supply a timestamp and currency. No amount is inferred.
+      definition := replace(definition, '  JOIN LATERAL (', '  LEFT JOIN LATERAL (');
+      definition := replace(definition,'  ) AS refund ON true',
+        $fallback$  ) AS refund ON true
+  LEFT JOIN LATERAL (
+    SELECT r.currency,r."recordedAt"
+    FROM public."RefundObservation" r
+    WHERE r."orderId"=source_order.id AND refund."createdAt" IS NULL
+    ORDER BY r."recordedAt" DESC,r."eventId" DESC LIMIT 1
+  ) AS notice ON true
+  WHERE refund."createdAt" IS NOT NULL OR
+    (notice."recordedAt" IS NOT NULL AND public.grainline_refund_needs_review(source_order.id))$fallback$);
+      definition := replace(definition,'refund.currency::text,','coalesce(refund.currency::text,notice.currency),');
+      definition := replace(definition,'(refund."createdAt" AT TIME ZONE ''UTC'')',
+        'coalesce(refund."createdAt" AT TIME ZONE ''UTC'',notice."recordedAt")');
+      definition := replace(definition,'refund.status::text,',
+        'CASE WHEN public.grainline_refund_needs_review(source_order.id)
+          THEN ''needs_review'' ELSE refund.status::text END,');
+    END IF;
+    IF spec.kind IN ('preflight','claim') THEN
+      -- The participant view can reconstruct missing subtotals from items.
+      -- The claim cannot, so never issue an extras-only refund as a full one.
+      definition := replace(definition, 'IF public.grainline_refund_needs_review(locked_order.id) THEN',
+        $guard$IF public.grainline_refund_needs_review(locked_order.id)
+     OR coalesce(locked_order."itemsSubtotalCents",0) <= 0
+     OR (locked_order."chargedTotalCents" IS NOT NULL AND locked_order."chargedTotalCents" IS DISTINCT FROM
+       locked_order."itemsSubtotalCents"::bigint + coalesce(locked_order."shippingAmountCents",0)
+         + coalesce(locked_order."giftWrappingPriceCents",0) + coalesce(locked_order."taxAmountCents",0)) THEN$guard$);
+      IF strpos(definition,'locked_order."chargedTotalCents" IS DISTINCT FROM')=0 THEN
+        RAISE EXCEPTION 'Seller amount guard missed %', spec.signature;
+      END IF;
+    END IF;
+    IF definition = pg_get_functiondef(routine) THEN RAISE EXCEPTION 'Reader update missed'; END IF;
+    EXECUTE definition;
+    IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=routine AND proowner=before_row.proowner
+      AND proacl IS NOT DISTINCT FROM before_row.proacl AND proconfig=before_row.proconfig
+      AND prosecdef AND pg_get_functiondef(routine)=definition) THEN
+      RAISE EXCEPTION 'Unexpected changed reader %', spec.signature;
+    END IF;
+  END LOOP;
+END
+$readers$;
+-- Pair this boolean with the exact actor/source/generation clock in one
+-- statement. Keep historical inspection available even when creation stops.
+CREATE FUNCTION public.grainline_refund_create_allowed(p_claim text,p_scope text,p_decision text DEFAULT NULL)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $allow$
+  SELECT session_user='grainline_app_runtime' AND EXISTS (
+    SELECT FROM public."Order" o
+    CROSS JOIN LATERAL (SELECT o."itemsSubtotalCents"::bigint + coalesce(o."shippingAmountCents",0)
+      + coalesce(o."giftWrappingPriceCents",0) + coalesce(o."taxAmountCents",0) AS total) amount
+    WHERE (o."refundClaimId"=p_claim OR o."caseResolutionClaimId"=p_claim)
+      -- Stop new provider writes, including retries. Keep discovery available.
+      AND (o."stripeTransferId" IS NULL OR
+        (o."labelClawbackGeneration"=0 AND o."labelClawbackReversalId" IS NULL))
+      -- Also protect claims made before the preparation guards.
+      AND o."itemsSubtotalCents" > 0
+      AND (o."chargedTotalCents" IS NULL OR o."chargedTotalCents" = amount.total)
+      AND o."sellerRefundId"='pending' AND o."sellerRefundLockedAt" IS NOT NULL
+      AND NOT o."paymentRefundBlocked" AND NOT o."paymentOpenDisputeBlocked"
+      AND NOT public.grainline_refund_needs_review(o.id)
+      AND (
+        (o."refundClaimId"=p_claim AND o."refundClaimIdempotencyScope"=p_scope
+          AND p_scope = (CASE o."refundClaimSource" WHEN 'SELLER' THEN 'seller-refund:'
+            WHEN 'BLOCKED_CHECKOUT' THEN 'blocked-checkout-refund:' END) || p_claim || ':FULL:' || amount.total::text
+          AND o."refundClaimProviderAuthorizedAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '23 hours'
+          -- A staff decision takes ownership of retries for this generation.
+          -- Neither a delayed initial worker nor an expired decision may borrow
+          -- the current lock. Discovery still wins, even in the same millisecond.
+          AND NOT EXISTS (SELECT FROM public."OrderRefundReconciliation" r
+            WHERE r."claimId"=p_claim AND r."claimGeneration"=o."refundClaimGeneration"
+              AND (p_decision IS NULL OR r.action <> 'RETRY_EXISTING_SCOPE'))
+          AND (p_decision IS NULL OR EXISTS (
+            SELECT FROM public."OrderRefundReconciliation" r
+            JOIN public."User" actor ON actor.id=r."actorUserId"
+            WHERE actor.role='ADMIN' AND NOT actor.banned AND actor."deletedAt" IS NULL
+              AND r.id=p_decision AND r."orderId"=o.id AND r."claimId"=p_claim
+              AND r."claimGeneration"=o."refundClaimGeneration" AND r."idempotencyScope"=p_scope
+              AND r."claimSource"=o."refundClaimSource" AND r."claimSourceId"=o."refundClaimSourceId"
+              AND r."claimSourceGeneration" IS NOT DISTINCT FROM o."refundClaimSourceGeneration"
+              AND (r."claimSource"='SELLER' OR EXISTS (
+                SELECT FROM public."StripeWebhookEvent" e
+                WHERE e.id=r."claimSourceId" AND e."claimGeneration"=r."claimSourceGeneration"
+                  AND e.type IN ('checkout.session.completed','checkout.session.async_payment_succeeded')
+                  AND e."sourceObjectId"=o."stripeSessionId"
+                  AND e."processingStartedAt" IS NULL AND e."processedAt" IS NULL
+              ))
+              AND r.action='RETRY_EXISTING_SCOPE' AND r."createdAt"=o."sellerRefundLockedAt"
+              AND r."createdAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '15 minutes'
+          )))
+        OR EXISTS (SELECT FROM public."CaseResolutionClaim" c
+          WHERE p_decision IS NULL AND c.id=p_claim AND o."caseResolutionClaimId"=c.id AND c."orderId"=o.id
+            AND c."idempotencyScope"=p_scope AND c.status='PROVIDER_PENDING'
+            AND c."refundAmountCents" BETWEEN 1 AND amount.total
+            AND (c.resolution='REFUND_PARTIAL'
+              OR (c.resolution='REFUND_FULL' AND c."refundAmountCents" = amount.total))
+            AND c."providerRecoveryAction" IS DISTINCT FROM 'RECORD_DISCOVERED_EFFECT'
+            AND c."orderPaymentEventId" IS NULL AND c."providerRecordedAt" IS NULL
+            AND c."createdAt" > (statement_timestamp() AT TIME ZONE 'UTC') - interval '23 hours')
+      )
+  )
+$allow$;
+REVOKE ALL ON FUNCTION public.grainline_refund_create_allowed(text,text,text)
+  FROM PUBLIC, grainline_staff_read_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_refund_create_allowed(text,text,text)
+  TO grainline_app_runtime;
+
+-- Keep the existing claim identities, owner and ACLs. Only change the locked
+-- preparation and retry/release checks and assignments to a payment review note.
+DO $recovery$
+DECLARE
+  spec record;
+  before_row pg_proc%ROWTYPE;
+  definition text;
+  expression text;
+  owner_only boolean;
+  n integer;
+BEGIN
+  FOR spec IN SELECT * FROM (VALUES
+    ('grainline_order_refund_reconcile',2,'9db19c253da62da5ded4523df22d192a2fb4c16b3c2bea28b32a5f73f4a435ae'),
+    ('grainline_order_refund_claim_mark_ambiguous',1,'a1b96152272410fd793137cfeba3c99a8e8f92f47cae722cc6056001ff420529'),
+    ('grainline_seller_refund_record',2,'b0c3ecdd9b06f6b32a34fd8abb8cca1196ff6485f1ef9f146f3c52247eb34645'),
+    ('grainline_stripe_checkout_refund_review',1,'6e70c70d653846198ca514e31b5b4b1b67c3bc2c96672019edded91141b13f41'),
+    ('grainline_blocked_checkout_refund_claim',0,'487196308c1fec3e473e58ee3a7a47b90adc22e371ff398c89b2dc0499648cc8'),
+    ('grainline_blocked_checkout_refund_record_core',1,'9d560d8631fea27825a69991070773b5ae09c064ff1781b505835c0d2be68b03'),
+    ('grainline_case_staff_resolution_prepare',1,'6e08abcc291356055e9ddd8c00e0353758c43da70c6c52b22b278a3ea205474d'),
+    ('grainline_case_staff_resolution_provider_recover',2,'24a7cfa46a7c761d22152e40b65dac54e85ead55782e5b374ad27922553478c2'),
+    ('grainline_case_staff_resolution_finalize',1,'0554f0983d9c873298dc6884e38d87edfce1b3e35bc4438c1547ffb1d5d1d636'),
+    ('grainline_case_staff_resolution_recovery_finalize',1,'0ed1673bf9ae01f9b60ccc0d015324f09ad2add8794a7c95f950711642540e45'),
+    ('grainline_case_staff_resolution_provider_record',2,'28c5407fdfbf1bf1c7099aaf1769233e7df9223941506248805722f046c3b68f'),
+    ('grainline_case_staff_resolution_provider_recovery_record',2,'0f4f8062e7ed9287020ce8f8d2750456f242e38d4fd961556186b11a2773d7e0'),
+    ('grainline_case_staff_resolution_provider_recovery_load',1,'764b4e40e9827676e1b2b57f02d88844883199e00ed03d3993cfc55d16c9989a')
+  ) AS sources(name, notes, fingerprint)
+  LOOP
+    owner_only := spec.name IN ('grainline_blocked_checkout_refund_claim','grainline_blocked_checkout_refund_record_core');
+    SELECT * INTO STRICT before_row FROM pg_proc
+      WHERE pronamespace='public'::regnamespace AND proname=spec.name;
+    definition := pg_get_functiondef(before_row.oid);
+    IF before_row.proowner <> current_user::regrole OR NOT before_row.prosecdef
+       OR before_row.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+       OR encode(sha256(convert_to(definition,'UTF8')),'hex') IS DISTINCT FROM spec.fingerprint
+       OR has_function_privilege('grainline_app_runtime', before_row.oid, 'EXECUTE')
+          IS DISTINCT FROM (NOT owner_only)
+       OR EXISTS (SELECT FROM aclexplode(coalesce(before_row.proacl,acldefault('f',before_row.proowner))) a
+         WHERE a.grantee <> before_row.proowner
+           AND (owner_only OR a.grantee <> 'grainline_app_runtime'::regrole OR a.is_grantable)) THEN
+      RAISE EXCEPTION 'Unexpected recovery routine %', spec.name;
+    END IF;
+    IF spec.name='grainline_stripe_checkout_refund_review' THEN
+      -- Retain the signed event and held-order checks. Append only the new
+      -- explanation, never the derived prefix or a clipped prior warning.
+      definition := replace(definition, '  UPDATE public."Order" AS target',
+        $guard$  IF outcome='state_changed' AND (
+    coalesce(source_order."itemsSubtotalCents",0) <= 0 OR
+    (source_order."chargedTotalCents" IS NOT NULL AND source_order."chargedTotalCents" IS DISTINCT FROM
+      source_order."itemsSubtotalCents"::bigint + coalesce(source_order."shippingAmountCents",0)
+        + coalesce(source_order."giftWrappingPriceCents",0) + coalesce(source_order."taxAmountCents",0))
+  ) THEN
+    source_note := 'Automatic refund paused. The order amounts need review against the original payment.';
+  ELSE
+    source_note := pg_catalog.btrim(pg_catalog.substr(source_note,pg_catalog.length(source_review_prefix)+1));
+  END IF;
+
+  UPDATE public."Order" AS target$guard$);
+      definition := replace(definition,'pg_catalog.left(source_note, 10000)',
+        'public.grainline_refund_warning(target."reviewNote", source_note)');
+      IF strpos(definition,'The order amounts need review')=0 THEN
+        RAISE EXCEPTION 'Checkout review explanation missing';
+      END IF;
+    ELSIF spec.name='grainline_blocked_checkout_refund_claim' THEN
+      -- Keep the signed checkout amount check and refuse a conflicting stored charge.
+      definition := replace(definition,'  transition_at := (',
+        $guard$  IF coalesce(locked_order."itemsSubtotalCents",0) <= 0 OR
+     (locked_order."chargedTotalCents" IS NOT NULL AND locked_order."chargedTotalCents" IS DISTINCT FROM claim_amount) THEN
+    RETURN NULL;
+  END IF;
+  transition_at := ($guard$);
+      IF strpos(definition,'locked_order."chargedTotalCents" IS DISTINCT FROM claim_amount')=0 THEN
+        RAISE EXCEPTION 'Blocked checkout amount guard missed';
+      END IF;
+    ELSIF spec.name IN ('grainline_seller_refund_record','grainline_blocked_checkout_refund_record_core') THEN
+      -- These writers record the full refund and restore stock together.
+      -- Leave an exact prior receipt replay alone. Never book a different
+      -- amount under the same claim after the provider returns.
+      definition := replace(definition, '  IF refund_amount <= 0',
+        $guard$  IF coalesce(locked_order."itemsSubtotalCents",0) <= 0
+     OR (locked_order."chargedTotalCents" IS NOT NULL AND locked_order."chargedTotalCents" IS DISTINCT FROM refund_amount)
+     OR locked_order."refundClaimIdempotencyScope" IS DISTINCT FROM
+        (CASE locked_order."refundClaimSource" WHEN 'SELLER' THEN 'seller-refund:'
+         WHEN 'BLOCKED_CHECKOUT' THEN 'blocked-checkout-refund:' END) || p_claim_id || ':FULL:' || refund_amount::text THEN
+    RAISE EXCEPTION 'Refund amount requires review' USING ERRCODE='G1301';
+  END IF;
+  IF refund_amount <= 0$guard$);
+      IF regexp_count(definition,'Refund amount requires review')<>1 THEN
+        RAISE EXCEPTION 'Refund receipt guard missed %',spec.name;
+      END IF;
+    ELSIF spec.name='grainline_order_refund_reconcile' THEN
+      definition := replace(definition,'  retry_deadline :=',
+        $guard$  source_now := pg_catalog.clock_timestamp() AT TIME ZONE 'UTC';
+  IF provider_inspected_at < source_now - INTERVAL '10 minutes' THEN
+    RAISE EXCEPTION 'Order refund reconciliation provider evidence expired' USING ERRCODE='23514';
+  END IF;
+  IF p_action IS DISTINCT FROM 'CONFIRMED_PROVIDER_EFFECT' AND (
+       public.grainline_refund_needs_review(locked_order.id)
+       OR coalesce(locked_order."itemsSubtotalCents",0) <= 0
+       OR (locked_order."chargedTotalCents" IS NOT NULL AND locked_order."chargedTotalCents" IS DISTINCT FROM claim_amount)
+       OR locked_order."paymentRefundBlocked" OR locked_order."paymentOpenDisputeBlocked"
+       OR EXISTS (SELECT FROM public."OrderRefundReconciliation" r WHERE r."claimId"=p_claim_id
+         AND r."claimGeneration"=p_claim_generation AND r.action='CONFIRMED_PROVIDER_EFFECT')
+  ) THEN
+    RAISE EXCEPTION 'Existing payment evidence requires review' USING ERRCODE='G1301';
+  END IF;
+  -- Under the order lock, recheck recent authorizations across actors and
+  -- inspection digests. Allow an actual discovery to supersede an empty scan.
+  -- Wait out the existing 15-minute refund lock before taking over a retry.
+  IF (p_action='RETRY_EXISTING_SCOPE' AND locked_order."sellerRefundId"='pending'
+      AND locked_order."sellerRefundLockedAt" >= source_now - INTERVAL '15 minutes')
+     OR EXISTS (
+       SELECT FROM public."OrderRefundReconciliation" r
+       WHERE r."claimId"=p_claim_id AND r."claimGeneration"=p_claim_generation
+         AND r."createdAt" >= source_now - INTERVAL '15 minutes'
+         AND (p_action <> 'CONFIRMED_PROVIDER_EFFECT' OR r.action='CONFIRMED_PROVIDER_EFFECT')
+     ) THEN
+    RAISE EXCEPTION 'Recent refund operation requires fresh inspection' USING ERRCODE='G1302';
+  END IF;
+  retry_deadline :=$guard$);
+    ELSIF spec.name='grainline_order_refund_claim_mark_ambiguous' THEN
+      -- Legacy callers only know the claim, not which staff decision won.
+      -- Staff already set reviewNeeded and the recovery note under this lock.
+      definition := replace(definition,'  review_note := CASE p_reason_code',
+        $guard$  IF locked_order."sellerRefundId"='pending' AND EXISTS (
+    SELECT FROM public."OrderRefundReconciliation" r
+    WHERE r."claimId"=p_claim_id AND r."claimGeneration"=p_claim_generation
+  ) THEN
+    RAISE EXCEPTION 'Staff review already owns this claim' USING ERRCODE='G1302';
+  END IF;
+  review_note := CASE p_reason_code$guard$);
+      IF strpos(definition,'G1302')=0 THEN RAISE EXCEPTION 'Missing staff decision guard'; END IF;
+    ELSIF spec.name IN ('grainline_case_staff_resolution_finalize','grainline_case_staff_resolution_recovery_finalize') THEN
+      -- The provider receipt is already durable. Hold the Case open before
+      -- any stock, message or resolution writes if the amounts disagree.
+      definition := replace(definition,'    orders."fulfillmentStatus"',
+        $guard$    orders."fulfillmentStatus", orders."chargedTotalCents", orders."itemsSubtotalCents",
+    orders."itemsSubtotalCents"::bigint + coalesce(orders."shippingAmountCents",0)
+      + coalesce(orders."giftWrappingPriceCents",0) + coalesce(orders."taxAmountCents",0) AS component_total$guard$);
+      definition := replace(definition,'  IF locked_claim."orderPaymentEventId" IS NOT NULL THEN',
+        $guard$  IF locked_claim.resolution IN ('REFUND_FULL','REFUND_PARTIAL') AND (
+    coalesce(locked_order."itemsSubtotalCents",0) <= 0
+    OR (locked_order."chargedTotalCents" IS NOT NULL
+      AND locked_order."chargedTotalCents" <> locked_order.component_total)
+    OR coalesce(locked_claim."refundAmountCents",0) NOT BETWEEN 1 AND locked_order.component_total
+    OR (locked_claim.resolution='REFUND_FULL' AND locked_claim."refundAmountCents" <> locked_order.component_total)
+  ) THEN
+    RAISE EXCEPTION 'Recorded case refund total requires review' USING ERRCODE='G1303';
+  END IF;
+  IF locked_claim."orderPaymentEventId" IS NOT NULL THEN$guard$);
+      IF regexp_count(definition,'G1303') <> 1 OR regexp_count(definition,'AS component_total') <> 1 THEN
+        RAISE EXCEPTION 'Unexpected case finalization shape %',spec.name;
+      END IF;
+      -- This message goes to both participants. Approval alone cannot prove settlement.
+      definition := replace(definition, 'Grainline resolved this case with a full refund to the buyer.',
+        'Grainline approved a full refund for the buyer. Check the order for payment status.');
+      definition := replace(definition, 'Grainline resolved this case with a partial refund to the buyer.',
+        'Grainline approved a partial refund for the buyer. Check the order for payment status.');
+      IF regexp_count(definition,'Check the order for payment status') <> 2 THEN
+        RAISE EXCEPTION 'Unexpected resolution text %',spec.name;
+      END IF;
+    ELSIF spec.name='grainline_case_staff_resolution_prepare' THEN
+      -- Leave existing claims available for discovery and finalization. Only
+      -- check new refunds while the order is already locked, before any write.
+      definition := replace(definition,'    orders.currency,',
+        '    orders.currency, orders."chargedTotalCents",');
+      definition := replace(definition,'    IF locked_order."stripePaymentIntentId" IS NULL',
+        $guard$    IF coalesce(locked_order."itemsSubtotalCents",0) <= 0
+       OR (locked_order."chargedTotalCents" IS NOT NULL
+           AND locked_order."chargedTotalCents" <> order_total_cents) THEN
+      RAISE EXCEPTION 'Case refund total requires review' USING ERRCODE='G1303';
+    END IF;
+    IF EXISTS (SELECT FROM public."Order" o WHERE o.id=locked_order.id
+        AND o."stripeTransferId" IS NOT NULL
+        AND (o."labelClawbackGeneration">0 OR o."labelClawbackReversalId" IS NOT NULL)) THEN
+      RAISE EXCEPTION 'Review prior shipping deductions before refund' USING ERRCODE='G1304';
+    END IF;
+    IF locked_order."stripePaymentIntentId" IS NULL$guard$);
+      IF regexp_count(definition,'G1303') <> 1
+         OR strpos(definition,'orders."chargedTotalCents"')=0 THEN
+        RAISE EXCEPTION 'Unexpected case amount guard shape';
+      END IF;
+    ELSIF spec.name='grainline_case_staff_resolution_provider_recover' THEN
+      definition := replace(definition,'  IF locked_claim."providerRecoveryActorId" IS NOT NULL THEN',
+        $guard$  IF p_recovery_action='RETRY_EXISTING_SCOPE' AND (
+    public.grainline_refund_needs_review(locked_order.id) OR EXISTS (
+      SELECT FROM public."Order" o WHERE o.id=locked_order.id AND o."paymentRefundBlocked"
+    )
+  ) THEN
+    RAISE EXCEPTION 'Existing payment evidence requires review' USING ERRCODE='G1301';
+  END IF;
+  IF locked_claim."providerRecoveryActorId" IS NOT NULL THEN$guard$);
+    END IF;
+    IF spec.name IN ('grainline_order_refund_reconcile','grainline_case_staff_resolution_provider_recover')
+       AND strpos(definition,'G1301')=0 THEN RAISE EXCEPTION 'Missing guard %',spec.name; END IF;
+    -- The checkout review uses target, all remaining assignments use orders.
+    n := CASE WHEN spec.name='grainline_stripe_checkout_refund_review' THEN 1 ELSE 0 END;
+    FOR expression IN SELECT m[1] FROM regexp_matches(definition,
+        '"reviewNote" =(.+?)(?=\n +WHERE orders\.id = locked_order\.id)', 'g') m
+    LOOP
+      n := n + 1;
+      definition := replace(definition,'"reviewNote" =' || expression || E'\n',
+        '"reviewNote" = public.grainline_refund_warning(orders."reviewNote", ' ||
+        CASE WHEN expression LIKE '%Case auto-resolution%' THEN
+          substring(expression FROM position('||' IN expression)+2)
+        ELSE expression END || E')\n');
+    END LOOP;
+    IF n<>spec.notes OR regexp_count(definition,'public\.grainline_refund_warning\(')
+       <> n THEN
+      RAISE EXCEPTION 'Unexpected recovery note shape %',spec.name;
+    END IF;
+    EXECUTE definition;
+    IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=before_row.oid AND proowner=before_row.proowner
+      AND proacl IS NOT DISTINCT FROM before_row.proacl AND proconfig=before_row.proconfig
+      AND prosecdef AND pg_get_functiondef(oid)=definition) THEN
+      RAISE EXCEPTION 'Changed recovery grants or body %',spec.name;
+    END IF;
+  END LOOP;
+END
+$recovery$;
+
+-- Retire the two-argument action. Even restoring the old grant must not
+-- restore a way to acknowledge a review without its version.
+CREATE OR REPLACE FUNCTION public.grainline_order_staff_mark_reviewed(
+  p_actor_user_id text, p_order_id text
+) RETURNS text LANGUAGE sql SET search_path = pg_catalog AS $retired$
+  SELECT 'unchanged'::text
+$retired$;
+REVOKE ALL ON FUNCTION public.grainline_order_staff_mark_reviewed(text,text)
+  FROM PUBLIC, grainline_app_runtime, grainline_staff_read_runtime;
+
+-- Fixed explanations still work when there is no room left in the note.
+CREATE FUNCTION public.grainline_order_staff_review_reason(p_actor text,p_order text)
+RETURNS text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $reason$
+BEGIN
+  IF session_user <> 'grainline_staff_read_runtime' OR NOT EXISTS (
+    SELECT FROM public."User" WHERE id=p_actor AND role IN ('EMPLOYEE','ADMIN')
+      AND NOT banned AND "deletedAt" IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Review reason requires active staff' USING ERRCODE='42501';
+  END IF;
+  RETURN (
+    SELECT CASE
+      WHEN o."paymentOpenDisputeBlocked" THEN 'dispute'
+      WHEN EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=o.id AND token IS NOT NULL) THEN 'inspection'
+      WHEN EXISTS (SELECT FROM public."RefundInspection" WHERE "orderId"=o.id AND token IS NULL AND "refundDigest" IS NULL) THEN 'conflict'
+      WHEN o."refundClaimId" IS NOT NULL OR o."caseResolutionClaimId" IS NOT NULL
+        OR (o."blockedCheckoutRefundRequiredAt" IS NOT NULL AND o."blockedCheckoutRefundRecordedAt" IS NULL)
+        THEN 'claim'
+      WHEN public.grainline_refund_needs_review(o.id) THEN 'notice'
+      WHEN o."labelClawbackStatus" IN ('RETRY_PENDING','RETRYING','MANUAL_REVIEW') THEN 'label'
+      WHEN o."paymentRefundBlocked" OR o."sellerRefundId" IS NOT NULL
+        OR EXISTS (SELECT FROM public."OrderPaymentEvent" WHERE "orderId"=o.id AND "eventType"='REFUND')
+        THEN 'refund'
+      ELSE NULL END
+    FROM public."Order" o WHERE o.id=p_order AND o."reviewNeeded"
+  );
+END
+$reason$;
+REVOKE ALL ON FUNCTION public.grainline_order_staff_review_reason(text,text)
+  FROM PUBLIC, grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_order_staff_review_reason(text,text)
+  TO grainline_staff_read_runtime;
+
+-- Same statement snapshot as staff detail. A version is an optimistic
+-- concurrency check, never a credential. Evidence tables are append-only.
+CREATE FUNCTION public.grainline_order_staff_review_version(p_actor text, p_order text)
+RETURNS text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $version$
+BEGIN
+  IF session_user <> 'grainline_staff_read_runtime' OR NOT EXISTS (
+    SELECT FROM public."User" WHERE id=p_actor AND role IN ('EMPLOYEE','ADMIN')
+      AND NOT banned AND "deletedAt" IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Order review requires active staff' USING ERRCODE='42501';
+  END IF;
+  RETURN (
+    SELECT encode(sha256(convert_to(jsonb_build_array(
+      p_actor, o.id, o.xmin::text, o."reviewNote", o."refundClaimGeneration", o."labelClaimGeneration",
+      (SELECT count(*) FROM public."OrderPaymentEvent" e WHERE e."orderId"=o.id),
+      (SELECT count(*) FROM public."RefundObservation" r WHERE r."orderId"=o.id)
+    )::text,'UTF8')), 'hex')
+    FROM public."Order" o
+    WHERE o.id=p_order AND o."reviewNeeded"
+      AND o."refundClaimId" IS NULL AND o."caseResolutionClaimId" IS NULL
+      AND (o."blockedCheckoutRefundRequiredAt" IS NULL OR o."blockedCheckoutRefundRecordedAt" IS NOT NULL)
+      AND NOT o."paymentOpenDisputeBlocked"
+      AND coalesce(o."labelClawbackStatus",'') NOT IN ('RETRY_PENDING','RETRYING','MANUAL_REVIEW')
+      AND NOT public.grainline_refund_needs_review(o.id)
+      -- Ordinary review can acknowledge a non-payment issue alongside
+      -- consistent history. Missing, partial or conflicting evidence belongs
+      -- in the separate reconciliation workflow, including pre-draft rows.
+      AND ((o."sellerRefundId" IS NULL AND coalesce(o."sellerRefundAmountCents",0)=0
+            AND NOT o."paymentRefundBlocked")
+        OR (o."sellerRefundId" ~ '^re_[A-Za-z0-9]+$'
+            AND o."sellerRefundAmountCents" BETWEEN 1 AND o."chargedTotalCents"
+            AND EXISTS (SELECT FROM public."OrderPaymentEvent" e
+              WHERE e."orderId"=o.id AND e."eventType"='REFUND')))
+      AND NOT EXISTS (
+        SELECT FROM public."OrderPaymentEvent" e WHERE e."orderId"=o.id AND e."eventType"='REFUND'
+          AND (e.status IS DISTINCT FROM 'succeeded'
+            OR e."stripeObjectId" IS DISTINCT FROM o."sellerRefundId"
+            OR e."amountCents" IS DISTINCT FROM o."sellerRefundAmountCents"
+            OR lower(e.currency) IS DISTINCT FROM lower(o.currency)
+            OR e.metadata->>'supersededRefundObservation'='true'
+            OR (e.metadata->>'stripeEventType'='charge.refunded'
+              AND e.metadata->>'totalRefundedCents' IS DISTINCT FROM e."amountCents"::text))
+      )
+  );
+END
+$version$;
+
+CREATE FUNCTION public.grainline_order_staff_mark_reviewed_v2(
+  p_actor text, p_order text, p_seen text
+) RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog AS $review$
+DECLARE
+  current_version text;
+BEGIN
+  IF session_user <> 'grainline_staff_read_runtime' THEN
+    RAISE EXCEPTION 'Order review requires isolated staff' USING ERRCODE='42501';
+  END IF;
+  PERFORM FROM public."User" WHERE id=p_actor AND role IN ('EMPLOYEE','ADMIN')
+    AND NOT banned AND "deletedAt" IS NULL FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Order review requires active staff' USING ERRCODE='42501';
+  END IF;
+  IF p_seen IS NULL OR p_seen !~ '^[0-9a-f]{64}$' THEN RETURN 'stale'; END IF;
+
+  PERFORM FROM public."Order" WHERE id=p_order FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'unchanged'; END IF;
+  -- A distinct statement after the lock wait observes the committed writer.
+  current_version := public.grainline_order_staff_review_version(p_actor,p_order);
+  IF current_version IS NULL THEN RETURN 'unchanged'; END IF;
+  IF current_version IS DISTINCT FROM p_seen THEN RETURN 'stale'; END IF;
+  UPDATE public."Order" SET "reviewNeeded"=false WHERE id=p_order;
+  INSERT INTO public."AdminAuditLog" (
+    id, "adminId", action, "targetType", "targetId", metadata, undone, "createdAt"
+  ) VALUES (
+    'order-staff-reviewed:' || gen_random_uuid()::text, p_actor, 'MARK_ORDER_REVIEWED',
+    'ORDER', p_order, jsonb_build_object('reviewVersion',current_version), false,
+    clock_timestamp() AT TIME ZONE 'UTC'
+  );
+  RETURN 'updated';
+END
+$review$;
+REVOKE ALL ON FUNCTION public.grainline_order_staff_review_version(text,text),
+  public.grainline_order_staff_mark_reviewed_v2(text,text,text)
+  FROM PUBLIC, grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_order_staff_review_version(text,text),
+  public.grainline_order_staff_mark_reviewed_v2(text,text,text)
+  TO grainline_staff_read_runtime;
+-- Default privileges must never silently expose new service operations.
+DO $postflight$
+BEGIN
+  IF (SELECT count(*) FROM pg_class c
+      WHERE c.relnamespace='public'::regnamespace AND c.relname IN ('RefundInspection','RefundObservation')
+        AND c.relowner=current_user::regrole AND c.relrowsecurity AND c.relforcerowsecurity
+        AND NOT EXISTS (SELECT FROM aclexplode(c.relacl) WHERE grantee<>c.relowner)) <> 2 THEN
+    RAISE EXCEPTION 'Refund tables must remain owner only';
+  END IF;
+  IF EXISTS (
+    SELECT FROM pg_proc p
+    CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+    WHERE p.pronamespace='public'::regnamespace
+      AND p.proname IN ('grainline_order_refund_observe','grainline_refund_inspection_begin',
+        'grainline_refund_inspection_finish','grainline_refund_create_allowed','grainline_refund_warning',
+        'grainline_refund_needs_review','grainline_order_staff_mark_reviewed','grainline_order_staff_review_version',
+        'grainline_order_staff_review_reason','grainline_order_staff_mark_reviewed_v2')
+      AND acl.grantee<>p.proowner
+      AND (acl.is_grantable OR acl.grantee IS DISTINCT FROM CASE
+        WHEN p.proname IN ('grainline_order_refund_observe','grainline_refund_inspection_begin',
+          'grainline_refund_inspection_finish','grainline_refund_create_allowed') THEN 'grainline_app_runtime'::regrole::oid
+        WHEN p.proname IN ('grainline_order_staff_review_version','grainline_order_staff_review_reason',
+          'grainline_order_staff_mark_reviewed_v2') THEN 'grainline_staff_read_runtime'::regrole::oid
+        ELSE NULL::oid END)
+  ) THEN
+    RAISE EXCEPTION 'Unexpected refund execution grant';
+  END IF;
+END
+$postflight$;
+COMMIT;

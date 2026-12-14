@@ -48,7 +48,10 @@ async function grantExistingStaffFunctions(adapter, repositoryRoot) {
     const signatures = match[1].split(/,\s*(?=public\.)/u).map((value) => value.trim());
     for (const signature of signatures) {
       const result = await adapter.query(
-        "SELECT pg_catalog.to_regprocedure($1) IS NOT NULL AS present",
+        `SELECT pg_catalog.to_regprocedure($1) IS NOT NULL
+          AND (pg_catalog.to_regclass('public."RefundInspection"') IS NULL
+            OR pg_catalog.to_regprocedure($1) IS DISTINCT FROM
+               pg_catalog.to_regprocedure('public.grainline_order_staff_mark_reviewed(text,text)')) AS present`,
         [signature],
       );
       const row = Array.isArray(result) ? result.at(-1)?.rows?.[0] : result.rows?.[0];

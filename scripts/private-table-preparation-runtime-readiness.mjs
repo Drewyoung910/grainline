@@ -76,7 +76,7 @@ export function privateTableRuntimeReadinessFunctionsForSelections(
           const activatedSource = activated?.activeFunctionSources.get(entry.name);
           const sourceSha256s = Object.freeze([
             ...new Set([
-              preparationSourceSha256,
+              ...(entry.sourceSha256s ?? [preparationSourceSha256]),
               ...(activatedSource === undefined
                 ? []
                 : [sourceSha256(activatedSource)]),
@@ -235,6 +235,67 @@ export async function verifyPackageReadiness(client, owner, stage = packageStage
   if (result.rows.length !== 1 || result.rows[0].ready !== true) throw stopped();
 }
 
+// These callers are present even when the package quotation switch is off.
+// Pin the staged PostgreSQL 17 definitions and both login boundaries together.
+export async function verifyRefundReadiness(client, owner) {
+  const result = await client.query(`
+    WITH routines AS (
+      SELECT oid, proname, proowner,
+        CASE WHEN proname IN ('grainline_order_staff_review_version','grainline_order_staff_review_reason',
+             'grainline_order_staff_mark_reviewed_v2') THEN 'grainline_staff_read_runtime'
+          WHEN proname IN ('grainline_order_staff_mark_reviewed','grainline_refund_needs_review',
+             'grainline_refund_warning','grainline_order_seller_list_group','grainline_notification_create_core',
+             'grainline_blocked_checkout_refund_claim','grainline_blocked_checkout_refund_record_core') THEN 'owner-only'
+          ELSE 'grainline_app_runtime' END AS allowed
+      FROM pg_catalog.pg_proc WHERE pronamespace='public'::regnamespace AND proname IN (
+        'grainline_blocked_checkout_refund_claim',
+        'grainline_blocked_checkout_refund_record_core',
+        'grainline_case_staff_resolution_finalize',
+        'grainline_case_staff_resolution_prepare',
+        'grainline_case_staff_resolution_provider_record',
+        'grainline_case_staff_resolution_provider_recover',
+        'grainline_case_staff_resolution_provider_recovery_load',
+        'grainline_case_staff_resolution_provider_recovery_record',
+        'grainline_case_staff_resolution_recovery_finalize',
+        'grainline_notification_create_core',
+        'grainline_order_payment_buyer_refund_outcomes',
+        'grainline_order_payment_seller_refund_outcomes',
+        'grainline_order_payment_signed_dispute_apply',
+        'grainline_order_payment_signed_refund_apply',
+        'grainline_order_refund_claim_mark_ambiguous',
+        'grainline_order_refund_observe',
+        'grainline_order_refund_reconcile',
+        'grainline_order_seller_list_group',
+        'grainline_order_staff_mark_reviewed',
+        'grainline_order_staff_mark_reviewed_v2',
+        'grainline_order_staff_review_reason',
+        'grainline_order_staff_review_version',
+        'grainline_refund_create_allowed',
+        'grainline_refund_inspection_begin',
+        'grainline_refund_inspection_finish',
+        'grainline_refund_needs_review',
+        'grainline_refund_warning',
+        'grainline_seller_refund_claim',
+        'grainline_seller_refund_preflight',
+        'grainline_seller_refund_record',
+        'grainline_stripe_checkout_refund_review'
+      )
+    )
+    SELECT count(*)=31 AND bool_and(proowner=$1::regrole AND
+        has_function_privilege(oid,'EXECUTE')=(current_user=allowed))
+      AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), chr(10)
+          ORDER BY proname COLLATE "C"),'UTF8')),'hex') =
+          '7b4bf2b0c63fef2908792146fa20997d95430a72e1bb5ea9580a7cdde02af216'
+      AND (SELECT count(*)=2 AND bool_and(relowner=$1::regrole AND relrowsecurity AND relforcerowsecurity
+             AND NOT has_table_privilege(oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+             AND NOT has_any_column_privilege(oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+           FROM pg_catalog.pg_class WHERE relnamespace='public'::regnamespace
+             AND relname IN ('RefundInspection','RefundObservation')) AS ready
+    FROM routines
+  `, [owner]);
+  if (result.rows.length !== 1 || result.rows[0].ready !== true) throw stopped();
+}
+
 async function inspectRole({
   ClientImpl,
   connectionString,
@@ -285,6 +346,7 @@ async function inspectRole({
     ) {
       throw stopped();
     }
+    await verifyRefundReadiness(client, "neondb_owner");
     await verifyPackageReadiness(client, "neondb_owner");
     await client.query("COMMIT");
   } catch {
