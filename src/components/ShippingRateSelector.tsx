@@ -134,10 +134,15 @@ export default function ShippingRateSelector({
         });
         if (ignoreReply()) return;
         if (!res.ok) {
-          throw new Error(await readApiErrorMessage(
+          const message = await readApiErrorMessage(
             res,
             "Unable to get shipping rates. Check the address or try again before continuing.",
-          ));
+          );
+          if (ignoreReply()) return;
+          setErrorMessage(message);
+          onSelect(null);
+          setError(true);
+          return;
         }
         const data = await res.json();
         if (ignoreReply()) return;
@@ -184,9 +189,11 @@ export default function ShippingRateSelector({
           if (disabledRef.current) refreshDueRef.current = true;
           else setRequestRevision((revision) => revision + 1);
         }, refreshDelayMs);
-      } catch (e) {
-        if (ignoreReply() || (e as Error).name === "AbortError") return;
-        if ((e as Error).message) setErrorMessage((e as Error).message);
+      } catch {
+        // Only our own cancelled request is stale. An interrupted current
+        // response must clear the old token and leave a retry action.
+        if (ignoreReply()) return;
+        setErrorMessage("We couldn’t refresh shipping options. Please try again.");
         onSelect(null);
         setError(true);
       } finally {
@@ -236,16 +243,17 @@ export default function ShippingRateSelector({
     );
   }
 
+  const showPackageDetails = unitCount > 1 && selectedRate?.objectId !== "pickup";
   return (
     <fieldset className="space-y-2" disabled={disabled} aria-busy={disabled || undefined}>
       <legend className="text-sm font-medium text-neutral-500 [overflow-wrap:anywhere]">
         Shipping from {sellerDisplayName}{unitCount > 1 && ` · ${unitCount} items`}
       </legend>
-      {unitCount > 1 && rates.some(rate => rate.objectId.startsWith("quote-only:unit-v1:")) ? (
+      {showPackageDetails && rates.some(rate => rate.objectId.startsWith("quote-only:unit-v1:")) ? (
         <p className="text-xs text-neutral-600">
           Each item ships separately. Shipping prices cover all {unitCount} packages.
         </p>
-      ) : unitCount > 1 && rates.some(rate =>
+      ) : showPackageDetails && rates.some(rate =>
         !["pickup", "seller-free", "seller-flat", "fallback"].includes(rate.carrier)
       ) && (
         <p className="text-xs text-neutral-600">

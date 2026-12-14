@@ -699,6 +699,42 @@ for (const mode of ["cart", "single"]) {
     estDays: 4, amountCents: 750, subjectHash: "basket", token: "first", expiresAt: 2_000_000_000 };
   const offer = rate => ({ ok: true, json: async () => ({ rates: [rate] }) });
 
+  test(`${mode} shows the full two-package price only for delivery and keeps pickup explicit`, async t => {
+    const shipping = { ...original, objectId: "quote-only:unit-v1:boxes", amountCents: 12200 };
+    const pickup = (await pickupQuote("pickup").json()).rates[0];
+    const f = shippingFixture(t, { ok: true, json: async () => ({ rates: [pickup, shipping] }) },
+      { mode, unitCount: 2 });
+    f.render("78701");
+    await flush();
+    assert.equal(f.selections.at(-1).amountCents, 12200);
+    const tree = f.render("78701", f.selections.at(-1));
+    assert.match(JSON.stringify(tree), /Each item ships separately/);
+    assert.match(JSON.stringify(tree), /122[.]00/);
+    findRadio(tree).props.onChange();
+    assert.equal(f.selections.at(-1).objectId, "pickup");
+    const collected = JSON.stringify(f.render("78701", f.selections.at(-1)));
+    assert.doesNotMatch(collected, /ships separately|combined weight/);
+    assert.match(collected, /Confirm the pickup location/);
+  });
+
+  test(`${mode} an interrupted current quote clears the old choice and offers retry`, async t => {
+    const f = shippingFixture(t, offer(original), { mode, refresh: {
+      ok: true, json: async () => { throw new DOMException("transport detail", "AbortError"); },
+    } });
+    f.render("78701");
+    await flush();
+    const chosen = f.selections.at(-1);
+    f.render("78701", chosen);
+    f.timers.values().next().value();
+    f.render("78701", chosen);
+    await flush();
+    assert.equal(f.requests.at(-1).signal.aborted, false);
+    assert.equal(f.selections.at(-1), null);
+    const tree = JSON.stringify(f.render("78701"));
+    assert.match(tree, /Retry/);
+    assert.doesNotMatch(tree, /transport detail/);
+  });
+
   for (const offset of [-7200, 0, 7200]) {
     test(`${mode} schedules a single renewal despite ${offset}s of device clock skew`, async t => {
       const expiresAt = Math.floor(Date.now() / 1000) + 1800;
