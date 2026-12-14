@@ -35,7 +35,7 @@ import {
 } from "@/lib/requestBody";
 import { getExplicitCrossOriginPostRejection } from "@/lib/requestOriginGuard";
 import { logServerError } from "@/lib/serverErrorLogger";
-import { consistentShippoRate, matchesShippoRateId, type ShippoRateEvidence } from "@/lib/shippoRateEvidence";
+import { consistentShippoRate, isDefinitiveLabelRejection, matchesShippoRateId, type ShippoRateEvidence } from "@/lib/shippoRateEvidence";
 import { sanitizeShippoProviderErrorBody } from "@/lib/shippoErrorSanitize";
 import {
   classifyShippoTransactionStatus,
@@ -112,7 +112,7 @@ function conflictResponse(reason: OrderLabelConflictReason) {
     case "seller_deauthorized":
       return privateJson({ error: "Restore this shop's payout authorization before purchasing a label." }, { status: HTTP_STATUS.CONFLICT });
     case "label_claim_active":
-      return privateJson({ error: "This label purchase is already being reconciled. Contact support before retrying." }, { status: HTTP_STATUS.CONFLICT });
+      return privateJson({ checkLabelStatus: true, error: "This label purchase is already being reconciled. Contact support before retrying." }, { status: HTTP_STATUS.CONFLICT });
     case "address_missing":
       return privateJson({ error: "The shipping address, ship-from address, or sender phone is incomplete." }, { status: HTTP_STATUS.CONFLICT });
     case "package_missing":
@@ -304,11 +304,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         level: "warning", tags: { source: "shippo_label_purchase_ambiguous" },
         extra: { orderId, claimId: claim.claimId },
       });
-      return privateJson({ error: "Shippo label status is unclear. Support must reconcile it before retrying." }, { status: HTTP_STATUS.BAD_GATEWAY });
+      return privateJson({ checkLabelStatus: true, error: "Shippo label status is unclear. Support must reconcile it before retrying." }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
 
     // A contradictory rejection cannot safely release the claim for a retry.
     if (!transaction || transaction.test !== shippoCredentialTestMode()
+      || (transaction.status === "ERROR" && !isDefinitiveLabelRejection(transaction, claim))
       || (transaction.metadata != null && transaction.metadata !== claim.claimId)
       || (typeof transaction.rate === "string" && !matchesShippoRateId(transaction.rate, claim.rateObjectId))
       || (transaction.rate != null && typeof transaction.rate !== "string"
@@ -325,7 +326,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         tags: { source: "shippo_label_mode_mismatch" },
         extra: { orderId, claimId: claim.claimId },
       });
-      return privateJson({ error: "Shippo label status is unclear. Support must reconcile it before retrying." }, { status: HTTP_STATUS.BAD_GATEWAY });
+      return privateJson({ checkLabelStatus: true, error: "Shippo label status is unclear. Support must reconcile it before retrying." }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
 
     const providerOutcome = classifyShippoTransactionStatus(transaction.status);
@@ -333,15 +334,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const providerMessage = Array.isArray(transaction.messages)
         ? transaction.messages.flatMap(message => typeof message?.text === "string" ? [message.text] : []).join("; ")
         : "";
-      await finalizeSellerLabelProviderResult({
+      const settlement = await finalizeSellerLabelProviderResult({
         actorUserId: actor.id, orderId, claimId: claim.claimId,
         claimGeneration: claim.claimGeneration, outcome: providerOutcome,
         errorSummary: providerOutcome === "AMBIGUOUS"
           ? "Shippo transaction status unclear" : "Shippo rejected label purchase",
       });
-      if (providerOutcome === "AMBIGUOUS") {
+      if (providerOutcome === "AMBIGUOUS" || settlement.outcome !== "released") {
         const statusError = new TypeError(
-          "Shippo label returned a nonterminal or unknown transaction status",
+          "Label purchase did not reach a confirmed release",
         );
         Sentry.captureException(statusError, {
           level: "warning",
@@ -349,14 +350,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           extra: { orderId, claimId: claim.claimId },
         });
         return privateJson(
-          { error: "Shippo label status is unclear. Support must reconcile it before retrying." },
+          { checkLabelStatus: true, error: "Shippo label status is unclear. Support must reconcile it before retrying." },
           { status: HTTP_STATUS.BAD_GATEWAY },
         );
       }
       const detail = sanitizeShippoProviderErrorBody(
         providerMessage || "provider rejected the transaction",
       );
-      return privateJson({ error: `Shippo label purchase failed: ${detail}` }, { status: HTTP_STATUS.BAD_GATEWAY });
+      return privateJson({ rejected: true, error: `Shippo label purchase failed: ${detail}` }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
 
     try {
@@ -417,7 +418,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       Sentry.captureException(error, {
         tags: { source: "shippo_label_success_validation" }, extra: { orderId, claimId: claim.claimId },
       });
-      return privateJson({ error: "Shippo returned a label that could not be verified. Support must reconcile it." }, { status: HTTP_STATUS.BAD_GATEWAY });
+      return privateJson({ checkLabelStatus: true, error: "Shippo returned a label that could not be verified. Support must reconcile it." }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
   } catch (error) {
     if (error instanceof LabelPriceChanged) {

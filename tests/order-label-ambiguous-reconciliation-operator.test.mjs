@@ -188,7 +188,7 @@ describe("Order label ambiguous reconciliation operator", () => {
     assert.equal(accepted.kind, "provider_success");
     assert.equal(
       validateOrderLabelProviderTransaction(
-        transaction({ status: "ERROR", label_url: null }),
+        transaction({ status: "ERROR", label_url: null, tracking_number: null }),
         null,
         claim(),
         false,
@@ -331,12 +331,23 @@ describe("Order label ambiguous reconciliation operator", () => {
     const exactConfig = config(directory, {
       ORDER_LABEL_AMBIGUOUS_RECONCILIATION_TRANSACTION_ID: "shippo-transaction-1",
     });
+    for (const evidence of [{ label_url: null }, { tracking_number: null }, { tracking_number: 1, label_url: null }]) {
+      await assert.rejects(runOrderLabelAmbiguousReconciliation(exactConfig, {
+        appDependencies: {},
+        fetchImpl: async () => jsonResponse({
+          count: 1, next: null, results: [transaction({ status: "ERROR", ...evidence })],
+        }),
+        ownerClient: fakeOwnerClient(oldClaim, errorReleaseCalls),
+        stripeClient: {},
+      }), /conflicting purchase evidence/);
+      assert.equal(errorReleaseCalls.length, 0);
+    }
     const errorResult = await runOrderLabelAmbiguousReconciliation(exactConfig, {
       appDependencies: {},
       fetchImpl: async () => jsonResponse({
         count: 1,
         next: null,
-        results: [transaction({ status: "ERROR" })],
+        results: [transaction({ status: "ERROR", label_url: null, tracking_number: null })],
       }),
       ownerClient: fakeOwnerClient(oldClaim, errorReleaseCalls),
       stripeClient: {},

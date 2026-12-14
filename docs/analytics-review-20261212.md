@@ -995,3 +995,9 @@ The [runner](../scripts/order-package-deploy.mjs) accepts one exact migration pe
 2. Once the prerequisite is confirmed, separately select `20261213010000_prepare_order_unit_packages`. Require final state `installed` with no remaining target. Do not change checkout mode here.
 
 The marked PG17 lab ran the same deployment function for both steps and repeated the second without another write. Trying the first after the second was refused. A missing final inspection after a failure leaves the outcome unknown. Review the ledger and grants before any new dispatch. Never resolve a failed attempt automatically. The GitHub binding was tested with simulated API responses. The environment, live DB, production credentials and real test-provider transactions remain unverified.
+
+## December 13 uncertain label purchases
+
+Both the purchase endpoint and staff reconciliation previously treated an ERROR with a label URL or tracking number as a rejection. Both regression tests reproduced the conflicting decision with simulated provider responses. Both paths now require a matching transaction, claim, mode and rate without label or tracking evidence. The seller can request fresh rates after a confirmed database release. A lost purchase response, conflicting evidence or an unconfirmed release prompts an order status check instead.
+
+The focused run passed 344 tests, including the grant fixture, stale package selection, seller feedback and staff reconciliation. TypeScript and changed-file lint passed. No migration, provider call or production change. Confirm in the provider sandbox that ordinary rejected purchases return enough identifying fields to release safely. A response missing those fields stays held for review, which may add support work.

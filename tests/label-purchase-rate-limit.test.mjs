@@ -17,7 +17,7 @@ const address = {
   name: "A", street1: "1 Main", street2: null, city: "Austin", state: "TX", zip: "78701", country: "US",
 };
 
-function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, rates, transaction, evidence } = {}) {
+function fixture({ releaseConflict = false, packageId, fulfillment = false, blocked = [], preflight = "ready", storedRateUsable = false, rates, transaction, evidence } = {}) {
   const spent = [];
   const state = { quotes: 0, claims: 0, preflights: 0 };
   const purchaseLimiter = { name: "purchase" };
@@ -25,6 +25,7 @@ function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, 
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
   const dependencies = {
     zod: require("zod"),
+    "@/lib/shipping-token": { PACKAGE_FULFILLMENT: fulfillment },
     "@/lib/db": { prisma: { $transaction: async run => {
       const before = state.claims;
       try {
@@ -65,7 +66,7 @@ function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, 
       sellerLabelPreflight: async () => (state.preflights += 1, preflight === "conflict"
         ? { outcome: "conflict", reason: "active_case" }
         : {
-        outcome: "ready", currency: "usd", storedRateUsable,
+        outcome: "ready", currency: "usd", storedRateUsable, packageId,
         packageSource: "CHECKOUT_SNAPSHOT",
         packageWeightGrams: 500, packageLengthCm: 10, packageWidthCm: 10, packageHeightCm: 10,
         shipFrom: { ...address, phone: "5125550100" }, shipTo: address,
@@ -90,6 +91,7 @@ function fixture({ blocked = [], preflight = "ready", storedRateUsable = false, 
     "@/lib/orderLabelFinalization": {
       finalizeSellerLabelProviderResult: async (result) => {
         (state.recorded ??= []).push(result);
+        if (result.outcome === "REJECTED") return { outcome: releaseConflict ? "conflict" : "released" };
         return { outcome: "recorded", orderId: "order", carrier: result.carrier };
       },
     },
@@ -294,9 +296,54 @@ test("purchase rejects contradictory fetched rates and scrubs provider errors be
     assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["AMBIGUOUS"]);
   }
   const messages = [null, { text: "Contact buyer@example.test" }];
-  const subject = fixture({ transaction: { ...success, status: "ERROR", messages } });
+  const subject = fixture({ transaction: { ...success, label_url: null, status: "ERROR", messages } });
   const response = await subject.post({ rateObjectId: "rate", expectedAmountCents: 900 });
   assert.equal(response.status, 502);
   assert.deepEqual(subject.state.recorded.map(row => row.outcome), ["REJECTED"]);
   assert.doesNotMatch(JSON.stringify(subject.state.recorded) + await response.text(), /buyer@example/);
+});
+
+const firstBox = "311bdd68-3e39-4474-8d23-485d4387db6b";
+const secondBox = "83e94282-33a1-4603-a275-25421d9b6201";
+const selected = { rateObjectId: "rate", expectedAmountCents: 900 };
+
+test("a stale package selector cannot quote or buy a label for another box", async () => {
+  for (const packageId of [undefined, firstBox]) {
+    const subject = fixture({ packageId: secondBox, fulfillment: true, transaction: success });
+    for (const body of [{ packageId }, { ...selected, packageId }]) {
+      assert.equal((await subject.post(body)).status, 409);
+    }
+    assert.equal(subject.state.claims, 0);
+    assert.equal(subject.state.quotes, 0);
+    assert.equal(subject.state.calls, undefined);
+  }
+  const subject = fixture({ packageId: secondBox, fulfillment: true, transaction: success });
+  assert.equal((await subject.post({ packageId: secondBox })).status, 202);
+  assert.equal(subject.state.stored[0].packageId, secondBox);
+  assert.equal((await subject.post({ ...selected, packageId: secondBox })).status, 200);
+  assert.deepEqual(subject.state.calls, ["/transactions/"]);
+});
+
+test("only a matched rejection with no purchase evidence permits another label", async () => {
+  const rejection = { ...success, label_url: null, status: "ERROR" };
+  for (const patch of [{ label_url: success.label_url }, { tracking_number: "TRACK" },
+    { tracking_number: 1 }, { metadata: null }, { object_id: "" }, { rate: null }, {}]) {
+    const subject = fixture({ packageId: secondBox, fulfillment: true, transaction: { ...rejection, ...patch } });
+    const response = await subject.post({ ...selected, packageId: secondBox });
+    assert.equal(response.status, 502);
+    const held = Object.keys(patch).length > 0;
+    assert.deepEqual(subject.state.recorded.map(row => row.outcome), [held ? "AMBIGUOUS" : "REJECTED"]);
+    const body = await response.json();
+    assert.equal(body.checkLabelStatus === true, held);
+    assert.equal(body.rejected === true, !held);
+    if (held) assert.match(body.error, /reconcile/);
+    assert.deepEqual(subject.state.calls, ["/transactions/"]);
+  }
+});
+
+test("a provider rejection alone does not confirm the database released the purchase", async () => {
+  const subject = fixture({ releaseConflict: true, transaction: { ...success, status: "ERROR", label_url: null } });
+  const body = await (await subject.post(selected)).json();
+  assert.equal(body.checkLabelStatus, true);
+  assert.equal(body.rejected, undefined);
 });

@@ -62,6 +62,7 @@ export default function LabelSection({
   const [quote, setQuote] = React.useState<LabelQuote | null>(null);
   const [selectedRate, setSelectedRate] = React.useState<Rate | null>(null);
   const [confirming, setConfirming] = React.useState(false);
+  const [checkStatus, setCheckStatus] = React.useState(false);
 
   // --- Purchased state ---
   if (labelStatus === "PURCHASED") {
@@ -114,7 +115,22 @@ export default function LabelSection({
   // Don't offer purchase if order is already in a terminal fulfillment state
   if (TERMINAL_STATUSES.includes(fulfillmentStatus)) return null;
 
+  if (checkStatus) {
+    return (
+      <div className="space-y-2">
+        <p role="alert" className="text-sm text-neutral-800">
+          We couldn’t confirm the label purchase. Check the order before buying more postage.
+          If the status is still unclear, contact support.
+        </p>
+        <button type="button" className="btn btn-sm" onClick={() => window.location.reload()}>
+          Check label status
+        </button>
+      </div>
+    );
+  }
+
   async function purchaseLabel(rate?: Rate) {
+    let uncertain = !!rate;
     setError(null);
     setLoading(true);
     try {
@@ -131,11 +147,21 @@ export default function LabelSection({
         setLoading(false);
         return;
       }
-      if (!res.ok) throw new Error(data?.error || "Label purchase failed");
+      if (data?.checkLabelStatus === true) {
+        setCheckStatus(true);
+        return;
+      }
+      if (!res.ok) {
+        if (res.status < 500 || data?.rejected === true) uncertain = false;
+        throw new Error(data?.error || "Label purchase failed");
+      }
       // Success — reload to show updated label state
       window.location.reload();
     } catch (e) {
-      // A rejected or uncertain attempt must go through preflight again.
+      if (uncertain) {
+        setCheckStatus(true);
+        return;
+      }
       setSelectedRate(null);
       setQuote(null);
       setError((e as Error).message);
@@ -144,7 +170,7 @@ export default function LabelSection({
   }
 
   async function confirmRate() {
-    if (!selectedRate) return;
+    if (!selectedRate || loading || confirming) return;
     setConfirming(true);
     await purchaseLabel(selectedRate);
     setConfirming(false);
@@ -216,7 +242,7 @@ export default function LabelSection({
         <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={confirmRate}
-            disabled={!selectedRate || confirming}
+            disabled={!selectedRate || loading || confirming}
             className="rounded-full bg-[#2C1F1A] px-4 py-2 text-sm font-medium text-white hover:bg-[#3A2A24] disabled:opacity-50"
           >
             {confirming ? "Purchasing…" : selectedRate
@@ -225,7 +251,7 @@ export default function LabelSection({
           </button>
           <button
             onClick={() => { setQuote(null); setSelectedRate(null); setError(null); }}
-            disabled={confirming}
+            disabled={loading || confirming}
             className="text-sm text-neutral-500 hover:text-neutral-800"
           >
             Cancel

@@ -23,6 +23,21 @@ export function matchesShippoRateId(value: unknown, id: string): boolean {
   return !!value && typeof value === "object" && "object_id" in value && value.object_id === id;
 }
 
+// Only an identified, claim-bound rejection can safely unlock another purchase.
+// Even an ERROR may carry evidence that a carrier created a label.
+export function isDefinitiveLabelRejection(
+  transaction: { status?: unknown; metadata?: unknown; object_id?: unknown; rate?: unknown;
+    label_url?: unknown; tracking_number?: unknown },
+  claim: { claimId: string; rateObjectId: string },
+): boolean {
+  return transaction.status === "ERROR"
+    && transaction.metadata === claim.claimId
+    && typeof transaction.object_id === "string" && /^[A-Za-z0-9._:-]{1,255}$/.test(transaction.object_id)
+    && matchesShippoRateId(transaction.rate, claim.rateObjectId)
+    && (transaction.label_url == null || transaction.label_url === "")
+    && (transaction.tracking_number == null || transaction.tracking_number === "");
+}
+
 // A lookup may fill missing fields. It must never replace contrary evidence.
 export function consistentShippoRate(
   rate: ShippoRateEvidence | null | undefined, expected: ExpectedRate, testMode: boolean,
