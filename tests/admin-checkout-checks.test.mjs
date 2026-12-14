@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import * as policy from "../src/lib/checkoutStockReservationRepairState.ts";
@@ -98,6 +99,67 @@ test("actual scheduled job keys and results count each check once across retries
     unusable: 1, busy: 2, limited: 1, paid: 2, unpaid: 2, errors: 1, latestPaid: end - slot });
   assert.doesNotMatch(JSON.stringify(projected), /private|456789|errors|checkout-stock|terminalPrune/);
   assert.ok(projected.filter(row => row.state !== "COMPLETED").every(row => row.counts === null));
+});
+
+test("scheduled postage retries reconcile worker output across the UTC day boundary", async t => {
+  const now = Date.UTC(2027, 0, 1, 0, 0);
+  t.mock.timers.enable({ apis: ["Date"], now: now - 1 });
+  await db.exec('TRUNCATE "CronRun"');
+  const name = "label-clawback-retry";
+  const { readLabelRetries } = loadWithStubs("src/lib/adminLabelRetries.ts", { "@/lib/adminScheduledRuns": scheduled });
+  const claims = ["finalized", "recorded_failure", "stale_claim", "recorded_failure"];
+  const retry = loadWithStubs("src/lib/labelClawbackRetry.ts", {
+    "@/lib/orderLabelAuthority": { claimLabelClawbackBatch: () => claims.length ? [claims.shift()] : [] },
+    "@/lib/labelClawbackProvider": { settleLabelClawback: outcome => ({
+      providerFailed: outcome === "recorded_failure",
+      finalized: { outcome, clawbackStatus: claims.length === 0 ? "MANUAL_REVIEW" : "RETRY" },
+    }) },
+  });
+  let saved;
+  const route = loadWithStubs("src/app/api/cron/label-clawback-retry/route.ts", {
+    "next/server": { NextResponse: Response },
+    "@/lib/cronAuth": { verifyCronRequest: () => true },
+    "@/lib/cronMonitor": { withSentryCronMonitor: (_, schedule, run) => {
+      const actual = JSON.parse(readFileSync("vercel.json", "utf8")).crons.find(x => x.path === "/api/cron/" + name);
+      assert.equal(actual.schedule, "*/30 * * * *");
+      assert.equal(schedule.value, actual.schedule);
+      return run();
+    } },
+    "@/lib/labelClawbackRetry": retry,
+    "@/lib/cronRun": {
+      beginCronRun: (job, bucket) => ({ acquired: true, job, bucket }),
+      completeCronRun: (run, counts) => { saved = { ...run, counts }; },
+      failCronRun: (_, error) => { throw error; },
+    },
+  });
+  assert.equal((await route.GET({})).status, 200);
+  assert.equal(saved.job, name);
+  assert.equal(saved.bucket, "2026-12-31T23:30");
+  const last = (now - 1800000 - start) / slot;
+  await add(last, { ...saved.counts, private: "message", orderId: 123456789 }, "COMPLETED", name);
+  t.mock.timers.tick(60000);
+  assert.equal((await readLabelRetries()).missing, 48);
+  t.mock.timers.tick(1);
+  const bad = [{ manualReview: 3 }, { skipped: 0 }, { reversed: 0.5 }, { attempted: 3 },
+    { scanned: 11, attempted: 11, reversed: 8 }, { failed: "2" }, { attempted: null }];
+  for (const [i, patch] of bad.entries()) await add(last - 2 * (i + 1), { ...saved.counts, ...patch }, "COMPLETED", name);
+  await add(last - 94, saved.counts, "FAILED", name);
+  await add(last - 96, saved.counts, "COMPLETED", name);
+  assert.deepEqual(await readLabelRetries(), {
+    start: now - 86400000, end: now, completed: 1, failed: 1, unfinished: 0, missing: 39, unusable: 7,
+    totals: { attempted: 4, reversed: 1, failed: 2, manualReview: 1, skipped: 1 },
+  });
+  assert.doesNotMatch(JSON.stringify(projected), /orderId|123456789|private|message|clawback/);
+});
+
+test("invalid slot positions cannot double count a run", async () => {
+  for (const slots of [[0, 0], [-1], [48], [0.5], [null]]) {
+    const reader = loadWithStubs("src/lib/adminScheduledRuns.ts", {
+      "@/lib/db": { prisma: { $queryRaw: async () => slots.map(slot => ({ slot, state: "FAILED" })) } },
+    });
+    const { readLabelRetries } = loadWithStubs("src/lib/adminLabelRetries.ts", { "@/lib/adminScheduledRuns": reader });
+    assert.equal(await readLabelRetries(), null);
+  }
 });
 
 test("unavailable, malformed, empty and idle windows stay distinct", async t => {

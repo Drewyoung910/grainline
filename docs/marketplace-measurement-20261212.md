@@ -30,6 +30,7 @@ Open `Admin → Metrics` as an active administrator with a current session PIN. 
 | Delivery options | Disabled independently. Separate shipping, pickup only and no option. Show shipping sources and reasons for no option where disclosed. | One closed week for the entire marketplace. Requests include retries. No unique buyer, shop, payment or visit counts. |
 | Order preparation | Among eligible orders due in each of 12 full weeks, what share was marked shipped or ready for pickup by the processing deadline? | Keep the methods separate. A label can set the shipment timestamp. No carrier or pickup completion claims. |
 | [Checkout safeguards](#operational-checks-on-held-stock) | Did a scheduled repair find payment without an order, an unpaid completion or a technical issue? | 96 quarter-hour slots. One hold can recur. Check current orders and provider records before acting. |
+| [Shipping label cost retries](#shipping-label-cost-retries) | Did scheduled retries record deductions, failures or unconfirmed outcomes? | Last 48 half-hour checks. Attempts can repeat. The current review queue is separate. |
 | [Daily case follow-up](#daily-case-follow-up) | How often did the scheduled job resolve a case or send it to staff for review? | Last seven scheduled hours at 08 UTC, one per day. Completed runs only. The filtered case queue shows current work. |
 | [Buyer cases](#buyer-cases-on-delivered-orders) | For each mature delivery week, what share of delivered shipments had a recorded buyer case? | Disabled weekly report. Excludes missing deliveries and pickup. Read alongside active cases. |
 | [Commission interest](#commission-room-interest) | What share of posted requests drew maker interest within 48 hours? | Disabled weekly report. Interest does not establish an agreement or a sale. |
@@ -334,6 +335,15 @@ Operations owns the hourly review. The restricted Metrics page reads one existin
 - The staged package release expands **Label purchases or costs needing review**. Count each order once if its cost needs manual review, the carrier outcome is ambiguous or a purchase has been pending at least 30 minutes. Earlier runs count manual cost reviews only. The internal field remains `orderManualReviewLabelClawbackCount` for compatibility. The next hourly run reflects recovery. When package readers are enabled, a fixed link opens the live staff queue behind the PIN. No individual identifiers are added to the snapshot. See [staff handling](order-package-access-review.md#interrupted-carrier-purchases).
 - These are alerts, not unique buyers, orders, losses, success rates or uptime. Some overlap. The live support count can change since the hourly snapshot. The monitor can report issues even when the job itself completed. A clean result only describes the monitored checks at that time.
 - The server reads allowlisted numeric counts, a Boolean and timing metadata. No raw error, run ID, provider record, actor or free text reaches this report. No new writes, history, role permissions or client tracking. See the [verification notes](analytics-review-20261212.md#december-13-hourly-operations-check).
+
+### Shipping label cost retries
+
+Read the last 48 complete half-hour UTC windows after a one-minute grace period. The staff report reads only scheduled `label-clawback-retry` summaries behind the admin and PIN checks. A missing, unfinished, failed or unusable run provides no outcome totals. A failed run can have side effects. If none are usable, leave the totals blank.
+
+- Count attempts across validated batches. A retry of the same deduction counts again. Initial purchases, manual actions and provider balances are outside this report.
+- Each attempt either recorded a postage deduction, recorded a failure or ended without a confirmed local outcome. Failures sent to manual review are already included in failed attempts. They may since have been resolved.
+- For unconfirmed attempts, reconcile provider and local records before taking action. Never retry a deduction based on this report alone. Use the current label review queue where package fulfillment is enabled. An empty queue does not settle an unconfirmed outcome.
+- The worker can stop for time before it reaches ten attempts. The dashboard cannot establish backlog size, shipping performance, unique packages or money recovered. Compare with the hourly delayed retry count.
 
 ### Scheduled email batches
 

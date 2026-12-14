@@ -1,5 +1,5 @@
 import "server-only";
-import { readScheduledRuns } from "@/lib/adminScheduledRuns";
+import { scheduledCounts } from "@/lib/adminScheduledRuns";
 
 const day = 86_400_000;
 // Older summaries included both escalation paths in "closed". Use only the
@@ -15,28 +15,19 @@ export async function readCaseBatches() {
   const ids = Array.from({ length: 7 }, (_, i) =>
     "case-auto-close:" + new Date(start + i * day).toISOString().slice(0, 10) + "T08");
   try {
-    const runs = await readScheduledRuns("case-auto-close", ids, fields, now);
-    if (runs.length > ids.length) return null;
-    let completed = 0, failed = 0, unfinished = 0, unusable = 0, limited = 0;
+    const result = await scheduledCounts({ job: "case-auto-close", ids, now }, fields, 500,
+      () => true);
+    if (!result) return null;
+    let limited = 0;
     const totals = { resolved: 0, responseDue: 0, inactive: 0 };
-    for (const { state, counts } of runs) {
-      if (state === "FAILED") { failed++; continue; }
-      if (state === "RUNNING") { unfinished++; continue; }
-      // Each path processes at most five batches of 100. Reaching the cap
-      // warrants checking the queue but does not prove a backlog remains.
-      if (state !== "COMPLETED" || !counts ||
-          fields.some(key => !Number.isSafeInteger(counts[key]) || counts[key] < 0 || counts[key] > 500)) {
-        unusable++;
-        continue;
-      }
+    for (const { counts } of result.valid) {
       if (fields.some(key => counts[key] === 500)) limited++;
-      completed++;
       totals.resolved += counts.stalePendingClosed;
       totals.responseDue += counts.abandonedEscalated;
       totals.inactive += counts.staleDiscussionEscalated;
     }
-    return { start, latest, completed, failed, unfinished, unusable, limited, missing: ids.length - runs.length,
-      totals: completed ? totals : null };
+    return { start, latest, ...result.coverage, limited,
+      totals: result.coverage.completed ? totals : null };
   } catch {
     return null;
   }

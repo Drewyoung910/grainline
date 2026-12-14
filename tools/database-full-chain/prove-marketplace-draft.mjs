@@ -1179,7 +1179,17 @@ try {
     assert.equal(observed.paid, 1);
     assert.equal(observed.unusable, 1);
     assert.equal(observed.missing, 94);
-    console.log("Checkout warnings, legacy coverage and email schedule matched with the app login");
+    const { readLabelRetries } = loadWithStubs("src/lib/adminLabelRetries.ts", scheduledDb);
+    const retryAt = new Date((await readLabelRetries()).end - 3600000);
+    const retryBucket = retryAt.toISOString().slice(0, 16);
+    await publicClient.cronRun.create({ data: {
+      id: "label-clawback-retry:" + retryBucket, jobName: "label-clawback-retry", bucket: retryBucket,
+      startedAt: retryAt, completedAt: new Date(+retryAt + 500), status: "COMPLETED",
+      result: { scanned: 4, attempted: 4, reversed: 1, failed: 2, manualReview: 1, skipped: 1, extra: "private" },
+    } });
+    assert.deepEqual((await readLabelRetries()).totals,
+      { attempted: 4, reversed: 1, failed: 2, manualReview: 1, skipped: 1 });
+    console.log("Checkout warnings, postage retries, legacy coverage and email schedule matched with the app login");
   }
   await owner.query(`UPDATE public."User" SET role='EMPLOYEE' WHERE id='mx_admin'`);
   assert.deepEqual(await readShopCohorts("mx_admin"), { state: "unavailable" });
