@@ -14,7 +14,7 @@ export async function confirmPostage(orderId: string, input: unknown, _previous:
   if (!decision.success || typeof orderId !== "string" || !/^[A-Za-z0-9_-]{1,191}$/.test(orderId)) {
     return "Invalid review. Reload the order.";
   }
-  if (!(form instanceof FormData) || form.get("confirmed") !== "yes") {
+  if (!(form instanceof FormData) || form.getAll("confirmed").length !== 1 || form.get("confirmed") !== "yes") {
     return "Check the confirmation box before continuing.";
   }
   try {

@@ -17,6 +17,8 @@ import {
   signAdminRefundReview,
 } from "@/lib/adminPin";
 import { adminActionRatelimit, safeRateLimit } from "@/lib/ratelimit";
+import { staffText } from "@/lib/staffFormText";
+import { codePointLength } from "@/lib/textLength";
 import { sanitizeText } from "@/lib/sanitize";
 import { logServerError } from "@/lib/serverErrorLogger";
 import {
@@ -201,14 +203,15 @@ export async function reconcileAmbiguousOrderRefund(
     const admin = await requirePinnedAdmin();
     const confirming = formData.has("version") || formData.has("confirmed");
     const seen = formData.get("version");
-    const rawReason = formData.get("confirmationReason");
-    const reason = typeof rawReason === "string" ? sanitizeText(rawReason).trim() : "";
+    let reason = "";
     const changed = { ok: false, error: "The check expired or the refund changed. Check Stripe again before deciding." };
     if (confirming) {
       if (typeof seen !== "string" || !/^[0-9]{13}\.[A-Za-z0-9_-]{43}$/.test(seen)
         || formData.getAll("version").length !== 1 || formData.getAll("confirmed").length !== 1
         || formData.get("confirmed") !== "yes") return changed;
-      if (formData.getAll("confirmationReason").length !== 1 || reason.length < REASON_MIN_CHARS || reason.length > REASON_MAX_CHARS) {
+      const rawReason = staffText(formData, "confirmationReason");
+      reason = rawReason ? sanitizeText(rawReason).trim() : "";
+      if (reason.length > REASON_MAX_CHARS || codePointLength(reason) < REASON_MIN_CHARS) {
         return { ok: false, error: "Check Stripe again and enter a reason between 10 and 1,000 characters." };
       }
     }

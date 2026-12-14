@@ -3,6 +3,7 @@
 // With --held start on a fresh marked lab instead. Rebuild the release baseline there.
 // No Shippo or Stripe calls. Two independent app sessions use the real
 // wrappers and Prisma SQL parameters on the same contested order.
+import * as staffForm from "../../src/lib/staffFormText.ts";
 import ts from "typescript";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
@@ -22,9 +23,8 @@ import * as body from "../../src/lib/requestBody.ts";
 import * as shipping from "../../src/lib/shippingQuoteState.ts";
 import pg from "pg";
 import { packageSwitches } from "../../src/lib/packageStage.mjs";
-import { verifyPaidCartReadiness } from "../../scripts/paid-cart-readiness.mjs";
 import { verifyRefundReadiness } from "../../scripts/refund-runtime-readiness.mjs";
-import { verifyPackageReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
+import { verifyPackageReadiness, verifyShippingReadiness } from "../../scripts/private-table-preparation-runtime-readiness.mjs";
 import { correctionClient, correctionInventory } from "../../tests/helpers/postage-corrections.mjs";
 import { inspectOrderLabelClaim, runOrderLabelAmbiguousReconciliation } from "../../scripts/order-label-ambiguous-reconciliation-operator.mjs";
 import { provePaidCartRemainder } from "./prove-paid-cart-remainder.mjs";
@@ -78,10 +78,10 @@ async function connect() {
   return { db, $queryRaw: async query => (await db.query(query.text, query.values)).rows };
 }
 
-async function buildGate(client, stage) {
+async function buildGate(client) {
   await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
-    await verifyPackageReadiness(client, "ci", packageSwitches(stage));
+    await verifyShippingReadiness(client, "ci");
   } finally {
     await client.query("ROLLBACK");
   }
@@ -339,15 +339,19 @@ function deletionService(prisma, effects, failures) {
   return load("@/lib/accountDeletion");
 }
 
-async function rehearsalActions(prisma, staffClient) {
+async function rehearsalActions(prisma, staffClient, {
+  stage = "prepared", userId = "checker", orderId = "retiredparcel",
+} = {}) {
   const pin = await import("../../src/lib/adminPin.ts");
-  const identity = { userId:"checker", sessionId:randomUUID() };
+  const identity = { userId, sessionId:randomUUID() };
   const cookie = await pin.createAdminPinSessionCookieValue(identity.userId, identity.sessionId);
   assert.ok(cookie);
   const refreshed = [];
   const deps = {
     ...imports,
     "@/lib/adminPin":pin,
+    "@/lib/staffFormText": staffForm,
+    "@/lib/shipping-token":packageSwitches(stage),
     "@/lib/db":{prisma},
     "@/lib/userIdentityAccess":await import("../../src/lib/userIdentityAccess.ts"),
     "@/lib/orderStaffReadDb":{getOrderStaffReadClient:()=>staffClient},
@@ -372,16 +376,16 @@ async function rehearsalActions(prisma, staffClient) {
   };
   return {
     refreshed,
-    voidBox(id,changedSession=false) {
+    voidBox(id,changedSession=false,evidence="Carrier confirmed cancellation") {
       const form=new FormData();
       form.set("packageId",id);
-      form.set("evidence","Carrier confirmed cancellation");
-      return submit(()=>recordLabelVoided("retiredparcel",null,form),changedSession);
+      form.set("evidence",evidence);
+      return submit(()=>recordLabelVoided(orderId,null,form),changedSession);
     },
     confirm(input,changedSession=false) {
       const form=new FormData();
       form.set("confirmed","yes");
-      return submit(()=>confirmPostage("retiredparcel",input,"",form),changedSession);
+      return submit(()=>confirmPostage(orderId,input,"",form),changedSession);
     },
   };
 }
@@ -492,7 +496,12 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
     WHERE "orderId"='retiredparcel'`);
   const [first] = (await owner.query(`SELECT id FROM public."OrderPackage"
     WHERE "orderId"='retiredparcel' AND unit=1`)).rows;
+  const legacyActions = await rehearsalActions(prisma,staffClient,{stage:"legacy"});
+  assert.match((await legacyActions.voidBox(first.id)).error,/Package updates are unavailable/);
   const actions = await rehearsalActions(prisma,staffClient);
+  for (const invalid of [new File(["receipt"],"receipt.txt"),"📦".repeat(5)]) {
+    assert.match((await actions.voidBox(first.id,false,invalid)).error,/evidence/);
+  }
   assert.match((await actions.voidBox(first.id,true)).error,/PIN/);
   assert.deepEqual(actions.refreshed,[]);
   assert.deepEqual(await actions.voidBox(first.id),{ok:true});
@@ -1030,10 +1039,7 @@ try {
       VALUES ('piece','shop','Test','Fixture',10000,'usd','ACTIVE','IN_STOCK',1,false,now(),now())`);
   const a = await connect();
   const b = await connect();
-  await buildGate(a.db, "legacy");
-  for (const stage of ["prepared","active","paused"]) {
-    await assert.rejects(buildGate(a.db, stage), /readiness gate stopped/);
-  }
+  await assert.rejects(buildGate(a.db), /readiness gate stopped/);
   await owner.query(`UPDATE public."SellerProfilePrivate" SET "shipFromLine1"='1 Origin',
     "shipFromCity"='Austin',"shipFromState"='TX',"shipFromPostal"='78701',
     "shipFromCountry"='US',"shipFromPhone"='+15125550123' WHERE "sellerProfileId"='shop'`);
@@ -1378,13 +1384,21 @@ try {
     // Inspect the exact staged ledger before the separate postage experiment.
     if (held) {
       const clients = [a.db, staff];
-      for (const client of clients) await assert.rejects(verifyPaidCartReadiness(client, "ci"), /writer or RLS differs/);
+      for (const client of clients) await assert.rejects(buildGate(client), /writer or RLS differs/);
       await provePaidCartRemainder({ owner, direct: target, target: app, root, lab, inspect });
-      for (const client of clients) await verifyPaidCartReadiness(client, "ci");
+      for (const client of clients) await buildGate(client);
+      await owner.query('ALTER TABLE public."OrderPackage" NO FORCE ROW LEVEL SECURITY');
+      try {
+        for (const client of clients) await assert.rejects(buildGate(client), /readiness gate stopped/);
+      } finally {
+        await owner.query('ALTER TABLE public."OrderPackage" FORCE ROW LEVEL SECURITY');
+      }
+      for (const client of clients) await buildGate(client);
+      console.log("PG17 complete app build refused missing package FORCE on both logins");
       const writer = "public.grainline_stripe_checkout_order_create(text,bigint,text,text,timestamp without time zone,jsonb)";
       await owner.query(`GRANT EXECUTE ON FUNCTION ${writer} TO grainline_staff_read_runtime`);
       try {
-        await assert.rejects(verifyPaidCartReadiness(staff, "ci"), /writer or RLS differs/);
+        await assert.rejects(buildGate(staff), /writer or RLS differs/);
       } finally {
         await owner.query(`REVOKE EXECUTE ON FUNCTION ${writer} FROM grainline_staff_read_runtime`);
       }
@@ -1435,9 +1449,8 @@ async function packages(a, b, afterPause, installRefunds) {
   await staffDb.connect();
   connections.push(staffDb);
   for (const client of [a.db, staffDb]) {
-    for (const stage of ["prepared","paused"]) await buildGate(client, stage);
-    await assert.rejects(buildGate(client, "active"), /readiness gate stopped/);
-    await assert.rejects(verifyRefundReadiness(client, "ci"), /readiness gate stopped/);
+    await verifyPackageReadiness(client, "ci");
+    await assert.rejects(buildGate(client), /Refund readiness gate stopped/);
   }
   for (const [damage, restore, client] of [
     ["GRANT EXECUTE ON FUNCTION public.grainline_order_staff_page(text,text,integer,integer) TO grainline_staff_read_runtime",
@@ -1455,11 +1468,11 @@ async function packages(a, b, afterPause, installRefunds) {
   ]) {
     await owner.query(damage);
     try {
-      await assert.rejects(buildGate(client, "prepared"), /readiness gate stopped/);
+      await assert.rejects(verifyPackageReadiness(client, "ci"), /readiness gate stopped/);
     } finally {
       await owner.query(restore);
     }
-    await buildGate(client, "prepared");
+    await verifyPackageReadiness(client, "ci");
   }
   console.log("PG17 package build guard passed both logins and refused missing triggers and grant drift");
   const query = "SELECT public.grainline_order_staff_packages($1,$2) AS packages";
@@ -1696,7 +1709,14 @@ async function packages(a, b, afterPause, installRefunds) {
     assert.equal(await reconcile(randomUUID()), "not_purchased");
     const status = async () => (await owner.query('SELECT "labelStatus" FROM public."Order" WHERE id=$1', [orderId])).rows[0].labelStatus;
     const pdf = id => GET(new Request("https://example.test/label?package=" + id), params);
-    assert.equal(await reconcile(first), "updated");
+    // Submit a real staff action with quote issuance paused. Use the staged
+    // package authority here, before any draft postage routines are installed.
+    const actions = await rehearsalActions(prisma, staffClient, { stage: "paused", userId: "agent", orderId });
+    const priorNote = (await staffRead()).reviewNote;
+    assert.match((await actions.voidBox(first, false, "📦".repeat(5))).error, /evidence/);
+    assert.equal((await staffRead()).reviewNote, priorNote);
+    assert.deepEqual(await actions.voidBox(first), { ok: true });
+    assert.ok((await staffRead()).reviewNote.includes(first + ": Carrier confirmed cancellation"));
     assert.equal(await reconcile(first), "not_purchased");
     assert.equal(await status(), "PURCHASED");
     await refund("LABEL_BLOCKED");
@@ -2019,23 +2039,21 @@ async function packages(a, b, afterPause, installRefunds) {
       }
       assert.deepEqual(await deductions(), beforeRefunds);
       assert.deepEqual(await shipment(), before);
-      for (const client of [a.db, staffDb]) await buildGate(client, "active");
       const guard = "public.grainline_refund_create_allowed(text,text,text)";
       await owner.query(`ALTER FUNCTION ${guard} COST 99`);
       try {
-        await assert.rejects(buildGate(a.db, "active"), /readiness gate stopped/);
-        await buildGate(a.db, "paused");
+        await assert.rejects(verifyRefundReadiness(a.db, "ci"), /readiness gate stopped/);
       } finally {
         await owner.query(`ALTER FUNCTION ${guard} COST 100`);
       }
-      await buildGate(a.db, "active");
+      await verifyRefundReadiness(a.db, "ci");
       await owner.query(`GRANT EXECUTE ON FUNCTION ${guard} TO grainline_staff_read_runtime`);
       try {
-        await assert.rejects(buildGate(staffDb, "active"), /readiness gate stopped/);
+        await assert.rejects(verifyRefundReadiness(staffDb, "ci"), /readiness gate stopped/);
       } finally {
         await owner.query(`REVOKE EXECUTE ON FUNCTION ${guard} FROM grainline_staff_read_runtime`);
       }
-      await buildGate(staffDb, "active");
+      await verifyRefundReadiness(staffDb, "ci");
       console.log("PG17 refund lifecycle held two voided labels with 12200 cents deducted");
     }
     assert.equal((await pdf(second)).status, 403);

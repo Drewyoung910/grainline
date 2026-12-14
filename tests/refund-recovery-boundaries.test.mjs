@@ -1,7 +1,10 @@
+import * as staffForm from "../src/lib/staffFormText.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
+import * as lengths from "../src/lib/textLength.ts";
+import * as sanitize from "../src/lib/sanitize.ts";
 import * as pin from "../src/lib/adminPin.ts";
 import * as money from "../src/lib/money.ts";
 import * as crypto from "node:crypto";
@@ -281,6 +284,7 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
       let role = "ADMIN";
       let charged = 1200;
       let held = mode === "record";
+      let preparations = 0;
       const action = loadWithStubs("src/app/admin/orders/[id]/refundReconciliationActions.ts", {
         "@/lib/adminPinApi": { adminPinExpiredActionState: () => null },
         "node:crypto": crypto,
@@ -300,12 +304,14 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
         "next/headers": { cookies: async () => ({ get: () => ({ value: "pin" }) }) },
         "@/lib/adminPin": { ...pin, verifyAdminPinCookieValue: () => verified },
         "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
-        "@/lib/sanitize": { sanitizeText: value => value },
+        "@/lib/sanitize": sanitize,
+        "@/lib/staffFormText": staffForm,
+        "@/lib/textLength": lengths,
         "@/lib/userIdentityAccess": { userClerkGate: () => ({ role, id: "admin" }) },
         "@/lib/prismaRawSqlError": sqlErrors,
         "@/lib/orderRefundReconciliationAuthority": {
           ...decisions,
-          prepareOrderRefundReconciliation: () => claim,
+          prepareOrderRefundReconciliation: () => { preparations++; return claim; },
           reconcileOrderRefundClaim: input => {
             if (mode === "lost decision response") throw new Error("decision response lost");
             if (["late notice", "overlap", "release race"].includes(mode)) {
@@ -401,6 +407,16 @@ for (const source of ["SELLER", "BLOCKED_CHECKOUT"]) {
           data.set("reason", "Legacy reason field");
           await refuse();
           data.delete("reason");
+          const prior = preparations;
+          for (const invalid of ["📦".repeat(5), "<i>short</i>", "Carrier\0confirmation", "x".repeat(1001),
+            new File(["Verify the charge"], "charge.txt")]) {
+            data.set("confirmationReason", invalid);
+            await refuse();
+          }
+          data.set("confirmationReason", "Verify the original payment");
+          data.append("confirmationReason", "Other decision");
+          await refuse();
+          assert.equal(preparations, prior);
           data.set("confirmationReason", "Verify the original payment");
           sessionId = "other";
           await refuse();

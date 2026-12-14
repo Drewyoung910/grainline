@@ -5,7 +5,6 @@ import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { verifyPaidCartReadiness } from "./paid-cart-readiness.mjs";
 import { verifyRefundReadiness } from "./refund-runtime-readiness.mjs";
-import { packageStage } from "../src/lib/packageStage.mjs";
 
 import {
   privateTableFunctionExecuteRoles,
@@ -176,27 +175,16 @@ export function collectPrivateTableRuntimeReadinessIssues(
   return [...new Set(issues)];
 }
 
-// Use the same compiled stage as checkout. Inspect through both real logins
-// inside their existing read-only transactions, without reading order data.
-export async function verifyPackageReadiness(client, owner, stage = packageStage) {
-  if (stage.PACKAGE_FULFILLMENT === false) return;
-  if (stage.PACKAGE_FULFILLMENT !== true || typeof stage.PER_UNIT_SHIPPING !== "boolean") throw stopped();
-  // Keep readers available during a pause. New unit quotes require the
-  // postage holds on seller and Case claims and the provider retry check.
-  if (stage.PER_UNIT_SHIPPING) {
-    const guards = await client.query(String.raw`
-      SELECT count(*)=4 AND bool_and(proowner=$1::regrole AND
-        has_function_privilege(oid,'EXECUTE')=(current_user='grainline_app_runtime'))
-        AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'
-'
-          ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') =
-          '6e602bc90eb06d191a51f2fd1c730cf26d48264e8d2f28aacb13e29680193459' AS ready
-      FROM pg_catalog.pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
-        ('grainline_seller_refund_preflight','grainline_seller_refund_claim',
-         'grainline_case_staff_resolution_prepare','grainline_refund_create_allowed')
-    `, [owner]);
-    if (guards.rows.length !== 1 || guards.rows[0].ready !== true) throw stopped();
-  }
+// Staff refund review reads OrderPackage even in a legacy build. The
+// feature switch controls issuance, never which database this app needs.
+export async function verifyShippingReadiness(client, owner) {
+  await verifyPackageReadiness(client, owner);
+  await verifyRefundReadiness(client, owner);
+  await verifyPaidCartReadiness(client, owner);
+}
+
+// Also used to inspect the intermediate package-only state in the rehearsal.
+export async function verifyPackageReadiness(client, owner) {
   const result = await client.query(String.raw`
     WITH routines AS (
       SELECT p.oid, p.proname, p.proowner,
@@ -287,9 +275,7 @@ async function inspectRole({
     ) {
       throw stopped();
     }
-    await verifyRefundReadiness(client, "neondb_owner");
-    await verifyPaidCartReadiness(client, "neondb_owner");
-    await verifyPackageReadiness(client, "neondb_owner");
+    await verifyShippingReadiness(client, "neondb_owner");
     await client.query("COMMIT");
   } catch {
     try { await client.query("ROLLBACK"); } catch { /* preserve bounded failure */ }

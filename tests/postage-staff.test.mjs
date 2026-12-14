@@ -152,6 +152,10 @@ test("direct action rechecks test boundary, admin PIN gate, confirmation and rat
   assert.match(await send(),/Too many/);
   assert.equal(calls,0);
   allowed=true;
+  form.append("confirmed","no");
+  assert.match(await send(),/confirmation/);
+  assert.equal(calls,0);
+  form.set("confirmed","yes");
   assert.match(await send(),/acknowledged/);
   saved=false;
   assert.match(await send(),/references do not match/);

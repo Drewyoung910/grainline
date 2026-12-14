@@ -216,6 +216,7 @@ test("draft-only staff controls cannot ship enabled", async () => {
 
 test("production readiness accepts sealed activated runtime bodies read-only", async () => {
   let repairedCart = true;
+  let packageReady = true;
   const calls = [];
   class FixtureClient {
     constructor(config) {
@@ -226,6 +227,10 @@ test("production readiness accepts sealed activated runtime bodies read-only", a
     async connect() { calls.push(this.staff ? "staff-connect" : "runtime-connect"); }
     async query(sql, values) {
       calls.push(`${this.staff ? "staff" : "runtime"}:${sql}`);
+      if (sql.includes("grainline_package_seed")) {
+        assert.deepEqual(values, ["neondb_owner"]);
+        return { rows: [{ ready: packageReady }] };
+      }
       if (sql.includes("grainline_stripe_checkout_order_create")) {
         assert.deepEqual(values, ["neondb_owner"]);
         return { rows: [{ digest: repairedCart
@@ -280,6 +285,13 @@ test("production readiness accepts sealed activated runtime bodies read-only", a
   assert.equal(calls.filter(call => call.includes("grainline_refund_inspection_begin")).length, 2);
   assert.deepEqual(calls.slice(-2), ["staff:COMMIT", "staff-end"]);
   assert.equal(calls.filter(call => call.includes("grainline_stripe_checkout_order_create")).length, 2);
+  assert.equal(calls.filter(call => call.includes("grainline_package_seed")).length, 2);
+  packageReady = false;
+  await assert.rejects(verifyPrivateTableRuntimeReadiness({
+    env: productionEnv, ClientImpl: FixtureClient,
+  }), /readiness gate stopped/);
+  assert.deepEqual(calls.slice(-2), ["runtime:ROLLBACK", "runtime-end"]);
+  packageReady = true;
   repairedCart = false;
   await assert.rejects(verifyPrivateTableRuntimeReadiness({
     env: productionEnv, ClientImpl: FixtureClient,
@@ -306,38 +318,19 @@ test("production readiness fails closed when a reviewed function is absent", asy
   );
 });
 
-test("package readers require database readiness even during a shipping pause", async () => {
-  const client = { query: async () => ({ rows: [] }) };
+test("the shipping stage controls feature availability", () => {
   assert.throws(() => packageSwitches("unknown"), /Unknown shipping release stage/);
-  await verifyPackageReadiness(client, "ci", packageSwitches("legacy"));
-  for (const stage of ["prepared", "active", "paused"]) {
+  for (const stage of ["legacy", "prepared", "active", "paused"]) {
     const switches = packageSwitches(stage);
+    assert.equal(switches.PACKAGE_FULFILLMENT, stage !== "legacy");
     assert.equal(switches.PER_UNIT_SHIPPING, stage === "active");
     assert.equal(switches.PACKAGE_QUOTES_PAUSED, stage === "paused");
-    for (const rows of [[], [{ ready: false }], [{ ready: null }], [{ ready: true }, { ready: true }]]) {
-      await assert.rejects(verifyPackageReadiness({ query: async () => ({ rows }) }, "ci", switches),
-        /readiness gate stopped/);
-    }
-    await verifyPackageReadiness({ query: async () => ({ rows: [{ ready: true }] }) }, "ci", switches);
   }
 });
 
-test("unit issuance requires both the postage refund checks and the package checks", async () => {
-  for (const missing of ["refund", "package", null]) {
-    const checks = [];
-    const client = { query: async sql => {
-      const check = sql.includes("grainline_refund_create_allowed") ? "refund" : "package";
-      checks.push(check);
-      return { rows: [{ ready: check !== missing }] };
-    } };
-    const active = verifyPackageReadiness(client, "ci", packageSwitches("active"));
-    if (missing) await assert.rejects(active, /readiness gate stopped/);
-    else await active;
-    assert.deepEqual(checks, missing === "refund" ? ["refund"] : ["refund", "package"]);
-    checks.length = 0;
-    if (missing !== "package") {
-      await verifyPackageReadiness(client, "ci", packageSwitches("paused"));
-      assert.deepEqual(checks, ["package"]);
-    }
+test("package inspection needs exactly one positive result", async () => {
+  for (const rows of [[], [{ ready: false }], [{ ready: null }], [{ ready: true }, { ready: true }]]) {
+    await assert.rejects(verifyPackageReadiness({ query: async () => ({ rows }) }, "ci"),
+      /readiness gate stopped/);
   }
 });

@@ -174,3 +174,28 @@ test("detail obtains the version in the same query, and a missing draft can only
     if (calls[1]) assert.doesNotMatch(calls[1], /grainline_order_staff_review_version/);
   }
 });
+
+test("staff package void needs a settled deduction and an available label", () => {
+  const Panel = loadWithStubs("src/app/admin/orders/[id]/AdminOrderActions.tsx", {
+    "../../actions": { markReviewed: () => {}, recordLabelVoided: () => {}, appendNote: () => {} },
+    "./refundReconciliationActions": { reconcileAmbiguousOrderRefund: () => {}, inspectClosedRefund: () => {} },
+    "react-dom": { useFormStatus: () => ({ pending: false }) },
+    react: { ...React, useActionState: (_, initial) => [initial, () => {}, false] },
+  }).default;
+  const render = (labelClawbackStatus, packageLabels = [{ id: "parcel", description: "Box 1" }]) =>
+    renderToStaticMarkup(React.createElement(Panel, {
+      orderId: "order", reviewNeeded: false, reviewVersion: null, refundClaimState: null,
+      labelStatus: "PURCHASED", labelClawbackStatus, packageLabels,
+    }));
+  for (const status of [null, "MANUAL_REVIEW", "RETRY_PENDING", "RETRYING"]) {
+    const html = render(status);
+    assert.doesNotMatch(html, /name="evidence"/);
+    assert.match(html, /postage deduction/i);
+  }
+  for (const status of ["NOT_REQUIRED", "REVERSED"]) {
+    assert.match(render(status), /name="packageId"/);
+    assert.doesNotMatch(render(status, []), /name="evidence"/);
+  }
+  assert.match(render(null, null), /name="evidence"/);
+  assert.doesNotMatch(render("RETRY_PENDING", null), /name="evidence"/);
+});

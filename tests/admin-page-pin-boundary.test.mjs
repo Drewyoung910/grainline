@@ -1,7 +1,9 @@
+import * as staffForm from "../src/lib/staffFormText.ts";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import * as support from "../src/lib/supportRequest.ts";
 import {
   ADMIN_PIN_COOKIE_NAME, ADMIN_PIN_MAX_AGE_SECONDS,
   createAdminPinSessionCookieValue, verifyAdminPinCookieValue,
@@ -147,9 +149,8 @@ test("support status actions use the PIN-verified local actor for one bounded tr
       },
     },
     "@/lib/supportRequestState": { isSupportRequestStatus: () => true },
-    "@/lib/supportRequest": {
-      normalizeSupportRequestClosureEvidence: () => ({ ok: true, evidence: "e".repeat(40) }),
-    },
+    "@/lib/staffFormText": staffForm,
+    "@/lib/supportRequest": support,
     "@/lib/supportRequestAccess": {
       transitionSupportRequest: async (input) => { calls.push(input); return "updated"; },
     },
@@ -157,6 +158,15 @@ test("support status actions use the PIN-verified local actor for one bounded tr
     "next/cache": { revalidatePath: (path) => calls.push(path) },
   });
   const formData = new FormData();
+  const submit = () => action.setSupportRequestStatus("request-2", "CLOSED", undefined, formData);
+  for (const invalid of ["📦".repeat(20), "e".repeat(4001), "e".repeat(40) + "\0", new File(["details"], "ticket")]) {
+    formData.set("closureEvidence", invalid);
+    assert.equal((await submit()).ok, false);
+  }
+  formData.set("closureEvidence", "e".repeat(40));
+  formData.append("closureEvidence", "other");
+  assert.equal((await submit()).ok, false);
+  assert.deepEqual(calls, []);
   formData.set("closureEvidence", "e".repeat(40));
   assert.deepEqual(
     await action.setSupportRequestStatus("request-2", "CLOSED", undefined, formData),

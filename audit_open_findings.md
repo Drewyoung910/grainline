@@ -1,5 +1,10 @@
 # Grainline Open Audit Findings
 
+## 2026-12-14 — Shipping readiness and staff evidence
+
+- **Open until release.** Legacy builds could miss loss of forced package RLS despite the refund dependency. Require [both build logins and the complete staged sequence](docs/analytics-review-20261212.md#december-14--shipping-readiness-and-staff-evidence). Verify carrier and refund handling in the sandbox before rollout.
+- **Corrected locally, awaiting integration.** Staff forms now reject ambiguous evidence before acting. Support and data requests reject short Unicode messages and overlong required text without truncation. Verify the customer error and staff closure flows on staging.
+
 ## 2026-12-13 — Shipping and fulfillment
 
 - **Open until release.** The [staged package migration](docs/analytics-review-20261212.md#december-13-staged-shipping-migration) passed both local PostgreSQL 17 rehearsals. The protected release, deployed role verification and sandbox checks are outstanding.

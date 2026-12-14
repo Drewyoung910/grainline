@@ -112,10 +112,10 @@ export default function AdminOrderActions({
     reconcileAmbiguousOrderRefund.bind(null, orderId),
     initialState,
   );
-  const canRecordLabelVoided =
-    labelStatus === "PURCHASED" && (packageLabels === null || packageLabels.length > 0) &&
-    labelClawbackStatus !== "RETRY_PENDING" &&
-    labelClawbackStatus !== "RETRYING";
+  const hasLabel = labelStatus === "PURCHASED" && (packageLabels === null || packageLabels.length > 0);
+  const deductionSettled = packageLabels === null
+    ? labelClawbackStatus !== "RETRY_PENDING" && labelClawbackStatus !== "RETRYING"
+    : labelClawbackStatus === "REVERSED" || labelClawbackStatus === "NOT_REQUIRED";
 
   useEffect(() => {
     if (noteState.ok) noteRef.current?.form?.reset();
@@ -192,7 +192,12 @@ export default function AdminOrderActions({
         </div>
       )}
 
-      {canRecordLabelVoided && (
+      {hasLabel && !deductionSettled && (
+        <p className="text-sm text-amber-900">
+          Resolve the pending postage deduction before recording a voided label.
+        </p>
+      )}
+      {hasLabel && deductionSettled && (
         <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <p className="text-sm text-amber-900">
             Only use this after staff has voided or reconciled the carrier label outside Grainline.

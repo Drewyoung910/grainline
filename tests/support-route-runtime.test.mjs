@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as support from "../src/lib/supportRequest.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
 
 for (const path of ["src/app/api/support/route.ts", "src/app/api/legal/data-request/route.ts"]) {
-  test(`${path}: pressing Reply on the intake email reaches the requester`, async () => {
-    const state = { sent: [] };
+  test(`${path}: invalid requests stop before persistence and valid email replies reach the requester`, async () => {
+    const state = { sent: [], written: [] };
     const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
     const dependencies = {
       "@clerk/nextjs/server": { auth: async () => ({ userId: null }) },
@@ -20,21 +21,16 @@ for (const path of ["src/app/api/support/route.ts", "src/app/api/legal/data-requ
         rateLimitResponse: () => new Response(null, { status: 429 }),
       },
       "@/lib/requestBody": {
-        readBoundedJson: async () => ({}),
+        readBoundedJson: req => req.json(),
         isRequestBodyTooLargeError: () => false,
         isInvalidJsonBodyError: () => false,
       },
-      "@/lib/supportRequest": {
-        normalizeSupportRequest: () => ({
-          ok: true,
-          request: { kind: "support", topic: "order", email: "alice@example.com", message: "Help" },
-        }),
-        supportRequestHtml: () => "<p>Help</p>",
-        supportRequestRecipient: () => "support@thegrainline.com",
-        supportRequestSubject: () => "Request",
-      },
+      "@/lib/supportRequest": support,
       "@/lib/supportRequestAccess": {
-        submitSupportRequest: async () => ({ id: "request", slaDueAt: new Date(0), emailDeliveryToken: "token" }),
+        submitSupportRequest: async (request) => {
+          state.written.push(request);
+          return { id: "request", slaDueAt: new Date(0), emailDeliveryToken: "token" };
+        },
         recordSupportRequestDelivery: async () => true,
       },
       "@/lib/privateResponse": {
@@ -52,7 +48,22 @@ for (const path of ["src/app/api/support/route.ts", "src/app/api/legal/data-requ
       exports, Response, Date, console,
       require: (name) => dependencies[name] ?? stub(),
     }, { filename: path });
-    const response = await exports.POST(new Request("https://example.test/x", { method: "POST", body: "{}" }));
+    const post = (message, email = "alice@example.com") => exports.POST(new Request("https://example.test/x", {
+      method: "POST", body: JSON.stringify({ message, email }),
+    }));
+    for (const invalid of [
+      ["📦".repeat(5)], ["<b>📦</b>".repeat(9)], ["a".repeat(4001)],
+      ["Please help with my order", "a".repeat(244) + "@example.com"],
+    ]) {
+      const reply = await post(...invalid);
+      assert.equal(reply.status, HTTP_STATUS.BAD_REQUEST);
+      assert.ok((await reply.json()).error);
+    }
+    assert.deepEqual(state.written, []);
+    assert.deepEqual(state.sent, []);
+    const response = await post("📦".repeat(10));
+    assert.equal(state.written[0].message, "📦".repeat(10));
+    assert.equal(state.written[0].kind, path.includes("legal") ? "data_request" : "support");
     assert.equal(response.status, HTTP_STATUS.ACCEPTED);
     assert.equal(state.sent[0].options.replyTo, "alice@example.com");
   });

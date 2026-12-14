@@ -48,7 +48,7 @@ describe("support request helpers", () => {
     assert.match(source, /const SUPPORT_EMAIL_PATTERN = \/\^\[A-Z0-9\._%\+-\]\+\@\[A-Z0-9\.-\]\+\\\.\[A-Z\]\{2,\}\$\/i/);
     assert.match(source, /EMAIL_CONTROL_CHARS\.test\(normalized\)/);
     assert.match(source, /!SUPPORT_EMAIL_PATTERN\.test\(normalized\)/);
-    assert.match(source, /message\.length < 10/);
+
     assert.match(source, /Enter a valid email address/);
     assert.match(source, /Add a few details so we can help/);
     for (const body of [null, undefined, [], "not-an-object", 42]) {
@@ -105,6 +105,17 @@ describe("support request helpers", () => {
       supportRequestEmailNotificationState({ emailSentAt: null, emailLastError: null }),
       { label: "Pending", tone: "neutral", message: null },
     );
+  });
+
+  it("preserves the full message and closure evidence within the PostgreSQL limits", () => {
+    const full = "📦".repeat(4000);
+    const request = normalizeSupportRequest("data_request", { email: "buyer@example.com", message: full });
+    assert.equal(request.request.message, full);
+    assert.equal(normalizeSupportRequestClosureEvidence("📦".repeat(39)).ok, false);
+    for (const text of ["📦".repeat(40), full]) {
+      assert.deepEqual(normalizeSupportRequestClosureEvidence(text), { ok: true, evidence: text });
+    }
+    assert.equal(normalizeSupportRequestClosureEvidence(full + "x").ok, false);
   });
 
   it("requires bounded sanitized closure evidence for data requests", () => {

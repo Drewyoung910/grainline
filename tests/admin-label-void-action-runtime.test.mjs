@@ -1,12 +1,14 @@
+import * as staffForm from "../src/lib/staffFormText.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import * as length from "../src/lib/textLength.ts";
 
 const path = "src/app/admin/actions.ts";
 
-function fixture({ noteStatus = "updated", labelStatus = "updated" } = {}) {
+function fixture({ packageFulfillment = true, noteStatus = "updated", labelStatus = "updated" } = {}) {
   const state = {
     clientRequests: 0,
     committed: [],
@@ -36,6 +38,9 @@ function fixture({ noteStatus = "updated", labelStatus = "updated" } = {}) {
     throw new Error("Unexpected dependency call");
   };
   const dependencies = {
+    "@/lib/staffFormText": staffForm,
+    "@/lib/textLength": length,
+    "@/lib/shipping-token": { PACKAGE_FULFILLMENT: packageFulfillment },
     "@clerk/nextjs/server": {
       auth: async () => ({ userId: "clerk-admin", sessionId: "session" }),
     },
@@ -117,7 +122,7 @@ function fixture({ noteStatus = "updated", labelStatus = "updated" } = {}) {
     { filename: path },
   );
 
-  return { action: loaded.exports.recordLabelVoided, state };
+  return { action: loaded.exports.recordLabelVoided, appendNote: loaded.exports.appendNote, state };
 }
 
 function evidenceForm(value) {
@@ -186,4 +191,50 @@ test("package confirmation never falls through to the whole-order transition", a
   const stale = fixture({ labelStatus: "not_purchased" });
   assert.equal((await stale.action("order-p", undefined, form)).ok, false);
   assert.deepEqual(stale.state.committed, []);
+});
+
+for (const [kind, value] of [
+  ["file", new File(["Carrier confirmed"], "note.txt")],
+  ["NUL", "Carrier confirmed\0later"],
+  ["short Unicode", "📦".repeat(5)],
+  ["duplicate", "Carrier confirmed"],
+]) {
+  test(`staff evidence rejects ${kind} before either label write`, async () => {
+    const { action, state } = fixture();
+    const form = evidenceForm(value);
+    if (kind === "duplicate") form.append("evidence", "Another confirmation");
+    for (const order of ["order-2", "order-p"]) {
+      if (order === "order-p") form.set("packageId", "12345678-1234-1234-1234-123456789012");
+      const result = await action(order, undefined, form);
+      assert.equal(result.ok, false);
+      assert.match(result.error, /evidence/i);
+      assert.equal(state.clientRequests, 0);
+      assert.deepEqual(state.committed, []);
+    }
+  });
+}
+
+test("legacy fulfillment cannot submit a package from a stale staff page", async () => {
+  const { action, state } = fixture({ packageFulfillment: false });
+  const form = evidenceForm("Verified by carrier");
+  form.set("packageId", "12345678-1234-1234-1234-123456789012");
+  assert.equal((await action("order-p", undefined, form)).ok, false);
+  assert.equal(state.clientRequests, 0);
+  form.delete("packageId");
+  form.set("evidence", "📦".repeat(10));
+  assert.equal((await action("order-2", undefined, form)).ok, true);
+  assert.deepEqual(state.committed, ["note", "label"]);
+});
+
+test("internal order notes also reject files, ambiguous fields and unpersistable text", async () => {
+  const { appendNote, state } = fixture();
+  const form = new FormData();
+  form.set("note", new File(["not a note"], "note.txt"));
+  assert.equal((await appendNote("order", undefined, form)).ok, false);
+  form.set("note", "test\0note");
+  assert.equal((await appendNote("order", undefined, form)).ok, false);
+  form.set("note", "first");
+  form.append("note", "second");
+  assert.equal((await appendNote("order", undefined, form)).ok, false);
+  assert.equal(state.clientRequests, 0);
 });

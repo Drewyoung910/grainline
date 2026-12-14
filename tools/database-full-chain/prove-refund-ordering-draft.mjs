@@ -1,8 +1,12 @@
 // PostgreSQL 17 only, after applying the chain to a marked, empty test DB.
 // No network provider. The owner seeds and inspects. A separate runtime login
 // executes the unchanged application wrapper under the database permissions.
+import * as staffForm from "../../src/lib/staffFormText.ts";
 import assert from "node:assert/strict";
 import * as pin from "../../src/lib/adminPin.ts";
+import { packageSwitches } from "../../src/lib/packageStage.mjs";
+import * as lengths from "../../src/lib/textLength.ts";
+import * as sanitize from "../../src/lib/sanitize.ts";
 import * as money from "../../src/lib/money.ts";
 import * as messageRows from "../../src/lib/caseMessagePageResult.ts";
 import * as amounts from "../../src/lib/checkoutAmounts.ts";
@@ -595,9 +599,14 @@ async function proveHistoricalInventory() {
 }
 
 async function proveOrderAmounts(fixed) {
+  // This history predates package preparation. Execute the actual detail
+  // projection for that stage, including the Prisma column fragment.
   const modules = { "@/lib/db": { prisma: app }, "@prisma/client": { Prisma },
+    "@/lib/shipping-token": packageSwitches("legacy"), "@/lib/money": money, "@/lib/textLength": lengths,
     "@/lib/dbUserContextState": context, "@/lib/orderParticipantDetailState": participantState };
-  const { readSellerOrderDetail } = loadWithStubs("src/lib/orderParticipantDetailAuthority.ts", modules);
+  const { readSellerOrderDetail } = loadWithStubs("src/lib/orderParticipantDetailAuthority.ts", {
+    ...modules, "@/lib/orderLabelAuthority": loadWithStubs("src/lib/orderLabelAuthority.ts", modules),
+  });
   const claims = loadWithStubs("src/lib/orderRefundClaimAuthority.ts", modules);
   const { sellerRefundPreflight } = loadWithStubs("src/lib/orderSellerRefundPreflightAuthority.ts", modules);
   const samples = fixed
@@ -707,16 +716,21 @@ async function proveStaffPreview(id, modules, recovery, recording) {
     "@/lib/adminPin": pin, "@/lib/money": money,
     "@/lib/adminPinApi": { adminPinExpiredActionState: error => { throw error; } },
     "@/lib/ratelimit": { safeRateLimit: () => ({ success: true }) },
-    "@/lib/sanitize": { sanitizeText: value => value },
+    "@/lib/staffFormText": staffForm,
+    "@/lib/sanitize": sanitize,
+    "@/lib/textLength": lengths,
     "@/lib/userIdentityAccess": { userClerkGate: () => ({ role: "ADMIN", id: "admin" }) },
   });
   const data = new FormData();
   const before = await workload();
   const check = await reconcileAmbiguousOrderRefund(id, null, data);
   assert.equal(check.proposal?.label, "Retry $129.99 refund", JSON.stringify(check));
-  sessionId = "second";
   data.set("version", check.proposal.version);
   data.set("confirmed", "yes");
+  data.set("confirmationReason", "📦".repeat(5));
+  assert.match((await reconcileAmbiguousOrderRefund(id, check, data)).error, /enter a reason/);
+  assert.equal(scans, 1);
+  sessionId = "second";
   data.set("confirmationReason", "Test another session");
   const rejected = await reconcileAmbiguousOrderRefund(id, check, data);
   assert.match(rejected.error, /expired or the refund changed/);

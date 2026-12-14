@@ -160,8 +160,8 @@ describe("admin server action guardrails", () => {
     const page = source("src/app/admin/orders/[id]/page.tsx");
 
     assert.match(actions, /export async function recordLabelVoided/);
-    assert.match(actions, /const evidence = String\(formData\.get\("evidence"\)/);
-    assert.match(actions, /evidence\.length < 10/);
+    assert.match(actions, /const evidence = staffText\(formData, "evidence"\)/);
+    assert.match(actions, /codePointLength\(evidence\) < 10/);
     assert.match(actions, /evidence\.length > LABEL_VOID_EVIDENCE_MAX_CHARS/);
     assert.match(actions, /staffClient\.\$transaction\(async \(tx\) =>/);
     assert.match(actions, /appendStaffOrderNote\([\s\S]*?admin\.id,[\s\S]*?orderId,[\s\S]*?evidence[\s\S]*?tx/);

@@ -1,4 +1,5 @@
 // Expendable, marked PostgreSQL 17 only. Run after apply-ci-chain.mjs, without fixtures.
+import { normalizeSupportRequest, normalizeSupportRequestClosureEvidence } from "../../src/lib/supportRequest.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -183,6 +184,27 @@ try {
     assert.equal(new Date(redacted.slaDueAt + "Z").getTime(), row.slaDueAt.getTime());
   }
   assert.deepEqual(await record(other), untouched);
+  // At both Unicode boundaries compare the real request reader, runtime
+  // writer and staff transition. Keep these out of the queue count fixtures.
+  for (const size of [10, 4000]) {
+    const message = "📦".repeat(size);
+    const input = normalizeSupportRequest("data_request", { email: "other@example.test", topic: "access", message });
+    assert.ok(input.ok);
+    const { id } = await support.submitSupportRequest(input.request, size === 10 ? null : "other");
+    const evidence = "📦".repeat(size === 10 ? 40 : 4000);
+    const normalized = normalizeSupportRequestClosureEvidence(evidence);
+    assert.ok(normalized.ok);
+    const close = closureEvidence => support.transitionSupportRequest({
+      actorUserId: "staff", requestId: id, status: "CLOSED", closureEvidence,
+    });
+    assert.equal(await close("📦".repeat(39)), "missing_closure_evidence");
+    assert.equal(await close(normalized.evidence), "updated");
+    const saved = await record(id);
+    assert.equal(saved.message, message);
+    assert.equal(saved.closureEvidence, evidence);
+    assert.equal(saved.closureEvidenceById, "staff");
+  }
+  console.log("Prisma stored complete support messages and staff evidence at both Unicode limits");
   console.log("Prisma passed: provider transaction, actor checks, deadline counts, staff queue, export and redaction.");
 } finally {
   await prisma.$disconnect();
