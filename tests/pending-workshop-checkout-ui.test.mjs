@@ -582,7 +582,10 @@ test("Buy Now clears a server-rejected choice and keeps only the old price for c
   assert.equal(button().disabled, true);
   await button().onClick();
   assert.equal(f.requests.filter(r => r.url === "/api/cart/checkout/single").length, 1);
-  f.get("rates").onSelect({ ...choice, amountCents: 27000, displayName: "Air", token: "fresh" });
+  f.get("rates").onSelect(null);
+  assert.ok(f.view().some(n => n.props.role === "alert" && n.props.children === "Please choose again."));
+  f.get("rates").onSelect({ ...choice, amountCents: 27000, displayName: "Air", token: "fresh" }, true);
+  assert.equal(f.view().some(n => n.props.role === "alert"), false);
   assert.equal(button().disabled, false);
 });
 
@@ -1523,4 +1526,27 @@ test("leaving the address step cancels an outstanding retry", async t => {
   late.resolve(response(address));
   await flush();
   assert.equal(f.writes.length, before);
+});
+
+test("Buy Now restores step focus after navigation without stealing focus on quote selection", async t => {
+  const f = buyNowDialog(t);
+  const events = [];
+  const dialog = f.view().find(n => n.props.role === "dialog");
+  dialog.props.ref.current = {
+    querySelector(selector) {
+      assert.equal(selector, '[aria-current="step"]');
+      return {
+        focus: () => events.push("focus"),
+        scrollIntoView: ({ block }) => events.push(block),
+      };
+    },
+  };
+  await flush();
+  f.get("address-form").onConfirm(address);
+  f.get("rates").onSelect({ displayName: "Ground", amountCents: 12200, currency: "usd" });
+  f.view();
+  assert.deepEqual(events, ["focus", "nearest"]);
+  f.view().find(n => n.props.children === "Change").props.onClick();
+  assert.ok(f.get("address-form"));
+  assert.deepEqual(events, ["focus", "nearest", "focus", "nearest"]);
 });

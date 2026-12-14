@@ -33,7 +33,7 @@ type Props = {
   previousChoice?: ShippingChoiceSummary;
   unitCount?: number;
   address: ShippingAddress;
-  onSelect: (rate: SelectedShippingRate | null) => void;
+  onSelect: (rate: SelectedShippingRate | null, chosenByBuyer?: boolean) => void;
   selectedRate: SelectedShippingRate | null;
   quoteBodyExtra?:
     | { mode: "single"; listingId: string; quantity: number; selectedVariantOptionIds: string[] }
@@ -75,6 +75,21 @@ export default function ShippingRateSelector({
   const [errorMessage, setErrorMessage] = useState("Unable to get shipping rates. Check the address or try again before continuing.");
   const [warningMessage, setWarningMessage] = useState("");
   const [requestRevision, setRequestRevision] = useState(0);
+  const retryRequested = useRef(false);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const options = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    if (loading || !retryRequested.current) return;
+    retryRequested.current = false;
+    // Only restore focus lost with the Retry button. Background renewal
+    // and buyers who moved to a different control keep their focus.
+    if (document.activeElement !== document.body) return;
+    const target = error ? retryButton.current : options.current?.querySelector<HTMLInputElement>(
+      'input[type="radio"]:checked',
+    ) ?? options.current?.querySelector<HTMLInputElement>('input[type="radio"]');
+    target?.focus();
+  }, [loading, error]);
+
   const selectedRateRef = useRef<SelectedShippingRate | null>(selectedRate);
   // Once the buyer has seen a selection, a retry with a cleared selection
   // must not behave like the first quote and choose a new service for them.
@@ -211,10 +226,10 @@ export default function ShippingRateSelector({
   if (loading) {
     return (
       <div className="space-y-2">
-        <p className="text-sm font-medium text-neutral-500">Shipping from {sellerDisplayName}</p>
+        <p className="text-sm font-medium text-neutral-500 [overflow-wrap:anywhere]">Shipping from {sellerDisplayName}</p>
         {[0, 1, 2].map((i) => (
-          <div key={i} className="flex items-center justify-between p-3 rounded-md border border-neutral-200 animate-pulse">
-            <div className="flex items-center gap-3">
+          <div key={i} className="flex min-h-[3.75rem] items-center justify-between rounded-xl border border-neutral-200 px-3.5 animate-pulse">
+            <div className="flex min-w-0 items-center gap-3">
               <div className="h-4 w-4 rounded-full bg-neutral-200" />
               <div className="h-4 w-28 bg-neutral-200 rounded" />
             </div>
@@ -228,13 +243,19 @@ export default function ShippingRateSelector({
   if (error) {
     return (
       <div className="space-y-2">
-        <p className="text-sm font-medium text-neutral-500">Shipping from {sellerDisplayName}</p>
-        <div className="flex items-center justify-between gap-3 p-3 rounded-md border border-neutral-200 text-sm text-neutral-500">
+        <p className="text-sm font-medium text-neutral-500 [overflow-wrap:anywhere]">Shipping from {sellerDisplayName}</p>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 px-3.5 py-3 text-sm text-neutral-600 [overflow-wrap:anywhere]">
           <span role="alert">{errorMessage}</span>
           <button
             type="button"
-            onClick={() => setRequestRevision((revision) => revision + 1)}
-            className="shrink-0 border border-neutral-200 bg-white px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
+            ref={retryButton}
+            disabled={disabled}
+            onClick={() => {
+              retryRequested.current = true;
+              setLoading(true);
+              setRequestRevision((revision) => revision + 1);
+            }}
+            className="btn btn-secondary btn-sm shrink-0"
           >
             Retry
           </button>
@@ -245,7 +266,7 @@ export default function ShippingRateSelector({
 
   const showPackageDetails = unitCount > 1 && selectedRate?.objectId !== "pickup";
   return (
-    <fieldset className="space-y-2" disabled={disabled} aria-busy={disabled || undefined}>
+    <fieldset ref={options} className="@container min-w-0 space-y-2" disabled={disabled} aria-busy={disabled || undefined}>
       <legend className="text-sm font-medium text-neutral-500 [overflow-wrap:anywhere]">
         Shipping from {sellerDisplayName}{unitCount > 1 && ` · ${unitCount} items`}
       </legend>
@@ -280,7 +301,7 @@ export default function ShippingRateSelector({
         return (
           <label
             key={rate.objectId}
-            className={`flex min-h-[3.75rem] items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-[background-color,border-color,box-shadow] ${disabled ? "cursor-default opacity-70" : "cursor-pointer"} ${
+            className={`flex min-h-[3.75rem] items-center justify-between gap-3 @max-[16rem]:flex-col @max-[16rem]:items-stretch @max-[16rem]:gap-1 rounded-xl border px-3.5 py-2.5 transition-[background-color,border-color,box-shadow] ${disabled ? "cursor-default opacity-70" : "cursor-pointer"} ${
               isSelected
                 ? "border-[#2C1F1A] bg-[#FBF8F3] shadow-[inset_0_0_0_1px_#2C1F1A]"
                 : "bg-white border-neutral-200 hover:border-neutral-300"
@@ -291,7 +312,7 @@ export default function ShippingRateSelector({
                 type="radio"
                 name={`shipping-${sellerId}`}
                 checked={isSelected}
-                onChange={() => onSelect(rate)}
+                onChange={() => onSelect(rate, true)}
                 className="radio-spring shrink-0"
               />
               <span className="min-w-0 text-sm font-medium text-neutral-900 [overflow-wrap:anywhere]">
@@ -307,7 +328,7 @@ export default function ShippingRateSelector({
                 )}
               </span>
             </div>
-            <span className="ml-2 shrink-0 text-sm font-medium tabular-nums text-neutral-900">
+            <span className="ml-2 shrink-0 text-right text-sm font-medium tabular-nums text-neutral-900 [overflow-wrap:anywhere]">
               {rate.amountCents === 0
                 ? "Free"
                 : formatCurrencyCents(rate.amountCents, rate.currency)}

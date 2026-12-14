@@ -784,6 +784,36 @@ for (const mode of ["cart", "single"]) {
     estDays: 4, amountCents: 750, subjectHash: "basket", token: "first", expiresAt: 2_000_000_000 };
   const offer = rate => ({ ok: true, json: async () => ({ rates: [rate] }) });
 
+  test(`${mode} retry restores focus only if the buyer hasn't moved elsewhere`, async t => {
+    const previous = globalThis.document;
+    const body = {};
+    globalThis.document = { body, activeElement: body };
+    t.after(() => {
+      if (previous === undefined) delete globalThis.document;
+      else globalThis.document = previous;
+    });
+    const failure = { ok: true, json: async () => ({ rates: [] }) };
+    const f = shippingFixture(t, failure, { mode, refresh: failure });
+    f.render("78701");
+    await flush();
+    const retry = () => f.render("78701").props.children[1].props.children[1].props;
+    const button = retry();
+    let focused = 0;
+    button.ref.current = { focus: () => focused++ };
+    button.onClick();
+    f.render("78701");
+    await flush();
+    const again = retry();
+    assert.equal(focused, 1);
+    again.onClick();
+    f.render("78701");
+    globalThis.document.activeElement = {};
+    await flush();
+    retry();
+    assert.equal(focused, 1);
+    assert.equal(f.requests.length, 3);
+  });
+
   test(`${mode} shows the full two-package price only for delivery and keeps pickup explicit`, async t => {
     const shipping = { ...original, objectId: "quote-only:unit-v1:boxes", amountCents: 12200 };
     const pickup = (await pickupQuote("pickup").json()).rates[0];

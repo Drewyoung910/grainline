@@ -140,7 +140,19 @@ export default function BuyNowCheckoutModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (isOpen && error) errorRef.current?.scrollIntoView({ block: "nearest" });
+    const dialog = dialogRef.current;
+    if (!isOpen || !dialog) return;
+    // The old button disappears on step changes. Keep keyboard focus in
+    // the modal and reveal the new content even on short screens.
+    if (errorRef.current) return;
+    const target = dialog.querySelector<HTMLElement>('[aria-current="step"]');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [isOpen, step, rollbackNotice]);
+  useEffect(() => {
+    if (!isOpen || !error) return;
+    errorRef.current?.focus({ preventScroll: true });
+    errorRef.current?.scrollIntoView({ block: "center", behavior: "instant" });
   }, [isOpen, error]);
   const creatingSessionRef = useRef(false);
   const createSessionRequestRef = useRef(0);
@@ -209,7 +221,7 @@ export default function BuyNowCheckoutModal({
   }, [accountSignal]);
 
   const resetCheckoutState = useCallback(
-    ({ rollback }: { rollback: boolean }) => {
+    ({ rollback, keepError = false }: { rollback: boolean; keepError?: boolean }) => {
       createSessionRequestRef.current += 1;
       resumeSessionRequestRef.current += 1;
 
@@ -227,7 +239,7 @@ export default function BuyNowCheckoutModal({
       // Do not allow another creation until that request has settled/rolled back.
       setCreatingSession(creatingSessionRef.current);
       setResumingSession(false);
-      setError(null);
+      if (!keepError) setError(null);
       setStep((currentStep) =>
         currentStep === "payment" ? "shipping" : currentStep,
       );
@@ -252,9 +264,10 @@ export default function BuyNowCheckoutModal({
   }, [resetCheckoutState]);
 
   const handleRateSelected = useCallback(
-    (rate: SelectedShippingRate | null) => {
+    (rate: SelectedShippingRate | null, chosenByBuyer = false) => {
       if (creatingSessionRef.current) return;
-      resetCheckoutState({ rollback: true });
+      // An automatic quote refresh must not dismiss a payment refusal.
+      resetCheckoutState({ rollback: true, keepError: !chosenByBuyer });
       if (rate) {
         const { displayName, amountCents, currency } = rate;
         setPreviousChoice({ displayName, amountCents, currency });
@@ -604,7 +617,7 @@ export default function BuyNowCheckoutModal({
         aria-modal="true"
         aria-label={`Buy ${listingTitle}`}
         tabIndex={-1}
-        className="modal-card modal-card-in relative mx-auto mb-8 w-full max-w-lg rounded-2xl bg-white"
+        className="modal-card modal-card-in @container relative mx-auto mb-8 w-full max-w-lg rounded-2xl bg-white"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header: item summary + close */}
@@ -661,7 +674,7 @@ export default function BuyNowCheckoutModal({
         {/* Step content */}
         <div className="px-5 pb-5 pt-5">
           {error && (
-            <div ref={errorRef} role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 mb-4">
+            <div ref={errorRef} tabIndex={-1} role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 mb-4">
               {error}
             </div>
           )}
@@ -675,7 +688,7 @@ export default function BuyNowCheckoutModal({
                   setResumingSession(true);
                   setResumeAttempt((previous) => previous + 1);
                 }}>Check again</button>
-                <Link href="/dashboard/orders" className="btn btn-secondary">View my orders</Link>
+                <Link href="/account/orders" className="btn btn-secondary">View my orders</Link>
               </div>
             </div>
           )}
@@ -701,7 +714,7 @@ export default function BuyNowCheckoutModal({
                   <p>{rollbackNotice.outcome === "processing"
                     ? "Your payment is still processing. Check your orders before paying again."
                     : ROLLBACK_FAILED_MESSAGE}</p>
-                  <Link href="/dashboard/orders" className="btn btn-primary">View my orders</Link>
+                  <Link href="/account/orders" className="btn btn-primary">View my orders</Link>
                   {rollbackNotice.outcome === "processing" && (
                     <Link href={`/checkout/success?session_id=${encodeURIComponent(rollbackNotice.id)}`}
                       prefetch={false} className="btn btn-secondary">Check payment status</Link>
@@ -738,7 +751,7 @@ export default function BuyNowCheckoutModal({
           {/* Step 2: Shipping */}
           {showSteps && step === "shipping" && shippingAddress && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between gap-4 rounded-xl bg-[#EFEAE0] px-4 py-2 text-sm">
+              <div className="flex items-center justify-between gap-4 @max-[16rem]:flex-col @max-[16rem]:items-start @max-[16rem]:gap-1 rounded-xl bg-[#EFEAE0] px-4 py-2 text-sm">
                 <CheckoutAddressSummary address={shippingAddress} />
                 <button
                   onClick={handleReturnToAddress}
@@ -784,7 +797,7 @@ export default function BuyNowCheckoutModal({
 
               {/* Order summary */}
               <div className="space-y-2 rounded-xl bg-[#F7F5F0] p-4 text-sm ring-1 ring-stone-200/70">
-                <div className="flex justify-between text-neutral-600">
+                <div className="flex flex-wrap justify-between gap-x-2 text-neutral-600">
                   <span>Items</span>
                   <span>
                     {formatCurrencyCents(
@@ -793,7 +806,7 @@ export default function BuyNowCheckoutModal({
                     )}
                   </span>
                 </div>
-                <div className="flex justify-between text-neutral-600">
+                <div className="flex flex-wrap justify-between gap-x-2 text-neutral-600">
                   <span>Shipping</span>
                   <span>
                     {selectedRate ? (
@@ -811,7 +824,7 @@ export default function BuyNowCheckoutModal({
                   </span>
                 </div>
                 {giftWrapAmountCents > 0 && (
-                  <div className="flex justify-between text-neutral-600">
+                  <div className="flex flex-wrap justify-between gap-x-2 text-neutral-600">
                     <span>Gift wrapping</span>
                     <span>
                       {formatCurrencyCents(
@@ -821,12 +834,12 @@ export default function BuyNowCheckoutModal({
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between text-neutral-600">
+                <div className="flex flex-wrap justify-between gap-x-2 text-neutral-600">
                   <span>Tax</span>
                   <span>Added at payment</span>
                 </div>
                 {selectedRate && (
-                  <div className="flex justify-between font-medium text-neutral-900 pt-2 border-t border-neutral-200 text-sm">
+                  <div className="flex flex-wrap justify-between gap-x-2 font-medium text-neutral-900 pt-2 border-t border-neutral-200 text-sm">
                     <span>Estimated total</span>
                     <span>
                       {formatCurrencyCents(
