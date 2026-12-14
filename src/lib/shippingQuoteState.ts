@@ -70,6 +70,50 @@ export type SellerConfiguredShippingRate = {
   service: "flat" | "free";
 };
 
+function configuredSellerRate(
+  flatRateCents: number | null | undefined,
+  freeShippingOverCents: number | null | undefined,
+  itemsSubtotalCents: number,
+): SellerConfiguredShippingRate | null {
+  const flat = safeSellerShippingCents(flatRateCents);
+  const freeOver = safeSellerShippingCents(freeShippingOverCents);
+  const subtotal = Number.isSafeInteger(itemsSubtotalCents) && itemsSubtotalCents >= 0
+    ? itemsSubtotalCents
+    : 0;
+  const freeApplies = flat !== null && freeOver !== null && subtotal >= freeOver;
+  return flat === null
+    ? null
+    : freeApplies
+      ? {
+          objectId: SELLER_FREE_RATE_OBJECT_ID,
+          amountCents: 0,
+          label: "Free shipping",
+          carrier: "seller-free",
+          service: "free",
+        }
+      : {
+          objectId: SELLER_FLAT_RATE_OBJECT_ID,
+          amountCents: flat,
+          label: "Flat shipping",
+          carrier: "seller-flat",
+          service: "flat",
+        };
+}
+
+// The signature authenticates the earlier quote. Reprice only maker rates,
+// including maker backups when the carrier was unavailable. The transaction
+// projection already supplies both settings, so no extra lookup is needed.
+export function sellerShippingRateChanged(
+  selected: { objectId: string; amountCents: number },
+  seller: { shippingFlatRateCents: number | null; freeShippingOverCents: number | null },
+  itemsSubtotalCents: number,
+) {
+  const id = selected.objectId.replace(/^quote-only:unit-v1:/, SHIPPO_QUOTE_ONLY_RATE_PREFIX);
+  if (id !== SELLER_FLAT_RATE_OBJECT_ID && id !== SELLER_FREE_RATE_OBJECT_ID) return false;
+  const current = configuredSellerRate(seller.shippingFlatRateCents, seller.freeShippingOverCents, itemsSubtotalCents);
+  return !current || current.objectId !== id || current.amountCents !== selected.amountCents;
+}
+
 /**
  * Restores the seller-facing shipping contract without breaking legacy shops.
  * A configured flat rate is authoritative when calculated shipping is off.
@@ -88,36 +132,13 @@ export function resolveSellerCheckoutShippingPolicy({
   freeShippingOverCents: number | null | undefined;
   itemsSubtotalCents: number;
 }) {
-  const flat = safeSellerShippingCents(flatRateCents);
-  const freeOver = safeSellerShippingCents(freeShippingOverCents);
-  const subtotal = Number.isSafeInteger(itemsSubtotalCents) && itemsSubtotalCents >= 0
-    ? itemsSubtotalCents
-    : 0;
-  const freeApplies = flat !== null && freeOver !== null && subtotal >= freeOver;
-  const configuredRate: SellerConfiguredShippingRate | null = flat === null
-    ? null
-    : freeApplies
-      ? {
-          objectId: SELLER_FREE_RATE_OBJECT_ID,
-          amountCents: 0,
-          label: "Free shipping",
-          carrier: "seller-free",
-          service: "free",
-        }
-      : {
-          objectId: SELLER_FLAT_RATE_OBJECT_ID,
-          amountCents: flat,
-          label: "Flat shipping",
-          carrier: "seller-flat",
-          service: "flat",
-        };
-
+  const configuredRate = configuredSellerRate(flatRateCents, freeShippingOverCents, itemsSubtotalCents);
   return {
     // No flat rate is the legacy-compatible calculated-shipping posture. This
     // avoids turning old default-false seller rows into checkout outages.
     useCalculatedShipping: useCalculatedShipping || configuredRate === null,
     configuredRate,
-    ignoredStandaloneFreeThreshold: flat === null && freeOver !== null,
+    ignoredStandaloneFreeThreshold: configuredRate === null && safeSellerShippingCents(freeShippingOverCents) !== null,
   };
 }
 

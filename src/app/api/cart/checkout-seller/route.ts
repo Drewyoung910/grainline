@@ -37,7 +37,7 @@ import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrd
 import { DEFAULT_CURRENCY } from "@/lib/money";
 import { ownerCartForCheckoutSeller } from "@/lib/cartOwnerAccess";
 import { cartPriceReviewState } from "@/lib/cartPriceReviewState";
-import { isPickupRateObjectId } from "@/lib/shippingQuoteState";
+import { isPickupRateObjectId, sellerShippingRateChanged } from "@/lib/shippingQuoteState";
 import { SHIPPING_ESTIMATED_DAYS_MAX } from "@/lib/stripeWebhookState";
 import { normalizeCheckoutShippingAddress } from "@/lib/addressFields";
 import {
@@ -514,6 +514,12 @@ export async function POST(req: Request) {
       return privateJson(
         { code: "PRICE_CHANGED", error: "The item or gift wrapping price changed. Review your cart before paying." },
         { status: HTTP_STATUS.CONFLICT },
+      );
+    }
+    if (sellerShippingRateChanged(body.selectedRate, sellerItems[0].listing.seller, itemsSubtotalCents)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "This maker’s shipping price changed. Review the updated options before paying." },
+        { status: HTTP_STATUS.BAD_REQUEST },
       );
     }
     const checkoutAmounts = calculateCheckoutAmounts({

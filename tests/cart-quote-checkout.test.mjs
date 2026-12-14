@@ -314,6 +314,42 @@ for (const mode of ["cart", "single"]) {
     }
   });
 
+  for (const token of [shippingToken, separateToken]) {
+    test(`${mode} rechecks maker pricing before payment (unit plan ${token === separateToken})`, async () => {
+      const item = line("oak", 2);
+      const fields = mode === "single"
+        ? { listingId: item.listingId, quantity: 2, selectedVariantOptionIds: ["oak"] } : {};
+      const path = mode === "single" ? "checkout/single" : "checkout-seller";
+      const flat = { shippingFlatRateCents: 795, freeShippingOverCents: null };
+      const free = { ...flat, freeShippingOverCents: 10000 };
+      for (const [initial, current, accepted, backup = false] of [
+        [flat, { ...flat, shippingFlatRateCents: 495 }, false],
+        [flat, { ...flat, shippingFlatRateCents: 995 }, false],
+        [flat, free, false], [free, flat, false],
+        [flat, free, false, true], [flat, flat, true, true],
+        [free, { ...free, shippingFlatRateCents: null }, false],
+        [flat, flat, true], [free, { ...free, freeShippingOverCents: 9000 }, true],
+      ]) {
+        const { rates: [choice] } = await quote([item], { mode, ...fields }, {
+          token, seller: { ...initial, useCalculatedShipping: backup }, lookup: () => ({ rates: [] }),
+        });
+        Object.assign(item.listing.seller, current);
+        const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
+          cartItems: [item], listingOverrides: item.listing, shippingToken: token,
+        });
+        const response = await f.post({ ...fields, selectedRate: { ...choice, displayName: choice.label },
+          reviewedAmounts: { itemsCents: 10000, wrapCents: 0 } });
+        assert.equal(response.status, accepted ? 200 : 400);
+        if (accepted) {
+          assert.equal(f.state.shippingOptions[0].shipping_rate_data.fixed_amount.amount, choice.amountCents);
+        } else {
+          assert.equal((await response.json()).code, "SHIPPING_CHANGED");
+          assert.deepEqual([f.state.lockReads, f.state.reservations, f.state.createCalls], [0, 0, 0]);
+        }
+      }
+    });
+  }
+
   test(mode + " multi-unit checkout accepts seller delivery and pickup but refuses mismatched package IDs", async () => {
     const item = line("oak", 2);
     item.listing.seller.allowLocalPickup = true;
@@ -341,6 +377,7 @@ for (const mode of ["cart", "single"]) {
           shippingFlatRateCents: 795, freeShippingOverCents: free ? 8000 : null },
       });
       assert.equal(delivery.amountCents, free ? 0 : 795);
+      Object.assign(item.listing.seller, { shippingFlatRateCents: 795, freeShippingOverCents: free ? 8000 : null });
       await pay(delivery, 200);
       assert.equal(pickup.objectId, "pickup");
       await pay(pickup, 200);

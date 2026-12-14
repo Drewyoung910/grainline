@@ -36,7 +36,7 @@ import { sanitizeText, truncateText } from "@/lib/sanitize";
 import { logSecurityEvent } from "@/lib/security";
 import { sellerOrderBlockMessage, sellerOrderBlockReason } from "@/lib/sellerOrderState";
 import { DEFAULT_CURRENCY } from "@/lib/money";
-import { isPickupRateObjectId } from "@/lib/shippingQuoteState";
+import { isPickupRateObjectId, sellerShippingRateChanged } from "@/lib/shippingQuoteState";
 import { SHIPPING_ESTIMATED_DAYS_MAX } from "@/lib/stripeWebhookState";
 import { normalizeCheckoutShippingAddress } from "@/lib/addressFields";
 import {
@@ -358,6 +358,12 @@ export async function POST(req: Request) {
     const isFallback = isFallbackRate(body.selectedRate);
     const shippingAmountCents = body.selectedRate.amountCents;
 
+    if (sellerShippingRateChanged(body.selectedRate, listing.seller, itemsSubtotalCents)) {
+      return privateJson(
+        { code: "SHIPPING_CHANGED", error: "This maker’s shipping price changed. Review the updated options before paying." },
+        { status: HTTP_STATUS.BAD_REQUEST },
+      );
+    }
     const checkoutAmounts = calculateCheckoutAmounts({
       itemsSubtotalCents,
       shippingAmountCents,

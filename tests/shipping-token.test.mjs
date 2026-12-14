@@ -284,7 +284,7 @@ describe("shipping rate tokens", () => {
     assert.match(shippingState, /export function isPickupRateObjectId/);
 
     for (const source of [sellerCheckout, singleCheckout]) {
-      assert.match(source, /import \{ isPickupRateObjectId \} from "@\/lib\/shippingQuoteState"/);
+      assert.match(source, /import \{ isPickupRateObjectId, sellerShippingRateChanged \} from "@\/lib\/shippingQuoteState"/);
       assert.match(source, /if \(isPickupRateObjectId\(body\.selectedRate\.objectId\) && !/);
       assert.match(source, /Local pickup is no longer available for this seller/);
     }
