@@ -965,7 +965,7 @@ This is local evidence from repository release inputs. Before release verify the
 
 ## December 13 staged shipping migration
 
-[Reviewed candidate](../prisma/staged/20261213010000_prepare_order_unit_packages/migration.sql) with SHA-256 `3259c2352e944cdf7517119b6c9e970c93c7ea8d195f6320ac4580070892b232`. The proof now copies this file verbatim. The older individual drafts are historical fixtures. The [domain review](order-package-access-review.md) covers the additional SQL-only table. The staged directory is outside normal Prisma discovery and does not change pending migrations.
+[Reviewed candidate](../prisma/staged/20261213010000_prepare_order_unit_packages/migration.sql) with SHA-256 `6f8d30da2590a772e524613f7ddfa06594a8091904993fc0dd0ca9b6e8d9c3b3`. The proof now copies this file verbatim. The older individual drafts are historical fixtures. The [domain review](order-package-access-review.md) covers the additional SQL-only table. The staged directory is outside normal Prisma discovery and does not change pending migrations.
 
 The PostgreSQL 17 held rehearsal used Prisma deploy for the Case prerequisite and then for this exact file, leaving the other three held. The 470-migration lab exercised SQL commit followed by interrupted ledger recording. Both runs passed the purchase, export, retention, partial shipment, recovery and pause checks. Adding a broad default staff function grant deliberately aborted installation. Recovery reused the migration postflight checks and the live grant audit. Only the lab recorded the manual zero-step row. No manual production checksum exception was added.
 
@@ -973,7 +973,7 @@ Before promotion verify the actual owner and deployed ledger. Confirm the owner 
 
 ## December 13 shipping build checks
 
-Checkout and the existing private-table build check import the same [release stage](../src/lib/packageStage.mjs). The current legacy stage adds no package query. Prepared, active and paused require both logins to pass a read-only catalog check before a Production build. It checks FORCE, absence of policies and direct table or column access, the reviewed 16 routines and their owners and effective execution rights, and both package triggers. It reads no customer rows. It cannot determine whether an older deployment is still serving or replace the protected migration ledger inspection.
+Checkout and the existing private-table build check import the same [release stage](../src/lib/packageStage.mjs). The current legacy stage adds no package query. Prepared, active and paused require both logins to pass a read-only catalog check before a Production build. It checks FORCE, absence of policies and direct table or column access, the reviewed 17 routines and their owners and effective execution rights, and both package triggers. It reads no customer rows. It cannot determine whether an older deployment is still serving or replace the protected migration ledger inspection.
 
 The PostgreSQL 17 proof used separate app and staff sessions. All three reader stages refused the old database. Disabling the item trigger, granting a single tracking column to the app and revoking staff package lookup each blocked the applicable check. Restoring each allowed it to pass. The initial broader test run rejected the hard-coded Prisma executable path. The proof now resolves the installed CLI from its package metadata.
 
@@ -1001,3 +1001,9 @@ The marked PG17 lab ran the same deployment function for both steps and repeated
 Both the purchase endpoint and staff reconciliation previously treated an ERROR with a label URL or tracking number as a rejection. Both regression tests reproduced the conflicting decision with simulated provider responses. Both paths now require a matching transaction, claim, mode and rate without label or tracking evidence. The seller can request fresh rates after a confirmed database release. A lost purchase response, conflicting evidence or an unconfirmed release prompts an order status check instead.
 
 The focused run passed 344 tests, including the grant fixture, stale package selection, seller feedback and staff reconciliation. TypeScript and changed-file lint passed. No migration, provider call or production change. Confirm in the provider sandbox that ordinary rejected purchases return enough identifying fields to release safely. A response missing those fields stays held for review, which may add support work.
+
+## December 13 second label recovery
+
+PG17 reproduced two failures after a first paid label. A rejected second purchase left the buyer unable to open a Case. Owner recovery of an uncertain second purchase returned a conflict even with rejection evidence. The order retains its last successful transaction when the next claim replaces the claim slot. The staged candidate now checks the paid package against that transaction and keeps unresolved purchases held. This supersedes candidate 3259c2352 and adds the owner recovery routine to the release and build checks.
+
+Both the full chain and the staged release rehearsal passed locally. The proof exercises stale, repeated and mismatched recovery, denies both runtime roles direct release, keeps the first PDF available, opens a buyer Case after rejection, and finishes the second package with two total deductions and one final notification. Provider responses are simulated. Review the revised SQL before promotion and resolve the staff void gate in the access review.

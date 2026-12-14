@@ -183,11 +183,11 @@ export async function verifyPackageReadiness(client, owner, stage = packageStage
     WITH routines AS (
       SELECT p.oid, p.proname, p.proowner,
         CASE WHEN p.proname='grainline_order_staff_packages' THEN 'grainline_staff_read_runtime'
-             WHEN p.proname IN ('grainline_package_seed','grainline_package_sync','grainline_next_package')
+             WHEN p.proname IN ('grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_label_ambiguous_release')
                THEN 'owner-only'
              ELSE 'grainline_app_runtime' END AS allowed
       FROM pg_catalog.pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.proname IN
-        ('grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
+        ('grainline_order_label_ambiguous_release','grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
          'grainline_order_seller_label_preflight','grainline_order_seller_label_quote_replace',
          'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
          'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
@@ -198,11 +198,11 @@ export async function verifyPackageReadiness(client, owner, stage = packageStage
       AND NOT EXISTS (SELECT FROM pg_catalog.pg_policy WHERE polrelid=c.oid)
       AND NOT has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
       AND NOT has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
-      AND (SELECT count(*)=16 AND bool_and(proowner=c.relowner AND
+      AND (SELECT count(*)=17 AND bool_and(proowner=c.relowner AND
              has_function_privilege(oid,'EXECUTE')=(allowed=current_user::text))
            AND encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n'
                ORDER BY proname COLLATE "C"), 'UTF8')), 'hex') =
-             'b4b130bfd187dfbaed75dc10d58eb3fc7be087fc42eb6f3017d359612e91393b'
+             '11956c8d5057b38fce1f913c98d8734e89dc79f02e52aa274434ab7cc5aac89e'
            FROM routines)
       AND (SELECT count(*)=2 FROM pg_catalog.pg_trigger t
            JOIN routines r ON t.tgfoid=r.oid AND t.tgname=r.proname

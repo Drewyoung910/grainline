@@ -496,6 +496,35 @@ BEGIN
   END LOOP;
 END $patch$;
 
+-- A later purchase reuses the order claim slot but retains the most recent
+-- successful transaction. Only the operator can release an ambiguous claim.
+DO $release$
+DECLARE prior pg_proc%ROWTYPE; def text; guard text;
+BEGIN
+  SELECT * INTO STRICT prior FROM pg_proc
+    WHERE oid='public.grainline_order_label_ambiguous_release(text,text,text,bigint,text,text)'::regprocedure;
+  IF encode(sha256(convert_to(prior.prosrc,'UTF8')),'hex') <> '66b83a08cd46e5e185123734a5831998657679d219c223fdcf1b544100d0138e'
+     OR prior.proowner<>current_user::regrole OR NOT prior.prosecdef
+     OR prior.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog']
+     OR EXISTS (SELECT FROM aclexplode(coalesce(prior.proacl,acldefault('f',prior.proowner)))
+                WHERE grantee<>prior.proowner) THEN
+    RAISE EXCEPTION 'Unexpected label recovery predecessor';
+  END IF;
+  guard := $src$OR ((locked_order."shippoTransactionId" IS NOT NULL OR locked_order."labelStatus"::text = 'PURCHASED')
+         AND NOT EXISTS (
+           SELECT FROM public."OrderPackage" paid
+           WHERE paid."orderId"=locked_order.id AND paid."transactionId"=locked_order."shippoTransactionId"
+             AND paid."claimId"<>p_claim_id AND paid."rateId"<>locked_order."labelClaimRateObjectId"
+             AND locked_order."labelStatus"::text='PURCHASED'
+             AND locked_order."labelClawbackStatus" IN ('REVERSED','NOT_REQUIRED')
+             AND public.grainline_next_package(locked_order.id) IS NOT NULL)) THEN$src$;
+  def := replace(pg_get_functiondef(prior.oid), $src$OR locked_order."shippoTransactionId" IS NOT NULL
+     OR locked_order."labelStatus"::text = 'PURCHASED' THEN$src$, guard);
+  IF strpos(def,guard)=0 THEN RAISE EXCEPTION 'Missing prior label guard'; END IF;
+  def := replace(def, 'p_resolution <>', 'p_resolution IS DISTINCT FROM');
+  EXECUTE def;
+END $release$;
+
 -- A paid first label is normal while the second box is still pending.
 -- Preserve the existing hold on unresolved purchases, including legacy orders.
 DO $cases$
@@ -515,9 +544,10 @@ BEGIN
     END IF;
     predicate := spec.marker || ' AND NOT EXISTS (
       SELECT FROM public."Order" settled JOIN public."OrderPackage" shipped
-        ON shipped."orderId"=settled.id AND shipped."claimId"=settled."labelClaimId"
+        ON shipped."orderId"=settled.id AND shipped."transactionId"=settled."shippoTransactionId"
       WHERE settled.id='||spec.target||'
-        AND settled."labelClaimStatus"=''FINALIZED''
+        AND (settled."labelClaimStatus" IS NULL OR
+          (settled."labelClaimStatus"=''FINALIZED'' AND shipped."claimId"=settled."labelClaimId"))
         AND settled."labelClawbackStatus" IN (''REVERSED'',''NOT_REQUIRED'')
         AND EXISTS (SELECT FROM public."OrderPackage" remaining
           WHERE remaining."orderId"=settled.id AND remaining."completedAt" IS NULL))';
@@ -535,13 +565,13 @@ BEGIN
   SELECT encode(sha256(convert_to(string_agg(pg_get_functiondef(oid), E'\n' ORDER BY proname COLLATE "C"), 'UTF8')), 'hex')
   INTO definitions
   FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
-    ('grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
+    ('grainline_order_label_ambiguous_release','grainline_order_label_clawback_claim_batch','grainline_order_seller_label_download',
      'grainline_order_seller_label_preflight','grainline_order_seller_label_quote_replace',
      'grainline_order_seller_label_claim','grainline_order_seller_label_provider_record',
      'grainline_order_seller_fulfillment_transition','grainline_case_open','grainline_order_buyer_detail_v4',
      'grainline_package_seed','grainline_package_sync','grainline_next_package','grainline_order_packages',
      'grainline_order_package_download','grainline_order_staff_packages','grainline_order_package_ship');
-  IF definitions IS DISTINCT FROM 'b4b130bfd187dfbaed75dc10d58eb3fc7be087fc42eb6f3017d359612e91393b' THEN
+  IF definitions IS DISTINCT FROM '11956c8d5057b38fce1f913c98d8734e89dc79f02e52aa274434ab7cc5aac89e' THEN
     RAISE EXCEPTION 'Package routine definitions changed';
   END IF;
   IF NOT EXISTS (

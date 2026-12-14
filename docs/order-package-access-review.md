@@ -27,6 +27,8 @@ Use a private SQL table with ENABLE and FORCE and no policies. A row contains pa
 
 ## Gates
 
+- **FIX_BEFORE_ACTIVATION** Staff label voiding still applies to the whole order. Code inspection of `AdminOrderActions.tsx`, `recordLabelVoided` and `grainline_order_staff_record_label_voided` shows one confirmation can mark all labels void, release the order refund hold and interrupt downloads for other packages. Require package-specific confirmation and preserve outstanding purchase holds. Prove mixed paid and voided packages, a pending next purchase, subsequent purchases, refunds and legacy orders before activation. This issue has not been exercised against a carrier.
+
 - **FIX_BEFORE_ACTIVATION** Require the pending-order Case correction and verify the real predecessor ledger, owner, grants, exact functions and rollback. Test the protected path against both app versions. Keep package readers enabled when issuance pauses.
 - **FIX_BEFORE_ACTIVATION** Verify carrier and payment sandbox retries, manual tracking, mixed and partial refunds, payout, staff recovery, receipts, exports, deletion and mobile fulfillment with the deployed roles. Prove old issuers drained. See [release checklist](deferred-launch-backlog.md#per-unit-shipping).
 - **DEFERRED_PRODUCT_WORK** Revisit paging within one order before expanding the quantity limits. Any cursor must preserve participant scope, deterministic order and projected fields. No new data access is needed today.

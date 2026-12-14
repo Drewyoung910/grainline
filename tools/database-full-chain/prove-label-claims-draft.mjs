@@ -440,6 +440,8 @@ async function packages(a, b, afterPause) {
     for (const stage of ["prepared","active","paused"]) await buildGate(client, stage);
   }
   for (const [damage, restore, client] of [
+    ["GRANT EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_release(text,text,text,bigint,text,text) TO grainline_staff_read_runtime",
+     "REVOKE EXECUTE ON FUNCTION public.grainline_order_label_ambiguous_release(text,text,text,bigint,text,text) FROM grainline_staff_read_runtime", staffDb],
     ['ALTER TABLE public."OrderItem" DISABLE TRIGGER grainline_package_seed',
      'ALTER TABLE public."OrderItem" ENABLE TRIGGER grainline_package_seed', a.db],
     ['GRANT SELECT (tracking) ON public."OrderPackage" TO grainline_app_runtime',
@@ -578,6 +580,41 @@ async function packages(a, b, afterPause) {
       await owner.query(`UPDATE public."User" SET banned=false WHERE id='agent'`);
       if (index === 0) {
         await owner.query(`UPDATE public."Order" SET "estimatedDeliveryDate"=now()-interval '1 day' WHERE id=$1`, [orderId]);
+        const releaseSql = `SELECT public.grainline_order_label_ambiguous_release(
+          $1,$2,$3,$4,'PROVIDER_ERROR',$5) AS result`;
+        for (const outcome of ["AMBIGUOUS", "REJECTED"]) {
+          const next = planned[1].id;
+          const nextRate = { packageId: next, objectId: "retry-" + outcome, amountCents: 6100, currency: "usd", label: "UPS Ground" };
+          assert.equal((await labels.replaceSellerLabelQuote({ ...input, shipmentId: "retry", rates: [nextRate] }, a)).outcome, "changed");
+          const claim = await labels.claimSellerLabelPurchase({ ...input, rateObjectId: nextRate.objectId }, a);
+          assert.equal(claim.outcome, "claimed");
+          const key = { ...input, claimId: claim.claimId, claimGeneration: claim.claimGeneration };
+          assert.equal((await download("?package=" + packageId)).headers.get("location"), "https://example.test/label-1");
+          const result = await labels.recordSellerLabelProviderResult({ ...key, outcome }, b);
+          assert.equal(result.outcome, outcome === "AMBIGUOUS" ? "ambiguous" : "released");
+          if (outcome === "AMBIGUOUS") {
+            const args = ["agent", orderId, claim.claimId, claim.claimGeneration, "a".repeat(64)];
+            assert.equal((await details.readBuyerOrderDetail("buyer", orderId)).caseOpenLabelBlocked, true);
+            assert.equal((await download("?package=" + packageId)).headers.get("location"), "https://example.test/label-1");
+            for (const db of [a.db, staffDb]) await assert.rejects(db.query(releaseSql, args), { code: "42501" });
+            const release = async values => (await owner.query(releaseSql, values)).rows[0].result;
+            assert.equal(await release(["buyer", ...args.slice(1)]), null);
+            assert.equal((await release([...args.slice(0,3),claim.claimGeneration + 1,args[4]])).outcome, "conflict");
+            await owner.query("BEGIN");
+            try {
+              await owner.query(`UPDATE public."Order" SET "shippoTransactionId"='unmatched' WHERE id=$1`, [orderId]);
+              assert.equal((await release(args)).outcome, "conflict");
+            } finally {
+              await owner.query("ROLLBACK");
+            }
+            assert.equal((await release(args)).outcome, "released");
+            assert.equal((await release(args)).outcome, "conflict");
+          }
+          assert.equal((await details.readBuyerOrderDetail("buyer", orderId)).caseOpenLabelBlocked, false, outcome);
+          assert.equal((await read())[1].held, false);
+          assert.equal((await download("?package=" + packageId)).headers.get("location"), "https://example.test/label-1");
+        }
+        console.log("PG17 first label remained available through two later failures, with exact owner recovery");
         await b.db.query("BEGIN");
         try {
           const opened = await b.db.query(`SELECT * FROM public.grainline_case_open(
@@ -591,7 +628,8 @@ async function packages(a, b, afterPause) {
       const state = (await owner.query(`SELECT "fulfillmentStatus","shippingAmountCents","reviewNeeded","reviewNote",
         (SELECT count(*)::int FROM public."Notification" WHERE link='/dashboard/orders/'||$1) n
         FROM public."Order" WHERE id=$1`, [orderId])).rows[0];
-      assert.deepEqual(state, { fulfillmentStatus: index ? "SHIPPED" : "PENDING", shippingAmountCents: 12200, reviewNeeded: false, reviewNote: null, n: index });
+      assert.match(state.reviewNote, /AMBIGUOUS LABEL RESOLVED/);
+      assert.deepEqual(state, { fulfillmentStatus: index ? "SHIPPED" : "PENDING", shippingAmountCents: 12200, reviewNeeded: true, reviewNote: state.reviewNote, n: index });
       assert.equal((await post(purchase)).status, 409);
       assert.equal((await labels.sellerLabelDownload({ ...input, actorUserId: "buyer", packageId }, b)).outcome, "unauthorized");
     }
