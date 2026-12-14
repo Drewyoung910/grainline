@@ -206,6 +206,49 @@ try {
     await assert.rejects(staff.query(sql, [actor]), { code: "42501" });
   }
   await staff.query("SET TIME ZONE 'America/Los_Angeles'");
+  {
+    await owner.query(readFileSync("docs/rls-drafts/admin-seller-milestones.sql", "utf8"));
+    const read = "SELECT * FROM public.grainline_staff_seller_milestones($1,$2)";
+    const args = ["mx_admin", "mx_6_1"];
+    for (const conn of [owner, app]) await assert.rejects(conn.query(read, args), { code: "42501" });
+    for (const actor of [null, "mx_employee", "mx_buyer", "mx_deleted", "mx_banned"]) {
+      await assert.rejects(staff.query(read, [actor, args[1]]), { code: "42501" });
+    }
+    for (const target of ["mx_admin", "mx_buyer", "mx_missing", "period_0"]) {
+      assert.deepEqual((await staff.query(read, [args[0], target])).rows, []);
+    }
+    const { sellerMilestones } = loadWithStubs("src/app/admin/users/milestones.ts", {
+      "@clerk/nextjs/server": { auth: async () => ({ userId: "staff" }) },
+      "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+      "@/lib/adminPageAccess": { requireAdminPageAccess: async () => ({ id: args[0] }) },
+      "@/lib/orderStaffReadDb": { getOrderStaffReadClient: () => client },
+    });
+    process.env.ADMIN_SELLER_MILESTONES_ENABLED = "true";
+    const expected = (await owner.query(`SELECT to_char(started,'YYYY-MM-DD') AS shop_started,
+      to_char(started,'YYYY-MM-DD') AS listing_created,
+      to_char(started + interval '1 day','YYYY-MM-DD') AS payment_recorded,
+      NULL AS marked_shipped, NULL AS pickup_ready FROM sample WHERE k=$1`, [args[1]])).rows[0];
+    assert.deepEqual(await sellerMilestones(args[1]), expected);
+    assert.equal((await sellerMilestones("mx_6_30")).payment_recorded, null);
+    await staff.query("SET TIME ZONE 'Pacific/Kiritimati'");
+    assert.deepEqual((await staff.query(read, args)).rows, [expected]);
+    await owner.query(`UPDATE public."Order" SET "shippedAt"="paidAt" WHERE id='mx_6_1_1';
+      UPDATE public."Order" SET "fulfillmentMethod"='PICKUP', "pickupReadyAt"="paidAt",
+        "shippingAmountCents"=0, "chargedTotalCents"=1000 WHERE id='mx_6_1_2'`);
+    assert.deepEqual(await sellerMilestones(args[1]), { ...expected,
+      marked_shipped: expected.shop_started, pickup_ready: expected.payment_recorded });
+    await owner.query(`UPDATE public."Order" SET "shippedAt"=NULL WHERE id='mx_6_1_1';
+      UPDATE public."Order" SET "fulfillmentMethod"='SHIPPING', "pickupReadyAt"=NULL,
+        "shippingAmountCents"=200, "chargedTotalCents"=1200 WHERE id='mx_6_1_2';
+      UPDATE public."User" SET banned=true WHERE id='mx_6_1'`);
+    assert.equal(await sellerMilestones(args[1]), null);
+    await owner.query(`UPDATE public."User" SET banned=false, "deletedAt"=now() WHERE id='mx_6_1'`);
+    assert.equal(await sellerMilestones(args[1]), null);
+    await owner.query(`UPDATE public."User" SET "deletedAt"=NULL WHERE id='mx_6_1'`);
+    await staff.query("SET TIME ZONE 'America/Los_Angeles'");
+    delete process.env.ADMIN_SELLER_MILESTONES_ENABLED;
+    console.log("Seller milestone staff role, UTC and Prisma date projection passed");
+  }
   const settings = "SELECT current_setting('jit') AS jit, current_setting('plan_cache_mode') AS mode";
   const before = (await staff.query(settings)).rows;
   const rows = (await staff.query(sql, ["mx_admin"])).rows;

@@ -300,7 +300,11 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Customer support.</strong> To respond to your inquiries, resolve disputes, and
-              provide technical support. We count open support and privacy requests and
+              provide technical support. When shop support reporting is enabled, authorized administrators
+              can look up a Maker’s shop start date and the most recent dates of listing creation,
+              paid orders, shipments marked sent and orders marked ready for pickup. These dates
+              come from existing shop records and do not measure time spent online.
+              We count open support and privacy requests and
               check how many are overdue to help staff prioritize follow-up. We also count
               cases automatically resolved or sent to staff for review after a missed
               response deadline or an inactive discussion.

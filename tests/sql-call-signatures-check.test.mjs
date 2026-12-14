@@ -54,6 +54,7 @@ test("source SQL matches the reviewed release or its own isolated experiment", (
     }
   }
   const draft = name => fs.readFileSync(path.join(root, "docs/rls-drafts", name + ".sql"), "utf8");
+  bind(draft("admin-seller-milestones"), { "app/admin/users/milestones.ts": ["grainline_staff_seller_milestones"] });
   bind(draft("admin-marketplace-summary"), { "lib/adminMarketplaceSummary.ts": ["grainline_staff_marketplace_summary"] });
   bind(draft("admin-refund-workload"), { "lib/adminRefundWorkload.ts": ["grainline_staff_refund_workload"] });
   bind(draft("postage-evidence"), {

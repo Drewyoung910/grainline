@@ -2028,6 +2028,8 @@ Keep `ADMIN_REFUND_WORKLOAD_ENABLED` off pending [refund reporting review](docs/
 The [preparation report](docs/marketplace-measurement-20261212.md#order-preparation) groups by the stored deadline. Label purchase can record shipment. Pickup uses readiness. Keep Guild decisions independent. Workshop's `TO_SHIP` and `SENT` groups include pickup. The list's `shipBy` field covers both methods. Keep existing URLs and use the order detail for method-specific instructions.
 
 ### `/admin/users`
+Keep `ADMIN_SELLER_MILESTONES_ENABLED` off pending the [shop support gates](docs/marketplace-measurement-20261212.md#individual-shop-support). The draft reads dates only on request through the separate staff connection. Never derive login or browsing time from them.
+
 Paginated user table with URL-param search (`?q=` by email or name). Shows name, email, role badge, join date, ban status (with reason and date). Ban/Unban button via `BanUserButton`. ADMIN-only access. 30 users/page.
 
 ### `/admin/audit`
