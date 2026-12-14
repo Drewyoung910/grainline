@@ -12,7 +12,7 @@ type Range = "last7" | "last30" | "last90" | "alltime";
 const RANGES: ReadonlyArray<{ value: Range; label: string }> = [
   { value: "last7", label: "7 days" },
   { value: "last30", label: "30 days" },
-  { value: "last90", label: "3 months" },
+  { value: "last90", label: "90 days" },
   { value: "alltime", label: "All time" },
 ];
 
@@ -29,7 +29,7 @@ function parseStats(data: unknown): Stats | null {
     body?.engagement?.totalViews,
     body?.engagement?.favoritesCount,
   ];
-  if (!values.every((value) => typeof value === "number" && Number.isFinite(value))) return null;
+  if (!values.every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) return null;
   const [revenueCents, orders, views, saves] = values as number[];
   return { revenueCents, orders, views, saves };
 }
@@ -49,7 +49,7 @@ function StatCard({ label, children }: { label: string; children: React.ReactNod
 // rolls to the new value, so switching ranges never moves the page.
 export default function WorkshopStats() {
   const [range, setRange] = React.useState<Range>("last30");
-  const [stats, setStats] = React.useState<Stats | null>(null);
+  const [stats, setStats] = React.useState<(Stats & { range: Range }) | null>(null);
   const [state, setState] = React.useState<"loading" | "ready" | "hidden" | "error">("loading");
   const [attempt, setAttempt] = React.useState(0);
 
@@ -69,10 +69,11 @@ export default function WorkshopStats() {
           return;
         }
         if (!res.ok) throw new Error(`Analytics failed (${res.status})`);
-        const parsed = parseStats(await res.json());
+        const body = await res.json();
+        const parsed = body?.range === range ? parseStats(body) : null;
         if (controller.signal.aborted) return;
         if (!parsed) throw new Error("Analytics response was not usable");
-        setStats(parsed);
+        setStats({ ...parsed, range });
         setState("ready");
       } catch {
         if (controller.signal.aborted) return;
@@ -106,14 +107,19 @@ export default function WorkshopStats() {
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-busy={state === "loading"}>
-          <StatCard label="Revenue">
+          <StatCard label="Item sales">
             {stats ? <RollingAmount cents={stats.revenueCents} currency={DEFAULT_CURRENCY} /> : placeholder}
           </StatCard>
-          <StatCard label="Orders">{stats ? <RollingNumber value={stats.orders} /> : placeholder}</StatCard>
+          <StatCard label="Paid orders">{stats ? <RollingNumber value={stats.orders} /> : placeholder}</StatCard>
           <StatCard label="Listing views">{stats ? <RollingNumber value={stats.views} /> : placeholder}</StatCard>
           <StatCard label="New saves">{stats ? <RollingNumber value={stats.saves} /> : placeholder}</StatCard>
         </div>
       )}
+      <p role="status" className="mt-2 text-xs text-neutral-600">
+        {stats && stats.range !== range && state !== "error"
+          ? `Updating… Showing the previous range (${RANGES.find(option => option.value === stats.range)?.label}).`
+          : "Item sales are before fees and exclude shipping, tax and gift wrap."}
+      </p>
       <Link href="/dashboard/analytics" className="group mt-3 inline-flex items-center gap-1 text-sm font-medium text-neutral-800 underline-offset-4 hover:underline">
         Full analytics
         <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />

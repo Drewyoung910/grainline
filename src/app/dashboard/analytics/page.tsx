@@ -681,7 +681,9 @@ const RANGE_OPTIONS: { key: RangeKey; label: string }[] = [
 export default function AnalyticsPage() {
   const [range, setRange] = useState<RangeKey>("last30");
   const [chartMetric, setChartMetric] = useState<ChartMetric>("revenue");
-  const [data, setData] = useState<AnalyticsData | null>(null);
+  const [report, setData] = useState<AnalyticsData | null>(null);
+  // The selection changes before the request effect runs.
+  const data = report?.range === range ? report : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [setupRequired, setSetupRequired] = useState<SetupRequiredState | null>(null);
@@ -697,7 +699,7 @@ export default function AnalyticsPage() {
     setSetupRequired(null);
     fetch(`/api/seller/analytics?range=${range}`, { signal: controller.signal })
       .then(async (r) => {
-        const body = await r.json().catch(() => null) as { code?: string; chargesEnabled?: boolean } | null;
+        const body = await r.json().catch(() => null) as { range?: string; code?: string; chargesEnabled?: boolean } | null;
         if (controller.signal.aborted) return null;
         if (r.status === 409 && body?.code === "SETUP_REQUIRED") {
           setSetupRequired({ chargesEnabled: body.chargesEnabled === true });
@@ -706,7 +708,7 @@ export default function AnalyticsPage() {
           return null;
         }
         if (!r.ok) throw new Error("Failed to load analytics");
-        if (!body) throw new Error("Failed to load analytics");
+        if (body?.range !== range) throw new Error("Unexpected analytics range");
         return body as AnalyticsData;
       })
       .then((d) => {
@@ -716,6 +718,7 @@ export default function AnalyticsPage() {
       })
       .catch(() => {
         if (controller.signal.aborted) return;
+        setData(null);
         setError("Couldn't load your analytics. Check your connection and try again.");
         setLoading(false);
       });
@@ -781,7 +784,7 @@ export default function AnalyticsPage() {
         </section>
       )}
 
-      {!setupRequired && (
+      {!setupRequired && !error && (
         <>
       {/* ── Section A: Overview ── */}
       <section>
@@ -808,7 +811,7 @@ export default function AnalyticsPage() {
               <div className="card-section min-w-0 p-4 sm:p-5">
                 <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{fmt(data.overview.totalRevenueCents)}</p>
                 <p className="text-xs text-neutral-500 mt-0.5">Sales</p>
-                <p className="text-[10px] text-neutral-500">item prices before fees, excluding shipping and tax</p>
+                <p className="text-[10px] text-neutral-500">item prices before fees, excluding shipping, tax and gift wrap</p>
               </div>
               <div className="card-section min-w-0 p-4 sm:p-5">
                 <p className="text-xl font-bold tabular-nums wrap-anywhere sm:text-2xl">{data.overview.totalOrders.toLocaleString("en-US")}</p>
@@ -1124,10 +1127,9 @@ export default function AnalyticsPage() {
         </section>
       )}
 
-      {/* ── Section G: Recent Sales ── */}
-      <RecentSales />
         </>
       )}
+      {!setupRequired && <RecentSales />}
     </main>
   );
 }
@@ -1151,18 +1153,24 @@ function RecentSales() {
   >(null);
   const [loading, setLoading] = useState(true);
 
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    fetch("/api/seller/analytics/recent-sales")
-      .then((r) => r.json())
-      .then((d) => {
-        setSales(d.sales ?? []);
-        setLoading(false);
+    const controller = new AbortController();
+    fetch("/api/seller/analytics/recent-sales", { signal: controller.signal, cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Recent sales unavailable");
+        const body = await response.json();
+        if (!Array.isArray(body?.sales)) throw new Error("Missing recent sales");
+        if (!controller.signal.aborted) setSales(body.sales);
       })
       .catch(() => {
-        setSales([]);
-        setLoading(false);
+        if (!controller.signal.aborted) setSales(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
-  }, []);
+    return () => controller.abort();
+  }, [attempt]);
 
   function statusLabel(s: string | null) {
     return fulfillmentStatusLabel(s, { audience: "seller" });
@@ -1191,16 +1199,28 @@ function RecentSales() {
           <ChevronRight size={14} className="shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none" />
         </Link>
       </div>
+      <p className="mb-3 text-sm text-neutral-600">
+        Up to 10 recent paid orders across all dates. Totals include shipping, tax and gift wrap.
+        Orders flagged for refunds or disputes are excluded.
+      </p>
       {loading ? (
         <Skeleton className="h-40 w-full" />
-      ) : !sales || sales.length === 0 ? (
+      ) : sales === null ? (
+        <div role="alert" className="card-section flex items-center justify-between gap-3 p-4 text-sm">
+          Recent sales couldn’t load.
+          <button type="button" className="btn btn-secondary btn-sm"
+            onClick={() => { setLoading(true); setAttempt(value => value + 1); }}>
+            Try again
+          </button>
+        </div>
+      ) : sales.length === 0 ? (
         <div className="card-section p-6 text-sm text-neutral-500">
-          No completed sales yet.
+          No eligible paid orders yet.
         </div>
       ) : (
         <div className="card-section overflow-x-auto">
           <table className="w-full text-sm">
-            <caption className="sr-only">Recent completed sales</caption>
+            <caption className="sr-only">Recent paid orders</caption>
             <thead className="bg-stone-50 border-b border-neutral-100">
               <tr>
                 <th scope="col" className="text-left px-4 py-2 font-medium text-neutral-600">Date</th>
@@ -1208,7 +1228,7 @@ function RecentSales() {
                 <th scope="col" className="text-left px-4 py-2 font-medium text-neutral-600 hidden sm:table-cell">
                   Buyer
                 </th>
-                <th scope="col" className="text-right px-4 py-2 font-medium text-neutral-600">Amount</th>
+                <th scope="col" className="text-right px-4 py-2 font-medium text-neutral-600">Order total</th>
                 <th scope="col" className="text-left px-4 py-2 font-medium text-neutral-600 hidden md:table-cell">
                   Status
                 </th>

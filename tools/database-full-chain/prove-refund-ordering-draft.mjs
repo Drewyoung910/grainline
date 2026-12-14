@@ -396,6 +396,18 @@ async function proveMatchDecision(staff, staffClient) {
   const { matchVersion: version } = await snapshot();
   assert.equal(typeof version, "string");
   assert.equal(version.length, 64);
+  // Two distinct successful refunds can only report the individual
+  // amount or their combined amount, even if updates arrive out of order.
+  await order("oddtotal");
+  await owner.query(`UPDATE public."Order" SET "stripePaymentIntentId"='pi_oddtotal',
+    "reviewNeeded"=true WHERE id='oddtotal'`);
+  await observe("oddtotal", "a", now, 501, 500);
+  await observe("oddtotal", "b", now + 1, 12999, 12499);
+  const inconsistent = await snapshot("oddtotal");
+  assert.equal(inconsistent.recorded, 12999);
+  assert.equal(inconsistent.history.length, 2);
+  assert.equal(inconsistent.matchVersion, null, "501 cannot be formed from 500 and 12499");
+  assert.equal(await submit(version, "admin", "oddtotal"), "stale");
   await assert.rejects(app.$queryRaw`SELECT public.grainline_order_staff_match_test_refunds(
     'admin','matched',${version})`, /permission denied/);
   await assert.rejects(staff.query("SELECT public.grainline_refund_match_version('admin','matched')"), /permission denied/);

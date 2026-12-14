@@ -67,7 +67,7 @@ function hooks() {
       for (const effect of effects) effect();
       return tree;
     },
-    unmount() { for (const slot of slots) slot?.cleanup?.(); },
+    unmount() { for (const slot of slots) slot?.cleanup?.(); slots.length = 0; },
   };
 }
 
@@ -82,10 +82,10 @@ function fixture(t, file, props, request, modules = {}) {
   };
   const Component = loadWithStubs(source(file), { react: h.react, "react/jsx-runtime": jsx, ...modules }).default;
   t.after(() => { h.unmount(); globalThis.fetch = originalFetch; });
-  return { ...h, requests, render: () => h.render(Component, props) };
+  return { ...h, requests, renderChild: h.render, render: () => h.render(Component, props) };
 }
 const response = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
-const stats = (value) => ({ overview: { totalRevenueCents: value, totalOrders: value }, engagement: { totalViews: value, favoritesCount: value } });
+const stats = (value, range = "last7") => ({ range, overview: { totalRevenueCents: value, totalOrders: value }, engagement: { totalViews: value, favoritesCount: value } });
 const amount = (tree) => nodes(tree).find((node) => node.type === "rolling-amount")?.props.cents;
 function workshop(t) {
   const pending = [];
@@ -102,6 +102,53 @@ function workshop(t) {
   } };
 }
 
+function analytics(t, request) {
+  return fixture(t, "src/app/dashboard/analytics/page.tsx", {}, request, {
+    "@/lib/money": { DEFAULT_CURRENCY: "usd", formatCurrencyCents: String },
+    "@/components/PillSelect": { default: "range-menu" },
+    "@/lib/metricsState": { floorMetric: Math.floor },
+  });
+}
+
+test("a failed range switch cannot display last month's figures under this week", async (t) => {
+  const month = {
+    range: "last30", startDate: "2026-11-01", endDate: "2026-11-30",
+    overview: { totalOrders: 42 }, topListings: [], ratingOverTime: [], guildMasterFailures: [],
+    guildMetrics: { reviewCount: 0, onTimeShippingRate: 1, responseRate: 1 },
+    engagement: { totalViews: 0, totalClicks: 0, profileVisits: 0, cartAbandonment: 0,
+      stockNotificationSubs: 0, favoritesCount: 0 },
+  };
+  const f = analytics(t, async ({ url }) => url.endsWith("last30") ? response(month) : response({}, 500));
+  f.render();
+  await flush();
+  const hasMonth = tree => nodes(tree).some(node => node.props?.children === "42");
+  assert.equal(hasMonth(f.render()), true);
+  nodes(f.render()).find(node => node.type === "range-menu").props.onChange("last7");
+  const firstFrame = f.render();
+  await flush();
+  assert.equal(hasMonth(f.render()), false);
+  assert.equal(hasMonth(firstFrame), false);
+  assert.ok(nodes(f.render()).some(node => node.props?.role === "alert"));
+});
+
+test("recent sales keeps failures distinct from a successful empty list and supports retry", async t => {
+  const replies = [response({ sales: [] }, 500), response({}), response({ sales: [] })];
+  const parent = analytics(t, async ({ url }) => url.endsWith("recent-sales") ? replies.shift() : response({}, 500));
+  const child = nodes(parent.render()).find(node => node.type?.name === "RecentSales").type;
+  parent.unmount();
+  const render = () => parent.renderChild(child);
+  render();
+  for (let i = 0; i < 2; i++) {
+    await flush();
+    const retry = nodes(render()).find(node => node.props?.children === "Try again");
+    assert.ok(retry);
+    retry.props.onClick();
+    render();
+  }
+  await flush();
+  assert.ok(nodes(render()).some(node => node.props?.children === "No eligible paid orders yet."));
+});
+
 test("an old analytics body cannot replace the newly selected range", async (t) => {
   const f = workshop(t);
   const body = deferred();
@@ -110,7 +157,7 @@ test("an old analytics body cannot replace the newly selected range", async (t) 
   f.choose();
   f.pending[1].resolve(response(stats(700)));
   await flush();
-  body.resolve(stats(3000));
+  body.resolve(stats(3000, "last30"));
   await flush();
   assert.equal(f.requests[0].signal.aborted, true);
   assert.equal(amount(f.render()), 700);
@@ -128,16 +175,32 @@ test("an obsolete setup response cannot hide the current analytics range", async
 
 test("range changes expose loading state while keeping the previous totals available", async (t) => {
   const f = workshop(t);
-  f.pending[0].resolve(response(stats(3000)));
+  f.pending[0].resolve(response(stats(3000, "last30")));
   await flush();
   f.choose();
   const tree = f.render();
   assert.equal(nodes(tree).find((node) => node.props?.["aria-busy"] !== undefined).props["aria-busy"], true);
   assert.equal(amount(tree), 3000);
+  assert.ok(nodes(tree).some(node => node.props?.role === "status" && node.props.children.includes("30 days")));
   f.pending[1].resolve(response(stats(700)));
   await flush();
   assert.equal(amount(f.render()), 700);
 });
+
+for (const [label, body] of [
+  ["wrong range", stats(500, "last90")],
+  ["fractional cents", stats(3.5, "last30")],
+  ["negative amount", stats(-1, "last30")],
+]) {
+  test(`workshop rejects ${label} without showing a sales figure`, async t => {
+    const f = workshop(t);
+    f.pending[0].resolve(response(body));
+    await flush();
+    const tree = f.render();
+    assert.equal(amount(tree), undefined);
+    assert.ok(nodes(tree).some(node => node.props?.children === "Try again"));
+  });
+}
 
 test("analytics read errors still expose retry rather than invented zero totals", async (t) => {
   const f = workshop(t);

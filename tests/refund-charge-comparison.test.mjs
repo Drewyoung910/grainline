@@ -196,6 +196,11 @@ for (const [name, change, expected] of [
   ["unexpected charge total", f => f.charge.amount_refunded++, "difference"],
   ["unknown local total", f => f.evidence.recorded = null, "difference"],
   ["historical status disagreement", f => f.history[1].status = "failed", "difference"],
+  ["impossible two-refund subtotal", f => f.history[0].total = "150", "difference"],
+  ["impossible subtotal hidden by a repeat", f => {
+    f.history.push({ ...f.history[0], event: "later", total: "600" });
+    f.history[0].total = "150";
+  }, "difference"],
   ["historical total decreased", f => f.history[0].total = "900", "difference"],
   ["unknown status", f => f.refunds[1].status = null, "incomplete"],
   ["pending refund", f => f.refunds[1].status = "pending", "pending"],
@@ -256,6 +261,16 @@ for (const source of ["order", "charge", "transfer"]) {
     assert.equal(await f.run(), "changed");
   });
 }
+
+test("a valid intermediate total is possible with three refunds in any delivery order", async () => {
+  const f = fixture();
+  f.refunds.push({ ...f.refunds[0], id: "re_2", amount: 50 });
+  f.history.push({ ...f.history[0], refund: "re_2", event: "third", amount: 50, total: "150" });
+  f.charge.amount_refunded = f.evidence.recorded = 650;
+  f.history[1].total = "650";
+  f.history.reverse();
+  assert.equal(await f.run(), "consistent");
+});
 
 test("only platform charges with eligible database evidence offer a decision", async () => {
   const f = fixture();

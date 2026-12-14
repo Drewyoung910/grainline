@@ -741,10 +741,14 @@ RETURNS text LANGUAGE sql STABLE SET search_path = pg_catalog AS $match$
   CROSS JOIN LATERAL (
     SELECT count(*) AS n, sum(amount) AS total, bool_or(ref=o."sellerRefundId") AS includes_ref,
            bool_and(valid AND lowest=amount) AS valid, max(cumulative) AS peak,
+           bool_and(endpoint_only) AS endpoints_only,
            jsonb_agg(jsonb_build_array(ref,amount,events) ORDER BY ref) AS history
       FROM (
         SELECT e."stripeObjectId" AS ref, min(e."amountCents") AS lowest, max(e."amountCents") AS amount,
                jsonb_agg(e.id ORDER BY e.id) AS events,
+               -- Check every observation, even if a later one has the correct final total.
+               bool_and(e.metadata->>'totalRefundedCents' IN
+                 (e."amountCents"::text, o."sellerRefundAmountCents"::text)) AS endpoint_only,
                max(CASE WHEN e.metadata->>'totalRefundedCents' ~ '^[1-9][0-9]{0,9}$'
                         THEN (e.metadata->>'totalRefundedCents')::bigint END) AS cumulative,
                bool_and((
@@ -778,6 +782,7 @@ RETURNS text LANGUAGE sql STABLE SET search_path = pg_catalog AS $match$
     AND NOT public.grainline_refund_needs_review(o.id)
     AND refunds.valid AND refunds.n>=2 AND refunds.includes_ref
     AND refunds.total=o."sellerRefundAmountCents" AND refunds.peak=refunds.total
+    AND (refunds.n <> 2 OR refunds.endpoints_only)
     AND (SELECT count(*) FROM (SELECT FROM public."OrderPaymentEvent"
       WHERE "orderId"=o.id AND "eventType"='REFUND' LIMIT 101) events)
       + (SELECT count(*) FROM public."RefundObservation" WHERE "orderId"=o.id) <= 100

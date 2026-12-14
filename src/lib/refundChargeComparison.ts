@@ -123,6 +123,10 @@ function compare(s: Snapshot, charge: Stripe.Charge, refunds: Stripe.Refund[]) {
       || (entry.status !== r.status && !(statusUpdate && entry.kind === "ledger")) || !entry.event
       || (entry.total !== null && (!/^[1-9][0-9]*$/.test(entry.total)
         || Number(entry.total) > sum || Number(entry.total) < r.amount))) return "difference";
+    // With exactly two refunds, a total including this refund can only
+    // be its own amount or both amounts. Delivery order is irrelevant.
+    if (byId.size === 2 && entry.total !== null
+      && entry.total !== String(r.amount) && entry.total !== String(sum)) return "difference";
     if (entry.kind === "ledger") recorded.add(r.id);
     else if (entry.kind !== "notice") return "incomplete";
     if (entry.reversal !== null || entry.reversed !== null) {
