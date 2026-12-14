@@ -209,7 +209,9 @@ export default async function SellerOrderDetailPage({
     paymentState,
     status,
   );
-  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED");
+  const shippingPurged = method === "SHIPPING" && !!order.buyerDataPurgedAt;
+  const fulfillmentStopped = refundHold || (suppressActiveFulfillment && status !== "SHIPPED")
+    || (shippingPurged && status === "PENDING");
   // A Case (including one opened by a bank chargeback) is not a happy ending.
   const caseUnresolved = activeCase != null
     && activeCase.status !== "RESOLVED" && activeCase.status !== "CLOSED";
@@ -257,6 +259,8 @@ export default async function SellerOrderDetailPage({
           "Fully refunded. No fulfillment is needed."
         ) : caseUnresolved ? (
           `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}. This order has an open case.`
+        ) : shippingPurged && status === "PENDING" ? (
+          "Shipping details were removed. Contact support before shipping this order."
         ) : order.reviewNeeded ? (
           `${fulfillmentStatusLabel(status, { audience: "seller", pickup: isPickup })}.`
         ) : (
@@ -664,7 +668,9 @@ export default async function SellerOrderDetailPage({
             {order.shipToCountry}
           </div>
           {packages.length > 0 ? <PackageTracking packages={packages} items={order.items} orderId={order.id}
-            trackingUrl={trackingUrl} seller /> : order.trackingNumber && (() => {
+            trackingUrl={trackingUrl}
+            allowLabelDownload={!refundHold && !suppressActiveFulfillment && !deauthorizedReviewHold
+              && !order.buyerDataPurgedAt && order.labelStatus === "PURCHASED"} /> : order.trackingNumber && (() => {
             const url = trackingUrl(order.trackingCarrier, order.trackingNumber);
             return (
               <div className="mt-2 text-neutral-700">
@@ -752,7 +758,7 @@ export default async function SellerOrderDetailPage({
       )}
 
       {/* Actions */}
-      {!refundHold && !suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
+      {!shippingPurged && !refundHold && !suppressActiveFulfillment && status !== "DELIVERED" && status !== "PICKED_UP" && (
         <section className="card-section p-4 space-y-3">
           <div className="font-medium">Fulfillment actions</div>
 

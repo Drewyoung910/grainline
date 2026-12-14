@@ -14,7 +14,7 @@ const path = "src/app/api/orders/[id]/label/route.ts";
 
 const fullRate = { object_id: "rate", amount: "5.00", currency: "USD" };
 
-function fixture({ limited, packages = false, rate = fullRate, evidence = fullRate }) {
+function fixture({ recheck, limited, packages = false, rate = fullRate, evidence = fullRate }) {
   const state = { shippoCalls: 0, proofs: 0 };
   const downloadLimiter = { name: "download" };
   const stub = () => new Proxy(function () {}, { get: () => stub(), apply: () => undefined });
@@ -38,10 +38,12 @@ function fixture({ limited, packages = false, rate = fullRate, evidence = fullRa
       rateLimitResponse: (_reset, message) => Response.json({ error: message }, { status: 429 }),
     },
     "@/lib/orderLabelAuthority": {
-      sellerLabelDownload: async () => {
+      sellerLabelDownload: async input => {
+        (state.inputs ??= []).push({ ...input });
         state.proofs += 1;
+        if (state.proofs > 1 && recheck) return recheck;
         return {
-          outcome: "ready", transactionId: "tx", rateObjectId: "rate", amountCents: 500, currency: "usd",
+          outcome: "ready", orderId: "order", transactionId: "tx", rateObjectId: "rate", amountCents: 500, currency: "usd",
         };
       },
       isValidProviderLabelUrl: () => true,
@@ -90,6 +92,8 @@ test("an ordinary download still redirects to the label", async () => {
   const subject = fixture({ limited: false });
   const response = await subject.download();
   assert.equal(response.status, 302);
+  assert.equal(subject.state.proofs, 2);
+  assert.match(response.headers.get("cache-control"), /private, no-store/);
   assert.equal(response.headers.get("location"), "https://labels.example/label.pdf");
   assert.equal(subject.state.shippoCalls, 1);
 });
@@ -128,5 +132,20 @@ test("disabled, malformed and duplicate package links never fall through to an o
     assert.equal((await f.download(query)).status, 404);
     assert.equal(f.state.proofs, 0);
     assert.equal(f.state.shippoCalls, 0);
+  }
+});
+
+test("a label revoked or replaced during Shippo lookup cannot redirect to the original PDF", async () => {
+  const packageId = "fb905d43-0253-4764-b063-b019f38ce3f6";
+  const proof = { outcome: "ready", orderId: "order", transactionId: "tx", rateObjectId: "rate", amountCents: 500, currency: "usd" };
+  for (const patch of [{ outcome: "unauthorized" }, { outcome: "conflict", reason: "label_unavailable" },
+    { transactionId: "new" }, { rateObjectId: "changed" }, { amountCents: 600 }, { currency: "cad" }, { orderId: "other" }, {}]) {
+    const subject = fixture({ packages: true, rate: "rate", recheck: { ...proof, ...patch } });
+    const result = await subject.download("?package=" + packageId);
+    const input = { actorUserId: "maker", orderId: "order", packageId };
+    assert.deepEqual(subject.state.inputs, [input, input]);
+    assert.equal(subject.state.shippoCalls, 2);
+    assert.equal(result.status, Object.keys(patch).length ? 404 : 302);
+    assert.equal(result.headers.has("location"), result.status === 302);
   }
 });

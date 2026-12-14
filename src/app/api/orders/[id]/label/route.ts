@@ -458,7 +458,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     if (requested.length && (PACKAGE_FULFILLMENT !== true || requested.length !== 1 || !z.uuid().safeParse(parcel).success)) {
       return conflictResponse("label_unavailable");
     }
-    const proof = await sellerLabelDownload({ actorUserId: actor.id, orderId, ...(parcel ? { packageId: parcel } : {}) });
+    const selection = { actorUserId: actor.id, orderId, ...(parcel ? { packageId: parcel } : {}) };
+    const proof = await sellerLabelDownload(selection);
     if (proof.outcome === "unauthorized") return privateJson({ error: "Forbidden" }, { status: HTTP_STATUS.FORBIDDEN });
     if (proof.outcome === "conflict") return conflictResponse(proof.reason);
 
@@ -479,6 +480,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       : normalizeShippoRateCurrency(rate.currency);
     if (safeProviderShippingCents(rate.amount) !== proof.amountCents
       || normalizedCurrency !== proof.currency) return unavailable();
+    // A void or retention purge can commit during either provider lookup.
+    // Re-read the same selection without holding a database lock over HTTP.
+    const current = await sellerLabelDownload(selection);
+    if (current.outcome !== "ready" || current.orderId !== proof.orderId
+      || current.transactionId !== proof.transactionId || current.rateObjectId !== proof.rateObjectId
+      || current.amountCents !== proof.amountCents || current.currency !== proof.currency) {
+      return conflictResponse("label_unavailable");
+    }
     return new Response(null, {
       status: 302,
       headers: {

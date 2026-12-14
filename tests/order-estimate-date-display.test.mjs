@@ -47,7 +47,7 @@ function order(overrides = {}) {
 // Execute both actual participant pages and their actual timeline with explicit
 // identity/read/no-case ports. This proves display composition, not database
 // authority, a real shipment, Next hydration or a live label operation.
-async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
+async function detail(kind, fixtureOrder, onEstimateCheck, outcome, packages) {
   const checks = [], reads = [];
   const estimateModule = {
     deliveryEstimatePassed(estimate, reference) {
@@ -69,6 +69,12 @@ async function detail(kind, fixtureOrder, onEstimateCheck, outcome) {
   const Page = loadWithStubs(source(kind === "buyer"
     ? "src/app/dashboard/orders/[id]/page.tsx"
     : "src/app/dashboard/sales/[orderId]/page.tsx"), {
+    "@/lib/shipping-token": { PACKAGE_FULFILLMENT: !!packages },
+    "@/lib/orderLabelAuthority": { orderPackages: async (id, orderId) => {
+      assert.deepEqual([id, orderId], [actor, fixtureOrder.id]);
+      return packages;
+    } },
+    "@/components/PackageTracking": loadWithStubs(source("src/components/PackageTracking.tsx")),
     "next/link": { default: Link },
     "next/navigation": { redirect: noOperation, notFound: noOperation },
     "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-fixture" }) },
@@ -425,3 +431,69 @@ for (const kind of ["seller", "buyer"]) {
     }
   });
 }
+
+test("package tracking survives a full refund hold without offering a label to ship", async () => {
+  const parcels = [
+    { id: "box1", itemId: "item", unit: 1, carrier: "UPS", tracking: "BOX1", cents: 6100 },
+    { id: "box2", itemId: "item", unit: 2, carrier: null, tracking: null, cents: null },
+  ];
+  const pending = order({ fulfillmentStatus: "PENDING", shippedAt: null, labelStatus: "PURCHASED" });
+  pending.items[0].quantity = 2;
+  const view = async (kind, overrides) => (await detail(kind, { ...pending, ...overrides }, null, undefined, parcels)).html;
+  const seller = await view("seller");
+  assert.match(seller, /Download label 1/);
+  assert.match(seller, /label\?package=box1/);
+  assert.match(await view("seller", { sellerRefundState: "RECORDED", sellerRefundAmountCents: 500 }), /Download label 1/);
+  for (const html of [await view("buyer"), await view("seller", { sellerRefundState: "PROCESSING" }),
+    await view("seller", { deauthorizedReviewHold: true }),
+    await view("seller", { sellerRefundState: "RECORDED", sellerRefundAmountCents: 5500 }),
+    await view("seller", { labelStatus: "VOIDED" }),
+    await view("seller", { sellerRefundState: "AMBIGUOUS" })]) {
+    assert.match(html, /1 of 2 packages prepared/);
+    assert.match(html, /tracknum=BOX1/);
+    assert.doesNotMatch(html, /Download label|label\?package=|tracking-fixture/);
+  }
+});
+
+test("replacement tracking takes the original box position without reviving a voided label", async () => {
+  const shipped = order({ labelStatus: "PURCHASED" });
+  shipped.items[0].quantity = 2;
+  const parcels = [
+    { id: "box1", itemId: "item", unit: 1, carrier: "UPS", tracking: "VOID", cents: 6100, voided: true },
+    { id: "box2", itemId: "item", unit: 2, carrier: "UPS", tracking: "GOOD", cents: 6100 },
+  ];
+  const view = async kind => (await detail(kind, shipped, null, undefined, parcels)).html;
+  for (const kind of ["buyer", "seller"]) {
+    const html = await view(kind);
+    assert.match(html, /1 of 2 packages prepared/);
+    assert.match(html, /Label voided or reconciled/);
+    assert.doesNotMatch(html, /VOID|label\?package=box1|tracking-fixture/);
+    assert.match(html, /tracknum=GOOD/);
+    assert.equal(html.includes("Download label 2"), kind === "seller");
+  }
+  Object.assign(parcels[0], { replacement: true, tracking: "NEW" });
+  for (const kind of ["buyer", "seller"]) {
+    const html = await view(kind);
+    assert.match(html, /2 of 2 packages prepared/);
+    assert.match(html, /Replacement · UPS/);
+    assert.match(html, /tracknum=NEW/);
+    assert.doesNotMatch(html, /label\?package=box1|tracking-fixture/);
+  }
+});
+
+test("purged shipping details cannot fall back to legacy seller fulfillment after package removal", async () => {
+  for (const fulfillmentStatus of ["PENDING", "SHIPPED"]) {
+    const fixture = order({ fulfillmentStatus, shippedAt: fulfillmentStatus === "PENDING" ? null : new Date(),
+      labelStatus: "PURCHASED", buyerDataPurgedAt: new Date(), shipToLine1: null,
+      shipToCity: null, shipToState: null, shipToCountry: null, trackingCarrier: null, trackingNumber: null });
+    const { html } = await detail("seller", fixture, null, undefined, []);
+    assert.match(html, /Shipping details purged/);
+    if (fulfillmentStatus === "PENDING") {
+      assert.match(html, /Contact support before shipping/);
+      assert.doesNotMatch(html, /New order|Ships in/);
+    } else {
+      assert.match(html, /Shipped/);
+    }
+    assert.doesNotMatch(html, /Fulfillment actions|Enter tracking manually|Waiting for buyer delivery confirmation/);
+  }
+});

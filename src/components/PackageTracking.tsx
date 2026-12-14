@@ -7,8 +7,8 @@ export function packageName(item: ParticipantOrderItem | undefined, unit: number
   return [item.snapshot.title, options, item.quantity > 1 ? `${unit} of ${item.quantity}` : null].filter(Boolean).join(" · ");
 }
 
-export default function PackageTracking({ packages, items, orderId, trackingUrl, seller = false }: {
-  packages: OrderPackage[]; items: readonly ParticipantOrderItem[]; orderId: string; seller?: boolean;
+export default function PackageTracking({ packages, items, orderId, trackingUrl, allowLabelDownload = false }: {
+  packages: OrderPackage[]; items: readonly ParticipantOrderItem[]; orderId: string; allowLabelDownload?: boolean;
   trackingUrl: (carrier: string | null, number: string) => string | null;
 }) {
   const byId = new Map(items.map(item => [item.id, item]));
@@ -26,7 +26,7 @@ export default function PackageTracking({ packages, items, orderId, trackingUrl,
               {parcel.voided && !parcel.replacement ? <p>Label voided or reconciled</p> : <p>{parcel.replacement && "Replacement · "}{parcel.carrier} · {url ? (
                 <a className="underline" href={url} target="_blank" rel="noopener noreferrer">{parcel.tracking}</a>
               ) : parcel.tracking || "Tracking unavailable"}</p>}
-              {seller && !parcel.voided && parcel.cents !== null && (
+              {allowLabelDownload && !parcel.voided && parcel.cents !== null && (
                 <a className="inline-block py-1 underline" href={`/api/orders/${orderId}/label?package=${parcel.id}`}
                   target="_blank" rel="noopener noreferrer">Download label {index + 1}</a>
               )}
