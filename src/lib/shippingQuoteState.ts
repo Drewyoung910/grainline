@@ -127,6 +127,9 @@ export function isPickupRateObjectId(value: string | null | undefined) {
 
 export function quoteOnlyRateObjectId(objectId: string | null | undefined) {
   const trimmed = objectId?.trim();
+  // The paid-order trigger reads unit-v1 from the persisted rate ID. Only
+  // Grainline can assign package plans and seller policy IDs.
+  if (trimmed?.startsWith("unit-v1:") || trimmed === "seller-flat" || trimmed === "seller-free") return "";
   return trimmed && trimmed.length + SHIPPO_QUOTE_ONLY_RATE_PREFIX.length <= MAX_ORDER_RATE_ID_LENGTH
     && /^[A-Za-z0-9._:-]+$/.test(trimmed)
     ? `${SHIPPO_QUOTE_ONLY_RATE_PREFIX}${trimmed}`

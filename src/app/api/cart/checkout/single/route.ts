@@ -273,8 +273,10 @@ export async function POST(req: Request) {
     // Verify every shipping rate, including fallback. Fallback rates must be
     // signed by /api/shipping/quote; clients cannot force the fallback objectId.
     const contextId = body.listingId;
+    const multipleUnits = body.quantity > 1;
+    const expectUnitPackages = PER_UNIT_SHIPPING === true && multipleUnits;
     const subjectHash = shippingRateSubjectHash({
-      ...(PER_UNIT_SHIPPING === true && body.quantity > 1 ? { packagePlan: "unit-v1" } : {}),
+      ...(expectUnitPackages ? { packagePlan: "unit-v1" } : {}),
       mode: "single",
       listingId: listing.id,
       quantity: body.quantity,
@@ -288,6 +290,7 @@ export async function POST(req: Request) {
     });
     const rateVerification = verifyRate(
       {
+        expectUnitPackages,
         objectId: body.selectedRate.objectId,
         amountCents: body.selectedRate.amountCents,
         currency,
@@ -337,7 +340,7 @@ export async function POST(req: Request) {
       );
     }
 
-    if (PACKAGE_QUOTES_PAUSED === true && body.quantity > 1
+    if (PACKAGE_QUOTES_PAUSED === true && multipleUnits
         && !isPickupRateObjectId(body.selectedRate.objectId)) {
       return privateJson(
         { code: "SHIPPING_CHANGED", error: "Shipping multiple items is temporarily unavailable. Refresh your options." },
@@ -382,7 +385,12 @@ export async function POST(req: Request) {
       variantKey: variantResolution.variantKey,
       unitPriceCents,
       shippingAddress,
+      // Reuse only the same package snapshot and delivery terms. A fresh
+      // signature or expiry alone must still recover the existing session.
+      subjectHash,
       selectedRate: {
+        carrier: body.selectedRate.carrier,
+        displayName: body.selectedRate.displayName,
         objectId: body.selectedRate.objectId,
         amountCents: shippingAmountCents,
         currency,

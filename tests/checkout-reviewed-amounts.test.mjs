@@ -28,11 +28,11 @@ for (const mode of ["single", "cart"]) {
     objectId: "rate", amountCents: 500, currency: "usd", displayName: "Ground",
     carrier: "USPS", estDays: 3, subjectHash,
   };
-  function checkout(wrap, existingLock = null, selected = rate) {
+  function checkout(wrap, existingLock = null, selected = rate, packageFields = {}, ttl = 1800) {
     let hash;
     const { post, state } = checkoutRouteFixture(path, {
       listingOverrides: {
-        stockQuantity: 2,
+        stockQuantity: 2, ...packageFields,
         variantGroups: [{ id: "material", name: "Material", options: [
           { id: "oak", label: "Oak", priceAdjustCents: 500, inStock: true },
         ] }],
@@ -45,7 +45,7 @@ for (const mode of ["single", "cart"]) {
     const signed = shippingToken.signRate({
       ...selected, contextId: mode === "single" ? "listing_1" : "seller",
       buyerId: "buyer", buyerCity: "Austin", buyerState: "TX", buyerPostal: "78701", buyerCountry: "US",
-    });
+    }, ttl);
     return {
       state,
       lock: () => ({ state: "ready", payloadHash: hash, clientSecret: "cs_test_saved_secret_x", sessionId: "cs_test_saved" }),
@@ -57,6 +57,7 @@ for (const mode of ["single", "cart"]) {
   }
 
   for (const [reason, fields] of [
+    ["unexpected per-unit plan", { objectId: "quote-only:unit-v1:seller-flat" }],
     ["overlong stored rate", { objectId: "quote-only:" + "x".repeat(245) }],
     ["carrier pickup title", { objectId: "quote-only:delivery", displayName: "Parcel PICKUP Point" }],
   ]) {
@@ -87,13 +88,34 @@ for (const mode of ["single", "cart"]) {
     assert.deepEqual([f.state.lockReads, f.state.reservations, f.state.createCalls], [0, 0, 0]);
   });
 
+  test(`${mode}: session recovery checks package measurements and service even at the same price`, async () => {
+    const amounts = { itemsCents: 11000, wrapCents: 500 };
+    const first = checkout(500);
+    assert.equal((await first.pay(amounts)).status, 200);
+    const changed = { ...line, width: 45 };
+    const replacement = shippingToken.shippingRateSubjectHash(mode === "single"
+      ? { mode, ...changed }
+      : { mode, sellerId: "seller", items: [{ cartItemId: "line", ...changed }] });
+    for (const f of [
+      checkout(500, first.lock(), { ...rate, subjectHash: replacement }, { packagedWidthCm: 45 }),
+      checkout(500, first.lock(), { ...rate, displayName: "Economy" }),
+      checkout(500, first.lock(), { ...rate, carrier: "UPS" }),
+    ]) {
+      const response = await f.pay(amounts);
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).clientSecret, undefined);
+      assert.deepEqual([f.state.lockReads, f.state.reservations, f.state.createCalls], [1, 0, 0]);
+    }
+  });
+
   test(`${mode}: only the same wrapping charge can recover a ready session`, async () => {
     const first = checkout(500);
     const amounts = { itemsCents: 11000, wrapCents: 500 };
     assert.equal((await first.pay(amounts)).status, 200);
     assert.deepEqual(Array.from(first.state.lines, (l) => [l.quantity, l.price_data.unit_amount]),
       [[2, 5500], [1, 500]]);
-    const retry = checkout(500, first.lock());
+    // A renewed signature for identical terms still recovers the same payment.
+    const retry = checkout(500, first.lock(), rate, {}, 600);
     assert.equal((await (await retry.pay(amounts)).json()).sessionId, "cs_test_saved");
     for (const price of [0, 800]) {
       const changed = checkout(price, first.lock());

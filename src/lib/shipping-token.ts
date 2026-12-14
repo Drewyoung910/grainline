@@ -136,7 +136,7 @@ export type VerifyRateResult =
   | { ok: false; error: string; status: 400 | 422 };
 
 export function verifyRate(
-  fields: SignedRateFields,
+  fields: SignedRateFields & { expectUnitPackages?: boolean },
   token: string,
   expiresAt: number,
   nowSeconds = Math.floor(Date.now() / 1000),
@@ -203,8 +203,14 @@ export function verifyRate(
   }
 
   // Older tabs can still present a correctly signed but unfulfillable offer.
-  if (fields.objectId.length > MAX_ORDER_RATE_ID_LENGTH ||
-      titleImpliesLocalPickup(fields.displayName) !== isPickupRateObjectId(fields.objectId)) {
+  // Checkout derives the expected plan from the current basket and release
+  // stage. Keep the accepted IDs aligned with grainline_package_seed.
+  const pickup = isPickupRateObjectId(fields.objectId);
+  const packageMismatch = fields.expectUnitPackages && !pickup
+    ? !/^quote-only:unit-v1:([A-Za-z0-9_-]{32}|seller-flat|seller-free)$/.test(fields.objectId)
+    : fields.objectId.startsWith("quote-only:unit-v1:");
+  if (packageMismatch || fields.objectId.length > MAX_ORDER_RATE_ID_LENGTH ||
+      titleImpliesLocalPickup(fields.displayName) !== pickup) {
     return {
       ok: false,
       error: "Please go back and select a new shipping option.",

@@ -279,6 +279,82 @@ const groundRate = { object_id: "g", currency: "USD", provider: "UPS",
 const separatePlan = { token: separateToken, lookup: () => ({ rates: [groundRate] }) };
 
 for (const mode of ["cart", "single"]) {
+  test(mode + " carrier IDs cannot designate a package plan or a seller shipping policy", async () => {
+    const item = line("oak", 1);
+    const request = mode === "cart" ? { mode }
+      : { mode, listingId: item.listingId, quantity: 1, selectedVariantOptionIds: ["oak"] };
+    const reserved = ["unit-v1:" + "a".repeat(32), " unit-v1:seller-flat ", "unit-v1:seller-free",
+      "seller-flat", "seller-free"].map(object_id => ({ ...groundRate, object_id }));
+    for (const token of [shippingToken, separateToken]) {
+      const invalid = await quote([item], request, { token, lookup: () => ({ rates: reserved }) });
+      assert.deepEqual(invalid.rates.map(rate => rate.objectId), []);
+      assert.ok(invalid.error);
+      const mixed = await quote([item], request, { token, lookup: () => ({ rates: [...reserved, groundRate] }) });
+      assert.deepEqual(mixed.rates.map(rate => rate.objectId), ["quote-only:g"]);
+    }
+  });
+
+  test(mode + " changing a signed package before payment requires a fresh quote", async () => {
+    const item = line("oak", 2);
+    const fields = row => mode === "cart" ? {}
+      : { listingId: row.listingId, quantity: row.quantity, selectedVariantOptionIds: row.selectedVariantOptionIds };
+    const { rates: [rate] } = await quote([item], { mode, ...fields(item) }, separatePlan);
+    for (const row of [line("oak", 1), line("oak", 3), line("oak", 2, { packagedWidthCm: 51 }),
+      line("oak", 2, { packagedWeightGrams: 9100 }), { ...line("maple", 2), id: item.id }]) {
+      const path = mode === "single" ? "checkout/single" : "checkout-seller";
+      const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
+        cartItems: [row], listingOverrides: row.listing, shippingToken: separateToken,
+      });
+      const res = await f.post({ ...fields(row), selectedRate: { ...rate, displayName: rate.label },
+        reviewedAmounts: { itemsCents: 5000 * row.quantity, wrapCents: 0 } });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).code, mode === "single" ? "SHIPPING_CHANGED" : "CART_CHANGED");
+      assert.equal(f.state.reservations, 0);
+      assert.equal(f.state.createCalls, 0);
+    }
+  });
+
+  test(mode + " multi-unit checkout accepts seller delivery and pickup but refuses mismatched package IDs", async () => {
+    const item = line("oak", 2);
+    item.listing.seller.allowLocalPickup = true;
+    const fields = mode === "single"
+      ? { listingId: item.listingId, quantity: 2, selectedVariantOptionIds: ["oak"] } : {};
+    const path = mode === "single" ? "checkout/single" : "checkout-seller";
+    const pay = async (choice, expectedStatus) => {
+      const f = checkoutRouteFixture(`src/app/api/cart/${path}/route.ts`, {
+        cartItems: [item], listingOverrides: item.listing, shippingToken: separateToken,
+      });
+      const res = await f.post({ ...fields, selectedRate: { ...choice, displayName: choice.label },
+        reviewedAmounts: { itemsCents: 10000, wrapCents: 0 } });
+      assert.equal(res.status, expectedStatus, JSON.stringify(await res.json()));
+      if (expectedStatus === 200) {
+        const charge = f.state.shippingOptions[0].shipping_rate_data;
+        assert.equal(charge.fixed_amount.amount, choice.amountCents);
+        assert.equal(charge.metadata.objectId, choice.objectId);
+      } else {
+        assert.deepEqual([f.state.lockReads, f.state.reservations, f.state.createCalls], [0, 0, 0]);
+      }
+    };
+    for (const free of [false, true]) {
+      const { rates: [delivery, pickup] } = await quote([item], { mode, ...fields }, {
+        token: separateToken, seller: { allowLocalPickup: true, useCalculatedShipping: false,
+          shippingFlatRateCents: 795, freeShippingOverCents: free ? 8000 : null },
+      });
+      assert.equal(delivery.amountCents, free ? 0 : 795);
+      await pay(delivery, 200);
+      assert.equal(pickup.objectId, "pickup");
+      await pay(pickup, 200);
+      for (const objectId of ["quote-only:seller-flat", "quote-only:unit-v1:incomplete"]) {
+        const signed = shippingToken.signRate({
+          ...delivery, objectId, displayName: delivery.label, buyerId: "buyer",
+          contextId: mode === "single" ? item.listingId : "seller",
+          buyerCity: "Austin", buyerState: "TX", buyerPostal: "78701", buyerCountry: "US",
+        });
+        await pay({ ...delivery, objectId, ...signed }, 422);
+      }
+    }
+  });
+
   test(mode + " two 100 lb pieces use one price lookup, charge for both and never sign a 200 lb box", async () => {
     const item = line("oak", 2, { packagedWeightGrams: 45360 });
     const fields = mode === "single"
