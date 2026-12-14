@@ -17,12 +17,9 @@ import CharCounter, { InputCharCounter } from "@/components/CharCounter";
 import TagsInput from "@/components/TagsInput";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
-import { ListingStatus, type Category } from "@prisma/client";
+import { ListingStatus } from "@prisma/client";
 import type { AIReviewResult } from "@/lib/ai-review";
-import { CATEGORY_VALUES } from "@/lib/categories";
 import { publicListingPath } from "@/lib/publicPaths";
-import { normalizeTag } from "@/lib/tags";
-import { parseJsonArrayField } from "@/lib/formJson";
 import { parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
 import {
@@ -31,7 +28,7 @@ import {
   parseListingMaterials,
 } from "@/lib/listingMaterials";
 import { validateVariantGroupsForBasePrice } from "@/lib/listingVariants";
-import { parseListingEditorInput } from "@/lib/listingEditorInput";
+import { parseListingDetails, parseListingEditorInput, parseNewListingPhotos } from "@/lib/listingEditorInput";
 import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
 import { revalidateFooterMetrosCache } from "@/lib/footerMetros";
 import { backfillEmptyAltTexts } from "@/lib/photoAltTextBackfill";
@@ -62,8 +59,12 @@ async function createListing(_prevState: unknown, formData: FormData) {
   const { userId } = await auth();
   if (!userId) redirect("/sign-in?redirect_url=/dashboard/listings/new");
 
-  // 1. Read saveAsDraft FIRST — before any other logic
-  const saveAsDraft = formData.get("saveAsDraft") === "true";
+  // Never infer a request to publish from a missing submitter.
+  const intents = formData.getAll("saveAsDraft");
+  if (intents.length !== 1 || (intents[0] !== "true" && intents[0] !== "false")) {
+    return { ok: false, error: "Choose Save as Draft or Publish to continue." };
+  }
+  const saveAsDraft = intents[0] === "true";
 
   const { success: rlOk } = await safeRateLimit(listingCreateRatelimit, userId);
   if (!rlOk) return { ok: false, error: "You can create up to 20 listings per day. Try again tomorrow." };
@@ -83,38 +84,11 @@ async function createListing(_prevState: unknown, formData: FormData) {
   const priceCents = parseMoneyInputToCents(formData.get("price"));
 
   // Photos
-  let imageUrls: string[] = [];
-  const json = formData.get("imageUrlsJson");
-  const imageUrlsResult = parseJsonArrayField(json);
-  if (imageUrlsResult.ok) {
-    imageUrls = imageUrlsResult.value.map((value) =>
-      typeof value === "string" ? value.trim() : "",
-    );
-  } else {
-    console.warn("[listing-create] invalid imageUrlsJson:", imageUrlsResult.error);
-  }
-  if (imageUrls.length === 0) {
-    imageUrls = formData.getAll("imageUrls").map(String).filter(Boolean);
-  }
-  // Original (pre-crop) URLs from PhotoManager. Aligned by index with
-  // imageUrls. For new uploads these equal imageUrls (no crop applied
-  // before upload). They diverge once the seller re-crops on the edit
-  // page — re-crop writes a new cropped url and preserves the original
-  // here. We validate the same way as imageUrls (must be first-party
-  // media URLs) so a tampered hidden field can't inject foreign URLs.
-  let imageOriginalUrls: string[] = [];
-  const originalJson = formData.get("imageOriginalUrlsJson");
-  const imageOriginalUrlsResult = parseJsonArrayField(originalJson);
-  if (imageOriginalUrlsResult.ok) {
-    imageOriginalUrls = imageOriginalUrlsResult.value.map((value) =>
-      typeof value === "string" ? value.trim() : "",
-    );
-  } else {
-    console.warn("[listing-create] invalid imageOriginalUrlsJson:", imageOriginalUrlsResult.error);
-  }
+  const photos = parseNewListingPhotos(formData);
+  if (!photos.ok) return photos;
   const verifiedPhotoPairs = await verifyFirstPartyMediaUrlPairsForUser({
-    urls: imageUrls,
-    originalUrls: imageOriginalUrls,
+    urls: photos.urls,
+    originalUrls: photos.originalUrls,
     max: 10,
     clerkUserId: userId,
     accountUserId: seller.userId,
@@ -124,19 +98,8 @@ async function createListing(_prevState: unknown, formData: FormData) {
     return { ok: false, error: verifiedPhotoPairs.error };
   }
   const photoPairs = verifiedPhotoPairs.pairs;
-  imageUrls = photoPairs.map((photo) => photo.url);
-
-  // Alt texts (from PhotoManager hidden input)
-  let imageAltTexts: string[] = [];
-  const altJson = formData.get("imageAltTextsJson");
-  const imageAltTextsResult = parseJsonArrayField(altJson);
-  if (imageAltTextsResult.ok) {
-    imageAltTexts = imageAltTextsResult.value.map((value) =>
-      typeof value === "string" ? value : "",
-    );
-  } else {
-    console.warn("[listing-create] invalid imageAltTextsJson:", imageAltTextsResult.error);
-  }
+  const imageUrls = photoPairs.map((photo) => photo.url);
+  const imageAltTexts = photos.altTexts;
 
   // Meta description
   const metaDescription = truncateText(sanitizeText(String(formData.get("metaDescription") ?? "").trim()), 160) || null;
@@ -146,30 +109,10 @@ async function createListing(_prevState: unknown, formData: FormData) {
   if (!materialsResult.ok) return { ok: false, error: materialsResult.error };
   const materials = materialsResult.value;
 
-  // Product dimensions (inches — stored directly, separate from packaged dims)
-  const productLengthIn = Number(String(formData.get("productLengthIn") ?? "").trim()) || null;
-  const productWidthIn = Number(String(formData.get("productWidthIn") ?? "").trim()) || null;
-  const productHeightIn = Number(String(formData.get("productHeightIn") ?? "").trim()) || null;
+  const details = parseListingDetails(formData);
+  if (!details.ok) return details;
+  const { category, tags, productLengthIn, productWidthIn, productHeightIn } = details;
 
-  // Tags
-  let tags: string[] = [];
-  const tagsJson = formData.get("tagsJson");
-  const tagsResult = parseJsonArrayField(tagsJson);
-  if (tagsResult.ok) {
-    const set = new Set<string>();
-    for (const raw of tagsResult.value) {
-      if (typeof raw !== "string") continue;
-      const t = normalizeTag(raw);
-      if (!t) continue;
-      if (set.size >= 10) break;
-      set.add(t);
-    }
-    tags = Array.from(set);
-  } else {
-    console.warn("[listing-create] invalid tagsJson:", tagsResult.error);
-  }
-
-  // Sellers use inches/pounds; the database and shipping providers use cm/grams.
   const packageResult = parseListingPackageInput({
     lengthIn: formData.get("pkgLengthIn"),
     widthIn: formData.get("pkgWidthIn"),
@@ -183,10 +126,6 @@ async function createListing(_prevState: unknown, formData: FormData) {
     packagedHeightCm,
     packagedWeightGrams,
   } = packageResult.value;
-
-  // Category
-  const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
-  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
 
   // Listing type & inventory
   const editor = parseListingEditorInput(formData);
@@ -250,9 +189,7 @@ async function createListing(_prevState: unknown, formData: FormData) {
     photos: photoPairs.map((photo, index) => ({
       url: photo.url,
       originalUrl: photo.originalUrl,
-      altText: imageAltTexts[index]
-        ? truncateText(sanitizeText(imageAltTexts[index].trim()), 200) || null
-        : null,
+      altText: imageAltTexts[index] || null,
     })),
     variantGroups: variantGroups.map((group) => ({
       name: group.name,

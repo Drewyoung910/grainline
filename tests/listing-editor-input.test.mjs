@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseListingEditorInput } from "../src/lib/listingEditorInput.ts";
+import { parseListingCommonFields, parseListingDetails, parseListingEditorInput, parseListingInventory, parseNewListingPhotos } from "../src/lib/listingEditorInput.ts";
 import { serializeVariantGroups } from "../src/lib/variantEditorState.ts";
 import { validateVariantGroupsForBasePrice } from "../src/lib/listingVariants.ts";
 
@@ -68,4 +68,63 @@ test("new stock requires a bounded integer and existing stock stays on the adjus
   assert.equal(parseListingEditorInput(data, "IN_STOCK").stockQuantity, null);
   data.set("listingType", "unknown");
   assert.equal(parseListingEditorInput(data).ok, false);
+});
+
+test("photo originals and descriptions must match the displayed list in order and count", () => {
+  const data = new FormData();
+  data.set("imageUrlsJson", '["crop", "second"]');
+  data.set("imageOriginalUrlsJson", '["original", "second"]');
+  data.set("imageAltTextsJson", '["oak", "ash"]');
+  assert.deepEqual(parseNewListingPhotos(data), {
+    ok: true, urls: ["crop", "second"], originalUrls: ["original", "second"], altTexts: ["oak", "ash"],
+  });
+  for (const key of data.keys()) {
+    for (const bad of ["[]", '["only"]', '["one", null]', "{"]) {
+      const invalid = new FormData();
+      for (const [field, value] of data) invalid.append(field, field === key ? bad : value);
+      assert.equal(parseNewListingPhotos(invalid).ok, false);
+    }
+  }
+});
+
+test("listing measurements reject trailing junk and tags cannot be discarded on parse errors", () => {
+  const data = new FormData();
+  for (const field of ["productLengthIn", "productWidthIn", "productHeightIn", "pkgLengthIn", "pkgWidthIn", "pkgHeightIn", "pkgWeightLb"]) {
+    data.set(field, "");
+  }
+  for (const field of ["title", "description", "price", "metaDescription", "materials", "category", "processingTimeMinDays", "processingTimeMaxDays"]) {
+    data.set(field, "");
+  }
+  data.set("tagsJson", '["White Oak", "Café"]');
+  data.set("productLengthIn", "12.75");
+  data.set("productWidthIn", "0");
+  assert.deepEqual(parseListingDetails(data), {
+    ok: true, category: null, tags: ["white-oak", "cafe"], productLengthIn: 12.75, productWidthIn: 0, productHeightIn: null,
+  });
+  for (const invalid of ["12 inches", "-1", "1e999", "0xff", "NaN"]) {
+    data.set("productLengthIn", invalid);
+    assert.equal(parseListingDetails(data).ok, false);
+  }
+  data.set("productLengthIn", "");
+  for (const invalid of ["{", "[null]", '["a","A"]', '["  "]', JSON.stringify(Array.from({ length: 11 }, (_, i) => String(i)))]) {
+    data.set("tagsJson", invalid);
+    assert.equal(parseListingDetails(data).ok, false);
+  }
+});
+
+test("a private custom listing can omit photos and variants, but stock must be complete", () => {
+  const data = new FormData();
+  for (const field of ["title", "price", "description", "shipsWithinDays",
+    "pkgLengthIn", "pkgWidthIn", "pkgHeightIn", "pkgWeightLb"]) data.set(field, "");
+  for (const field of ["imageUrlsJson", "imageOriginalUrlsJson", "imageAltTextsJson"]) data.set(field, "[]");
+  data.set("listingType", "IN_STOCK");
+  data.set("category", "ART");
+  data.set("stockQuantity", "3");
+  assert.deepEqual(parseListingInventory(data), { ok: true, listingType: "IN_STOCK", stockQuantity: 3 });
+  assert.deepEqual(parseListingCommonFields(data), { ok: true, category: "ART" });
+  assert.deepEqual(parseNewListingPhotos(data), { ok: true, urls: [], originalUrls: [], altTexts: [] });
+  data.set("stockQuantity", "3abc");
+  assert.equal(parseListingInventory(data).ok, false);
+  data.set("category", "UNKNOWN");
+  assert.equal(parseListingCommonFields(data).ok, false);
 });

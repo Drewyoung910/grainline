@@ -422,16 +422,14 @@ describe("post-launch UI follow-ups", () => {
     const docs = source("CLAUDE.md");
     // Photo interactions stay client-side until the parent edit form submits
     // photoManifestJson to updateListing.
-    assert.match(grid, /photosKey = initialPhotos\.map\(\(p\) => `\$\{p\.id\}:\$\{p\.url\}`\)\.join\("\|"\)/);
-    assert.match(grid, /useEffect\(\(\) => \{[\s\S]*?setPhotos\(initialPhotos\)/);
+    assert.doesNotMatch(grid, /setPhotos\(initialPhotos\)/);
     assert.match(grid, /name="photoManifestJson"/);
     assert.match(grid, /Photo changes are staged until you press Save/);
     assert.doesNotMatch(grid, /onReorder/);
     assert.doesNotMatch(grid, /onDelete/);
     assert.doesNotMatch(grid, /onReplace/);
     assert.doesNotMatch(grid, /onSaveAltTexts/);
-    // Alt-text merge keeps in-progress local edits per existing photo id.
-    assert.match(grid, /next\[p\.id\] = prev\[p\.id\] \?\? p\.altText/);
+    assert.match(grid, /altText: altTexts\[photo\.id\]/);
     assert.match(docs, /Do not reintroduce immediate server actions for reorder\/delete\/re-crop\/alt\s+text\./);
     assert.match(docs, /There is no separate "Save alt texts"\s+server action on the edit page\./);
     assert.doesNotMatch(docs, /Inline alt text editing per photo with "Save alt texts" button/);

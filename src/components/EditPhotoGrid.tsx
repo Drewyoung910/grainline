@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useState, useRef } from "react";
 import { notifyFormDraftChange } from "@/lib/formDraftChange";
 import ImageRecropButton from "@/components/ImageRecropButton";
 import UploadButton from "@/components/R2UploadButton";
@@ -42,25 +42,8 @@ export default function EditPhotoGrid({
   useDialogFocus(altModalOpen, altDialogRef, () => setAltModalIdx(null));
   useBodyScrollLock(altModalOpen);
 
-  // Sync local state with the server-rendered prop when it changes
-  // (e.g. Save redirects/revalidates). Compare by id+url so identical
-  // re-renders don't loop. Preserve in-progress alt-text edits per existing
-  // photo id.
-  const photosKey = initialPhotos.map((p) => `${p.id}:${p.url}`).join("|");
-  useEffect(() => {
-    setPhotos(initialPhotos);
-    setAltTexts((prev) => {
-      const next: Record<string, string> = {};
-      for (const p of initialPhotos) {
-        // Keep the user's unsaved local edit if one exists, otherwise use the
-        // freshly-rendered server value.
-        next[p.id] = prev[p.id] ?? p.altText ?? "";
-      }
-      return next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [photosKey]);
-
+  // The parent remounts the draft after a confirmed save. A background
+  // refresh must never replace a staged crop, removal or change of order.
   // Photo changes come from buttons and drags, not form fields, so tell the
   // form a draft changed (it warns before leaving and keeps the edit if a
   // save fails).

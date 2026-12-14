@@ -205,6 +205,9 @@ for (const action of ["move", "remove"]) {
     if (action === "move") move(0, 1);
     else initial.find(node => node.type === "remove").props.onRemove(0);
     render();
+    // A server refresh can arrive while an upload is in flight.
+    props.photos = [{ id: "newer", url: "fresh", altText: "other tab" }];
+    render();
     finishCrop("oak-crop");
     const manifest = JSON.parse(render().find(node => node.props.name === "photoManifestJson").props.value);
     assert.deepEqual(manifest.map(p => [p.id, p.url, p.altText]), action === "move"

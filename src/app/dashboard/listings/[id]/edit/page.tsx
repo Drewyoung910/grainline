@@ -7,17 +7,15 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import CharCounter, { InputCharCounter } from "@/components/CharCounter";
+import ListingEditorRevision from "@/components/ListingEditorRevision";
 import EditPhotoGrid from "@/components/EditPhotoGrid";
 import ListingTypeVariantSection from "@/components/ListingTypeVariantSection";
 import ListingPackageFields from "@/components/ListingPackageFields";
 import TagsInput from "@/components/TagsInput";
-import { ListingStatus, type Category, type ListingType } from "@prisma/client";
-import { CATEGORY_VALUES } from "@/lib/categories";
+import { ListingStatus, type ListingType } from "@prisma/client";
 import { sanitizeText, sanitizeRichText, truncateText } from "@/lib/sanitize";
 import { publicListingPath } from "@/lib/publicPaths";
-import { normalizeTag } from "@/lib/tags";
 import { listingEditBlockReason } from "@/lib/listingEditState";
-import { parseJsonArrayField } from "@/lib/formJson";
 import { parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
 import {
@@ -26,7 +24,7 @@ import {
   parseListingMaterials,
 } from "@/lib/listingMaterials";
 import { validateVariantGroupsForBasePrice } from "@/lib/listingVariants";
-import { parseListingEditorInput } from "@/lib/listingEditorInput";
+import { parseListingDetails, parseListingEditorInput } from "@/lib/listingEditorInput";
 import { revalidateFeaturedMakerCaches, revalidateListingSearchCaches } from "@/lib/searchCache";
 import { isFirstPartyMediaUrlForUser } from "@/lib/urlValidation";
 import { filterVerifiedFirstPartyMediaUrlsForUser } from "@/lib/uploadPersistenceVerification";
@@ -35,7 +33,7 @@ import { expireOpenCheckoutSessionsForListing } from "@/lib/checkoutSessionExpir
 import { listingMutationRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { logServerError } from "@/lib/serverErrorLogger";
 import type { Metadata } from "next";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import InventoryQuantityControl from "@/components/InventoryQuantityControl";
 import { lockListingStock, prepareListingStockMutation, recordListingStockMutation, StockMutationConflict, StockMutationExpired } from "@/lib/listingStockMutation";
 import { listingProcessingWindowError, parseListingFulfillmentDays } from "@/lib/listingFulfillmentDays";
@@ -47,6 +45,7 @@ import {
 import { userClerkGate } from "@/lib/userIdentityAccess";
 import { sellerOwnerCore, sellerOwnerListingReview } from "@/lib/sellerProfileOwnerAccess";
 import {
+  type ListingOwnerEditorState,
   listingOwnerActionState,
   listingOwnerAiReviewContext,
   listingOwnerEditor,
@@ -70,12 +69,6 @@ function queueCheckoutSessionExpiryForListing(listingId: string, sellerId: strin
   );
 }
 
-const toFloat = (v: unknown) => {
-  const s = typeof v === "string" ? v.trim() : v;
-  if (s === "" || s === undefined) return null;
-  const n = parseFloat(String(s));
-  return Number.isFinite(n) ? n : null;
-};
 function normalizeVariantGroupsForCompare(
   groups: ReadonlyArray<{
     name: string;
@@ -118,16 +111,8 @@ function parsePhotoManifestField(
   existingPhotos: ReadonlyArray<ExistingPhotoForManifest>,
   clerkUserId: string,
 ): { ok: true; photos: PhotoManifestItem[] } | { ok: false; error: string } {
-  if (typeof value !== "string" || value.trim() === "") {
-    return {
-      ok: true,
-      photos: existingPhotos.map((photo) => ({
-        id: photo.id,
-        url: photo.url,
-        originalUrl: photo.originalUrl,
-        altText: photo.altText,
-      })),
-    };
+  if (typeof value !== "string" || !value.trim()) {
+    return { ok: false, error: "Missing photo data. Refresh and try again." };
   }
 
   let parsed: unknown;
@@ -150,11 +135,16 @@ function parsePhotoManifestField(
       return { ok: false, error: "Invalid photo data. Refresh and try again." };
     }
     const item = raw as Record<string, unknown>;
-    const rawId = typeof item.id === "string" && item.id.trim() ? item.id.trim() : null;
+    if ((item.id !== null && (typeof item.id !== "string" || !item.id.trim())) ||
+        typeof item.altText !== "string" || typeof item.originalUrl !== "string") {
+      return { ok: false, error: "Invalid photo data. Refresh and try again." };
+    }
+    const rawId = item.id === null ? null : item.id.trim();
     const existingPhoto = rawId ? existingById.get(rawId) : null;
     if (rawId && !existingPhoto) {
       return { ok: false, error: "Invalid photo data. Refresh and try again." };
     }
+    if (rawId) existingById.delete(rawId); // Each stored photo can appear only once.
     const url = typeof item.url === "string" ? item.url.trim() : "";
     const isExistingUrl =
       Boolean(existingPhoto) &&
@@ -162,17 +152,28 @@ function parsePhotoManifestField(
     if (!url || (!isExistingUrl && !isFirstPartyMediaUrlForUser(url, clerkUserId, ["listingImage"]))) {
       return { ok: false, error: "Invalid photo URL. Use uploaded Grainline images only." };
     }
-    const rawOriginalUrl = typeof item.originalUrl === "string" ? item.originalUrl.trim() : "";
-    const originalUrl = existingPhoto
-      ? existingPhoto.originalUrl ?? existingPhoto.url
-      : rawOriginalUrl && isFirstPartyMediaUrlForUser(rawOriginalUrl, clerkUserId, ["listingImage"])
-        ? rawOriginalUrl
-        : url;
-    const altText = truncateText(sanitizeText(String(item.altText ?? "").trim()), 200) || null;
+    const originalUrl = existingPhoto ? existingPhoto.originalUrl ?? existingPhoto.url : item.originalUrl.trim();
+    if (!existingPhoto && !isFirstPartyMediaUrlForUser(originalUrl, clerkUserId, ["listingImage"])) {
+      return { ok: false, error: "Invalid original photo. Re-upload the photo and try again." };
+    }
+    const altText = truncateText(sanitizeText(item.altText.trim()), 200) || null;
     photos.push({ id: rawId, url, originalUrl, altText });
   }
 
   return { ok: true, photos };
+}
+
+// Compare what the seller opened with the fresh owner read. Inventory has
+// its own adjustment path and may change while the seller edits text.
+// The database still compares updatedAt under lock for races after this read.
+function editorRevision(listing: ListingOwnerEditorState) {
+  const content = {
+    ...listing,
+    updatedAt: undefined,
+    stockQuantity: undefined,
+    status: listing.status === ListingStatus.SOLD_OUT ? ListingStatus.ACTIVE : listing.status,
+  };
+  return createHash("sha256").update(JSON.stringify(content)).digest("hex");
 }
 
 async function updateListing(
@@ -194,29 +195,19 @@ async function updateListing(
   const sellerCore = await sellerOwnerCore(actor.id);
   if (!sellerCore) return { ok: false, error: "Not allowed" };
 
+  const intents = formData.getAll("publish");
+  if (intents.length !== 1 || (intents[0] !== "true" && intents[0] !== "false")) {
+    return { ok: false, error: "Choose Save changes or Publish to continue." };
+  }
+  const wantsPublish = intents[0] === "true";
   const title = truncateText(sanitizeText(String(formData.get("title") ?? "").trim()), 150);
   const description = truncateText(sanitizeRichText(String(formData.get("description") ?? "").trim()), 5000);
   const priceCents = parseMoneyInputToCents(formData.get("price"));
 
-  // Tags
-  let tags: string[] = [];
-  const tagsJson = formData.get("tagsJson");
-  const tagsResult = parseJsonArrayField(tagsJson);
-  if (tagsResult.ok) {
-    const set = new Set<string>();
-    for (const raw of tagsResult.value) {
-      if (typeof raw !== "string") continue;
-      const t = normalizeTag(raw);
-      if (!t) continue;
-      if (set.size >= 10) break;
-      set.add(t);
-    }
-    tags = Array.from(set);
-  } else {
-    console.warn("[listing-edit] invalid tagsJson:", tagsResult.error);
-  }
+  const details = parseListingDetails(formData);
+  if (!details.ok) return details;
+  const { category, tags, productLengthIn, productWidthIn, productHeightIn } = details;
 
-  // Match create: sellers edit inches/pounds while storage remains cm/grams.
   const packageResult = parseListingPackageInput({
     lengthIn: formData.get("pkgLengthIn"),
     widthIn: formData.get("pkgWidthIn"),
@@ -230,10 +221,6 @@ async function updateListing(
     packagedHeightCm,
     packagedWeightGrams,
   } = packageResult.value;
-
-  // Category
-  const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
-  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
 
   // Listing type & inventory
   const editor = parseListingEditorInput(formData, stockContext.listingType);
@@ -265,11 +252,6 @@ async function updateListing(
   if (!materialsResult.ok) return { ok: false, error: materialsResult.error };
   const materials = materialsResult.value;
 
-  // Product dimensions (inches)
-  const productLengthIn = toFloat(formData.get("productLengthIn"));
-  const productWidthIn = toFloat(formData.get("productWidthIn"));
-  const productHeightIn = toFloat(formData.get("productHeightIn"));
-
   if (!title || priceCents === null || priceCents <= 0) {
     return { ok: false, error: "Please provide a valid title and price." };
   }
@@ -286,7 +268,13 @@ async function updateListing(
   const blockReason = listingEditBlockReason(listing);
   if (blockReason) return { ok: false, error: blockReason };
 
-  const photoManifest = parsePhotoManifestField(formData.get("photoManifestJson"), listing.photos, userId);
+  const revisions = formData.getAll("editorRevision");
+  if (revisions.length !== 1 || revisions[0] !== editorRevision(listing)) {
+    return { ok: false, error: "This listing changed since you opened it. Copy your edits, then reload to see the latest version." };
+  }
+  const manifests = formData.getAll("photoManifestJson");
+  if (manifests.length !== 1) return { ok: false, error: "Check your listing photos and try again." };
+  const photoManifest = parsePhotoManifestField(manifests[0], listing.photos, userId);
   if (!photoManifest.ok) return { ok: false, error: photoManifest.error };
   // Photos are optional on a private custom listing, as its create form says.
   if (photoManifest.photos.length === 0 && !listing.isPrivate) {
@@ -563,7 +551,6 @@ async function updateListing(
   // that need the publish flow to transition to ACTIVE). For ACTIVE/SOLD_OUT
   // source listings the Save branch above already runs AI re-review, so no
   // Publish button is shown on those statuses.
-  const wantsPublish = formData.get("publish") === "true";
   if (wantsPublish) {
     const current = await listingOwnerActionState(actor.id, listingId);
     if (
@@ -618,7 +605,7 @@ async function updateListing(
 
   // DRAFT / HIDDEN / REJECTED: stay on the edit page with a saved banner so the
   // seller can keep editing.
-  redirect(`/dashboard/listings/${listingId}/edit?saved=1`);
+  redirect(`/dashboard/listings/${listingId}/edit?saved=1&saveId=${randomUUID()}`);
 }
 
 export default async function EditListingPage(props: {
@@ -694,9 +681,10 @@ export default async function EditListingPage(props: {
         </div>
       )}
 
-      <ActionForm action={updateListing.bind(null, id, {
+      <ActionForm key={JSON.stringify([actor.id, id, sp.saveId])} action={updateListing.bind(null, id, {
         listingType: listing.listingType, mutationId: randomUUID(), issuedAt: Date.now(),
       })} className="space-y-4 mb-10" preventEnterSubmit preserveOnError warnOnUnsavedChanges>
+        <ListingEditorRevision revision={editorRevision(listing)} />
         {/* Section order intentionally mirrors the create-listing page:
             Title, Description, Meta, Materials, Product dimensions, Price,
             Tags, Listing type/variants, and Packaged dimensions.

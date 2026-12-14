@@ -17,16 +17,14 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 import { Palette } from "@/components/icons";
-import { ListingStatus, type Category, type ListingType } from "@prisma/client";
-import { CATEGORY_VALUES } from "@/lib/categories";
+import { ListingStatus } from "@prisma/client";
 import type { AIReviewResult } from "@/lib/ai-review";
 import { publicListingPath } from "@/lib/publicPaths";
-import { parseJsonArrayField } from "@/lib/formJson";
+import { parseListingCommonFields, parseListingInventory, parseNewListingPhotos } from "@/lib/listingEditorInput";
 import { DEFAULT_CURRENCY, formatCurrencyCents, parseMoneyInputToCents } from "@/lib/money";
 import { listingPriceMaxError } from "@/lib/listingPrice";
 import { listingCreateRatelimit, safeRateLimit } from "@/lib/ratelimit";
 import { backfillEmptyAltTexts } from "@/lib/photoAltTextBackfill";
-import { MAX_MANUAL_STOCK_QUANTITY } from "@/lib/stockMutationState";
 import {
   findLatestActorCustomOrderRequest,
   getActorConversation,
@@ -117,35 +115,19 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
   const priceMaxError = listingPriceMaxError(priceCents);
   if (priceMaxError) return { ok: false, error: priceMaxError };
 
-  // Photos (optional for custom listings)
-  let imageUrls: string[] = [];
-  const json = formData.get("imageUrlsJson");
-  const imageUrlsResult = parseJsonArrayField(json);
-  if (imageUrlsResult.ok) {
-    imageUrls = imageUrlsResult.value.map((value) =>
-      typeof value === "string" ? value.trim() : "",
-    );
-  } else {
-    console.warn("[custom-listing] invalid imageUrlsJson:", imageUrlsResult.error);
-  }
-  if (imageUrls.length === 0) {
-    imageUrls = formData.getAll("imageUrls").map(String).filter(Boolean);
-  }
-  // Original (pre-crop) URLs paired by index with imageUrls — same
-  // validation, used so the seller can re-crop from the full original.
-  let imageOriginalUrls: string[] = [];
-  const originalJson = formData.get("imageOriginalUrlsJson");
-  const imageOriginalUrlsResult = parseJsonArrayField(originalJson);
-  if (imageOriginalUrlsResult.ok) {
-    imageOriginalUrls = imageOriginalUrlsResult.value.map((value) =>
-      typeof value === "string" ? value.trim() : "",
-    );
-  } else {
-    console.warn("[custom-listing] invalid imageOriginalUrlsJson:", imageOriginalUrlsResult.error);
-  }
+  const common = parseListingCommonFields(formData);
+  if (!common.ok) return common;
+  const { category } = common;
+  const inventory = parseListingInventory(formData);
+  if (!inventory.ok) return inventory;
+  const { listingType, stockQuantity } = inventory;
+
+  // Custom orders may have an empty photo list.
+  const photos = parseNewListingPhotos(formData);
+  if (!photos.ok) return photos;
   const verifiedPhotoPairs = await verifyFirstPartyMediaUrlPairsForUser({
-    urls: imageUrls,
-    originalUrls: imageOriginalUrls,
+    urls: photos.urls,
+    originalUrls: photos.originalUrls,
     max: 10,
     clerkUserId: userId,
     accountUserId: seller.userId,
@@ -155,18 +137,7 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
     return { ok: false, error: verifiedPhotoPairs.error };
   }
   const photoPairs = verifiedPhotoPairs.pairs;
-  imageUrls = photoPairs.map((photo) => photo.url);
-
-  let imageAltTexts: string[] = [];
-  const altJson = formData.get("imageAltTextsJson");
-  const imageAltTextsResult = parseJsonArrayField(altJson);
-  if (imageAltTextsResult.ok) {
-    imageAltTexts = imageAltTextsResult.value.map((value) =>
-      typeof value === "string" ? value : "",
-    );
-  } else {
-    console.warn("[custom-listing] invalid imageAltTextsJson:", imageAltTextsResult.error);
-  }
+  const imageAltTexts = photos.altTexts;
 
   const packageResult = parseListingPackageInput({
     lengthIn: formData.get("pkgLengthIn"),
@@ -182,23 +153,6 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
     packagedWeightGrams,
   } = packageResult.value;
 
-  // Listing type
-  const listingTypeRaw = String(formData.get("listingType") ?? "MADE_TO_ORDER");
-  const listingType: ListingType = listingTypeRaw === "IN_STOCK" ? "IN_STOCK" : "MADE_TO_ORDER";
-  // The form offers a category; keep what the maker picked.
-  const categoryRaw = String(formData.get("category") ?? "").trim().toUpperCase();
-  const category: Category | null = CATEGORY_VALUES.includes(categoryRaw) ? (categoryRaw as Category) : null;
-  const stockQuantityRaw = parseInt(String(formData.get("stockQuantity") ?? ""), 10);
-  const stockQuantity =
-    listingType === "IN_STOCK" && Number.isFinite(stockQuantityRaw) && stockQuantityRaw > 0
-      ? stockQuantityRaw
-      : null;
-  if (listingType === "IN_STOCK" && stockQuantity === null) {
-    return { ok: false, error: "In-stock custom listings need a stock quantity greater than zero." };
-  }
-  if (stockQuantity !== null && stockQuantity > MAX_MANUAL_STOCK_QUANTITY) {
-    return { ok: false, error: `Stock quantity cannot exceed ${MAX_MANUAL_STOCK_QUANTITY}.` };
-  }
   const shipsWithinDaysResult = listingType === "IN_STOCK"
     ? parseListingFulfillmentDays(formData.get("shipsWithinDays"), "Ships-within time")
     : { ok: true as const, value: null };
@@ -246,9 +200,7 @@ async function createCustomListing(_prevState: unknown, formData: FormData) {
       photos: photoPairs.map((photo, index) => ({
         url: photo.url,
         originalUrl: photo.originalUrl,
-        altText: imageAltTexts[index]
-          ? truncateText(sanitizeText(imageAltTexts[index].trim()), 200) || null
-          : null,
+        altText: imageAltTexts[index] || null,
       })),
       variantGroups: [],
     });

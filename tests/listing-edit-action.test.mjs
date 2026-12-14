@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ListingStatus } from "@prisma/client";
-import * as formJson from "../src/lib/formJson.ts";
+import * as crypto from "node:crypto";
 import * as fulfillmentDays from "../src/lib/listingFulfillmentDays.ts";
 import * as editState from "../src/lib/listingEditState.ts";
 import * as listingEditorInput from "../src/lib/listingEditorInput.ts";
@@ -14,17 +14,17 @@ import * as money from "../src/lib/money.ts";
 import * as sanitize from "../src/lib/sanitize.ts";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
-function findAction(node) {
+function findAction(node, prop = "action") {
   if (!node || typeof node !== "object") return null;
   if (Array.isArray(node)) {
     for (const child of node) {
-      const found = findAction(child);
+      const found = findAction(child, prop);
       if (found) return found;
     }
     return null;
   }
-  if (typeof node.props?.action === "function") return node.props.action;
-  return findAction(node.props?.children);
+  if (node.props?.[prop]) return node.props[prop];
+  return findAction(node.props?.children, prop);
 }
 
 function formWith(fields) {
@@ -37,6 +37,7 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   const statusWrites = [];
   const contentUpdates = [];
   let currentStatus = listing.status;
+  let savedStock = currentStock;
   let currentUpdatedAt = listing.updatedAt;
   const client = {
     listing: { update: async () => ({ title: listing.title, updatedAt: new Date(0) }) },
@@ -56,10 +57,11 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
   const ownerState = () => ({
     ...listing,
     status: currentStatus,
-    stockQuantity: currentStock,
+    stockQuantity: savedStock,
     updatedAt: currentUpdatedAt,
   });
   const page = loadWithStubs("src/app/dashboard/listings/[id]/edit/page.tsx", {
+    "node:crypto": crypto,
     "@prisma/client": { ListingStatus },
     "next/navigation": {
       notFound: () => { throw new Error("not found"); },
@@ -117,7 +119,6 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
         return true;
       },
     },
-    "@/lib/formJson": formJson,
     "@/lib/listingEditState": editState,
     "@/lib/listingFulfillmentDays": fulfillmentDays,
     "@/lib/listingPrice": listingPrice,
@@ -127,7 +128,6 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     "@/lib/listingVariants": listingVariants,
     "@/lib/money": money,
     "@/lib/sanitize": sanitize,
-    "@/lib/categories": { CATEGORY_VALUES: [] },
     "@/lib/listingEditorInput": listingEditorInput,
     "@/lib/photoAltTextBackfill": { backfillEmptyAltTexts: async () => {} },
     "@/lib/publicPaths": { publicListingPath: (id) => `/listing/${id}` },
@@ -136,7 +136,23 @@ async function loadEditAction({ listing, currentStock = listing.stockQuantity, a
     },
   });
   const tree = await page.default({ params: Promise.resolve({ id: listing.id }), searchParams: Promise.resolve({}) });
-  return { action: findAction(tree), statusWrites, contentUpdates };
+  const save = findAction(tree);
+  const revision = findAction(tree, "revision");
+  assert.match(revision, /^[a-f0-9]{64}$/);
+  return {
+    action: (prev, form) => {
+      form.append("editorRevision", revision);
+      return save(prev, form);
+    },
+    statusWrites,
+    contentUpdates,
+    changeSavedListing(patch) {
+      if ("stockQuantity" in patch) savedStock = patch.stockQuantity;
+      if ("status" in patch) currentStatus = patch.status;
+      Object.assign(listing, patch);
+      currentUpdatedAt = new Date(currentUpdatedAt.getTime() + 1);
+    },
+  };
 }
 
 const baseListing = {
@@ -161,7 +177,12 @@ const baseListing = {
   variantGroups: [],
 };
 
-const validForm = { variantGroupsJson: "[]", title: "Walnut desk", description: "A desk", price: "100", listingType: "MADE_TO_ORDER" };
+const validForm = {
+  publish: "false", category: "", materials: "", metaDescription: "",
+  processingTimeMinDays: "", processingTimeMaxDays: "",
+  photoManifestJson: "[]", tagsJson: "[]", productLengthIn: "", productWidthIn: "", productHeightIn: "",
+  pkgLengthIn: "", pkgWidthIn: "", pkgHeightIn: "", pkgWeightLb: "",
+  variantGroupsJson: "[]", title: "Walnut desk", description: "A desk", price: "100", listingType: "MADE_TO_ORDER" };
 
 test("a private custom listing with no photos can be saved, because photos are optional for it", async () => {
   const { action } = await loadEditAction({ listing: { ...baseListing, isPrivate: true } });
@@ -182,7 +203,8 @@ const soldOutInStock = {
   stockQuantity: 0,
   photos: [{ id: "photo-1", url: "https://cdn.example/a.jpg", originalUrl: null, altText: null }],
 };
-const inStockForm = { ...validForm, listingType: "IN_STOCK", stockQuantity: "0" };
+const photo = { id: "photo-1", url: "https://cdn.example/a.jpg", originalUrl: "https://cdn.example/a.jpg", altText: "" };
+const inStockForm = { ...validForm, shipsWithinDays: "", listingType: "IN_STOCK", stockQuantity: "0", photoManifestJson: JSON.stringify([photo]) };
 
 test("stock restored while the AI reviews an edit brings the listing back to ACTIVE", async () => {
   const { action, statusWrites } = await loadEditAction({ listing: soldOutInStock, currentStock: 1 });
@@ -225,7 +247,7 @@ test("an edit page left open too long says to reload, not to check the device cl
       },
     },
   });
-  const result = await action(null, formWith({ ...validForm, listingType: "IN_STOCK", stockQuantity: "3" }));
+  const result = await action(null, formWith({ ...inStockForm, stockQuantity: "3" }));
   assert.equal(result.ok, false);
   assert.doesNotMatch(result.error, /clock/);
   assert.match(result.error, /[Rr]eload/);
@@ -290,4 +312,109 @@ test("invalid variant submissions never reach the listing content write", async 
   }
   assert.deepEqual(contentUpdates, []);
   assert.deepEqual(statusWrites, []);
+});
+
+test("another tab's price, photos or packing edits survive a stale content save", async () => {
+  for (const edit of [{ priceCents: 12000 }, { packagedWeightGrams: 1500 },
+    { photos: soldOutInStock.photos }, { tags: ["oak"] }]) {
+    const { action, changeSavedListing, contentUpdates } = await loadEditAction({
+      listing: { ...baseListing, isPrivate: true },
+    });
+    changeSavedListing(edit);
+    const result = await action(null, formWith(validForm));
+    assert.equal(result.ok, false);
+    assert.match(result.error, /changed/i);
+    assert.deepEqual(contentUpdates, []);
+  }
+});
+
+test("a stock-only refresh does not block content saves or write a quantity", async () => {
+  const { action, changeSavedListing, contentUpdates } = await loadEditAction({
+    listing: { ...soldOutInStock, status: ListingStatus.DRAFT, stockQuantity: 2 },
+  });
+  changeSavedListing({ stockQuantity: 1 });
+  await assert.rejects(action(null, formWith(inStockForm)), /redirect:/);
+  assert.equal(contentUpdates[0].stockQuantity, null);
+  assert.equal(contentUpdates[0].expectedUpdatedAt.getTime(), 1);
+});
+
+test("damaged edit payloads never clear photos, tags or packaging", async () => {
+  const { action, contentUpdates } = await loadEditAction({
+    listing: { ...soldOutInStock, isPrivate: true, tags: ["oak"], packagedWeightGrams: 2000 },
+  });
+  for (const field of ["publish", "description", "category", "metaDescription", "materials", "shipsWithinDays", "photoManifestJson", "tagsJson", "productLengthIn", "pkgWeightLb"]) {
+    for (const missing of [true, false]) {
+      const form = formWith(inStockForm);
+      if (missing) form.delete(field);
+      else form.append(field, form.get(field));
+      assert.equal((await action(null, form)).ok, false);
+    }
+  }
+  for (const photos of [[photo, photo], [{ ...photo, id: "wrong" }], [{ ...photo, altText: {} }]]) {
+    const result = await action(null, formWith({ ...inStockForm, photoManifestJson: JSON.stringify(photos) }));
+    assert.match(result.error, /photo/i);
+  }
+  assert.deepEqual(contentUpdates, []);
+});
+
+test("explicit removals still work on a private listing", async () => {
+  const { action, contentUpdates } = await loadEditAction({
+    listing: { ...baseListing, isPrivate: true, photos: soldOutInStock.photos, tags: ["oak"], packagedWeightGrams: 2000 },
+  });
+  await assert.rejects(action(null, formWith(validForm)), /redirect:.*saved=1&saveId=/);
+  assert.deepEqual(contentUpdates[0].photos, []);
+  assert.deepEqual(contentUpdates[0].tags, []);
+  assert.equal(contentUpdates[0].packagedWeightGrams, null);
+});
+
+test("new listing submission requires explicit intent and keeps the verified original with its crop", async () => {
+  const writes = [];
+  const page = loadWithStubs("src/app/dashboard/listings/new/page.tsx", {
+    "@prisma/client": { ListingStatus },
+    "next/navigation": { redirect: path => { throw new Error("redirect:" + path); } },
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "clerk-1" }) },
+    "@/lib/ensureSeller": { ensureSeller: async () => ({ seller: { id: "seller-1", userId: "user-1", chargesEnabled: true } }) },
+    "@/lib/ratelimit": { safeRateLimit: async () => ({ success: true }) },
+    "@/lib/listingEditorInput": listingEditorInput,
+    "@/lib/listingPackageInput": listingPackageInput,
+    "@/lib/listingPrice": listingPrice,
+    "@/lib/listingVariants": listingVariants,
+    "@/lib/listingFulfillmentDays": fulfillmentDays,
+    "@/lib/listingMaterials": listingMaterials,
+    "@/lib/sanitize": sanitize,
+    "@/lib/money": money,
+    "@/lib/publicPaths": { publicListingPath: id => "/listing/" + id },
+    "@/lib/uploadPersistenceVerification": {
+      verifyFirstPartyMediaUrlPairsForUser: async input => {
+        assert.equal(input.accountUserId, "user-1");
+        assert.equal(input.clerkUserId, "clerk-1");
+        assert.deepEqual(input.allowedEndpoints, ["listingImage"]);
+        assert.deepEqual(input.urls, ["cropped"]);
+        assert.deepEqual(input.originalUrls, ["original"]);
+        return { ok: true, pairs: [{ url: "cropped", originalUrl: "original" }] };
+      },
+    },
+    "@/lib/listingOwnerAccess": {
+      createListingOwner: async (userId, row) => {
+        assert.equal(userId, "user-1");
+        writes.push(row);
+        return { id: "created", updatedAt: new Date(0) };
+      },
+    },
+  });
+  const action = findAction(await page.default({ searchParams: Promise.resolve({}) }));
+  const data = formWith({ ...validForm, category: "FURNITURE", imageUrlsJson: '["cropped"]',
+    imageOriginalUrlsJson: '["original"]', imageAltTextsJson: '["Wood desk"]' });
+  data.delete("publish");
+  assert.match((await action(null, data)).error, /Save as Draft/);
+  data.append("saveAsDraft", "false");
+  data.append("saveAsDraft", "true");
+  assert.match((await action(null, data)).error, /Save as Draft/);
+  assert.deepEqual(writes, []);
+  data.set("saveAsDraft", "true");
+  await assert.rejects(action(null, data), /redirect:.*preview=1/);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].status, ListingStatus.DRAFT);
+  assert.equal(writes[0].category, "FURNITURE");
+  assert.deepEqual(writes[0].photos, [{ url: "cropped", originalUrl: "original", altText: "Wood desk" }]);
 });
