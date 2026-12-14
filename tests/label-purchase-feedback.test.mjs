@@ -10,7 +10,9 @@ function controls(node) {
 
 test("seller checks status after a lost or uncertain purchase and can re-quote after a confirmed rejection", async t => {
   const packageId = "311bdd68-3e39-4474-8d23-485d4387db6b";
-  const quote = { requiresRateSelection: true, rates: [{ objectId: "rate", amountCents: 900, label: "Ground" }] };
+  const quote = { requiresRateSelection: true, orderId: "order", packageId,
+    parcel: { source: "CHECKOUT_SNAPSHOT", weightGrams: 500, lengthCm: 10, widthCm: 10, heightCm: 10 },
+    rates: [{ objectId: "rate", amountCents: 900, currency: "usd", label: "Ground" }] };
   const requests = [];
   let respond, initial = quote, reloads = 0;
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -44,12 +46,15 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
   for (const [reply, held] of [
     [() => { throw new Error("connection lost"); }, true],
     [() => Response.json({}), true],
-    [() => Response.json({ ok: true, order: { id: "other", labelStatus: "PURCHASED" } }), true],
+    [() => Response.json({ ok: true, packageId, order: { id: "other", labelStatus: "PURCHASED" } }), true],
+    [() => Response.json({ ok: true, packageId: "other", order: { id: "order", labelStatus: "PURCHASED" } }), true],
+    [() => Response.json({}, { status: 408 }), true],
+    [() => Response.json({ rejected: true, orderId: "order", packageId: "other" }, { status: 502 }), true],
     [() => Response.json(quote, { status: 202 }), true],
     [() => Response.json({ checkLabelStatus: true, alreadyPurchased: true }, { status: 409 }), true],
     [() => Response.json({ checkLabelStatus: true }, { status: 409 }), true],
     [() => new Response("gateway error", { status: 502 }), true],
-    [() => Response.json({ rejected: true, error: "Rejected" }, { status: 502 }), false],
+    [() => Response.json({ rejected: true, packageId, orderId: "order", error: "Rejected" }, { status: 502 }), false],
     [() => Response.json({ error: "Price changed" }, { status: 409 }), false],
   ]) {
     states.length = requests.length = 0;
@@ -66,15 +71,18 @@ test("seller checks status after a lost or uncertain purchase and can re-quote a
   }
   assert.equal(reloads, 0);
   states.length = requests.length = 0;
-  respond = () => Response.json({ ok: true, order: { id: "order", labelStatus: "PURCHASED" } });
+  respond = () => Response.json({ ok: true, packageId, order: { id: "order", labelStatus: "PURCHASED" } });
   await render().find(node => node.type === "button").props.onClick();
   render().find(node => node.type === "input").props.onChange();
   const buy = render().find(node => node.type === "button").props.onClick;
   await Promise.all([buy(), buy()]);
   assert.equal(reloads, 1);
   assert.equal(requests.length, 2);
-  for (const rates of [null, [], [null], [{ ...quote.rates[0], amountCents: -1 }]]) {
-    initial = { ...quote, rates };
+  for (const patch of [{ rates: null }, { rates: [] }, { rates: [null] }, { rates: [...quote.rates, ...quote.rates] },
+    { rates: [{ ...quote.rates[0], amountCents: -1 }] }, { rates: [{ ...quote.rates[0], currency: "cad" }] },
+    { packageId: null }, { packageId: "other" }, { orderId: "other" }, { parcel: null },
+    { parcel: { ...quote.parcel, weightGrams: 0 } }]) {
+    initial = { ...quote, ...patch };
     states.length = requests.length = 0;
     await render().find(node => node.type === "button").props.onClick();
     assert.deepEqual(requests, [{ packageId }]);

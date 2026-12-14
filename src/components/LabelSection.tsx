@@ -7,6 +7,7 @@ import LocalDate from "@/components/LocalDate";
 type Rate = {
   label: string;
   amountCents: number;
+  currency: string;
   objectId: string;
   carrier?: string;
   service?: string;
@@ -15,7 +16,7 @@ type Rate = {
 
 type LabelQuote = {
   rates: Rate[];
-  parcel?: {
+  parcel: {
     source: "CHECKOUT_SNAPSHOT" | "LEGACY_LIVE";
     weightGrams: number;
     lengthCm: number;
@@ -150,12 +151,20 @@ export default function LabelSection({
         return;
       }
       if (!rate && res.status === 202 && data?.requiresRateSelection === true) {
-        if (!Array.isArray(data.rates) || !data.rates.length || !data.rates.every((r: Rate) =>
-          typeof r?.objectId === "string" && r.objectId.trim() && typeof r.label === "string"
-          && Number.isSafeInteger(r.amountCents) && r.amountCents >= 0
-          && (r.carrier == null || typeof r.carrier === "string")
-          && (r.service == null || typeof r.service === "string")
-          && (r.estDays == null || Number.isSafeInteger(r.estDays)))) {
+        const parcel = data.parcel;
+        if (data.orderId !== orderId || data.packageId !== (packageId ?? null)
+          || !parcel || !["CHECKOUT_SNAPSHOT", "LEGACY_LIVE"].includes(parcel.source)
+          || ![parcel.weightGrams, parcel.lengthCm, parcel.widthCm, parcel.heightCm]
+            .every(value => Number.isFinite(value) && value > 0)
+          || !Array.isArray(data.rates) || !data.rates.length
+          || new Set(data.rates.map((r: Rate) => r?.objectId)).size !== data.rates.length
+          || !data.rates.every((r: Rate) =>
+            typeof r?.objectId === "string" && r.objectId.trim() && typeof r.label === "string"
+            && r.currency === currency.toLowerCase()
+            && Number.isSafeInteger(r.amountCents) && r.amountCents >= 0
+            && (r.carrier == null || typeof r.carrier === "string")
+            && (r.service == null || typeof r.service === "string")
+            && (r.estDays == null || Number.isSafeInteger(r.estDays)))) {
           throw new Error("Couldn’t load current label rates. Get rates again.");
         }
         setSelectedRate(null);
@@ -165,11 +174,13 @@ export default function LabelSection({
         return;
       }
       if (!res.ok) {
-        if (res.status < 500 || data?.rejected === true) uncertain = false;
+        const rejected = res.status === 502 && data?.rejected === true
+          && data.orderId === orderId && data.packageId === (packageId ?? null);
+        if ((res.status >= 400 && res.status < 500 && res.status !== 408) || rejected) uncertain = false;
         throw new Error(data?.error || "Label purchase failed");
       }
       if (!rate || res.status !== 200 || data?.ok !== true ||
-          data.order?.id !== orderId || data.order.labelStatus !== "PURCHASED") {
+          data.packageId !== (packageId ?? null) || data.order?.id !== orderId || data.order.labelStatus !== "PURCHASED") {
         throw new Error("Couldn’t verify the response. Check the order again.");
       }
       // Success — reload to show updated label state

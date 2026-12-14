@@ -151,6 +151,8 @@ test("getting label rates does not use up the label purchase limit", async () =>
   assert.equal(response.status, 202);
   assert.equal(subject.state.quotes, 1);
   const result = await response.json();
+  assert.equal(result.packageId, null);
+  assert.equal(result.orderId, "order");
   assert.deepEqual(result.parcel, {
     source: "CHECKOUT_SNAPSHOT", weightGrams: 500, lengthCm: 10, widthCm: 10, heightCm: 10,
   });
@@ -327,7 +329,9 @@ test("a stale package selector cannot quote or buy a label for another box", asy
     assert.equal(subject.state.calls, undefined);
   }
   const subject = fixture({ packageId: secondBox, fulfillment: true, transaction: success });
-  assert.equal((await subject.post({ packageId: secondBox })).status, 202);
+  const quote = await subject.post({ packageId: secondBox });
+  assert.equal(quote.status, 202);
+  assert.equal((await quote.json()).packageId, secondBox);
   assert.equal(subject.state.stored[0].packageId, secondBox);
   assert.equal((await subject.post({ ...selected, packageId: secondBox })).status, 200);
   assert.deepEqual(subject.state.calls, ["/transactions/"]);
@@ -345,6 +349,7 @@ test("only a matched rejection with no purchase evidence permits another label",
     const body = await response.json();
     assert.equal(body.checkLabelStatus === true, held);
     assert.equal(body.rejected === true, !held);
+    if (!held) assert.deepEqual([body.orderId, body.packageId], ["order", secondBox]);
     if (held) assert.match(body.error, /reconcile/);
     assert.deepEqual(subject.state.calls, ["/transactions/"]);
   }
@@ -371,6 +376,7 @@ test("payment recovery never reopens a committed label or repeats the provider p
       assert.equal(response.status, 200);
       const data = await response.json();
       assert.equal(data.ok, true);
+      assert.equal(data.packageId, packageId ?? null);
       assert.equal(data.order.labelStatus, "PURCHASED");
       assert.deepEqual(subject.state.calls, ["/transactions/"]);
       assert.deepEqual(subject.state.recorded.map(r => r.outcome), ["SUCCESS"]);

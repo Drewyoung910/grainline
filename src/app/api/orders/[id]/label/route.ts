@@ -250,6 +250,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (stored.outcome === "conflict") return conflictResponse(stored.reason);
       return privateJson({
         requiresRateSelection: true,
+        orderId, packageId: preflight.packageId ?? null,
         rates: fixedRates,
         parcel: {
           source: preflight.packageSource,
@@ -358,7 +359,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const detail = sanitizeShippoProviderErrorBody(
         providerMessage || "provider rejected the transaction",
       );
-      return privateJson({ rejected: true, error: `Shippo label purchase failed: ${detail}` }, { status: HTTP_STATUS.BAD_GATEWAY });
+      return privateJson({ rejected: true, orderId, packageId: preflight.packageId ?? null, error: `Shippo label purchase failed: ${detail}` }, { status: HTTP_STATUS.BAD_GATEWAY });
     }
 
     let recorded;
@@ -425,7 +426,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       }
     }
 
-    return privateJson({ ok: true, order: {
+    return privateJson({ ok: true, packageId: preflight.packageId ?? null, order: {
       id: recorded.orderId, labelStatus: "PURCHASED",
       labelCarrier: recorded.carrier, labelTrackingNumber: recorded.trackingNumber,
       labelPurchasedAt: recorded.labelPurchasedAt,

@@ -257,8 +257,8 @@ test("rejected label purchase shows the error and requires a fresh selection bef
     sent.push(payload);
     if (payload.rateObjectId) return Response.json({ error: "Carrier declined" }, { status: 409 });
     const retry = sent.length > 1;
-    return Response.json({ requiresRateSelection: true, rates: [
-      { objectId: "rate-1", label: "UPS Ground", amountCents: retry ? 27000 : 725 },
+    return Response.json({ requiresRateSelection: true, orderId: "order-fixture", packageId: null, rates: [
+      { objectId: "rate-1", label: "UPS Ground", currency: "usd", amountCents: retry ? 27000 : 725 },
     ], parcel: { source: retry ? "LEGACY_LIVE" : "CHECKOUT_SNAPSHOT", weightGrams: 907,
       lengthCm: 25.4, widthCm: 20.32, heightCm: 12.7 } }, { status: 202 });
   });
