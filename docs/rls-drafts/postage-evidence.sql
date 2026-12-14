@@ -391,28 +391,39 @@ REVOKE ALL ON FUNCTION public.grainline_postage_close(text,text,text) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.grainline_postage_close(text,text,text) TO grainline_staff_read_runtime;
 -- Bounded preview for the isolated staff UI. Package ordinals match the
 -- staff order page. Never renumber a missing package after tracking cleanup.
-CREATE FUNCTION public.grainline_postage_panel(actor text,target text)
+CREATE FUNCTION public.grainline_postage_panel(actor text,target text,requested_page integer DEFAULT 1)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $panel$
 DECLARE
   item record;
   preview jsonb;
   entries jsonb := '[]'::jsonb;
   closing jsonb;
+  total integer;
+  page_number integer;
+  page_size CONSTANT integer := 100;
 BEGIN
   IF session_user<>'grainline_staff_read_runtime' THEN RAISE insufficient_privilege; END IF;
   PERFORM FROM public."User" WHERE id=actor AND role='ADMIN' AND NOT banned AND "deletedAt" IS NULL FOR SHARE;
   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
   PERFORM FROM public."Order" WHERE id=target AND "reviewNeeded" FOR UPDATE;
   IF NOT FOUND THEN RETURN NULL; END IF;
+  -- Keep count and page selection under the existing order lock. One
+  -- cart has at most 50 lines of 99 units, each with at most one void.
+  SELECT count(*) INTO total FROM public."PostageEvidence" WHERE "orderId"=target;
+  IF total=0 THEN RETURN NULL; END IF;
+  IF total>4950 OR requested_page IS NULL OR requested_page NOT BETWEEN 1 AND 50 THEN
+    RAISE invalid_parameter_value;
+  END IF;
+  page_number := least(requested_page,1+(total-1)/page_size);
   FOR item IN
     SELECT e.parcel,p.ordinal,e.cents,e.currency,e."creditChanged",e."pairChanged",e."reversedCents",e."correctedCents"
       FROM public."PostageEvidence" e LEFT JOIN (
         SELECT id,row_number() OVER (ORDER BY "itemId",unit) AS ordinal
           FROM public."OrderPackage" WHERE "orderId"=target
       ) p ON p.id=e.parcel
-      WHERE e."orderId"=target ORDER BY p.ordinal,e.parcel LIMIT 101
+      WHERE e."orderId"=target ORDER BY p.ordinal NULLS LAST,e.parcel
+      LIMIT page_size OFFSET ((page_number-1)*page_size)
   LOOP
-    IF jsonb_array_length(entries)>=100 THEN RETURN '{"state":"overflow"}'; END IF;
     preview := public.grainline_postage_review(actor,target,item.parcel);
     entries := entries || (jsonb_build_object('parcel',item.parcel,'ordinal',item.ordinal,
       'cents',item.cents,'currency',item.currency,'state',preview->>'state','version',preview->>'version')
@@ -421,11 +432,14 @@ BEGIN
         'comparedCents',item."correctedCents"))
         ELSE '{}'::jsonb END);
   END LOOP;
-  IF entries='[]'::jsonb THEN RETURN NULL; END IF;
-  closing := public.grainline_postage_close(actor,target);
-  RETURN jsonb_build_object('entries',entries,'closeVersion',closing->>'version');
+  -- Only the last page can offer closure. The decision and its version
+  -- still cover every receipt on the order, including other pages.
+  IF page_number*page_size >= total THEN
+    closing := public.grainline_postage_close(actor,target);
+  END IF;
+  RETURN jsonb_build_object('page',page_number,'total',total,'entries',entries,'closeVersion',closing->>'version');
 END
 $panel$;
-REVOKE ALL ON FUNCTION public.grainline_postage_panel(text,text) FROM PUBLIC,grainline_app_runtime;
-GRANT EXECUTE ON FUNCTION public.grainline_postage_panel(text,text) TO grainline_staff_read_runtime;
+REVOKE ALL ON FUNCTION public.grainline_postage_panel(text,text,integer) FROM PUBLIC,grainline_app_runtime;
+GRANT EXECUTE ON FUNCTION public.grainline_postage_panel(text,text,integer) TO grainline_staff_read_runtime;
 COMMIT;

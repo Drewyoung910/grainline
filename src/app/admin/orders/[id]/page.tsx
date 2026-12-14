@@ -1,3 +1,4 @@
+import { parseBoundedPositiveIntParam } from "@/lib/queryParams";
 import PostageReview from "./PostageReview";
 import { readPostagePanel } from "@/lib/postageStaff";
 import StaffPackageTracking from "@/components/StaffPackageTracking";
@@ -62,7 +63,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 export default async function AdminOrderDetailPage({
   params,
+  searchParams,
 }: {
+  searchParams: Promise<{ receipts?: string | string[] }>;
   params: Promise<{ id: string }>;
 }) {
   const staff = await requireAdminPageAccess();
@@ -79,7 +82,9 @@ export default async function AdminOrderDetailPage({
   if (!order) notFound();
   const postage = process.env.NODE_ENV === "test" && process.env.POSTAGE_REHEARSAL === "1"
     && staff.role === "ADMIN" && order.reviewNeeded
-    ? await readPostagePanel(getOrderStaffReadClient(), staff.id, order.id).catch(() => "unavailable" as const)
+    ? await readPostagePanel(getOrderStaffReadClient(), staff.id, order.id,
+        parseBoundedPositiveIntParam((await searchParams).receipts, 1, 50)
+      ).catch(() => "unavailable" as const)
     : null;
   const paymentEvents = await staffOrderPaymentTimeline(staff.id, order.id);
   const caseRecord = await getVisibleCaseByOrderId({

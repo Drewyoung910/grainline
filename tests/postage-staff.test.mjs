@@ -11,24 +11,54 @@ const dir = "src/app/admin/orders/[id]/";
 const parcel = "12345678-aaaa-4bbb-8ccc-123456789012";
 const version = "a".repeat(64);
 const item = { parcel, ordinal:2, cents:725, currency:"usd", state:"matched", version };
-const panel = { entries:[item], closeVersion:null };
+const panel = { page:1, total:1, entries:[item], closeVersion:null };
 
 test("reject inconsistent panel responses and provider data before rendering", async () => {
   const read = result => authority.readPostagePanel({$queryRaw:async()=>[{result}]},"checker","order");
   assert.deepEqual(await read(panel),panel);
   assert.equal(await read(null),null);
-  for (const data of [{...panel, closeVersion:version},{entries:[item,item],closeVersion:null},
+  for (const data of [{...panel, closeVersion:version},{...panel,total:2,entries:[item,item]},
     ...[{transactionId:"private"},{cents:-1},{currency:"eur"},{version:null},{state:"pending"}]
       .map(patch=>({...panel,entries:[{...item,...patch}]}))]) {
     await assert.rejects(read(data));
   }
 });
 
+test("receipt pages keep global numbering and cannot offer closure from a partial preview", async () => {
+  const View = loadWithStubs(dir+"PostageReview.tsx",{"@/lib/money":money,
+    "./postageActions":{confirmPostage:async()=>""}}).default;
+  const render = panel => renderToStaticMarkup(React.createElement(View,{orderId:"order",panel}));
+  const read = (result,page=1) => authority.readPostagePanel({$queryRaw:async()=>[{result}]},"checker","order",page);
+  const receipt = {...item,ordinal:null,state:"acknowledged",version:null};
+  const entries = Array.from({length:100},(_,index)=>({...receipt,
+    parcel:"12345678-aaaa-4bbb-8ccc-"+String(index).padStart(12,"0")}));
+  const first = {entries,page:1,total:101,closeVersion:null};
+  const last = {entries:[receipt],page:2,total:101,closeVersion:version};
+  for (const page of [0,1.5,51,"2",null]) await assert.rejects(read(first,page));
+  await assert.rejects(read({...first,closeVersion:version}));
+  await assert.rejects(read({...first,entries:entries.slice(1)}));
+  await assert.rejects(read({...first,total:4951}));
+  await assert.rejects(read(last));
+  await assert.rejects(read(first,2));
+  await assert.rejects(read({...last,total:102},2));
+  const a = render(await read(first));
+  assert.match(a,/Receipts 1–100 of 101/);
+  assert.match(a,/href="[?]receipts=2#postage"/);
+  assert.doesNotMatch(a,/Close postage review|Previous receipts/);
+  const b = render(await read(last,2));
+  assert.match(b,/Archived receipt 101/);
+  assert.match(b,/href="[?]receipts=1#postage"/);
+  assert.match(b,/Close postage review/);
+  assert.doesNotMatch(b,/Next receipts/);
+  assert.doesNotMatch(render(await read({...first,total:100,closeVersion:version})),/Next receipts/);
+  assert.match(render(await read({...last,page:50,total:4950,entries:entries.slice(50)},50)),/Archived receipt 4950/);
+});
+
 test("show all confirmed discrepancies together without offering a release action", async () => {
   const issues = { creditChanged:true, pairChanged:true, reversedCents:1, comparedCents:null };
   const row = {...item, state:"challenged", version:null, issues};
   const read = entry => authority.readPostagePanel({$queryRaw:async()=>[{result:{
-    entries:[entry],closeVersion:null,
+    ...panel,entries:[entry],closeVersion:null,
   }}]},"checker","order");
   for (const value of [null,undefined,{...issues,reversedCents:726},{...issues,reversedCents:-1},
     {...issues,comparedCents:2},{...issues,comparedCents:0},{...issues,reversedCents:0.5},{...issues,transferId:"private"},
@@ -57,7 +87,7 @@ test("render the next permitted action only, with no payment references", () => 
     "./postageActions":{confirmPostage:async()=>""}}).default;
   function render(state,closeVersion=null) {
     const row = {...item,state,version:state==="matched"?version:null};
-    return renderToStaticMarkup(React.createElement(View,{orderId:"order",panel:{entries:[row],closeVersion}}));
+    return renderToStaticMarkup(React.createElement(View,{orderId:"order",panel:{...panel,entries:[row],closeVersion}}));
   }
   const html = render("matched");
   assert.match(html,/Package 2/);
@@ -140,6 +170,11 @@ test("order page skips the draft read outside the pinned admin rehearsal and han
   assert.equal(reads,0);
   assert.match(await render(),/Postage panel/);
   assert.equal(reads,1);
+  for (const [receipts,expected] of [["2",2],["999999",50],["-3",1],["1.5",1]]) {
+    let page;
+    await render({searchParams:{receipts},readPostagePanel:async(_client,_actor,_order,value)=>{page=value;return panel;}});
+    assert.equal(page,expected);
+  }
   const failed=await render({readPostagePanel:async()=>{throw new Error("private details");}});
   assert.match(failed,/Postage evidence is unavailable/);
   assert.doesNotMatch(failed,/private details/);

@@ -14,9 +14,15 @@ const entry = z.strictObject({
   }).optional(),
   version:version.nullable(),
 });
-const panel = z.strictObject({ entries:z.array(entry).min(1).max(100), closeVersion:version.nullable() })
-  .refine(({entries,closeVersion}) =>
-    new Set(entries.map(row => row.parcel)).size === entries.length
+const pageNumber = z.number().int().min(1).max(50);
+const panel = z.strictObject({
+  page:pageNumber, total:z.number().int().min(1).max(4950),
+  entries:z.array(entry).min(1).max(100), closeVersion:version.nullable(),
+})
+  .refine(({entries,closeVersion,page,total}) =>
+    entries.length === Math.min(100, total - (page - 1) * 100)
+    && (!closeVersion || page * 100 >= total)
+    && new Set(entries.map(row => row.parcel)).size === entries.length
     && entries.every(row => (row.state === "matched") === !!row.version
       && (row.state === "challenged" ? !!row.issues
         && (row.issues.creditChanged || row.issues.pairChanged || row.issues.reversedCents > 0)
@@ -30,11 +36,16 @@ export const postageDecision = z.discriminatedUnion("action", [
   z.strictObject({action:z.literal("close"), version}),
 ]);
 
-export async function readPostagePanel(client: StaffClient, actor: string, order: string) {
+export async function readPostagePanel(client: StaffClient, actor: string, order: string, requestedPage = 1) {
+  const page = pageNumber.parse(requestedPage);
   const rows = await client.$queryRaw<{result:unknown}[]>`
-    SELECT public.grainline_postage_panel(${actor},${order}) AS result`;
+    SELECT public.grainline_postage_panel(${actor},${order},${page}::integer) AS result`;
   if (rows.length !== 1) throw new Error("Postage review unavailable");
-  return panel.nullable().parse(rows[0].result);
+  const result = panel.nullable().parse(rows[0].result);
+  if (result && result.page !== Math.min(page, Math.ceil(result.total / 100))) {
+    throw new Error("Postage review page changed");
+  }
+  return result;
 }
 
 export async function submitPostageDecision(client: StaffClient, actor: string, order: string,

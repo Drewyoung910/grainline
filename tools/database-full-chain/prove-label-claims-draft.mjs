@@ -368,7 +368,7 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   for (const [client, actor] of [[appDb,"checker"],[staff,"agent"]]) {
     await assert.rejects(client.query("SELECT public.grainline_postage_panel($1,'retiredparcel')",[actor]),{code:"42501"});
   }
-  assert.deepEqual(await panel(), { entries:[{parcel, ordinal:1, cents:725, currency:"usd",
+  assert.deepEqual(await panel(), { page:1,total:1,entries:[{parcel, ordinal:1, cents:725, currency:"usd",
     state:"pending", version:null}], closeVersion:null });
   const record = await owner.query(`SELECT public.grainline_postage_record_pair(
     'retiredparcel',$1,repeat('c',31)||'1','trr_past1','tr_retiredparcel','ch_retiredparcel',725,'usd',
@@ -417,6 +417,70 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
       'checker','retiredparcel',$1) AS result`,[sibling.id])).rows[0].result.state,"pending");
   } finally {
     await staff.query("ROLLBACK");
+  }
+  // One retained package and 100 archived receipts. The final receipt
+  // must block closure even when the first page is fully acknowledged.
+  const addArchived = (start,end) => owner.query(`INSERT INTO public."PostageEvidence"
+    (parcel,"orderId","voidedAt",cents,currency,purchase,deduction,transfer,charge,refund,credit,repayment,"matchedAt","acknowledgedAt")
+    SELECT ('aaaabbbb-cccc-4111-8111-'||lpad(n::text,12,'0'))::uuid,'retiredparcel',now(),725,'usd',
+      sha256(('pagination-purchase'||n)::bytea),sha256(('pagination-deduction'||n)::bytea),sha256(('pagination-transfer'||n)::bytea),
+      sha256(('pagination-charge'||n)::bytea),sha256(('pagination-refund'||n)::bytea),sha256(('pagination-credit'||n)::bytea),
+      sha256(('pagination-repayment'||n)::bytea),now(),CASE WHEN n<>100 THEN now() END
+    FROM generate_series($1::integer,$2::integer) n`,[start,end]);
+  await addArchived(1,100);
+  try {
+    for (const client of [appDb,staff]) {
+      const actor = client === appDb ? "checker" : "agent";
+      await assert.rejects(client.query("SELECT public.grainline_postage_panel($1,'retiredparcel',2)",[actor]),{code:"42501"});
+    }
+    await assert.rejects(staff.query("SELECT public.grainline_postage_panel('checker','retiredparcel',51)"),{code:"22023"});
+    const firstPage = await panel();
+    assert.equal(firstPage.entries.length,100);
+    assert.equal(firstPage.entries[0].ordinal,1);
+    assert.ok(firstPage.entries.every(row=>row.state==="acknowledged"));
+    assert.equal(firstPage.total,101);
+    assert.equal(firstPage.closeVersion,null);
+    assert.deepEqual(await close(ready.version),{state:"held"});
+    const secondPage = () => readPostagePanel(staffClient,"checker","retiredparcel",2);
+    const last = await secondPage();
+    assert.equal(last.page,2);
+    assert.deepEqual(await readPostagePanel(staffClient,"checker","retiredparcel",50),last);
+    assert.equal(last.entries.length,1);
+    assert.equal(last.closeVersion,null);
+    const archived = last.entries[0];
+    assert.equal(archived.ordinal,null);
+    assert.equal(archived.state,"matched");
+    assert.equal(new Set([...firstPage.entries,archived].map(row=>row.parcel)).size,101);
+    assert.deepEqual((await staff.query(`SELECT public.grainline_postage_review(
+      'checker','retiredparcel',$1,$2,$3,$4) AS result`, [archived.parcel,archived.version,
+      receiptDigest("pagination-credit100"),receiptDigest("pagination-repayment100")])).rows[0].result,{state:"recorded"});
+    const allReady = await close();
+    assert.equal(allReady.boxes,101);
+    assert.equal((await panel()).closeVersion,null);
+    assert.equal((await secondPage()).closeVersion,allReady.version);
+    assert.deepEqual(await close(ready.version),{state:"stale"});
+    // At maximum cart size an outstanding receipt can be on any page.
+    await addArchived(101,4949);
+    const finalPage = () => readPostagePanel(staffClient,"checker","retiredparcel",50);
+    const max = await finalPage();
+    assert.equal(max.total,4950);
+    assert.equal(max.entries.length,50);
+    assert.equal(max.entries.at(-1).parcel,"aaaabbbb-cccc-4111-8111-000000004949");
+    assert.ok(max.closeVersion);
+    assert.equal((await secondPage()).closeVersion,null);
+    await owner.query(`UPDATE public."PostageEvidence" SET "acknowledgedAt"=NULL
+      WHERE parcel='aaaabbbb-cccc-4111-8111-000000000001'`);
+    const blocked = await finalPage();
+    assert.ok(blocked.entries.every(row=>row.state==="acknowledged"));
+    assert.equal(blocked.closeVersion,null);
+    assert.deepEqual(await close(max.closeVersion),{state:"held"});
+    await addArchived(4950,4950);
+    await assert.rejects(staff.query("SELECT public.grainline_postage_panel('checker','retiredparcel',1)"),{code:"22023"});
+    console.log("PG17 staff receipt pages, 4950 maximum, cross-page holds and stale closure passed");
+  } finally {
+    await owner.query(`DELETE FROM public."PostageReference" r USING public."PostageEvidence" e
+      WHERE r.parcel=e.parcel AND e."orderId"='retiredparcel' AND e.parcel::text LIKE 'aaaabbbb-cccc-4111-8111-%';
+      DELETE FROM public."PostageEvidence" WHERE "orderId"='retiredparcel' AND parcel::text LIKE 'aaaabbbb-cccc-4111-8111-%'`);
   }
   const acknowledged = await panel();
   assert.equal(acknowledged.entries[0].state,"acknowledged");
@@ -497,7 +561,7 @@ async function provePackageDeletion(prisma, staff, appDb, staffClient) {
   assert.equal(await panel(),null);
   assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");
   const reopened = await panel();
-  assert.deepEqual(reopened,{entries:[{parcel,ordinal:null,cents:725,currency:"usd",state:"challenged",version:null,
+  assert.deepEqual(reopened,{page:1,total:1,entries:[{parcel,ordinal:null,cents:725,currency:"usd",state:"challenged",version:null,
     issues:{creditChanged:false,pairChanged:false,reversedCents:1,comparedCents:null}}],
     closeVersion:null});
   assert.equal(await recheckPostageRepayment(box,transfers,challenge),"challenged");

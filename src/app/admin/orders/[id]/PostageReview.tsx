@@ -66,15 +66,25 @@ const status = {
 };
 
 export default function PostageReview({ orderId, panel }: { orderId: string; panel: PostagePanel }) {
+  const offset = (panel.page - 1) * 100;
+  const end = offset + panel.entries.length;
+  const hasNext = end < panel.total;
   return (
-    <section aria-labelledby="postage-heading" className="rounded-xl border border-stone-200 bg-white p-5 text-sm">
+    <section id="postage" aria-labelledby="postage-heading" className="scroll-mt-24 rounded-xl border border-stone-200 bg-white p-5 text-sm">
       <h2 id="postage-heading" className="text-lg font-semibold">Voided postage</h2>
       <p className="mt-1 text-stone-600">Test data only. These actions cannot send money or authorize a refund.</p>
+      {panel.total > 100 && (
+        <nav aria-label="Postage receipts" className="mt-3 flex flex-wrap items-center gap-4">
+          <span>Receipts {offset + 1}–{end} of {panel.total}</span>
+          {panel.page > 1 && <a className="underline" href={`?receipts=${panel.page - 1}#postage`}>Previous receipts</a>}
+          {hasNext && <a className="underline" href={`?receipts=${panel.page + 1}#postage`}>Next receipts</a>}
+        </nav>
+      )}
       <ul className="my-3 divide-y divide-stone-200 border-y border-stone-200">
         {panel.entries.map((row, index) => (
           <li className="py-4" key={row.parcel}>
             <div className="flex justify-between gap-3 font-semibold">
-              <span>{row.ordinal ? "Package " + row.ordinal : "Archived receipt " + (index + 1)}</span>
+              <span>{row.ordinal ? "Package " + row.ordinal : "Archived receipt " + (offset + index + 1)}</span>
               <span className="tabular-nums">{row.cents === null ? "Cost unavailable" : formatCurrencyCents(row.cents)}</span>
             </div>
             <p className="mt-1">{status[row.state]}</p>
@@ -100,7 +110,9 @@ export default function PostageReview({ orderId, panel }: { orderId: string; pan
           </li>
         ))}
       </ul>
-      {panel.closeVersion
+      {hasNext
+        ? <a className="font-medium underline" href={`?receipts=${panel.page + 1}#postage`}>Continue to next receipts</a>
+        : panel.closeVersion
         ? <Confirmation key={panel.closeVersion} orderId={orderId} version={panel.closeVersion} />
         : <p className="font-medium">Review remains open. Check outstanding receipts and other order holds.</p>}
     </section>
