@@ -116,7 +116,19 @@ export async function PATCH(
       if (mutation.replayed) {
         const saved = StockReceiptResult.parse(mutation.result);
         if (saved.updated.id !== id) throw new StockMutationConflict("Saved stock result does not match this listing.");
-        return saved;
+        // A later order or adjustment can change inventory before a lost
+        // reply is retried. Acknowledge the original operation, but display
+        // the current locked quantity and never send an outdated stock alert.
+        const live = mutation.listing;
+        const sameStock = live.stockQuantity === saved.updated.stockQuantity
+          && live.status === saved.updated.status && live.listingType === "IN_STOCK";
+        return {
+          updated: { ...saved.updated, title: live.title, stockQuantity: live.stockQuantity, status: live.status },
+          lowStockAuthoritySourceId: sameStock ? saved.lowStockAuthoritySourceId : null,
+          // A sale may have reduced the count without selling out. Let the
+          // existing per-recipient claim recheck availability and eligibility.
+          backInStockAuthoritySourceId: saved.backInStockAuthoritySourceId,
+        };
       }
       if (mutation.listing.listingType !== "IN_STOCK") {
         throw new StockMutationConflict("Listing type changed. Refresh inventory before adjusting stock.");

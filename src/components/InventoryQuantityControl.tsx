@@ -19,7 +19,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
   const [saved, setSaved] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const savingRef = React.useRef(false);
-  const expectedQuantityRef = React.useRef(listing.stockQuantity ?? 0);
+  const [expectedQuantity, setExpectedQuantity] = React.useState(listing.stockQuantity ?? 0);
   const [pendingAttempt, setPendingAttempt] = React.useState(false);
   const [journalReady, setJournalReady] = React.useState(false);
   // Keep both newly sent and recovered attempts until acknowledged. A second
@@ -27,14 +27,26 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
   const recoveredAttemptRef = React.useRef<InventoryStockAttempt | null>(null);
   const journalKey = `grainline-stock:${actorScope}:${listing.id}`;
 
+  const [refreshedQuantity, setRefreshedQuantity] = React.useState<number | null>(null);
+  const editing = React.useRef(false);
   React.useEffect(() => {
+    // A refresh can arrive after the seller has started the next edit.
+    // Preserve its baseline too, since stock is adjusted by the difference.
+    // Both parents key this control by seller and listing.
+    if (recoveredAttemptRef.current) return;
+    if (editing.current) {
+      setRefreshedQuantity(listing.stockQuantity ?? 0);
+      return;
+    }
+    setRefreshedQuantity(null);
+    setError(null);
     try {
       const pending = readInventoryStockAttempt(sessionStorage, journalKey);
       recoveredAttemptRef.current = pending;
       setPendingAttempt(Boolean(pending));
       setJournalReady(true);
       if (pending) {
-        expectedQuantityRef.current = pending.expectedQuantity;
+        setExpectedQuantity(pending.expectedQuantity);
         setQty(String(pending.quantity));
         setError("A stock save is pending. Retry it before entering another adjustment.");
         return;
@@ -44,15 +56,17 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
       setError("Cannot recover stock save state. Check browser storage or contact support before adjusting stock.");
       return;
     }
-    expectedQuantityRef.current = listing.stockQuantity ?? 0;
+    setExpectedQuantity(listing.stockQuantity ?? 0);
     setQty(String(listing.stockQuantity ?? 0));
   }, [journalKey, listing.stockQuantity]);
 
   const value = /^\d+$/.test(qty) ? Number(qty) : NaN;
   const current = Number.isSafeInteger(value) && value <= MAX_MANUAL_STOCK_QUANTITY ? value : null;
 
+  const changed = pendingAttempt || current !== expectedQuantity;
+
   async function handleSave() {
-    if (savingRef.current || !journalReady || contentPending) return;
+    if (!changed || savingRef.current || !journalReady || contentPending) return;
     const quantity = current;
     if (quantity === null) {
       setError(`Enter a whole number from 0 to ${MAX_MANUAL_STOCK_QUANTITY.toLocaleString("en-US")}.`);
@@ -68,7 +82,7 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
         if (recovered.quantity !== quantity) throw new Error("Reload to check your pending stock adjustment.");
         restoreRecoveredInventoryStockAttempt(sessionStorage, journalKey, recovered);
       }
-      const attempt = prepareInventoryStockAttempt(sessionStorage, journalKey, quantity, expectedQuantityRef.current);
+      const attempt = prepareInventoryStockAttempt(sessionStorage, journalKey, quantity, expectedQuantity);
       recoveredAttemptRef.current = attempt;
       setPendingAttempt(true);
       const res = await fetch(`/api/listings/${listing.id}/stock/adjustments`, {
@@ -82,9 +96,11 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
           // Only an engine-serialized, absent-receipt rejection permits a new
           // attempt. A timeout, generic error or mismatched result never does.
           const currentQuantity = acknowledgeInventoryStockAttempt(sessionStorage, journalKey, attempt.mutationId, data);
+          editing.current = false;
           recoveredAttemptRef.current = null;
           setPendingAttempt(false);
-          expectedQuantityRef.current = currentQuantity;
+          setRefreshedQuantity(null);
+          setExpectedQuantity(currentQuantity);
           setQty(String(currentQuantity));
           router.refresh();
         }
@@ -92,9 +108,11 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
       }
       const data: unknown = await res.json().catch(() => null);
       const committedQuantity = acknowledgeInventoryStockAttempt(sessionStorage, journalKey, attempt.mutationId, data);
+      editing.current = false;
       recoveredAttemptRef.current = null;
       setPendingAttempt(false);
-      expectedQuantityRef.current = committedQuantity;
+      setRefreshedQuantity(null);
+      setExpectedQuantity(committedQuantity);
       setQty(String(committedQuantity));
       setSaved(true);
       router.refresh();
@@ -110,9 +128,10 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
   const locked = saving || pendingAttempt || !journalReady || contentPending;
   const canDecrease = !locked && current !== null && current > 0;
   const canIncrease = !locked && current !== null && current < MAX_MANUAL_STOCK_QUANTITY;
-  const changed = pendingAttempt || current !== (listing.stockQuantity ?? 0);
+  const newerCount = refreshedQuantity !== null && refreshedQuantity !== expectedQuantity;
   const step = (by: -1 | 1) => {
     if (current === null || (by === 1 ? !canIncrease : !canDecrease)) return;
+    editing.current = newerCount || current + by !== expectedQuantity;
     setQty(String(current + by));
     setSaved(false);
     setError(null);
@@ -137,14 +156,28 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
             <span aria-hidden="true">−</span>
           </button>
           <input
-            type="number"
+            type="text"
             inputMode="numeric"
-            min="0"
-            step="1"
+            autoComplete="off"
             value={qty}
             disabled={locked}
-            onChange={(e) => { setQty(e.target.value); setSaved(false); setError(null); }}
-            className="h-9 w-[8ch] border-0 bg-transparent p-0 text-center text-sm font-medium tabular-nums text-neutral-900 [appearance:textfield] focus-visible:shadow-none focus-visible:outline-none [@media(pointer:coarse)]:h-11 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                e.preventDefault();
+                step(e.key === "ArrowUp" ? 1 : -1);
+              }
+            }}
+            onInput={(e) => e.stopPropagation()}
+            onChange={(e) => {
+              // Stock is saved separately from the surrounding listing form.
+              e.stopPropagation();
+              editing.current = newerCount || e.target.value !== String(expectedQuantity);
+              setQty(e.target.value);
+              setSaved(false);
+              setError(null);
+            }}
+            className="h-9 w-[8ch] border-0 bg-transparent p-0 text-center text-sm font-medium tabular-nums text-neutral-900 focus-visible:shadow-none focus-visible:outline-none [@media(pointer:coarse)]:h-11"
             aria-label="Stock quantity"
           />
           <button
@@ -160,11 +193,32 @@ export default function InventoryQuantityControl({ listing, actorScope }: {
         <button
           type="button"
           onClick={handleSave}
-          disabled={saving || !journalReady || contentPending}
+          disabled={!changed || saving || !journalReady || contentPending}
           className={`btn btn-sm ${changed ? "btn-primary" : "btn-secondary"}`}
         >
           {saving ? "Saving…" : pendingAttempt ? "Retry save" : "Save stock"}
         </button>
+        {newerCount && !pendingAttempt && (
+          <div className="w-full text-xs text-neutral-700">
+            <p role="status">
+              Stock changed from {expectedQuantity} to {refreshedQuantity} while you were editing.
+              {current !== null && changed && (
+                <> Saving will {current > expectedQuantity ? "add" : "subtract"} {Math.abs(current - expectedQuantity)}.</>
+              )}
+            </p>
+            <button type="button" className="min-h-11 underline underline-offset-2"
+              disabled={locked}
+              onClick={() => {
+                editing.current = false;
+                setQty(String(refreshedQuantity));
+                setExpectedQuantity(refreshedQuantity);
+                setRefreshedQuantity(null);
+                setError(null);
+              }}>
+              Discard edit and use {refreshedQuantity}
+            </button>
+          </div>
+        )}
       </div>
   );
 }

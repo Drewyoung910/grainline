@@ -82,7 +82,7 @@ async function reset(quantity = 5, status = "DRAFT") {
     ["listing", "seller", "Test piece", quantity, status]);
 }
 async function quantity() { return (await db.query('SELECT "stockQuantity" FROM "Listing"')).rows[0].stockQuantity; }
-function route({ failGuild = false, authenticated = true, owned = true, sellerProfileId = "seller", rejectReceipt = false, beforeTransaction } = {}) {
+function route({ after = () => {}, notify = async () => {}, failGuild = false, authenticated = true, owned = true, sellerProfileId = "seller", rejectReceipt = false, beforeTransaction } = {}) {
   const tx = port(db);
   const prisma = { ...tx,
     // Evaluate the route's where clause; ignoring it would hide an ownership regression.
@@ -103,10 +103,10 @@ function route({ failGuild = false, authenticated = true, owned = true, sellerPr
   };
   const dependencies = {
     "@clerk/nextjs/server": { auth: async () => ({ userId: authenticated ? "clerk_owner" : null }) },
-    "next/server": { after() {} }, "@sentry/nextjs": { captureException() {} },
+    "next/server": { after }, "@sentry/nextjs": { captureException() {} },
     "@/lib/db": { prisma }, "@/lib/apiAccountAccess": { accountAccessErrorResponse: () => null },
     "@/lib/privateResponse": { privateJson: (data, init) => Response.json(data, init), privateResponse: (x) => x },
-    "@/lib/notifications": { createNotification: async () => {}, shouldSendEmail: async () => false },
+    "@/lib/notifications": { createNotification: notify, shouldSendEmail: async () => false },
     "@/lib/notificationSources": { NOTIFICATION_SOURCE_TYPES: {} },
     "@/lib/notificationOwnerAccess": { findRecentOwnerLowStockNotification: async () => null },
     "@/lib/stockNotificationAccess": { stockNotificationRestockCandidates: async () => [] },
@@ -221,10 +221,14 @@ test("unknown expired requests are definitively unapplied; known receipts remain
 test("replay never reapplies an adjustment after a later checkout or independent stock change", async () => {
   await reset(); const input = attempt(); await route()(input);
   await db.exec('UPDATE "Listing" SET "stockQuantity"="stockQuantity"-3');
-  assert.equal((await route()(input)).status, 200);
+  const replay = await route()(input);
+  assert.equal(replay.status, 200);
+  const snapshot = await replay.json();
+  assert.equal(snapshot.mutationId, input.mutationId);
+  assert.equal(snapshot.stockQuantity, 7);
   assert.equal(await quantity(), 7);
-  await route()(attempt({ quantity: 12, expectedQuantity: 7 }));
-  await route()(input);
+  await route()(attempt({ quantity: 12, expectedQuantity: snapshot.stockQuantity }));
+  assert.equal((await (await route()(input)).json()).stockQuantity, 12);
   assert.equal(await quantity(), 12);
 });
 test("receipt corruption fails closed without applying another adjustment", async () => {
@@ -283,4 +287,32 @@ test("replay reuses the co-committed low-stock source and never publishes a draf
   assert.equal((await route()(input)).status, 200);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM "SystemAuditLog"')).rows[0].n, 2);
   assert.equal(await quantity(), 2);
+});
+
+test("an old low-stock receipt cannot alert for a quantity that changed after checkout", async () => {
+  await reset(5);
+  const messages = [];
+  const patch = route({ notify: async message => messages.push(message) });
+  const input = attempt({ quantity: 2 });
+  assert.equal((await patch(input)).status, 200);
+  assert.equal(messages.length, 1);
+  await db.exec('UPDATE "Listing" SET "stockQuantity"=1');
+  const replay = await patch(input);
+  assert.equal((await replay.json()).stockQuantity, 1);
+  assert.equal(messages.length, 1);
+  assert.equal(await quantity(), 1);
+});
+
+test("a sale before retry does not discard a still eligible restock notification", async () => {
+  await reset(0, "SOLD_OUT");
+  const input = attempt({ expectedQuantity: 0, quantity: 8 });
+  assert.equal((await route({ failGuild: true })(input)).status, 500);
+  await db.exec('UPDATE "Listing" SET "stockQuantity"=7');
+  let scheduled = 0;
+  const patch = route({ after: () => scheduled++ });
+  assert.equal((await (await patch(input)).json()).stockQuantity, 7);
+  assert.equal(scheduled, 1);
+  await db.exec(`UPDATE "Listing" SET "stockQuantity"=0, status='SOLD_OUT'`);
+  assert.equal((await (await patch(input)).json()).stockQuantity, 0);
+  assert.equal(scheduled, 1);
 });

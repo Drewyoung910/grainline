@@ -281,7 +281,7 @@ export default async function WorkshopListingsPage({ searchParams }: ListingsPag
                       for stock first, so this is the only way back. Restocking
                       keeps it Sold until the maker marks it available. */}
                   {l.listingType === "IN_STOCK" && (l.status !== "SOLD" || soldListingNeedsRestockControl(l)) && (
-                    <InventoryQuantityControl listing={{ id: l.id, stockQuantity: l.stockQuantity }} actorScope={userId} />
+                    <InventoryQuantityControl key={JSON.stringify([userId, l.id])} listing={{ id: l.id, stockQuantity: l.stockQuantity }} actorScope={userId} />
                   )}
                   </div>
                 </div>

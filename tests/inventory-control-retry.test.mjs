@@ -5,7 +5,7 @@ import * as journal from "../src/lib/inventoryStockAttempt.ts";
 import * as limits from "../src/lib/stockMutationState.ts";
 
 // Run the control's handlers with persistent hook cells and the real request journal.
-function control(t, stockQuantity) {
+function control(t, stockQuantity, reply) {
   const rows = new Map(), requests = [], cells = [];
   const storage = {
     getItem: key => rows.get(key) ?? null,
@@ -20,16 +20,22 @@ function control(t, stockQuantity) {
   });
   t.mock.method(globalThis, "fetch", async (_, options) => {
     requests.push(JSON.parse(options.body));
+    if (reply) return reply(requests.at(-1));
     throw Error("Response lost");
   });
-  let cursor, mounted = false;
+  let cursor;
   const hooks = {
     useRef(value) { return cells[cursor++] ??= { current: value }; },
     useState(value) {
       const cell = hooks.useRef(value);
       return [cell.current, next => { cell.current = typeof next === "function" ? next(cell.current) : next; }];
     },
-    useEffect(fn) { if (!mounted) fn(); },
+    useEffect(fn, deps) {
+      const cell = hooks.useRef(null);
+      if (cell.current?.every((previous, index) => previous === deps[index])) return;
+      cell.current = deps;
+      fn();
+    },
   };
   const Control = loadWithStubs("src/components/InventoryQuantityControl.tsx", {
     react: hooks,
@@ -38,15 +44,16 @@ function control(t, stockQuantity) {
     "@/lib/inventoryStockAttempt": journal,
     "@/lib/stockMutationState": limits,
   }).default;
-  function render() {
+  function render(next = stockQuantity) {
+    stockQuantity = next;
     cursor = 0;
     const view = Control({ actorScope: "shop", listing: { id: "item", stockQuantity } });
-    const [, , group, save] = view.props.children;
+    const [, , group, save, warning] = view.props.children;
     const [minus, input, plus] = group.props.children;
-    return { minus: minus.props, input: input.props, plus: plus.props, save: save.props };
+    return { warning, minus: minus.props, input: input.props, plus: plus.props, save: save.props };
   }
   render();
-  mounted = true;
+
   return { render, storage, requests };
 }
 
@@ -69,7 +76,7 @@ test("stock controls respect both bounds and never turn invalid input into a sma
   render().minus.onClick();
   assert.equal(render().input.value, "0");
   for (const value of ["1000000", "1.5", "-8", ""]) {
-    render().input.onChange({ target: { value } });
+    render().input.onChange({ target: { value }, stopPropagation() {} });
     assert.equal(render().plus["aria-disabled"], true);
     render().plus.onClick();
     assert.equal(render().input.value, value);
@@ -86,4 +93,46 @@ test("a stale stock retry cannot submit a different pending change with the same
   await render().save.onClick();
   assert.equal(requests.length, 1);
   assert.deepEqual(journal.readInventoryStockAttempt(storage, key), next);
+});
+
+test("late refresh after a confirmed save preserves the next adjustment and baseline", async t => {
+  const { render, requests } = control(t, 10, attempt =>
+    Response.json({ mutationId: attempt.mutationId, stockQuantity: attempt.quantity }));
+  render().plus.onClick();
+  await render().save.onClick();
+  render().plus.onClick();
+  render(11);
+  assert.equal(render().input.value, "12");
+  render(9);
+  assert.equal(render().input.value, "12");
+  await render().save.onClick();
+  assert.deepEqual(requests.map(a => [a.expectedQuantity, a.quantity]), [[10, 11], [11, 12]]);
+});
+
+test("a server refresh cannot discard an unresolved attempt after storage was cleared", async t => {
+  const { render, requests, storage } = control(t, 10);
+  render().plus.onClick();
+  await render().save.onClick();
+  storage.removeItem("grainline-stock:shop:item");
+  render(9);
+  assert.equal(render().input.disabled, true);
+  await render().save.onClick();
+  assert.deepEqual(requests, [requests[0], requests[0]]);
+});
+
+test("a seller can discard a draft after another sale and adjust from the new count", async t => {
+  const { render, requests } = control(t, 10);
+  assert.equal(render().save.disabled, true);
+  render().plus.onClick();
+  render(7);
+  const { warning } = render();
+  assert.equal(warning.props.children[0].props.role, "status");
+  warning.props.children[1].props.onClick();
+  assert.equal(render().input.value, "7");
+  assert.equal(render().save.disabled, true);
+  assert.equal(requests.length, 0);
+  render().minus.onClick();
+  await render().save.onClick();
+  assert.equal(requests[0].expectedQuantity, 7);
+  assert.equal(requests[0].quantity, 6);
 });

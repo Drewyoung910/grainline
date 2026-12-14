@@ -828,7 +828,7 @@ export default async function EditListingPage(props: {
           maxDays={listing.processingTimeMaxDays}
           stockQuantity={listing.stockQuantity}
           stockQuantityEditor={listing.listingType === "IN_STOCK"
-            ? <InventoryQuantityControl listing={listing} actorScope={userId} /> : undefined}
+            ? <InventoryQuantityControl key={JSON.stringify([userId, listing.id])} listing={{ id: listing.id, stockQuantity: listing.stockQuantity }} actorScope={userId} /> : undefined}
           shipsWithinDays={listing.shipsWithinDays}
           category={listing.category}
           initialVariantGroups={listing.variantGroups.map((g) => ({

@@ -164,7 +164,7 @@ export default function ListingTypeFields({
 
       {type === "IN_STOCK" && (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
+          <div className={stockQuantityEditor ? "grid gap-3 sm:grid-cols-2" : "grid grid-cols-2 gap-3"}>
             {stockQuantityEditor ? <div className="text-sm">
               <div className="mb-1 text-neutral-700">Quantity in stock</div>
               {stockQuantityEditor}
