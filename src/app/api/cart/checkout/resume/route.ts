@@ -8,11 +8,12 @@ import {
 } from "@/lib/checkoutSessionLock";
 import {
   checkoutFormCurrent,
+  checkoutGroupConflicts,
   isReadyCheckoutLock,
   matchesLockedReservation,
   matchesPaymentSession,
 } from "@/lib/checkoutStockReservationRepairState";
-import { createCartHandoffIndex } from "@/lib/cartHandoff";
+import { cartGroupMember, createCartHandoffIndex } from "@/lib/cartHandoff";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { stripe } from "@/lib/stripe";
 import {
@@ -139,18 +140,9 @@ export async function GET(req: Request) {
     let shippingAddress: ResumedShippingAddress | null = null;
     let earliestExpiry = Infinity;
     let multipleCheckouts = false;
-    // A finished or processing session can be the only surviving evidence
-    // of the group's size. Keep unrelated paid attempts out of that count.
-    const groupSizes = new Map<string, number>();
-    const uncertainGroups = new Set<string>();
-    function rememberSize(groupId: string, metadata: { cartSellerCount?: string; otherMakersInCart?: string }) {
-      const count = Number(metadata.cartSellerCount);
-      if (metadata.otherMakersInCart !== "true" || !Number.isSafeInteger(count) || count < 1 ||
-          (groupSizes.has(groupId) && groupSizes.get(groupId) !== count)) uncertainGroups.add(groupId);
-      if (Number.isSafeInteger(count) && count > (groupSizes.get(groupId) ?? 0)) {
-        groupSizes.set(groupId, count);
-      }
-    }
+    // Select the active group only after discovering all locks. Never
+    // mix evidence from an earlier purchase into a new checkout.
+    const members: ReturnType<typeof cartGroupMember>[] = [];
     let activeCheckoutGroupId: string | null = null;
 
     const deadline = started + (openOnly ? LOOKUP_MS : RECOVERY_MS);
@@ -209,7 +201,7 @@ export async function GET(req: Request) {
       if (lookup.value.prior) {
         const { prior, sessionId } = lookup.value;
         paid.set(sessionId, { groupId: prior.groupId, sellerId: prior.sellerId });
-        rememberSize(prior.groupId, prior);
+        members.push(prior);
         continue;
       }
       const { sellerId, seller, lock, checkoutLockKey, session, observed } = lookup.value;
@@ -252,13 +244,16 @@ export async function GET(req: Request) {
         continue;
       }
       if (session.payment_status === "paid") {
-        observed?.paid(metadata);
+        if (!openOnly) {
+          const member = cartGroupMember(metadata, session);
+          members.push(member);
+          observed?.paid(member);
+        }
         paid.set(session.id, { groupId: metadata.checkoutGroupId, sellerId });
-        if (!openOnly) rememberSize(metadata.checkoutGroupId, metadata);
         continue;
       }
       if (session.status === "open" && blockedUserIds.has(seller.userId)) continue;
-      if (!openOnly) rememberSize(metadata.checkoutGroupId, metadata);
+      if (!openOnly) members.push(cartGroupMember(metadata, session));
       activeCheckoutGroupId ??= metadata.checkoutGroupId;
       if (activeCheckoutGroupId !== metadata.checkoutGroupId) multipleCheckouts = true;
       if (session.status === "complete") {
@@ -393,7 +388,7 @@ export async function GET(req: Request) {
       }
       if (order.value.prior) {
         const { prior, reservation } = order.value;
-        rememberSize(prior.groupId, prior);
+        members.push(prior);
         completedSessionIds.push(reservation.stripeSessionId);
         completedSellerIds.push(prior.sellerId);
         continue;
@@ -417,9 +412,10 @@ export async function GET(req: Request) {
         continue;
       }
       if (cartId && metadata.cartId !== cartId) continue;
-      if (completedCheckoutGroupId) rememberSize(completedCheckoutGroupId, metadata);
+      const member = cartGroupMember(metadata, session);
       if (session.payment_status === "paid") {
-        order.value.observed?.paid(metadata);
+        members.push(member);
+        order.value.observed?.paid(member);
         completedSessionIds.push(session.id);
         if (typeof metadata.sellerId === "string" && metadata.sellerId.trim()) completedSellerIds.push(metadata.sellerId);
       } else if (
@@ -427,6 +423,7 @@ export async function GET(req: Request) {
         typeof metadata.sellerId === "string" &&
         metadata.sellerId
       ) {
+        members.push(member);
         processingSessions.push({
           sellerId: metadata.sellerId,
           sessionId: session.id,
@@ -443,20 +440,24 @@ export async function GET(req: Request) {
       !processingSessions.length
     ) return unverifiedCheckout();
 
-    const originalShops = completedCheckoutGroupId ? groupSizes.get(completedCheckoutGroupId) ?? 0 : 0;
-    const knownShops = clientSecrets.length + completedSessionIds.length + processingSessions.length;
-    const partial = originalShops > knownShops || unresolvedOrder || recentCompletedReservations.length >= RESUME_HISTORY_LIMIT;
-    // Preserve drafts only for shops still in this cart with no lock and
-    // outside a fully accounted-for group. Never use this to authorize payment.
-    const participants = new Set([...completedSellerIds, ...clientSecrets.map(entry => entry.sellerId)]);
+    const group = members.filter(entry => entry.groupId === completedCheckoutGroupId);
+    const originalShops = group.find(entry => entry.count !== undefined)?.count;
+    // Expired forms can leave fewer sessions. Never let a contradiction
+    // authorize another payment, even when a paid lock moved to history.
+    const conflict = group.some(entry => entry.invalid ||
+      entry.modern !== group[0].modern || entry.livemode !== group[0].livemode ||
+      (entry.count !== undefined && entry.count !== originalShops)) ||
+      checkoutGroupConflicts(group, originalShops);
+    const partial = conflict || (originalShops ?? 0) > group.length || unresolvedOrder ||
+      recentCompletedReservations.length >= RESUME_HISTORY_LIMIT;
+    const participants = new Set(group.map(entry => entry.sellerId));
     const skippedGiftSellerIds = completedCheckoutGroupId && !partial && !processingSessions.length &&
-      !uncertainGroups.has(completedCheckoutGroupId) && originalShops === knownShops &&
-      participants.size === knownShops
+      originalShops === group.length && group.every(entry => entry.otherMakersInCart && entry.count !== undefined)
       ? [...sellers.keys()].filter(id => unheld.has(id) && !participants.has(id))
       : [];
     // No form can open during processing or without one verified address.
     // Preserve every handle for recovery, never send unused credentials.
-    let holdOnly = clientSecrets.length > 0 && (!shippingAddress || processingSessions.length > 0);
+    let holdOnly = clientSecrets.length > 0 && (conflict || !shippingAddress || processingSessions.length > 0);
     if (clientSecrets.length && !holdOnly) {
       // Optional receipt history can spend the provider budget. Keep the
       // final database check inside the route's remaining response window.

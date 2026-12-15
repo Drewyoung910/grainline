@@ -304,14 +304,15 @@ async function proveCartHandoff(prisma, f, seller, group) {
   const rows = await resumeCheckoutStockReservations({ buyerId: f.buyerId, checkoutGroupId: group });
   assert.deepEqual(rows.map(row => row.stripeSessionId), [f.sessionId]);
   const actor = { buyerId: f.buyerId, cartId: f.buyerId };
-  const identity = { ...actor, checkoutGroupId: group, cartSellerCount: "2", ...delivery };
+  const created = Math.floor(Date.now() / 1000);
+  const identity = { ...actor, checkoutGroupId: group, cartSellerCount: "2", multiSellerCheckout: "true", ...delivery };
   const sessionConfigs = checkoutSellers(1);
   Object.assign(sessionConfigs[0], { metadata: identity });
   const route = resumeRoute({
-    actor, sessionConfigs, readCompleted: resumeCheckoutStockReservations,
+    actor, sessionConfigs, readCompleted: resumeCheckoutStockReservations, sessionOverrides: { created },
     pastSession: id => ({
       id, mode: "payment", ui_mode: "embedded", livemode: false, status: "complete", payment_status: "paid",
-      metadata: { ...identity, sellerId: seller.sellerProfileId },
+      created, metadata: { ...identity, sellerId: seller.sellerProfileId, checkoutReservationId: f.reservationId },
     }),
   });
   const check = () => route.get("", { "X-Checkout-Handoff": "1" });
@@ -320,17 +321,31 @@ async function proveCartHandoff(prisma, f, seller, group) {
     assert.deepEqual(result.completedSessionIds, [f.sessionId]);
     assert.deepEqual(result.completedSellerIds, [seller.sellerProfileId]);
     assert.deepEqual(result.clientSecrets.map(s => s.sessionId), ["cs_0"]);
+    assert.equal(result.clientSecrets[0].secret, sessionConfigs[0].clientSecret);
     assert.equal(result.receiptMayBePartial, undefined);
   }
   assert.deepEqual(route.state.retrieved, ["cs_0", f.sessionId, "cs_0"]);
   assert.equal(route.state.completedLookups, 2);
   assert.deepEqual(await resumeCheckoutStockReservations({ buyerId: seller.userId, checkoutGroupId: group }), []);
+  // The same open form must no longer be offered if its shop matches
+  // the real completed reservation, on both fresh and cached reads.
+  const openShop = sessionConfigs[0].sellerId;
+  sessionConfigs[0].sellerId = seller.sellerProfileId;
+  for (const headers of [{}, { "X-Checkout-Handoff": "1" }, { "X-Checkout-Handoff": "1" }]) {
+    const conflict = await (await route.get("", headers)).json();
+    assert.deepEqual(conflict.completedSessionIds, [f.sessionId]);
+    assert.deepEqual(conflict.clientSecrets, [{ sellerId: seller.sellerProfileId, sessionId: "cs_0" }]);
+    assert.equal(conflict.holdOnly, true);
+    assert.equal(conflict.shippingAddress, null);
+    assert.equal(conflict.receiptMayBePartial, true);
+  }
+  sessionConfigs[0].sellerId = openShop;
   sessionConfigs[0].metadata = { ...identity, checkoutGroupId: "another-group" };
   const other = await (await check()).json();
   assert.deepEqual(other.completedSessionIds, []);
   assert.equal(other.receiptMayBePartial, true);
   assert.equal(route.state.logged, 0);
-  console.log("PG17 cart handoff rechecked completed reservations, ignored other groups and refused cross-buyer history");
+  console.log("PG17 cart handoff refused a repeat shop, rechecked completed reservations, ignored other groups and refused cross-buyer history");
 }
 
 // Use the normal runtime login and the actual generation-fenced SQL. A

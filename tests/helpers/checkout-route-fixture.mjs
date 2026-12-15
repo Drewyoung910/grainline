@@ -47,6 +47,7 @@ export function checkoutRouteFixture(path, {
   shippingToken,
   carrierPolicy = { preferredCarriers: [], useCalculatedShipping: true, shippingFlatRateCents: null },
   payloadHash = () => "hash",
+  cartCheckoutLockKey = () => "lock",
 } = {}) {
   const state = {
     reservations: 0,
@@ -157,7 +158,7 @@ export function checkoutRouteFixture(path, {
     "@/lib/checkoutAmounts": checkoutAmounts,
     "@/lib/checkoutSessionLock": {
       singleCheckoutLockKey: () => "lock",
-      cartCheckoutLockKey: () => "lock",
+      cartCheckoutLockKey,
       checkoutPayloadHash: payloadHash,
       checkoutSessionCreateIdempotencyKey: () => "key",
       getCheckoutLock: async () => { state.lockReads++; return state.lockReads > 1 ? racedLock : existingLock; },

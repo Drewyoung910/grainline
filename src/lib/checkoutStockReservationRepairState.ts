@@ -8,6 +8,36 @@ export type SweepSession = Pick<Session, "id" | "mode" | "livemode" | "status" |
 // A single cart must prepare every maker's form within one such window.
 export const CHECKOUT_FORM_LIFETIME_SECONDS = 31 * 60;
 
+// Receipts require full metadata. Recovery also handles older sessions,
+// where a reservation or timestamp may be absent. Reject contradictions
+// across the entire group, including pairs on either side of the primary.
+export function checkoutGroupConflicts(
+  entries: readonly { sellerId?: string; reservationId?: string; created?: number }[],
+  declaredShops: number | undefined,
+) {
+  if (declaredShops !== undefined && entries.length > declaredShops) return true;
+  const sellers = new Set<string>();
+  const reservations = new Set<string>();
+  let first = Infinity;
+  let last = -Infinity;
+  for (const { sellerId, reservationId, created } of entries) {
+    if (typeof sellerId !== "string" || !sellerId || sellerId.trim() !== sellerId ||
+        sellerId.length > 191 || sellers.has(sellerId)) return true;
+    sellers.add(sellerId);
+    if (reservationId !== undefined) {
+      if (!reservationId || reservationId.trim() !== reservationId ||
+          reservationId.length > 191 || reservations.has(reservationId)) return true;
+      reservations.add(reservationId);
+    }
+    if (created !== undefined) {
+      if (!Number.isSafeInteger(created) || created <= 0) return true;
+      first = Math.min(first, created);
+      last = Math.max(last, created);
+    }
+  }
+  return last - first > CHECKOUT_FORM_LIFETIME_SECONDS;
+}
+
 // Session handles can appear in receipt links. A client secret has the
 // same prefix and often the same alphabet, but must never travel as an ID.
 export function isCheckoutSessionId(value: unknown): value is string {

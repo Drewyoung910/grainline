@@ -920,8 +920,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       if (submitted) submittedPaymentRef.current = null;
       missingReplyRef.current = null;
       setResumeIssue(null);
-      // Older servers may omit seller hints. Ignore any that conflict
-      // with a shop that is still open or processing.
+      // Older servers can omit shop IDs or return a payable form for a
+      // shop already paid in this group. Keep only recovery handles then.
       const participants = new Set(pendingSellers);
       const paidSellers: unknown = data.completedSellerIds;
       const verifiedSellers: string[] = Array.isArray(paidSellers) &&
@@ -930,7 +930,11 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         ? paidSellers : [];
       const paidHere = resumedCompletedIds.flatMap(id => previous.get(id)?.sellerId ?? []);
       const paidShops = new Set([...paidHere, ...verifiedSellers]);
-      if (pendingShops.length) retirePaidGifts([...paidShops]);
+      const paidShopPending = paidHere.some(id => pendingSellers.has(id)) ||
+        (resumedCompletedIds.length > 0 && Array.isArray(paidSellers) &&
+          paidSellers.some(id => pendingSellers.has(id)));
+      receiptMayBePartialRef.current ||= paidShopPending;
+      if (pendingShops.length && !paidShopPending) retirePaidGifts([...paidShops]);
       for (const id of paidShops) participants.add(id);
 
       // Carry local expiry evidence only while the same sessions are
@@ -949,7 +953,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
           skippedGiftSellerIds = clientSecrets[0].skippedGiftSellerIds?.filter(id => !participants.has(id));
         }
       }
-      if (processing.length || (resumedSecrets.length && !address)) {
+      if (processing.length || (resumedSecrets.length && (!address || paidShopPending))) {
         // Only retain handles and known delivery modes, never credentials.
         setClientSecrets([]);
         setCompletedSessionIds(new Set(resumedCompletedIds));
@@ -966,7 +970,9 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         router.replace("/cart", { scroll: false });
         if (processing.length) return "processing";
         setError(
-          "We couldn’t confirm the payment or delivery details for every shop in this checkout. Cancel it before starting again.",
+          paidShopPending
+            ? "A shop you’ve already paid still has an open checkout. Check your orders before cancelling."
+            : "We couldn’t confirm the payment or delivery details for every shop in this checkout. Cancel it before starting again.",
         );
         return "cleanup";
       }

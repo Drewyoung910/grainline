@@ -1,19 +1,37 @@
 import { createHash } from "node:crypto";
+import { receiptGroupSource } from "./checkoutSuccessState.ts";
 import { MAX_CHECKOUT_MAKERS } from "./cartCheckoutHold.ts";
 
 const WINDOW_MS = 120_000;
 const CAPACITY = 256;
 
-type PaidShop = {
-  groupId: string;
-  sellerId: string;
-  cartSellerCount: string;
-  otherMakersInCart?: string;
-  lockDigest?: string;
-};
+type PaidShop = ReturnType<typeof cartGroupMember> & { lockDigest?: string };
 
 function digest(parts: string[]) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
+}
+
+// Keep the same evidence for a fresh read and a warm handoff. Reservation
+// equality needs only a digest. Never retain the provider object or address.
+export function cartGroupMember(
+  metadata: Record<string, string>,
+  session: Parameters<typeof receiptGroupSource>[0],
+) {
+  const { checkoutGroupId, sellerId, cartSellerCount, checkoutReservationId, multiSellerCheckout } = metadata;
+  const count = Number(cartSellerCount);
+  // A session carrying the current cart flag must also be usable by the
+  // receipt page. Older holds can lack that flag and the associated fields.
+  const modern = multiSellerCheckout !== undefined;
+  const invalid = modern ? receiptGroupSource(session)?.kind !== "cart" :
+    (cartSellerCount !== undefined && (!Number.isSafeInteger(count) || count < 1 || String(count) !== cartSellerCount)) ||
+    (checkoutReservationId !== undefined && (typeof checkoutReservationId !== "string" || !checkoutReservationId ||
+      checkoutReservationId.trim() !== checkoutReservationId || checkoutReservationId.length > 191));
+  return {
+    groupId: checkoutGroupId, sellerId, count: cartSellerCount === undefined ? undefined : count,
+    invalid, modern, created: session.created, livemode: session.livemode,
+    reservationId: !invalid && checkoutReservationId ? digest([checkoutReservationId]) : undefined,
+    otherMakersInCart: metadata.otherMakersInCart === "true",
+  };
 }
 
 // Only the cart resume route uses this short-lived index. One worker,
@@ -52,17 +70,13 @@ export function createCartHandoffIndex() {
     entries.set(key, entry);
     return {
       current: (time: number) => current(entry, time),
-      paid(metadata: Record<string, string>) {
+      paid(member: ReturnType<typeof cartGroupMember>) {
         if (entries.get(key) !== entry) return;
-        const { checkoutGroupId, sellerId, cartSellerCount } = metadata;
-        const count = Number(cartSellerCount);
-        if (!Number.isInteger(count) || count < 2 || count > MAX_CHECKOUT_MAKERS ||
-            String(count) !== cartSellerCount || typeof sellerId !== "string" || !sellerId.trim() ||
-            sellerId.length > 191 || typeof checkoutGroupId !== "string" || !checkoutGroupId.trim() || checkoutGroupId.length > 100) return;
-        entry.paid = {
-          groupId: checkoutGroupId, sellerId, cartSellerCount, lockDigest,
-          otherMakersInCart: metadata.otherMakersInCart === "true" ? "true" : undefined,
-        };
+        const { count, sellerId, groupId } = member;
+        if (member.invalid || count === undefined || count < 2 || count > MAX_CHECKOUT_MAKERS ||
+            typeof sellerId !== "string" || !sellerId.trim() || sellerId.length > 191 ||
+            typeof groupId !== "string" || !groupId.trim() || groupId.length > 100) return;
+        entry.paid = { ...member, lockDigest };
       },
     };
   };

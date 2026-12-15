@@ -4,6 +4,7 @@ import * as shippoHttp from "../src/lib/shippoHttp.ts";
 import { z } from "zod";
 import { checkCheckoutSessionGroup, receiptGroupSource } from "../src/lib/checkoutSuccessState.ts";
 import * as shippingToken from "../src/lib/shipping-token.ts";
+import { checkoutSellers, resumeRoute } from "./helpers/cart-resume-route.mjs";
 import { checkoutRouteFixture } from "./helpers/checkout-route-fixture.mjs";
 import { loadWithStubs } from "./helpers/load-with-stubs.mjs";
 
@@ -764,6 +765,9 @@ test("separate package checkout produces two sessions the direct receipt can ver
     const rate = quoteResult.rates[0];
     const fixture = checkoutRouteFixture("src/app/api/cart/checkout-seller/route.ts", {
       cartItems: items, shippingToken: separateToken, reservationId: "hold_" + sellerId,
+      cartCheckoutLockKey: (_, shop) => "lock:" + shop,
+      payloadHash: () => sellerId.padEnd(32, "_"),
+      sellerStripeAccountId: "acct_active",
       createSession: async session => {
         sessions.push(session);
         return session;
@@ -782,6 +786,29 @@ test("separate package checkout produces two sessions the direct receipt can ver
   for (const { expires_at } of sessions) {
     assert.ok(expires_at >= created + 1860 && expires_at <= Math.floor(Date.now() / 1000) + 1860);
   }
+  // Reuse the real creation metadata. A webhook retired the first lock
+  // while the second maker still has an open, unpaid form.
+  const resume = resumeRoute({
+    sessionConfigs: [{
+      ...checkoutSellers(1)[0], sellerId: last.metadata.sellerId, sessionId: last.id,
+      clientSecret: last.id + "_secret_fixture", payloadHash: last.metadata.checkoutPayloadHash,
+      reservationId: last.metadata.checkoutReservationId, metadata: last.metadata,
+    }],
+    sessionOverrides: { created },
+    completedRows: [{ stripeSessionId: earlier.id, checkoutGroupId: earlier.metadata.checkoutGroupId }],
+    pastSession: earlier,
+  });
+  for (let i = 0; i < 2; i++) {
+    const result = await (await resume.get("", { "X-Checkout-Handoff": "1" })).json();
+    assert.deepEqual(result.completedSessionIds, [earlier.id]);
+    assert.deepEqual(result.completedSellerIds, ["seller"]);
+    assert.equal(result.clientSecrets.length, 1);
+    assert.equal(result.clientSecrets[0].sellerId, "other");
+    assert.equal(result.clientSecrets[0].secret, last.id + "_secret_fixture");
+    assert.equal(result.receiptMayBePartial, undefined);
+  }
+  assert.deepEqual(resume.state.retrieved, [last.id, earlier.id, last.id]);
+
   const source = receiptGroupSource(last);
   assert.equal(source?.kind, "cart");
   assert.equal(source.shops, 2);

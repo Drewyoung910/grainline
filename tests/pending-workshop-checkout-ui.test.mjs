@@ -2997,17 +2997,30 @@ for (const processing of [true, false]) {
   });
 }
 
-test("a conflicting draft hint cannot clear another maker or change the payable form", async t => {
+test("resume group integrity blocks an older server's second form for a paid shop", async t => {
   const drafts = { shop: { giftNote: "open" }, other: { giftNote: "keep" } };
-  const edits = { query: "step=payment", read: () => response({ items: [line] }), gifts: drafts };
+  const cancelled = [];
+  const edits = {
+    query: "step=payment", read: () => response({ items: [line] }), gifts: drafts,
+    rollback: ({ sessionIds }) => {
+      cancelled.push(sessionIds);
+      return response({ ok: true, results: [{ sessionId: "cs_open", status: "restored" }] });
+    },
+  };
   const f = cartScreen(t, [line], () => response({
     ...openCart, completedSessionIds: ["cs_paid"], completedSellerIds: ["shop"],
   }), edits);
   f.view();
   await flush();
-  const panel = f.view().find(n => n.type === "panel");
-  assert.equal(panel.props.clientSecret, openCart.clientSecrets[0].secret);
+  const view = f.view();
+  assert.ok(!view.some(n => n.type === "panel" || continueButton(n)));
+  assert.ok(view.some(n => n.props.children === "View orders"));
   assert.deepEqual(edits.gifts, drafts);
+  assert.deepEqual(cancelled, []);
+  view.find(n => n.props.children === "Cancel checkout").props.onClick();
+  await flush();
+  assert.deepEqual(cancelled, [["cs_open"]]);
+  assert.equal(f.navigation.at(-1), "/checkout/success?session_id=cs_paid&partial=1");
 });
 
 test("an unrelated paid-only lookup never clears a draft even with a seller hint", async t => {

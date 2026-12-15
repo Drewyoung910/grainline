@@ -1,4 +1,4 @@
-import { CHECKOUT_FORM_LIFETIME_SECONDS, isCheckoutSessionId, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
+import { checkoutGroupConflicts, isCheckoutSessionId, matchesPaymentSession } from "./checkoutStockReservationRepairState.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 
 // The reservation resume authority and rollback endpoint both cap a checkout
@@ -156,8 +156,7 @@ export async function checkCheckoutSessionGroup(input: {
         return { id, status: sibling?.kind === "legacy" ? "same" : "conflict" } as const;
       }
       if (sibling?.kind !== "cart" || sibling.cartId !== source.cartId || sibling.shops !== source.shops ||
-          sibling.sellerId === source.sellerId || sibling.reservationId === source.reservationId ||
-          Math.abs(sibling.created - source.created) > CHECKOUT_FORM_LIFETIME_SECONDS) {
+          checkoutGroupConflicts([source, sibling], source.shops)) {
         return { id, status: "conflict" } as const;
       }
       return { id, status: "same", shop: sibling } as const;
@@ -169,13 +168,7 @@ export async function checkCheckoutSessionGroup(input: {
   // The return session can be anywhere in the preparation sequence.
   // Compare the earliest and latest forms, including the primary.
   if (source.kind === "cart") shops.push(source);
-  const created = shops.map(shop => shop.created);
-  const ambiguous = source.kind === "cart" && (
-    shops.length > source.shops ||
-    Math.max(...created) - Math.min(...created) > CHECKOUT_FORM_LIFETIME_SECONDS ||
-    new Set(shops.map(shop => shop.sellerId)).size !== shops.length ||
-    new Set(shops.map(shop => shop.reservationId)).size !== shops.length
-  );
+  const ambiguous = source.kind === "cart" && checkoutGroupConflicts(shops, source.shops);
   return results.map((result, index) => {
     const id = input.sessionIds[index]!;
     if (result.status === "rejected") return { id, status: "unknown" };

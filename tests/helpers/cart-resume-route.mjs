@@ -130,7 +130,7 @@ export function resumeRoute({
                   checkoutLockKey: `lock:${config.sellerId}`,
                   checkoutPayloadHash: hash,
                   checkoutGroupId: group,
-                  checkoutReservationId: "reservation",
+                  checkoutReservationId: configs.length === 1 ? "reservation" : "reservation-" + config.sessionId,
                   ...metadataOverrides,
                   ...config.metadata,
                 },

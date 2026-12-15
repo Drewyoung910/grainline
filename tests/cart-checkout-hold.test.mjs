@@ -2080,7 +2080,8 @@ test("a resumed form with a missing maker cannot be presented as the entire chec
   for (const count of ["1", "2", "invalid"]) {
     const subject = resumeRoute({ metadataOverrides: { ...delivery, cartSellerCount: count } });
     const body = await (await subject.get()).json();
-    assert.equal(body.receiptMayBePartial, count === "2" ? true : undefined);
+    assert.equal(body.receiptMayBePartial, count === "1" ? undefined : true);
+    assert.equal(body.holdOnly, count === "invalid" ? true : undefined);
     assert.deepEqual(body.completedSessionIds, []);
     assert.deepEqual(body.clientSecrets.map(entry => entry.sessionId), ["cs_1"]);
     assert.deepEqual(subject.state.retrieved, ["cs_1"]);
@@ -2621,3 +2622,96 @@ test("ten maker handoffs give identical receipts with prompt webhook cleanup and
     assert.equal(reads.length, warm ? 54 : 90);
   }
 });
+
+// A checkout group has one payment session per participating shop.
+for (const [description, sellerId, openCount, paidCount, conflict] of [
+  ["a paid shop with another open form", "seller", "2", "2", true],
+  ["disagreeing shop counts", "other", "2", "3", true],
+  ["more payments than shops", "other", "1", "1", true],
+  ["a malformed explicit shop count", "other", "invalid", "2", true],
+  ["a different paid shop", "other", "2", "2", false],
+  ["an expired third form", "other", "3", "3", false],
+  ["older sessions without counts", "other", undefined, undefined, false],
+]) {
+  test("resume group integrity with " + description, async () => {
+    let checks = 0;
+    const common = { checkoutGroupId: "group", otherMakersInCart: "true" };
+    const subject = resumeRoute({
+      metadataOverrides: { ...delivery, ...common, cartSellerCount: openCount },
+      completedRows: [{ stripeSessionId: "cs_paid", checkoutGroupId: "group" }],
+      pastSession: {
+        id: "cs_paid", mode: "payment", ui_mode: "embedded", livemode: false,
+        status: "complete", payment_status: "paid",
+        metadata: { buyerId: "buyer", cartId: "cart", sellerId, ...common, cartSellerCount: paidCount },
+      },
+      unheldSellers: ["skipped"],
+      destinationCheck: async () => { checks++; return true; },
+    });
+    for (let i = 0; i < 2; i++) {
+      const response = await subject.get("", { "X-Checkout-Handoff": "1" });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.deepEqual(body.completedSessionIds, ["cs_paid"]);
+      if (conflict) {
+        assert.deepEqual(body.clientSecrets, [{ sellerId: "seller", sessionId: "cs_1" }]);
+        assert.equal(body.shippingAddress, null);
+        assert.equal(body.holdOnly, true);
+        assert.equal(body.receiptMayBePartial, true);
+        assert.equal(body.skippedGiftSellerIds, undefined);
+        assert.doesNotMatch(JSON.stringify(body), /secret_|Test Buyer|Sample|555010/);
+      } else {
+        assert.equal(body.clientSecrets[0].secret, "cs_1_secret_x");
+        assert.equal(body.shippingAddress.line1, "1 Sample");
+        assert.equal(!!body.receiptMayBePartial, openCount === "3");
+      }
+    }
+    assert.equal(checks, conflict ? 0 : 2);
+    assert.equal(subject.state.completedLookups, 2);
+    if (paidCount === "2" || paidCount === "3") {
+      assert.deepEqual(subject.state.retrieved, ["cs_1", "cs_paid", "cs_1"]);
+    }
+  });
+}
+
+for (const [reason, change] of [
+  ["repeated reservation", { metadata: { checkoutReservationId: "reservation" } }],
+  ["creation window exceeded", { created: 99999 - 1860 }],
+  ["different provider mode", { livemode: true }],
+  ["contradictory multi-shop flag", { metadata: { multiSellerCheckout: "false" } }],
+  ["missing paid seller", { metadata: { sellerId: undefined } }],
+  ["missing modern reservation", { metadata: { checkoutReservationId: undefined } }],
+  ["missing modern count", { metadata: { cartSellerCount: undefined, multiSellerCheckout: "false" } }],
+  ["missing modern creation time", { created: undefined }],
+  ["mixed current and legacy forms", { metadata: { multiSellerCheckout: undefined } }],
+  ["untrimmed paid seller", { metadata: { sellerId: " seller " } }],
+  ["exact window boundary", { created: 100000 - 1860 }],
+]) {
+  test("resume group integrity " + reason + " survives a warm handoff", async () => {
+    const group = { checkoutGroupId: "group", cartSellerCount: "2", multiSellerCheckout: "true" };
+    const subject = resumeRoute({
+      metadataOverrides: { ...delivery, ...group }, sessionOverrides: { created: 100000 },
+      completedRows: [{ stripeSessionId: "cs_paid", checkoutGroupId: "group" }],
+      pastSession: {
+        id: "cs_paid", mode: "payment", ui_mode: "embedded", livemode: false,
+        created: 99999, status: "complete", payment_status: "paid", ...change,
+        metadata: { ...group, buyerId: "buyer", cartId: "cart", sellerId: "prior",
+          checkoutReservationId: "prior-reservation", ...change.metadata },
+      },
+    });
+    for (let i = 0; i < 2; i++) {
+      const response = await subject.get("", { "X-Checkout-Handoff": "1" });
+      assert.equal(response.status, 200);
+      const result = await response.json();
+      assert.deepEqual(result.completedSessionIds, ["cs_paid"]);
+      if (reason === "exact window boundary") {
+        assert.equal(result.clientSecrets[0].secret, "cs_1_secret_x");
+        assert.equal(result.receiptMayBePartial, undefined);
+      } else {
+        assert.deepEqual(result.clientSecrets, [{ sellerId: "seller", sessionId: "cs_1" }]);
+        assert.equal(result.holdOnly, true);
+        assert.equal(result.receiptMayBePartial, true);
+        assert.doesNotMatch(JSON.stringify(result), /secret|Sample|reservation|555010/);
+      }
+    }
+  });
+}
