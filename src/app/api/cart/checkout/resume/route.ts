@@ -297,6 +297,25 @@ export async function GET(req: Request) {
         ...(paid.size ? { paymentSeen: true } : {}),
       });
     }
+    // A buyer rechecking separate holds needs to identify which pending
+    // sessions settled. Never pick a payment form or join receipts here.
+    // Only report live, buyer-bound locks. The hint selects no session.
+    const groups = new Set([...paid.values()].map(entry => entry.groupId));
+    if (activeCheckoutGroupId) groups.add(activeCheckoutGroupId);
+    if (!openOnly && paid.size && (multipleCheckouts || groups.size > 1) &&
+        req.headers.get("X-Checkout-Separate") === "1") {
+      const now = Date.now();
+      if (!remaining() || paymentChecks.some(current => !current(now))) return unverifiedCheckout();
+      return privateJson({
+        verificationRequired: true, clientSecrets: [], completedSessionIds: [],
+        processingSessions: [], shippingAddress: null,
+        separateStatus: [
+          ...clientSecrets.map(({ sellerId, sessionId }) => ({ sellerId, sessionId, status: "open" })),
+          ...processingSessions.map(entry => ({ ...entry, status: "processing" })),
+          ...[...paid].map(([sessionId, { sellerId }]) => ({ sellerId, sessionId, status: "paid" })),
+        ],
+      });
+    }
     if (multipleCheckouts) {
       return privateJson({
         // Older clients must ask for verification rather than assume no holds.
@@ -327,7 +346,7 @@ export async function GET(req: Request) {
 
     // A full reload has no client-side record of which attempt was last.
     // Cart ordering cannot choose a receipt across independent purchases.
-    if (!activeCheckoutGroupId && new Set([...paid.values()].map(entry => entry.groupId)).size > 1) {
+    if (!activeCheckoutGroupId && groups.size > 1) {
       return privateJson({ code: "SEPARATE_PAID_CHECKOUTS" }, { status: HTTP_STATUS.CONFLICT });
     }
     for (const [sessionId, { groupId, sellerId }] of paid) {

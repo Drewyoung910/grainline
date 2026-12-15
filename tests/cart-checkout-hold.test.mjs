@@ -12,7 +12,7 @@ import ts from "typescript";
 import { mapWithConcurrency } from "../src/lib/concurrency.ts";
 import * as repairPolicy from "../src/lib/checkoutStockReservationRepairState.ts";
 import { HTTP_STATUS } from "../src/lib/httpStatus.ts";
-import { cartQuantityLimit, heldCheckoutFromResume, remainingCheckoutHold } from "../src/lib/cartCheckoutHold.ts";
+import { cartQuantityLimit, heldCheckoutFromResume, remainingCheckoutHold, separatePaymentStatus } from "../src/lib/cartCheckoutHold.ts";
 
 // The cart page's checkout functions also read the route-lifetime and
 // status-check refs; give each extracted function current defaults.
@@ -93,6 +93,55 @@ test("separate checkouts cannot authorize partial or contradictory cleanup", () 
     { separateCheckouts: [one, { ...two, sellerId: "one" }] },
     { separateCheckouts: [one, { ...two, sessionId: "cs_one" }] },
   ]) assert.equal(heldCheckoutFromResume({ ...payload, ...invalid }), null);
+});
+
+test("separate status is opt-in, buyer-bound and never publishes a form, delivery or combined receipt", async () => {
+  const shops = checkoutSellers(2);
+  Object.assign(shops[0], { status: "complete", paymentStatus: "paid" });
+  shops[1].metadata.checkoutGroupId = "other";
+  const api = resumeRoute({ sessionConfigs: shops });
+  const headers = { "X-Checkout-Separate": "1" };
+  const data = await (await api.get("", headers)).json();
+  assert.deepEqual(data, {
+    verificationRequired: true, clientSecrets: [], shippingAddress: null, completedSessionIds: [], processingSessions: [],
+    separateStatus: [
+      { sellerId: "seller1", sessionId: "cs_1", status: "open" },
+      { sellerId: "seller0", sessionId: "cs_0", status: "paid" },
+    ],
+  });
+  assert.deepEqual(api.state.retrieved.sort(), ["cs_0", "cs_1"]);
+  for (const res of [await api.get("?open=1", headers), await api.get()]) {
+    const normal = await res.json();
+    assert.equal(normal.separateStatus, undefined);
+    assert.equal(normal.paymentSeen, true);
+    assert.deepEqual(normal.completedSessionIds, []);
+  }
+  shops[0].metadata.buyerId = "someone-else";
+  assert.equal((await api.get("", headers)).status, 503);
+});
+
+test("a separate recheck cannot swap, omit, reopen or silently cancel a processing payment", () => {
+  const held = {
+    multipleCheckouts: true, cleanupOnly: true, sellerIds: ["one", "two"], sessionIds: ["cs_one", "cs_two"],
+    processingSessionIds: ["cs_one"], pickupBySession: new Map([["cs_two", true]]),
+  };
+  const paid = { sellerId: "one", sessionId: "cs_one", status: "paid" };
+  const open = { sellerId: "two", sessionId: "cs_two", status: "open" };
+  const data = {
+    verificationRequired: true, clientSecrets: [], completedSessionIds: [], processingSessions: [],
+    shippingAddress: null, separateStatus: [paid, open],
+  };
+  for (const rows of [null, [null], [paid], [open], [paid, open, paid], [paid, { ...open, status: "unknown" }],
+    [paid, { ...open, sellerId: "one" }], [paid, { ...open, sessionId: "cs_new" }],
+    [{ ...paid, status: "open" }, { ...open, status: "paid" }]]) {
+    assert.equal(separatePaymentStatus(held, { ...data, separateStatus: rows }), null);
+  }
+  assert.equal(separatePaymentStatus(held, { ...data, completedSessionIds: ["cs_extra"] }), null);
+  const next = separatePaymentStatus({ ...held, cancellationPending: true }, data);
+  assert.deepEqual(next.paid, ["one"]);
+  assert.deepEqual(next.remaining.sessionIds, ["cs_two"]);
+  assert.equal(next.remaining.pickupBySession.get("cs_two"), true);
+  assert.ok(next.remaining.cleanupOnly && next.remaining.cancellationPending);
 });
 
 test("an open session is a hold; a finished one is not", () => {

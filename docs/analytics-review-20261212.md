@@ -2373,3 +2373,15 @@ TypeScript, scoped lint and all 3,717 selected regression tests passed without s
 **Remaining gates.** Follow the [signed-in staging checklist](deferred-launch-backlog.md#december-13-reservation-repair) for provider and stock behavior, Safari and two real tabs. No schema, grants, provider settings or production state changed.
 
 TypeScript and scoped lint passed. The first broad run included four premature focus assertions. After rendering the updated screen before the assertion, all 3,722 selected tests passed without skips.
+
+### December 15 separate payment checks
+
+**Local candidate.** After a cart reload with separate checkout attempts, one shop could settle while the next was still open. The server correctly excluded the first shop from the second receipt, but the cart could no longer identify the pending payment. Three route-to-screen tests failed before the fix with the second shop open, processing or paid.
+
+A review screen with separate pending holds requests a status check using a boolean header. The server uses the buyer's existing cart locks and provider reads. The cross-group answer contains seller and session handles with status only. It carries no form credentials, address or receipt IDs in the completed list. The browser cannot select sessions with this header. Ordinary banners and same-group checkout retain their previous contract.
+
+The cart matches every outstanding pair before retiring paid gift drafts. It ignores unrelated paid locks and rejects a missing or replaced hold, contradictory status or attempt to reopen a pending payment. Only a fresh Continue click can request a form for the last open shop. Failed cancellation remains cleanup-only. With all separate purchases paid, the buyer sees Orders. If payment evidence has disappeared the cart offers retry and Orders rather than guessing.
+
+**Local evidence.** The repeated check initially fell back to retry when an already acknowledged paid lock remained. The repeated-check test now exercises this wait and subsequent settlement. A cancellation test initially opened the cart review instead of the intended payment route. Its corrected fixture checks the exact session IDs sent on both cancellation attempts. The tests use simulated provider responses. [Signed-in staging](deferred-launch-backlog.md#december-13-reservation-repair) remains open. No migration, role change, external charge or production release.
+
+TypeScript and scoped lint passed. All 3,728 selected tests passed. The 492 focused checkout tests also passed on the final edits.

@@ -49,6 +49,7 @@ import {
   heldCheckoutFromResume,
   remainingCheckoutHold,
   reconcileSeparateCancellation,
+  separatePaymentStatus,
   type HeldCheckout,
 } from "@/lib/cartCheckoutHold";
 import {
@@ -731,6 +732,8 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
     }
     const submitted = step === "payment" ? submittedPaymentRef.current : null;
     const missingReply = missingReplyRef.current;
+    const separate = !missingReply && !submitted && step === "review" &&
+      heldCheckout?.multipleCheckouts && heldCheckout.processingSessionIds?.length;
     const generation = ++resumeGenerationRef.current;
     setResumingCheckout(true);
     setError(null);
@@ -738,6 +741,7 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
       const res = await fetch("/api/cart/checkout/resume", {
         // A hint only. Never send the browser's list of paid sessions.
         headers: missingReply ? { "X-Checkout-Group": missingReply.groupId }
+          : separate ? { "X-Checkout-Separate": "1" }
           : source === "handoff" && submitted ? { "X-Checkout-Handoff": "1" } : undefined,
         cache: "no-store",
         redirect: "error",
@@ -812,6 +816,16 @@ function CartPage({ resetCart, afterClear }: { resetCart: () => void; afterClear
         setHeldCheckout(next.sessionIds.length ? next : null);
         setResumeIssue(next.sessionIds.length ? null : "separate-paid");
         return processing.length ? "processing" : "cleanup";
+      }
+      if (data.separateStatus !== undefined) {
+        const status = separate && separatePaymentStatus(heldCheckout, data);
+        if (!status) return changedCheckout();
+        const { paid, remaining } = status;
+        retirePaidGifts(paid);
+        const next = remaining.sessionIds.length ? remaining : null;
+        setHeldCheckout(next && cancellingSeparate ? { ...next, multipleCheckouts: true, cleanupOnly: true } : next);
+        setResumeIssue(next ? null : "separate-paid");
+        return next?.processingSessionIds ? "processing" : "cleanup";
       }
       if (data.separateCheckouts !== undefined) {
         // This response has no group match. It cannot resolve a lost POST.

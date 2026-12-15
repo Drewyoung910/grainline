@@ -125,6 +125,47 @@ export function remainingCheckoutHold(
   };
 }
 
+// A status check across purchases must account for every original hold.
+// Extra paid locks can outlive an earlier check. They are never participants.
+export function separatePaymentStatus(held: HeldCheckout, data: unknown) {
+  const reply = data as Record<string, unknown> | null;
+  const rows = reply?.separateStatus;
+  if (!held.multipleCheckouts || !held.processingSessionIds?.length || !Array.isArray(rows) ||
+      reply?.verificationRequired !== true || reply.shippingAddress !== null ||
+      reply.separateCheckouts !== undefined ||
+      ![reply.clientSecrets, reply.completedSessionIds, reply.processingSessions]
+        .every(list => Array.isArray(list) && list.length === 0)) return null;
+  const sellers = new Map(held.sessionIds.map((id, i) => [id, held.sellerIds[i]]));
+  const seen = new Set<string>();
+  const paid: string[] = [];
+  const processing: string[] = [];
+  const open: string[] = [];
+  for (const row of rows) {
+    if (!isCheckoutSessionId(row?.sessionId) || seen.has(row.sessionId) ||
+        typeof row.sellerId !== "string" || !row.sellerId.trim()) return null;
+    const { sessionId, sellerId, status } = row;
+    seen.add(sessionId);
+    if (!sellers.has(sessionId) && status === "paid" && !held.sellerIds.includes(sellerId)) continue;
+    if (sellers.get(sessionId) !== sellerId) return null;
+    if (status === "paid") paid.push(sellerId);
+    else if (status === "processing") processing.push(sessionId);
+    else if (status === "open" && !held.processingSessionIds.includes(sessionId)) open.push(sessionId);
+    else return null;
+  }
+  // An already retired shop may still have a paid lock on the next
+  // check. Keep waiting without claiming a second payment.
+  if ((!paid.length && !held.paymentSeen) || !held.sessionIds.every(id => seen.has(id))) return null;
+  const remaining = remainingCheckoutHold({ ...held, paymentSeen: true }, {
+    processingSessionIds: processing, retrySessionIds: open, recoveringCreation: true,
+  });
+  // A fresh, explicit continue must verify the last shop's full form.
+  // A failed cancellation stays cancellation-only.
+  if (!processing.length && open.length === 1 && !held.cancellationPending) {
+    return { paid, remaining: { ...remaining, multipleCheckouts: false, cleanupOnly: false } };
+  }
+  return { paid, remaining };
+}
+
 // A cancellation spanning separate attempts can finish one purchase while
 // another remains unsettled. A subsequent lookup may describe just one
 // group. Only reconcile the exact outstanding sessions, never adopt a new

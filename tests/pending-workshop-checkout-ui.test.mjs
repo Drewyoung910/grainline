@@ -3931,6 +3931,84 @@ test("history back to review waits for fresh cart data and fails closed until re
   assert.equal(reads, 3);
 });
 
+for (const other of ["open", "processing", "paid"]) {
+  test("separate status recheck after a processing shop pays alongside " + other, async t => {
+    const shops = checkoutSellers(2);
+    shops[0].status = "complete";
+    shops[1].metadata.checkoutGroupId = "second-attempt";
+    if (other !== "open") shops[1].status = "complete";
+    const api = resumeRoute({ sessionConfigs: shops });
+    const banner = await (await api.get("?open=1")).json();
+    assert.equal(banner.separateCheckouts.length, 2);
+    const f = heldCartScreen(t, init => api.get("", init.headers), null, banner);
+    const button = label => f.view().find(n => n.props.children === label);
+    const click = async label => {
+      button(label).props.onClick();
+      await flush();
+    };
+    const panel = () => f.view().find(n => n.type === "panel")?.props;
+    f.view();
+    await flush();
+    shops[0].paymentStatus = "paid";
+    if (other === "paid") shops[1].paymentStatus = "paid";
+    await click("Check payment status");
+    assert.equal(panel(), undefined);
+    assert.ok(button("View orders"));
+    assert.deepEqual(f.navigation, ["/cart"]);
+    if (other === "open") {
+      assert.ok(button("Cancel checkout"));
+      await click("Continue to payment");
+      assert.equal(panel().clientSecret, shops[1].clientSecret);
+      assert.deepEqual([panel().currentIndex, panel().totalCount], [1, 1]);
+      panel().onComplete();
+      await flush();
+      const receipt = new URL(f.navigation.at(-1), "https://example.test");
+      assert.equal(receipt.searchParams.get("session_id"), "cs_1");
+      assert.doesNotMatch(receipt.search, /cs_0/);
+    } else {
+      if (other === "processing") {
+        assert.ok(!button("Continue to payment") && !button("Cancel checkout") && !button("Cancel open checkouts"));
+        await click("Check payment status");
+        assert.ok(f.view().some(n => n.props["data-cart-hold"] && String(n.props.children).includes("processing")));
+        shops[1].paymentStatus = "paid";
+        await click("Check payment status");
+      }
+      assert.ok(f.view().some(n => n.props.title === "You paid for separate checkouts"));
+      assert.deepEqual(f.navigation, ["/cart"]);
+    }
+  });
+}
+
+test("cancellation across attempts retries only the failed shop after a pending shop settles", async t => {
+  const shops = checkoutSellers(2);
+  shops[1].metadata.checkoutGroupId = "second-attempt";
+  const api = resumeRoute({ sessionConfigs: shops });
+  const calls = [];
+  const f = cartScreen(t, [line], init => api.get("", init.headers), {
+    query: "step=payment", read: () => response({ items: [line] }),
+    rollback: ({ sessionIds }) => {
+      calls.push(sessionIds);
+      return response(calls.length === 1 ? { ok: false, results: [
+        { sessionId: "cs_0", status: "failed", reason: "already_completed" },
+        { sessionId: "cs_1", status: "failed", reason: "expire_failed" },
+      ] } : { ok: true, results: [{ sessionId: "cs_1", status: "restored" }] });
+    },
+  });
+  const click = async label => {
+    f.view().find(n => n.props.children === label).props.onClick();
+    await flush();
+  };
+  f.view();
+  await flush();
+  await click("Cancel open checkouts");
+  Object.assign(shops[0], { status: "complete", paymentStatus: "paid" });
+  await click("Check payment status");
+  assert.ok(!f.view().some(n => n.type === "panel" || n.props.children === "Continue to payment"));
+  await click("Cancel open checkouts");
+  assert.deepEqual(calls, [["cs_0", "cs_1"], ["cs_1"]]);
+  assert.ok(f.view().some(n => n.props.children === "Refresh cart"));
+});
+
 function heldCartScreen(t, lookup, rollback, banner = openCart) {
   return cartScreen(t, [line], lookup, {
     query: "", banner, rollback,
