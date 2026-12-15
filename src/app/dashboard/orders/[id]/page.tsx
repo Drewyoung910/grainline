@@ -10,8 +10,7 @@ import CaseReplyBox from "@/components/CaseReplyBox";
 import { caseEvidenceAttachmentsEnabled } from "@/lib/caseEvidenceRelease";
 import CaseInitialSummary from "@/components/CaseInitialSummary";
 import CaseMessageHistoryNav from "@/components/CaseMessageHistoryNav";
-import CaseEscalateButton from "@/components/CaseEscalateButton";
-import CaseMarkResolvedButton from "@/components/CaseMarkResolvedButton";
+import CaseParticipantActions from "@/components/CaseParticipantActions";
 import LocalDate from "@/components/LocalDate";
 import { ArrowLeft, Truck, Gift } from "@/components/icons";
 import OrderTimeline from "@/components/OrderTimeline";
@@ -688,17 +687,6 @@ export default async function BuyerOrderDetailPage({
             isHistoricalPage={caseMessageHistory.isHistoricalPage}
           />
 
-          {/* Same warning the maker's page shows: the buyer has to act, or the
-              case closes on its own. */}
-          {activeCase.status === "PENDING_CLOSE" && !activeCase.buyerMarkedResolved && !caseMessageHistory.isHistoricalPage && (
-            <div className="border-t border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">
-              <div className="font-semibold">The maker marked this case resolved</div>
-              <div>
-                If it&apos;s settled, confirm below. If not, reply. With no reply for 7 days, the case closes with no refund.
-              </div>
-            </div>
-          )}
-
           {caseOpen && !caseMessageHistory.isHistoricalPage && (
             <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-4">
               {caseReplyUnavailableMessage ? (
@@ -718,20 +706,15 @@ export default async function BuyerOrderDetailPage({
             activeCase.status === "PENDING_CLOSE" ||
             (activeCase.status === "OPEN" && escalateAvailable)) &&
             !caseMessageHistory.isHistoricalPage && (
-            <div className="border-t border-neutral-100 bg-neutral-50 px-4 py-3 space-y-2">
-              {activeCase.buyerMarkedResolved && !activeCase.sellerMarkedResolved ? (
-                <p className="text-sm text-neutral-500">
-                  Waiting for maker to confirm resolution.
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {activeCase.status !== "OPEN" && <CaseMarkResolvedButton caseId={activeCase.id} />}
-                </div>
-              )}
-              {escalateAvailable && (
-                <CaseEscalateButton caseId={activeCase.id} />
-              )}
-            </div>
+            <CaseParticipantActions
+              key={`${activeCase.id}:${activeCase.status}:${activeCase.buyerMarkedResolved}:${escalateAvailable}`}
+              caseId={activeCase.id}
+              actor="buyer"
+              marked={activeCase.buyerMarkedResolved}
+              pendingClose={activeCase.status === "PENDING_CLOSE"}
+              canMark={activeCase.status !== "OPEN"}
+              canEscalate={escalateAvailable}
+            />
           )}
 
           {activeCase.status === "UNDER_REVIEW" && (
